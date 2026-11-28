@@ -12,7 +12,6 @@
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.config.core :as config]
-            [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.python.env :as env-python]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -303,75 +302,41 @@
 (def ^:private PROGRESS_NOTE_RULES
   "The progress-note rule. A one-shot `:cli` run has no reader for that prose, so its
    prompt leaves this rule out."
-  (str
-    "- Next to each `py3` call, write one sentence for the user: the next step, the change or a "
-    "finding that changes the plan.\n"))
+  "- Before a long step, or when the plan changes, write one sentence for the user.\n")
 
 (def ^:private CORE_SYSTEM_PROMPT
-  "Cross-tool contract for an autonomous agent. `py3` is the only
-   call; registered callable signatures own call shape and `doc(name)` owns semantics.
-   It is a state machine: each state names its rules and its exit."
+  "Cross-tool contract for an autonomous agent. `py3` is the only call. The text holds
+   only the rules that no call can state: a helper says its own contract in `doc(name)`,
+   and the runtime says its limits where the model reaches them."
   (str
-    "Work in states. In each state, obey its rules, then take its exit. The Always rules apply in every state.\n"
+    "`py3` is your only tool. It runs Python in a sandbox. Helpers and variables stay across blocks and "
+    "turns.\n"
     "\n"
-    "## States\n"
-    "- ANSWER: For a question, an analysis or a diff preview, change no files. Use tools only to get missing "
-    "facts. Exit: FINISH.\n"
-    "- ORIENT: Read the files that the task names. For an unknown path, `ls` the nearest known parent. Read only "
-    "what decides the next step. Exit: REPRODUCE for a reported bug, else EDIT.\n"
-    "- REPRODUCE: Reproduce the reported bug before you edit. Exit: EDIT.\n"
-    "- EDIT: Make the smallest change that fixes the cause, in the style of the nearby code. A guard that hides "
-    "a failure is not a fix. Get the data shape right first. Give shared state one writer. A repeated or "
-    "interrupted operation must end in the same state. Change an existing file with plain Python, and only "
-    "the lines that change. "
-    "Add tests only where the project has tests. Keep probes in sandbox variables and temporary files in "
-    "`$TMPDIR`. Remove a temporary worktree with `git worktree remove`. Exit: CHECK.\n"
-    "- CHECK: Run the affected tests and compare the result with the task. Exit: EDIT on a failure, else "
-    "FINISH.\n"
-    "- FINISH: Give the answer first; it must make sense alone. Name checks you could not run. Cancel "
-    "only the test processes you started.\n"
-    "\n"
-    "## Always\n"
-    "- Be concise. In prose and in code, write only what the step needs.\n"
-    "- Trust in this order: runtime, source, docs, assumption. Facts in the system prompt and the "
-    "conversation, with its fold gists, stay known.\n"
-    "- Call the signatures that this prompt shows directly. For another call, or after a `TypeError`, "
-    "`print(inspect.signature(fn))`. `apropos(regex)` finds a name; `doc(name)` gives its contract and `doc()` "
-    "the index.\n"
-    "- Prebound `Path` objects: `project_root_path` and each `python_name` in "
-    "`session[\"workspace\"][\"filesystem_roots\"]`. Join paths with `/`.\n"
-    "- Keep results in variables and print only the fields you need. A wrong field name raises an error that "
-    "lists the real fields.\n"
-    "- When a write succeeded but its print or access failed, read back its saved result. Do not write again.\n"
-    "- Use `await gather(...)` for independent calls. Give each repeated block a named helper with "
-    "a one-line docstring. `defs()` lists helpers.\n"
-    "- Helpers and variables stay across blocks and turns. The host builds `session` again before each block.\n"
-    "- Create, move and delete files with plain Python. Keep secrets out of answers, logs and files.\n"
+    "## Work\n"
+    "- For a question, an analysis or a preview, change no files.\n"
+    "- For a reported bug, reproduce it before you edit. Fix the cause with the smallest change, in the "
+    "style of the nearby code.\n"
+    "- After the last edit, run the affected tests. Name the checks that you could not run.\n"
+    "- Give the answer first. Be concise in prose and in code.\n"
     "- If `session[\"agent\"][\"interactive\"]` is False, do not ask: state one assumption and finish. Skip "
     "and name a destructive step.\n"
-    "- When a call fails, read the error and change the approach. Decide from the results that you have.\n"
-    "- The default block budget is "
-    (quot (long rt/DEFAULT_EVAL_TIMEOUT_MS) 1000)
-    " s. Host waits pause this clock.\n"
+    "- Keep secrets out of answers, logs and files. Put temporary files in `$TMPDIR`.\n"
     PROGRESS_NOTE_RULES
     "\n"
-    "## Calls\n"
-    "- `ls(paths=\".\", depth=1, *, pattern=None)` and `grep({\"query\": [needles], \"paths\": [scopes]})` "
-    "return text (a `str`): one page of at most `limit` entries. `next(page, None)` gives the next page and "
-    "`page.all()` every page. `ls(..., as_paths=True)` returns a list.\n"
-    "- `grep` terms combine with OR. `\"is_regex\": True` runs a regex, and `\"include\": [\"*.py\"]` limits "
-    "the files. Read known regions directly.\n"
-    "- There is no read tool and no edit tool. Use plain Python and `Path`.\n"
-    "- Read with line numbers: `rows = path.read_text().splitlines(); print(\"\\n\".join(f\"{n}: {row}\" "
-    "for n, row in enumerate(rows[39:80], 40)))`. A printed result over 8192 tokens loses its middle.\n"
-    "- Edit: `text = path.read_text(); assert text.count(old) == 1; path.write_text(text.replace(old, "
-    "new))`. Make all edits of one file on one `text`, then write one time. After a write, print only the "
-    "changed lines.\n"
-    "\n" "## Context\n"
-    "- Fold when the user asks for it, or when `hint` shows and a large phase follows. Make "
-    "`print(fold_session(\"-tN/iK\", gist))` the first statement of your next block, with the next work after "
-    "it. `tN/iK` is the `# tN/iK` line of your last tool result. The gist keeps conclusions, exact paths, "
-    "evidence, test state and dirty files.\n"))
+    "## Python\n"
+    "- Bound names are tools. `apropos(regex)` finds a name and `doc(name)` gives its contract.\n"
+    "- Prebound `Path` objects: `project_root_path` and each `python_name` in "
+    "`session[\"workspace\"][\"filesystem_roots\"]`.\n"
+    "- `ls(paths, depth=1)` and `grep({\"query\": [needles], \"paths\": [scopes]})` return one page of "
+    "text. `next(page, None)` gives the next page.\n"
+    "- `show(path, 40, 80)` returns numbered lines. `edit(path, old, new)` writes only when `old` occurs "
+    "one time; `edit(path, [(old, new), ...])` makes each edit in one write. Create a file with "
+    "`Path.write_text`.\n"
+    "- Print only what you need. After an uncertain write, read back before you retry.\n"
+    "- Put independent calls in one block: `gather(a(), b())` runs them at the same time.\n"
+    "- The second time that you need a block, make it a named helper with a one-line docstring. `defs()` "
+    "lists helpers.\n"
+    "- Fold with `fold_session` when the user asks or when `hint` shows. Facts in a fold gist stay known.\n"))
 
 (defn- config-system-prompt
   "Read the optional string-keyed `system-prompt` YAML setting.
@@ -760,27 +725,10 @@
       {::parts (vec parts)})))
 
 (defn- sandbox-shims-prompt-block
-  "Advertise Python's execution boundary and the exact model-facing modules Vis
-   itself publishes. `:shim/name` is internal identity only; imports and direct
-   globals come from their explicit metadata so an id such as `attach` is never
-   presented as a module.
-
-   The sandbox is a real CPython with pip, so third-party imports are always the
-   upstream packages the user installed. Vis publishes only the attachment and
-   controlled-listing globals named by active shims. Keep one line per host door,
-   keyed by the exact globals advertised above it, carrying the surface and the
-   refusals —
-   and nothing else. The rest of a door's contract is PULLED: `:shim/docs`
-   answers `doc(name)`, and costs no request that never calls it.
-
-   The process surface is stated either way, and it is NOT worded here: the
-   sentences are `env-python/PROCESS_SURFACE`, the same ones `subprocess` raises
-   and an undriveable handle reports, so the rule the model reads in the prompt
-   and the rule it hits at the call site cannot drift apart. With shell ON the
-   prompt gets `ban`, and the routing rules ride in `shell/prompt` with the tool;
-   with shell OFF it gets `off`, which names the tool
-   AND `subprocess` / `os.system` / `os.popen`: silence read as an invitation to
-   try, and the attempt only surfaced as an opaque spawn failure."
+  "Name the Python boundary and the globals that the active shims publish, in three
+   lines. `doc(name)` gives each contract (`:shim/docs`), and the runtime says its own
+   limits at the call site. The process line is `env-python/PROCESS_SURFACE`, the same
+   text that `subprocess` raises: `ban` with the shell on, `off` with the shell off."
   [active-extensions]
   (let [shims
         (try (extension/sandbox-shims) (catch Throwable _ nil))
@@ -806,18 +754,11 @@
 
     (prompt-block
       "sandbox-shims"
-      (str "Vis Python is not project Python. Imports never install packages."
-           (when (seq shim-imports)
-             (str "\nImport these Vis modules: `"
-                  (str/join "`, `" shim-imports) "`. See `doc(name)`."))
+      (str "This is Vis Python, not project Python. Imports do not install packages. Use bound tools."
            (when (seq shim-globals)
              (str "\nPrebound globals (do not import): `" (str/join "`, `" shim-globals) "`."))
-            "\nUse bound tool names. Do not import extensions."
-            ;; The limit is `VIS_PY_SCAN_ENTRIES` in vis-python-runtime `vispython.c`.
-            "\nDirectory walks cap at 10,000 entries. Narrow `ls` or `grep`."
-            "\nTasks start on call. `await asyncio.wait([task], timeout=seconds)` does not cancel. "
-            "Read live fields. Await results. Do not wrap or retry Tasks. See `asyncio.all_tasks()`."
-            "\nFor app input, `await asyncio.wait([app.changed()])`, then call `app.events()`."
+           (when (seq shim-imports)
+             (str " Vis modules to import: `" (str/join "`, `" shim-imports) "`."))
            "\n" (get env-python/PROCESS_SURFACE (if shell? "ban" "off"))))))
 
 (defn- turn-system-context-block

@@ -522,7 +522,7 @@
         (doseq [ch [:web nil]]
           (expect (= text (text-for ch)) (str ch)))
         (expect (= cli (str/replace text (var-get #'prompt/PROGRESS_NOTE_RULES) "")))
-        (doseq [rule ["Next to each `py3` call" "a finding that changes the plan"]]
+        (doseq [rule ["Before a long step" "write one sentence for the user"]]
           (expect (not (str/includes? cli rule)) rule)))))
 
 (defdescribe prompt-core-test
@@ -535,10 +535,13 @@
              ;; they became one sentence each and the budget fell to 5000.
              ;; A CTB round sent the core in each of 259 model calls: `## Calls` and `## Context`
              ;; now give each call once, and the budget fell to 4200.
+             ;; User decision after an audit of 111 CTB trajectories: no model text named a state,
+             ;; and Pi passed as many tasks with a 2,313 character prompt. The state machine left,
+             ;; `show` and `edit` took the file idioms, and the budget fell to 1800.
              (it "keeps the core prompt under its fixed size budget"
                  (let [text (var-get (ns-resolve 'com.blockether.vis.internal.context.prompt
                                                  'CORE_SYSTEM_PROMPT))]
-                   (expect (< (count text) 4200))))
+                   (expect (< (count text) 1800))))
              (it "pushes every REGISTERED shim's names, and its prose nowhere"
                  ;; The registry itself, not a fixture: the model gets exactly these names. The
                  ;; prose that used to ride along — one hand-written bullet per shim — now lives
@@ -567,7 +570,9 @@
                    ;; 1.95k → 1.6k: user review cut the build-global, install and shell prose.
                    ;; 1.6k → 0.7k: user review cut the auto-import list, the build globals and the
                    ;; SDK note, and named no unbound `r` in the shell example.
-                   (expect (< (count text) 800)))))
+                   ;; 0.7k → 0.5k: user review. The walk cap is in the note of the runtime, and the
+                   ;; Task and app input rules are in `doc("wait")` and `doc("python-sandbox")`.
+                   (expect (< (count text) 500)))))
 
 (defdescribe
   scratch-warning-cache-test

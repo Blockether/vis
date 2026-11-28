@@ -2781,7 +2781,7 @@
                  (reset! session-id (:session-id first-env))
                  (reset! persisted-entry entry)
                  (reset! first-stable stable)
-                 (expect (some #(str/includes? (:content %) "## States") stable))
+                 (expect (some #(str/includes? (:content %) "## Work") stable))
                  (persistance/db-set-session-prompt-cache-state!
                    (:db-info first-env)
                    (:session/state-id first-env)
