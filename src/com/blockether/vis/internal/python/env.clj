@@ -510,8 +510,8 @@
    opens, so no `.py` file carries a copy."
   {"ban" (str "`subprocess`, `os.system` and `os.popen` cannot start a process here. "
               "Use the sandbox `shell` verb.")
-   "use" "Use `sh = await shell('npm test')` and `result = await sh`. See `doc('shell')`."
-   "off" (str "Shell commands are off in this sandbox. `shell` is not bound, and you cannot "
+   "use" "Use `result = run('npm test')` for a finished result. See `doc('shell')` for a live handle."
+   "off" (str "Shell commands are off in this sandbox. `run` and `shell` are not bound, and you cannot "
               "use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. "
               "Nothing here can start a process. Turn on 'Shell commands' in the settings dialog.")
    "extension" (str "This setting applies only to the model. An installed Python extension can use "
@@ -705,6 +705,13 @@
   [session sym contract]
   (set-python-binding-contracts! session {sym contract}))
 
+(def ^:private command-wait-source
+  (delay (slurp (io/resource "vis-host-python/command_wait.py"))))
+
+(defn- install-command-wait! [session]
+  (py-exec! session @command-wait-source)
+  (add-protected-names! session ["run" "wait"]))
+
 (defn remove-python-bindings!
   "Remove `syms` from `session` entirely in one guest call, including dotted
    namespace members and every discovery metadata table."
@@ -723,7 +730,9 @@
           "        globals().get(__vis_table__, {}).pop(__vis_n__, None)\n"
           "del __vis_n__, __vis_table__"))
       ;; An unbound `shell` keeps its discovery page, so `apropos` does not go silent.
-      (when (some #{"shell"} names) (update-json! session "__vis_docs__" {"shell" shell-off-doc})))
+      (when (some #{"shell"} names)
+        (install-command-wait! session)
+        (update-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc})))
     nil))
 
 (defn remove-python-binding!
@@ -801,6 +810,8 @@
             "    __vis_stamp_tools__("
             (py-json-literal stamped)
             ")")))
+      (when (some #(= "shell" (:name %)) entries)
+        (install-command-wait! session))
       (set-python-binding-contracts! session (into {} (map (juxt :sym :contract)) entries)))
     nil))
 
@@ -1515,10 +1526,11 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     (when-not (some (fn [[sym _]]
                       (= "shell" (sym->py-name sym)))
                     (or custom-bindings {}))
-      (seed-json! session "__vis_docs__" {"shell" shell-off-doc}))
+      (seed-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc}))
     ;; The runtime says these sentences from a handle that outlived its tool.
     (seed-json! session "__vis_process_surface__" PROCESS_SURFACE)
     (perf/timed :sandbox/shims (install-shims! session))
+    (install-command-wait! session)
     (perf/timed :sandbox/introspection (install-introspection! session))
     (perf/timed :sandbox/results
                 (py-exec! session "import vis_results\nvis_results.install(globals())"))

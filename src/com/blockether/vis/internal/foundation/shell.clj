@@ -2853,7 +2853,7 @@
      :name "shell"
      :result
      (str
-       "The first await gives the running handle. `r = await sh` waits for the exit and gives the result. "
+       "`sh = await shell(cmd)` gives the process handle. `r = await sh` reads the completed result. "
        "`r.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
        "`r.out` is bounded text with stdout and stderr in terminal order. `r.log_path` names the raw log.")
      :description
@@ -2861,9 +2861,9 @@
        "`sh = await shell(command, cwd=dir, env={...})` starts one `bash -lc` command under a terminal. "
        "`sh.snapshot()` gives the current state. `sh.logs(-50)` reads the last 50 lines and "
        "`sh.logs(0, lines=10)` the first ten; `next(page)` reads on. Read the log again for new output: "
-       "do not rerun the command. `await asyncio.wait([sh], timeout=2)` waits up to a limit and does not "
+       "do not rerun the command. `wait(sh, timeout=2)` waits up to a limit and does not "
        "cancel; `sh.cancel()` stops the process. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
-       "`await shell(op=\"attach\", id=alias)` gets a live handle again.\n\n"
+       "`await shell(op=\"attach\", id=alias)` gets a live handle again. Use `run(cmd)` if you only need the result.\n\n"
        "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. "
        "For a secret in `env`, use a source map with a `keychain`, `env`, `dotenv` or `command` key; "
        "a literal stays in the transcript, and `None` unsets a variable.")
@@ -2946,11 +2946,8 @@
   [env]
   (when (shell-enabled? env)
     (str "## Shell\n"
-         "Use `shell` only to run programs. Use Python for file and data work. "
-         "`sh = await shell(cmd, cwd=dir)` starts the program, and `r = await sh` waits for its exit. "
-         "Print `r.exit` and the part of `r.out` that you need. For a long program, "
-         "`sh.logs(-50)` gives the last 50 lines, `await asyncio.wait([sh], timeout=2)` waits up to a limit "
-         "and `sh.cancel()` stops it.")))
+         "`r = run(cmd)` returns the finished result. Print `r.exit` and the part of `r.out` that you need. "
+         "Use `sh = await shell(cmd)` for a live handle. See `doc('shell')`. Use Python for file and data work.")))
 
 (defn shell-attach-command
   "`vis-agent extension shell attach <id>` — the human-side passthrough: join a live

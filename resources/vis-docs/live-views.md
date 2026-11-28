@@ -1206,8 +1206,8 @@ An app gets its events in one of three ways:
 - `vis.attach(app_declaration, on_event=callback)` runs `callback(event)` for each change, submit,
   activate, select, shortcut, move, or edit, as `vis.live(..., on_event=...)` does. In an extension, each call
   runs with the session of the app bound, also after your tool returns.
-- In async code, wait for `app.changed()` with `asyncio.wait`, then call `app.events()` to drain
-  the events. The same loop works in the sandbox.
+- In an async extension, use `asyncio.wait` to wait for `app.changed()`. In a sandbox block,
+  use `wait(app.changed())`. Then call `app.events()` to read the events.
 - In plain synchronous code, `app.run(callback)` serves events until the app closes, `callback`
   returns `False`, or you press Ctrl+C. It returns the number of events that it served.
 

@@ -2348,6 +2348,64 @@
                                   "[old.status, old.out == 'old', isinstance(old.exit, int),"
                                   " first == [old.status, old.out, old.exit], new_result.out]"))))))))
 
+(defdescribe sandbox-run-wait-test
+  (it "gives the same completed shell result with and without await"
+      (with-shell-task-context
+        (fn [_ c]
+          (expect (= ["exited" 7 "first" "second" true]
+                     (py c (str "r = run('printf first; exit 7')\n"
+                                "s = await run('printf second')\n"
+                                "with __import__('contextlib').redirect_stdout(__import__('io').StringIO()) as out:\n"
+                                "    print(run('printf printed'))\n"
+                                "[r.status, r.exit, r.out, s.out, 'printed' in out.getvalue()]")))))))
+  (it "starts independent commands together in gather"
+      (with-shell-task-context
+        (fn [_ c]
+          (expect (= ["first", "second"]
+                     (py c (str "from tempfile import TemporaryDirectory\n"
+                                "with TemporaryDirectory(dir='target') as d:\n"
+                                "    a, b = gather(run('while [ ! -f ready ]; do sleep .02; done; printf first', cwd=d, timeout=3),\n"
+                                "                  run('touch ready; printf second', cwd=d, timeout=3))\n"
+                                "[a.out, b.out]")))))))
+  (it "stops a command when the run time limit passes"
+      (with-shell-task-context
+        (fn [_ c]
+          (expect (true? (py c (str "timed_out = False\n"
+                                   "try:\n"
+                                   "    run('sleep 30', timeout=.25)\n"
+                                   "except TimeoutError:\n"
+                                   "    timed_out = True\n"
+                                   "timed_out")))))))
+  (it "leaves an observed shell running when the wait times out"
+      (with-shell-task-context
+        (fn [_ c]
+          (expect (= [true true true true]
+                     (py c (str "sh = await shell('read word; printf %s \"$word\"', stdin='tty')\n"
+                                "other = await shell('sleep 30')\n"
+                                "done, pending = wait(sh, timeout=.1)\n"
+                                "alive = not done and pending == {sh} and not sh.done()\n"
+                                "sh.type('kept')\n"
+                                "done, pending = await wait([sh, other], timeout=3)\n"
+                                "peek_done, peek_pending = wait(sh, timeout=0)\n"
+                                "[alive, done == {sh} and pending == {other} and not other.done(), sh.out.endswith('kept'),"
+                                " peek_done == {sh} and not peek_pending]"))))))))
+
+(defdescribe sandbox-run-stop-test
+  (it "kills the process that run waits for on turn Stop"
+      (with-shell-task-context
+        (fn [sid c]
+          (let [waiter (future (ep/run-python-block c "run('sleep 30')"))]
+            (try
+              (let [pid (loop [n 0]
+                          (or (some (fn [id] (get-in (task/guest-task sid id) [:snapshot "pid"]))
+                                    (task/awaited-ids sid (get @@#'ep/block-calls c)))
+                              (when (< n 120) (Thread/sleep 25) (recur (inc n)))))]
+                (expect (some? pid))
+                (ep/interrupt-guest! c)
+                (expect (not= ::stuck (deref waiter 5000 ::stuck)))
+                (when pid (expect (shell-pid-gone? pid))))
+              (finally (future-cancel waiter))))))))
+
 (defdescribe shell-await-stop-test
   (it "turn Stop kills only the shell awaited by that block"
       (with-shell-task-context (fn [sid c]
@@ -2635,9 +2693,10 @@
 
         (try (toggles/set-enabled! "shell" false)
              (loop-env/sync-active-extension-symbols! env)
-             (expect (false? (boolean (py c "'shell' in globals()"))))
+             (expect (= [false false true]
+                        (py c "['shell' in globals(), 'run' in globals(), callable(wait)]")))
              ;; Discovery still names the tool and says why it is off.
-             (expect (= ["shell"] (py c "[i.name for i in apropos('^shell$')]")))
+             (expect (= #{"run" "shell"} (set (py c "[i.name for i in apropos('^(run|shell)$')]"))))
              (expect (str/includes? (str (py c "str(doc('shell'))"))
                                     (get ep/PROCESS_SURFACE "off")))
              ;; A handle that a block still holds says the same sentence.
@@ -2673,7 +2732,7 @@
              ;; No explicit sync and no HTTP handler: the toggle flip alone has
              ;; to reach this session's live Python globals.
              (toggles/set-enabled! "shell" true)
-             (expect (true? (boolean (py c "'shell' in globals()"))))
+             (expect (= [true true] (py c "[callable(shell), callable(run)]")))
              (finally (swap! (deref #'loop-env/cache) dissoc (:id cached))
                       (toggles/set-enabled! "shell" before)))))
   ;; Regression, issue #345: `--toggles shell=true` with `--session-id` lost the
