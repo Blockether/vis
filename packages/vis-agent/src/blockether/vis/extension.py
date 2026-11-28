@@ -379,7 +379,7 @@ class Sessions:
 sessions = Sessions()
 
 
-def run(
+def run_session(
     request: str,
     *,
     provider: str | None = None,

@@ -380,7 +380,7 @@ def test_extension_host_refusal_raises_gateway_error(monkeypatch):
 
 
 def test_extension_sessions_create_list_and_run_through_the_host(monkeypatch):
-    # #405: vis.sessions and vis.run send each SDK request through the host door.
+    # #405: vis.sessions and vis.run_session send each SDK request through the host door.
     from blockether.vis import extension as vis
 
     frames = []
@@ -443,7 +443,7 @@ def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_o
 
     monkeypatch.setattr(vis._host, "request", request)
     monkeypatch.setattr(vis, "_LAYER", [])
-    turn = vis.run(
+    turn = vis.run_session(
         "Do it", provider="p", model="m", timeout=5, title="x", **create_options
     )
     assert turn == {"status": "completed"}

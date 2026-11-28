@@ -1,4 +1,4 @@
-"""Phase 8 fixture for #405: extension calls into vis.council, vis.sessions and vis.run."""
+"""Phase 8 fixture for #405: extension calls into vis.council, vis.sessions and vis.run_session."""
 
 import concurrent.futures
 import dataclasses
@@ -113,7 +113,7 @@ class Sessions:
     def run(self, request: str) -> dict:
         """Run one turn in a new independent session."""
         before = _session_ids()
-        turn = vis.run(request)
+        turn = vis.run_session(request)
         created = sorted(_session_ids() - before)
         info = vis.sessions.get(created[0]).read() if len(created) == 1 else {}
         return {

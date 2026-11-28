@@ -510,8 +510,8 @@
    opens, so no `.py` file carries a copy."
   {"ban" (str "`subprocess`, `os.system` and `os.popen` cannot start a process here. "
               "Use the sandbox `shell` verb.")
-   "use" "Use `result = run_command('npm test')` for a finished result. See `doc('shell')` for a live handle."
-   "off" (str "Shell commands are off in this sandbox. `run_command` and `shell` are not bound, and you cannot "
+   "use" "Use `result = run('npm test')` for a finished result. See `doc('shell')` for a live handle."
+   "off" (str "Shell commands are off in this sandbox. `run` and `shell` are not bound, and you cannot "
               "use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. "
               "Nothing here can start a process. Turn on 'Shell commands' in the settings dialog.")
    "extension" (str "This setting applies only to the model. An installed Python extension can use "
@@ -710,7 +710,7 @@
 
 (defn- install-command-wait! [session]
   (py-exec! session @command-wait-source)
-  (add-protected-names! session ["run_command" "wait"]))
+  (add-protected-names! session ["run" "wait"]))
 
 (defn remove-python-bindings!
   "Remove `syms` from `session` entirely in one guest call, including dotted
@@ -732,7 +732,7 @@
       ;; An unbound `shell` keeps its discovery page, so `apropos` does not go silent.
       (when (some #{"shell"} names)
         (install-command-wait! session)
-        (update-json! session "__vis_docs__" {"shell" shell-off-doc "run_command" shell-off-doc})))
+        (update-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc})))
     nil))
 
 (defn remove-python-binding!
@@ -1526,7 +1526,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     (when-not (some (fn [[sym _]]
                       (= "shell" (sym->py-name sym)))
                     (or custom-bindings {}))
-      (seed-json! session "__vis_docs__" {"shell" shell-off-doc "run_command" shell-off-doc}))
+      (seed-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc}))
     ;; The runtime says these sentences from a handle that outlived its tool.
     (seed-json! session "__vis_process_surface__" PROCESS_SURFACE)
     (perf/timed :sandbox/shims (install-shims! session))

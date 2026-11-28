@@ -36,18 +36,18 @@ def __vis_install_command_wait__():
     def _run(cmd, cwd, timeout):
         return drive(finish(cmd, cwd, timeout))
 
-    def run_command(cmd, cwd=None, timeout=None):
+    def run(cmd, cwd=None, timeout=None):
         """Run one command to its exit. Return the shell result (`status`, `exit`, `out`, `log_path`).
 
         `cwd` is a path or None. `timeout` is in seconds after the process starts;
         at that limit, stop the process and raise TimeoutError. Stop also ends the
         process. A nonzero exit code is data. Use shell() for a live handle.
-        `a, b = gather(run_command(cmd_a), run_command(cmd_b))` runs both commands in parallel.
+        `a, b = gather(run(cmd_a), run(cmd_b))` runs both commands in parallel.
         """
         if not isinstance(cmd, str):
-            raise TypeError("run_command takes one string command")
+            raise TypeError("run takes one string command")
         args = (cmd, None if cwd is None else fsdecode(cwd), check_timeout(timeout))
-        return deferred(_run, args, {}, "run_command")
+        return deferred(_run, args, {}, "run")
 
     def _wait(handles, timeout):
         if timeout == 0:
@@ -77,9 +77,9 @@ def __vis_install_command_wait__():
 
     bind(wait, "(handles, timeout=None)")
     if callable(scope.get("shell")):
-        bind(run_command, "(cmd, cwd=None, timeout=None)")
+        bind(run, "(cmd, cwd=None, timeout=None)")
     else:
-        scope.pop("run_command", None)
+        scope.pop("run", None)
 
 
 __vis_install_command_wait__()

@@ -178,7 +178,7 @@ def test_host_sessions_refuse_without_the_host(monkeypatch):
     with pytest.raises(TransportError, match="GatewayClient or StdioEngineClient"):
         vis.sessions.create(is_child=True)
     with pytest.raises(TransportError, match="GatewayClient or StdioEngineClient"):
-        vis.run("Do it", is_child=True)
+        vis.run_session("Do it", is_child=True)
 
 
 # -- State, logs, secrets, environment -----------------------------------------

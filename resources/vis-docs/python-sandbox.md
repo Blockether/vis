@@ -253,10 +253,10 @@ with `asyncio.gather`, `asyncio.as_completed`, and `asyncio.TaskGroup`.
 
 ### Shell results
 
-Use `run_command` when you only need the exit code and output:
+Use `run` when you only need the exit code and output:
 
 ```python
-result = run_command("git status --short")
+result = run("git status --short")
 print(result.exit, result.out)
 ```
 

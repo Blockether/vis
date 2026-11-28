@@ -1552,7 +1552,7 @@
 (def ^:private engine-names
   "The sandbox names that the engine binds itself, with no extension."
   #{"apropos" "defs" "doc" "gather" "network_filter" "network_probe" "package_paths" "print"
-    "println" "project_root_path" "run_command" "session" "vis_introspection" "vis_results" "vis_runtime" "wait"})
+    "println" "project_root_path" "run" "session" "vis_introspection" "vis_results" "vis_runtime" "wait"})
 
 (def ^:private python-keywords
   "The words that Python does not let a block write as an attribute."
