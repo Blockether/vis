@@ -394,7 +394,19 @@
             (council/prepare-input! db owner "leader" gid input-state ["turn" 0] 8192)
             (expect (= [question-id] (due)) "The question of a running child is due")
             (ps/db-agent-update! db sid {:status "cancelled"})
-            (expect (= [] (due))))))))
+            (expect (= [] (due)))
+            ;; The leader starts the child again in the same turn.
+            (Thread/sleep 2)
+            (expect (= "queued" (:status (ps/db-agent-resume! db sid 0 (System/currentTimeMillis)))))
+            (expect (= [] (due)) "The question of the cancelled task stays withdrawn")
+            (Thread/sleep 2)
+            (let [again (council/publish! db
+                                          (constantly {owner {:activation-id "leader" :group-id gid :state "running"}
+                                                       sid {:activation-id "child" :group-id gid :state "running"}})
+                                          {:session-id sid :activation-id "child" :source "sdk"}
+                                          {:content "Which file?" :ping [owner] :reply_required true})]
+              (council/prepare-input! db owner "leader" gid input-state ["turn" 1] 8192)
+              (expect (= [(:entry_id again)] (due)) "The question of the new task is due")))))))
 
 (defdescribe child-cancel-request-reply-test
   (it "does not wake the child while its Task cancel callback is still pending"

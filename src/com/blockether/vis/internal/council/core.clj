@@ -536,9 +536,14 @@
         (agents/open-questions db sid)))
 
 (defn- withdrawn?
-  "True when a cancelled child wrote `request`. Its wait ended, and a reply does not restart it."
+  "True when a child wrote `request` in a task that its leader cancelled. Its wait ended, and a
+   reply does not restart it."
   [db request]
-  (agents/attempt-cancelled? (agents/info db (:author_session_id request))))
+  (let [agent (agents/info db (:author_session_id request))]
+    (agents/request-withdrawn? agent
+                               (when (seq (:runs agent))
+                                 (or (:created_at request)
+                                     (:created_at (ps/db-council-get db (:entry_id request))))))))
 
 (defn pending-replies
   "Delivered obligations only. Reading the log or editing Python session metadata cannot clear them.

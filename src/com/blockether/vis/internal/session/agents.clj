@@ -1022,6 +1022,25 @@ Do only your task. The parent conversation is context, not permission. For a mis
           (= :cancelled (:state attempt))
           (some? (:cancel-reason attempt))))))
 
+(defn request-withdrawn?
+  "True if the leader cancelled the task in which child `agent` wrote a request at `at` (epoch
+   ms). `:runs` keeps the earlier tasks of a child that started again, so the request of a
+   cancelled task stays withdrawn in the follow-up task."
+  [agent at]
+  (when agent
+    (let [runs
+          (:runs agent)
+
+          earlier
+          (when (number? at)
+            (or (first (filter #(<= (long at) (long (:end % 0))) runs))
+                (when (some-> (:resumed_at agent)
+                              long
+                              (> (long at)))
+                  (peek runs))))]
+
+      (if earlier (= "cancelled" (:status earlier)) (attempt-cancelled? agent)))))
+
 ;; Open child questions by child session id: {:question text :entry_id id}, plus
 ;; `:budget {:iterations n :reason text}` for a budget request or `:files {:files grant :reason
 ;; text}` for a file request. They stay in memory: the asking child blocks in this process, so a
