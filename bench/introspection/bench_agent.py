@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from blockether.vis.evals.agent import VisAgent, source_classpath
+from blockether.vis.evals.environment import HARNESS_CONFIG, HARNESS_DIRECTORY
 
 HERE = Path(__file__).resolve().parent
 TASKS = HERE / "tasks"
@@ -58,6 +59,23 @@ def link_sign_in(home, auth_home):
             target.symlink_to(source)
 
 
+def deny_operator_home(workspace):
+    """Refuse the state directory of the operator in the jail of the trial.
+
+    A source that grants `~/.vis` to each jail then keeps the trial isolated too.
+    """
+    operator = (Path.home() / ".vis").resolve()
+    if workspace.resolve().is_relative_to(operator):
+        raise ValueError(f"The trial workspace is in {operator}: set TMPDIR to a directory outside it")
+    file = workspace / HARNESS_DIRECTORY / HARNESS_CONFIG
+    config = json.loads(file.read_text(encoding="utf-8"))
+    rules = config["jail"]["filesystem"]
+    for key in ("deny_read", "deny_write"):
+        if str(operator) not in rules[key]:
+            rules[key].append(str(operator))
+    file.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+
 class InspectionAgent(VisAgent):
     """Seed once before the first measured model call and capture its accounting."""
 
@@ -95,6 +113,7 @@ class InspectionAgent(VisAgent):
         self.kind = fixture["kind"]
         self.answer = fixture.get("answer", "")
         self.workspace = environment.workspace
+        deny_operator_home(self.workspace)
         auth_home = os.environ.get("VIS_BENCH_AUTH_HOME")
         self.auth_home = Path(auth_home).expanduser().resolve(strict=True) if auth_home else None
         if self.auth_home is None and not os.environ.get("VIS_BENCH_API_KEY"):

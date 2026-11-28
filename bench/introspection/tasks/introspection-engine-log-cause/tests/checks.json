@@ -3,5 +3,5 @@
     "reason": "VOICE_QUEUE_FULL"
   },
   "want_requested_route": true,
-  "max_total_output_chars": 1000
+  "max_total_output_chars": 2000
 }

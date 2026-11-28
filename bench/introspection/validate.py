@@ -14,7 +14,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
-from bench_agent import HERE, SID, TASKS, TURN, InspectionAgent, journal, write_fallback
+from bench_agent import (
+    HERE,
+    SID,
+    TASKS,
+    TURN,
+    InspectionAgent,
+    deny_operator_home,
+    journal,
+    write_fallback,
+)
 from blockether.vis.evals.agent import source_classpath
 from blockether.vis.evals.grade import (
     check_problems,
@@ -27,6 +36,9 @@ from blockether.vis.evals.task_forms import writes_file
 from compare import comparison, handoff_sources, trials
 from harbor.models.agent.context import AgentContext
 
+# The printed summary of one turn, which the log case reads before the log.
+SESSION_CHECK_CHARS = 320
+
 
 def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -38,6 +50,25 @@ def check_dataset(checkout, tmp):
     cp = source_classpath("clojure", checkout)
     with ThreadPoolExecutor(max_workers=1) as workers:
         list(workers.map(lambda task: check_task(task, cp, tmp), tasks))
+
+
+
+def check_operator_home(tmp):
+    """The jail of a trial refuses the state directory of the operator."""
+    operator = str((Path.home() / ".vis").resolve())
+    trial = tmp / "deny-trial"
+    (trial / ".vis").mkdir(parents=True)
+    rules = {"deny_read": [".vis"], "deny_write": [".vis"]}
+    (trial / ".vis/config.yml").write_text(json.dumps({"jail": {"enabled": True, "filesystem": rules}}))
+    deny_operator_home(trial)
+    deny_operator_home(trial)
+    expected = {"deny_read": [".vis", operator], "deny_write": [".vis", operator]}
+    assert load(trial / ".vis/config.yml")["jail"]["filesystem"] == expected
+    try:
+        deny_operator_home(Path(operator) / "scratch/trial")
+    except ValueError:
+        return
+    raise AssertionError("A trial workspace in the operator home must be refused")
 
 
 def check_task(task, cp, tmp):
@@ -61,6 +92,9 @@ def check_task(task, cp, tmp):
             targeted_chars = max(targeted_chars, len(f"Verification code: {expected['verification_code']}\n"))
         if fallback.is_file():
             targeted_chars += len(fallback.read_text())
+        if kind == "log":
+            # The instruction requires a check of the session before the log.
+            targeted_chars += SESSION_CHECK_CHARS
         assert checks["max_total_output_chars"] >= 3 * targeted_chars
     if kind == "resume":
         events = [e for i in (1, 2) for e in (
@@ -344,6 +378,7 @@ path.write_text(json.dumps({{'schema_version':'ATIF-v1.8', 'session_id':{SID!r},
 """, encoding="utf-8")
     agent = InspectionAgent(logs, model_name="openai/smoke", command=shlex.join([sys.executable, str(stub)]))
     agent.workspace = workspace
+    check_operator_home(tmp)
     agent.kind = "block"
     agent.auth_home = None
     auth = tmp / "auth"

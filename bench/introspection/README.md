@@ -15,7 +15,7 @@ Each folder is named `introspection-<case>`. Read `instruction.md` for the exact
 | `provider-wait` | Structured per-iteration progress versus a manual NDJSON scan. |
 | `request-origin` | Event attribution and scope; compare start versus adjacent events. |
 | `task-settlement` | Task lifecycle projection; distinguish a failed Task from a successful turn. |
-| `engine-log-cause` | Log-only negative control: provider wait is nearby but not the worker cause. |
+| `engine-log-cause` | Log-only negative control: provider wait is nearby but not the worker cause. The task requires a session check before the log, so its output cap is 2,000 characters: three times the turn summary, the log and the answer. |
 | `council-resume` | Live follow-up prompt and whether one reused assistant retains the right task boundary. |
 | `handoff-recall` | A new child must use a value from the first answer of the leader. More than 6,000 tokens of history follow that answer. The leader can give the value in the task. |
 | `handoff-pull` | The child must recover the same value. The leader can give it only in a reply to a child question. The value is in the middle of a long first answer, which does not fit in the tail that the child inherits. Thus the child must read the session of its parent or ask. |
@@ -26,7 +26,7 @@ Each folder is named `introspection-<case>`. Read `instruction.md` for the exact
 - `bench_agent:InspectionAgent` uses the normal Vis agent/Harbor host environment. It seeds a new private trial database before the first model request; fixture construction uses the product SQLite backend and real persisted form envelopes. The saved data is a different session from the measured agent, so seed tokens do not count. The same harness checkout seeds each arm. The recall and pull trials continue the seeded session itself with `--session-id`. No model call makes the seed.
 - Fallback rows for wait, request origin, and Task settlement are scoped NDJSON with realistic distractors. The same journal is seeded in the trial home, and in the readable workspace `diagnostics` path. Both arms can use this fallback. The log case is a deliberately bounded worker-log negative control. The request-origin case may already be answerable from persisted Council attribution; it checks that the answer remains correct without a redundant raw read.
 - The live Council case tests `council.run`, the child prompt, and a follow-up with the same child. The Harbor grader requires exact JSON, one child, and two completed attempts.
-- Neither the validator nor the runner reads the operator's database, events or logs. The `VIS_HOME` of a trial is separate. The runner writes no credential value to trial config. Use a named provider that every arm supports. The API key mode refers to `VIS_BENCH_API_KEY`. The OAuth mode links the sign-in files from `VIS_BENCH_AUTH_HOME` into each trial home. Use a dedicated home and sign in to the provider in that home. Do not put a credential in a job argument or copy it into the fixture. A custom gateway is not supported.
+- Neither the validator nor the runner reads the operator's database, events or logs. The `VIS_HOME` of a trial is separate. The runner adds the state directory of the operator (`~/.vis`) to the read and write deny rules of each trial, so the agent of each arm cannot read it. This also holds for a source that grants `~/.vis` to each jail. The runner refuses a trial workspace in `~/.vis`: set `TMPDIR` to a directory outside it. The runner writes no credential value to trial config. Use a named provider that every arm supports. The API key mode refers to `VIS_BENCH_API_KEY`. The OAuth mode links the sign-in files from `VIS_BENCH_AUTH_HOME` into each trial home. Use a dedicated home and sign in to the provider in that home. Do not put a credential in a job argument or copy it into the fixture. A custom gateway is not supported.
 
 The separate `e2e/subagent-task-isolation` task checks that a child completes its assigned task in one attempt and writes the live value, not the stale one. It does not measure the inherited prompt. Unit tests check the handoff limit.
 
@@ -62,7 +62,7 @@ export VIS_BENCH_AUTH_HOME="$AUTH"
 ROUTE=anthropic-coding-plan/claude-opus-5-5
 ```
 
-Use absolute paths for the checkouts and the jobs directory. Run at least three attempts per task if budget permits and alternate arm order to reduce load and cache bias. Avoid a job-level `VIS_HOME` override on the Vis CLI; the runner sets the trial's home.
+Use absolute paths for the checkouts and the jobs directory. Run at least three attempts per task if budget permits and alternate arm order to reduce load and cache bias. Three attempts give medians of steps and tokens. They do not show a difference in the pass rate: 2 of 3 and 3 of 3 can be the same agent. For a claim about the pass rate of one case, run ten attempts or more for each arm with `-i introspection-<case> --n-attempts 10`. Avoid a job-level `VIS_HOME` override on the Vis CLI; the runner sets the trial's home.
 
 ```bash
 export HARBOR_TELEMETRY=off VIS_BENCH_SOURCE="$VIS"
