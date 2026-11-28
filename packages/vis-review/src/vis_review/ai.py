@@ -1,7 +1,7 @@
 """An AI review of a change: one model session reads the patch and answers findings.
 
 `ask(request, response_model)` runs the model. Each door gives it: an extension
-uses `vis.sessions.create`, an SDK program `Session.run` of a session it creates. The reviewer
+uses `vis.run_session`, an SDK program `Session.run` of a session it creates. The reviewer
 reads files under the root when the patch is not enough, and it changes nothing.
 """
 

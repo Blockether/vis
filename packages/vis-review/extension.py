@@ -89,7 +89,7 @@ def _call(tool, verb, **arguments):
 
 
 def _ask(request, model):
-    return vis.sessions.create(is_child=True).run(request, response_model=model)
+    return vis.run_session(request, response_model=model, is_child=True)
 
 
 def _key(journal):

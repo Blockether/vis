@@ -379,6 +379,36 @@ class Sessions:
 sessions = Sessions()
 
 
+def run_session(
+    request: str,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    timeout: float = 300,
+    response_model: Any = None,
+    max_corrections: int = 2,
+    is_child: bool = False,
+    **options,
+) -> Any:
+    """Create a session, run one turn in it, and return the result.
+
+    Set `is_child=True` to create a child of the bound session. By default,
+    the new session is independent. `provider` and `model` pin its model.
+    The other arguments are those of `blockether.vis.engine.Agent.run`.
+    Without `response_model`, check the `status` in the returned turn record.
+    This call needs a Vis extension callback.
+    """
+    create_options = {"is_child": is_child} if is_child is not False else {}
+    session = sessions.create(provider=provider, model=model, **create_options)
+    return session.run(
+        request,
+        timeout=timeout,
+        response_model=response_model,
+        max_corrections=max_corrections,
+        **options,
+    )
+
+
 def __getattr__(name: str) -> Any:
     """Create the API of the bound session through the host on first use.
 
