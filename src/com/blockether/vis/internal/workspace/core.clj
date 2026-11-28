@@ -236,18 +236,13 @@
               distinct
               vec)))
 
-(def ^:private vis-always-roots
-  "The `~/.vis` directory tree that file tools may always reach, independent of
-   workspace roots. Canonical paths are computed once on first use; entries
-   are dropped when `user.home` is unset."
-  (delay (->> [".vis"]
-              (keep (fn [^String sub]
-                      (some-> (System/getProperty "user.home")
-                              (java.io.File. sub))))
-              (keep (fn [^java.io.File f]
-                      (try (.toPath (.getCanonicalFile f)) (catch Throwable _ nil))))
-              distinct
-              vec)))
+(defn- vis-always-roots
+  "The state directory of this Vis (`paths/vis-home`), which the file tools may
+   always reach, independent of workspace roots. Read at each call: a Vis with
+   its own `VIS_HOME` does not reach `~/.vis` (#520)."
+  []
+  (try [(.toPath (.getCanonicalFile (java.io.File. (paths/vis-home))))]
+       (catch Throwable _ [])))
 
 (defn resolve-file-path
   "Resolve a host file path with the same canonical root and always-access rules as the file tools.
@@ -285,11 +280,11 @@
                     (let [^java.nio.file.Path rp (canon root)]
                       (when (.startsWith canonical rp) canonical)))
                   (keep :root *filesystem-roots*))
-            ;; system temp dirs (/tmp, $TMPDIR) + Vis's own ~/.vis tree are ALWAYS
+            ;; system temp dirs (/tmp, $TMPDIR) + the state directory of this Vis are ALWAYS
             ;; reachable, independent of workspace roots — config and diagnostics work.
             (some (fn [^java.nio.file.Path tr]
                     (when (.startsWith canonical tr) canonical))
-                  (concat @temp-roots @vis-always-roots)))]
+                  (concat @temp-roots (vis-always-roots))))]
 
     (when-not resolved
       (throw (ex-info (str "Path '" p "' escapes the allowed workspace roots")

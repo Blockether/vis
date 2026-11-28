@@ -50,6 +50,24 @@
                          "VALUES (?,?,?,?,?)") st soul-id workspace-id 0 1])
     st))
 
+;; #520: a Vis with its own VIS_HOME let its agent list `~/.vis` of the operator with `ls`.
+(defdescribe own-state-directory-test
+             (it "lets the file tools reach the state directory of this Vis, not ~/.vis"
+                 (let [old (System/getProperty "vis.home")
+                       own (str (io/file (System/getProperty "user.home") ".vis-own-state-test"))]
+                   (try (System/setProperty "vis.home" own)
+                        (binding [ws/*workspace-root* (System/getProperty "java.io.tmpdir")
+                                  ws/*filesystem-roots* nil]
+                          (expect (= (.getCanonicalPath (io/file own "state.yml"))
+                                     (.getPath (ws/resolve-file-path (str own "/state.yml")))))
+                          (expect (= :workspace/path-escape
+                                     (try (ws/resolve-file-path "~/.vis/state.yml")
+                                          nil
+                                          (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+                        (finally (if old
+                                   (System/setProperty "vis.home" old)
+                                   (System/clearProperty "vis.home")))))))
+
 (defdescribe create-trunk-root-normalization-test
              (it "normalizes a home-relative root before persisting the workspace"
                  (with-store (fn [store]
