@@ -20,7 +20,7 @@ from bench_agent import (
     TASKS,
     TURN,
     InspectionAgent,
-    deny_operator_home,
+    deny_answers,
     journal,
     write_fallback,
 )
@@ -53,22 +53,24 @@ def check_dataset(checkout, tmp):
 
 
 
-def check_operator_home(tmp):
-    """The jail of a trial refuses the state directory of the operator."""
+def check_denied_answers(tmp):
+    """The jail of a trial refuses the state directory of the operator and each answer directory."""
     operator = str((Path.home() / ".vis").resolve())
+    jobs = tmp.resolve() / "deny-jobs"
     trial = tmp / "deny-trial"
     (trial / ".vis").mkdir(parents=True)
     rules = {"deny_read": [".vis"], "deny_write": [".vis"]}
     (trial / ".vis/config.yml").write_text(json.dumps({"jail": {"enabled": True, "filesystem": rules}}))
-    deny_operator_home(trial)
-    deny_operator_home(trial)
-    expected = {"deny_read": [".vis", operator], "deny_write": [".vis", operator]}
+    deny_answers(trial, jobs)
+    deny_answers(trial, jobs)
+    expected = {"deny_read": [".vis", operator, str(jobs)], "deny_write": [".vis", operator, str(jobs)]}
     assert load(trial / ".vis/config.yml")["jail"]["filesystem"] == expected
-    try:
-        deny_operator_home(Path(operator) / "scratch/trial")
-    except ValueError:
-        return
-    raise AssertionError("A trial workspace in the operator home must be refused")
+    for inside in (Path(operator) / "scratch/trial", jobs / "job/trial"):
+        try:
+            deny_answers(inside, jobs)
+        except ValueError:
+            continue
+        raise AssertionError(f"A trial workspace in {inside.parent} must be refused")
 
 
 def check_task(task, cp, tmp):
@@ -378,7 +380,7 @@ path.write_text(json.dumps({{'schema_version':'ATIF-v1.8', 'session_id':{SID!r},
 """, encoding="utf-8")
     agent = InspectionAgent(logs, model_name="openai/smoke", command=shlex.join([sys.executable, str(stub)]))
     agent.workspace = workspace
-    check_operator_home(tmp)
+    check_denied_answers(tmp)
     agent.kind = "block"
     agent.auth_home = None
     auth = tmp / "auth"
