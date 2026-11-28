@@ -265,6 +265,38 @@ def _blocks(transcript):
     return lines
 
 
+def _matches(result):
+    """The lines that a search found, each with the place to read more."""
+    words = result["search"]["words"]
+    query = " ".join(words)
+    blocks = result.get("view") == "blocks"
+    where = "code and output" if blocks else "requests and answers"
+    rows = result.get("matches") or []
+    count = result.get("match_count") or 0
+    if not count:
+        other = (
+            "Search requests and answers without view."
+            if blocks
+            else 'Add view="blocks" to search code and output.'
+        )
+        return [f'Search "{query}": no line of {where} holds one of the words. {other}']
+    held = result["search"]["matched_words"]
+    lines = [f'Search "{query}": {count} lines of {where}, newest turn first.']
+    if held < len(words):
+        lines = [
+            f'Search "{query}": no line of {where} holds every word. '
+            f"{count} lines hold {held} of {len(words)} words."
+        ]
+    for row in rows:
+        place = f"t{row['turn']}"
+        if row.get("iteration"):
+            place += f"/i{row['iteration']}/b{row['block']}"
+        lines.append(
+            f"{place} {row['part']} @{row['offset']}: " + _quoted(row["text"], 300)
+        )
+    return lines
+
+
 def _session(result):
     session = result.get("session") or {}
     ident = result.get("session_id") or session.get("id") or "?"
@@ -284,6 +316,8 @@ def _session(result):
         lines.append(f"Current turn: {current['status']}")
     if turn:
         lines.extend(_turn_detail(turn))
+    if result.get("search"):
+        lines.extend(_matches(result))
     for row in result.get("turns", []):
         status = _short_preview(row.get("outcome") or row.get("status"), 18)
         request = _short_preview(

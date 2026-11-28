@@ -1391,6 +1391,95 @@
                          (assoc :iteration (iteration-pointer env))))
        :next-offset (when (< (+ offset limit) (count turns)) (+ offset limit))})))
 
+(def ^:private search-piece-chars 300)
+
+(defn- search-words
+  "The words of a search: lower case, each word once, at most eight."
+  [query]
+  (into [] (comp (remove str/blank?) (distinct) (take 8))
+        (str/split (str/lower-case (str query)) #"\s+")))
+
+(defn- search-pieces
+  "The lines of `text` as `[index piece]` pairs, `index` in chars. A line of more than 300
+   characters splits at its sentence ends, then by length, so each match is short enough to print."
+  [^String text]
+  (let [line (re-matcher #"[^\r\n]+" text)]
+    ((fn step []
+       (lazy-seq
+         (when (.find line)
+           (let [start (.start line)
+                 row (.group line)]
+             (if (<= (count row) (long search-piece-chars))
+               (cons [start row] (step))
+               (let [part (re-matcher #".{1,300}?(?:(?<=[.!?])\s+|$)|.{1,300}" row)]
+                 (concat (loop [pieces []]
+                           (if (.find part)
+                             (recur (conj pieces [(+ start (.start part)) (.group part)]))
+                             pieces))
+                         (step)))))))))))
+
+(defn- search-hits
+  "The pieces of `text` that hold one or more of `words`. `:score` counts the words of a piece."
+  [words fields text]
+  (when-not (str/blank? text)
+    (keep (fn [[index piece]]
+            (let [low (str/lower-case piece)
+                  score (count (filter #(str/includes? low %) words))]
+              (when (pos? score)
+                (assoc fields :score score :index index :source text :text (str/trim piece)))))
+          (search-pieces text))))
+
+(defn- search-sources
+  "The texts of `turn` that a search reads, as `[fields text]` pairs: the request and the final
+   answer, or with `blocks?` the code, the output and the error of each block."
+  [db blocks? turn]
+  (let [at {:turn (:position turn)}
+        tid (:id turn)]
+    (if blocks?
+      (for [iteration (get (persistance/db-list-session-turns-iterations
+                             db [tid] {:request-health? false})
+                           (str tid))
+            [idx form] (map-indexed vector (:forms iteration))
+            [part text] [[:code (:src form)] [:stdout (:stdout form)]
+                         [:error (error-text (:error form))]]
+            :when (string? text)]
+        [(assoc at :iteration (:position iteration) :block (inc (long idx)) :part part) text])
+      ;; A Council turn has its attributed input, never the Council instruction.
+      [[(assoc at :part :request)
+        (if (or (= :council (:request-kind turn)) (:council turn))
+          (get-in turn [:council :content])
+          (:user-request turn))]
+       [(assoc at :part :answer) (saved-answer turn)]])))
+
+(defn- session-search
+  "The lines of `turns` that hold the words of the search, newest turn first. A match holds
+   every word. If no line holds every word, the lines with the most words match. One pass keeps
+   only the rows of the requested page."
+  [db opts turns]
+  (let [words (search-words (get opts "search"))
+        blocks? (= "blocks" (get opts "view"))
+        offset (long (page-offset opts))
+        end (+ offset (long (page-limit opts 10 50)))
+        best (reduce (fn [best hit]
+                       (let [score (long (:score hit))
+                             top (long (:score best))]
+                         (cond (< score top) best
+                               (> score top) {:score score :rows [hit] :total 1}
+                               :else (cond-> (update best :total inc)
+                                       (< (count (:rows best)) end) (update :rows conj hit)))))
+                     {:score 0 :rows [] :total 0}
+                     (for [turn (rseq (vec turns))
+                           [fields text] (search-sources db blocks? turn)
+                           hit (search-hits words fields text)]
+                       hit))]
+    {:search {:words words :matched-words (:score best)}
+     :matches (mapv (fn [{:keys [^String source index] :as row}]
+                      (assoc (dissoc row :score :index :source)
+                        :offset (.codePointCount source 0 (int index))))
+                    (drop offset (:rows best)))
+     :match-count (:total best)
+     :next-offset (when (> (long (:total best)) end) end)}))
+
 (defn- session-children [db target-id]
   (when target-id
     (mapv (fn [child]
@@ -1522,8 +1611,8 @@
      :next-offset (when (> (count refs) limit) (+ (page-offset opts) limit))}))
 
 (def ^:private view-selectors
-  {"index" ["turn" "offset" "limit"]
-   "blocks" ["turn" "iteration" "block" "offset" "limit"]
+  {"index" ["turn" "offset" "limit" "search"]
+   "blocks" ["turn" "iteration" "block" "offset" "limit" "search"]
    "diagnosis" ["turn"]
    "usage" ["turn"]
    "council" ["turn" "iteration" "offset" "limit"]
@@ -1540,10 +1629,13 @@
                                  (when (and (some? value) (not (and (integer? value) (pos? value))))
                                    key)))
                              ["turn" "iteration" "block" "limit"])
-          offset (get opts "offset")]
+          offset (get opts "offset")
+          search (get opts "search")]
       (cond (seq bad-keys) (str "View " view " does not accept " (str/join ", " (sort bad-keys))
                                 ". Use " (str/join ", " allowed) ".")
             bad-position (str bad-position " must be a positive integer.")
+            (and (some? search) (or (not (string? search)) (empty? (search-words search))))
+            "search must have at least one word."
             (and (some? offset) (not (and (integer? offset) (not (neg? offset)))))
             "offset must be a non-negative integer."))
     "Unknown session view. See doc(read_session)."))
@@ -1558,6 +1650,7 @@
          session (when target-id (safe-call #(persistance/db-get-session db target-id) nil))
          view (or (get opts "view") "index")
          position (get opts "turn")
+         search (get opts "search")
          error (selector-error view opts)
          turns (when (and target-id (not error)
                           (or position (contains? #{"index" "blocks" "full" "council"} view)))
@@ -1570,10 +1663,10 @@
                  :view view
                  :session-id (or target-id wanted)
                  :session (when session (session-summary db session turn-count))}
-         children (when (and (not error) (or (= "council" view) (= "index" view)))
+         children (when (and (not error) (not search) (or (= "council" view) (= "index" view)))
                     (session-children db target-id))]
      (merge result
-            (when (and (seq selected) (not= "index" view)) {:selected-turn position})
+            (when (and (seq selected) (or search (not= "index" view))) {:selected-turn position})
             (when (or (seq children) (= "council" view)) {:children (or children [])})
             (cond
               error {:error error}
@@ -1588,22 +1681,24 @@
                                                    (foundation-diagnose env target-id turns position)
                                                    (foundation-diagnose env target-id)) {}))
                     usage (fn [data] (safe-call #(foundation-usage-data env (or target-id wanted) data position) {}))]
-                (case view
-                  "index" (session-read-index env target-id opts turns)
-                  "blocks" {:transcript (model-transcript opts
-                                                          {:turns (mapv (partial transcript/build-model-turn db (get opts "iteration"))
-                                                                        (or selected turns))})}
-                  "diagnosis" {:diagnosis (diagnose)}
-                  "usage" {:usage (usage (when target-id (history)))}
-                  "events" (session-read-events target-id opts turns)
-                  "council" (session-read-council db target-id opts turns)
-                  "full" (let [data (history)]
-                           (cond-> {:diagnosis (diagnose)
-                                    :turn-retries (safe-call #(retries-by-turn env (or selected turns)) {})
-                                    :usage (usage data)
-                                    :transcript (model-transcript opts data)}
-                             (not position) (assoc :current-turn (lean-current-turn env target-id turns)
-                                                   :session-forks (safe-call #(foundation-session-forks env target-id) [])))))))))))
+                (if search
+                  (session-search db opts (or selected turns))
+                  (case view
+                    "index" (session-read-index env target-id opts turns)
+                    "blocks" {:transcript (model-transcript opts
+                                                            {:turns (mapv (partial transcript/build-model-turn db (get opts "iteration"))
+                                                                          (or selected turns))})}
+                    "diagnosis" {:diagnosis (diagnose)}
+                    "usage" {:usage (usage (when target-id (history)))}
+                    "events" (session-read-events target-id opts turns)
+                    "council" (session-read-council db target-id opts turns)
+                    "full" (let [data (history)]
+                             (cond-> {:diagnosis (diagnose)
+                                      :turn-retries (safe-call #(retries-by-turn env (or selected turns)) {})
+                                      :usage (usage data)
+                                      :transcript (model-transcript opts data)}
+                               (not position) (assoc :current-turn (lean-current-turn env target-id turns)
+                                                     :session-forks (safe-call #(foundation-session-forks env target-id) []))))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Strings-only boundary egress. read_session / get_session / list_sessions
@@ -1752,6 +1847,7 @@
      :tag :observation
      :call {:opt-pos ["target"] :rest :auto}
      :params [{:name "target"} {:name "view" :note "index, blocks, diagnosis, usage, council, events or full"}
+              {:name "search" :note "words to find in one line"}
               {:name "turn"} {:name "iteration"} {:name "block"} {:name "offset"} {:name "limit"}]
      :description
      (str "Read one session. With `introspection` off, pass your parent session ID from "
@@ -1762,6 +1858,12 @@
      (str "A map with `session`, `session_id`, `view`, and the selected data. "
           "`index` lists six turn previews by default, newest first. Use `turn=N` for one `turn` with its request, "
           "`answer`, `answer_chars`, `answer_next_offset`, and iteration summaries. "
+          "`search=\"words\"` gives `matches`: each line of a request or an answer that holds every "
+          "word, newest turn first, with `turn`, `part`, `text` and `offset`. With `view=\"blocks\"` "
+          "it searches code and output, and a match also has `iteration` and `block`. If no line "
+          "holds every word, the lines with the most words match (`search.matched_words`). "
+          "`match_count` counts all matches, and `offset` and `limit` page them (10 by default). "
+          "Read around a match with `turn=N, offset=K`. "
           "`blocks` reads `transcript.turns[].iterations[].blocks[]`. Select one block with "
           "`turn=N, iteration=K, block=B`. Use `limit=stdout_chars` to read all stdout into a "
           "variable, then filter it or write it to a file. Do not print large output. "
@@ -1859,7 +1961,7 @@
     "- For a missing fact, start with `print(await read_session(id, turn=N))`. It shows the request and its Council entries, the final answer, the steps, and the selected and actual model. A text in quotes is exact and complete. Read a field by key only when the print omits it. Use `view=\"events\"` only for delivery, retry, Task or provider-wait evidence. Gateway logs are not in a session read.\n"
     "- This session's conversation is already in front of you. Use `view=\"usage\"` or `view=\"diagnosis\"` for data the conversation cannot hold. Usage tool rows overlap: do not sum them.\n"
     "- A read does not restore a fold. To recover one fact that a gist omits, first name the fact and its `tN/iK` scope. Then use `view=\"blocks\"` with `turn=N, iteration=K` for code, stdout or errors. Reuse the result unless you need newer evidence.\n"
-    "- Find a session with `await list_sessions(search=\"…\")`. Read turn previews with `read_session(id)`. For one block, add `view=\"blocks\", turn=N, iteration=K, block=B`. Use one search round.\n"
+    "- Find a session with `await list_sessions(search=\"…\")`. Read turn previews with `read_session(id)`. Find a fact in a session with `read_session(id, search=\"words\")`: it gives the matching lines of requests and answers with their turn, and with `view=\"blocks\"` those of code and output. For one block, add `view=\"blocks\", turn=N, iteration=K, block=B`. Use one search round.\n"
     "- The snippets `request_snippet` and `reply_snippet` are optional. Read them with `row.get(\"request_snippet\")` and `row.get(\"reply_snippet\")`; these return None for an absent field.\n"
     "- A session id copied from the TUI or the companion app has the form `vis_session_id#<uuid>`, which marks a Vis session. Pass it unchanged, or the bare id, to `read_session` or `get_session`.\n"
     "- Filter in `py3`; print the fields the question needs.\n"))

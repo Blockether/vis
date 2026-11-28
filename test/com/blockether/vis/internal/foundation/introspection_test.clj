@@ -147,6 +147,46 @@
             (expect (= "turn must be a positive integer."
                        (get (:result (introspection/read-session env {"turn" false})) "error"))))
           (finally (persistance/db-dispose-connection! db)))))
+  (it "finds one line of a long answer by its words, with the turn and the offset"
+      ;; #520: a child read the turn list, the turn and then all 17,080 characters of the answer
+      ;; to find one sentence.
+      (let [db (persistance/db-create-connection! :memory)]
+        (try
+          (let [sid (h/store-session! db {:channel :tui :title "Release review"})
+                minute #(str "Release board minute " % ": no objection.")
+                fact "The release board approved the transfer value: VIOLET-9231-ORBIT."
+                answer (str/join "\n" (concat (map minute (range 90)) [fact] (map minute (range 90 180))))
+                tid (persistance/db-store-session-turn!
+                      db {:parent-session-id sid :status :running
+                          :user-request "Which transfer value did the release board approve?"})
+                _ (h/store-iteration! db {:session-turn-id tid :code "print(board)"
+                                          :forms [{:src "print(board)"
+                                                   :stdout "freight 7\nvalue of freight: 12 crates\n"}]})
+                _ (persistance/db-update-session-turn!
+                    db tid {:status :done :content [{"type" "prose" "markdown" answer}]})
+                read #(:result (introspection/read-session {:db-info db} sid %))
+                found (read {"search" "Transfer value APPROVED"})
+                expected (get session-read-fixture "search")
+                offset (get-in found ["matches" 0 "offset"])
+                bindings (extension/builtin-sandbox-bindings (constantly {:session-id sid :db-info db}))]
+            (expect (= expected (select-keys found (keys expected))))
+            ;; The offset of a match reads the answer from that line.
+            (expect (str/starts-with? (get-in (read {"turn" 1 "offset" offset}) ["turn" "answer"]) fact))
+            ;; No line has every word: the lines with the most words match.
+            (let [most (read {"search" "transfer value orbit crates"})]
+              (expect (= [3 [fact]] [(get-in most ["search" "matched_words"])
+                                     (mapv #(get % "text") (get most "matches"))])))
+            (expect (= [{"turn" 1 "iteration" 1 "block" 1 "part" "stdout" "offset" 10
+                         "text" "value of freight: 12 crates"}]
+                       (get (read {"view" "blocks" "search" "freight crates"}) "matches")))
+            (expect (= "search must have at least one word." (get (read {"search" " "}) "error")))
+            (tpc/with-own [ctx bindings nil {:session-id sid}]
+              (let [result (env-python/run-python-block
+                             ctx "print(await read_session(search='transfer value approved'))")]
+                (expect (nil? (:error result)))
+                (expect (str/includes? (:stdout result)
+                                       (str "t1 answer @" offset ": \"" fact "\""))))))
+          (finally (persistance/db-dispose-connection! db)))))
   (it "reads a large block in one call and reports that no slice remains"
       (let [db (persistance/db-create-connection! :memory)]
         (try

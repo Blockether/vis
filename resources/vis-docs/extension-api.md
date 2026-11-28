@@ -1830,6 +1830,15 @@ Use `view="blocks"` with `turn`, `iteration`, and `block` to read one block. Set
 `stdout_chars` if you need all its output. Store the result in a variable, then filter the output
 or write it to a file. The block is in `transcript["turns"][0]["iterations"][0]["blocks"][0]`.
 
+Use `search="words"` to find a fact without a read of each turn. The result has `matches`: each
+line of a request or a final answer that holds every word, newest turn first. A match has `turn`,
+`part`, `text`, and `offset`. With `view="blocks"`, the search reads the code and the output of the
+blocks, and a match also has `iteration` and `block`.
+
+If no line holds every word, the lines with the most words match, and `search["matched_words"]` is
+that number of words. `match_count` is the number of all matches. Use `offset` and `limit` to read
+the next matches.
+
 Use `view="council"` for Council entries and child results. Use `view="events"` for journal events
 and retained sequence coverage. Use `view="diagnosis"` for failures and `view="usage"` for costs
 and routes. Use `view="full"` only when you need the transcript and diagnostics together.

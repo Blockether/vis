@@ -1263,7 +1263,7 @@
   (it "describes closed session and agent calls without imaginary keyword options"
       (let [sigs (extension/sandbox-symbol-signatures)]
         (doseq [[sym expected] {'read-session
-                                "(target=None, *, view=..., turn=..., iteration=..., block=..., offset=..., limit=..., **kwargs)"
+                                "(target=None, *, view=..., search=..., turn=..., iteration=..., block=..., offset=..., limit=..., **kwargs)"
                                 'get-session "(target=None)"
                                 'list-sessions "(search=None, *, limit=..., cursor=..., **kwargs)"
                                 'council.run "(tasks)"}]

@@ -21,5 +21,25 @@
   },
   "last_page": {
     "next_offset": null
+  },
+  "search": {
+    "search": {
+      "words": [
+        "transfer",
+        "value",
+        "approved"
+      ],
+      "matched_words": 3
+    },
+    "matches": [
+      {
+        "turn": 1,
+        "part": "answer",
+        "offset": 3500,
+        "text": "The release board approved the transfer value: VIOLET-9231-ORBIT."
+      }
+    ],
+    "match_count": 1,
+    "next_offset": null
   }
 }

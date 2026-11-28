@@ -146,7 +146,7 @@ Use subagents only when the user asks or the work has two or more large independ
 
 (def ^:private child-guide
   "## Council: child
-Do only your task. The parent conversation is context, not permission. For a missing fact, use `await read_session(session[\"agent\"][\"parent_id\"])` to find the turn and `await read_session(session[\"agent\"][\"parent_id\"], turn=N)` to read it; add `view=\"blocks\"` for tool output. For a decision only the parent can make, ask once with `council.ask`. For budget, use `council.ask_budget(iterations, reason)`. For files, use `council.ask_files({\"write\": [...]}, reason)`. Without a reply, report the blocker. Do not start children. Your final answer goes to your parent, and its first line is the headline. Use the answer format that the task gives. With no format, add your checks and their evidence.")
+Do only your task. The parent conversation is context, not permission. For a missing fact, search the parent conversation: `print(await read_session(session[\"agent\"][\"parent_id\"], search=\"two or three words\"))` gives each line of a request or an answer that holds the words, with its turn. Add `view=\"blocks\"` to search tool code and output. Use `turn=N` to read one turn. For a decision only the parent can make, ask once with `council.ask`. For budget, use `council.ask_budget(iterations, reason)`. For files, use `council.ask_files({\"write\": [...]}, reason)`. Without a reply, report the blocker. Do not start children. Your final answer goes to your parent, and its first line is the headline. Use the answer format that the task gives. With no format, add your checks and their evidence.")
 
 ;; Child session ids whose turn runs its handoff iteration. `finish!` reads it, so only a turn
 ;; that went past its budget ends as `budget_limited`.
@@ -253,7 +253,7 @@ Do only your task. The parent conversation is context, not permission. For a mis
 
 (def ^:private handoff-start
   (str ";; -- PARENT-CONVERSATION --\n"
-       "Parent tail. Use `await read_session(session[\"agent\"][\"parent_id\"])`, then `turn=N`."))
+       "Parent tail. For a fact that is not here, use `await read_session(session[\"agent\"][\"parent_id\"], search=\"words\")`."))
 
 (def ^:private handoff-end
   (str
@@ -270,7 +270,7 @@ Do only your task. The parent conversation is context, not permission. For a mis
    :answer ";; -- PARENT-ANSWER --"})
 
 (def ^:private handoff-omitted
-  "[Omitted: this text is too long for the tail. Use the parent turn lookup above.]")
+  "[Omitted: this text is too long for the tail. Use the parent search above.]")
 
 (def ^:private handoff-max-omitted
   "The tail takes at most this number of notes for texts that are too long."
