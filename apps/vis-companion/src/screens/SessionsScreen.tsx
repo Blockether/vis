@@ -2092,13 +2092,6 @@ export function SessionsScreen({
 
   const showStrip = machines.length > 0;
 
-  // The footer's count is the GATEWAY's own (`machineCounts`), never a count of the
-  // rows this device holds.
-  const fleetSessions = machines.reduce(
-    (total, machine) => total + (tallies.get(machineKey(machine.conn))?.sessions ?? 0),
-    0,
-  );
-
   // ONE VERB, ONE PLACE: the strip beside the switch, on the row that names the
   // machine it adds a project to (`ui.test.tsx` counts the call site).
   const projectsVerb =
@@ -2453,27 +2446,13 @@ export function SessionsScreen({
             <span>Reading sessions...</span>
           </footer>
         )}
-        {/* THE DESK'S OWN FOOTER, and it says only what is true here: `C-x s s` opens the
-            fleet search from anywhere, a field included (`CommandSurface`), and the count is the
-            gateway's. The sidebar has room for a footer without spending a row of the
-            list on it. */}
+        {/* THE DESK'S OWN FOOTER shows one key: `C-x p` opens the palette, and the palette
+            finds every command, search included. The header glass also shows the search key.
+            The list shows the session counts, so the footer does not show them again. */}
         {isDesk && (
-          <footer className="flex items-center justify-between gap-3 border-t border-dialog-edge bg-panel-2 px-4 py-1.5 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint">
-            <span className="flex items-center gap-1.5">
-              <kbd className="border border-dialog-edge px-1 font-mono text-chip normal-case">
-                C-x s s
-              </kbd>
-              Search
-              <kbd className="ml-1.5 border border-dialog-edge px-1 font-mono text-chip normal-case">
-                C-x p
-              </kbd>
-              Commands
-            </span>
-            <span className="tabular-nums">
-              {machines.length > 1
-                ? `${fleetSessions} sessions · ${machines.length} machines`
-                : `${fleetSessions} ${fleetSessions === 1 ? 'session' : 'sessions'}`}
-            </span>
+          <footer className="flex items-center justify-center gap-1.5 border-t border-dialog-edge bg-panel-2 px-4 py-1.5 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint">
+            <kbd className="border border-dialog-edge px-1 font-mono text-chip normal-case">C-x p</kbd>
+            Commands
           </footer>
         )}
       </div>
