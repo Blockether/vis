@@ -2863,7 +2863,7 @@
        "`sh.logs(0, lines=10)` the first ten; `next(page)` reads on. Read the log again for new output: "
        "do not rerun the command. `wait(sh, timeout=2)` waits up to a limit and does not "
        "cancel; `sh.cancel()` stops the process. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
-       "`await shell(op=\"attach\", id=alias)` gets a live handle again. Use `run(cmd)` if you only need the result.\n\n"
+       "`await shell(op=\"attach\", id=alias)` gets a live handle again. Use `run_command(cmd)` if you only need the result.\n\n"
        "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. "
        "For a secret in `env`, use a source map with a `keychain`, `env`, `dotenv` or `command` key; "
        "a literal stays in the transcript, and `None` unsets a variable.")
@@ -2946,7 +2946,7 @@
   [env]
   (when (shell-enabled? env)
     (str "## Shell\n"
-         "`r = run(cmd)` returns the finished result. Print `r.exit` and the part of `r.out` that you need. "
+         "`r = run_command(cmd)` returns the finished result. Print `r.exit` and the part of `r.out` that you need. "
          "Use `sh = await shell(cmd)` for a live handle. See `doc('shell')`. Use Python for file and data work.")))
 
 (defn shell-attach-command

@@ -17,7 +17,7 @@ def __vis_install_command_wait__():
                 raise ValueError("timeout must be a finite, nonnegative number of seconds")
         return timeout
 
-    async def run_command(cmd, cwd, timeout):
+    async def finish(cmd, cwd, timeout):
         # Give each run its own process, even if the same command already runs.
         sh = await scope["shell"](cmd, cwd=cwd, id=f"run-{uuid4().hex}")
         if timeout is None:
@@ -34,20 +34,20 @@ def __vis_install_command_wait__():
             raise
 
     def _run(cmd, cwd, timeout):
-        return drive(run_command(cmd, cwd, timeout))
+        return drive(finish(cmd, cwd, timeout))
 
-    def run(cmd, cwd=None, timeout=None):
+    def run_command(cmd, cwd=None, timeout=None):
         """Run one command to its exit. Return the shell result (`status`, `exit`, `out`, `log_path`).
 
         `cwd` is a path or None. `timeout` is in seconds after the process starts;
         at that limit, stop the process and raise TimeoutError. Stop also ends the
         process. A nonzero exit code is data. Use shell() for a live handle.
-        `a, b = gather(run(cmd_a), run(cmd_b))` runs both commands in parallel.
+        `a, b = gather(run_command(cmd_a), run_command(cmd_b))` runs both commands in parallel.
         """
         if not isinstance(cmd, str):
-            raise TypeError("run takes one string command")
+            raise TypeError("run_command takes one string command")
         args = (cmd, None if cwd is None else fsdecode(cwd), check_timeout(timeout))
-        return deferred(_run, args, {}, "run")
+        return deferred(_run, args, {}, "run_command")
 
     def _wait(handles, timeout):
         if timeout == 0:
@@ -77,9 +77,9 @@ def __vis_install_command_wait__():
 
     bind(wait, "(handles, timeout=None)")
     if callable(scope.get("shell")):
-        bind(run, "(cmd, cwd=None, timeout=None)")
+        bind(run_command, "(cmd, cwd=None, timeout=None)")
     else:
-        scope.pop("run", None)
+        scope.pop("run_command", None)
 
 
 __vis_install_command_wait__()
