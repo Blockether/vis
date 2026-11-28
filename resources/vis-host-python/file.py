@@ -7,7 +7,6 @@ def __vis_install_file__():
     from re import compile as compile_pattern
 
     newline = compile_pattern(r"\r\n|\r|\n")
-    omitted = object()
 
     def _decode(data, path):
         try:
@@ -134,14 +133,14 @@ def __vis_install_file__():
                 previous = n
         return __VisResultStr__("\n".join(output) or "No changed lines to show.")  # noqa: F821
 
-    def edit(path, old, new=omitted):
+    def edit(path, old, new=None):
         """edit(path, old, new) or edit(path, [(old, new), ...]) edits a UTF-8 file.
 
         Each old must occur once in the original and must not overlap another old.
         On a match error, nothing is written. Returns a bounded preview of changed
         lines. The file must exist; use Path.write_text to create a file.
         """
-        if new is omitted:
+        if new is None:
             if not isinstance(old, (list, tuple)) or not old:
                 raise TypeError("edit: supply old and new text or a list of (old, new) pairs")
             changes = old

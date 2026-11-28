@@ -290,7 +290,7 @@ def __vis_harvest__(modules, names):
                                         (str/replace stem "_" "-"))))))
                  set)]
 
-        (expect (= 2 (count expected)))
+        (expect (= 3 (count expected)))
         ;; A namespace of another name can lend a shim too, as the MCP client does.
         (expect (empty? (remove listed expected)))))
   (it "stores one unique flat record for every documented name"
@@ -300,8 +300,8 @@ def __vis_harvest__(modules, names):
             names
             (map :name entries)]
 
-        (expect (= 3 (count (registered-shims))))
-        (expect (= 6 (count entries)))
+        (expect (= 4 (count (registered-shims))))
+        (expect (= 8 (count entries)))
         ;; Unique ACROSS packs, not merely within one: `apropos` answers the first
         ;; record to claim a name, so two packs claiming one name would hide a symbol.
         (expect (= (count names) (count (distinct names))))
