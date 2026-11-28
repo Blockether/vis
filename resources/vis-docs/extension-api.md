@@ -1836,8 +1836,8 @@ line of a request or a final answer that holds every word, newest turn first. A 
 blocks, and a match also has `iteration` and `block`.
 
 If no line holds every word, the lines with the most words match, and `search["matched_words"]` is
-that number of words. `match_count` is the number of all matches. Use `offset` and `limit` to read
-the next matches.
+that number of words. `search["turns"]` is the number of turns that the search read. `match_count`
+is the number of all matches. Use `offset` and `limit` to read the next matches.
 
 Use `view="council"` for Council entries and child results. Use `view="events"` for journal events
 and retained sequence coverage. Use `view="diagnosis"` for failures and `view="usage"` for costs

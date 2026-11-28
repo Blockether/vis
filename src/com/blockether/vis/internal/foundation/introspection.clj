@@ -1472,7 +1472,7 @@
                            [fields text] (search-sources db blocks? turn)
                            hit (search-hits words fields text)]
                        hit))]
-    {:search {:words words :matched-words (:score best)}
+    {:search {:words words :matched-words (:score best) :turns (count turns)}
      :matches (mapv (fn [{:keys [^String source index] :as row}]
                       (assoc (dissoc row :score :index :source)
                         :offset (.codePointCount source 0 (int index))))
@@ -1862,6 +1862,7 @@
           "word, newest turn first, with `turn`, `part`, `text` and `offset`. With `view=\"blocks\"` "
           "it searches code and output, and a match also has `iteration` and `block`. If no line "
           "holds every word, the lines with the most words match (`search.matched_words`). "
+          "`search.turns` is the number of turns that the search read. "
           "`match_count` counts all matches, and `offset` and `limit` page them (10 by default). "
           "Read around a match with `turn=N, offset=K`. "
           "`blocks` reads `transcript.turns[].iterations[].blocks[]`. Select one block with "
@@ -1961,7 +1962,7 @@
     "- For a missing fact, start with `print(await read_session(id, turn=N))`. It shows the request and its Council entries, the final answer, the steps, and the selected and actual model. A text in quotes is exact and complete. Read a field by key only when the print omits it. Use `view=\"events\"` only for delivery, retry, Task or provider-wait evidence. Gateway logs are not in a session read.\n"
     "- This session's conversation is already in front of you. Use `view=\"usage\"` or `view=\"diagnosis\"` for data the conversation cannot hold. Usage tool rows overlap: do not sum them.\n"
     "- A read does not restore a fold. To recover one fact that a gist omits, first name the fact and its `tN/iK` scope. Then use `view=\"blocks\"` with `turn=N, iteration=K` for code, stdout or errors. Reuse the result unless you need newer evidence.\n"
-    "- Find a session with `await list_sessions(search=\"…\")`. Read turn previews with `read_session(id)`. Find a fact in a session with `read_session(id, search=\"words\")`: it gives the matching lines of requests and answers with their turn, and with `view=\"blocks\"` those of code and output. For one block, add `view=\"blocks\", turn=N, iteration=K, block=B`. Use one search round.\n"
+    "- Find a session with `await list_sessions(search=\"…\")`. Read turn previews with `read_session(id)`. Find a fact in a session with `read_session(id, search=\"words\")`: it gives the matching lines of requests and answers with their turn, and with `view=\"blocks\"` those of code and output. Give each word of the fact that you know: more words give fewer lines. For one block, add `view=\"blocks\", turn=N, iteration=K, block=B`. Use one search round.\n"
     "- The snippets `request_snippet` and `reply_snippet` are optional. Read them with `row.get(\"request_snippet\")` and `row.get(\"reply_snippet\")`; these return None for an absent field.\n"
     "- A session id copied from the TUI or the companion app has the form `vis_session_id#<uuid>`, which marks a Vis session. Pass it unchanged, or the bare id, to `read_session` or `get_session`.\n"
     "- Filter in `py3`; print the fields the question needs.\n"))

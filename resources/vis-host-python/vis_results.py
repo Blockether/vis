@@ -281,7 +281,12 @@ def _matches(result):
         )
         return [f'Search "{query}": no line of {where} holds one of the words. {other}']
     held = result["search"]["matched_words"]
-    lines = [f'Search "{query}": {count} lines of {where}, newest turn first.']
+    turns = result["search"]["turns"]
+    where += f" in {turns} turn" + ("s" if turns != 1 else "")
+    noun = "line" if count == 1 else "lines"
+    lines = [f'Search "{query}": {count} {noun} of {where}, newest turn first.']
+    if count > len(rows):
+        lines[0] += f" {len(rows)} of them follow: add a word of the fact for fewer lines."
     if held < len(words):
         lines = [
             f'Search "{query}": no line of {where} holds every word. '
