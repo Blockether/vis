@@ -4,6 +4,8 @@
                    :register com.blockether.vis.internal.foundation.shim-attach/register!}
                   {:apropos "META-INF/vis/apropos/shim-ls.edn"
                    :register com.blockether.vis.internal.foundation.shim-ls/register!}
+                  {:apropos "META-INF/vis/apropos/shim-file.edn"
+                   :register com.blockether.vis.internal.foundation.shim-file/register!}
                   {:apropos "META-INF/vis/apropos/mcp.edn"
                    :register com.blockether.vis.internal.foundation.mcp.core/register!}
                   com.blockether.vis.internal.foundation.harness.core/register!

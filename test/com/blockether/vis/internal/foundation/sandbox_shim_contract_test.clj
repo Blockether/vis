@@ -62,7 +62,7 @@
                  ;; vacuous. A door is a capability the HOST performs, so this set is
                  ;; closed and small — anything a wheel can serve is pip's job, not a
                  ;; shim's.
-                 (expect (= #{"shim_attach.clj" "shim_ls.clj"}
+                 (expect (= #{"shim_attach.clj" "shim_file.clj" "shim_ls.clj"}
                             (set (map (fn [^File f]
                                         (.getName f))
                                       (shim-ns-files))))))
