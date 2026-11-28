@@ -1066,7 +1066,8 @@ The arguments of `vis.Automation` have these rules:
 `run(ctx)` receives `{"automation", "run", "session_id", "workspace_root", "project_root"}`.
 `automation` has `id`, `name`, and `key`. `run` has `id`, `trigger_kind`, and `request`. Vis
 calls `run` in the session of the run, as it does for a slash command. So `vis.session`,
-`vis.tools`, `vis.sessions`, and `vis.run_session(...)` work. To ask a model, call `vis.run_session(...)`.
+`vis.tools`, and `vis.sessions` work. To ask a model, call
+`vis.sessions.create().run(request)`.
 
 The return value sets the result of the run:
 
@@ -1851,7 +1852,7 @@ There, use the SDK client.
 
 ## Create and control sessions
 
-Use `vis.sessions`, `vis.run_session`, and `vis.session` when your extension must start work in other
+Use `vis.sessions` and `vis.session` when your extension must start work in other
 sessions. These calls return the `Session` handles of the [Sessions API](sessions-api.md).
 
 ```python
@@ -1860,7 +1861,7 @@ import blockether.vis.extension as vis
 
 def second_opinion(question: str) -> str:
     """Ask a new independent session and return its answer."""
-    turn = vis.run_session(question, timeout=300)
+    turn = vis.sessions.create().run(question, timeout=300)
     return turn["content"] if turn["status"] == "completed" else turn["status"]
 
 
@@ -1888,16 +1889,16 @@ def start_review(path: str) -> str:
 - `vis.sessions.export(session_id=None)` returns a
   [snapshot](sessions-api.md#save-and-restore-a-session-snapshot) of the bound session or of
   `session_id`. `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores one.
-- `vis.run_session(request, ...)` creates a session and runs one turn in it. It takes the
-  arguments of `Agent.run`, also `response_model`. Without `response_model`, check the `status`
-  of the turn.
+- `vis.sessions.create().run(request, ...)` creates a session and runs one turn in it. `run`
+  takes the arguments of `Agent.run`, also `response_model`. Without `response_model`, check the
+  `status` of the turn.
 - `vis.speech` speaks text, transcribes audio, and adds, changes, or removes voices. It has the
   methods of `client.speech` in the [Speech API](speech-api.md#use-speech-in-an-extension).
 
 Each turn of a new session costs model tokens. [Choose the model of a
 session](sessions-api.md#choose-the-model-of-a-session) shows the model list with prices and
 limits. The host records your extension as the origin of each session that it creates.
-Set `is_child=True` in `vis.sessions.create` or `vis.run_session` to create a child of the bound
+Set `is_child=True` in `vis.sessions.create` to create a child of the bound
 session instead of an independent session.
 
 ### Where each call works

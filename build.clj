@@ -864,7 +864,7 @@
 
 (def ^:private sdk-runtime-packages
   "The `vis-agent` dependencies that `blockether.vis.engine` imports. An extension that uses
-   `vis.sessions`, `vis.run_session` or `vis.council` needs them, so the sidecar ships them (#405)."
+   `vis.sessions` or `vis.council` needs them, so the sidecar ships them (#405)."
   #{"jsonschema" "pydantic" "referencing"})
 
 (defn- sdk-runtime-specs
