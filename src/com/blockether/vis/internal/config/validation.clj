@@ -473,10 +473,14 @@
              nil))))
      (get-in config ["workspace" "filesystem"] []))))
 
-(def vis-home-entry
-  "The implicit session-state root, excluded from default search."
+(defn vis-home-entry
+  "The implicit session-state root, excluded from default search. Its path is the
+   state directory of this Vis ([[paths/vis-home]]), so a Vis with its own
+   `VIS_HOME` gets no access to `~/.vis`. A function, read at runtime, so
+   native-image never folds the builder's home in."
+  []
   {"id" "vis-home"
-   "path" "~/.vis"
+   "path" (paths/abbreviate-home (paths/vis-home))
    "description" "Vis' own session folder — session DB, gateway event journals, state.yml, logs."
    "search" false})
 
@@ -493,13 +497,14 @@
     (= (norm a) (norm b))))
 
 (defn- with-vis-home
-  "Append the implicit `~/.vis` entry unless the catalog already declares that
+  "Append the implicit state directory entry unless the catalog already declares that
    path — an explicit entry stays the operator's (its id, description and access
    win)."
   [entries]
-  (if (some #(same-root? (get % "path") (get vis-home-entry "path")) entries)
-    (vec entries)
-    (conj (vec entries) vis-home-entry)))
+  (let [home (vis-home-entry)]
+    (if (some #(same-root? (get % "path") (get home "path")) entries)
+      (vec entries)
+      (conj (vec entries) home))))
 
 (defn admitted-workspace-entries
   "Applicable explicit catalog entries admitted by the configured jail, in order.

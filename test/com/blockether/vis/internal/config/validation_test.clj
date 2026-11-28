@@ -244,19 +244,20 @@
   config-policy-test
   (it
     "derives process-jail and network maps from the same string contract"
-    (expect (= {:disabled? false
-                :allow-read-write ["/opt/svar" "~/generated" "~/.m2" "~/.vis"]
-                :allow-read ["~/reference"]
-                :deny-read []
-                :deny-write []
-                :deny-exec []
-                :no-search ["~/.m2" "~/.vis"]
-                :inbound-ports [5273 8080]
-                :keychain? false
-                :path-descriptions {"/opt/svar" "a sibling repo"
-                                    "~/.m2" "maven cache"
-                                    "~/.vis" (get config-validation/vis-home-entry "description")}}
-               (config-validation/process-jail-config full-config)))
+    (let [{vis-home "path" description "description"} (config-validation/vis-home-entry)]
+      (expect (= {:disabled? false
+                  :allow-read-write ["/opt/svar" "~/generated" "~/.m2" vis-home]
+                  :allow-read ["~/reference"]
+                  :deny-read []
+                  :deny-write []
+                  :deny-exec []
+                  :no-search ["~/.m2" vis-home]
+                  :inbound-ports [5273 8080]
+                  :keychain? false
+                  :path-descriptions {"/opt/svar" "a sibling repo"
+                                      "~/.m2" "maven cache"
+                                      vis-home description}}
+                 (config-validation/process-jail-config full-config))))
     (expect (true? (:disabled? (config-validation/process-jail-config
                                  (assoc-in full-config ["jail" "enabled"] false)))))
     (expect (false? (:disabled? (config-validation/process-jail-config
@@ -320,7 +321,7 @@
       ;; DB, the gateway event journals and the logs, so Vis must reach its own
       ;; state even with an empty catalog or a live deny-by-omission jail.
       (let [vis-home
-            (get config-validation/vis-home-entry "path")
+            (get (config-validation/vis-home-entry) "path")
 
             bare
             (config-validation/process-jail-config {})
@@ -344,6 +345,21 @@
         ;; An explicit catalog entry for the same path wins (here: read-only).
         (expect (= [] (:allow-read-write explicit)))
         (expect (= ["~/.vis/"] (:allow-read explicit)))))
+  (it "grants the state directory of this Vis, not the home directory of the operator"
+      ;; #520: a benchmark trial ran with its own VIS_HOME and its agent still
+      ;; listed the log names in the real `~/.vis`.
+      (let [old
+            (System/getProperty "vis.home")
+
+            own
+            (str (System/getProperty "java.io.tmpdir") "/own-vis-home")]
+
+        (try (System/setProperty "vis.home" own)
+             (let [policy (config-validation/process-jail-config {})]
+               (expect (= [(.getAbsolutePath (java.io.File. own))] (:allow-read-write policy)))
+               (expect (= (:allow-read-write policy) (:no-search policy))))
+             (finally
+               (if old (System/setProperty "vis.home" old) (System/clearProperty "vis.home"))))))
   (it "redacts credentials from validation failures"
       (let [bad
             (assoc-in full-config ["providers" 0 "unknown"] true)
@@ -503,7 +519,7 @@
                                                        {:os "linux" :exists? #{"/"}})))))
   (it "the jail catalog keeps declaration order and drops what this host lacks"
       (let [pol (config-validation/process-jail-config cross-machine-config mac-env)]
-        (expect (= ["/" "/opt/mac" "/opt/stale" (get config-validation/vis-home-entry "path")]
+        (expect (= ["/" "/opt/mac" "/opt/stale" (get (config-validation/vis-home-entry) "path")]
                    (:allow-read-write pol)))
         (expect (= ["here" "mac-only" "stale"]
                    (mapv #(get % "id")
@@ -515,7 +531,7 @@
                      "jail" {"enabled" true "filesystem" {"allow" ["here" "nix" "maybe"]}})]
         ;; `nix`/`maybe` are declared but unmounted here: skipped, not fatal — the
         ;; same vis.yml has to work on every machine.
-        (expect (= ["/" (get config-validation/vis-home-entry "path")]
+        (expect (= ["/" (get (config-validation/vis-home-entry) "path")]
                    (:allow-read-write (config-validation/process-jail-config jailed mac-env))))
         ;; An id NO entry ever declared is still a hard config error.
         (expect (= :vis/invalid-config

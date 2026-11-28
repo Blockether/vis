@@ -91,8 +91,9 @@ jail:
   can stay in `allow` when its conditional entry does not apply. An unknown id is an error.
 - `search: false` keeps an allowed root out of default `grep` searches. An explicit path still
   works.
-- Vis also grants read and write access to `~/.vis` and keeps it out of default searches. Declare
-  `~/.vis` only to change that access.
+- Vis also grants read and write access to its state directory and keeps it out of default
+  searches. That directory is `~/.vis`, or the value of `VIS_HOME` when you set it. A Vis with its
+  own `VIS_HOME` gets no access to `~/.vis`. Declare the directory only to change that access.
 
 ### Runtime grants
 

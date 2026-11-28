@@ -284,7 +284,7 @@
       (expect (= [{"cwd" (in-home "demo") "description" "Sibling repo"}
                   {"cwd" (in-home ".m2") "description" "Maven cache" "no_search" true}
                   {"cwd" (in-home ".vis")
-                   "description" (get config-validation/vis-home-entry "description")
+                   "description" (get (config-validation/vis-home-entry) "description")
                    "no_search" true} {"cwd" (in-home "read-only") "mode" "read"}]
                  (one-list snapshot (.getPath project))))
       ;; The access block keeps only the rules.
