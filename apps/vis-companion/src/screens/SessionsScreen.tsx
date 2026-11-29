@@ -2324,7 +2324,7 @@ export function SessionsScreen({
   return (
     <section
       aria-label="Sessions"
-      className={`flex h-full min-h-0 w-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none ${isDesk ? '' : 'mx-auto max-w-[60rem] sm:px-6 sm:py-4'}`}
+      className={`flex h-full min-h-0 w-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none ${isDesk ? '' : 'mx-auto max-w-[60rem] sm:px-6 sm:pt-4'}`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (
@@ -2426,7 +2426,7 @@ export function SessionsScreen({
 
         <div
           ref={listRef}
-          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'sm:px-3 [scrollbar-gutter:stable]'}`}
+          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] pb-[calc(0.75rem+env(safe-area-inset-bottom))] ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
         >
           {sessions === null ? (
             <NavigatorSkeleton />
