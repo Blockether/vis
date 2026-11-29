@@ -136,13 +136,13 @@
                 :jvm-opts ["-XX:+IgnoreUnrecognizedVMOptions" "--enable-native-access=ALL-UNNAMED"
                            "--enable-preview" "--sun-misc-unsafe-memory-access=allow"]
                 :main-opts ["-m" "lazytest.main" "test-native"]}
-  ;; The gateway JVM, tuned for idle RSS: periodic GC plus the free ratios make G1 shrink toward
-  ;; the live set and uncommit (60s keeps each cycle's CPU blip rare), -Xmx5g is the same ceiling
-  ;; on every host so the pressure gates in internal.loop stay reachable, and string deduplication
-  ;; folds the retained transcript text onto shared arrays.
+  ;; The gateway JVM: periodic GC lets G1 uncommit when idle (60s keeps each cycle's CPU blip
+  ;; rare), -Xmx5g is the same ceiling on every host so the pressure gates in internal.loop stay
+  ;; reachable, and string deduplication folds the retained transcript text onto shared arrays.
+  ;; Keep the default heap free ratios (40/70): with 10/25 the old generation filled ~90% of the
+  ;; committed heap and G1 ran a marking cycle every 2s (measured 2026-11-29).
   :vis {:jvm-opts ["-XX:+IgnoreUnrecognizedVMOptions" "--enable-native-access=ALL-UNNAMED"
                    "--enable-preview" "--sun-misc-unsafe-memory-access=allow"
-                   "-XX:+G1PeriodicGCInvokesConcurrent" "-XX:G1PeriodicGCInterval=60000"
-                   "-XX:MinHeapFreeRatio=10" "-XX:MaxHeapFreeRatio=25" "-Xmx5g"
+                   "-XX:+G1PeriodicGCInvokesConcurrent" "-XX:G1PeriodicGCInterval=60000" "-Xmx5g"
                    "-XX:+UseStringDeduplication"]
         :main-opts ["-m" "com.blockether.vis.core"]}}}

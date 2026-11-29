@@ -16,10 +16,11 @@
   nil)
 
 (def ^:private pause-collectors
-  ;; Concurrent cycles run beside the application, so their time is not a pause.
+  ;; ZGC and Shenandoah "Cycles" beans time whole concurrent cycles, so they are not pauses.
+  ;; "G1 Concurrent GC" times the remark and cleanup pauses, so it stays.
   (delay (into []
                (remove (fn [^GarbageCollectorMXBean bean]
-                         (re-find #"Concurrent|Cycles" (.getName bean))))
+                         (re-find #"Cycles" (.getName bean))))
                (ManagementFactory/getGarbageCollectorMXBeans))))
 
 (defn gc-pause-ms
