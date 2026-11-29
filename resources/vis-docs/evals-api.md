@@ -39,7 +39,7 @@ requests, select **HTTP** at the top of the page.
 
 <div data-variant="python">
 
-Install the SDK with Python 3.12 or later. The installation includes Harbor 0.24.0. To run tasks,
+Install the SDK with Python 3.12 or later. The installation includes Harbor 0.27.0. To run tasks,
 also configure a provider, as in [Evaluations](evals.md#step-1-install-the-tools). The SDK
 downloads Vis when it is not installed.
 

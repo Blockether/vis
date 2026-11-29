@@ -75,7 +75,7 @@ You need Python 3.12 or later, and a provider and a model that [Configuration](c
 explains how to set. Each trial makes paid model calls, and a task with one attempt costs one agent
 run.
 
-Install the SDK. It installs Harbor 0.24.0 with it:
+Install the SDK. It installs Harbor 0.27.0 with it:
 
 ```bash
 python3 -m venv .venv
@@ -84,7 +84,7 @@ python -m pip install vis-agent
 harbor --version
 ```
 
-The last command shows `0.24.0`. You do not have to install Vis. When `vis-agent` is missing or is
+The last command shows `0.27.0`. You do not have to install Vis. When `vis-agent` is missing or is
 another release, the first run downloads the Vis release of the SDK once.
 
 ## Step 2: Write a task

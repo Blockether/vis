@@ -996,11 +996,11 @@
   "The SDK dependencies that only `blockether.vis.evals` imports. A managed environment omits
    their tree. The bundled SDK brings no dependencies, and `vis.session` and the contracts
    import the other ones, so the environment keeps them."
-  ["harbor" "litellm"])
+  ["harbor"])
 
 (def ^:private sdk-selection
   "The SDK selection that a stamp records. A stamp of another selection needs uv's check again."
-  "sdk-runtime-kept")
+  "sdk-runtime-harbor")
 
 (defn- sdk-exclusions
   "Omit the SDK and the packages that only its evaluation tree selects. `pruned` is the

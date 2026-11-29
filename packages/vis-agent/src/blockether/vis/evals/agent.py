@@ -226,7 +226,9 @@ class VisAgent(BaseAgent):
     prompt rule on the same tasks. A task that has that file already is an error.
     """
 
-    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(atif=True)
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(
+        atif=True, reasoning_effort=True
+    )
     include_handoff_evidence = False
     options_model = VisOptions
 
@@ -276,6 +278,20 @@ class VisAgent(BaseAgent):
         self.installed_command: str | None = None
         self.model_name: str | None = f"{self.provider}/{self.model}"
         self._init_model_info()
+
+    @staticmethod
+    def _parse_model_name_for_connection(
+        model_name: str, *, skip_model_parsing: bool = False
+    ) -> tuple[str | None, str]:
+        """Split ``provider/model`` at the first slash.
+
+        A Vis provider ID, such as ``anthropic-coding-plan``, is not a LiteLLM
+        provider, so the LiteLLM lookup of Harbor cannot find it.
+        """
+        provider, slash, model = model_name.partition("/")
+        if skip_model_parsing or not slash or not provider or not model:
+            return None, model_name
+        return provider, model
 
     @staticmethod
     def name() -> str:
