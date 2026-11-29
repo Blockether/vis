@@ -132,14 +132,17 @@ export function useMouseDensity(): boolean {
 }
 
 /**
- * THE DESK: a fine pointer AND a window wide enough to stand a second column in.
+ * THE DESK: a window wide enough to stand a second column in, under a fine pointer
+ * or in landscape. A touch tablet in landscape is a desk too: its list stands beside
+ * the transcript. In portrait the list fills the width (user request).
  *
  * `mouse:` asks only how the pointer moves, which is why it starts at 40rem — a
  * narrow window on a laptop still wants the dense row. A rail is a COLUMN, and a
  * column is width the list has to give up: under 64rem the fleet goes back on top
  * of the list, where a phone keeps it.
  */
-export const DESK_RAIL = '(width >= 64rem) and (pointer: fine)';
+export const DESK_RAIL =
+  '(width >= 64rem) and (pointer: fine), (width >= 64rem) and (orientation: landscape)';
 
 /** True while there is room to stand the fleet rail beside the list. */
 export function useDeskRail(): boolean {

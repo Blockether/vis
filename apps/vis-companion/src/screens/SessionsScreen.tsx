@@ -2324,11 +2324,11 @@ export function SessionsScreen({
   return (
     <section
       aria-label="Sessions"
-      className={`flex h-full min-h-0 w-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none ${isDesk ? '' : 'mx-auto max-w-[60rem] sm:px-6 sm:pt-4'}`}
+      className={`flex h-full min-h-0 w-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (
-        <div className={`shrink-0 px-3 pt-3 ${isDesk ? '' : 'sm:pb-3 sm:pl-0 sm:pr-4 sm:pt-0'}`}>
+        <div className="shrink-0 px-3 pt-3">
           <Banner
             kind="neutral"
             title="Sharing"
@@ -2343,11 +2343,10 @@ export function SessionsScreen({
       {/* The switch stays visible even for a fleet of one: it names the machine
           that owns the projects below. A borderless folder icon stands at the trailing
           edge. */}
-      {/* The phone and desk sidebar use equal 12px vertical insets. On wider
-          standalone layouts, the section already supplies the top inset. */}
+      {/* The phone, the tablet and the desk sidebar use equal 12px vertical insets. */}
       {showStrip && (
         <div
-          className={`relative z-10 flex flex-wrap items-center gap-x-2 gap-y-2 py-3 pl-4 pr-2 mouse:pr-2.5 ${isDesk ? '' : 'sm:pl-3 sm:pr-1 sm:pt-0 sm:mouse:pr-1.5'}`}
+          className="relative z-10 flex flex-wrap items-center gap-x-2 gap-y-2 py-3 pl-4 pr-2 mouse:pr-2.5"
         >
           {machineSwitch}
           <div className="flex shrink-0 items-center gap-2">
