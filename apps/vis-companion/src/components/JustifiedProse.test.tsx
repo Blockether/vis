@@ -9,8 +9,11 @@ const CHAR = 8;
 const LINE = 20;
 const paragraph =
   'A paragraph should keep the lines that the browser chose for it. The final line can remain naturally short.';
-/** At 240px the code does not fit after "Look at", which then stretches one gap 192px. */
-const coded = 'Look at `src/components/Prose.tsx` for the details of the change today.';
+/**
+ * At 240px the code does not fit after "Look at", which then stretches its one gap across
+ * the column. The two lines after it fill the column with gaps of at most two spaces.
+ */
+const coded = 'Look at `src/components/Prose.tsx` for a list of the details in this change.';
 const codedText = coded.replaceAll('`', '');
 let width = 240;
 /** Like `text-wrap: pretty`: a lone word on the last line takes the word before it along. */
@@ -26,19 +29,12 @@ const nativeStyle = window.getComputedStyle;
 type Box = { line: number; left: number; width: number };
 
 /**
- * Lay out the prose as a browser does: greedy breaks at spaces outside code, every line
- * but the last justified by stretching its gaps.
+ * Lay out the prose as a browser does: greedy breaks at spaces, also inside inline code,
+ * every line but the last justified by stretching its gaps.
  */
 function layoutOf(root: Element): Box[] {
   const text = root.textContent ?? '';
-  const glued: boolean[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const leaf = walker.currentNode as Text;
-    const code = !!leaf.parentElement?.closest('code');
-    for (let index = 0; index < leaf.length; index++) glued.push(code);
-  }
-  const breakable = (index: number) => /\s/.test(text[index]) && !glued[index];
+  const breakable = (index: number) => /\s/.test(text[index]);
   const words: [number, number][] = [];
   for (let index = 0; index < text.length; ) {
     while (index < text.length && breakable(index)) index++;
@@ -47,43 +43,10 @@ function layoutOf(root: Element): Box[] {
     if (index > start) words.push([start, index]);
   }
   const lines: [number, number][][] = [];
-  /** The lines inside a code box wider than the column keep natural gaps. */
-  const boxed = new Set<[number, number][]>();
   /** Every placed word, in reading order. */
   const order: [number, number][] = [];
   let x = 0;
   for (const word of words) {
-    let end = word[0];
-    while (end < word[1] && glued[end]) end++;
-    if ((end - word[0]) * CHAR > width) {
-      // Inline code is an inline-block of at most the column. Wider code takes its own
-      // lines and wraps at its own spaces; the text after it starts a new line.
-      let line: [number, number][] | null = null;
-      for (const match of text.slice(word[0], end).matchAll(/\S+/g)) {
-        const piece: [number, number] = [
-          word[0] + match.index,
-          word[0] + match.index + match[0].length,
-        ];
-        const size = (piece[1] - piece[0]) * CHAR;
-        if (line && x + CHAR + size <= width) {
-          line.push(piece);
-          x += CHAR + size;
-        } else {
-          line = [piece];
-          lines.push(line);
-          boxed.add(line);
-          x = size;
-        }
-        order.push(piece);
-      }
-      x = width;
-      if (end < word[1]) {
-        lines.push([[end, word[1]]]);
-        order.push(lines.at(-1)![0]);
-        x = (word[1] - end) * CHAR;
-      }
-      continue;
-    }
     const size = (word[1] - word[0]) * CHAR;
     const line = lines.at(-1);
     if (line && x + CHAR + size <= width) {
@@ -96,7 +59,7 @@ function layoutOf(root: Element): Box[] {
     order.push(word);
   }
   const [before, last] = lines.slice(-2);
-  if (pretty && last?.length === 1 && before?.length > 1 && !boxed.has(before)) {
+  if (pretty && last?.length === 1 && before?.length > 1) {
     const moved = before.at(-1)!;
     if ((last[0][1] - moved[0]) * CHAR <= width) last.unshift(before.pop()!);
   }
@@ -104,7 +67,7 @@ function layoutOf(root: Element): Box[] {
   for (const [number, line] of lines.entries()) {
     const used = line.reduce((sum, [start, end]) => sum + (end - start) * CHAR, 0);
     const gap =
-      number < lines.length - 1 && line.length > 1 && !boxed.has(line)
+      number < lines.length - 1 && line.length > 1
         ? (width - used) / (line.length - 1)
         : CHAR;
     let left = 0;
@@ -268,7 +231,7 @@ describe('justified prose', () => {
 
   // Regression, user report: code wider than the column took its own lines, and the short
   // line before it stayed natively justified, with gaps across the whole column.
-  it('sets the line before code wider than the column ragged and lets the code wrap', async () => {
+  it('breaks code wider than the column at its spaces and keeps those spaces natural', async () => {
     const wide =
       'Read it in `c6a8ef275 fix(trace): show the running step below a closed digest`. It stays short.';
     const view = render(<Markdown>{wide}</Markdown>);
@@ -281,12 +244,12 @@ describe('justified prose', () => {
         line instanceof HTMLElement && line.style.display === 'inline-block',
     );
     expect(lines.map((line) => line.textContent)).toEqual([
-      'Read it in',
-      'c6a8ef275 fix(trace): show the running step below a closed digest',
-      '. It stays short.',
+      'Read it in c6a8ef275 ',
+      'fix(trace): show the running ',
+      'step below a closed digest. It',
+      'stays short.',
     ]);
-    expect(endings(prose)).toEqual(['start', 'start', 'start']);
-    expect(lines.map((line) => line.style.whiteSpace)).toEqual(['nowrap', 'normal', 'nowrap']);
+    expect(endings(prose)).toEqual(['start', 'start', 'justify', 'start']);
   });
 
   it('reads a paragraph with a long token even without code', async () => {

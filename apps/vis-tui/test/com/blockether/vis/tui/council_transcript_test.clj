@@ -138,7 +138,9 @@
                   "lines share a reasonably" "even rhythm of spaces" "instead of alternating"
                   "between very tight and" "very loose arrangements."]
                  (mapv #(str/replace % #" +" " ") lines)))
-      (expect (every? #(= 24 (p/display-width %)) (butlast lines)))
+      ;; A line is flush, or it keeps natural spacing when its gaps would pass 3 columns.
+      (expect (every? #(or (= 24 (p/display-width %)) (not (str/includes? % "  "))) (butlast lines)))
+      (expect (some #(and (= 24 (p/display-width %)) (str/includes? % "  ")) lines))
       (expect (= "very loose arrangements." (last lines)))
       (expect (= (subvec lines 0 4) (mapv visible (subvec (:prewrapped-lines collapsed) 0 4))))
       (expect (= :toggle-details (:kind control))))))

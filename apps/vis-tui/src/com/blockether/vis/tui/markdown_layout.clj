@@ -316,66 +316,15 @@
 (defn- prepared-prose
   "Cache bounded, immutable cell measurements across viewport widths, never styled runs.
    A miss measures outside the lock, so layout on two threads does not wait."
-  ^ParagraphLayout$Prepared [^String text breaks]
-  (let [k [text breaks]]
-    (or (.get ^BoundedCache prepared-prose-cache k)
-        (.put ^BoundedCache prepared-prose-cache
-              k
-              (ParagraphLayout/prepare text (int-array breaks))))))
+  ^ParagraphLayout$Prepared [^String text]
+  (or (.get ^BoundedCache prepared-prose-cache text)
+      (.put ^BoundedCache prepared-prose-cache text (ParagraphLayout/prepare text))))
 
-(def ^:private terminal-prose-options (ParagraphLayout$Options/terminal))
-
-(def ^:private code-breaks
-  "Inline code may wrap where a reader expects it to: after its spaces, after a path
-   separator, or before a dot inside a name. Each match ends at the break. Hyphens and
-   every other character stay joined; earlier rules win when a word has too many breaks."
-  [#"[^ \t\r\n\f][ \t\r\n\f]+(?=[^ \t\r\n\f])" #"[^/ \t\r\n\f]/(?=[^/ \t\r\n\f])"
-   #"[\p{L}\p{N}_)\]](?=\.[\p{L}_])"])
-
-(defn- match-ends
-  [re ^String s]
-  (let [^java.util.regex.Matcher m (re-matcher re s)]
-    (loop [out []]
-      (if (.find m) (recur (conj out (long (.end m)))) out))))
-
-(defn- code-break-offsets
-  "Offsets in `text` where literal code may end a line. Like source hyphens, code
-   breaks stay bounded: at most 16 in a word and 128 in the paragraph."
-  [ranges ^String text]
-  (let [by-rank
-        (juxt second first)
-
-        candidates
-        (sort (for [{:keys [start run]}
-                    ranges
-
-                    :when (contains? (:style run) :code)
-                    [rank re]
-                    (map-indexed vector code-breaks)
-
-                    end
-                    (match-ends re (:text run))]
-
-                [(+ (long start) (long end)) rank]))]
-
-    (loop [candidates
-           candidates
-
-           [word-end & word-ends]
-           (match-ends #"[^ \t\r\n\f]+" text)
-
-           chosen
-           []]
-
-      (if (and word-end (seq candidates))
-        (let [[inside more] (split-with #(< (long (first %)) (long word-end)) candidates)]
-          (recur more word-ends (into chosen (take 16 (sort-by by-rank inside)))))
-        (->> chosen
-             (sort-by by-rank)
-             (take 128)
-             (map first)
-             sort
-             vec)))))
+(def ^:private terminal-prose-options
+  "Cells do not stretch, so a loose line shows holes between its words. A short last word
+   on its own line costs less than holes in every line above it."
+  (doto (ParagraphLayout$Options/terminal)
+    (-> .widowPenalty (set! 0.0))))
 
 (defn- source-run-ranges
   [runs]
@@ -401,29 +350,90 @@
                       :text (subs (:text run) (- a (long run-start)) (- b (long run-start))))))))
         ranges))
 
-(defn- trim-code-break
-  "A line ending at a break inside code leaves the spaces before it between lines."
-  [runs]
-  (let [run (peek runs)]
-    (if (contains? (:style run) :code)
-      (let [text (str/trimr (:text run))]
-        (cond-> (pop runs)
-          (seq text)
-          (conj (assoc run :text text))))
-      runs)))
+(defn- code-chars
+  "True at each UTF-16 offset of the joined `ranges` text that belongs to inline code."
+  ^booleans [ranges ^long n]
+  (let [code? (boolean-array n)]
+    (doseq [{:keys [start end run]} ranges
+            :when (contains? (:style run) :code)]
+      (java.util.Arrays/fill code? (int start) (int end) true))
+    code?))
+
+(defn- joins-previous?
+  "True when the character at `i` belongs to the grapheme before it."
+  [^String text ^long i]
+  (let [c (.charAt text i)]
+    (or (Character/isLowSurrogate c)
+        (= \u200d c)
+        (= \u200d (.charAt text (dec i)))
+        (contains? #{Character/NON_SPACING_MARK Character/ENCLOSING_MARK
+                     Character/COMBINING_SPACING_MARK}
+                   (Character/getType c)))))
+
+(defn- break-all-candidates
+  "`[end next]` offsets where a line may end and the next one start: across a run of
+   spaces, or between any two characters of inline code, like CSS `word-break: break-all`."
+  [^String text ^booleans code?]
+  (let [n (.length text)
+        gap? #(Character/isWhitespace (.charAt text (long %)))]
+    (loop [i 1
+           out (transient [])]
+      (if (>= i n)
+        (persistent! out)
+        (cond
+          (and (gap? i) (not (gap? (dec i))))
+          (let [j (long (loop [j (inc i)] (if (and (< j n) (gap? j)) (recur (inc j)) j)))]
+            (recur j (cond-> out (< j n) (conj! [i j]))))
+
+          (and (aget code? (dec i)) (aget code? i) (not (gap? (dec i))) (not (gap? i))
+               (not (joins-previous? text i)))
+          (recur (inc i) (conj! out [i i]))
+
+          :else
+          (recur (inc i) out))))))
+
+(defn- break-all-lines
+  "Wrap a paragraph with inline code greedily. Code breaks at any character, so each line
+   fills its column and justification needs no wide holes beside long code."
+  [^String text ranges initial cont initial-width cont-width]
+  (let [n
+        (.length text)
+
+        fits?
+        (fn [start end avail]
+          (<= (p/display-width (subs text start end)) (long avail)))
+
+        line
+        (fn [i start end last?]
+          (cond-> {:runs (into (if (zero? i) initial cont) (slice-source-runs ranges start end))}
+            (not last?)
+            (merge {:wrap? true :optimized? true})))]
+
+    (loop [cands (break-all-candidates text (code-chars ranges n))
+           start 0
+           fit nil
+           out []]
+      (let [avail (if (empty? out) initial-width cont-width)
+            [[end next] & more] cands]
+        (cond
+          (nil? end)
+          (if (or (nil? fit) (fits? start n avail))
+            (conj out (line (count out) start n true))
+            (recur nil (long (second fit)) nil (conj out (line (count out) start (first fit) false))))
+
+          (fits? start end avail)
+          (recur more start [end next] out)
+
+          fit
+          (recur cands (long (second fit)) nil (conj out (line (count out) start (first fit) false)))
+
+          :else
+          (recur more (long next) nil (conj out (line (count out) start end false))))))))
 
 (defn- prose-segment-lines
   [runs width initial cont]
   (let [text
-        (apply str
-          (map (fn [{:keys [text style]}]
-                 ;; These one-cell, one-code-unit masks keep literal code
-                 ;; together between its explicit breaks. Output is sliced
-                 ;; from the ORIGINAL runs.
-                 (if (contains? style :code)
-                   (str/replace text #"[ -]" {" " "\u00a0" "-" "‑"})
-                   text))
-               runs))
+        (apply str (map :text runs))
 
         ranges
         (source-run-ranges runs)
@@ -434,15 +444,19 @@
         cont-width
         (- width (reduce + 0 (map run-width cont)))
 
+        code?
+        (some #(contains? (:style %) :code) runs)
+
         optimized
         (when (and (pos? initial-width)
                    (pos? cont-width)
+                   (not code?)
                    (not (str/blank? text))
                    (ParagraphLayout/isTerminalProse text)
                    ;; Layout must not normalize indentation or literal spacing.
                    (not (re-find #"^ | $|  |[\t\r\n\f]" text)))
           (let [prepared
-                (prepared-prose text (code-break-offsets ranges text))
+                (prepared-prose text)
 
                 widths
                 (double-array
@@ -458,19 +472,24 @@
                           (.lines layout))
               (mapv (fn [i ^ParagraphLayout$Line line]
                       (let [runs (slice-source-runs ranges (.sourceStart line) (.sourceEnd line))]
-                        (cond-> {:runs (into (if (zero? i) initial cont)
-                                             (cond-> runs
-                                               (<= 0 (.endOffset line))
-                                               trim-code-break))}
+                        (cond-> {:runs (into (if (zero? i) initial cont) runs)}
                           (not (.last line))
                           (merge {:wrap? true :optimized? true}))))
                     (range)
                     (.lines layout)))))]
 
-    (or (seq optimized) (wrap-runs runs width {:initial initial :cont cont}))))
+    (cond (and code? (pos? initial-width) (pos? cont-width))
+          (break-all-lines text ranges initial cont initial-width cont-width)
+
+          (seq optimized)
+          optimized
+
+          :else
+          (wrap-runs runs width {:initial initial :cont cont}))))
 
 (defn- prose-wrap-runs
   "Optimize a paragraph globally in terminal cells; hard breaks stay ragged-right.
+   A paragraph with inline code wraps greedily and breaks its code at any character.
    Unsupported scripts, literal spacing and oversized input keep the safe greedy path."
   [runs width prefix-runs]
   (let [{:keys [initial cont]}
@@ -2013,10 +2032,11 @@
     (str/replace (str/join " " (remove str/blank? line-strs)) #"\s+" " ")))
 
 (def ^:private max-gap
-  "Literal code never stretches, so a line of long code beside one or two words can only be
-   justified by opening holes between them. A line whose gaps would average wider than this
-   many columns keeps its natural spacing and ends ragged instead."
-  5)
+  "A terminal gap grows by whole columns, so a loose line is justified only by holes between
+   its words. A line whose gaps would average wider than this many columns keeps its natural
+   spacing and ends ragged instead. At 2, list items in a narrow terminal mixed flush and
+   ragged lines; at 5, they showed holes of 4 columns."
+  3)
 
 (defn- gap-char?
   "True for a character that the regex class `\\s` matches."
@@ -2165,7 +2185,7 @@
    word-for-word the text we sent. Inline code is literal: its spaces belong to a
    word, never to a gap, so they keep their exact width.
 
-   `full?` lifts that near-full cap for a line the paragraph optimizer broke:
+   `full?` lifts that near-full cap for a line that `prose-wrap-runs` broke:
    Justice stretches every such line flush to both margins, and user requests
    render with that policy, up to `max-gap` columns per gap on average.
 

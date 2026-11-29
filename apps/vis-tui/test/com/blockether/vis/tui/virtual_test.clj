@@ -2182,7 +2182,9 @@
               answer-lines
               (visible (project-message (plain-assistant-msg text) 28 settings))]
 
-          (expect (every? #(= 24 (count %)) (butlast user-lines)))
+          ;; A line is flush, or it keeps natural spacing when its gaps would pass 3 columns.
+          (expect (every? #(or (= 24 (count %)) (not (str/includes? % "  "))) (butlast user-lines)))
+          (expect (some #(and (= 24 (count %)) (str/includes? % "  ")) user-lines))
           (expect (= user-lines window-lines))
           (expect (some #(< (count %) 24) (butlast answer-lines)))
           (expect (= text (str/join " " (mapcat #(str/split % #" +") user-lines))))))))

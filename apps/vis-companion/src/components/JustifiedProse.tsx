@@ -17,7 +17,7 @@ type InlineContent = {
   text: string;
   /** The text with the spaces inside atomic boxes made non-breaking, at the same offsets. */
   measured: string;
-  /** Atomic boxes (code, buttons) as `[start, end)` text ranges. A line never ends inside one. */
+  /** Atomic boxes (code, buttons) as `[start, end)` text ranges, measured as one word each. */
   atomic: [start: number, end: number][];
   /**
    * Its lines can open wide gaps: it holds an atomic box, or a token that hyphenation
@@ -41,9 +41,9 @@ const LONG_TOKEN = 18;
  * Native justification stretches the gaps of every line but the last. Beside an atomic
  * box or a long token, a line can hold only one or two gaps. A line whose gaps would grow
  * wider than this many natural spaces keeps its natural spacing and ends ragged instead,
- * as the terminal client does.
+ * as the terminal client does. At 5, a line beside a long path showed holes of 4 spaces.
  */
-const MAX_GAP = 5;
+const MAX_GAP = 2;
 
 /** Attributes that may change how inline markup measures; callbacks and parser nodes cannot. */
 function shapeOf(props: object): string {
@@ -133,8 +133,6 @@ type ProseLine = {
   separator: string;
   /** The browser hyphenated the word that this line ends in. */
   hyphen: boolean;
-  /** An atomic box wider than the column wraps inside this line, so the line wraps too. */
-  wraps: boolean;
   /** Natural spacing: justified, its gaps would open wider than `MAX_GAP`. */
   ragged: boolean;
 };
@@ -203,6 +201,8 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     return [...range.getClientRects()].filter((rect) => rect.height > 0);
   };
   const middle = (rect: DOMRect) => rect.top + rect.height / 2;
+  const column =
+    element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   /**
    * Whether the browser drew a hyphen at a break inside a word: `false` when it breaks
    * without one, `null` when the break cannot be told apart and the lines stay native.
@@ -214,13 +214,23 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     if (content.atomic.some(([start, end]) => offset === start || offset === end)) return false;
     const [leaf] = locate(offset);
     const owner = getComputedStyle(leaf.parentElement ?? element);
+    const letters = /\p{L}/u.test(text[offset - 1]) && /\p{L}/u.test(text[offset]);
+    if (owner.hyphens === 'auto' && letters) {
+      // Overflow wrapping breaks only a word wider than the column: a narrower word broke
+      // by hyphenation, and the browser drew a hyphen there.
+      let start = offset;
+      let end = offset;
+      while (start > 0 && !/[ \t\r\n\f]/.test(measured[start - 1])) start--;
+      while (end < measured.length && !/[ \t\r\n\f]/.test(measured[end])) end++;
+      const word = rects(start, end).reduce((sum, rect) => sum + rect.width, 0);
+      if (word > 0 && word <= column) return true;
+    }
     if (
       owner.wordBreak === 'break-all' ||
       owner.overflowWrap === 'anywhere' ||
       owner.overflowWrap === 'break-word'
     )
       return false;
-    const letters = /\p{L}/u.test(text[offset - 1]) && /\p{L}/u.test(text[offset]);
     return owner.hyphens === 'auto' && letters ? true : null;
   };
   const space = spaceWidth(style);
@@ -285,11 +295,8 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
   let guess = 4;
   /** The current line holds the rest of a split word and is not pushed yet. */
   let open = false;
-  /** The current line holds an atomic box that wraps inside itself. */
-  let wraps = false;
   const push = (start: number, end: number, hyphen: boolean) => {
-    lines.push({ start, end, hyphen, wraps });
-    wraps = false;
+    lines.push({ start, end, hyphen });
   };
   while (next < words.length) {
     if (Number.isNaN(bottom)) bottom = wordRects(next)[0].bottom;
@@ -345,17 +352,10 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
         if (glyph && middle(glyph) > bottom) past = at;
         else first = at + 1;
       }
-      const box = content.atomic.find(([start, end]) => first > start && first < end);
-      if (box) {
-        // Only a box wider than the column breaks inside: the line ends after the box.
-        const last = rects(box[1] - 1, box[1])[0];
-        if (!last) return null;
-        wraps = true;
-        from = box[1] - 1;
-        bottom = last.bottom;
-        continue;
-      }
-      const hyphen = hyphenated(first);
+      // Inline code breaks at its own spaces, or anywhere in a token too long for a line,
+      // and never with a hyphen.
+      const inBox = content.atomic.some(([start, end]) => first > start && first < end);
+      const hyphen = inBox ? false : hyphenated(first);
       if (hyphen === null) return null;
       push(lineStart, first, hyphen);
       const moved = rects(first, first + 1)[0];
@@ -371,8 +371,10 @@ function nativeLines(element: HTMLElement, content: InlineContent): ProseLine[] 
     const next = lines[index + 1];
     let ragged = false;
     if (next) {
+      // A line whose only spaces are inside code has no gap to stretch: code keeps its spaces.
       const gap = measured.slice(line.start, line.end).search(/[ \t\r\n\f]/);
-      ragged = gap >= 0 && wide(line.start + gap);
+      ragged =
+        gap < 0 ? /[ \t\r\n\f]/.test(text.slice(line.start, line.end).trim()) : wide(line.start + gap);
     }
     repaired ||= ragged;
     return {
@@ -893,9 +895,8 @@ export function JustifiedProse({
                 style={{
                   display: 'inline-block',
                   width: '100%',
-                  whiteSpace: line.wraps ? 'normal' : 'nowrap',
-                  textAlignLast:
-                    line.ragged || line.wraps || index === lines.length - 1 ? 'start' : 'justify',
+                  whiteSpace: 'nowrap',
+                  textAlignLast: line.ragged || index === lines.length - 1 ? 'start' : 'justify',
                 }}
               >
                 {inlineSlice(content, line.start, line.end)}

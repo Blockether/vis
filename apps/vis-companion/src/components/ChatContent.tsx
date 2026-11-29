@@ -154,11 +154,12 @@ import {
   mediaSummary,
 } from './Media';
 
-// Inline code is an ATOMIC value rather than running words: its own box keeps the
-// authored spaces intact while still wrapping multi-word commands within a narrow
-// transcript column.
+// Inline code flows with the line. A value longer than the column continues on the next
+// line, and the tint follows each fragment, so no box grows to the full column width.
+// It breaks at any character (`break-all`), so the prose line beside it fills the column.
+// It never gets a hyphen that the author did not write.
 const INLINE_CODE_CLASS =
-  'mx-px inline-block max-w-full rounded-none bg-result-path px-0.5 py-px text-left font-mono font-medium text-result-path-foreground';
+  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px font-mono font-medium text-result-path-foreground break-all';
 // Transcript nodes the stream appends rise + fade in instead of popping into
 // place. A keyframe animation (see `--animate-transcript-*` in index.css) plays
 // exactly once — on the element's first paint after insertion — so a re-render
@@ -692,7 +693,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           </blockquote>
         ),
         code: ({ children: inline }) => (
-          <code className={`${INLINE_CODE_CLASS} break-all`}>{inline}</code>
+          <code className={INLINE_CODE_CLASS}>{inline}</code>
         ),
         h1: ({ children: heading1 }) => (
           <h1
@@ -1327,8 +1328,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({
         strong: ({ children: content }) => <strong className="font-bold">{content}</strong>,
         em: ({ children: content }) => <em>{content}</em>,
         del: ({ children: content }) => <del>{content}</del>,
-        // The code span inherits the line's font size while its own inline box
-        // keeps the authored value whole inside the paragraph.
+        // The code span inherits the line's font size.
         code: ({ children: code }) => <code className={INLINE_CODE_CLASS}>{code}</code>,
         a: ({ children: label, href }) =>
           href && /^https?:\/\//i.test(href) ? (

@@ -731,7 +731,10 @@
             restrained
             (plain-lines (layout/ast->entries [:ast [:p justice-prose]] 24 {:mode :channel}))]
 
-        (expect (every? #(= 24 (p/display-width %)) (butlast full)))
+        ;; A line is flush, or it keeps natural spacing when its gaps would pass 3 columns.
+        (expect (every? #(or (= 24 (p/display-width %)) (not (str/includes? % "  "))) (butlast full)))
+        (expect (not-any? #(str/includes? % "    ") full))
+        (expect (some #(and (= 24 (p/display-width %)) (str/includes? % "  ")) full))
         (expect (some #(< (p/display-width %) 24) (butlast restrained)))
         (expect (= (str/split justice-prose #" ") (mapcat #(str/split % #" +") full)))))
   (it "keeps unoptimized fallback lines on the near-full rule under full justification"
@@ -797,22 +800,21 @@
         (expect (every? #(= "https://example.com" (:href %)) runs))
         (expect (= [{:col 0 :width 6 :url "https://example.com"}]
                    (get-in entries [1 :meta :links])))))
-  (it "wraps inline code at its own spaces but never at its hyphens"
-      (let [lines
-            (layout/ast->lines [:ast [:p "Use " [:c "foo bar-baz"] " with other words now"]] 14)
-
-            code-runs
-            (filter #(contains? (:style %) :code) (mapcat :runs lines))]
-
-        (expect (= ["foo" "bar-baz"] (mapv :text code-runs)))
-        (expect (every? #(<= (p/display-width %) 14) (texts lines)))))
-  (it "breaks long inline code after slashes and before dots"
+  (it "breaks inline code at any character so each wrapped line fills its width"
       (let [ast [:ast
                  [:p "See " [:c "com.blockether.vis.tui.markdown-layout/justify-line-runs"]
-                  " for the rule."]]]
-        (expect (= [["See " "com.blockether.vis"] [".tui.markdown-layout/"]
-                    ["justify-line-runs" " for"] ["the rule."]]
-                   (mapv #(mapv :text (:runs %)) (layout/ast->lines ast 24))))))
+                  " for the rule."]]
+
+            lines
+            (texts (layout/ast->lines ast 24))]
+
+        (expect (= ["See com.blockether.vis.t" "ui.markdown-layout/justi" "fy-line-runs for the"
+                    "rule."]
+                   lines))))
+  (it "breaks prose beside inline code only at its spaces"
+      (let [lines (texts (layout/ast->lines [:ast [:p "Use " [:c "a-b"] " with extraordinary words"]]
+                                            16))]
+        (expect (= ["Use a-b with" "extraordinary" "words"] lines))))
   (it "keeps lists crowded with inline code inside the width without wide holes"
       ;; REGRESSION: unbreakable inline code pushed justified list items past the
       ;; terminal edge, and the few prose gaps beside it stretched into holes.
@@ -870,9 +872,9 @@
             ^com.blockether.vis.render.BoundedCache cache
             @#'layout/prepared-prose-cache]
 
-        (expect (identical? (prepare justice-prose []) (prepare justice-prose [])))
+        (expect (identical? (prepare justice-prose) (prepare justice-prose)))
         (doseq [i (range (+ 100 (long @#'layout/prepared-prose-limit)))]
-          (prepare (str "streamed paragraph " i) []))
+          (prepare (str "streamed paragraph " i)))
         (locking cache (expect (<= (.size cache) (long @#'layout/prepared-prose-limit)))))))
 
 ;; User report (screenshot): a failed reload named two `~/` paths, and the text
