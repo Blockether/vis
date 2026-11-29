@@ -897,6 +897,12 @@ ol.markdown-list > li::before {
   content: counter(list-item) '.';
 }
 
+/* A list inside an item continues that item: it keeps the item spacing, not the margins
+   of a block. */
+.markdown-list > li > .markdown-list {
+  margin-block: 0.125rem 0;
+}
+
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;

@@ -1000,6 +1000,14 @@
                             (let [inner
                                   (block->lines b (max 1 (- (long width) (count indent))) opts)
 
+                                  ;; A nested list ends where the next item starts. Its margin row
+                                  ;; would carry the indent and escape the blank-row dedup.
+                                  inner
+                                  (cond-> (vec inner)
+                                    (and (#{:ul :ol} (node-tag b))
+                                         (= :outer-margin (:block-tag (peek (vec inner)))))
+                                    pop)
+
                                   prefixed
                                   (mapv
                                     (fn [l]

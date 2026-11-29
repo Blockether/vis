@@ -830,6 +830,10 @@
             (expect (every? #(<= (p/display-width %) width) lines))
             (expect (not-any? #(re-find #"\S {6,}" %) lines))
             (expect (= unwrapped (str/replace (str/join lines) #"\s" "")))))))
+  (it "puts no blank row between a nested list and the next item"
+      (let [ast (ir/markdown->ast "- one:\n  - a\n  - b\n- two")]
+        (expect (= ["- one:" "  - a" "  - b" "- two"]
+                   (plain-lines (layout/ast->entries ast 40 {:mode :channel}))))))
   (it "optimizes list and quote prose inside their fixed structural prefixes"
       (doseq [[ast prefix] [[[:ast [:ul [:li justice-prose]]] "- "]
                             [[:ast [:quote [:p justice-prose]]] "│ "]]]
