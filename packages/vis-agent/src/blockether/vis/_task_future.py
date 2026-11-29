@@ -46,10 +46,15 @@ class _HostFuture(Future[_FutureValue]):
             future.set_running_or_notify_cancel()
 
     def get_loop(self):
+        """Return the running event loop of the caller. Raise RuntimeError when no loop runs."""
         # The host work belongs to none of its callers' event loops.
         return asyncio.get_running_loop()
 
     def add_done_callback(self, fn, *, context=None):
+        """Call `fn(future)` when the future is done.
+
+        In an event loop, the callback runs in that loop with `context`.
+        """
         try:
             loop = self.get_loop()
         except RuntimeError:
@@ -62,6 +67,11 @@ class _HostFuture(Future[_FutureValue]):
         self._schedule_async_callback(fn, loop, context)
 
     def remove_done_callback(self, fn):
+        """Remove the pending event-loop registrations of `fn` and return their count.
+
+        Callbacks that the loop has scheduled, or that were registered outside a
+        loop, stay.
+        """
         with self._condition:
             callbacks = self._vis_async_callbacks
             self._vis_async_callbacks = [entry for entry in callbacks if entry[0] != fn]
@@ -82,6 +92,11 @@ class _HostFuture(Future[_FutureValue]):
             self._schedule_async_callback(fn, loop, context)
 
     def __await__(self):
+        """Wait for the result in an event loop.
+
+        For some handles, a cancellation of the wait asks the host to cancel the
+        work.
+        """
         return self._await_result().__await__()
 
     async def _await_result(self):
@@ -110,6 +125,13 @@ class _HostFuture(Future[_FutureValue]):
 
     # A bare call never blocks. Released extensions pass `timeout=` to wait.
     def result(self, timeout=None) -> _FutureValue:
+        """Return the result, or raise the error that the future holds.
+
+        Without `timeout`, raise InvalidStateError when the result is not ready.
+        With `timeout`, wait up to that number of seconds and raise TimeoutError
+        when the wait expires. Raise CancelledError when the future was
+        cancelled.
+        """
         if timeout is None and not self.done():
             raise InvalidStateError("Result is not ready.")
         try:
@@ -118,6 +140,13 @@ class _HostFuture(Future[_FutureValue]):
             raise _HostFutureCancelledError() from None
 
     def exception(self, timeout=None) -> BaseException | None:
+        """Return the exception that the future holds, or None.
+
+        Without `timeout`, raise InvalidStateError when the future is not done.
+        With `timeout`, wait up to that number of seconds and raise TimeoutError
+        when the wait expires. Raise CancelledError when the future was
+        cancelled.
+        """
         if timeout is None and not self.done():
             raise InvalidStateError("Exception is not set.")
         try:

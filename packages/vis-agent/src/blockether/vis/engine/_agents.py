@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Subagent:
+    """One subagent session: its task, status, budget and route."""
+
     session_id: str
     parent_id: str
     leader_id: str
@@ -47,6 +49,7 @@ class Subagent:
 
     @classmethod
     def from_wire(cls, value: dict[str, Any]) -> Subagent:
+        """Make a subagent from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "agent", value)
         return cls(
             **{key: value[key] for key in cls.__dataclass_fields__ if key in value}
@@ -118,6 +121,7 @@ class SubagentRecord:
 
     @classmethod
     def from_wire(cls, value: dict[str, Any]) -> SubagentRecord:
+        """Make a subagent record from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "record", value)
         return cls(
             **{key: value[key] for key in cls.__dataclass_fields__ if key in value}
@@ -125,6 +129,7 @@ class SubagentRecord:
 
     @classmethod
     def many(cls, value: list[dict[str, Any]]) -> tuple[SubagentRecord, ...]:
+        """Make a tuple of subagent records from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "records", value)
         return tuple(cls.from_wire(row) for row in value)
 
@@ -184,4 +189,5 @@ class SubagentTask(_SessionTask[SubagentRecord]):
         return self._terminal_record or self._result_from(self._status())
 
     def running(self) -> bool:
+        """Return True until this future reaches a final state."""
         return not self.done()

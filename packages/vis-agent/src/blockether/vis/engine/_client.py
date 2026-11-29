@@ -405,6 +405,11 @@ class Event:
 
     @classmethod
     def from_wire(cls, value: Any) -> Event:
+        """Read an event from the gateway.
+
+        Raise ProtocolError when a required field is missing or a checked field
+        or payload is not correct.
+        """
         event_type = _field(value, "type", str)
         session_id = _field(value, "session_id", str)
         for name in ("seq", "cursor"):
@@ -546,9 +551,11 @@ class EngineClient(ABC):
         return self._lease
 
     def __enter__(self):
+        """Connect and return this client."""
         return self.connect()
 
     def __exit__(self, *args):
+        """Close the client at the end of the `with` block."""
         self.close()
 
     def _request(
@@ -2580,15 +2587,19 @@ class _EventStream(Generic[_T]):
         return self._closing.is_set()
 
     def __enter__(self) -> Self:
+        """Return this stream for a `with` block."""
         return self
 
     def __exit__(self, *args) -> None:
+        """Close the stream at the end of the `with` block."""
         self.close()
 
     def __iter__(self) -> Self:
+        """Return this stream as its own iterator."""
         return self
 
     def __next__(self) -> _T:
+        """Return the next event. Raise StopIteration when the stream is closed or ends."""
         with self._step:
             if not self._closed:
                 event = next(self._iterator)
@@ -2599,15 +2610,23 @@ class _EventStream(Generic[_T]):
             raise StopIteration
 
     async def __aenter__(self) -> Self:
+        """Return this stream for an `async with` block."""
         return self
 
     async def __aexit__(self, *args) -> None:
+        """Close the stream at the end of the `async with` block."""
         self.close()
 
     def __aiter__(self) -> Self:
+        """Return this stream as its own async iterator."""
         return self
 
     async def __anext__(self) -> _T:
+        """Wait for the next event without blocking the event loop.
+
+        Raise StopAsyncIteration when the stream is closed or ends. A
+        cancellation closes the stream.
+        """
         loop = asyncio.get_running_loop()
         with self._guard:
             if self._closed:

@@ -26,10 +26,12 @@ class SessionGroup:
 
     @property
     def is_archived(self) -> bool:
+        """Return True when the group has an archive time."""
         return self.archived_at is not None
 
     @classmethod
     def from_wire(cls, value: Any) -> SessionGroup:
+        """Read a session group from a dict. Raise ValueError when `id` or `name` is not a nonempty string."""
         if not isinstance(value, dict) or not all(
             isinstance(value.get(key), str) and value[key] for key in ("id", "name")
         ):

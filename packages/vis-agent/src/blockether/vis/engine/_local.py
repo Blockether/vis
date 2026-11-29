@@ -435,13 +435,18 @@ class StdioEngineClient(EngineClient):
 
 
 class _LocalSession(Session):
+    """A session of a local engine. It reads events by polling."""
+
     __slots__ = ()
 
     def events(self, **options):
+        """Return a polling stream of the events of this session."""
         return _SessionPollingEvents(self, **options)
 
 
 class _LocalJobEvents(_PollingEvents, JobEvents):
+    """A polling stream of the events of one local job."""
+
     def __init__(self, client, route, job_id, event_name, snapshot, **options):
         super().__init__(
             client, route, job_id, event_name, snapshot=snapshot, **options

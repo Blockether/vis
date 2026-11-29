@@ -13,6 +13,8 @@ from ._agents import Subagent, SubagentRecord, SubagentTask
 
 @dataclass(frozen=True, slots=True)
 class CouncilSource:
+    """The session step that wrote a Council entry: session, turn, iteration and form."""
+
     session_id: str
     turn: int | None
     iteration: int | None
@@ -26,6 +28,7 @@ class CouncilSource:
 
     @classmethod
     def from_wire(cls, data):
+        """Make a source reference from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "source_ref", data)
         return cls(
             data["session_id"],
@@ -43,6 +46,8 @@ class CouncilSource:
 
 @dataclass(frozen=True, slots=True)
 class CouncilReply:
+    """The reply state of one pinged session for a Council entry."""
+
     session_id: str
     state: str
     reply_entry_id: int | None = None
@@ -50,6 +55,8 @@ class CouncilReply:
 
 @dataclass(frozen=True, slots=True)
 class CouncilEntry:
+    """One Council message with its author, thread, pings and replies."""
+
     entry_id: int
     thread_id: int
     group_id: str | None
@@ -66,6 +73,7 @@ class CouncilEntry:
 
     @classmethod
     def from_wire(cls, data):
+        """Make a Council entry from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "entry", data)
         return cls(
             **{
@@ -83,6 +91,8 @@ class CouncilEntry:
 
 @dataclass(frozen=True, slots=True)
 class CouncilMember:
+    """One session of a Council group, with its title and state."""
+
     session_id: str
     title: str
     state: str
@@ -90,6 +100,8 @@ class CouncilMember:
 
 @dataclass(frozen=True, slots=True)
 class CouncilThread:
+    """One Council thread: its id, title, author and creation time."""
+
     thread_id: int
     title: str
     author_session_id: str
@@ -98,12 +110,19 @@ class CouncilThread:
 
 @dataclass(frozen=True, slots=True)
 class CouncilPage:
+    """One page of Council entries or threads, and the cursor for the next page."""
+
     entries: tuple[CouncilEntry | CouncilThread, ...]
     after: int
     has_more: bool
 
     @classmethod
     def from_wire(cls, data, row, definition):
+        """Make a page from its wire form. Raise ValueError when the data does not match the contract schema.
+
+        Use `row` to convert each item. Use `definition` to select the Council
+        schema.
+        """
         validate("council", definition, data)
         return cls(
             tuple(row(item) for item in data["entries"]),

@@ -7,6 +7,11 @@ from typing import Any
 
 
 def freeze(value: Any) -> Any:
+    """Return a read-only mapping for a dict and a tuple for a list.
+
+    Apply the same conversion to dict values and list items. Return other values
+    unchanged.
+    """
     if isinstance(value, dict):
         return MappingProxyType({k: freeze(v) for k, v in value.items()})
     if isinstance(value, list):
@@ -15,6 +20,11 @@ def freeze(value: Any) -> Any:
 
 
 def to_wire(value: Any) -> Any:
+    """Convert dataclass instances to dicts without their None fields, at each level.
+
+    Convert mappings to dicts and lists and tuples to lists. Return other values
+    unchanged.
+    """
     if is_dataclass(value) and not isinstance(value, type):
         return {
             f.name: to_wire(v)

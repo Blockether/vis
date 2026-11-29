@@ -45,6 +45,7 @@ class Model:
 
     @classmethod
     def from_wire(cls, value: dict[str, Any]) -> Model:
+        """Make a model from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("provider", "model", value)
         fields = {key: value[key] for key in cls.__dataclass_fields__ if key in value}
         fields["reasoning_options"] = tuple(value["reasoning_options"])
@@ -52,6 +53,7 @@ class Model:
 
     @classmethod
     def many(cls, value: list[dict[str, Any]]) -> tuple[Model, ...]:
+        """Make a tuple of models from a wire list. Raise ValueError when the data does not match the contract schema."""
         validate("provider", "models", value)
         return tuple(cls.from_wire(row) for row in value)
 
@@ -84,6 +86,12 @@ class SessionModel:
 
     @classmethod
     def from_wire(cls, value: Any) -> SessionModel:
+        """Read the model and the default of a session from a response.
+
+        Raise ValueError when the response is not a dict, an entry is not a dict
+        or None, or an entry has a `provider` or `model` field that is not a
+        string or None.
+        """
         if not isinstance(value, dict):
             raise ValueError("session model must be an object")
         pinned = _pair(value.get("model"), "model")

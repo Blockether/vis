@@ -547,6 +547,7 @@ class _Tools:
         return self[name]
 
     def __getitem__(self, name):
+        """Return a handle for this tool name or namespace. The lookup does not check that the name exists."""
         if not isinstance(name, str) or not name:
             raise TypeError(
                 "vis.tools takes a tool name, such as vis.tools['spel.reserve']"
@@ -554,6 +555,7 @@ class _Tools:
         return _Tools(f"{self._name}.{name}" if self._name else name)
 
     def __call__(self, *args, **kwargs):
+        """Call this tool with the given arguments and return its result."""
         if not self._name:
             raise TypeError(
                 "vis.tools is not a tool; call one, such as vis.tools.spel.reserve(...)"
@@ -896,6 +898,7 @@ class ActivityTerminal(_ActivityBlock):
             raise ValueError("Activity terminal exit must be an integer")
 
     def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this terminal activity."""
         value = {
             "type": self.type,
             "command": list(self.command),
@@ -1071,6 +1074,7 @@ class ActivityPresentation(ActivitySection):
                 )
 
     def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this presentation, with its sections."""
         value = ActivitySection.to_wire(self)
         if self.sections:
             value["sections"] = [section.to_wire() for section in self.sections]
@@ -1594,8 +1598,11 @@ def _register_extension(extension: Extension) -> None:
 
 
 def _host_env(name, default=None):
-    # Value of a host environment variable DECLARED in vis.Extension(env=[...]).
-    # Undeclared names always return `default` -- declaring is the only way in.
+    """Read a host environment variable. Return `default` when the variable is not set.
+
+    In Vis, declare the name in `vis.Extension(env=[...])` so that the host supplies
+    the value. Outside Vis, read the process environment.
+    """
     import os as _os
 
     v = _os.environ.get(str(name))
@@ -4030,6 +4037,7 @@ class ProviderLimits(_ProviderValue):
             raise TypeError("error must be a ProviderError")
 
     def to_wire(self) -> dict[str, ProviderJSON]:
+        """Return the wire dict of these provider limits."""
         value = _ProviderValue.to_wire(self)
         value["dynamic"] = {"limits": value.pop("limits")}
         if "note" in value:
@@ -4170,6 +4178,7 @@ class Provider:
 
 
 def _ok(title, body=None, data=None):
+    """Return a successful slash command result with a title and an optional body and data."""
     return {
         "marker": "slash_result",
         "status": "ok",
@@ -4180,6 +4189,7 @@ def _ok(title, body=None, data=None):
 
 
 def _err(title, body=None, data=None):
+    """Return a slash command error with a title and an optional body and data."""
     return {
         "marker": "slash_result",
         "status": "error",
@@ -4283,21 +4293,25 @@ class _State(_MutableMapping):
         return [str(key) for key in _host.state_keys()]
 
     def get(self, key, default=None):
+        """Return the value of `key`, or `default` when the key is absent."""
         # The mixin would go through `__getitem__` and catch the KeyError it just
         # made; asking the host once is the whole read.
         value = _host.state_get(str(key))
         return default if value is None else value
 
     def __getitem__(self, key):
+        """Return the value of `key`. Raise KeyError when the key is absent."""
         value = _host.state_get(str(key))
         if value is None:
             raise KeyError(key)
         return value
 
     def __setitem__(self, key, value):
+        """Store a JSON value under `key`. A None value makes the key absent."""
         _host.state_put(str(key), value)
 
     def __delitem__(self, key):
+        """Remove `key`. Raise KeyError when the key is absent."""
         # `state_del` forgives a key that was never there, so this read is the
         # KeyError a mapping owes its caller — and what `pop` reports.
         if _host.state_get(str(key)) is None:
@@ -4305,12 +4319,15 @@ class _State(_MutableMapping):
         _host.state_del(str(key))
 
     def __contains__(self, key):
+        """Return True when `key` has a value."""
         return _host.state_get(str(key)) is not None
 
     def __iter__(self):
+        """Iterate over the stored keys."""
         return iter(self._keys())
 
     def __len__(self):
+        """Return the number of stored keys."""
         return len(self._keys())
 
 
@@ -4511,9 +4528,11 @@ class Subscription:
         return bool(_host.bus_unsubscribe(self.id))
 
     def __enter__(self) -> Subscription:
+        """Return this subscription for a `with` block."""
         return self
 
     def __exit__(self, *_exc) -> None:
+        """Close the subscription at the end of the `with` block."""
         self.close()
 
     def __repr__(self) -> str:
@@ -4789,14 +4808,24 @@ def _shell_name_tip(names, wanted):
 
 
 class _ShellLogs:
-    # The log reader of a handle. A call reads one page. A text read or a slice
-    # reads the current log.
+    """The log reader of a shell handle.
+
+    A call reads one page. A text method, a key or a slice reads the current log.
+    """
+
     __slots__ = ("_shell",)
 
     def __init__(self, shell):
         self._shell = shell
 
     def __call__(self, offset=None, lines=None, limit=None, **aliases):
+        """Read one log page.
+
+        Omit `offset` to read the end. Use `offset=0` to start at the beginning,
+        a positive offset for a byte position, or a negative offset to read that
+        number of lines from the end. `lines` sets the line window; a negative
+        value reads toward the beginning. `limit` sets the byte limit.
+        """
         return self._shell._vis_logs(offset, lines, limit, **aliases)
 
     def __getattr__(self, name):
@@ -4807,6 +4836,7 @@ class _ShellLogs:
         )
 
     def __getitem__(self, key):
+        """Read one page from the end of the log. Return the named field, or a slice of the output text for a slice key."""
         return self()[key]
 
 
@@ -4844,7 +4874,7 @@ class ShellResult(dict):
         )
 
     def __getitem__(self, key):
-        # A slice of a log page reads its text. Each other key is a dict read.
+        """Return one field. On a log page, a slice reads the text of the page."""
         if isinstance(key, slice) and self._vis_is_log_page():
             return dict.__getitem__(self, "out")[key]
         return dict.__getitem__(self, key)
@@ -4887,13 +4917,18 @@ class ShellResult(dict):
 
     @property
     def stdout(self):
-        # `out` is the field. These names are the ones that process APIs use.
+        """Return the captured output in `out`. The `stdout` and `stderr` properties return the same field."""
         return self["out"]
 
     stderr = stdout
 
     @property
     def logs(self):
+        """Return a callable that reads one page of the process log.
+
+        Call it as `logs(offset=None, lines=None, limit=None)`;
+        `_ShellLogs.__call__` gives the rules.
+        """
         return _ShellLogs(self)
 
     def _vis_log_page(self, spec):
@@ -4930,8 +4965,11 @@ class ShellResult(dict):
         )
 
     def __next__(self):
-        # Continue the read of this page. A forward read stops at the end that the
-        # page saw. A negative line window goes to the start of the log.
+        """Read the next page in the current paging direction. Start with a page from `logs()`.
+
+        Raise StopIteration when paging cannot continue. On a result that is not
+        a log page, raise RuntimeError.
+        """
         spec = self._vis_log_spec()
         lines = spec.get("lines")
         if lines is not None and int(lines) < 0:
@@ -4947,7 +4985,12 @@ class ShellResult(dict):
         return self._vis_log_page(dict(spec, offset=int(cursor)))
 
     def pages(self, max_pages=None):
-        # This page, then each page after it, to a limit of ten pages by default.
+        """Yield this log page, then follow its paging direction.
+
+        Yield this page even when `max_pages` is zero or negative. The default
+        limit is 10 pages, with this page included. On a result that is not a
+        log page, raise RuntimeError.
+        """
         self._vis_log_spec()
         cap = _SHELL_LOG_PAGE_CAP if max_pages is None else int(max_pages)
         page = self
@@ -5013,9 +5056,14 @@ class ShellFuture(_HostFuture[ShellResult]):
 
     @property
     def logs(self):
+        """Return the log reader of the process."""
         return self._vis_snapshot.logs
 
     def type(self, text, is_enter=True):
+        """Send `text` to the input of a process that started with `stdin="tty"`. Return this future.
+
+        With `is_enter=True`, the default, Enter follows the text.
+        """
         if not isinstance(text, str):
             raise TypeError("shell `text` must be a string.")
         if not isinstance(is_enter, bool):
@@ -5038,9 +5086,17 @@ class ShellFuture(_HostFuture[ShellResult]):
         return self._result_from(value)
 
     def __getitem__(self, key):
+        """Return a field of the most recent result that the future received. Raise KeyError when it is absent.
+
+        Use `snapshot()` to read the current process state.
+        """
         return self._read_snapshot()[key]
 
     def get(self, key, default=None):
+        """Return a field of the most recent result that the future received, or `default` when it is absent.
+
+        Use `snapshot()` to read the current process state.
+        """
         return self._read_snapshot().get(key, default)
 
     def __getattr__(self, name):
@@ -5055,9 +5111,14 @@ class ShellFuture(_HostFuture[ShellResult]):
         return getattr(self._read_snapshot(), name)
 
     def running(self):
+        """Return True until the future completes."""
         return not self.done()
 
     def cancel(self, msg=None):
+        """Ask the host to stop the process. Return True when the host accepts the request.
+
+        Return False when the future is done or the host refuses the request.
+        """
         if self.done():
             return False
         return bool(self._op("cancel"))
@@ -5135,6 +5196,11 @@ def _jailed_shell(command=_SHELL_UNSET, **options):
 
 
 class _Fs:
+    """Read and change files from an extension that runs in Vis.
+
+    This API is not available in the model sandbox or outside Vis.
+    """
+
     # The extension's own filesystem, performed by the RUNTIME in C.
     #
     # Under a jail the interpreter confines Python to the session's roots, and the
@@ -5160,42 +5226,59 @@ class _Fs:
 
     @staticmethod
     def read(path):
+        """Return the bytes of a file."""
         return _Fs._door().read(str(path))
 
     @staticmethod
     def read_text(path, encoding="utf-8"):
+        """Return the text of a file, decoded with `encoding`."""
         return _Fs._door().read(str(path)).decode(encoding)
 
     @staticmethod
     def write(path, data, append=False):
+        """Write bytes or UTF-8 text to a file. Return the number of bytes written.
+
+        Replace the contents, or add to the end when `append` is True.
+        """
         return _Fs._door().write(str(path), data, bool(append))
 
     @staticmethod
     def list(path):
+        """Return the names of the directory entries in no specified order."""
         return _Fs._door().list(str(path))
 
     @staticmethod
     def copy(src, dst):
+        """Copy the file `src` to `dst` and return the number of bytes copied."""
         return _Fs._door().copy(str(src), str(dst))
 
     @staticmethod
     def move(src, dst):
+        """Move `src` to `dst` and return None. The move is atomic only on one filesystem."""
         return _Fs._door().move(str(src), str(dst))
 
     @staticmethod
     def remove(path):
+        """Remove a file or an empty directory. Return True when something was removed."""
         return bool(_Fs._door().remove(str(path)))
 
     @staticmethod
     def mkdir(path):
+        """Create a directory and its parents. Return True when this call creates a directory."""
         return bool(_Fs._door().mkdir(str(path)))
 
     @staticmethod
     def stat(path):
+        """Return the kind, the size in bytes and the modification time, or None when unreadable.
+
+        The dict keys are `kind`, `size` and `mtime`. `mtime` is in seconds
+        since the Unix epoch.
+        """
         return _Fs._door().stat(str(path))
 
     @staticmethod
     def exists(path):
+        """Return True when `stat(path)` returns metadata."""
         return _Fs._door().stat(str(path)) is not None
 
 
@@ -5203,9 +5286,13 @@ fs = _Fs()
 
 
 class Answer:
-    # The outcome of `vis.views.ask(...)`. Truthy only when the human submitted.
-    # `values` is keyed by each field's `name` and always carries every field; a
-    # `password` field holds an opaque `vis-secret:` handle, never plaintext.
+    """The result of `vis.views.ask(...)`. Test it for truth to see if the form was submitted.
+
+    After a submission, `values` has one key for each field. A password or one-time
+    code with a value holds a `vis-secret:` handle, not plaintext. When the form was
+    not submitted, `values` can be empty.
+    """
+
     def __init__(self, raw):
         raw = raw or {}
         self.is_submitted = bool(raw.get("is_submitted"))
@@ -5214,20 +5301,27 @@ class Answer:
         self.values = dict(raw.get("values") or {})
 
     def __bool__(self):
+        """Return True when the form was submitted."""
         return self.is_submitted
 
     def __contains__(self, name):
+        """Return True when the answer has a field with this name."""
         return str(name) in self.values
 
     def __getitem__(self, name):
+        """Return the value of one field. Raise KeyError for an unknown name."""
         return self.values[str(name)]
 
     def get(self, name, default=None):
+        """Return the value of one field, or `default` when the value is None or absent."""
         v = self.values.get(str(name))
         return default if v is None else v
 
     def reveal(self, name):
-        # Plaintext behind a password field's handle — trusted side only.
+        """Return the plaintext behind the handle of a password or otp field, or None.
+
+        Use it only on the trusted side, and never log the result.
+        """
         return _reveal(self.values.get(str(name)))
 
     def __repr__(self):
@@ -5399,64 +5493,50 @@ def _request_spec(title, nodes, options, validators):
 
 
 def _ask(title, nodes, **options):
-    # Pause and ask the human for typed values, then BLOCK until they answer.
-    #
-    #   answer = vis.views.ask('Deploy', [
-    #       {'name': 'env', 'label': 'Target', 'type': 'select',
-    #        'description': 'Where this deploy lands.',
-    #        'options': ['staging', 'prod'], 'is_required': True},
-    #       {'name': 'token', 'label': 'Deploy token', 'type': 'password'},
-    #   ], description='Pick a target', timeout_ms=120000)
-    #   if answer:
-    #       deploy(answer['env'], answer.reveal('token'))
-    #
-    # EVERY key is a snake_case STRING: 'is_required', 'max_length',
-    # 'timeout_ms'. A camelCase or kebab-case key is REFUSED with an error that
-    # names the right spelling — it is never accepted and quietly ignored.
-    #
-    # Field keys: name (keys the answer in `values`), label (shown above the
-    # input), description (the italic line under that label), type, default,
-    # is_required, placeholder, options, min_length, max_length, validate, and
-    # min/max/step for a 'range' field (defaults 0/100/1 — it answers with a
-    # NUMBER). An 'otp' is a one-time code in digit boxes: min_length/max_length
-    # say how many (default 6, at most 12), digits only, paste fills the boxes.
-    # validate is a FUNCTION, or a list of them, run by the host when the human
-    # CONFIRMS the form — never while they type. Each one takes the coerced value
-    # (and, if it declares a second parameter, the dict of every value) and
-    # answers None/True when the value is fine or the error message as a string;
-    # False means 'is not valid' and a raise becomes 'could not be validated: …'.
-    # The first message wins, the field shows it, and it disappears the moment
-    # that field is touched again — the next confirmation checks it afresh.
-    # A blank value is never validated: that is is_required's only job.
-    #
-    #       {'name': 'port', 'label': 'Port',
-    #        'validate': lambda v: None if v.isdigit() else 'must be digits'},
-    #       {'name': 'confirm', 'type': 'password', 'validate':
-    #        lambda v, values: None if v == values['pw'] else 'must match Password'},
-    # Flex, grid, section and collapsible arrange nodes and do not give
-    # answers. They can nest. The values stay in one flat dict.
-    # Dialog and menu nodes are only for live views.
-    # Field types: plaintext, password, multiline, select,
-    # toggle, checkbox, range, datetime and otp.
-    # Dialog options: description (prose under the title explaining
-    # what the whole ask is about — it wraps), submit_label, cancel_label,
-    # is_cancellable, timeout_ms.
-    #
-    # A dialog either has a DEADLINE or it has none. `timeout_ms` is the wait in
-    # milliseconds: 5 minutes when the key is absent, and 0 to wait
-    # INDEFINITELY, for as long as the human takes. Nothing is capped, so a
-    # stated wait is the wait you get.
-    # A cancelled, timed-out or unanswered request returns a falsey Answer
-    # whose `reason` says which — it never raises. `reason == 'timeout'` is the
-    # deadline running out: the dialog closes on every surface and you resume
-    # with one clear fixed outcome instead of a half-open form nobody can
-    # answer, which is exactly what `timeout_ms=0` refuses to do.
-    # `reason == 'undeliverable'` means no surface was mounted to show the
-    # dialog: the host logged an error and gave up at once instead of parking
-    # you — even an indefinite ask cannot wait on a human who was never asked.
-    # The session of an extension automation run gets it too, at once: nobody
-    # answers there. The dialog of a managed subagent shows in the session of
-    # its leader, where the person answers it.
+    """Ask for form values and return an Answer.
+
+    `nodes` is a list of field dicts or `vis.ui` field builders. Use snake_case for
+    field and option names, such as `is_required`, `max_length` and `timeout_ms`.
+    Vis refuses a camelCase or kebab-case name and gives the correct spelling.
+
+    Field keys: `name` (the key in `Answer.values`), `label`, `description`, `type`,
+    `default`, `is_required`, `placeholder`, `options`, `min_length`, `max_length`,
+    `validate`, and `min`, `max` and `step` for a `range` field. Field types:
+    plaintext, password, multiline, select, toggle, checkbox, range, datetime and
+    otp. Flex, grid, section and collapsible nodes arrange other nodes. They can
+    nest and they give no values, so `values` stays one flat dict. Dialog and menu
+    nodes are only for live views.
+
+    `validate` is a function or a list of functions. Each function gets the value
+    and, when it has a second parameter, the dict of the values. It returns None or
+    True for a correct value, or an error message as a string. False means that the
+    value is not correct. In Vis, the host runs the validators when the person
+    submits the form, and it does not validate a blank value. A validator exception
+    gives a field error. Outside Vis, the terminal validates each field when it
+    reads it: the second argument has only the values read so far, and a validator
+    exception can propagate.
+
+    Dialog options: `description`, `submit_label`, `cancel_label`, `is_cancellable`
+    and `timeout_ms`. In Vis, `timeout_ms` sets the deadline in milliseconds. The
+    default is 300000. Use 0 to wait without a deadline. Outside Vis, the terminal
+    does not use `timeout_ms`.
+
+    A cancellation, a timeout or a request that Vis cannot deliver returns an Answer
+    with `is_submitted=False`. Its `reason` gives the cause, such as "cancelled",
+    "timeout" or "undeliverable". An automation run cannot ask the person, so it
+    gets "undeliverable" at once. The dialog of a managed subagent shows in the
+    session of its leader. An incorrect request or an interrupted call can raise an
+    exception.
+
+    Example:
+
+        answer = vis.views.ask("Deploy", [
+            vis.ui.select("env", ["staging", "prod"], label="Target", is_required=True),
+            vis.ui.password("token", label="Deploy token"),
+        ], timeout_ms=120000)
+        if answer:
+            env, token = answer["env"], answer.reveal("token")
+    """
     import json
 
     validators = {}
@@ -5516,24 +5596,34 @@ def _node(type_name, name, spec):
 
 
 def _ui_plaintext(name, **spec):
-    # One typed line, answered as a string.
+    """Return a single-line text field. The answer is a string or None."""
     _command_icon(spec.get("icon"))
     return _node("plaintext", name, spec)
 
 
 def _ui_password(name, **spec):
-    # A masked line, answered as an opaque 'vis-secret:' handle: `reveal` it on
-    # the trusted side, never log it.
+    """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
+
+    `reveal` the handle on the trusted side, and never log it. An optional field
+    without a value can give None.
+    """
     return _node("password", name, spec)
 
 
 def _ui_multiline(name, **spec):
-    # A text box, answered as a string that keeps its newlines.
+    """Return a multiline text field. A text answer keeps its newlines.
+
+    An optional field without a value can give None.
+    """
     return _node("multiline", name, spec)
 
 
 def _ui_select(name, options, *, is_multiple=False, **spec):
-    # The answer is one value or null. With is_multiple, it is a list in option order.
+    """Return a select field for one or more option values.
+
+    The answer is one option value or None. With `is_multiple=True`, it is a list in
+    option order.
+    """
     spec["options"] = list(options)
     if is_multiple is not False:
         spec["is_multiple"] = is_multiple
@@ -5541,37 +5631,49 @@ def _ui_select(name, options, *, is_multiple=False, **spec):
 
 
 def _ui_checkbox(name, **spec):
-    # One box, answered as a bool. `is_required=True` means it must end up
-    # TICKED, not merely present.
+    """Return a checkbox field. The answer is a bool.
+
+    In Vis, `is_required=True` means that the box must be ticked.
+    """
     return _node("checkbox", name, spec)
 
 
 def _ui_slider(name, **spec):
-    # A number on a track: min / max / step, 0 / 100 / 1 by default, answered as
-    # a NUMBER. It is `range` on the wire; the builder is `slider` so it never
-    # shadows the builtin.
+    """Return a slider field. In Vis, the answer is a number.
+
+    Set `min`, `max` and `step` to change the defaults of 0, 100 and 1. The wire
+    type is `range`. Outside Vis, the answer can be None.
+    """
     return _node("range", name, spec)
 
 
 def _ui_datetime(name, mode=None, **spec):
-    # A date, a time or both, answered as TEXT without a zone: `YYYY-MM-DD` for
-    # mode "date", `HH:MM` for "time" and `YYYY-MM-DDTHH:MM` for "datetime" (the
-    # default). `min`, `max` and `default` take the same form.
+    """Return a date, time or date-and-time field. The answer is text or None.
+
+    The text has no time zone. Its form is `YYYY-MM-DD` for mode "date", `HH:MM` for
+    "time" and `YYYY-MM-DDTHH:MM` for "datetime", the default. `min`, `max` and
+    `default` use the same form.
+    """
     if mode is not None:
         spec["mode"] = mode
     return _node("datetime", name, spec)
 
 
 def _ui_otp(name, **spec):
-    # A one-time code in digit boxes: min_length / max_length say how many
-    # (6 by default, 12 at most), digits only, paste fills the boxes. A code is a
-    # credential, so it answers with a `vis-secret:` handle like a password.
+    """Return a one-time code field. In Vis, a nonblank answer is a `vis-secret:` handle.
+
+    `min_length` and `max_length` set the permitted number of digits: 6 by default,
+    12 at most. The code has only digits; Vis removes spaces and hyphens from the
+    input. An optional code can give None.
+    """
     return _node("otp", name, spec)
 
 
 def _ui_option(value, label=None):
-    # One entry of a select: the value that is ANSWERED and the
-    # words shown for it. Given no label, the value shows itself.
+    """Return one option of a select: the `value` of the answer and the `label` that shows.
+
+    Without a label, the value shows.
+    """
     return {"value": value} if label is None else {"value": value, "label": label}
 
 
@@ -5725,15 +5827,17 @@ def _ui_paragraph(text, live_text=None, *, is_growing=None, **spec):
 
 
 def _reveal(handle):
-    # Resolve an opaque `vis-secret:` handle to its plaintext, or None when the
-    # handle is unknown or already forgotten. Never log or return the result.
+    """Return the plaintext behind a `vis-secret:` handle, or None for an unknown handle.
+
+    A forgotten handle is unknown. Never log or return the plaintext.
+    """
     if not handle:
         return None
     return _host.reveal_secret(str(handle))
 
 
 def _forget(handle):
-    # Drop the plaintext behind a handle as soon as it is no longer needed.
+    """Drop the plaintext behind a handle when you do not need it. Return True when it was known."""
     if not handle:
         return False
     return bool(_host.forget_secret(str(handle)))
@@ -6205,6 +6309,7 @@ class _KeyedNode(_Node):
     """A node holding items the extension addresses by id: it can drop them."""
 
     def remove(self: _Node, *item_ids):
+        """Remove items by id. Give the ids as arguments or as one iterable."""
         # Stat, Steps and Timeline borrow this method, so `self` can be any node.
         # Ids as arguments or as one iterable, because a caller with a list
         # should not have to spread it.
@@ -6216,6 +6321,7 @@ class _KeyedNode(_Node):
         return self._op("remove", item_ids=[str(i) for i in ids])
 
     def clear(self):
+        """Remove all items."""
         return self._op("clear")
 
 
@@ -6223,16 +6329,23 @@ class TextNode(_Node):
     """A paragraph, heading or code block, replaced in place."""
 
     def set(self, text, **spec):
+        """Replace the text. Use keyword arguments to change other fields that this node supports."""
         return self._op("set", text=str(text), **spec)
 
 
 class Spinner(_Node):
+    """A spinner with a text, a variant and an active state."""
+
     def set(self, text=None, *, variant=None, is_active=None):
+        """Change the text, the variant or the active state. None keeps the current value."""
         return self._op("set", text=text, variant=variant, is_active=is_active)
 
 
 class Button(_Node):
+    """A button that the person can press. `clicks` counts the presses."""
+
     def set(self, label=None, *, is_disabled=None):
+        """Change the label or the disabled state. None keeps the current value."""
         return self._op("set", label=label, is_disabled=is_disabled)
 
     @property
@@ -6245,6 +6358,7 @@ class Card(_Node):
     """A titled card. A selectable card counts activations like a button."""
 
     def set(self, title=None, *, text=None, tone=None, meta=None, is_selectable=None):
+        """Change the title, text, tone, meta or selectable state. None keeps the current value."""
         return self._op(
             "set",
             title=title,
@@ -6268,9 +6382,11 @@ class Input(_Node):
     """
 
     def set(self, value):
+        """Set the input value. Use None to clear it. Do not set a secret input to a value."""
         return self._op("set-value", value=value, keep_none=True)
 
     def clear(self):
+        """Clear the value of the input."""
         return self.set(None)
 
     @property
@@ -6280,22 +6396,30 @@ class Input(_Node):
 
 
 class Status(_Node):
+    """One line that tells what happens now."""
+
     def set(self, text, tone=None, detail=None, label=None):
-        # One line saying what is happening RIGHT NOW.
+        """Show one line that tells what happens now, with an optional tone, detail and label."""
         return self._op("set", text=str(text), tone=tone, detail=detail, label=label)
 
 
 class Progress(_Node):
+    """A progress bar that shows a fraction, or has no known total."""
+
     def set(self, value=None, done=None, total=None, label=None):
-        # A fraction (0..1), or the counts to make one. Neither is
-        # INDETERMINATE, which is a real state and not zero.
+        """Change the progress bar. Omitted arguments keep their values.
+
+        Give `value` from 0 to 1, or `done` and `total`. When `value` is set, it
+        has priority over `done` and `total`.
+        """
         return self._op("set", value=value, done=done, total=total, label=label)
 
 
 class Stat(_Node):
+    """A node that shows counters. Each counter has an id."""
+
     def set(self, stat_id, value_text, label, tone=None):
-        # One counter of the strip, upserted by id. The View schema requires
-        # the label in each update.
+        """Add or replace one counter by id. Give the label in each call."""
         return self._op(
             "append",
             stats=[
@@ -6307,17 +6431,23 @@ class Stat(_Node):
         )
 
     def clear(self):
+        """Remove all counters."""
         return self._op("clear")
 
     def remove(self, *item_ids):
+        """Remove counters by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
 
 class Steps(_Node):
+    """A node that shows steps and their status. Each step has an id."""
+
     def set(self, step_id, label, tone=None, detail=None, value=None):
-        # One step of the checklist, upserted by id: the same call marks it
-        # running and later done. The View schema requires the label in each
-        # update.
+        """Add or replace one step by id. Give the label in each call.
+
+        Use the same id to change the label, tone, detail or value of the step.
+        The tone shows the status.
+        """
         return self._op(
             "append",
             steps=[
@@ -6329,9 +6459,11 @@ class Steps(_Node):
         )
 
     def clear(self):
+        """Remove all steps."""
         return self._op("clear")
 
     def remove(self, *item_ids):
+        """Remove steps by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
 
@@ -6362,9 +6494,11 @@ class Timeline(_Node):
         return self._op("append", lanes=[lane])
 
     def clear(self):
+        """Remove all lanes."""
         return self._op("clear")
 
     def remove(self, *item_ids):
+        """Remove lanes by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
 
@@ -6428,6 +6562,8 @@ def _log_text(text):
 
 
 class Log(_Node):
+    """Lines of output, with an optional tone for each write."""
+
     def write(self, *lines: str | Sequence[str], tone: LogTone | None = None):
         """Append complete lines, optionally styled by severity. Redact before writing.
 
@@ -6443,15 +6579,15 @@ class Log(_Node):
         return self._op("append", lines=[_log_text(line) for line in given], tone=tone)
 
     def clear(self):
-        # A PHOTOGRAPH, not a scroll: the record starts over with the window, so a
-        # pane rewritten in place never offers earlier lines nothing can serve.
+        """Remove all lines. The record starts again, so earlier lines do not come back."""
         return self._op("clear")
 
 
 class Table(_KeyedNode):
+    """Rows of cells, each row changed by id, with optional groups and selection."""
+
     def upsert(self, row_id, cells, tone=None, parent=None):
-        # ONE verb for "new row" and "row changed": a scan loop writing a live
-        # table does not know which it is, and the id is the address either way.
+        """Add a row or replace it, by id. `parent` puts the row under a group."""
         return self._op(
             "append",
             rows=[
@@ -6467,11 +6603,13 @@ class Table(_KeyedNode):
         )
 
     def group(self, group_id, label=None, tone=None, order=None, is_open=None):
-        # A declared HEAD: the id a row's `parent` names, plus the state no row
-        # carries — the label a surface paints instead of that id, a tone for the
-        # head itself, where it sorts, and whether it arrives open. Declaring is
-        # optional and idempotent: an undeclared parent is still a group, and a
-        # second call re-tones one without renaming it.
+        """Declare or change one table group by id.
+
+        A row's `parent` names this id. `label` is the heading, `tone` the style
+        and `order` the position. Set `is_open` to True to start with the group
+        expanded. Omitted arguments keep their values. A row can name a group
+        that was not declared.
+        """
         return self._op(
             "append",
             groups=[
@@ -6488,8 +6626,11 @@ class Table(_KeyedNode):
         )
 
     def select(self, *item_ids):
-        # Selection is shared engine state. A surface writes it and the extension can
-        # observe it through `LiveView.state()` on its next update.
+        """Set the selected rows of a selectable table. Give the ids of rows that exist.
+
+        The other rows lose their selection. The selection is shared engine
+        state: a surface can change it, and `LiveView.state()` shows it.
+        """
         return self._op("set", selected_ids=[str(item_id) for item_id in item_ids])
 
     def replace(self, rows):
@@ -6511,8 +6652,15 @@ class Table(_KeyedNode):
 
 
 class Link(_KeyedNode):
+    """Links that the person can open: URLs, paths or attachments."""
+
     def add(self, link_id, label, target, target_kind=None, tone=None):
-        # A pointer the human can open: a URL, a path, or an attachment id.
+        """Add or replace one link by id.
+
+        Set `target_kind` to "path" for a file path or to "attachment" for an
+        attachment id. For a URL, set it to "url". You can omit it when the URL
+        starts with a scheme and `://`.
+        """
         return self._op(
             "append",
             links=[
@@ -7588,12 +7736,15 @@ class LiveView:
         return handle(self, name, type_name)
 
     def __getitem__(self, node_id):
+        """Return the handle of the node with this id. Raise KeyError when the node is absent."""
         return self.node(node_id)
 
     def __contains__(self, node_id):
+        """Return True when the view has a node with this id."""
         return str(node_id) in self._nodes
 
     def __iter__(self):
+        """Iterate over the node ids in view order."""
         return iter(list(self._order))
 
     def _only(self, type_name, verb):
@@ -7610,35 +7761,43 @@ class LiveView:
         )
 
     def status(self, text, tone=None, detail=None):
+        """Set the text of the only status node. Raise KeyError unless the view has exactly one status node."""
         return self._only("status", "status").set(text, tone=tone, detail=detail)
 
     def progress(self, value=None, done=None, total=None):
+        """Set the bar of the only progress node. Raise KeyError unless the view has exactly one progress node."""
         return self._only("progress", "progress").set(
             value=value, done=done, total=total
         )
 
     def stat(self, stat_id, value_text, label, tone=None):
+        """Add or replace a counter of the only stat node. Raise KeyError unless the view has exactly one stat node."""
         return self._only("stat", "stat").set(stat_id, value_text, label, tone=tone)
 
     def step(self, step_id, label, tone=None, detail=None, value=None):
+        """Add or replace a step of the only steps node. Raise KeyError unless the view has exactly one steps node."""
         return self._only("steps", "step").set(
             step_id, label, tone=tone, detail=detail, value=value
         )
 
     def write(self, *lines: str | Sequence[str], tone: LogTone | None = None):
+        """Append lines to the only log node. Raise KeyError unless the view has exactly one log node."""
         return self._only("log", "write").write(*lines, tone=tone)
 
     def row(self, row_id, cells, tone=None, parent=None):
+        """Add or replace a row of the only table node. Raise KeyError unless the view has exactly one table node."""
         return self._only("table", "row").upsert(
             row_id, cells, tone=tone, parent=parent
         )
 
     def group(self, group_id, label=None, tone=None, order=None, is_open=None):
+        """Declare or change a group of the only table node. Raise KeyError unless the view has exactly one table node."""
         return self._only("table", "group").group(
             group_id, label=label, tone=tone, order=order, is_open=is_open
         )
 
     def link(self, link_id, label, target, target_kind=None, tone=None):
+        """Add or replace a link of the only link node. Raise KeyError unless the view has exactly one link node."""
         return self._only("link", "link").add(
             link_id, label, target, target_kind=target_kind, tone=tone
         )
@@ -7745,9 +7904,17 @@ class LiveView:
         return self._result
 
     def __enter__(self):
+        """Return this view for a `with` block."""
         return self
 
     def __exit__(self, kind, error, traceback):
+        """Close the view when the `with` block ends.
+
+        An open view closes as "cancelled" for `asyncio.CancelledError` and as
+        "failed" with the error text for another exception. A closed view keeps
+        its first reason. An error from the close replaces the error of the
+        block.
+        """
         if error is None:
             self.close()
         elif isinstance(error, _CancelledError):
@@ -9427,22 +9594,31 @@ def _ui_button(node_id, label, *, is_disabled=False, variant=None, **spec):
 
 
 def _ui_status(node_id, text=None, **spec):
-    # One line saying what is happening right now: text, tone, detail, label.
+    """Return a status node: one line that tells what happens now.
+
+    Options: `text`, `tone`, `detail` and `label`.
+    """
     return _live_node("status", node_id, dict(spec, text=text))
 
 
 def _ui_progress(node_id, **spec):
-    # A bar: value (0..1), or done/total. Neither is indeterminate.
+    """Return a progress bar node. Give `value` from 0 to 1, or `done` and `total`.
+
+    Without them, the bar is indeterminate.
+    """
     return _live_node("progress", node_id, spec)
 
 
 def _ui_stat(node_id, stats=None, **spec):
-    # A strip of counters, each `{'id': ..., 'label': ..., 'value_text': ...}`.
+    """Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."""
     return _live_node("stat", node_id, dict(spec, stats=stats))
 
 
 def _ui_steps(node_id, steps=None, **spec):
-    # A checklist, each `{'id': ..., 'label': ..., 'tone': ...}`.
+    """Return a node that shows steps and their status. Give each step an `id` and a `label`.
+
+    The default tone is "idle".
+    """
     return _live_node("steps", node_id, dict(spec, steps=steps))
 
 
@@ -9517,11 +9693,13 @@ def _ui_output(node_id, **spec):
 
 
 def _ui_table(node_id, columns=None, **spec):
-    # Rows keyed by id. `order` declares how they paint — 'insertion' (the
-    # default), 'newest-first', or {'by': 'duration', 'dir': 'desc'}.
-    # `is_selectable=True` makes rows controls; `selected_ids` is shared state.
-    # `groups` declares the heads rows hang under — see `table.group`; a row
-    # whose `parent` names no declared group still gets one, labelled with the id.
+    """Return a table node. Rows have ids, and cells follow the column order.
+
+    `order` sets the row order: "insertion" (the default), "newest-first" or `{'by':
+    column_id, 'dir': 'desc'}`. `is_selectable=True` lets the person select rows,
+    and `selected_ids` is shared state. `groups` declares the groups that rows go
+    under; see `vis.ui.table.group`.
+    """
     for index, column in enumerate(columns or []):
         if not isinstance(column, dict):
             fix = (
@@ -9536,25 +9714,29 @@ def _ui_table(node_id, columns=None, **spec):
 
 
 def _ui_table_column(column_id, label=None, **spec):
-    # One declared column: the id a cell sits under, its header, its align.
+    """Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."""
     return _live_item(column_id, dict(spec, label=label))
 
 
 def _ui_table_row(row_id, cells, **spec):
-    # One declared row: the id every later upsert addresses, and its cells.
+    """Return one row of a table: the id that later updates use, and its cells."""
     return _live_item(row_id, dict(spec, cells=[_cell(c) for c in cells]))
 
 
 def _ui_table_group(group_id, label=None, **spec):
-    # One declared group of a table: the id a row's `parent` names, the `label`
-    # painted over it instead of that id, and optionally `tone`, `order` and
-    # `is_open`. Renaming the label never moves the group, because rows point at
-    # the id.
+    """Return a table group. Set the `parent` of a row to the group id to put the row in it.
+
+    `label` shows instead of the id, and `tone`, `order` and `is_open` are optional.
+    Rows stay in the group when its label changes, because they use the group id.
+    """
     return _live_item(group_id, dict(spec, label=label))
 
 
 def _ui_link(node_id, links=None, **spec):
-    # Pointers a human can open: url, path or attachment.
+    """Return a link node. Each link has an `id`, a `label` and a `target`.
+
+    Use `target_kind` to mark a path or an attachment.
+    """
     return _live_node("link", node_id, dict(spec, links=links))
 
 

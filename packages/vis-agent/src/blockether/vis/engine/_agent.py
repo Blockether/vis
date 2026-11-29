@@ -730,8 +730,10 @@ class Agent:
                     self.client.close()
 
     def __enter__(self):
+        """Start the session when necessary and return this agent."""
         _ = self.session
         return self
 
     def __exit__(self, *_):
+        """Close the agent at the end of the `with` block."""
         self.close()
