@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+
 import type { FileSuggestion, SlashCommand } from '../lib/types';
 import { OptionRow } from './ui';
 
@@ -30,11 +32,30 @@ export function composerSuggestionListId(kind: ComposerSuggestionsProps['kind'])
 const FRAME =
   'absolute bottom-full left-[max(0.875rem,env(safe-area-inset-left))] right-[max(0.875rem,env(safe-area-inset-right))] mb-1.5 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-none border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none sm:left-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:right-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:left-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:right-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))]';
 
+/** Show `option` inside `list`, below its sticky `header`. Move no other scroller and keep the caret. */
+function revealOption(list: HTMLElement, header: HTMLElement, option: HTMLElement) {
+  const top = option.offsetTop - header.offsetHeight;
+  const bottom = option.offsetTop + option.offsetHeight - list.clientHeight;
+  if (top < list.scrollTop) list.scrollTop = top;
+  else if (bottom > list.scrollTop) list.scrollTop = bottom;
+}
+
 /** The one completion list used by both `@file` and `/command`. */
 export function ComposerSuggestions(props: ComposerSuggestionsProps) {
-  if (props.items.length === 0) return null;
+  const listRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const selectedIndex = Math.min(props.selectedIndex, Math.max(0, props.items.length - 1));
   const files = props.kind === 'files';
+
+  // The arrow keys move the selection; the list follows it.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const header = headerRef.current;
+    const option = list?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+    if (list && header && option) revealOption(list, header, option);
+  }, [selectedIndex, props.items]);
+
+  if (props.items.length === 0) return null;
 
   return (
     <div
@@ -42,8 +63,9 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
       role="listbox"
       aria-label={files ? 'File mentions' : 'Slash commands'}
       className={FRAME}
+      ref={listRef}
     >
-      <div className="bg-dialog-title px-3 py-2 font-mono text-meta font-bold text-dialog-title-foreground">
+      <div ref={headerRef} className="sticky top-0 z-10 bg-dialog-title px-3 py-2 font-mono text-meta font-bold text-dialog-title-foreground">
         {files ? 'Attach a file' : 'Slash commands'}
       </div>
       {files
