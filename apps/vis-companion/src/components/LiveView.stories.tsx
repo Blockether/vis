@@ -228,8 +228,9 @@ export const Dividers: Story = {
       await expect(divider.textContent).toBe('');
     }
     await userEvent.click(disclosure);
+    // The body leaves when its close motion ends.
+    await waitFor(() => expect(canvas.queryByText('No warnings reported.')).not.toBeInTheDocument());
     await expect(canvas.getAllByRole('separator')).toHaveLength(2);
-    await expect(canvas.queryByText('No warnings reported.')).not.toBeInTheDocument();
   },
 };
 

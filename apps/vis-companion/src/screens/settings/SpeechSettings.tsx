@@ -32,6 +32,7 @@ import {
   Button,
   ChoiceCell,
   ConfirmRow,
+  Fold,
   Input,
   SettingsChoiceDisclosure,
   SettingsChoiceGroup,
@@ -1066,46 +1067,44 @@ export function SpeechEnginesPanel({
             aria-controls="speech-asr-engines"
             onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
           />
-          {open === 'asr' && (
-            <div id="speech-asr-engines" className="border-t border-edge-strong">
-              {asrEngines.length > 0 ? (
-                <div className="grid grid-cols-1 gap-px bg-edge">
-                  {asrEngines.map((engine) => {
-                    const reading = listening[engine.id] ?? null;
-                    return (
-                      <div key={engine.id} className="grid bg-input">
-                        <ChoiceCell
-                          title={gatewayEngineLabel(engine)}
-                          sub={engineWord(reading)}
-                          isSelected={engine.id === asrEngine}
-                          isLeaf
-                          onClick={() => void choose('asr', engine.id)}
-                        />
-                        <EngineProblem
-                          engineName={gatewayEngineName(engine)}
-                          reading={reading}
-                          isBusy={busy === `asr:${engine.id}`}
-                          onPrepare={() => void prepare('asr', engine.id)}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <>
-                  <p className="px-3 py-4 sm:px-4">
-                    <Text variant="description">No ASR engine is registered on this machine.</Text>
-                  </p>
-                  <EngineProblem
-                    engineName="ASR"
-                    reading={listening[''] ?? null}
-                    isBusy={false}
-                    onPrepare={() => undefined}
-                  />
-                </>
-              )}
-            </div>
-          )}
+          <Fold isOpen={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
+            {asrEngines.length > 0 ? (
+              <div className="grid grid-cols-1 gap-px bg-edge">
+                {asrEngines.map((engine) => {
+                  const reading = listening[engine.id] ?? null;
+                  return (
+                    <div key={engine.id} className="grid bg-input">
+                      <ChoiceCell
+                        title={gatewayEngineLabel(engine)}
+                        sub={engineWord(reading)}
+                        isSelected={engine.id === asrEngine}
+                        isLeaf
+                        onClick={() => void choose('asr', engine.id)}
+                      />
+                      <EngineProblem
+                        engineName={gatewayEngineName(engine)}
+                        reading={reading}
+                        isBusy={busy === `asr:${engine.id}`}
+                        onPrepare={() => void prepare('asr', engine.id)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <p className="px-3 py-4 sm:px-4">
+                  <Text variant="description">No ASR engine is registered on this machine.</Text>
+                </p>
+                <EngineProblem
+                  engineName="ASR"
+                  reading={listening[''] ?? null}
+                  isBusy={false}
+                  onPrepare={() => undefined}
+                />
+              </>
+            )}
+          </Fold>
         </div>
 
         <div>
@@ -1116,172 +1115,166 @@ export function SpeechEnginesPanel({
             aria-controls="speech-tts-engines"
             onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
           />
-          {open === 'tts' && (
-            <div id="speech-tts-engines" className="border-t border-edge-strong">
-              <section role="group" aria-label="TTS engines" className="min-w-0">
-                <div className="grid grid-cols-1 divide-y divide-edge">
-                  <div data-speech-engine="device" className="grid bg-input">
-                    <SettingsChoiceDisclosure
-                      title="This device"
-                      sub={chosenDeviceVoice?.label ?? 'system TTS'}
-                      isSelected={chosenTtsEngine === null}
-                      isOpen={openTtsSettings.has('device')}
-                      controls="speech-tts-settings-device"
-                      onSelect={() => void choose('tts', null)}
-                      onToggle={() => toggleTtsSettings('device')}
-                    />
-                    {openTtsSettings.has('device') && (
-                      <div id="speech-tts-settings-device" className="grid">
-                        {voices === null && (
-                          <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
-                            <Text as="p" variant="description">
-                              Asking this device what it can speak in…
-                            </Text>
-                          </div>
-                        )}
-                        {voices !== null && voices.length === 0 && (
-                          <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
-                            <Text as="p" variant="description">
-                              This device has no system TTS engine installed.
-                            </Text>
-                          </div>
-                        )}
-                        {voices !== null && voices.length > 0 && (
-                          <SettingsChoiceGroup label="Voices" isNested>
-                            <div className="grid grid-cols-1 gap-px bg-edge">
+          <Fold isOpen={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
+            <section role="group" aria-label="TTS engines" className="min-w-0">
+              <div className="grid grid-cols-1 divide-y divide-edge">
+                <div data-speech-engine="device" className="grid bg-input">
+                  <SettingsChoiceDisclosure
+                    title="This device"
+                    sub={chosenDeviceVoice?.label ?? 'system TTS'}
+                    isSelected={chosenTtsEngine === null}
+                    isOpen={openTtsSettings.has('device')}
+                    controls="speech-tts-settings-device"
+                    onSelect={() => void choose('tts', null)}
+                    onToggle={() => toggleTtsSettings('device')}
+                  />
+                  <Fold isOpen={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
+                    {voices === null && (
+                      <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                        <Text as="p" variant="description">
+                          Asking this device what it can speak in…
+                        </Text>
+                      </div>
+                    )}
+                    {voices !== null && voices.length === 0 && (
+                      <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                        <Text as="p" variant="description">
+                          This device has no system TTS engine installed.
+                        </Text>
+                      </div>
+                    )}
+                    {voices !== null && voices.length > 0 && (
+                      <SettingsChoiceGroup label="Voices" isNested>
+                        <div className="grid grid-cols-1 gap-px bg-edge">
+                          <ChoiceCell
+                            title="System default"
+                            sub="the voice this device prefers"
+                            isSelected={prefs.deviceVoice === null}
+                            isLeaf
+                            leadingAction={{
+                              label:
+                                playingDeviceVoice === null
+                                  ? 'Stop the sample of System default'
+                                  : 'Play a sample of System default',
+                              icon:
+                                playingDeviceVoice === null ? (
+                                  <StopIcon className="size-3" />
+                                ) : (
+                                  <PlayIcon className="size-3" />
+                                ),
+                              onClick: () => {
+                                if (playingDeviceVoice === null) cancelDeviceAudition();
+                                else void playDeviceVoice(null);
+                              },
+                            }}
+                            onClick={() =>
+                              void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
+                            }
+                          />
+                          {deviceList.map((voice) => {
+                            const isPlaying = playingDeviceVoice === voice.id;
+                            return (
                               <ChoiceCell
-                                title="System default"
-                                sub="the voice this device prefers"
-                                isSelected={prefs.deviceVoice === null}
+                                key={voice.id}
+                                title={voice.label}
+                                sub={[voice.language, voice.isDefault ? 'device default' : null]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                                isSelected={prefs.deviceVoice === voice.id}
                                 isLeaf
                                 leadingAction={{
-                                  label:
-                                    playingDeviceVoice === null
-                                      ? 'Stop the sample of System default'
-                                      : 'Play a sample of System default',
-                                  icon:
-                                    playingDeviceVoice === null ? (
-                                      <StopIcon className="size-3" />
-                                    ) : (
-                                      <PlayIcon className="size-3" />
-                                    ),
+                                  label: isPlaying
+                                    ? `Stop the sample of ${voice.label}`
+                                    : `Play a sample of ${voice.label}`,
+                                  icon: isPlaying ? (
+                                    <StopIcon className="size-3" />
+                                  ) : (
+                                    <PlayIcon className="size-3" />
+                                  ),
                                   onClick: () => {
-                                    if (playingDeviceVoice === null) cancelDeviceAudition();
-                                    else void playDeviceVoice(null);
+                                    if (isPlaying) cancelDeviceAudition();
+                                    else void playDeviceVoice(voice.id);
                                   },
                                 }}
                                 onClick={() =>
-                                  void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
+                                  void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
                                 }
                               />
-                              {deviceList.map((voice) => {
-                                const isPlaying = playingDeviceVoice === voice.id;
-                                return (
-                                  <ChoiceCell
-                                    key={voice.id}
-                                    title={voice.label}
-                                    sub={[voice.language, voice.isDefault ? 'device default' : null]
-                                      .filter(Boolean)
-                                      .join(' · ')}
-                                    isSelected={prefs.deviceVoice === voice.id}
-                                    isLeaf
-                                    leadingAction={{
-                                      label: isPlaying
-                                        ? `Stop the sample of ${voice.label}`
-                                        : `Play a sample of ${voice.label}`,
-                                      icon: isPlaying ? (
-                                        <StopIcon className="size-3" />
-                                      ) : (
-                                        <PlayIcon className="size-3" />
-                                      ),
-                                      onClick: () => {
-                                        if (isPlaying) cancelDeviceAudition();
-                                        else void playDeviceVoice(voice.id);
-                                      },
-                                    }}
-                                    onClick={() =>
-                                      void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
-                                    }
-                                  />
-                                );
-                              })}
-                            </div>
-                            {voiceDownloadGuidance && (
-                              <div className="border-t border-edge-strong p-3 sm:p-4">
-                                <Text as="p" variant="description">
-                                  {voiceDownloadGuidance}
-                                </Text>
-                              </div>
-                            )}
-                          </SettingsChoiceGroup>
-                        )}
-                        <SettingsChoiceGroup label="Speech rate" isNested>
-                          <div className="grid grid-cols-3 gap-px bg-edge">
-                            {SPEECH_RATES.map((rate) => (
-                              <ChoiceCell
-                                key={rate}
-                                title={`${rate}×`}
-                                sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
-                                isSelected={prefs.rate === rate}
-                                onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
-                              />
-                            ))}
+                            );
+                          })}
+                        </div>
+                        {voiceDownloadGuidance && (
+                          <div className="border-t border-edge-strong p-3 sm:p-4">
+                            <Text as="p" variant="description">
+                              {voiceDownloadGuidance}
+                            </Text>
                           </div>
-                        </SettingsChoiceGroup>
-                        {ttsEngines.length === 0 && (
-                          <EngineProblem
-                            engineName="TTS"
-                            reading={speaking[''] ?? null}
-                            isBusy={false}
-                            onPrepare={() => undefined}
+                        )}
+                      </SettingsChoiceGroup>
+                    )}
+                    <SettingsChoiceGroup label="Speech rate" isNested>
+                      <div className="grid grid-cols-3 gap-px bg-edge">
+                        {SPEECH_RATES.map((rate) => (
+                          <ChoiceCell
+                            key={rate}
+                            title={`${rate}×`}
+                            sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
+                            isSelected={prefs.rate === rate}
+                            onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
+                          />
+                        ))}
+                      </div>
+                    </SettingsChoiceGroup>
+                    {ttsEngines.length === 0 && (
+                      <EngineProblem
+                        engineName="TTS"
+                        reading={speaking[''] ?? null}
+                        isBusy={false}
+                        onPrepare={() => undefined}
+                      />
+                    )}
+                  </Fold>
+                </div>
+                {ttsEngines.map((engine) => {
+                  const reading = speaking[engine.id] ?? null;
+                  const isSelected = engine.id === chosenTtsEngine;
+                  const isSettingsOpen = openTtsSettings.has(engine.id);
+                  const settingsId = `speech-tts-settings-${engine.id}`;
+                  return (
+                    <div key={engine.id} data-speech-engine={engine.id} className="grid bg-input">
+                      <SettingsChoiceDisclosure
+                        title={gatewayEngineLabel(engine)}
+                        sub={engineWord(reading)}
+                        isSelected={isSelected}
+                        isOpen={isSettingsOpen}
+                        controls={settingsId}
+                        onSelect={() => void choose('tts', engine.id)}
+                        onToggle={() => toggleTtsSettings(engine.id)}
+                      />
+                      <Fold isOpen={isSettingsOpen} id={settingsId} className="grid">
+                        <EngineProblem
+                          engineName={gatewayEngineName(engine)}
+                          reading={reading}
+                          isBusy={busy === `tts:${engine.id}`}
+                          onPrepare={() => void prepare('tts', engine.id)}
+                        />
+                        {/* Voices belong to a downloaded model. Until it is ready, the
+                            engine row offers only its download. */}
+                        {reading?.state?.status === 'ready' && (
+                          <VoicesPanel
+                            client={client}
+                            prefs={prefs}
+                            engine={engine.id}
+                            onChange={onChange}
                           />
                         )}
-                      </div>
-                    )}
-                  </div>
-                  {ttsEngines.map((engine) => {
-                    const reading = speaking[engine.id] ?? null;
-                    const isSelected = engine.id === chosenTtsEngine;
-                    const isSettingsOpen = openTtsSettings.has(engine.id);
-                    const settingsId = `speech-tts-settings-${engine.id}`;
-                    return (
-                      <div key={engine.id} data-speech-engine={engine.id} className="grid bg-input">
-                        <SettingsChoiceDisclosure
-                          title={gatewayEngineLabel(engine)}
-                          sub={engineWord(reading)}
-                          isSelected={isSelected}
-                          isOpen={isSettingsOpen}
-                          controls={settingsId}
-                          onSelect={() => void choose('tts', engine.id)}
-                          onToggle={() => toggleTtsSettings(engine.id)}
-                        />
-                        {isSettingsOpen && (
-                          <div id={settingsId} className="grid">
-                            <EngineProblem
-                              engineName={gatewayEngineName(engine)}
-                              reading={reading}
-                              isBusy={busy === `tts:${engine.id}`}
-                              onPrepare={() => void prepare('tts', engine.id)}
-                            />
-                            {/* Voices belong to a downloaded model. Until it is ready, the
-                                engine row offers only its download. */}
-                            {reading?.state?.status === 'ready' && (
-                              <VoicesPanel
-                                client={client}
-                                prefs={prefs}
-                                engine={engine.id}
-                                onChange={onChange}
-                              />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </div>
-          )}
+                      </Fold>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </Fold>
         </div>
       </div>
     </SettingsPanel>

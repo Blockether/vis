@@ -42,6 +42,7 @@ import {
   Checkbox,
   Chip,
   ConfirmRow,
+  Fold,
   IconButton,
   Input,
   ListRow,
@@ -1755,9 +1756,9 @@ export function McpServersPanel({
                   </ListRow>
                 </div>
               </SwipeActions>
-              {isOpen && !(showForm && editing?.name === server.name) && (
+              <Fold isOpen={isOpen && !(showForm && editing?.name === server.name)}>
                 <McpServerDetails id={panelId} server={server} />
-              )}
+              </Fold>
               {showForm && editing?.name === server.name && form}
             </div>
           );

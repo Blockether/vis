@@ -26,7 +26,7 @@ import { onWake } from '../lib/wake';
 import { hasHardwarePointer } from '../lib/pointer';
 import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { Banner, Button, ConfirmRow, CopyChip, Input, ListRow, Spinner, Text } from './ui';
+import { Banner, Button, ConfirmRow, CopyChip, Fold, Input, ListRow, Spinner, Text } from './ui';
 import {
   AddressIcon,
   ChevronIcon,
@@ -786,14 +786,15 @@ export function MachineRows({
                 </Row>
               </div>
             </SwipeActions>
-            {keepsPanel && renderPanel && (
-              <div
+            {renderPanel && (
+              <Fold
                 id={panelId}
-                hidden={!isOpen}
+                isOpen={isOpen}
+                isKept={keepsPanel}
                 className={`min-w-0 ${isFleet ? 'border-l border-edge-strong' : ''}`}
               >
-                {renderPanel(conn)}
-              </div>
+                {() => renderPanel(conn)}
+              </Fold>
             )}
           </div>
         );

@@ -1,4 +1,4 @@
-import { Disclosure, IconButton, Input, Select, Switch, Text } from '../../components/ui';
+import { Disclosure, Fold, IconButton, Input, Select, Switch, Text } from '../../components/ui';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { FormLabel, SettingsBandsOpen } from './SettingsLayout';
 import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '../../components/icons';
@@ -143,11 +143,9 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           </span>
         </button>
       </legend>
-      {isOpen && (
-        <div id={bodyId} className="space-y-3 ps-3 sm:ps-4">
-          {children}
-        </div>
-      )}
+      <Fold isOpen={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
+        {children}
+      </Fold>
     </fieldset>
   );
 }
@@ -189,11 +187,9 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 tabular-nums">{index + 1} / {count}</span>}
       </Disclosure>
-      {isOpen && (
-        <div id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
-          {children}
-        </div>
-      )}
+      <Fold isOpen={isOpen} id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
+        {children}
+      </Fold>
     </div>
   );
 }

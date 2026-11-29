@@ -1300,6 +1300,51 @@ export function ViewSection({ label, description, icon, children }: {
   );
 }
 
+/**
+ * THE ONE MOTION OF A FOLD. A chevron's body grows from its top and shrinks back, with
+ * the curve of the team and session folds, so a press shows motion, not a jump. The body
+ * mounts at its open and leaves when the close motion ends. While it closes it is inert,
+ * and `invisible` takes it out of the page only when the motion ends.
+ * `isKept` holds a closed body mounted and hides it at once: a machine that goes offline
+ * keeps its running sign-in. `onOpened` runs when the open motion ends.
+ */
+export function Fold({ isOpen, id, isKept = false, className = '', onOpened, children }: {
+  isOpen: boolean; id?: string; isKept?: boolean; className?: string; onOpened?: () => void;
+  /** A function renders only while the body is mounted. */
+  children: ReactNode | (() => ReactNode);
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [isMounted, setMounted] = useState(isOpen);
+  if (isOpen && !isMounted) setMounted(true);
+  // A close without motion (reduced motion, or no style engine) has no transition end.
+  useEffect(() => {
+    if (isOpen || !isMounted || ref.current?.getAnimations?.().length) return;
+    setMounted(false);
+  }, [isOpen, isMounted]);
+  const isShown = isMounted || isKept;
+  return (
+    <div
+      ref={ref}
+      id={id}
+      aria-hidden={!isOpen}
+      inert={!isOpen}
+      hidden={!isOpen && isKept}
+      className={`grid transition-[grid-template-rows,visibility] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none ${
+        isOpen ? 'grid-rows-[1fr]' : 'invisible grid-rows-[0fr]'
+      }`}
+      onTransitionEnd={(event) => {
+        if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return;
+        if (isOpen) onOpened?.();
+        else setMounted(false);
+      }}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>
+      </div>
+    </div>
+  );
+}
+
 export function ViewCollapsible({ label, description, icon, isOpen, onToggle, children }: {
   label: ReactNode; description?: string; icon?: ReactNode; isOpen: boolean;
   onToggle: () => void; children: ReactNode;
@@ -1313,7 +1358,7 @@ export function ViewCollapsible({ label, description, icon, isOpen, onToggle, ch
           {description && <span className="block text-ui font-normal text-dialog-hint">{description}</span>}
         </span>
       </Disclosure>
-      <div id={id} hidden={!isOpen} className="border-t border-edge-strong px-4 py-3">{isOpen && children}</div>
+      <Fold id={id} isOpen={isOpen} className="border-t border-edge-strong px-4 py-3">{children}</Fold>
     </div>
   );
 }

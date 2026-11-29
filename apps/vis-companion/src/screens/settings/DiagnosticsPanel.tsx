@@ -81,58 +81,56 @@ export function DiagnosticsPanel({
           identity, protocol and retention facts pair across three shared rows; no
           fact disappears merely to make the panel quiet. Each sentence that survives
           qualifies the verb beside it: the trust promise, and the reload. */}
-      {isOpen && (
-        <>
-          <dl
-            aria-label="Application diagnostics"
-            className="grid grid-cols-2 gap-px bg-edge"
+      <>
+        <dl
+          aria-label="Application diagnostics"
+          className="grid grid-cols-2 gap-px bg-edge"
+        >
+          <DiagnosticFact label="Version" value={APP_VERSION} />
+          <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
+          <DiagnosticFact label="Commit" value={APP_BUILD_COMMIT} />
+          <DiagnosticFact label="Gateway protocol" value={`${APP_MIN_GATEWAY_PROTOCOL}+`} />
+          <DiagnosticFact label="Client protocol" value={`${APP_PROTOCOL}`} />
+          <DiagnosticFact
+            label="Retention"
+            value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
+          />
+        </dl>
+        <div className="space-y-2 p-3 sm:p-4">
+          <Text as="p" variant="description">
+            No credentials or request bodies are recorded.
+          </Text>
+          {exported && <Banner kind="ok">{exported}</Banner>}
+          {exportError && <Banner kind="err">{exportError}</Banner>}
+          <Button
+            variant="secondary"
+            density="panel"
+            className="w-full"
+            disabled={isExporting}
+            aria-busy={isExporting}
+            onClick={() => void exportLogs()}
           >
-            <DiagnosticFact label="Version" value={APP_VERSION} />
-            <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
-            <DiagnosticFact label="Commit" value={APP_BUILD_COMMIT} />
-            <DiagnosticFact label="Gateway protocol" value={`${APP_MIN_GATEWAY_PROTOCOL}+`} />
-            <DiagnosticFact label="Client protocol" value={`${APP_PROTOCOL}`} />
-            <DiagnosticFact
-              label="Retention"
-              value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
-            />
-          </dl>
-          <div className="space-y-2 p-3 sm:p-4">
-            <Text as="p" variant="description">
-              No credentials or request bodies are recorded.
-            </Text>
-            {exported && <Banner kind="ok">{exported}</Banner>}
-            {exportError && <Banner kind="err">{exportError}</Banner>}
-            <Button
-              variant="secondary"
-              density="panel"
-              className="w-full"
-              disabled={isExporting}
-              aria-busy={isExporting}
-              onClick={() => void exportLogs()}
-            >
-              {isExporting ? 'Preparing logs…' : 'Export app logs'}
-            </Button>
-            {!PERF_BUILD && (
-              <>
-                <Text as="p" variant="description">
-                  The memory overlay counts what Vis keeps in memory for each session.
-                  Switching it reloads Vis.
-                </Text>
-                {overlayError && <Banner kind="err">{overlayError}</Banner>}
-                <Button
-                  variant="secondary"
-                  density="panel"
-                  className="w-full"
-                  onClick={switchOverlay}
-                >
-                  {isOverlayOn ? 'Hide memory overlay' : 'Show memory overlay'}
-                </Button>
-              </>
-            )}
-          </div>
-        </>
-      )}
+            {isExporting ? 'Preparing logs…' : 'Export app logs'}
+          </Button>
+          {!PERF_BUILD && (
+            <>
+              <Text as="p" variant="description">
+                The memory overlay counts what Vis keeps in memory for each session.
+                Switching it reloads Vis.
+              </Text>
+              {overlayError && <Banner kind="err">{overlayError}</Banner>}
+              <Button
+                variant="secondary"
+                density="panel"
+                className="w-full"
+                onClick={switchOverlay}
+              >
+                {isOverlayOn ? 'Hide memory overlay' : 'Show memory overlay'}
+              </Button>
+            </>
+          )}
+        </div>
+      </>
     </SettingsPanel>
   );
 }

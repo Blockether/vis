@@ -1,6 +1,6 @@
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
-import { Banner, Button, CompactText, Disclosure, IconButton, Text } from '../../components/ui';
+import { Banner, Button, CompactText, Disclosure, Fold, IconButton, Text } from '../../components/ui';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
 import { OpenScopedSettings } from '../../lib/open-settings';
 import type {
@@ -263,7 +263,7 @@ export function ExtensionsPanel({
               <Disclosure isOpen={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
                 Details
               </Disclosure>
-              {isDetailsOpen && (
+              <Fold isOpen={isDetailsOpen}>
                 <ul className="space-y-1">
                   {status.details.map((line) => (
                     <li key={line}>
@@ -271,7 +271,7 @@ export function ExtensionsPanel({
                     </li>
                   ))}
                 </ul>
-              )}
+              </Fold>
             </>
           )}
           {isReported && openProject && (

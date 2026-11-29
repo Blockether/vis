@@ -1,6 +1,6 @@
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-import { SettingsHeader, Text } from '../../components/ui';
+import { Fold, SettingsHeader, Text } from '../../components/ui';
 
 export function FormLabel({
   label,
@@ -129,7 +129,7 @@ export function SettingsColumn({
           {titleBlock}
         </SettingsHeader>
       </header>
-      {!fold || fold.isOpen ? body : null}
+      {fold ? <Fold isOpen={fold.isOpen}>{body}</Fold> : body}
     </section>
   );
 }
@@ -217,11 +217,15 @@ export function SettingsPanel({
   const sectionRef = useRef<HTMLElement>(null);
   const isRevealDue = useRef(false);
   const isFoldOpen = fold?.isOpen ?? false;
+  // The body grows over 200ms, so the band also scrolls when that motion ends.
+  const reveal = () => sectionRef.current?.scrollIntoView?.({ block: 'nearest' });
   useEffect(() => {
-    if (!isFoldOpen || !isRevealDue.current) return;
-    isRevealDue.current = false;
-    sectionRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (isFoldOpen && isRevealDue.current) reveal();
   }, [isFoldOpen]);
+  const revealGrown = () => {
+    if (isRevealDue.current) reveal();
+    isRevealDue.current = false;
+  };
   const pressFold = fold && {
     ...fold,
     onToggle: () => {
@@ -301,8 +305,12 @@ export function SettingsPanel({
         </SettingsHeader>
       </header>
       {/* A visible body owns one header divider; an empty body adds no second rule.
-          A closed fold removes the body, so its content is not on the page. */}
-      {(!fold || fold.isOpen) && (
+          A closed fold leaves the page when its close motion ends. */}
+      {fold ? (
+        <Fold isOpen={fold.isOpen} onOpened={revealGrown} className="divide-y divide-edge border-t border-edge-strong empty:hidden">
+          {children}
+        </Fold>
+      ) : (
         <div className="overflow-hidden divide-y divide-edge border-t border-edge-strong empty:hidden">
           {children}
         </div>
