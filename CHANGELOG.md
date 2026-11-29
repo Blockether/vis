@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Python SDK: `vis-agent` installs Harbor 0.27.0 (before: 0.24.0) and does not pin LiteLLM. Harbor installs the LiteLLM version that it needs. The Vis agent of `blockether.vis.evals` accepts `reasoning_effort`, and a model name such as `anthropic/claude-fable-5-2` keeps a Vis provider ID that LiteLLM does not know. The first run after the update checks the Python packages of the SDK one time.
+- Extensions: these versions require `vis-agent` 0.7.1: `vis-lang-interface` 4.3.4, `vis-lang-python` 1.20.3, `vis-lang-clojure` 1.20.32, `vis-lang-javascript` 0.2.10, `vis-spel` 0.1.40, `vis-decisions` 0.6.7, `vis-music` 0.2.3, `vis-optmem` 0.7.6, `vis-graphify` 0.18.5, `vis-reel` 0.1.8 and `vis-podcaster` 0.3.4. `vis-decisions` 0.6.7 uses Laya 0.5.7.
 
 ## [v0.7.0] - 2026-11-29
 
