@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Iterator
-from typing import cast
+from collections.abc import Iterable, Iterator
+from typing import TypeAlias, cast
+
+_Symbol: TypeAlias = str | tuple["_Symbol", ...] | None
 
 
 class _LiveBranches(ast.NodeTransformer):
@@ -24,12 +26,12 @@ class _LiveBranches(ast.NodeTransformer):
         return cast(ast.While, self.generic_visit(node))
 
 
-def live_form(code) -> ast.Module:
+def live_form(code: str) -> ast.Module:
     """Remove literal dead branches before looking for Task idioms."""
     return _LiveBranches().visit(ast.parse(code))
 
 
-def observations(stdout) -> Iterator[dict[str, object]]:
+def observations(stdout: str) -> Iterator[dict[str, object]]:
     """Read structured observations in their output order."""
     for line in stdout.splitlines():
         try:
@@ -67,21 +69,21 @@ def argument(call: ast.Call, index: int, name: str) -> ast.expr | None:
     )
 
 
-def writes_file(code, filename) -> bool:
+def writes_file(code: str | None, filename: str) -> bool:
     """Find explicit Python writes to the trial output, not path mentions in task text."""
     try:
         tree = live_form(code or "")
     except SyntaxError:
         return False
 
-    def name(node):
+    def name(node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):
             return node.id
         if isinstance(node, ast.Attribute):
             return node.attr
         return None
 
-    def is_target(value, line):
+    def is_target(value: ast.expr | None, line: int) -> bool:
         value = resolve(tree, value, line)
         if isinstance(value, ast.Call) and name(value.func) == "Path":
             return is_target(argument(value, 0, "path"), value.lineno)
@@ -125,7 +127,7 @@ def writes_file(code, filename) -> bool:
     return False
 
 
-def prints_marker(node, marker) -> bool:
+def prints_marker(node: ast.AST, marker: str) -> bool:
     """Check for an explicit print of the trial marker."""
     return (
         isinstance(node, ast.Call)
@@ -141,16 +143,16 @@ class TaskFlow:
     """Follow Task values and their bound methods through successive Python blocks."""
 
     def __init__(self) -> None:
-        self.names = {}
+        self.names: dict[str, _Symbol] = {}
         self.folded = False
         self.released = self.recovered_await = False
         self.record_read = self.cancelled = self.caught_cancel = False
 
-    def feed(self, code) -> None:
+    def feed(self, code: str) -> None:
         """Read one successful block, in source order."""
         self._body(live_form(code).body)
 
-    def _bind(self, target, value):
+    def _bind(self, target: ast.expr, value: _Symbol) -> None:
         if isinstance(target, ast.Name):
             self.names[target.id] = value
         elif isinstance(target, (ast.List, ast.Tuple)):
@@ -164,7 +166,7 @@ class TaskFlow:
         elif isinstance(target, ast.Starred):
             self._bind(target.value, value)
 
-    def _symbol(self, node):
+    def _symbol(self, node: ast.AST | None) -> _Symbol:
         if isinstance(node, ast.Name):
             if node.id in self.names:
                 return self.names[node.id]
@@ -188,7 +190,7 @@ class TaskFlow:
             return f"{base}.{node.attr}" if isinstance(base, str) else None
         return None
 
-    def _handler(self, node):
+    def _handler(self, node: ast.ExceptHandler) -> bool:
         kind = node.type
         options = kind.elts if isinstance(kind, ast.Tuple) else [kind]
         return kind is None or any(
@@ -201,7 +203,7 @@ class TaskFlow:
             for option in options
         )
 
-    def _body(self, statements, catches=False):
+    def _body(self, statements: Iterable[ast.stmt], catches: bool = False) -> None:
         for node in statements:
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -237,13 +239,13 @@ class TaskFlow:
                 self._body(node.body, catches)
 
     @staticmethod
-    def _recovered(value):
+    def _recovered(value: _Symbol) -> bool:
         return value == "recovered" or (
             isinstance(value, tuple)
             and any(TaskFlow._recovered(item) for item in value)
         )
 
-    def _value(self, node, catches):
+    def _value(self, node: ast.AST | None, catches: bool) -> _Symbol:
         if isinstance(node, ast.Await):
             value = self._value(node.value, catches)
             if value == "recovered":

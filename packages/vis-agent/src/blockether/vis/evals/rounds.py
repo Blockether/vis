@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -40,11 +41,11 @@ def _relative(path: Path, root: Path) -> str:
         return str(path)
 
 
-def _count(value) -> bool:
+def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _kind(value) -> str | None:
+def _kind(value: object) -> str | None:
     """Keep a short error type name, never free text."""
     return value if isinstance(value, str) and _KIND.fullmatch(value) else None
 
@@ -245,7 +246,7 @@ def _trial(result_path: Path, result: dict, root: Path, model: str | None) -> di
     }
 
 
-def _total(values) -> float:
+def _total(values: Iterable[object]) -> float:
     return sum(
         value
         for value in values
@@ -267,7 +268,7 @@ def _usage_totals(trials: list[dict]) -> dict:
     }
 
 
-def _name(task) -> str | None:
+def _name(task: object) -> str | None:
     """Name a task without its dataset, as `bench_report` and `diagnose` do."""
     return task.rsplit("/", 1)[-1] if isinstance(task, str) and task else None
 

@@ -13,11 +13,15 @@ import dataclasses
 import math
 from collections.abc import Callable, Mapping
 from pathlib import PurePath
+from typing import TYPE_CHECKING, Any
 
-from .bench import bench_report, cause_check, diagnose
-from .compare import compare_cases
-from .labels import agreement
-from .leaderboard import read_leaderboard
+from .bench import BenchReport, Diagnosis, bench_report, cause_check, diagnose
+from .compare import CaseComparison, compare_cases
+from .labels import Agreement, agreement
+from .leaderboard import Leaderboard, read_leaderboard
+
+if TYPE_CHECKING:
+    from ..engine._types import JSONValue
 
 __all__ = ["OPERATIONS", "handle", "plain"]
 
@@ -40,7 +44,9 @@ def plain(value: object) -> object:
     return value
 
 
-def _mapping(body: Mapping, key: str, *, required: bool = False) -> dict:
+def _mapping(
+    body: Mapping[str, JSONValue], key: str, *, required: bool = False
+) -> dict[str, Any]:
     value = body.get(key)
     if value is None and not required:
         return {}
@@ -49,26 +55,26 @@ def _mapping(body: Mapping, key: str, *, required: bool = False) -> dict:
     return dict(value)
 
 
-def _text(body: Mapping, key: str) -> str | None:
+def _text(body: Mapping[str, JSONValue], key: str) -> str | None:
     value = body.get(key)
     if value is not None and not isinstance(value, str):
         raise ValueError(f"`{key}` must be a string.")
     return value
 
 
-def _word(body: Mapping, key: str, default: str) -> str:
+def _word(body: Mapping[str, JSONValue], key: str, default: str) -> str:
     value = _text(body, key)
     return default if value is None else value
 
 
-def _required_text(body: Mapping, key: str) -> str:
+def _required_text(body: Mapping[str, JSONValue], key: str) -> str:
     value = _text(body, key)
     if not value:
         raise ValueError(f"`{key}` is required.")
     return value
 
 
-def _number(body: Mapping, key: str) -> float | None:
+def _number(body: Mapping[str, JSONValue], key: str) -> float | None:
     value = body.get(key)
     if value is None:
         return None
@@ -77,7 +83,9 @@ def _number(body: Mapping, key: str) -> float | None:
     return float(value)
 
 
-def _cases(body: Mapping, key: str) -> dict[tuple[str, ...], tuple[int, int]]:
+def _cases(
+    body: Mapping[str, JSONValue], key: str
+) -> dict[tuple[str, ...], tuple[int, int]]:
     rows = body.get(key)
     if not isinstance(rows, list):
         raise ValueError(f"`{key}` must be an array of cases.")
@@ -87,7 +95,12 @@ def _cases(body: Mapping, key: str) -> dict[tuple[str, ...], tuple[int, int]]:
             raise ValueError(f"Each case in `{key}` must be an object.")
         try:
             name = (str(row["task"]), str(row["agent"]), str(row["model"]))
-            cases[name] = (int(row["passed"]), int(row["runs"]))
+            passed, runs = row["passed"], row["runs"]
+            if not isinstance(passed, (str, int, float)) or not isinstance(
+                runs, (str, int, float)
+            ):
+                raise TypeError("Case counts must be numeric")
+            cases[name] = (int(passed), int(runs))
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(
                 f"Each case in `{key}` needs task, agent, model, passed and runs."
@@ -95,13 +108,13 @@ def _cases(body: Mapping, key: str) -> dict[tuple[str, ...], tuple[int, int]]:
     return cases
 
 
-def _report(body: Mapping):
+def _report(body: Mapping[str, JSONValue]) -> BenchReport:
     return bench_report(
         _mapping(body, "summary", required=True), _text(body, "round_name")
     )
 
 
-def _diagnose(body: Mapping):
+def _diagnose(body: Mapping[str, JSONValue]) -> Diagnosis:
     return diagnose(
         _mapping(body, "summary", required=True),
         _mapping(body, "labels"),
@@ -109,7 +122,7 @@ def _diagnose(body: Mapping):
     )
 
 
-def _labels(body: Mapping):
+def _labels(body: Mapping[str, JSONValue]) -> Agreement:
     return cause_check(
         _mapping(body, "summary", required=True),
         _mapping(body, "labels", required=True),
@@ -117,7 +130,7 @@ def _labels(body: Mapping):
     )
 
 
-def _compare(body: Mapping):
+def _compare(body: Mapping[str, JSONValue]) -> CaseComparison:
     return compare_cases(
         _cases(body, "baseline"),
         _cases(body, "candidate"),
@@ -127,7 +140,7 @@ def _compare(body: Mapping):
     )
 
 
-def _agreement(body: Mapping):
+def _agreement(body: Mapping[str, JSONValue]) -> Agreement:
     rows = body.get("items")
     if not isinstance(rows, list):
         raise ValueError("`items` must be an array.")
@@ -147,7 +160,7 @@ def _agreement(body: Mapping):
     )
 
 
-def _leaderboard(body: Mapping):
+def _leaderboard(body: Mapping[str, JSONValue]) -> Leaderboard:
     summary = body.get("summary")
     return read_leaderboard(
         _required_text(body, "package"),
@@ -157,7 +170,7 @@ def _leaderboard(body: Mapping):
     )
 
 
-OPERATIONS: dict[str, Callable[[Mapping], object]] = {
+OPERATIONS: dict[str, Callable[[Mapping[str, JSONValue]], object]] = {
     "agreement": _agreement,
     "compare": _compare,
     "diagnose": _diagnose,

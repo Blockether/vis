@@ -29,14 +29,85 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Never, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Never, NotRequired, TypeAlias, TypedDict, cast
 
 from .task_evidence import FILE as TASK_EVIDENCE_FILE
-from .task_evidence import tasks
+from .task_evidence import _TaskEvidence, tasks
 from .trajectory import Trajectory, load_trajectory
+
+if TYPE_CHECKING:
+    from ..engine._types import JSONValue
+
+
+_Resolved: TypeAlias = str | list["_Resolved"]
+
+
+class _FormError(TypedDict, total=False):
+    message: str
+    data: JSONValue
+
+
+class _FormOutput(TypedDict):
+    scope: str
+    iteration: int
+    stdout: str
+    tool_call_id: NotRequired[str | None]
+    error: _FormError | None
+
+
+class _FormEvent(TypedDict):
+    code: str
+    scope: str
+    iteration: int | None
+
+
+class _StdoutCase(TypedDict):
+    min_chars: int
+    head: str
+    middle: str
+    tail: str
+    goal_status: NotRequired[str | None]
+
+
+class _GradedResource(TypedDict):
+    id: str
+    type: str
+
+
+class _GradedContent(TypedDict, total=False):
+    type: str
+    text: str
+
+
+class _GradedSection(TypedDict, total=False):
+    content: list[_GradedContent]
+
+
+class _GradedPresentation(_GradedSection, total=False):
+    sections: list[_GradedSection]
+
+
+class _GradedActivity(TypedDict):
+    id: str
+    operation: str
+    state: str
+    scope: str
+    sequence: NotRequired[int]
+    resources: list[_GradedResource]
+    presentation: NotRequired[_GradedPresentation | None]
+    argument_key: NotRequired[str]
+
+
+class _DiscoveryRules(TypedDict, total=False):
+    symbols: Sequence[str]
+    signatures: Sequence[str]
+    contracts: Sequence[str]
+    forbid_tools: Sequence[str]
+    known: bool
 
 
 class _TokenSummary(TypedDict):
@@ -96,7 +167,7 @@ CHECK_KEYS = frozenset(
 TERMINAL_ACTIVITY_STATES = {"succeeded", "failed", "cancelled"}
 
 
-def literal_fold_keys(code) -> list[str]:
+def literal_fold_keys(code: str) -> list[str]:
     """Return literal first arguments from direct fold_session calls in one form.
 
     Vis repairs a block with a syntax error before it runs it, so an invalid form
@@ -123,7 +194,9 @@ def literal_fold_keys(code) -> list[str]:
     ]
 
 
-def fold_first_failures(code, error, needles) -> list[str]:
+def fold_first_failures(
+    code: str, error: Mapping[str, JSONValue] | None, needles: Iterable[str]
+) -> list[str]:
     """Check that the fold is the first call of its block and that the work follows it.
 
     Statements before the fold may only bind values, such as the gist, without a call.
@@ -171,14 +244,14 @@ CACHE_USAGE_FIELDS = (
 )
 
 
-def usage_percent(part, total) -> int:
+def usage_percent(part: int, total: int) -> int:
     """Match the gateway's nonnegative, nearest-integer percentage."""
     if total <= 0:
         return 0
     return min(100, int((100.0 * part / total) + 0.5))
 
 
-def fold_count_failures(usage) -> list[str]:
+def fold_count_failures(usage: Mapping[str, JSONValue]) -> list[str]:
     """Verify executed prefix folds from engine accounting, never printed receipts."""
     count = usage.get("fold_count")
     if type(count) is not int or count != 1:
@@ -189,7 +262,12 @@ def fold_count_failures(usage) -> list[str]:
 CONTEXT_BUDGET_KEYS = ("auto_compress_above", "model_input_limit")
 
 
-def context_budget_failures(usage, form_outputs, answer, expected) -> list[str]:
+def context_budget_failures(
+    usage: Mapping[str, JSONValue],
+    form_outputs: Iterable[_FormOutput],
+    answer: str,
+    expected: Mapping[str, int] | None,
+) -> list[str]:
     """Match the budget a model saw and reported with persisted request health.
 
     Every route must keep a positive soft budget within 90% of its input limit and
@@ -251,7 +329,7 @@ def context_budget_failures(usage, form_outputs, answer, expected) -> list[str]:
     return failures
 
 
-def token_summary(tokens) -> tuple[_TokenSummary | dict[str, Never], list[str]]:
+def token_summary(tokens: object) -> tuple[_TokenSummary | dict[str, Never], list[str]]:
     """Keep provider totals separate from cache shares and character counts."""
     if not isinstance(tokens, dict):
         return {}, ["provider tokens are not an object"]
@@ -283,10 +361,10 @@ def token_summary(tokens) -> tuple[_TokenSummary | dict[str, Never], list[str]]:
     return cast(_TokenSummary, values), failures
 
 
-def exact_json(text) -> Any:
+def exact_json(text: str | bytes | bytearray) -> Any:
     """Decode raw JSON without a schema, and reject duplicate object keys."""
 
-    def object_pairs(pairs):
+    def object_pairs(pairs: list[tuple[str, JSONValue]]) -> dict[str, JSONValue]:
         result = dict(pairs)
         if len(result) != len(pairs):
             raise ValueError("duplicate JSON keys")
@@ -295,7 +373,7 @@ def exact_json(text) -> Any:
     return json.loads(text, object_pairs_hook=object_pairs)
 
 
-def unfenced_json(text) -> str:
+def unfenced_json(text: str) -> str:
     """Unwrap one whole-answer ```json fence, the only wrapper exact answers allow."""
     if text.startswith("```json\n") and text.endswith("\n```"):
         return text[8:-4]
@@ -303,8 +381,10 @@ def unfenced_json(text) -> str:
 
 
 def council_recovery_evidence(
-    form_outputs, activities, expected
-) -> tuple[list[str], set[int], list[str]]:
+    form_outputs: Sequence[_FormOutput],
+    activities: Iterable[_GradedActivity],
+    expected: Mapping[str, str],
+) -> tuple[list[str], set[str], list[str]]:
     """Accept one reply-ID error only after a verified read of its real thread."""
     errors = [event for event in form_outputs if event.get("error")]
     failed_reads = [
@@ -348,17 +428,17 @@ def council_recovery_evidence(
         )
     order = {output["scope"]: index for index, output in enumerate(form_outputs)}
 
-    def position(row):
+    def position(row: _GradedActivity) -> tuple[int, int]:
         return order.get(row.get("scope"), -1), row.get("sequence", 0)
 
-    def references(row, kind):
+    def references(row: _GradedActivity, kind: str) -> set[str | None]:
         return {
             resource.get("id")
             for resource in row.get("resources", [])
             if resource.get("type") == kind
         }
 
-    def bodies(row):
+    def bodies(row: _GradedActivity) -> list[str | None]:
         presentation = row.get("presentation") or {}
         blocks = list(presentation.get("content") or [])
         for section in presentation.get("sections") or []:
@@ -402,7 +482,7 @@ def council_recovery_evidence(
     return [], {failed["id"]}, [message]
 
 
-def _headline(answer):
+def _headline(answer: object) -> str | None:
     """The first nonblank line of a child answer: its result headline."""
     if not isinstance(answer, str):
         return None
@@ -410,7 +490,11 @@ def _headline(answer):
 
 
 def council_attempt_failures(
-    form_outputs, host_evidence, mode, work, answer
+    form_outputs: Iterable[_FormOutput],
+    host_evidence: _TaskEvidence,
+    mode: str,
+    work: str,
+    answer: str,
 ) -> list[str]:
     """Check two Council attempts against their gateway Task transitions."""
     attempts = tasks(host_evidence, "subagent")
@@ -498,19 +582,21 @@ def council_attempt_failures(
     return []
 
 
-def structured_failures(sc, work, answer, activities) -> list[str]:
+def structured_failures(
+    sc: Mapping[str, Any], work: str, answer: str, activities: Iterable[_GradedActivity]
+) -> list[str]:
     """Check exact fixture truth, not numbers or JSON fragments embedded in prose."""
 
-    def same_json_value(actual, expected):
+    def same_json_value(actual: JSONValue, expected: JSONValue) -> bool:
         if type(actual) in (int, float) and type(expected) in (int, float):
             return actual == expected
         if type(actual) is not type(expected):
             return False
-        if isinstance(actual, dict):
+        if isinstance(actual, dict) and isinstance(expected, dict):
             return actual.keys() == expected.keys() and all(
                 same_json_value(actual[key], expected[key]) for key in actual
             )
-        if isinstance(actual, list):
+        if isinstance(actual, list) and isinstance(expected, list):
             return len(actual) == len(expected) and all(
                 same_json_value(left, right)
                 for left, right in zip(actual, expected, strict=True)
@@ -579,7 +665,9 @@ def structured_failures(sc, work, answer, activities) -> list[str]:
     return failures
 
 
-def helper_reuse_evidence(forms, want) -> tuple[dict[str, int], list[str]]:
+def helper_reuse_evidence(
+    forms: Iterable[str], want: object
+) -> tuple[dict[str, int], list[str]]:
     """Prove a helper was defined once and then CALLED by a later sandbox form.
 
     Saved definitions persist, so reuse means a later top-level form calls a
@@ -647,7 +735,11 @@ def helper_reuse_evidence(forms, want) -> tuple[dict[str, int], list[str]]:
     return metrics, failures
 
 
-def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[str]]:
+def discovery_evidence(
+    forms: Iterable[str],
+    activities: Iterable[_GradedActivity],
+    rules: _DiscoveryRules,
+) -> tuple[dict[str, int], list[str]]:
     """Audit simple Python syntax; runtime Activities independently prove host calls.
 
     This is not execution tracing for stdlib inspection. Resolve ordinary aliases
@@ -671,7 +763,7 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
         "builtins",
     }
 
-    def resolve(node):
+    def resolve(node: ast.AST | None) -> _Resolved:
         if isinstance(node, ast.Name):
             return aliases.get(node.id, node.id)
         if isinstance(node, ast.Attribute):
@@ -688,7 +780,7 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
             return f"{resolve(node.args[0])}.{resolve(node.args[1])}"
         return "?"
 
-    def call_name(node):
+    def call_name(node: ast.Call) -> str:
         name = resolve(node.func)
         return name if isinstance(name, str) else "?"
 
@@ -699,7 +791,7 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
     }
     audited_symbols |= {name.split(".")[0] for name in audited_symbols}
 
-    def inspects_audited_tool(node):
+    def inspects_audited_tool(node: ast.Call) -> bool:
         """`dir()`/`vars()` on the TOOL is discovery; on a result or a namespace it is not."""
         target = resolve(node.args[0]) if node.args else "?"
         return isinstance(target, str) and target in audited_symbols
@@ -725,7 +817,7 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
         "ls",
     }
 
-    def hidden_discovery(body, seen):
+    def hidden_discovery(body: Iterable[ast.AST], seen: AbstractSet[str]) -> bool:
         for statement in body:
             for node in ast.walk(statement):
                 if isinstance(node, ast.Attribute) and node.attr == "contract":
@@ -746,19 +838,19 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
         return False
 
     class Visitor(ast.NodeVisitor):
-        def visit_Import(self, node):
+        def visit_Import(self, node: ast.Import) -> None:
             for item in node.names:
                 if item.name.split(".")[0] not in allowed_imports:
                     failures.append(f"forbidden import {item.name!r}")
                 aliases[item.asname or item.name] = item.name
 
-        def visit_ImportFrom(self, node):
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
             if (node.module or "").split(".")[0] not in allowed_imports:
                 failures.append(f"forbidden import {node.module!r}")
             for item in node.names:
                 aliases[item.asname or item.name] = f"{node.module}.{item.name}"
 
-        def visit_Assign(self, node):
+        def visit_Assign(self, node: ast.Assign) -> None:
             self.visit(node.value)
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -768,7 +860,7 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
                     else:
                         aliases[target.id] = resolve(node.value)
 
-        def visit_For(self, node):
+        def visit_For(self, node: ast.For) -> None:
             items = resolve(node.iter)
             if isinstance(node.target, ast.Name) and isinstance(items, list):
                 for item in items:
@@ -778,18 +870,18 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
             else:
                 self.generic_visit(node)
 
-        def visit_ListComp(self, node):
+        def visit_ListComp(self, node: ast.ListComp) -> None:
             self._visit_comprehension(node)
 
-        def visit_SetComp(self, node):
+        def visit_SetComp(self, node: ast.SetComp) -> None:
             self._visit_comprehension(node)
 
-        def visit_GeneratorExp(self, node):
+        def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
             self._visit_comprehension(node)
 
         def _visit_comprehension(
             self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp
-        ):
+        ) -> None:
             generator = node.generators[0]
             items = resolve(generator.iter)
             if (
@@ -807,38 +899,38 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
             else:
                 self.generic_visit(node)
 
-        def visit_FunctionDef(self, node):
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
             self._visit_definition(node)
 
-        def visit_AsyncFunctionDef(self, node):
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
             self._visit_definition(node)
 
-        def visit_ClassDef(self, node):
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
             self._visit_definition(node)
 
         def _visit_definition(
             self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
-        ):
+        ) -> None:
             local_bodies[node.name] = node.body
             for item in node.decorator_list:
                 self.visit(item)
 
-        def visit_Lambda(self, node):
+        def visit_Lambda(self, node: ast.Lambda) -> None:
             pass
 
-        def visit_If(self, node):
+        def visit_If(self, node: ast.If) -> None:
             if isinstance(node.test, ast.Constant):
                 for statement in node.body if node.test.value else node.orelse:
                     self.visit(statement)
             else:
                 self.generic_visit(node)
 
-        def visit_Attribute(self, node):
+        def visit_Attribute(self, node: ast.Attribute) -> None:
             if node.attr == "contract":
                 contracts.append(resolve(node.value))
             self.generic_visit(node)
 
-        def visit_Call(self, node):
+        def visit_Call(self, node: ast.Call) -> None:
             name = call_name(node)
             body = (
                 [node.func.body]
@@ -948,7 +1040,10 @@ def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[s
 
 
 def cache_metric_failures(
-    usage, result_tokens, provider_call_count, folded_prefix
+    usage: Mapping[str, JSONValue],
+    result_tokens: Mapping[str, int],
+    provider_call_count: int,
+    folded_prefix: bool,
 ) -> list[str]:
     """Independently reconcile one real run's provider, DB, and wire cache totals."""
     failures = []
@@ -1032,14 +1127,18 @@ def cache_metric_failures(
     return failures
 
 
-def stdout_recovery_failures(form_outputs, form_events, expected) -> list[str]:
+def stdout_recovery_failures(
+    form_outputs: Sequence[_FormOutput],
+    form_events: Iterable[_FormEvent],
+    expected: _StdoutCase | list[_StdoutCase],
+) -> list[str]:
     """Require each saved stdout by its own scope and tool-call id."""
     cases = expected if isinstance(expected, list) else [expected]
     seen = set()
     failures = []
     for case in cases:
         minimum = case["min_chars"]
-        head, middle, tail = (case[key] for key in ("head", "middle", "tail"))
+        head, middle, tail = (case["head"], case["middle"], case["tail"])
         label = f"{head!r}: " if len(cases) > 1 else ""
         originals = [
             item
@@ -1117,7 +1216,7 @@ class TrialFiles:
     provider: str | None
     model: str | None
     reasoning_effort: str | None
-    host_evidence: Mapping[str, Any] = field(default_factory=dict)
+    host_evidence: _TaskEvidence = field(default_factory=_TaskEvidence)
 
 
 def _json_data(value: Any) -> Any:
@@ -1146,7 +1245,7 @@ def load_trial(agent_logs: str | os.PathLike[str]) -> TrialFiles:
         except ValueError as failure:
             problem = f"an invalid {TRAJECTORY_FILE}: {failure}"
     evidence_path = logs / TASK_EVIDENCE_FILE
-    host_evidence = (
+    host_evidence: _TaskEvidence = (
         json.loads(evidence_path.read_text()) if evidence_path.is_file() else {}
     )
     return TrialFiles(
@@ -1263,7 +1362,7 @@ class TaskEvidence:
     activities: tuple[Mapping[str, Any], ...]
     tools: tuple[str, ...]
     trajectory: Trajectory | None
-    host_evidence: Mapping[str, Any] = field(default_factory=dict)
+    host_evidence: _TaskEvidence = field(default_factory=_TaskEvidence)
 
 
 def verifier_failures(
@@ -1312,7 +1411,9 @@ def _valid_cancelled_task_counts(value: object) -> bool:
     )
 
 
-def _cancelled_task_evidence(rows, expected):
+def _cancelled_task_evidence(
+    rows: Iterable[_GradedActivity], expected: Mapping[str, int]
+) -> tuple[list[str], set[str]]:
     """Match only terminal Task receipts with the exact requested counts."""
     if not _valid_cancelled_task_counts(expected):
         return ["invalid cancelled Task counts"], set()
@@ -1553,11 +1654,12 @@ def grade_trial(
         checks.check("task", verifier_failures(program, evidence_view))
     discovery = {}
     if "discovery" in sc:
+        rules: _DiscoveryRules = sc["discovery"]
         discovery, discovery_failures = discovery_evidence(
             forms,
             activity_rows,
             {
-                **sc["discovery"],
+                **rules,
                 "symbols": sc.get("want_tools", []),
                 "forbid_tools": sc.get("forbid_tools", []),
             },

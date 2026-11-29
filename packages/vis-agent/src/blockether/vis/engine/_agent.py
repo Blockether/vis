@@ -1,13 +1,16 @@
 """One conversation using an injected client or an owned local engine."""
 
+from __future__ import annotations
+
 import json
 import math
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
 from itertools import islice
-from typing import Any, Self, TypeVar, overload
+from os import PathLike
+from typing import TYPE_CHECKING, Any, Never, Self, TypeVar, overload
 
 from blockether.vis.engine import _types
 from jsonschema import Draft202012Validator, validators
@@ -27,6 +30,12 @@ from ._client import (
     _duration,
 )
 from ._local import StdioEngineClient
+from ._types import JSONValue
+
+if TYPE_CHECKING:
+    from blockether.vis.extension import Extension
+
+    from ._extensions import ClientExtensions
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
@@ -62,7 +71,7 @@ def _json_type(value: Any) -> str:
     return "array" if isinstance(value, list) else "object"
 
 
-def _path(parts) -> str:
+def _path(parts: Iterable[object]) -> str:
     text = "$"
     for part in parts:
         if isinstance(part, int) and not isinstance(part, bool):
@@ -74,7 +83,7 @@ def _path(parts) -> str:
     return text
 
 
-def _problem(source: str, parts, message: str) -> dict:
+def _problem(source: str, parts: Iterable[object], message: str) -> dict[str, str]:
     return {"path": _path(parts), "message": _shorten(message), "source": source}
 
 
@@ -130,12 +139,22 @@ def _search(pattern: str, text: str) -> bool:
     return True
 
 
-def _pattern(validator, pattern, instance, schema):
+def _pattern(
+    validator: Draft202012Validator,
+    pattern: str,
+    instance: str,
+    schema: Mapping[str, object] | bool,
+) -> Iterator[ValidationError]:
     if validator.is_type(instance, "string") and not _search(pattern, instance):
         yield ValidationError(f"does not match {pattern!r}")
 
 
-def _pattern_properties(validator, patterns, instance, schema):
+def _pattern_properties(
+    validator: Draft202012Validator,
+    patterns: Mapping[str, Mapping[str, object] | bool],
+    instance: Mapping[str, JSONValue],
+    schema: Mapping[str, object] | bool,
+) -> Iterator[ValidationError]:
     if validator.is_type(instance, "object"):
         for pattern, subschema in patterns.items():
             for name, value in instance.items():
@@ -151,7 +170,7 @@ _AnswerSchema = validators.extend(
 )
 
 
-def _external_references(node: Any):
+def _external_references(node: Any) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in {"$ref", "$dynamicRef"} and isinstance(value, str):
@@ -164,7 +183,7 @@ def _external_references(node: Any):
             yield from _external_references(value)
 
 
-def _relevant_errors(error: ValidationError):
+def _relevant_errors(error: ValidationError) -> Iterator[ValidationError]:
     """Expand an anyOf or oneOf failure to every error in its closest branch."""
     closest = best_match([error]) if error.context else error
     if closest is error:
@@ -178,7 +197,9 @@ def _relevant_errors(error: ValidationError):
             yield from _relevant_errors(child)
 
 
-def _schema_problems(error: ValidationError, show_input: bool):
+def _schema_problems(
+    error: ValidationError, show_input: bool
+) -> Iterator[dict[str, str]]:
     """Describe a JSON Schema error without printing whole objects or arrays."""
     path = tuple(error.absolute_path)
     keyword, expected, value = error.validator, error.validator_value, error.instance
@@ -201,7 +222,7 @@ def _schema_problems(error: ValidationError, show_input: bool):
     yield _problem("schema", path, message)
 
 
-def _unique(problems) -> list[dict]:
+def _unique(problems: Iterable[dict[str, str]]) -> list[dict[str, str]]:
     seen, result = set(), []
     for item in problems:
         key = (item["path"], item["message"])
@@ -211,7 +232,7 @@ def _unique(problems) -> list[dict]:
     return result
 
 
-def _unique_members(pairs):
+def _unique_members(pairs: Iterable[tuple[str, JSONValue]]) -> dict[str, JSONValue]:
     members = {}
     for name, value in pairs:
         if name in members:
@@ -229,7 +250,7 @@ def _integer(text: str) -> int:
         ) from None
 
 
-def _reject_constant(name: str):
+def _reject_constant(name: str) -> Never:
     raise ValueError(f"{name} is not valid JSON")
 
 
@@ -455,10 +476,10 @@ class AgentExtensions:
 
     __slots__ = ("_agent",)
 
-    def __init__(self, agent: "Agent") -> None:
+    def __init__(self, agent: Agent) -> None:
         self._agent = agent
 
-    def register(self, extension) -> None:
+    def register(self, extension: Extension) -> None:
         """Add an application-owned Extension to this conversation.
 
         Callables keep their Python objects and execute on the SDK calling thread
@@ -533,11 +554,11 @@ class Agent:
 
     def __init__(
         self,
-        project=".",
+        project: str | PathLike[str] = ".",
         *,
         client: EngineClient | None = None,
-        extensions=(),
-        tools=None,
+        extensions: Iterable[Extension] = (),
+        tools: Iterable[str] | None = None,
         provider: str | None = None,
         model: str | None = None,
     ) -> None:
@@ -586,7 +607,7 @@ class Agent:
                 raise
         return self._session
 
-    def _mount_extensions(self, session: Session, extensions):
+    def _mount_extensions(self, session: Session, extensions: ClientExtensions) -> None:
         if extensions.manifest:
             self.client._ensure_client_lease()
             self.client.routes.put_session_client_extensions(
@@ -594,7 +615,7 @@ class Agent:
             )
         self.client._client_extensions[session.id] = extensions
 
-    def _replace_extensions(self, candidate):
+    def _replace_extensions(self, candidate: ClientExtensions) -> None:
         if self._closed:
             raise TransportError("agent is closed")
         if self._session is not None:
@@ -612,7 +633,7 @@ class Agent:
         """Return the `AgentExtensions` API: add an extension or change its prompt."""
         return AgentExtensions(self)
 
-    def send(self, request: str, **options) -> Turn:
+    def send(self, request: str, **options: Any) -> Turn:
         """Submit a request without waiting for the model to finish.
 
         Args:
@@ -638,7 +659,7 @@ class Agent:
         *,
         timeout: float = 300,
         response_model: None = None,
-        **options,
+        **options: Any,
     ) -> _types.TurnRecord: ...
 
     @overload
@@ -649,7 +670,7 @@ class Agent:
         response_model: type[ResponseModel],
         timeout: float = 300,
         max_corrections: int = 2,
-        **options,
+        **options: object,
     ) -> ResponseModel: ...
 
     def run(
@@ -659,7 +680,7 @@ class Agent:
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options,
+        **options: object,
     ) -> _types.TurnRecord | ResponseModel:
         """Submit a request and wait for its result in the same conversation.
 
@@ -734,6 +755,6 @@ class Agent:
         _ = self.session
         return self
 
-    def __exit__(self, *_) -> None:
+    def __exit__(self, *_: object) -> None:
         """Close the agent at the end of the `with` block."""
         self.close()

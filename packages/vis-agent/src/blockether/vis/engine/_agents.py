@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from blockether.vis._contracts import validate
 
-from ._task_observer import _SessionTask
+from ._task_observer import _SessionTask, _Settlement
+from ._types import AgentsRecord, AgentsSubagentTask, TaskStatus
 
 if TYPE_CHECKING:
     from ._client import Session
@@ -120,7 +121,7 @@ class SubagentRecord:
     __str__ = __repr__
 
     @classmethod
-    def from_wire(cls, value: dict[str, Any]) -> SubagentRecord:
+    def from_wire(cls, value: AgentsRecord | dict[str, Any]) -> SubagentRecord:
         """Make a subagent record from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("agents", "record", value)
         return cls(
@@ -147,7 +148,7 @@ class SubagentTask(_SessionTask[SubagentRecord]):
 
     _vis_cancel_on_await = True
 
-    def __init__(self, session: Session, descriptor: dict[str, str]) -> None:
+    def __init__(self, session: Session, descriptor: AgentsSubagentTask) -> None:
         validate("agents", "subagent_task", descriptor)
         super().__init__(session, descriptor["task_id"], "subagent")
         self._descriptor = descriptor.copy()
@@ -163,7 +164,7 @@ class SubagentTask(_SessionTask[SubagentRecord]):
         """The session of the child, not the session that owns the Task."""
         return self._descriptor["session_id"]
 
-    def _result_from(self, answer):
+    def _result_from(self, answer: TaskStatus) -> SubagentRecord:
         from ._client import ProtocolError
 
         record = answer.get("record")
@@ -175,10 +176,10 @@ class SubagentTask(_SessionTask[SubagentRecord]):
             raise ProtocolError("Task record does not match the subagent attempt")
         return SubagentRecord.from_wire(record)
 
-    def _cancelled_record(self, answer):
+    def _cancelled_record(self, answer: TaskStatus) -> None:
         self._terminal_record = self._result_from(answer)
 
-    def _settlement(self):
+    def _settlement(self) -> _Settlement[SubagentRecord]:
         outcome = super()._settlement()
         if outcome[0] == "done":
             self._terminal_record = outcome[1]

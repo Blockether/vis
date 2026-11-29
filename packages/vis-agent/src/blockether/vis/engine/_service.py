@@ -179,7 +179,7 @@ class HttpLocalEngineClient(GatewayClient):
         self.close()
         return is_running
 
-    def _session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project: str | os.PathLike[str] = ".") -> SessionOptions:
         """Resolve an existing local directory: the gateway runs on this computer."""
         path = Path(project).resolve(strict=True)
         if not path.is_dir():

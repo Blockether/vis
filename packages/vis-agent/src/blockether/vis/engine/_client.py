@@ -21,22 +21,26 @@ import time
 import uuid
 import zlib
 from abc import ABC, abstractmethod
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from email.message import Message
 from functools import cached_property
+from os import PathLike
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import (
+    IO,
     TYPE_CHECKING,
     Any,
     BinaryIO,
     Generic,
     NotRequired,
+    Protocol,
     Self,
-    TypeAlias,
     TypedDict,
     TypeVar,
+    Unpack,
     cast,
     overload,
 )
@@ -50,7 +54,8 @@ from blockether.vis.engine import _proxy, _types
 from blockether.vis.engine._groups import SessionGroup
 from blockether.vis.engine._models import Model, SessionModel
 from blockether.vis.engine._proxy import GatewayProxy
-from blockether.vis.engine._routes import Routes
+from blockether.vis.engine._routes import Query, Routes
+from blockether.vis.engine._types import JSONValue as JSONValue
 from blockether.vis.engine._views import (
     EVENT_DEFINITIONS,
     InputViewRecord,
@@ -59,7 +64,7 @@ from blockether.vis.engine._views import (
 )
 
 if TYPE_CHECKING:
-    from blockether.vis.extension import LiveAttachment
+    from blockether.vis.extension import LiveAttachment, LiveEvent
 
     from ._agent import ResponseModel
     from ._council import Council
@@ -67,9 +72,68 @@ if TYPE_CHECKING:
     from ._speech import Speech
     from ._types import StreamEvent
 
-JSONValue: TypeAlias = (
-    str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
-)
+
+class _ResponseHeaders(Protocol):
+    @property
+    def headers(self) -> Message: ...
+
+
+class _WholeResponse(_ResponseHeaders, Protocol):
+    @property
+    def status(self) -> int: ...
+
+    def read(self) -> bytes: ...
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(self, *args: object) -> None: ...
+
+
+class _BinaryResponse(_WholeResponse, Protocol):
+    def read(self, size: int = -1) -> bytes: ...
+
+    def read1(self, size: int) -> bytes: ...
+
+    def readline(self, limit: int) -> bytes: ...
+
+    def close(self) -> None: ...
+
+
+class _SessionTransportOptions(TypedDict, total=False):
+    query: Query
+    body: object
+    content: bytes | BinaryIO | None
+    timeout: float | None
+
+
+class _SessionRequestOptions(_SessionTransportOptions, total=False):
+    path: Mapping[str, object]
+
+
+class _TransportOptions(TypedDict, total=False):
+    query: Query | None
+    body: object
+    content: bytes | BinaryIO | None
+    timeout: float | None
+
+
+class _UploadOptions(TypedDict, total=False):
+    upload_sha256: str | None
+    upload_length: int | None
+
+
+class _RequestOptions(_TransportOptions, _UploadOptions):
+    pass
+
+
+class _StreamOptions(TypedDict, total=False):
+    reconnects: int
+    retry_delay: float
+    idle_timeout: float | None
+
+
+class _SessionStreamOptions(_StreamOptions, total=False):
+    cursor: int
 
 
 class SessionOptions(TypedDict):
@@ -164,7 +228,15 @@ class GatewayError(RuntimeError):
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
         return None
 
 
@@ -227,7 +299,7 @@ def _inflated(content: bytes, limit: int) -> bytes:
 class _Inflated:
     """One whole gzip answer, read as its plain bytes."""
 
-    def __init__(self, raw) -> None:
+    def __init__(self, raw: _BinaryResponse) -> None:
         self._raw = raw
         self.status = raw.status
         self.headers = raw.headers
@@ -237,7 +309,7 @@ class _Inflated:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *args) -> None:
+    def __exit__(self, *args: object) -> None:
         self._raw.close()
 
     def read(self) -> bytes:
@@ -250,7 +322,7 @@ class _Inflated:
 class _InflatedLines:
     """The lines of one gzip event stream, each given when the gateway flushes it."""
 
-    def __init__(self, raw) -> None:
+    def __init__(self, raw: _BinaryResponse) -> None:
         self._raw = raw
         self._inflate = zlib.decompressobj(31)
         self._plain = bytearray()
@@ -288,12 +360,12 @@ def _segment(value: Any) -> str:
     return quote(value, safe="")
 
 
-def _response_socket(raw) -> socket.socket | None:
+def _response_socket(raw: object) -> socket.socket | None:
     """Answer the socket of an open HTTP response, when it has one."""
     return getattr(getattr(getattr(raw, "fp", None), "raw", None), "_sock", None)
 
 
-def _set_read_timeout(raw, seconds: float) -> None:
+def _set_read_timeout(raw: object, seconds: float) -> None:
     """Set the read timeout of an open HTTP response socket, when it has one."""
     sock = _response_socket(raw)
     if sock is not None:
@@ -530,22 +602,31 @@ class EngineClient(ABC):
         """Release this client's resources without deleting remote sessions."""
 
     @abstractmethod
-    def _session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project: str | PathLike[str] = ".") -> SessionOptions:
         """Validate a project and return its wire-ready session creation options."""
 
     @abstractmethod
     def _open(
-        self, method, route, *, query=None, body=None, content=None, timeout=None
+        self,
+        method: str,
+        route: str,
+        *,
+        query: Query | None = None,
+        body: object = None,
+        content: bytes | BinaryIO | None = None,
+        timeout: float | None = None,
     ) -> Any:
         """Run one transport exchange. Do not retry mutations."""
 
-    def _open_whole(self, method, route, **options) -> Any:
+    def _open_whole(
+        self, method: str, route: str, **options: Unpack[_RequestOptions]
+    ) -> Any:
         """Run one exchange whose answer the caller reads whole, not as a stream."""
-        return self._open(method, route, **options)
+        return self._open(method, route, **cast("_TransportOptions", options))
 
-    def _open_events(self, route, **options) -> Any:
+    def _open_events(self, route: str, **options: Unpack[_RequestOptions]) -> Any:
         """Open one event stream. The caller inflates a gzip answer line by line."""
-        return self._open("GET", route, **options)
+        return self._open("GET", route, **cast("_TransportOptions", options))
 
     def _ensure_client_lease(self, *, pid: int | None = None) -> str:
         if self._closed:
@@ -563,7 +644,7 @@ class EngineClient(ABC):
         """Connect and return this client."""
         return self.connect()
 
-    def __exit__(self, *args) -> None:
+    def __exit__(self, *args: object) -> None:
         """Close the client at the end of the `with` block."""
         self.close()
 
@@ -572,9 +653,9 @@ class EngineClient(ABC):
         method: str,
         route: str,
         *,
-        path=None,
+        path: Mapping[str, object] | None = None,
         query: Mapping[str, str | int | float | bool | None] = MappingProxyType({}),
-        body=None,
+        body: object = None,
         content: bytes | BinaryIO | None = None,
         timeout: float | None = None,
         upload_sha256: str | None = None,
@@ -644,9 +725,12 @@ class EngineClient(ABC):
                 content=content,
                 timeout=timeout,
                 **(
-                    {"upload_sha256": upload_sha256, "upload_length": upload_length}
-                    if streaming
-                    else {}
+                    cast(
+                        "_UploadOptions",
+                        {"upload_sha256": upload_sha256, "upload_length": upload_length}
+                        if streaming
+                        else {},
+                    )
                 ),
             ) as raw:
                 return Response(raw.status, raw.read(), dict(raw.headers))
@@ -732,21 +816,28 @@ class EngineClient(ABC):
         """Wait for the first extension load of a project, which a fast request outlives."""
         return max(self.timeout, 120) if timeout is None else timeout
 
-    def _pump_client_extensions(self, session_id):
+    def _pump_client_extensions(self, session_id: str) -> None:
         extensions = self._client_extensions.get(session_id)
         if extensions is not None and extensions.manifest:
             extensions.drain(self, session_id)
 
-    def _clear_client_extensions(self):
+    def _clear_client_extensions(self) -> None:
         for extensions in self._client_extensions.values():
             extensions.clear()
         self._client_extensions.clear()
 
-    def _job_events(self, route, job_id, event_name, snapshot, **options):
+    def _job_events(
+        self,
+        route: str,
+        job_id: str,
+        event_name: str,
+        snapshot: Callable[[], _types.VoiceJob] | None,
+        **options: Unpack[_StreamOptions],
+    ) -> JobEvents:
         return JobEvents(self, route, job_id, event_name, snapshot=snapshot, **options)
 
     @staticmethod
-    def _job_route(kind, job_id, sid=None):
+    def _job_route(kind: str, job_id: str, sid: str | None = None) -> str:
         prefix = f"/v1/sessions/{_segment(sid)}" if sid is not None else "/v1"
         return f"{prefix}/{kind}/jobs/{_segment(job_id)}/events"
 
@@ -776,7 +867,7 @@ class Sessions(_ClientNamespace):
         """
         return self._client._session(sid)
 
-    def options(self, project=".") -> SessionOptions:
+    def options(self, project: str | PathLike[str] = ".") -> SessionOptions:
         """Validate a project and return its wire-ready session creation options."""
         return self._client._session_options(project)
 
@@ -941,7 +1032,7 @@ class Sessions(_ClientNamespace):
         *,
         limit: int | None = None,
         cursor: str | None = None,
-        **query,
+        **query: str | int | float | bool | None,
     ) -> _types.SessionList | _types.SessionSearch:
         """Return one page of sessions. It does not fetch every session.
 
@@ -1058,7 +1149,7 @@ class Groups(_ClientNamespace):
         only to a new group.
         """
 
-        def find(same) -> SessionGroup | None:
+        def find(same: Callable[[str], bool]) -> SessionGroup | None:
             rows = self._client.groups.list(
                 root=root, project_id=project_id, archived="include"
             )
@@ -1150,13 +1241,21 @@ class Apps(_ClientNamespace):
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
-    def action(self, view_id: str, action: str, **values) -> _types.ViewOutcome:
+    def action(
+        self, view_id: str, action: str, **values: JSONValue
+    ) -> _types.ViewOutcome:
         """Send an operator action to a global app, as `SessionViews.action` does."""
         body = {**values, "action": action}
         validate("view", "operator_action", body)
         return self._client.routes.post_app_actions(view_id, body=body)
 
-    def attach(self, app, *, owner: str, on_event=None) -> LiveAttachment:
+    def attach(
+        self,
+        app: Mapping[str, object],
+        *,
+        owner: str,
+        on_event: Callable[[LiveEvent], object] | None = None,
+    ) -> LiveAttachment:
         """Open or adopt a global app as owner program `owner`.
 
         A global app belongs to no session; people open it from the global apps
@@ -1435,17 +1534,17 @@ class GatewayClient(EngineClient):
 
     def _open(
         self,
-        method,
-        route,
+        method: str,
+        route: str,
         *,
-        query=None,
-        body=None,
-        content=None,
-        timeout=None,
-        upload_sha256=None,
-        upload_length=None,
-        is_inflated=False,
-    ):
+        query: Query | None = None,
+        body: object = None,
+        content: bytes | BinaryIO | None = None,
+        timeout: float | None = None,
+        upload_sha256: str | None = None,
+        upload_length: int | None = None,
+        is_inflated: bool = False,
+    ) -> _BinaryResponse:
         if self._closed:
             raise TransportError("client is closed")
         if self._lease_error:
@@ -1473,18 +1572,19 @@ class GatewayClient(EngineClient):
         # an event stream, where the gateway flushes each event when it writes it.
         if is_inflated and self._is_remote:
             headers["Accept-Encoding"] = "gzip"
+        data: bytes | BinaryIO | _UploadStream | None = content
         if upload_sha256 is not None:
             headers["Content-Type"] = "application/zip"
             headers["Transfer-Encoding"] = "chunked"
             # _request sends a hash only with a bounded stream and its length.
             assert content is not None and not isinstance(content, bytes)
             assert upload_length is not None
-            content = _UploadStream(content, upload_length)
+            data = _UploadStream(content, upload_length)
             headers["X-Content-SHA256"] = upload_sha256
         url = self._url + route + ("?" + urlencode(query) if query else "")
         try:
             raw = self._opener.open(
-                Request(url, data=content, headers=headers, method=method),
+                Request(url, data=data, headers=headers, method=method),
                 timeout=_duration(self.timeout if timeout is None else timeout),
             )
         except HTTPError as exc:
@@ -1505,21 +1605,27 @@ class GatewayClient(EngineClient):
         self._note_codings(raw)
         return raw
 
-    def _open_whole(self, method, route, **options):
+    def _open_whole(
+        self, method: str, route: str, **options: Unpack[_RequestOptions]
+    ) -> _WholeResponse:
         raw = self._open(method, route, is_inflated=True, **options)
         if raw.headers.get("Content-Encoding") == "gzip":
             return _Inflated(raw)
         return raw
 
-    def _open_events(self, route, **options):
+    def _open_events(
+        self, route: str, **options: Unpack[_RequestOptions]
+    ) -> _BinaryResponse:
         return self._open("GET", route, is_inflated=True, **options)
 
-    def _note_codings(self, answer):
+    def _note_codings(self, answer: _ResponseHeaders) -> None:
         """Record that an answer says the gateway inflates gzip request bodies."""
         if "gzip" in (answer.headers.get("Accept-Encoding") or "").lower():
             self._inflates = True
 
-    def _note_lease(self, sent, answer, *, is_answered):
+    def _note_lease(
+        self, sent: str | None, answer: object, *, is_answered: bool
+    ) -> None:
         """Record what one gateway answer says about the lease that it carried."""
         headers = getattr(answer, "headers", None)
         if not sent or headers is None:
@@ -1608,7 +1714,7 @@ class GatewayClient(EngineClient):
         self._heartbeat.start()
         return self
 
-    def _keepalive(self):
+    def _keepalive(self) -> None:
         policy = _LEASE_POLICY
         interval = policy["keepalive_ms"] / 1000
         # While the gateway does not answer, try again at the refresh granularity.
@@ -1683,7 +1789,7 @@ class GatewayClient(EngineClient):
             self._lease = None
             self._token = None
 
-    def _session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project: str | PathLike[str] = ".") -> SessionOptions:
         """Prepare an app-channel session using a path on the gateway machine."""
         path = PurePosixPath(project)
         if not path.is_absolute():
@@ -1713,10 +1819,15 @@ class Session:
     client: EngineClient
     id: str
 
-    def _call(self, method, suffix="", **kwargs) -> Any:
+    def _call(
+        self, method: str, suffix: str = "", **kwargs: Unpack[_SessionRequestOptions]
+    ) -> Any:
         path = {"sid": self.id, **kwargs.pop("path", {})}
         response = self.client._request(
-            method, "/v1/sessions/:sid" + suffix, path=path, **kwargs
+            method,
+            "/v1/sessions/:sid" + suffix,
+            path=path,
+            **cast("_SessionTransportOptions", kwargs),
         )
         return response.json() if response.content else None
 
@@ -1804,11 +1915,15 @@ class Session:
         """Read turn history, or the queued subset with status='queued'."""
         return _field(self._call("GET", "/turns", query=query), "turns", list)
 
-    def artifacts(self, **query) -> _types.SessionArtifacts:
+    def artifacts(
+        self, **query: str | int | float | bool | None
+    ) -> _types.SessionArtifacts:
         """Return the gateway's artifact inventory without downloading its bytes."""
         return self._call("GET", "/artifacts", query=query)
 
-    def transcript(self, *, format: str = "json", **query) -> Response:
+    def transcript(
+        self, *, format: str = "json", **query: str | int | float | bool | None
+    ) -> Response:
         """Read a JSON, Markdown or HTML transcript, preserving bytes and headers."""
         suffixes = {"json": "", "markdown": ".md", "html": ".html"}
         if format not in suffixes:
@@ -1839,7 +1954,7 @@ class Session:
         return ids
 
     def goal(
-        self, objective: str, *, iteration_budget: int | None = None, **options
+        self, objective: str, *, iteration_budget: int | None = None, **options: Any
     ) -> Turn:
         """Submit an explicit goal through /goal and return its execution Turn.
 
@@ -1920,7 +2035,7 @@ class Session:
         *,
         timeout: float = 300,
         response_model: None = None,
-        **options,
+        **options: Any,
     ) -> _types.TurnRecord: ...
 
     @overload
@@ -1931,7 +2046,7 @@ class Session:
         response_model: type[ResponseModel],
         timeout: float = 300,
         max_corrections: int = 2,
-        **options,
+        **options: object,
     ) -> ResponseModel: ...
 
     def run(
@@ -1941,7 +2056,7 @@ class Session:
         timeout: float = 300,
         response_model: type[ResponseModel] | None = None,
         max_corrections: int = 2,
-        **options,
+        **options: object,
     ) -> _types.TurnRecord | ResponseModel:
         """Submit a request and wait for its result, as `Agent.run` does.
 
@@ -2159,7 +2274,9 @@ class SessionViews(_SessionNamespace):
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
-    def action(self, view_id: str, action: str, **values) -> _types.ViewOutcome:
+    def action(
+        self, view_id: str, action: str, **values: JSONValue | Mapping[str, JSONValue]
+    ) -> _types.ViewOutcome:
         """Send an operator action to a view and return the engine's JSON response.
 
         `values` supplies the action-specific fields of the operator action
@@ -2177,7 +2294,9 @@ class SessionViews(_SessionNamespace):
             body=body,
         )
 
-    def answer(self, view_id, values) -> _types.ViewOutcome:
+    def answer(
+        self, view_id: str, values: Mapping[str, JSONValue]
+    ) -> _types.ViewOutcome:
         """Submit input values to a view, returning the engine's response.
 
         Pass a view ID from `inputs` and values matching that input request.
@@ -2185,7 +2304,13 @@ class SessionViews(_SessionNamespace):
         """
         return self._session.views.action(view_id, "submit", values=values)
 
-    def attach(self, app, *, owner, on_event=None) -> LiveAttachment:
+    def attach(
+        self,
+        app: Mapping[str, object],
+        *,
+        owner: str,
+        on_event: Callable[[LiveEvent], object] | None = None,
+    ) -> LiveAttachment:
         """Open or adopt an app in this session as owner program `owner`.
 
         `app` is a `vis.ui.app(...)` declaration or an app attachment row. The
@@ -2297,7 +2422,7 @@ class SessionSpeech(_SessionNamespace):
 
     __slots__ = ()
 
-    def events(self, job_id: str, **options) -> JobEvents:
+    def events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
         """Session-scoped synthesis snapshots. Close never cancels the job."""
         client, sid = self._session.client, self._session.id
         return client._job_events(
@@ -2308,7 +2433,7 @@ class SessionSpeech(_SessionNamespace):
             **options,
         )
 
-    def voice_events(self, job_id: str, **options) -> JobEvents:
+    def voice_events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
         """Session-scoped transcription snapshots. Close never cancels the job."""
         client, sid = self._session.client, self._session.id
         return client._job_events(
@@ -2334,7 +2459,7 @@ class Turn:
     id: str
     cursor: int = 0
 
-    def read(self, *, timeout=None) -> _types.TurnRecord:
+    def read(self, *, timeout: float | None = None) -> _types.TurnRecord:
         """Fetch this turn's current record, including its `status`.
 
         `timeout` optionally overrides this request's transport deadline in
@@ -2390,7 +2515,7 @@ class Turn:
         """
         end = time.monotonic() + _duration(timeout)
 
-        def remaining():
+        def remaining() -> float:
             left = end - time.monotonic()
             if left <= 0:
                 raise VisTimeout("turn wait timed out; turn was not cancelled")
@@ -2527,7 +2652,9 @@ class _ActivityStreamDecoder:
         self._forms = {}
 
     @staticmethod
-    def _rows(activity):
+    def _rows(
+        activity: Mapping[str, JSONValue],
+    ) -> dict[str, dict[str, JSONValue]] | None:
         rows = activity.get("rows")
         if not isinstance(rows, list):
             return None
@@ -2563,7 +2690,7 @@ class _ActivityStreamDecoder:
                     known[i] for i in row_ids if isinstance(i, str) and i in known
                 ],
             }
-        rows = self._rows(event["activity"])
+        rows = self._rows(cast("dict[str, JSONValue]", event["activity"]))
         if rows is None:
             self._forms.pop(key, None)
         else:
@@ -2586,7 +2713,12 @@ class _EventStream(Generic[_T]):
     """
 
     def __init__(
-        self, client, *, reconnects=3, retry_delay=0.2, idle_timeout=None
+        self,
+        client: EngineClient,
+        *,
+        reconnects: int = 3,
+        retry_delay: float = 0.2,
+        idle_timeout: float | None = None,
     ) -> None:
         if (
             type(reconnects) is not int
@@ -2599,7 +2731,7 @@ class _EventStream(Generic[_T]):
         self.reconnects, self.retry_delay = reconnects, retry_delay
         self._idle_timeout = None if idle_timeout is None else _duration(idle_timeout)
         self._idle_end: float | None = None
-        self._raw = None
+        self._raw: _BinaryResponse | None = None
         self._closing = threading.Event()
         # Guards `_raw` and `_worker` against a close from another thread.
         self._guard = threading.Lock()
@@ -2619,7 +2751,7 @@ class _EventStream(Generic[_T]):
         """Return this stream for a `with` block."""
         return self
 
-    def __exit__(self, *args) -> None:
+    def __exit__(self, *args: object) -> None:
         """Close the stream at the end of the `with` block."""
         self.close()
 
@@ -2642,7 +2774,7 @@ class _EventStream(Generic[_T]):
         """Return this stream for an `async with` block."""
         return self
 
-    async def __aexit__(self, *args) -> None:
+    async def __aexit__(self, *args: object) -> None:
         """Close the stream at the end of the `async with` block."""
         self.close()
 
@@ -2724,7 +2856,7 @@ class _EventStream(Generic[_T]):
             self._idle_end is not None and time.monotonic() >= self._idle_end
         )
 
-    def _read_timeout(self):
+    def _read_timeout(self) -> float:
         """Answer the socket read timeout, shortened to the deadline of a wait."""
         if self._expired():
             raise VisTimeout("event wait timed out")
@@ -2733,10 +2865,10 @@ class _EventStream(Generic[_T]):
             return self.client.timeout
         return min(self.client.timeout, max(limit - time.monotonic(), 0.001))
 
-    def _expired(self):
+    def _expired(self) -> bool:
         return self._deadline is not None and time.monotonic() >= self._deadline
 
-    def _attach(self, raw) -> bool:
+    def _attach(self, raw: _BinaryResponse) -> bool:
         """Publish the open response for `close`. Answer False after a close."""
         with self._guard:
             if self._closed:
@@ -2816,14 +2948,14 @@ class _EventStream(Generic[_T]):
         finally:
             self.client._streams.discard(self)
 
-    def _terminal(self, event):
+    def _terminal(self, event: _T) -> bool:
         return False
 
-    def _endpoint(self):
+    def _endpoint(self) -> tuple[str, Query | None]:
         """Return the route and query of this subscription."""
         raise NotImplementedError
 
-    def _accept(self, name, value) -> _T | None:
+    def _accept(self, name: str | None, value: object) -> _T | None:
         """Return the event of one frame, or None to skip the frame."""
         raise NotImplementedError
 
@@ -2877,10 +3009,10 @@ class _PollingEvents(_EventStream[_T]):
         finally:
             self.client._streams.discard(self)
 
-    def _pump(self):
+    def _pump(self) -> None:
         pass
 
-    def _page(self):
+    def _page(self) -> Iterable[tuple[str | None, object]]:
         """Return the next finite page of `(event name, value)` pairs."""
         raise NotImplementedError
 
@@ -2915,19 +3047,21 @@ class Events(_EventStream["StreamEvent"]):
     `ProtocolError`.
     """
 
-    def __init__(self, session: Session, *, cursor=0, **options) -> None:
+    def __init__(
+        self, session: Session, *, cursor: int = 0, **options: Unpack[_StreamOptions]
+    ) -> None:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
         self.session, self.cursor = session, cursor
         super().__init__(session.client, **options)
 
-    def _endpoint(self):
+    def _endpoint(self) -> tuple[str, Query]:
         return "/v1/events", {
             "sids": f"{self.session.id}:{self.cursor}",
             "replay": "full",
         }
 
-    def _accept(self, name, value) -> StreamEvent | None:
+    def _accept(self, name: str | None, value: object) -> StreamEvent | None:
         event = cast("StreamEvent", Event.from_wire(value))
         if event.session_id != self.session.id:
             raise ProtocolError("unexpected event session")
@@ -2956,7 +3090,7 @@ class _SessionPollingEvents(_PollingEvents["StreamEvent"], Events):
     _repair_interval: float | None = None
     _next_repair = 0.0
 
-    def _pump(self):
+    def _pump(self) -> None:
         self.client._pump_client_extensions(self.session.id)
 
     def _page(self) -> Iterable[tuple[None, Any]]:
@@ -3011,17 +3145,24 @@ class JobEvents(_EventStream[JobEvent]):
     """
 
     def __init__(
-        self, client, route, job_id, event_name, *, snapshot=None, **options
+        self,
+        client: EngineClient,
+        route: str,
+        job_id: str,
+        event_name: str,
+        *,
+        snapshot: Callable[[], _types.VoiceJob] | None = None,
+        **options: Unpack[_StreamOptions],
     ) -> None:
         self._route, self._job_id, self._event_name = route, job_id, event_name
         self._snapshot = snapshot
         self._previous = None
         super().__init__(client, **options)
 
-    def _endpoint(self):
+    def _endpoint(self) -> tuple[str, None]:
         return self._route, None
 
-    def _accept(self, name, value):
+    def _accept(self, name: str | None, value: object) -> JobEvent | None:
         if name != self._event_name or not isinstance(value, dict):
             raise ProtocolError("unexpected job event")
         elided = value.get("is_elided") is True
@@ -3034,7 +3175,7 @@ class JobEvents(_EventStream[JobEvent]):
             if _field(value, "id", str) != self._job_id:
                 raise ProtocolError("unexpected job snapshot")
         event = JobEvent(
-            name,
+            cast(str, name),
             value["id"],
             _field(value, "phase", str),
             _field(value, "is_done", bool),
@@ -3045,5 +3186,5 @@ class JobEvents(_EventStream[JobEvent]):
         self._previous = event
         return event
 
-    def _terminal(self, event):
+    def _terminal(self, event: JobEvent) -> bool:
         return event.is_done

@@ -27,12 +27,14 @@ from pathlib import Path
 from harbor.analyze import checker
 from harbor.analyze.models import (
     QualityCheckResult,
+    Rubric,
     build_check_response_model,
     load_rubric,
 )
 from harbor.cli.quality_checker.models import CheckReport
 from harbor.models.job.config import JobConfig
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig
+from pydantic import BaseModel
 
 from .environment import WORKSPACE_DIRECTORY
 from .harbor import TASK_FILE, read_tasks, task_problems
@@ -62,7 +64,9 @@ def prompt_template() -> str:
     )
 
 
-def assemble(task_dir: Path, rubric, response_model, dest: Path) -> Path:
+def assemble(
+    task_dir: Path, rubric: Rubric, response_model: type[BaseModel], dest: Path
+) -> Path:
     """Build the check task of ``task_dir`` in ``dest`` for the host environment.
 
     Harbor's verifier script writes to the container paths ``/logs`` and ``/tests``.

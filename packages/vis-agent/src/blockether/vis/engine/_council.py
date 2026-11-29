@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, Unpack, cast, overload
 from uuid import uuid4
 
 from blockether.vis._contracts import validate
@@ -11,6 +12,13 @@ from blockether.vis._contracts import validate
 from . import _types
 from ._agents import Subagent, SubagentRecord, SubagentTask
 from ._task_observer import _CouncilWatch
+from ._types import JSONValue
+
+if TYPE_CHECKING:
+    from ._client import Session, _SessionRequestOptions
+
+_Row = TypeVar("_Row", _types.CouncilEntryRecord, _types.CouncilThreadRecord)
+_Page = TypeVar("_Page", _types.CouncilEntryPage, _types.CouncilThreadPage)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +37,7 @@ class CouncilSource:
     tool_call_id: str | None = None
 
     @classmethod
-    def from_wire(cls, data) -> Self:
+    def from_wire(cls, data: _types.CouncilSourceRef) -> Self:
         """Make a source reference from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "source_ref", data)
         return cls(
@@ -74,7 +82,7 @@ class CouncilEntry:
     replies: tuple[CouncilReply, ...] = ()
 
     @classmethod
-    def from_wire(cls, data) -> Self:
+    def from_wire(cls, data: _types.CouncilEntryRecord) -> Self:
         """Make a Council entry from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "entry", data)
         return cls(
@@ -118,8 +126,31 @@ class CouncilPage:
     after: int
     has_more: bool
 
+    @overload
     @classmethod
-    def from_wire(cls, data, row, definition) -> Self:
+    def from_wire(
+        cls,
+        data: _types.CouncilEntryPage,
+        row: Callable[[_types.CouncilEntryRecord], CouncilEntry],
+        definition: Literal["entry_page"],
+    ) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_wire(
+        cls,
+        data: _types.CouncilThreadPage,
+        row: Callable[[_types.CouncilThreadRecord], CouncilThread],
+        definition: Literal["thread_page"],
+    ) -> Self: ...
+
+    @classmethod
+    def from_wire(
+        cls,
+        data: _Page,
+        row: Callable[[_Row], CouncilEntry | CouncilThread],
+        definition: str,
+    ) -> Self:
         """Make a page from its wire form. Raise ValueError when the data does not match the contract schema.
 
         Use `row` to convert each item. Use `definition` to select the Council
@@ -127,7 +158,7 @@ class CouncilPage:
         """
         validate("council", definition, data)
         return cls(
-            tuple(row(item) for item in data["entries"]),
+            tuple(row(cast(_Row, item)) for item in data["entries"]),
             data["after"],
             data["has_more"],
         )
@@ -149,7 +180,7 @@ class Council:
     group is reported when a communication operation or `group_id` needs it.
     """
 
-    _session: Any
+    _session: Session
     _group_id: str
     _activation_id: str | None
     _binding_error: Exception | None = field(default=None, repr=False, compare=False)
@@ -161,7 +192,9 @@ class Council:
             raise self._binding_error
         return self._group_id
 
-    def _call(self, method, suffix, **kwargs):
+    def _call(
+        self, method: str, suffix: str, **kwargs: Unpack[_SessionRequestOptions]
+    ) -> Any:
         if method == "GET":
             kwargs["query"] = {**kwargs.get("query", {}), "group_id": self.group_id}
         return self._session._call(method, "/council" + suffix, **kwargs)
@@ -302,13 +335,15 @@ class Council:
             ),
         )
 
-    def _records(self, suffix, body, definition):
+    def _records(
+        self, suffix: str, body: Mapping[str, JSONValue], definition: str
+    ) -> tuple[SubagentRecord, ...]:
         validate("agents", definition, body)
         return SubagentRecord.many(
             self._session._call("POST", "/agents" + suffix, body=body)
         )
 
-    def _child_reference(self, child):
+    def _child_reference(self, child: str | SubagentTask) -> str:
         if isinstance(child, SubagentTask):
             if child._session != self._session:
                 raise ValueError("the SubagentTask belongs to another session")
@@ -323,12 +358,12 @@ class Council:
         """
         from ._task_observer import _admit
 
-        body = {"after": after} if after is not None else {}
+        body: dict[str, JSONValue] = {"after": after} if after is not None else {}
         validate("gateway", "council_watch_request", body)
 
         immediate = False
 
-        def submit():
+        def submit() -> list[_CouncilWatch]:
             nonlocal immediate
             row = validate(
                 "gateway",
@@ -360,7 +395,7 @@ class Council:
         """
         from ._client import ProtocolError
 
-        def normalize(task):
+        def normalize(task: str | dict[str, Any]) -> str | dict[str, Any]:
             if not isinstance(task, dict):
                 return task
             task = task.copy()
@@ -380,7 +415,7 @@ class Council:
         validate("agents", "run", body)
         from ._task_observer import _admit
 
-        def submit():
+        def submit() -> list[SubagentTask]:
             descriptors = validate(
                 "agents",
                 "subagent_tasks",

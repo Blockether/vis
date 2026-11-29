@@ -25,7 +25,7 @@ from .bench import (
     load_labels,
     summary_attempts,
 )
-from .labels import KAPPA_REVIEW, MIN_LABELS
+from .labels import KAPPA_REVIEW, MIN_LABELS, Agreement
 from .repeats import repeat_stats
 from .rounds import round_summary
 from .stages import (
@@ -166,7 +166,9 @@ def _interval(interval: Sequence[float] | None) -> str:
     return "" if interval is None else f"  95% CI {interval[0]}-{interval[1]}%"
 
 
-def _agreement_lines(title: str, found, advice: str) -> list[str]:
+def _agreement_lines(
+    title: str, found: Agreement | StageAgreement, advice: str
+) -> list[str]:
     lines = [f"{title}: {found.labelled} labels"]
     if found.labelled:
         lines.append(

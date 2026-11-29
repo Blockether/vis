@@ -11,7 +11,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
-from urllib.request import BaseHandler, OpenerDirector, ProxyHandler, build_opener
+from urllib.request import (
+    BaseHandler,
+    OpenerDirector,
+    ProxyHandler,
+    Request,
+    build_opener,
+)
 from urllib.response import addinfourl
 
 from blockether.vis.engine import _types
@@ -104,7 +110,7 @@ class _CoveredOnly(ProxyHandler):
         super().__init__({"http": proxy.url, "https": proxy.url})
         self._proxy = proxy
 
-    def proxy_open(self, req, proxy, type) -> addinfourl | None:
+    def proxy_open(self, req: Request, proxy: str, type: str) -> addinfourl | None:
         if not self._proxy.covers(req.full_url):
             return None
         return super().proxy_open(req, proxy, type)

@@ -1,12 +1,19 @@
 """Private reader and validator for the shared, language-neutral JSON Schemas."""
 
+from __future__ import annotations
+
 import json
 import math
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from functools import cache, lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple, TypeGuard, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, TypeVar, cast
+
+if TYPE_CHECKING:
+    from jsonschema import Draft202012Validator
+    from jsonschema.exceptions import ValidationError
 
 _DATA = Path(__file__).with_name("_data")
 if not _DATA.is_dir():
@@ -235,7 +242,7 @@ def scene_error(node: dict[str, Any]) -> str | None:
 
 
 @lru_cache(maxsize=128)
-def _validator(name: str, definition: str):
+def _validator(name: str, definition: str) -> Draft202012Validator:
     from jsonschema import Draft202012Validator, FormatChecker
     from referencing import Registry, Resource
 
@@ -254,7 +261,7 @@ def _validator(name: str, definition: str):
     )
 
 
-def _json_value(item):
+def _json_value(item: object) -> bool:
     import math
 
     if item is None or type(item) in (str, bool, int):
@@ -268,19 +275,21 @@ def _json_value(item):
     )
 
 
-def _problem(error) -> str:
+def _problem(error: ValidationError) -> str:
     """One readable line for a schema error: field, rule and limit, never the value."""
     field = ".".join(str(part) for part in error.absolute_path) or "declaration"
     rule, limit = error.validator, error.validator_value
+    # The keyword determines the schema and instance shapes.
+    limit = cast(Any, limit)
+    instance = cast(Any, error.instance)
     if rule in ("maxLength", "minLength"):
         bound = "maximum" if rule == "maxLength" else "minimum"
         fix = f" Shorten the {field}." if rule == "maxLength" else ""
         return (
-            f"{field} is {len(error.instance)} characters; {bound} is {limit} ({rule})."
-            + fix
+            f"{field} is {len(instance)} characters; {bound} is {limit} ({rule})." + fix
         )
     if rule == "required":
-        missing = ", ".join(key for key in limit if key not in error.instance)
+        missing = ", ".join(key for key in limit if key not in instance)
         return f"{missing} is missing (required)."
     if rule == "enum":
         return f"{field} must be one of: {', '.join(map(str, limit))} (enum)."
@@ -674,7 +683,7 @@ def node_picture_bytes(node: dict[str, Any]) -> int:
 def picture_budget_error(nodes: list[dict[str, Any]]) -> str | None:
     """None when the pictures of live `nodes` (a tree) fit the view bound, else why."""
 
-    def tree(items):
+    def tree(items: Iterable[dict[str, Any]] | None) -> Iterator[dict[str, Any]]:
         for node in items or []:
             yield node
             yield from tree(node.get("children"))
@@ -738,7 +747,7 @@ def _json_type(value: Any) -> str:
 
 
 def _render(template: str, values: dict[str, Any]) -> str:
-    def value(match):
+    def value(match: re.Match[str]) -> str:
         found = values.get(match.group(1))
         return "" if found is None else str(found)
 
@@ -769,13 +778,13 @@ def rule_text(rule_name: str, values: dict[str, Any]) -> str:
     return _render(template, {key: _value_text(one) for key, one in values.items()})
 
 
-def _pointer(path) -> str:
+def _pointer(path: Iterable[str | int]) -> str:
     return "".join(
         "/" + str(part).replace("~", "~0").replace("/", "~1") for part in path
     )
 
 
-def _error_lines(error, prefix: str = "") -> list[str]:
+def _error_lines(error: ValidationError, prefix: str = "") -> list[str]:
     """The lines of one schema error. A line never holds the value of the instance."""
     table = _messages()["keywords"]
     where, keyword, limit = (
@@ -783,9 +792,12 @@ def _error_lines(error, prefix: str = "") -> list[str]:
         error.validator,
         error.validator_value,
     )
-    instance = error.instance
+    # These errors come from a named keyword in a schema object.
+    keyword = cast(str, keyword)
+    limit = cast(Any, limit)
+    instance = cast(Any, error.instance)
 
-    def line(message):
+    def line(message: str) -> str:
         return rule_line(where, message, keyword)
 
     if keyword == "required":
@@ -794,8 +806,11 @@ def _error_lines(error, prefix: str = "") -> list[str]:
             line(_render(table[keyword], {"property": _clip_name(k)})) for k in missing
         ]
     if keyword == "additionalProperties":
-        known = set((error.schema or {}).get("properties", {}))
-        patterns = list((error.schema or {}).get("patternProperties", {}))
+        properties = cast(dict[str, object], error.schema)
+        known = set(cast(dict[str, object], (properties or {}).get("properties", {})))
+        patterns = list(
+            cast(dict[str, object], (properties or {}).get("patternProperties", {}))
+        )
         return [
             line(_render(table[keyword], {"property": _clip_name(key)}))
             for key in instance
@@ -1165,7 +1180,7 @@ def _non_finite_paths(value: Any, path: str = "") -> list[str]:
     return []
 
 
-def _repeated(ids) -> str | None:
+def _repeated(ids: Iterable[object]) -> str | None:
     counts: dict[str, int] = {}
     for one in ids:
         if one is not None:
@@ -1593,7 +1608,7 @@ def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
         if (one := _repeated(_ids(objects))) is not None:
             lines.append(named_line("/objects", "repeated_item_id", {"id": one}))
 
-        def flat(items):
+        def flat(items: Iterable[int | list[Any]] | None) -> Iterator[int]:
             for item in items or []:
                 yield from flat(item) if isinstance(item, list) else [item]
 
@@ -1727,7 +1742,7 @@ _VIEW_STAMPS = {
 }
 
 
-def _wire_tree(nodes: Any, *, commands: bool = True):
+def _wire_tree(nodes: Any, *, commands: bool = True) -> Iterator[dict[str, Any]]:
     for node in nodes if isinstance(nodes, list) else []:
         if isinstance(node, dict):
             yield node
@@ -2189,7 +2204,7 @@ def apply_live_node_op(
     return node
 
 
-def _live_tree(nodes: Any):
+def _live_tree(nodes: Any) -> Iterator[dict[str, Any]]:
     """Each node of `nodes` and of their children, at any depth."""
     for node in nodes or []:
         yield node
@@ -2384,7 +2399,7 @@ def live_view_faults(view: Any, *, is_declaration: bool = True) -> ViewFaults:
     found: dict[str, str] = {}
     broken: set[Any] = set()
 
-    def walk(node):
+    def walk(node: dict[str, Any]) -> None:
         node_lines = live_node_lines(node, is_declaration=is_declaration)
         if node_lines:
             found[node["id"]] = fault_text(node["id"], node_lines)

@@ -26,18 +26,33 @@ import textwrap
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    Never,
+    NotRequired,
+    TypeAlias,
+    TypedDict,
+    TypeGuard,
+    TypeVar,
+    cast,
+)
 
 from blockether.vis import _contracts
 
 if TYPE_CHECKING:
-    from blockether.vis.extension import Host
+    from blockether.vis.engine._types import JSONValue
+    from blockether.vis.extension import Host, _LocalLiveWatches, _ViewReadiness
+
+_T = TypeVar("_T")
 
 
-def check_host(host) -> Host:
+def check_host(host: object) -> Host:
     """Refuse a host that does not answer every implemented host operation.
 
     Returns the host, so a constructor can `return check_host(built)`. An incomplete
@@ -51,7 +66,7 @@ def check_host(host) -> Host:
         raise TypeError(
             "host does not answer required operations: " + ", ".join(missing)
         )
-    return host
+    return cast("Host", host)
 
 
 __all__ = ["Refused", "answer_with", "host", "state_home"]
@@ -64,7 +79,7 @@ class Refused(RuntimeError):
     """An op the contract refuses to serve outside a Vis process."""
 
 
-def jailed_shell(opts):
+def jailed_shell(opts: Mapping[str, object]) -> Never:
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
         "vis.shells.jailed needs the Vis host's jail; nothing outside a Vis process "
@@ -73,7 +88,7 @@ def jailed_shell(opts):
     )
 
 
-def request(frame):
+def request(frame: str) -> Never:
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
         "vis.sessions, vis.session and vis.council need a Vis host. Outside an "
@@ -81,12 +96,12 @@ def request(frame):
     )
 
 
-def bound_session():
+def bound_session() -> None:
     """Report that no Vis session is bound outside a Vis process."""
     return None
 
 
-def call_tool(tool, args, kwargs):
+def call_tool(tool: str, args: Sequence[object], kwargs: Mapping[str, object]) -> Never:
     """Refuse another tool without a bound Vis session to run it in."""
     raise Refused(
         f"vis.tools needs a bound Vis session to run `{tool}`. "
@@ -94,7 +109,7 @@ def call_tool(tool, args, kwargs):
     )
 
 
-def read_session(options):
+def read_session(options: Mapping[str, object]) -> Never:
     """Refuse a session read without a bound Vis session and its database."""
     raise Refused(
         "vis.sessions.inspect needs a bound Vis session. Outside an extension, read the "
@@ -102,12 +117,12 @@ def read_session(options):
     )
 
 
-def call_env():
+def call_env() -> dict[str, str | None]:
     """No op hook runs outside a Vis process, so no call has added variables."""
     return {}
 
 
-def tool_call_provider():
+def tool_call_provider() -> None:
     """No model reply starts a call outside a Vis process, so no provider sent it."""
     return None
 
@@ -115,12 +130,12 @@ def tool_call_provider():
 # -- Where the outside host keeps things --------------------------------------
 
 
-def workspace_root():
+def workspace_root() -> str:
     """Use the current process directory when no Vis session owns this call."""
     return str(Path.cwd())
 
 
-def workspace_files():
+def workspace_files() -> list[str] | None:
     """List the files that Git sees under the process directory, or None."""
     root = Path.cwd()
     try:
@@ -139,17 +154,17 @@ def workspace_files():
     return [str(root / name) for name in names if name]
 
 
-def python_environment():
+def python_environment() -> str:
     """Use the project environment when no Vis session owns this call."""
     return "project"
 
 
-def python_dependency_sync():
+def python_dependency_sync() -> str:
     """Let tools install dependencies when no Vis session owns this call."""
     return "auto"
 
 
-def python_runtime():
+def python_runtime() -> dict[str, JSONValue]:
     """Find Vis on `PATH` and its shared packages by the documented environment rule."""
     agent = shutil.which("vis-agent")
     packages = os.environ.get("VIS_PYTHON_PACKAGES")
@@ -164,7 +179,7 @@ def python_runtime():
     }
 
 
-def setting_declaration(spec):
+def setting_declaration(spec: Mapping[str, JSONValue]) -> dict[str, JSONValue]:
     """Use the package's own JSON Schemas for outside-host declarations."""
     from ._contracts import definition, problems, validate
 
@@ -183,12 +198,12 @@ def setting_declaration(spec):
     return validate("toggle", "contribution", spec)
 
 
-def setting(id, default):
+def setting(id: str, default: _T) -> _T:
     """Outside callbacks have no session overlay and use the declaration default."""
     return default
 
 
-def state_home():
+def state_home() -> Path:
     """The directory this host writes to. `VIS_OUTSIDE_HOME` moves it."""
     home = os.environ.get("VIS_OUTSIDE_HOME")
     root = Path(home) if home else Path.home() / ".vis" / "outside"
@@ -196,14 +211,14 @@ def state_home():
     return root
 
 
-def _state_file():
+def _state_file() -> Path:
     return state_home() / "state.json"
 
 
 _LOCK = threading.RLock()
 
 
-def _read_state():
+def _read_state() -> dict[str, JSONValue]:
     path = _state_file()
     if not path.exists():
         return {}
@@ -216,7 +231,7 @@ def _read_state():
         return {}
 
 
-def _write_state(doc):
+def _write_state(doc: Mapping[str, object]) -> None:
     path = _state_file()
     tmp = path.with_suffix(".json.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -225,12 +240,12 @@ def _write_state(doc):
     tmp.replace(path)
 
 
-def state_get(key):
+def state_get(key: str) -> JSONValue:
     with _LOCK:
         return _read_state().get(str(key))
 
 
-def state_put(key, value):
+def state_put(key: str, value: JSONValue) -> None:
     with _LOCK:
         doc = _read_state()
         doc[str(key)] = value
@@ -238,7 +253,7 @@ def state_put(key, value):
     return None
 
 
-def state_del(key):
+def state_del(key: str) -> None:
     with _LOCK:
         doc = _read_state()
         doc.pop(str(key), None)
@@ -246,7 +261,7 @@ def state_del(key):
     return None
 
 
-def state_keys():
+def state_keys() -> list[str]:
     with _LOCK:
         # A key written as null reads back as missing, so it is not a key.
         return sorted(key for key, value in _read_state().items() if value is not None)
@@ -255,7 +270,7 @@ def state_keys():
 # -- Talking to the operator --------------------------------------------------
 
 
-def log(level, message):
+def log(level: str, message: str) -> None:
     # stderr, never stdout: an extension's own output is often the thing being
     # piped somewhere, and a log line has no business in it.
     print(f"[vis {str(level).lower()}] {message}", file=sys.stderr, flush=True)
@@ -263,8 +278,13 @@ def log(level, message):
 
 
 def notify(
-    text, level="info", title=None, duration_ms=None, notice_id=None, scope=None
-):
+    text: str,
+    level: str = "info",
+    title: str | None = None,
+    duration_ms: int | None = None,
+    notice_id: str | None = None,
+    scope: str | None = None,
+) -> None:
     head = f"{title}: " if title else ""
     print(
         f"[vis notify/{str(level).lower()}] {head}{text}", file=sys.stderr, flush=True
@@ -279,8 +299,18 @@ def notify(
 # order, and a subscription with `bus_backlog` waiting signals does not get the next
 # one. `vis.bus` checks the names, the scope and the size before it calls here.
 
-_SUBSCRIBERS = {}  # subscription ID -> _Subscriber
-_DELIVERIES = queue.SimpleQueue()  # (subscription ID, _Subscriber, signal)
+
+class _Signal(TypedDict):
+    topic: str
+    data_json: str
+    scope: str
+    published_at_ms: int
+
+
+_SUBSCRIBERS: dict[str, _Subscriber] = {}  # subscription ID -> _Subscriber
+_DELIVERIES: queue.SimpleQueue[tuple[str, _Subscriber, _Signal]] = (
+    queue.SimpleQueue()
+)  # (subscription ID, _Subscriber, signal)
 _BUS_LOCK = threading.Lock()  # guards the waiting counts and the thread of the bus
 _BUS_THREAD = []
 
@@ -288,14 +318,16 @@ _BUS_THREAD = []
 class _Subscriber:
     __slots__ = ("pattern", "listener", "scope", "waiting")
 
-    def __init__(self, pattern, listener, scope):
+    def __init__(
+        self, pattern: str, listener: Callable[[_Signal], object], scope: str | None
+    ) -> None:
         self.pattern = pattern
         self.listener = listener
         self.scope = scope
         self.waiting = 0
 
 
-def _bus_matches(pattern, topic):
+def _bus_matches(pattern: str, topic: str) -> bool:
     """True when `topic` is one of the topics of `pattern`, as in the engine."""
     if (pattern.split(".", 1)[0] == "vis") != (topic.split(".", 1)[0] == "vis"):
         return False
@@ -308,7 +340,7 @@ def _bus_matches(pattern, topic):
     return len(words) == len(topic_words)
 
 
-def _bus_deliver():
+def _bus_deliver() -> Never:
     """Run the handlers, one at a time, in the order of the signals."""
     while True:
         subscription_id, row, signal = _DELIVERIES.get()
@@ -323,8 +355,8 @@ def _bus_deliver():
                 row.waiting -= 1
 
 
-def bus_publish(topic, data_json, scope):
-    signal = {
+def bus_publish(topic: str, data_json: str, scope: str) -> int:
+    signal: _Signal = {
         "topic": topic,
         "data_json": data_json,
         "scope": scope,
@@ -356,33 +388,35 @@ def bus_publish(topic, data_json, scope):
     return len(targets)
 
 
-def bus_subscribe(pattern, listener, scope):
+def bus_subscribe(
+    pattern: str, listener: Callable[[_Signal], object], scope: str | None
+) -> str:
     subscription_id = str(uuid.uuid4())
     _SUBSCRIBERS[subscription_id] = _Subscriber(pattern, listener, scope)
     return subscription_id
 
 
-def bus_unsubscribe(subscription_id):
+def bus_unsubscribe(subscription_id: str) -> bool:
     return _SUBSCRIBERS.pop(str(subscription_id), None) is not None
 
 
 # -- Secrets ------------------------------------------------------------------
 
-_VAULT = {}
+_VAULT: dict[str, str] = {}
 _PREFIX = _contracts.definition("view", "secret_handle")["pattern"].removeprefix("^")
 
 
-def _stash(plaintext):
+def _stash(plaintext: str) -> str:
     handle = _PREFIX + secrets.token_hex(8)
     _VAULT[handle] = plaintext
     return handle
 
 
-def reveal_secret(handle):
+def reveal_secret(handle: str) -> str | None:
     return _VAULT.get(str(handle))
 
 
-def forget_secret(handle):
+def forget_secret(handle: str) -> bool:
     return _VAULT.pop(str(handle), None) is not None
 
 
@@ -392,7 +426,29 @@ def forget_secret(handle):
 # words of the engine and is a `RuntimeError`: in Vis it is `VisToolError`, a
 # `RuntimeError`. `vis-contract/fixtures/attachment-verbs.json` holds the answers.
 
-_ARTIFACTS = []
+
+class _AttachOptions(TypedDict, total=False):
+    base64: str
+    filename: str
+    media_type: JSONValue
+    media_type_hint: str
+    kind: JSONValue
+    audience: str
+
+
+class _Artifact(TypedDict):
+    id: str
+    source: str
+    filename: str
+    version: int
+    media_type: str
+    kind: str
+    size: int
+    is_pending: bool
+    audience: str
+
+
+_ARTIFACTS: list[_Artifact] = []
 _ARTIFACT_BYTES = {}
 
 
@@ -400,7 +456,7 @@ _ARTIFACT_BYTES = {}
 _NO_ENGINE_SPACE = "\x85\u00a0\u2007\u202f"
 
 
-def _option_text(value):
+def _option_text(value: object) -> str | None:
     # A given option as the engine reads it: its text, and no value for None, for
     # False and for blank text. The text keeps its spaces.
     if value is None or value is False:
@@ -410,7 +466,7 @@ def _option_text(value):
     return None if is_blank else text
 
 
-def attach(options):
+def attach(options: _AttachOptions) -> str:
     """Store one artifact in memory and return its descriptor as JSON."""
     data = base64.b64decode(options.get("base64") or "")
     if not data:
@@ -422,7 +478,7 @@ def attach(options):
         or "application/octet-stream"
     )
     with _LOCK:
-        row = {
+        row: _Artifact = {
             "id": str(uuid.uuid4()),
             "source": "tool",
             "filename": name,
@@ -439,17 +495,17 @@ def attach(options):
     return json.dumps(row)
 
 
-def attachment_limit():
+def attachment_limit() -> None:
     """No limit: outside Vis, `attach` reads each file whole into this process."""
     return None
 
 
-def attach_reference(options):
+def attach_reference(options: Mapping[str, object]) -> Never:
     """Refuse a reference. Without a limit, `attach` never asks for one."""
     raise RuntimeError("attach: a reference to a file needs a Vis session.")
 
 
-def list_attachments():
+def list_attachments() -> str:
     """List the in-memory artifact descriptors as JSON, oldest first."""
     with _LOCK:
         return json.dumps(_ARTIFACTS)
@@ -469,11 +525,11 @@ _QUOTED = str.maketrans(
 )
 
 
-def _quoted(text):
+def _quoted(text: object) -> str:
     return '"' + str(text).translate(_QUOTED) + '"'
 
 
-def _artifact(caller, target, version):
+def _artifact(caller: str, target: str, version: int | None) -> _Artifact:
     # The same addressing as the engine: an id, or a filename with an optional
     # version, where a negative version counts back from the latest one.
     if version is not None and not -(2**63) <= version < 2**63:
@@ -507,18 +563,18 @@ def _artifact(caller, target, version):
     raise RuntimeError(f"{caller}: unknown id or filename {_quoted(target)}; {hint}.")
 
 
-def get_attachment(target, version):
+def get_attachment(target: str, version: int | None) -> str:
     """Return one in-memory artifact descriptor as JSON."""
     return json.dumps(_artifact("get_attachment", target, version))
 
 
-def read_attachment(target, version):
+def read_attachment(target: str, version: int | None) -> str:
     """Return the bytes of one in-memory artifact as base64 text."""
     row = _artifact("read_attachment", target, version)
     return base64.b64encode(_ARTIFACT_BYTES[row["id"]]).decode("ascii")
 
 
-def show_attachment(target, version):
+def show_attachment(target: str, version: int | None) -> list[str | int]:
     """Accept an image. Outside Vis, no model request follows to show it to."""
     row = _artifact("show_attachment", target, version)
     if not row["media_type"].startswith("image/"):
@@ -531,7 +587,7 @@ def show_attachment(target, version):
 # -- Environment --------------------------------------------------------------
 
 
-def declare_env(names_json):
+def declare_env(names_json: str) -> str:
     # The engine resolves declared names through the operator's configured
     # secrets; out here the process environment IS the configuration.
     names = [str(name) for name in json.loads(names_json) or []]
@@ -576,14 +632,55 @@ _SHELL_RESULT_KEYS = (
     "note",
 )
 
-_RUNS = {}
+
+class _ShellStartOptions(TypedDict):
+    command: str
+    id: NotRequired[str | None]
+    op: NotRequired[None]
+    stdin: NotRequired[Literal["null", "tty"] | None]
+    env: NotRequired[dict[str, JSONValue] | None]
+    cwd: NotRequired[str | None]
+
+
+class _ShellAttachOptions(TypedDict):
+    op: Literal["attach"]
+    id: str
+
+
+class _ShellCancelled(TypedDict):
+    state: Literal["cancelled"]
+    snapshot: dict[str, JSONValue]
+
+
+class _ShellDone(TypedDict):
+    state: Literal["done"]
+    value: dict[str, JSONValue]
+
+
+class _ShellPending(TypedDict):
+    state: Literal["missing", "running"]
+
+
+_ShellOutcome: TypeAlias = _ShellCancelled | _ShellDone | _ShellPending
+
+
+class _ShellCapability(TypedDict):
+    token: _Run
+    snapshot: Mapping[str, JSONValue]
+
+
+class _ShellDescriptor(TypedDict):
+    __vis_shell_task__: _ShellCapability
+
+
+_RUNS: dict[str, _Run] = {}
 _RUNS_LOCK = threading.Lock()
 _LOG_RETENTION_SECS = 14 * 86400
 _LOG_SWEEP_INTERVAL_SECS = 3600
 _LOG_SWEEPERS = {}
 
 
-def _end_runs():
+def _end_runs() -> None:
     """End every shell of this host that still runs, when the host exits.
 
     Each shell leads its own session, so nothing else ends it after this process.
@@ -597,7 +694,7 @@ def _end_runs():
 atexit.register(_end_runs)
 
 
-def _sweep_logs(log_root):
+def _sweep_logs(log_root: Path) -> None:
     """Remove stale SDK logs without following links or touching other producers."""
     cutoff = time.time() - _LOG_RETENTION_SECS
     if log_root.is_symlink():
@@ -645,7 +742,7 @@ def _sweep_logs(log_root):
             continue
 
 
-def _start_log_sweeper(log_root):
+def _start_log_sweeper(log_root: Path) -> None:
     # Resolve relative overrides once: later cwd/env changes must not redirect it.
     log_root = log_root.absolute()
     with _LOCK:
@@ -654,7 +751,7 @@ def _start_log_sweeper(log_root):
         stop = threading.Event()
         interval = _LOG_SWEEP_INTERVAL_SECS
 
-        def sweep():
+        def sweep() -> None:
             while not stop.is_set():
                 try:
                     _sweep_logs(log_root)
@@ -675,7 +772,13 @@ def _start_log_sweeper(log_root):
 
 
 class _Run:
-    def __init__(self, command, cwd, env, stdin=None):
+    def __init__(
+        self,
+        command: str,
+        cwd: str | None,
+        env: Mapping[str, str | None],
+        stdin: str | None = None,
+    ) -> None:
         self.id = "sh-" + secrets.token_hex(4)
         self.command = command
         self.cwd = str(Path(cwd).expanduser()) if cwd else os.getcwd()
@@ -689,7 +792,7 @@ class _Run:
         self.finished_at = None
         self.is_stopped = False
         self._lock = threading.RLock()
-        self._terminal = None
+        self._terminal: _ShellDone | _ShellCancelled | None = None
         self._sink = open(self.log_path, "wb")
         try:
             self.process = subprocess.Popen(
@@ -713,7 +816,7 @@ class _Run:
             raise
         _start_log_sweeper(log_root)
 
-    def poll(self):
+    def poll(self) -> int | None:
         with self._lock:
             code = self.process.poll()
             if code is not None and self.finished_at is None:
@@ -724,13 +827,13 @@ class _Run:
             # Report an end by signal N as exit 128 + N, as the engine does.
             return 128 - code if code is not None and code < 0 else code
 
-    def signal_group(self, sig):
+    def signal_group(self, sig: int) -> None:
         try:
             os.killpg(self.process.pid, sig)
         except (PermissionError, ProcessLookupError):
             pass
 
-    def cancel(self):
+    def cancel(self) -> bool:
         with self._lock:
             if self.is_stopped or self.poll() is not None:
                 return False
@@ -748,7 +851,7 @@ class _Run:
             self._terminal = {"state": "cancelled", "snapshot": self._final_snapshot()}
             return True
 
-    def outcome(self, timeout_ms):
+    def outcome(self, timeout_ms: int) -> _ShellOutcome:
         deadline = time.monotonic() + timeout_ms / 1000
         while True:
             with self._lock:
@@ -762,18 +865,22 @@ class _Run:
                 return {"state": "running"}
             time.sleep(min(0.05, left))
 
-    def _final_snapshot(self):
+    def _final_snapshot(self) -> dict[str, JSONValue]:
         result = _result(self, "run")
         raw = self.log()
         out, omitted = _result_text(raw)
         return dict(result, out=out, out_omitted_chars=omitted, next_offset=len(raw))
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, JSONValue]:
         # A cancelling thread must keep the group leader unreaped. Do not wait
         # for that thread, and do not poll the subprocess while it has the lock.
         terminal = self._terminal
         if terminal is not None:
-            return terminal.get("snapshot") or terminal["value"]
+            return (
+                terminal["snapshot"]
+                if terminal["state"] == "cancelled"
+                else terminal["value"]
+            )
         if self._lock.acquire(blocking=False):
             try:
                 self.poll()
@@ -798,10 +905,14 @@ class _Run:
             result.pop("timeout_secs")
         terminal = self._terminal
         if terminal is not None:
-            return terminal.get("snapshot") or terminal["value"]
+            return (
+                terminal["snapshot"]
+                if terminal["state"] == "cancelled"
+                else terminal["value"]
+            )
         return result
 
-    def log(self):
+    def log(self) -> bytes:
         try:
             return Path(self.log_path).read_bytes()
         except OSError:
@@ -817,7 +928,7 @@ _WAIT_HEAD_CHARS = 100000
 _WAIT_TAIL_CHARS = 300000
 
 
-def _tail_start(raw, end, limit, count):
+def _tail_start(raw: bytes, end: int, limit: int, count: int) -> int:
     # The byte where the last `count` lines before `end` start, inside the last
     # `limit` bytes. A newline at `end` closes the last line; it does not start an
     # empty line. A window with fewer lines starts at its first byte.
@@ -830,7 +941,7 @@ def _tail_start(raw, end, limit, count):
     return index + 1
 
 
-def _split_bytes(buf, is_cut):
+def _split_bytes(buf: bytes, is_cut: bool) -> tuple[int, int]:
     # The bytes of a split UTF-8 character at the start of `buf` and, when the log
     # continues after `buf`, at its end. A read never answers a part of a character.
     head = 0
@@ -857,7 +968,9 @@ def _split_bytes(buf, is_cut):
     return head, tail
 
 
-def _read_log(raw, offset, limit, lines):
+def _read_log(
+    raw: bytes, offset: int | None, limit: int | None, lines: int | None
+) -> tuple[str, int, int]:
     """Answer one log window as `(text, start, next)` with the rules of the engine.
 
     A negative offset reads the last n lines; a positive offset is a byte cursor.
@@ -897,7 +1010,7 @@ def _read_log(raw, offset, limit, lines):
     return text, start + head, start + head + keep
 
 
-def _result_text(raw):
+def _result_text(raw: bytes) -> tuple[str, int]:
     """Return bounded terminal text and the number of characters left out."""
     text = raw.decode("utf-8", "replace")
     omitted = len(text) - _WAIT_HEAD_CHARS - _WAIT_TAIL_CHARS
@@ -907,7 +1020,7 @@ def _result_text(raw):
     return text[:_WAIT_HEAD_CHARS] + marker + text[-_WAIT_TAIL_CHARS:], omitted
 
 
-def _whole(value, what):
+def _whole(value: object, what: str) -> int | None:
     # The number rules of the engine, with its words.
     if value is None:
         return None
@@ -928,19 +1041,21 @@ def _whole(value, what):
     return int(value)
 
 
-def _not_negative(value, what):
+def _not_negative(value: object, what: str) -> int | None:
     value = _whole(value, what)
     if value is not None and value < 0:
         raise Refused(f"{what} must not be negative, got {value}.")
     return value
 
 
-def _shell_option(opts, *names):
+def _shell_option(opts: Mapping[str, object], *names: str) -> object:
     # The first of the names that the options give. The engine reads the same names.
     return next((opts[name] for name in names if opts.get(name) is not None), None)
 
 
-def _result(run, stage, *, refresh=True, **fields):
+def _result(
+    run: _Run, stage: str, *, refresh: bool = True, **fields: JSONValue
+) -> dict[str, JSONValue]:
     # Log pages and the terminal result include log text and its cursor.
     if refresh:
         run.poll()
@@ -950,7 +1065,7 @@ def _result(run, stage, *, refresh=True, **fields):
         code = 128 - code
     now = time.time()
     ended = finished if finished is not None else now
-    result: dict[str, Any] = dict.fromkeys(_SHELL_RESULT_KEYS)
+    result: dict[str, JSONValue] = dict.fromkeys(_SHELL_RESULT_KEYS)
     result.update(
         {
             "stage": stage,
@@ -989,7 +1104,7 @@ def _result(run, stage, *, refresh=True, **fields):
     return result
 
 
-def _shell_cwd(cwd):
+def _shell_cwd(cwd: str | None) -> str | None:
     # The directory that a start names, or the refusal of the engine in its words.
     if cwd is None or not cwd.strip():
         return None
@@ -1003,7 +1118,7 @@ def _shell_cwd(cwd):
     return str(path)
 
 
-def _shell_env(env):
+def _shell_env(env: object) -> dict[str, str | None]:
     # The variables of one start: a literal as its text, None to unset a name. A
     # source map needs the stores of Vis, so this host refuses it.
     if env is None:
@@ -1028,13 +1143,13 @@ def _shell_env(env):
     return values
 
 
-def _one_line(text, limit):
+def _one_line(text: object, limit: int) -> str:
     # A command as one display line of at most `limit` characters.
     text = " ".join(str(text).split())
     return text[:limit] + "…" if len(text) > limit else text
 
 
-def _live_run(run_id, command, cwd):
+def _live_run(run_id: str, command: str, cwd: str | None) -> _Run | None:
     # The live shell that a start names again by its id, or None when the id is
     # free. The same id with other work is refused, as in the engine.
     run = _RUNS.get(run_id)
@@ -1053,7 +1168,7 @@ def _live_run(run_id, command, cwd):
     return run
 
 
-def _known_run(opts):
+def _known_run(opts: _ShellAttachOptions) -> _Run:
     run_id = opts["id"].strip()
     with _RUNS_LOCK:
         run = _RUNS.get(run_id)
@@ -1062,9 +1177,15 @@ def _known_run(opts):
     return run
 
 
-def shell(opts):
+def _is_shell_attach(
+    opts: _ShellStartOptions | _ShellAttachOptions,
+) -> TypeGuard[_ShellAttachOptions]:
+    return opts.get("op") == "attach"
+
+
+def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
     """Start a validated command or attach to a live local shell."""
-    if opts.get("op") == "attach":
+    if _is_shell_attach(opts):
         run = _known_run(opts)
         with run._lock:
             if run.is_stopped or run.poll() is not None:
@@ -1072,13 +1193,15 @@ def shell(opts):
                     f"No running background shell {run.id!r} in this session."
                 )
             return _shell_descriptor(run, _result(run, "run", already_running=True))
-    command = opts["command"]
-    stdin = opts.get("stdin")
-    env = _shell_env(opts.get("env"))
-    cwd = _shell_cwd(opts.get("cwd"))
+    # A validated option map without the attach tag is a start.
+    start = cast("_ShellStartOptions", opts)
+    command = start["command"]
+    stdin = start.get("stdin")
+    env = _shell_env(start.get("env"))
+    cwd = _shell_cwd(start.get("cwd"))
     # A named start keeps the id that it was given. While that shell runs, the
     # same start answers the same process and starts no second one.
-    run_id = (opts.get("id") or "").strip()
+    run_id = (start.get("id") or "").strip()
     with _RUNS_LOCK:
         live = _live_run(run_id, command, cwd) if run_id else None
         if live is not None:
@@ -1097,12 +1220,14 @@ def shell(opts):
         return _shell_descriptor(run, snapshot)
 
 
-def _shell_descriptor(run, snapshot):
+def _shell_descriptor(run: _Run, snapshot: Mapping[str, JSONValue]) -> _ShellDescriptor:
     # The local host can pass its capability by reference without a token registry.
     return {"__vis_shell_task__": {"token": run, "snapshot": snapshot}}
 
 
-def shell_task(run, op, opts):
+def shell_task(
+    run: object, op: str, opts: Any
+) -> _ShellOutcome | dict[str, JSONValue] | list[_ShellOutcome] | bool:
     """Drive the exact local process that this capability identifies."""
     if op == "_task_await_batch":
         return [
@@ -1172,10 +1297,10 @@ _SECRET = _contracts.secret_input_types()
 _RANGE = _FIELD_SCHEMAS["range"]["properties"]
 _OTP = _FIELD_SCHEMAS["otp"]["properties"]["max_length"]
 
-_PRIMED = {}
+_PRIMED: dict[str, JSONValue] = {}
 
 
-def answer_with(values):
+def answer_with(values: Mapping[str, JSONValue] | None) -> dict[str, JSONValue]:
     """Answer the NEXT asks from `values` instead of prompting.
 
     A test can drive an extension end to end this way. A person at the terminal still
@@ -1187,7 +1312,7 @@ def answer_with(values):
     return _PRIMED
 
 
-def _primed():
+def _primed() -> dict[str, JSONValue]:
     out = dict(_PRIMED)
     raw = os.environ.get("VIS_OUTSIDE_ANSWERS")
     if raw:
@@ -1198,7 +1323,7 @@ def _primed():
     return out
 
 
-def _is_interactive():
+def _is_interactive() -> bool:
     if os.environ.get("VIS_OUTSIDE_NONINTERACTIVE"):
         return False
     try:
@@ -1207,14 +1332,14 @@ def _is_interactive():
         return False
 
 
-def _option_pair(option):
+def _option_pair(option: JSONValue) -> tuple[JSONValue, str]:
     if isinstance(option, dict):
         value = option.get("value", option.get("label"))
         return value, str(option.get("label", value))
     return option, str(option)
 
 
-def _field_nodes(nodes):
+def _field_nodes(nodes: Iterable[object] | None) -> Iterator[dict[str, Any]]:
     # Flatten visual layouts in reading order.
     for node in nodes or []:
         if not isinstance(node, dict):
@@ -1226,7 +1351,7 @@ def _field_nodes(nodes):
             yield node
 
 
-def _print_decor(node):
+def _print_decor(node: Mapping[str, object]) -> None:
     kind = node.get("type")
     text = str(node.get("text", node.get("label", "")))
     if kind == "heading":
@@ -1235,7 +1360,7 @@ def _print_decor(node):
         print(textwrap.fill(text, 78), file=sys.stderr)
 
 
-def _prompt(node, kind):
+def _prompt(node: Mapping[str, Any], kind: str) -> JSONValue:
     label = str(node.get("label") or node.get("name"))
     description = node.get("description")
     if description:
@@ -1296,7 +1421,13 @@ def _prompt(node, kind):
     return input(f"{label}: ")
 
 
-def _validate(node, value, values, counts, run):
+def _validate(
+    node: dict[str, Any],
+    value: JSONValue,
+    values: Mapping[str, JSONValue],
+    counts: Mapping[str, int],
+    run: Callable[[str, int, str, str], str],
+) -> str | None:
     name = str(node.get("name"))
     if node.get("is_required") and (value is None or value == "" or value == []):
         return "is required"
@@ -1329,7 +1460,9 @@ def _validate(node, value, values, counts, run):
     return None
 
 
-def request_input(request_json, counts_json, run):
+def request_input(
+    request_json: str, counts_json: str, run: Callable[[str, int, str, str], str]
+) -> str:
     """`vis.views.ask` with no dialog surface: the terminal is the surface."""
     request = json.loads(request_json)
     counts = json.loads(counts_json) or {}
@@ -1423,13 +1556,13 @@ def request_input(request_json, counts_json, run):
 # -- Judging a form without asking anyone -------------------------------------
 
 
-def _answers(node):
+def _answers(node: Mapping[str, object]) -> bool:
     # An answer comes from an input, not a decoration or a layout.
     kind = node.get("type") or "plaintext"
     return kind in _FIELDS
 
 
-def _check_node(node, seen):
+def _check_node(node: object, seen: set[str]) -> str | None:
     if not isinstance(node, dict):
         return f"every field must be a map, got {node!r}"
     kind = node.get("type") or "plaintext"
@@ -1506,7 +1639,7 @@ def _check_node(node, seen):
     return None
 
 
-def _check_request(request):
+def _check_request(request: object) -> str | None:
     if not isinstance(request, dict):
         return "a request is a map of title and nodes"
     title = request.get("title")
@@ -1544,16 +1677,27 @@ _LIVE_HANDLE_OPS = (
     "watch-result",
     "unwatch",
 )
-_LIVE_VIEWS = {}
 
 
-def _live_author():
+class _HeldLive(TypedDict):
+    view_id: str
+    view: dict[str, Any]
+    seq: int
+    condition: threading.Condition
+    watches: _LocalLiveWatches
+    result: NotRequired[dict[str, Any]]
+
+
+_LIVE_VIEWS: dict[str, _HeldLive] = {}
+
+
+def _live_author() -> dict[str, JSONValue]:
     """The author that Vis writes on a message of the owner. `VIS_OUTSIDE_EXTENSION`
     names the extension that owns the views; without it the owner is the agent."""
     return _contracts.owner_author(os.environ.get("VIS_OUTSIDE_EXTENSION"))
 
 
-def _live_node_kept(node):
+def _live_node_kept(node: dict[str, Any]) -> dict[str, Any]:
     """`node` as this host keeps it: the schema defaults, the keys that the host
     writes, and log text made visible."""
     node = _contracts.fill_live_node(node)
@@ -1581,15 +1725,15 @@ def _live_node_kept(node):
     return node
 
 
-def _live_cards(view, faults):
+def _live_cards(view: dict[str, Any], faults: Mapping[str, str]) -> None:
     """Show each node of `faults` as an error card, as the engine does, and log it."""
     if not faults:
         return
 
-    def swap(nodes):
+    def swap(nodes: list[dict[str, Any]]) -> None:
         for index, node in enumerate(nodes):
             node_id = node.get("id")
-            if node_id in faults:
+            if isinstance(node_id, str) and node_id in faults:
                 nodes[index] = _contracts.error_card(node_id, faults[node_id])
             elif isinstance(node.get("children"), list):
                 swap(node["children"])
@@ -1599,7 +1743,7 @@ def _live_cards(view, faults):
         _live_fault(view, node_id, text)
 
 
-def _live_fault(view, node_id, text):
+def _live_fault(view: dict[str, Any], node_id: str, text: str) -> dict[str, Any]:
     """Tell the fault of one node on stderr and in the app log; answer its error card."""
     print(f"! {text}", file=sys.stderr)
     if view.get("placement") == "attachment":
@@ -1608,7 +1752,7 @@ def _live_fault(view, node_id, text):
     return _contracts.error_card(node_id, text)
 
 
-def _live_checked(view):
+def _live_checked(view: object) -> dict[str, Any]:
     """The opened view as this host keeps it; Refused for a fault of the whole view.
 
     As the engine: an opened view shows a node with a fault as an error card and
@@ -1617,28 +1761,28 @@ def _live_checked(view):
     faults = _contracts.live_view_faults(view)
     if faults.view:
         raise Refused(_contracts.VIEW_REFUSAL + "; ".join(faults.lines()))
-    view = json.loads(json.dumps(view))
-    view["nodes"] = [_live_node_kept(node) for node in view["nodes"]]
+    kept: dict[str, Any] = json.loads(json.dumps(view))
+    kept["nodes"] = [_live_node_kept(node) for node in kept["nodes"]]
     if faults.dropped:
         names = {one.node_id for one in faults.dropped}
-        kept = [
+        shortcuts = [
             one
-            for one in view.get("shortcuts") or []
+            for one in kept.get("shortcuts") or []
             if one.get("node_id") not in names
         ]
-        if kept:
-            view["shortcuts"] = kept
+        if shortcuts:
+            kept["shortcuts"] = shortcuts
         else:
-            view.pop("shortcuts", None)
+            kept.pop("shortcuts", None)
         for one in faults.dropped:
             log("warn", f"vis live view: {one.note}")
     for text in faults.nodes.values():
         log("warn", f"vis live view: {text}")
-    _live_cards(view, faults.nodes)
-    return view
+    _live_cards(kept, faults.nodes)
+    return kept
 
 
-def _live_leaves(nodes):
+def _live_leaves(nodes: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]:
     # A terminal transcript reads the content without visual layout.
     leaves = []
     for node in nodes or []:
@@ -1649,13 +1793,16 @@ def _live_leaves(nodes):
     return leaves
 
 
-def _live_said(op, written):
+def _live_said(
+    op: Mapping[str, Any], written: Mapping[str, JSONValue] | None
+) -> str | None:
     """The line that the transcript owes op `op`, which wrote `written`."""
     name = op.get("op")
     if name == "shortcuts":
         # No person presses a key outside Vis: the list only replaces the old one.
         return f"shortcuts: {len(op.get('shortcuts') or [])}"
     if name == "log":
+        assert written is not None  # A log operation returns its entry.
         # Outside Vis the transcript is the Log panel: each entry gets one line.
         return f"log {written['level']}: {written['message']}"
     if name == "agent-note":
@@ -1667,10 +1814,11 @@ def _live_said(op, written):
             return None
         sign = "+" if name == "add-node" else "-"
         return "{} {}".format(sign, written.get("label") or written.get("id"))
+    assert written is not None  # A mutation returns the changed node.
     return _live_line(name, op, written)
 
 
-def _live_line(name, op, node):
+def _live_line(name: str | None, op: Mapping[str, Any], node: Mapping[str, Any]) -> str:
     label = node.get("label") or node.get("id")
     kind = node.get("type")
     if name == "clear":
@@ -1686,7 +1834,7 @@ def _live_line(name, op, node):
         counted = [
             f"+{len(op[held] or [])} {held}"
             for held in (key, "groups", "meshes")
-            if op.get(held)
+            if held is not None and op.get(held)
         ]
         return "{}: {}".format(label, ", ".join(counted) or f"+0 {key}")
     if kind in ("paragraph", "heading", "code", "spinner"):
@@ -1710,13 +1858,13 @@ def _live_line(name, op, node):
     return f"{label}: {changed}"
 
 
-def _live_say(lines):
+def _live_say(lines: Iterable[str | None]) -> None:
     for line in lines:
         if line:
             print(f"  {line}", file=sys.stderr)
 
 
-def _live_verdict(held, ending):
+def _live_verdict(held: _HeldLive, ending: Mapping[str, object]) -> dict[str, Any]:
     reason = str(ending.get("reason") or "completed")
     if reason not in _LIVE_REASONS:
         reasons = ", ".join(_LIVE_REASONS)
@@ -1746,7 +1894,7 @@ def _live_verdict(held, ending):
     return verdict
 
 
-def _held_live(view_id):
+def _held_live(view_id: str) -> _HeldLive:
     held = _LIVE_VIEWS.get(view_id)
     if held is None:
         raise Refused(
@@ -1755,13 +1903,15 @@ def _held_live(view_id):
     return held
 
 
-def _read_live_watch(request):
+def _read_live_watch(request: Mapping[str, Any]) -> dict[str, Any]:
     held = _held_live(request["view_id"])
     with held["condition"]:
         return held["watches"].call(request)
 
 
-def live(envelope_json, listener=None):
+def live(
+    envelope_json: str, listener: Callable[[dict[str, JSONValue]], object] | None = None
+) -> str:
     """`vis.views.live` with no pane: stderr is the surface, and the record with it.
 
     No human acts here, so a `listener` never gets an event.
@@ -1778,20 +1928,25 @@ def live(envelope_json, listener=None):
         view = envelope.get("view")
         kept = _live_checked(view)
         view_id = str(uuid.uuid4())
-        held = {"view_id": view_id, "view": kept, "seq": 0}
         from blockether.vis.extension import _LocalLiveWatches
 
-        def readiness(after_seq, _after):
+        def readiness(after_seq: int, _after: int) -> _ViewReadiness | None:
             if "result" in held:
                 return "closed"
             if held["seq"] > after_seq:
                 return "changed"
             return None
 
-        held["condition"] = threading.Condition()
-        held["watches"] = _LocalLiveWatches(
-            held["condition"], readiness, lambda: held.get("result")
-        )
+        condition = threading.Condition()
+        held: _HeldLive = {
+            "view_id": view_id,
+            "view": kept,
+            "seq": 0,
+            "condition": condition,
+            "watches": _LocalLiveWatches(
+                condition, readiness, lambda: held.get("result")
+            ),
+        }
         held["view"]["seq"] = 0
         held["view"]["id"] = view_id
         _LIVE_VIEWS[view_id] = held
@@ -1813,11 +1968,13 @@ def live(envelope_json, listener=None):
         return answer
 
 
-def _live_handle(held, envelope, op, view_id):
+def _live_handle(
+    held: _HeldLive, envelope: Mapping[str, Any], op: str, view_id: str
+) -> str:
     if op == "validations":
         # The transcript has no input surface that could submit a form.
         return json.dumps({"validations": []})
-    if held.get("result"):
+    if "result" in held and held["result"]:
         # The engine answers an ended view from its record rather than refusing;
         # the loop pushing into it learns WHY it stopped, in one shape.
         return json.dumps(
@@ -1933,11 +2090,11 @@ class _OutsideHost:
     interface to implement, not a dict shape to guess.
     """
 
-    def __init__(self, ops):
+    def __init__(self, ops: Mapping[str, Callable[..., object]]) -> None:
         for name, fn in ops.items():
             setattr(self, name, fn)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<vis outside host: {len(_IMPLEMENTATIONS)} ops>"
 
 

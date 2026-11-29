@@ -9,13 +9,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Unpack, cast
 
 from . import _types
 from ._client import _JOB_EVENTS, GatewayError, ProtocolError, VisTimeout
 
 if TYPE_CHECKING:
-    from ._client import EngineClient, JobEvents
+    from ._client import EngineClient, JobEvents, _StreamOptions
 
 CLONING_ENGINE = "pocket-tts-local"
 """The engine that learns a voice from a recording."""
@@ -279,7 +279,7 @@ class Speech:
             tuple(s for s in segments if isinstance(s, dict)),
         )
 
-    def events(self, job_id: str, **options) -> JobEvents:
+    def events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
         """Synthesis snapshots over SSE (HTTP) or bounded polling (local)."""
         client = self._client
         return client._job_events(
@@ -290,7 +290,7 @@ class Speech:
             **options,
         )
 
-    def voice_events(self, job_id: str, **options) -> JobEvents:
+    def voice_events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
         """Transcription snapshots over SSE (HTTP) or bounded polling (local)."""
         client = self._client
         return client._job_events(

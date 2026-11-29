@@ -29,6 +29,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.response import addinfourl
 
 _COMMAND = "vis-agent"
 _NATIVE = "vis-agent-native"
@@ -100,7 +101,7 @@ def _sdk_tag() -> str | None:
     return _embedded_tag()
 
 
-def _open(url: str):
+def _open(url: str) -> addinfourl:
     return urllib.request.urlopen(url, timeout=_READ_TIMEOUT)
 
 

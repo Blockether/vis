@@ -9,9 +9,9 @@ For authoring tool presentations, see the
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self, cast
 
 from blockether.vis._contracts import (
     activity_text_bytes,
@@ -91,7 +91,7 @@ class ActivityRow:
     presentation: Mapping[str, Any] | None = None
 
     @classmethod
-    def _from_validated(cls, value):
+    def _from_validated(cls, value: Mapping[str, Any]) -> Self:
         evidence = tuple(
             ActivityEvidence(
                 **{
@@ -120,7 +120,7 @@ class ActivityRow:
         )
         return cls(
             **{
-                **freeze(value),
+                **cast(Mapping[str, Any], freeze(value)),
                 "resources": tuple(ActivityResource(**r) for r in value["resources"]),
                 "evidence": evidence,
                 **children,
@@ -247,7 +247,7 @@ class ActivityProjection:
         ids = []
         leaf_count = 0
 
-        def visit(rows):
+        def visit(rows: Iterable[Mapping[str, Any]]) -> None:
             nonlocal leaf_count
             for row in rows:
                 presentation = row.get("presentation")

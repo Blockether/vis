@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.environments.capabilities import EnvironmentCapabilities
@@ -60,7 +61,7 @@ class HostEnvironment(BaseEnvironment):
 
     _root: Path | None = None
 
-    def __init__(self, *args, jail: bool | str = True, **kwargs) -> None:
+    def __init__(self, *args: Any, jail: bool | str = True, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.jail = _flag("jail", jail)
 

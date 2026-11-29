@@ -10,18 +10,29 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from os import PathLike
 from pathlib import PurePosixPath
-from typing import Any, Self, cast
+from typing import Any, BinaryIO, Self, Unpack, cast
 
 from . import _types
 from ._client import (
     EngineClient,
     GatewayError,
+    JobEvents,
     ProtocolError,
     SessionOptions,
     TransportError,
+    _StreamOptions,
 )
-from ._local import _envelope, _LocalJobEvents, _LocalSession, _reply, _request_frame
+from ._local import (
+    _envelope,
+    _LocalJobEvents,
+    _LocalSession,
+    _Reply,
+    _reply,
+    _request_frame,
+)
+from ._routes import Query
 
 
 class HostLayer(EngineClient):
@@ -89,17 +100,24 @@ class HostLayer(EngineClient):
         self._closed = True
         self._clear_client_extensions()
 
-    def _session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project: str | PathLike[str] = ".") -> SessionOptions:
         """Prepare an app-channel session for an absolute path on the host machine."""
         path = PurePosixPath(project)
         if not path.is_absolute():
             raise ValueError("project must be an absolute path on the host machine")
         return {"root": str(path), "channel": "app"}
 
-    def _session(self, sid):
+    def _session(self, sid: str) -> _LocalSession:
         return _LocalSession(self, sid)
 
-    def _job_events(self, route, job_id, event_name, snapshot, **options):
+    def _job_events(
+        self,
+        route: str,
+        job_id: str,
+        event_name: str,
+        snapshot: Callable[[], _types.VoiceJob] | None,
+        **options: Unpack[_StreamOptions],
+    ) -> JobEvents:
         return _LocalJobEvents(self, route, job_id, event_name, snapshot, **options)
 
     def _ensure_client_lease(self, *, pid: int | None = None) -> str:
@@ -108,8 +126,15 @@ class HostLayer(EngineClient):
         )
 
     def _open(
-        self, method, route, *, query=None, body=None, content=None, timeout=None
-    ):
+        self,
+        method: str,
+        route: str,
+        *,
+        query: Query | None = None,
+        body: object = None,
+        content: bytes | BinaryIO | None = None,
+        timeout: float | None = None,
+    ) -> _Reply:
         if self._closed:
             raise TransportError("host layer is closed")
         frame = _request_frame(method, route, query=query, body=body, content=content)

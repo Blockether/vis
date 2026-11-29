@@ -31,14 +31,18 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from logging import Logger
+from pathlib import Path, PurePosixPath
+from typing import NotRequired, Unpack
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.options import AgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.task.config import MCPServerConfig
 from pydantic import Field
+from typing_extensions import TypedDict
 
 from ..engine._install import ensure_installed
 from .environment import HostEnvironment
@@ -189,6 +193,15 @@ def check_native_binary(path: str) -> None:
         raise ValueError("native_bin must be a raw native executable, not a launcher")
 
 
+class _HarborAgentOptions(TypedDict, extra_items=object):
+    logger: NotRequired[Logger | None]
+    mcp_servers: NotRequired[list[MCPServerConfig] | None]
+    skills_dir: NotRequired[str | None]
+    extra_env: NotRequired[dict[str, str] | None]
+    load_trajectory: NotRequired[str | Path | None]
+    environment_logs_dir: NotRequired[PurePosixPath | None]
+
+
 class VisAgent(BaseAgent):
     """Harbor agent that runs one Vis CLI session in the host workspace.
 
@@ -217,7 +230,12 @@ class VisAgent(BaseAgent):
     include_handoff_evidence = False
     options_model = VisOptions
 
-    def __init__(self, logs_dir: Path, model_name: str | None = None, **kwargs) -> None:
+    def __init__(
+        self,
+        logs_dir: Path,
+        model_name: str | None = None,
+        **kwargs: Unpack[_HarborAgentOptions],
+    ) -> None:
         super().__init__(logs_dir=logs_dir, model_name=model_name, **kwargs)
         options = self.options
         if not isinstance(options, VisOptions):

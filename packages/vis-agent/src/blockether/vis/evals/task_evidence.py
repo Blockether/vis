@@ -15,15 +15,22 @@ class _TaskHandoff(TypedDict, total=False):
     leader_messages: list[dict[str, object]]
 
 
+class _TaskEvent(TypedDict):
+    type: str
+    task: dict[str, object]
+
+
 class _TaskEvidence(_TaskHandoff, total=False):
-    events: list[dict[str, object]]
+    events: list[_TaskEvent]
     questions: list[dict[str, object]]
     replies: list[dict[str, object]]
     children: dict[str, str]
     shells: list[dict[str, object]]
 
 
-def capture(session_id, home, database, *, include_handoff=False) -> _TaskEvidence:
+def capture(
+    session_id: str, home: Path, database: Path, *, include_handoff: bool = False
+) -> _TaskEvidence:
     """Collect Task transitions and Council questions and replies for this session."""
     try:
         if str(uuid.UUID(session_id)) != session_id:
@@ -31,7 +38,7 @@ def capture(session_id, home, database, *, include_handoff=False) -> _TaskEviden
     except (ValueError, TypeError, AttributeError):
         return {}
 
-    events = []
+    events: list[_TaskEvent] = []
     path = home / "gateway" / "events" / f"{session_id}.ndjson"
     if path.is_file():
         with path.open(encoding="utf-8") as stream:
@@ -152,7 +159,9 @@ def capture(session_id, home, database, *, include_handoff=False) -> _TaskEviden
     }
 
 
-def tasks(evidence, kind) -> list[tuple[dict[str, object], dict[str, object]]]:
+def tasks(
+    evidence: _TaskEvidence, kind: str
+) -> list[tuple[dict[str, object], dict[str, object]]]:
     """Pair the start and terminal rows of each Task in its start order."""
     starts = {}
     ends = {}

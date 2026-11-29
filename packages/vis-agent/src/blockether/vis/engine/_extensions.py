@@ -9,26 +9,29 @@ import json
 import math
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import fields, is_dataclass, replace
+from typing import cast
 
 import blockether.vis.extension as vis
 from blockether.vis import _contracts
 
-from ._client import GatewayError, JSONValue, ProtocolError
+from ._client import EngineClient, GatewayError, ProtocolError, Session
+from ._types import ClientCallsCallsItem, JSONValue
 
 _MAX_BYTES = 1024 * 1024
 _MAX_CALLS = 4096
 _MAX_RECEIPT_BYTES = 16 * 1024 * 1024
 
 
-def _owner_slug(name):
+def _owner_slug(name: str) -> str:
     """The app owner of a client extension: its name as an SDK owner slug."""
     slug = re.sub(r"[^a-z0-9._-]+", "-", name.strip().lower()).strip("._-")
     return slug[:64].rstrip("._-") or "extension"
 
 
-def _json_value(value, *, depth=0) -> JSONValue:
+def _json_value(value: object, *, depth: int = 0) -> JSONValue:
     """Copy public result data without object loading, default execution or repr()."""
     if depth > 64:
         raise ValueError("callback result nesting exceeds 64 levels")
@@ -49,7 +52,7 @@ def _json_value(value, *, depth=0) -> JSONValue:
     raise TypeError(f"unsupported callback result type: {type(value).__name__}")
 
 
-def _json_text(value):
+def _json_text(value: object) -> str:
     text = json.dumps(
         value, allow_nan=False, ensure_ascii=True, separators=(",", ":"), sort_keys=True
     )
@@ -58,7 +61,7 @@ def _json_text(value):
     return text
 
 
-def _failure(error) -> dict[str, JSONValue]:
+def _failure(error: BaseException) -> dict[str, JSONValue]:
     try:
         message = str(error)[:4096]
     except Exception:
@@ -69,10 +72,12 @@ def _failure(error) -> dict[str, JSONValue]:
     }
 
 
-def _gate(fn):
+def _gate(
+    fn: Callable[[Mapping[str, JSONValue]], object],
+) -> Callable[[Mapping[str, JSONValue]], object]:
     """Adapt an `OpHook` function to the client gate answer: None or a reason."""
 
-    def gate(data):
+    def gate(data: Mapping[str, JSONValue]) -> object:
         answer = fn(data)
         if inspect.isawaitable(answer):
             return _awaited_gate(answer)
@@ -81,11 +86,11 @@ def _gate(fn):
     return gate
 
 
-async def _awaited_gate(answer):
+async def _awaited_gate(answer: Awaitable[object]) -> object:
     return _gate_answer(await answer)
 
 
-def _gate_answer(answer):
+def _gate_answer(answer: object) -> object:
     # `vis.hook.block(reason)` is the refusal of a host gate; text is the short form.
     if isinstance(answer, Mapping) and answer.get("marker") == "block":
         return str(answer.get("reason") or "Refused by an application gate.")
@@ -95,7 +100,7 @@ def _gate_answer(answer):
 class ClientExtensions:
     """Hold one Agent's declarations and invocation receipts on its calling thread."""
 
-    def __init__(self, declarations=()) -> None:
+    def __init__(self, declarations: Iterable[vis.Extension] = ()) -> None:
         self.declarations = tuple(declarations)
         self.manifest = []
         self._functions = {}
@@ -212,18 +217,18 @@ class ClientExtensions:
             )
         _json_text({"extensions": self.manifest})
 
-    def _successor(self, declarations):
+    def _successor(self, declarations: Iterable[vis.Extension]) -> ClientExtensions:
         """Validate a new declaration set that keeps the receipts of executed calls."""
         successor = ClientExtensions(declarations)
         successor._completed = self._completed
         successor._receipt_bytes = self._receipt_bytes
         return successor
 
-    def with_extension(self, extension) -> ClientExtensions:
+    def with_extension(self, extension: vis.Extension) -> ClientExtensions:
         """Return these declarations with one more extension added."""
         return self._successor((*self.declarations, extension))
 
-    def with_prompt(self, name, prompt) -> ClientExtensions:
+    def with_prompt(self, name: str, prompt: str | None) -> ClientExtensions:
         """Return these declarations with a new static prompt for one extension."""
         if prompt is not None and not isinstance(prompt, str):
             raise TypeError("an extension prompt update must be text or None")
@@ -234,11 +239,16 @@ class ClientExtensions:
             for extension in self.declarations
         )
 
-    def _check_thread(self):
+    def _check_thread(self) -> None:
         if threading.get_ident() != self._thread:
             raise RuntimeError("client extensions must run on their SDK calling thread")
 
-    def dispatch(self, call, publish, session=None) -> dict[str, JSONValue]:
+    def dispatch(
+        self,
+        call: ClientCallsCallsItem,
+        publish: Callable[[dict[str, JSONValue]], bool],
+        session: Session | None = None,
+    ) -> dict[str, JSONValue]:
         """Run one client call. With `session`, its apps use that session's HTTP door."""
         self._check_thread()
         if (
@@ -267,7 +277,11 @@ class ClientExtensions:
             return _failure(
                 RuntimeError("Agent client callback limit reached; create a new Agent")
             )
-        token = vis._activity_publisher.set(publish)
+        publisher = cast(
+            "ContextVar[Callable[[dict[str, JSONValue]], bool] | None]",
+            vis._activity_publisher,
+        )
+        token = publisher.set(publish)
         door = None
         if session is not None and call["name"] in self._owners:
             door = vis._app_door.set(vis._AppDoor(session, self._owners[call["name"]]))
@@ -282,8 +296,8 @@ class ClientExtensions:
                         asyncio.get_running_loop()
                     except RuntimeError:
 
-                        async def resolve():
-                            return await value
+                        async def resolve() -> object:
+                            return await cast("Awaitable[object]", value)
 
                         value = asyncio.run(resolve())
                     else:
@@ -312,9 +326,9 @@ class ClientExtensions:
         finally:
             if door is not None:
                 vis._app_door.reset(door)
-            vis._activity_publisher.reset(token)
+            publisher.reset(token)
 
-    def drain(self, client, session_id) -> None:
+    def drain(self, client: EngineClient, session_id: str) -> None:
         self._check_thread()
         if self._draining:
             return
@@ -333,7 +347,9 @@ class ClientExtensions:
                 if not isinstance(call, dict) or not isinstance(call.get("id"), str):
                     raise ProtocolError("invalid client extension call")
 
-                def publish(presentation, call_id=call["id"]):
+                def publish(
+                    presentation: dict[str, JSONValue], call_id: str = call["id"]
+                ) -> bool:
                     client.routes.post_session_client_call_activity(
                         session_id, call_id, body=presentation
                     )

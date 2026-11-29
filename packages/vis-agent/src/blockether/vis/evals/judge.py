@@ -29,9 +29,11 @@ from harbor.analyze import analyzer
 from harbor.analyze.models import (
     AnalyzeReport,
     AnalyzeReportResult,
+    Rubric,
     build_analyze_response_model,
     load_rubric,
 )
+from pydantic import BaseModel
 
 from .check import DEFAULT_WORKERS, job_config
 from .environment import WORKSPACE_DIRECTORY
@@ -70,7 +72,9 @@ def failure_stage(checks: Mapping[str, object]) -> str:
     return OTHER_STAGE
 
 
-def assemble(trial_dir: Path, rubric, response_model, dest: Path) -> Path:
+def assemble(
+    trial_dir: Path, rubric: Rubric, response_model: type[BaseModel], dest: Path
+) -> Path:
     """Build the judge task of ``trial_dir`` in ``dest`` for the host environment.
 
     Harbor's wrapper puts the trial and its task under the container workdir

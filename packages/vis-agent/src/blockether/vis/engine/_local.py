@@ -21,10 +21,10 @@ import tempfile
 import threading
 import time
 import weakref
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from email.message import Message
 from pathlib import Path
-from typing import Self
+from typing import BinaryIO, Self, TypedDict, Unpack, cast
 from urllib.parse import urlencode
 
 from ._client import (
@@ -40,15 +40,21 @@ from ._client import (
     _gateway_error,
     _PollingEvents,
     _SessionPollingEvents,
+    _SessionStreamOptions,
+    _StreamOptions,
 )
 from ._install import _COMMAND, InstallError, ensure_installed
+from ._routes import Query
+from ._types import JSONValue, VoiceJob
 
 # Errors quote at most this much of the engine's stderr, starting at a line.
 _STDERR_TAIL = 4096
 
 
 class _Reply(io.BytesIO):
-    def __init__(self, status, content, headers) -> None:
+    def __init__(
+        self, status: int, content: bytes, headers: Mapping[str, JSONValue]
+    ) -> None:
         super().__init__(content)
         self.status = status
         self.headers = Message()
@@ -56,7 +62,15 @@ class _Reply(io.BytesIO):
             self.headers[name] = str(value)
 
 
-def _request_frame(method, route, *, query=None, body=None, content=None, headers=None):
+def _request_frame(
+    method: str,
+    route: str,
+    *,
+    query: Query | None = None,
+    body: object = None,
+    content: bytes | BinaryIO | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     """Build one SDK request frame for the stdio and extension host transports."""
     frame = {
         "method": method,
@@ -68,12 +82,19 @@ def _request_frame(method, route, *, query=None, body=None, content=None, header
     if body is not None:
         frame["body"] = body
     if content is not None:
-        frame["content"] = base64.b64encode(content).decode("ascii")
+        frame["content"] = base64.b64encode(cast(bytes, content)).decode("ascii")
     return frame
 
 
-def _envelope(response, what):
+class _ReplyEnvelope(TypedDict):
+    status: int
+    headers: dict[str, JSONValue]
+    content: str
+
+
+def _envelope(response: object, what: str) -> tuple[int, bytes, dict[str, JSONValue]]:
     """Check one reply envelope and return its status, decoded content and headers."""
+    response = cast(_ReplyEnvelope, response)
     try:
         status = response["status"]
         headers = response.get("headers") or {}
@@ -85,12 +106,12 @@ def _envelope(response, what):
     return status, decoded, headers
 
 
-def _stop(process):
+def _stop(process: subprocess.Popen[bytes]) -> None:
     """Close the pipes of `process` and stop its group: wait, then SIGTERM, then SIGKILL."""
     if process.stdin:
         process.stdin.close()
 
-    def signal_process(sig):
+    def signal_process(sig: signal.Signals) -> None:
         # The child owns a new session. Prefer its group so subprocesses
         # are stopped too; a denied group signal need not deny its PID.
         if process.poll() is not None:
@@ -115,7 +136,9 @@ def _stop(process):
         process.stdout.close()
 
 
-def _reap(process, home):
+def _reap(
+    process: subprocess.Popen[bytes], home: tempfile.TemporaryDirectory[str]
+) -> None:
     """Stop an engine that nobody closed, then remove its temporary directory.
 
     The engine stops first: a live engine can write its database again after the
@@ -125,7 +148,7 @@ def _reap(process, home):
     home.cleanup()
 
 
-def _reply(status, decoded, headers):
+def _reply(status: int, decoded: bytes, headers: Mapping[str, JSONValue]) -> _Reply:
     """Raise the gateway error of a refused reply, or wrap a successful one."""
     if status >= 400:
         raise _gateway_error(status, decoded[:65536])
@@ -218,7 +241,7 @@ class StdioEngineClient(EngineClient):
         # The stdio frames carry no request ids, so only one exchange can be in flight.
         self._exchange = threading.RLock()
 
-    def _session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project: str | os.PathLike[str] = ".") -> SessionOptions:
         """Resolve an existing local directory before the caller changes directory."""
         path = Path(project).resolve(strict=True)
         if not path.is_dir():
@@ -229,7 +252,7 @@ class StdioEngineClient(EngineClient):
         # Stdio shares the application host; its PID keeps idle callbacks alive.
         return super()._ensure_client_lease(pid=os.getpid() if pid is None else pid)
 
-    def _read_line(self, deadline):
+    def _read_line(self, deadline: float) -> JSONValue:
         # connect() starts the engine with piped stdio before any read.
         assert self._process is not None and self._process.stdout is not None
         while b"\n" not in self._buffer:
@@ -317,8 +340,15 @@ class StdioEngineClient(EngineClient):
             raise
 
     def _open(
-        self, method, route, *, query=None, body=None, content=None, timeout=None
-    ):
+        self,
+        method: str,
+        route: str,
+        *,
+        query: Query | None = None,
+        body: object = None,
+        content: bytes | BinaryIO | None = None,
+        timeout: float | None = None,
+    ) -> _Reply:
         self.connect()
         assert self._process is not None and self._process.stdin is not None
         deadline = time.monotonic() + _duration(
@@ -342,7 +372,7 @@ class StdioEngineClient(EngineClient):
         finally:
             self._exchange.release()
 
-    def _exchange_frame(self, data, deadline):
+    def _exchange_frame(self, data: bytes, deadline: float) -> _Reply:
         """Write one request frame and read its reply. The caller holds `_exchange`."""
         if self._process is None or self._process.stdin is None:
             raise TransportError("client is closed")
@@ -374,10 +404,17 @@ class StdioEngineClient(EngineClient):
         """Wait for the first session up to the startup deadline of the client."""
         return max(self.timeout, self._startup_timeout) if timeout is None else timeout
 
-    def _session(self, sid):
+    def _session(self, sid: str) -> _LocalSession:
         return _LocalSession(self, sid)
 
-    def _job_events(self, route, job_id, event_name, snapshot, **options):
+    def _job_events(
+        self,
+        route: str,
+        job_id: str,
+        event_name: str,
+        snapshot: Callable[[], VoiceJob] | None,
+        **options: Unpack[_StreamOptions],
+    ) -> JobEvents:
         return _LocalJobEvents(self, route, job_id, event_name, snapshot, **options)
 
     def close(self) -> None:
@@ -406,7 +443,7 @@ class StdioEngineClient(EngineClient):
             self._reaper.detach()
         self._cleanup_complete = True
 
-    def _stderr_end(self, home):
+    def _stderr_end(self, home: str) -> str:
         """Return the end of the engine's stderr log in `home`, from a line start."""
         try:
             with open(Path(home) / "stderr.log", "rb") as stream:
@@ -420,7 +457,7 @@ class StdioEngineClient(EngineClient):
             end = rest if newline else end
         return end.decode("utf-8", "replace").strip()
 
-    def _explained(self, error):
+    def _explained(self, error: TransportError) -> TransportError:
         """Return `error` with the engine's own exit status and stderr end."""
         message = str(error)
         status = self._exit_status
@@ -440,7 +477,7 @@ class _LocalSession(Session):
 
     __slots__ = ()
 
-    def events(self, **options) -> _SessionPollingEvents:
+    def events(self, **options: Unpack[_SessionStreamOptions]) -> _SessionPollingEvents:
         """Return a polling stream of the events of this session."""
         return _SessionPollingEvents(self, **options)
 
@@ -448,12 +485,20 @@ class _LocalSession(Session):
 class _LocalJobEvents(_PollingEvents, JobEvents):
     """A polling stream of the events of one local job."""
 
-    def __init__(self, client, route, job_id, event_name, snapshot, **options) -> None:
+    def __init__(
+        self,
+        client: EngineClient,
+        route: str,
+        job_id: str,
+        event_name: str,
+        snapshot: Callable[[], VoiceJob] | None,
+        **options: Unpack[_StreamOptions],
+    ) -> None:
         super().__init__(
             client, route, job_id, event_name, snapshot=snapshot, **options
         )
 
-    def _page(self):
+    def _page(self) -> list[tuple[str, VoiceJob]]:
         snapshot = self._snapshot
         assert snapshot is not None  # Local job streams always supply a reader.
         return [(self._event_name, snapshot())]

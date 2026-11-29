@@ -4,24 +4,70 @@ from __future__ import annotations
 
 import threading
 from abc import abstractmethod
-from collections.abc import Callable, Iterable
-from contextvars import copy_context
-from typing import Generic, Literal, Protocol, TypeVar, cast
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import Context, copy_context
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Literal,
+    Protocol,
+    TypeAlias,
+    TypeVar,
+    cast,
+)
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from blockether.vis._contracts import validate
 from blockether.vis._task_future import _HostFuture
 
-from ._types import CouncilReadiness
+from ._types import (
+    CouncilReadiness,
+    CouncilWatchTask,
+    JSONValue,
+    SessionEvent,
+    SubscriptionReady,
+    Task,
+    TaskKind,
+    TaskStatus,
+)
 
-_observers = WeakKeyDictionary()
-_door_observers = {}
+if TYPE_CHECKING:
+    from ._client import EngineClient, Session
+    from ._types import StreamEvent
+
+_observers: WeakKeyDictionary[EngineClient, WeakValueDictionary[str, _Observer]] = (
+    WeakKeyDictionary()
+)
+_door_observers: dict[object, list[tuple[_DoorHandle, Context, _DoorRequest]]] = {}
 _lock = threading.Lock()
 _T = TypeVar("_T")
 
 
+_Settlement: TypeAlias = (
+    tuple[Literal["done"], _T]
+    | tuple[Literal["running", "cancelled"], None]
+    | tuple[Literal["failed"], BaseException]
+)
+_DoorRequest: TypeAlias = tuple[object, Mapping[str, JSONValue]]
+
+
+class _TaskStream(Protocol):
+    def __enter__(self) -> _TaskStream: ...
+    def __exit__(self, *args: object) -> None: ...
+    def __iter__(self) -> Iterator[StreamEvent]: ...
+    def close(self) -> None: ...
+    def retry_request(self, request: Callable[[], _T]) -> _T: ...
+
+
+class _DoorHandle(Protocol):
+    def done(self) -> bool: ...
+    # Each handle reads the answer shape of its own door.
+    def _observe_outcome(self, answer: Any) -> None: ...
+
+
 class _SessionTask(_HostFuture[_T], Generic[_T]):
-    def __init__(self, session, task_id, kind) -> None:
+    def __init__(self, session: Session, task_id: str, kind: TaskKind) -> None:
         super().__init__()
         self._session = session
         self._task_id = task_id
@@ -32,7 +78,7 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
         """The identity of this Task in its owning session."""
         return self._task_id
 
-    def _status(self):
+    def _status(self) -> TaskStatus:
         from ._client import ProtocolError
 
         answer = validate(
@@ -54,7 +100,7 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
             raise ProtocolError("Task status does not match the session Task")
         return answer
 
-    def cancel(self, msg=None) -> bool:
+    def cancel(self, msg: object = None) -> bool:
         """Ask the owning session to interrupt this work."""
         if self.done():
             return False
@@ -68,16 +114,10 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
             ),
         )["requested"]
 
-    def _settle_cancelled(self):
+    def _settle_cancelled(self) -> None:
         super().cancel()
 
-    def _settlement(
-        self,
-    ) -> (
-        tuple[Literal["done"], _T]
-        | tuple[Literal["running", "cancelled"], None]
-        | tuple[Literal["failed"], BaseException]
-    ):
+    def _settlement(self) -> _Settlement[_T]:
         answer = self._status()
         row = answer["task"]
         state = row["state"]
@@ -92,18 +132,21 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
         return "failed", RuntimeError(row.get("error") or f"Task {self.task_id} failed")
 
     @abstractmethod
-    def _result_from(self, answer) -> _T:
+    def _result_from(self, answer: TaskStatus) -> _T:
         raise NotImplementedError
 
-    def _cancelled_record(self, answer):
+    def _cancelled_record(self, answer: TaskStatus) -> None:
         pass
 
 
 class _CouncilWatch(_SessionTask[CouncilReadiness]):
-    def _result_from(self, answer) -> CouncilReadiness:
-        return validate("gateway", "council_readiness", answer.get("value"))
+    def _result_from(self, answer: TaskStatus | CouncilWatchTask) -> CouncilReadiness:
+        return cast(
+            CouncilReadiness,
+            validate("gateway", "council_readiness", answer.get("value")),
+        )
 
-    def _acknowledge(self):
+    def _acknowledge(self) -> None:
         from ._client import GatewayError, TransportError
 
         try:
@@ -119,15 +162,18 @@ class _CouncilWatch(_SessionTask[CouncilReadiness]):
 class _AdmittedHandle(Protocol):
     _task_id: str
 
+    def _settlement(self) -> _Settlement[object]: ...
+    def _settle_cancelled(self) -> None: ...
+
     def done(self) -> bool: ...
 
-    def set_exception(self, exception: BaseException) -> None: ...
+    def set_exception(self, exception: BaseException, /) -> None: ...
 
 
 _Handles = TypeVar("_Handles", bound=Iterable[_AdmittedHandle])
 
 
-def _admit(session, submit: Callable[[], _Handles]) -> _Handles:
+def _admit(session: Session, submit: Callable[[], _Handles]) -> _Handles:
     # Do not open another observer for another Session wrapper of this owner.
     with _lock:
         owners = _observers.setdefault(session.client, WeakValueDictionary())
@@ -138,11 +184,11 @@ def _admit(session, submit: Callable[[], _Handles]) -> _Handles:
 
 
 class _Observer:
-    def __init__(self, session) -> None:
+    def __init__(self, session: Session) -> None:
         self._session = session
         self._lock = threading.Lock()
-        self._pending = {}
-        self._stream = None
+        self._pending: dict[str, list[_AdmittedHandle]] = {}
+        self._stream: _TaskStream | None = None
 
     def admit(self, submit: Callable[[], _Handles]) -> _Handles:
         with self._lock:
@@ -171,7 +217,7 @@ class _Observer:
                         handle.set_exception(error)
             return handles
 
-    def _run(self, stream):
+    def _run(self, stream: _TaskStream) -> None:
         from ._client import TransportError
 
         barrier = 0
@@ -182,7 +228,7 @@ class _Observer:
                         rows = event.data.get("tasks")
                         if rows is None:
                             continue
-                        barrier = event.data["tasks_seq"]
+                        barrier = cast(int, event.data.get("tasks_seq"))
                         with self._lock:
                             pending = tuple(self._pending)
                         running = {
@@ -221,13 +267,17 @@ class _Observer:
                 for handle in handles:
                     handle.set_exception(error)
 
-    def _read_all(self, stream, task_id, row=None):
+    def _read_all(
+        self, stream: _TaskStream, task_id: str, row: Task | None = None
+    ) -> None:
         with self._lock:
             handles = tuple(self._pending.get(task_id, ()))
         for handle in handles:
             self._read(stream, handle, row)
 
-    def _read(self, stream, handle, row):
+    def _read(
+        self, stream: _TaskStream, handle: _AdmittedHandle, row: Task | None
+    ) -> None:
         from ._client import GatewayError
 
         # A Task admitted during a ready frame may not be in its snapshot yet.
@@ -241,7 +291,11 @@ class _Observer:
                 and (error.status, error.code) == (404, "task-not-found")
                 and row is not None
                 and (row["state"], row["kind"], row["session_id"])
-                == ("cancelled", handle._kind, self._session.id)
+                == (
+                    "cancelled",
+                    cast(_SessionTask[object], handle)._kind,
+                    self._session.id,
+                )
             ):
                 state, result = "cancelled", None
             else:
@@ -260,10 +314,15 @@ class _Observer:
         elif state == "cancelled":
             handle._settle_cancelled()
         else:
-            handle.set_exception(result)
+            handle.set_exception(cast(BaseException, result))
 
 
-def _observe_door(door, batch, handle, request):
+def _observe_door(
+    door: object,
+    batch: Callable[[list[_DoorRequest]], object],
+    handle: _DoorHandle,
+    request: _DoorRequest,
+) -> None:
     """Read a vector of nonblocking outcomes in one call per door and tick."""
     key = getattr(door, "_task_batch_key", None)
     if key is None:
@@ -287,7 +346,11 @@ def _observe_door(door, batch, handle, request):
             raise
 
 
-def _poll_door(key, batch, pending):
+def _poll_door(
+    key: object,
+    batch: Callable[[list[_DoorRequest]], object],
+    pending: list[tuple[_DoorHandle, Context, _DoorRequest]],
+) -> None:
     delay = threading.Event()
     interval = 0.02
     while True:
@@ -316,23 +379,23 @@ def _poll_door(key, batch, pending):
         delay.wait(interval)
 
 
-def _task_events(session):
+def _task_events(session: Session) -> _TaskStream:
     from ._client import _SessionPollingEvents
 
     class PollingTasks(_SessionPollingEvents):
-        def __init__(self, session):
+        def __init__(self, session: Session) -> None:
             super().__init__(session)
             self.cursor = -1
 
-        def _poll_idle_timeout(self):
+        def _poll_idle_timeout(self) -> None:
             # A quiet Task has no observation deadline. Each page is still bounded.
             return None
 
-        def _pump(self):
+        def _pump(self) -> None:
             # Application callbacks belong to the caller, not this reader.
             pass
 
-        def retry_request(self, request):
+        def retry_request(self, request: Callable[[], _T]) -> _T:
             from ._client import GatewayError, ProtocolError, TransportError
 
             delay = 0.1
@@ -352,7 +415,7 @@ def _task_events(session):
                         raise
                     delay = min(delay * 2, 1.0)
 
-        def _page(self):
+        def _page(self) -> Iterator[tuple[None, SessionEvent | SubscriptionReady]]:
             from ._client import ProtocolError
 
             answer = self.retry_request(
@@ -364,11 +427,11 @@ def _task_events(session):
                 not isinstance(answer, dict)
                 or not isinstance(answer.get("events"), list)
                 or type(answer.get("cursor")) is not int
-                or answer["cursor"] < 0
+                or cast(int, answer.get("cursor")) < 0
             ):
                 raise ProtocolError("malformed Task event page")
             for row in answer["events"]:
                 yield None, row
-            self.cursor = answer["cursor"]
+            self.cursor = cast(int, answer.get("cursor"))
 
     return PollingTasks(session)

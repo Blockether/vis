@@ -4,6 +4,8 @@ For building, distributing and installing packages, use the
 [extension package guide](https://vis.blockether.com/extension-packages.html).
 """
 
+from __future__ import annotations
+
 import contextvars
 import fcntl
 import hashlib
@@ -18,9 +20,12 @@ import tempfile
 import time
 import tomllib
 import uuid
+from collections.abc import Iterable, Mapping
+from email.message import Message
 from http.client import HTTPException
+from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
+from typing import IO, TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -37,6 +42,9 @@ except ImportError:  # The engine's Python can lack packaging; pip vendors a cop
     from pip._vendor.packaging.specifiers import SpecifierSet
     from pip._vendor.packaging.utils import canonicalize_name
     from pip._vendor.packaging.version import Version
+
+if TYPE_CHECKING:
+    from .engine._types import JSONValue
 
 CATALOG = "https://vis.blockether.com"
 CATEGORIES = ("tools", "providers", "workflows")
@@ -86,6 +94,19 @@ class _CatalogRelease(TypedDict):
     subdirectory: NotRequired[str]
     revision: str
     version: str
+    name: str
+    release_tag: NotRequired[str | None]
+    prerelease: NotRequired[bool]
+
+
+class _Receipt(TypedDict):
+    name: str
+    version: str
+    repository_url: str
+    subdirectory: str
+    revision: str
+    release_tag: NotRequired[str | None]
+    previous: NotRequired[str | None]
 
 
 class _VersionList(TypedDict):
@@ -107,7 +128,31 @@ class _InstallResult(TypedDict):
     revision: str | None
     next: str
     declaration: NotRequired[dict[str, str]]
-    save_state: NotRequired[dict[str, object]]
+    save_state: NotRequired[_SaveState]
+
+
+class _SyncedInstall(_InstallResult):
+    status: str
+
+
+class _SyncSpec(TypedDict):
+    source: str
+    subdirectory: str
+    version: str | None
+    revision: str | None
+
+
+class _SyncRecord(TypedDict):
+    spec: _SyncSpec
+    target: str
+    result: _InstallResult
+    transaction: NotRequired[str]
+
+
+class _SaveState(TypedDict):
+    previous: _SyncRecord | None
+    previous_target: str | None
+    installed: NotRequired[_SyncRecord]
 
 
 class _SavedRollback(TypedDict):
@@ -124,6 +169,13 @@ class _PruneRow(TypedDict):
     error: NotRequired[str]
 
 
+class _PrunedSnapshot(TypedDict):
+    name: str
+    status: Literal["pruned", "would-prune"]
+    version: str
+    path: str
+
+
 class _SyncRow(TypedDict):
     name: str
     status: str
@@ -138,7 +190,7 @@ class _SyncRow(TypedDict):
     next: NotRequired[str]
 
 
-def _relative(value):
+def _relative(value: object) -> str:
     if not isinstance(value, str) or not value or "\\" in value or ":" in value:
         raise ValueError("Project paths must be relative portable paths")
     if len(value) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
@@ -151,7 +203,7 @@ def _relative(value):
     return value
 
 
-def _skill(entry) -> _SkillMetadata:
+def _skill(entry: object) -> _SkillMetadata:
     """Normalize a skills entry: a directory, or a table with path and settings."""
     if isinstance(entry, str):
         return {"path": _relative(entry), "settings": True}
@@ -167,12 +219,12 @@ def _skill(entry) -> _SkillMetadata:
     return {"path": _relative(entry["path"]), "settings": settings}
 
 
-def project_subdirectory(value="") -> str:
+def project_subdirectory(value: object = "") -> str:
     """An empty value or dot selects the repository root. Otherwise, use a portable path."""
     return "" if value in ("", ".") else _relative(value)
 
 
-def github_repository(value) -> str:
+def github_repository(value: object) -> str:
     """Accept a GitHub owner/repository slug or HTTPS repository URL, without credentials."""
     if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
         raise ValueError("Use a GitHub owner/repository slug or HTTPS repository URL")
@@ -196,7 +248,7 @@ def github_repository(value) -> str:
     return "https://github.com" + path.lower()
 
 
-def github_source(value, subdirectory=None) -> tuple[str, str]:
+def github_source(value: object, subdirectory: object = None) -> tuple[str, str]:
     """Split one catalog identifier into a repository URL and its project folder.
 
     Accepts `owner/repository`, the Extension Center listing path
@@ -232,7 +284,9 @@ def github_source(value, subdirectory=None) -> tuple[str, str]:
     return repository, folder
 
 
-def manifest_metadata(text, vis_version=None, python_version=None) -> _SourceMetadata:
+def manifest_metadata(
+    text: str, vis_version: str | None = None, python_version: str | None = None
+) -> _SourceMetadata:
     """Parse and validate manifest metadata without importing publisher code.
 
     Args:
@@ -314,7 +368,11 @@ def manifest_metadata(text, vis_version=None, python_version=None) -> _SourceMet
         ) from exc
 
 
-def inspect_source(directory, vis_version=None, python_version=None) -> _SourceMetadata:
+def inspect_source(
+    directory: str | PathLike[str],
+    vis_version: str | None = None,
+    python_version: str | None = None,
+) -> _SourceMetadata:
     """Inspect a local project without importing or executing its Python code.
 
     Args:
@@ -369,14 +427,14 @@ def inspect_source(directory, vis_version=None, python_version=None) -> _SourceM
     return metadata
 
 
-def _step(name, started):
+def _step(name: str, started: float) -> None:
     """Add the time since `started` to step `name` of the package that `sync` handles."""
     steps = _steps.get()
     if steps is not None:
         steps[name] = steps.get(name, 0) + round((time.monotonic() - started) * 1000)
 
 
-def _note(lock, fd, text):
+def _note(lock: Path, fd: int, text: str) -> None:
     """Replace the text of the lock file that `fd` holds.
 
     A lock path that is a link, or a file with a second name, gets no text: the write
@@ -395,7 +453,7 @@ def _note(lock, fd, text):
         pass
 
 
-def _report(step):
+def _report(step: str) -> None:
     """Write the package and the step that `sync` starts into the lock file that it holds.
 
     A sync or a load that waits for this one reads there what it waits for.
@@ -406,7 +464,7 @@ def _report(step):
         _note(lock, fd, f"{name} {step}")
 
 
-def _git(*args):
+def _git(*args: str | PathLike[str]) -> str:
     _report("git")
     started = time.monotonic()
     env = {
@@ -466,7 +524,7 @@ def _git(*args):
         _report("source")
 
 
-def _checkout(repository, directory, revision):
+def _checkout(repository: str, directory: Path, revision: str | None) -> str:
     _git("init", "--quiet", directory)
     _git(
         "-C",
@@ -485,12 +543,17 @@ def _checkout(repository, directory, revision):
     return actual
 
 
-def _shared_source(cache, repository, subdirectory, revision):
+def _shared_source(
+    cache: str | PathLike[str] | None,
+    repository: str,
+    subdirectory: str,
+    revision: str | None,
+) -> Path | None:
     """The folder of one fetched commit in the source cache of `sync`, or None.
 
     A full commit SHA names fixed bytes, so another project reuses the fetch without Git.
     """
-    if not cache or not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
+    if not cache or revision is None or not re.fullmatch(r"[0-9a-f]{40}", revision):
         return None
     key = hashlib.sha256(
         "\n".join((repository.lower(), subdirectory, revision)).encode()
@@ -498,7 +561,7 @@ def _shared_source(cache, repository, subdirectory, revision):
     return Path(cache).expanduser().resolve() / key
 
 
-def _keep_source(cache, selected):
+def _keep_source(cache: Path, selected: Path) -> None:
     """Copy a fetched folder into the source cache. The cache is optional: errors are ignored."""
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -510,14 +573,18 @@ def _keep_source(cache, selected):
         pass
 
 
-def _release_record(cache, repository, subdirectory, version):
+def _release_record(
+    cache: str | PathLike[str], repository: str, subdirectory: str, version: str
+) -> Path:
     key = hashlib.sha256(
         "\n".join((repository.lower(), subdirectory, version)).encode()
     ).hexdigest()
     return Path(cache).expanduser() / "releases" / f"{key}.json"
 
 
-def _cached_release(path, name, repository, subdirectory, version):
+def _cached_release(
+    path: Path, name: str, repository: str, subdirectory: str, version: str
+) -> _CatalogRelease | None:
     """Read the approved release, or use the live catalog if the record is not valid."""
     try:
         if path.is_symlink() or not path.is_file():
@@ -537,13 +604,13 @@ def _cached_release(path, name, repository, subdirectory, version):
             and isinstance(release.get("revision"), str)
             and re.fullmatch(r"[0-9a-f]{40}", release["revision"])
         ):
-            return release
+            return cast(_CatalogRelease, release)
     except (OSError, ValueError, RecursionError):
         pass
     return None
 
 
-def _keep_release(path, release):
+def _keep_release(path: Path, release: _CatalogRelease) -> None:
     """Save the release after admission. A cache write failure does not affect sync."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -555,8 +622,8 @@ def _keep_release(path, release):
         pass
 
 
-def _copy_project(source, destination):
-    def excluded(_directory, names):
+def _copy_project(source: Path, destination: Path) -> None:
+    def excluded(_directory: str, names: Iterable[str]) -> set[str]:
         return {
             name
             for name in names
@@ -586,17 +653,25 @@ def _copy_project(source, destination):
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
         return None
 
 
-def _catalog_identity(repository, subdirectory):
+def _catalog_identity(repository: str, subdirectory: str) -> str:
     return hashlib.sha256(
         (repository.lower() + "\n" + subdirectory).encode()
     ).hexdigest()[:24]
 
 
-def _catalog(repository, subdirectory):
+def _catalog(repository: str, subdirectory: str) -> JSONValue:
     request = Request(
         CATALOG + "/api/extensions/" + _catalog_identity(repository, subdirectory),
         headers={"Accept": "application/json", "User-Agent": "Vis-Extension-Installer"},
@@ -637,7 +712,7 @@ def _catalog(repository, subdirectory):
         _report("source")
 
 
-def _count_download(repository, subdirectory):
+def _count_download(repository: str, subdirectory: str) -> None:
     """Count one fetched approved release in Extension Center; failures never affect it.
 
     The request repeats only the catalog identifier that release selection already sent.
@@ -661,32 +736,39 @@ def _count_download(repository, subdirectory):
         pass
 
 
-def _releases(repository, subdirectory):
-    data = _catalog(repository, subdirectory)
-    if not isinstance(data, dict) or not isinstance(data.get("releases"), list):
+def _releases(
+    repository: str | PathLike[str], subdirectory: str
+) -> list[_CatalogRelease]:
+    data = _catalog(os.fspath(repository), subdirectory)
+    rows = data.get("releases") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
         raise ValueError("Invalid release metadata from Extension Center")
     releases = []
     versions = set()
-    for item in data["releases"]:
+    for item in rows:
+        revision = item.get("revision") if isinstance(item, dict) else None
+        version_text = item.get("version") if isinstance(item, dict) else None
         if (
             not isinstance(item, dict)
             or github_repository(item.get("repository_url")).lower()
-            != repository.lower()
+            != os.fspath(repository).lower()
             or project_subdirectory(item.get("subdirectory", "")) != subdirectory
-            or not isinstance(item.get("revision"), str)
-            or not re.fullmatch(r"[0-9a-f]{40}", item["revision"])
-            or not isinstance(item.get("version"), str)
+            or not isinstance(revision, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or not isinstance(version_text, str)
         ):
             raise ValueError("Invalid release metadata from Extension Center")
-        version = Version(item["version"])
+        version = Version(version_text)
         if version in versions:
             raise ValueError("Catalog contains ambiguous package versions")
         versions.add(version)
-        releases.append(item)
+        releases.append(cast(_CatalogRelease, item))
     return sorted(releases, key=lambda item: Version(item["version"]), reverse=True)
 
 
-def _select(releases, version=None):
+def _select(
+    releases: Iterable[_CatalogRelease], version: str | None = None
+) -> _CatalogRelease:
     if version is not None:
         wanted = Version(version)
         selected = next(
@@ -712,13 +794,13 @@ def _select(releases, version=None):
     return selected
 
 
-def _name(name):
+def _name(name: object) -> str:
     if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
         raise ValueError("Use the normalized installed extension name")
     return name
 
 
-def _destination(directory, name):
+def _destination(directory: Path, name: str) -> Path:
     container = directory / _name(name)
     if container.is_symlink() or (container.exists() and not container.is_dir()):
         raise ValueError(
@@ -731,13 +813,13 @@ def _destination(directory, name):
     return container / "current"
 
 
-def _version(value):
+def _version(value: object) -> str:
     if not isinstance(value, str) or len(value) > 80 or str(Version(value)) != value:
         raise ValueError("Invalid installed package version")
     return value
 
 
-def _receipt(snapshot, name):
+def _receipt(snapshot: Path, name: str) -> _Receipt:
     path = snapshot / "receipt.json"
     if snapshot.is_symlink() or path.is_symlink() or path.stat().st_size > MAX_METADATA:
         raise ValueError("Invalid installed package receipt")
@@ -752,10 +834,10 @@ def _receipt(snapshot, name):
         or not isinstance(record.get("subdirectory"), str)
     ):
         raise ValueError("Invalid installed package receipt")
-    return record
+    return cast(_Receipt, record)
 
 
-def _managed(directory, name):
+def _managed(directory: Path, name: str) -> tuple[Path, _Receipt]:
     destination = _destination(directory, name)
     if not destination.is_symlink():
         raise ValueError("Update and rollback require a managed GitHub install")
@@ -765,7 +847,7 @@ def _managed(directory, name):
     return snapshot, _receipt(snapshot, name)
 
 
-def _prepare_directory(directory):
+def _prepare_directory(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     ignore = directory / ".gitignore"
     if ignore.is_symlink():
@@ -779,7 +861,12 @@ def _prepare_directory(directory):
             )
 
 
-def _installed_repository(directory, repository, subdirectory=None, required=True):
+def _installed_repository(
+    directory: str | PathLike[str],
+    repository: str,
+    subdirectory: str | None = None,
+    required: bool = True,
+) -> tuple[Path, _Receipt] | tuple[None, None]:
     """Resolve active managed receipts by repository and folder, never by package basename."""
     directory = Path(directory).expanduser().resolve()
     matches = []
@@ -816,7 +903,11 @@ def _installed_repository(directory, repository, subdirectory=None, required=Tru
     return None, None
 
 
-def versions(source, subdirectory=None, directory=None) -> _VersionList:
+def versions(
+    source: str,
+    subdirectory: str | None = None,
+    directory: str | PathLike[str] | None = None,
+) -> _VersionList:
     """List approved releases for a catalog identifier, including the installed version.
 
     A source may name its project folder, as `owner/repository/folder` or the
@@ -851,14 +942,14 @@ def versions(source, subdirectory=None, directory=None) -> _VersionList:
     }
 
 
-def _trust(trust):
+def _trust(trust: bool) -> None:
     if not trust:
         raise ValueError(
             "Extensions and build backends run with your permissions; review the source and pass --trust"
         )
 
 
-def _acquire(lock):
+def _acquire(lock: Path) -> int:
     """Lock one extension operation. Wait for a running holder, not for a crashed one.
 
     The kernel drops an advisory lock when its process exits, so a file that a crash left
@@ -902,25 +993,25 @@ def _acquire(lock):
         os.close(fd)
 
 
-def _release(lock, fd):
+def _release(lock: Path, fd: int) -> None:
     lock.unlink(missing_ok=True)
     os.close(fd)
 
 
 def _admit(
-    source,
-    directory,
-    subdirectory,
-    revision,
-    vis_version,
-    release=None,
-    replacing=None,
-    expected=None,
-    expected_name=None,
-    expected_target=None,
-    sync_records=None,
-    source_cache=None,
-):
+    source: str | PathLike[str],
+    directory: str | PathLike[str],
+    subdirectory: str,
+    revision: str | None,
+    vis_version: str | None,
+    release: _CatalogRelease | _Receipt | None = None,
+    replacing: str | None = None,
+    expected: str | None = None,
+    expected_name: str | None = None,
+    expected_target: str | None = None,
+    sync_records: Mapping[str, _SyncRecord] | None = None,
+    source_cache: str | PathLike[str] | None = None,
+) -> _InstallResult:
     path = Path(source).expanduser()
     if path.is_file() and path.name == "pyproject.toml":
         if subdirectory:
@@ -988,7 +1079,7 @@ def _admit(
         fd = _acquire(lock)
         try:
             previous = None
-            save_state = None
+            save_state: _SaveState | None = None
             exists = os.path.lexists(destination)
             # The link before this operation changes a file, for a caller that undoes it.
             before = _link_target(destination)
@@ -1157,8 +1248,9 @@ def _admit(
         if shared is not None and cached is None and fetched is None:
             _keep_source(shared, selected)
     if release and cached is None and fetched is None:
+        assert repository is not None  # Releases are only for GitHub installs.
         _count_download(repository, subdirectory)
-    result = {
+    result: _InstallResult = {
         "name": metadata["name"],
         "repository": repository.removeprefix("https://github.com/")
         if repository
@@ -1171,19 +1263,20 @@ def _admit(
         "next": "Start Vis or /reload to prepare dependencies and load the extension",
     }
     if sync_records is not None:
+        assert save_state is not None  # A sync-owned install saves its previous state.
         result["save_state"] = save_state
     return result
 
 
 def install(
-    source,
-    directory,
-    trust=False,
-    subdirectory="",
-    revision=None,
-    vis_version=None,
-    version=None,
-    save=False,
+    source: str | PathLike[str],
+    directory: str | PathLike[str],
+    trust: bool = False,
+    subdirectory: str = "",
+    revision: str | None = None,
+    vis_version: str | None = None,
+    version: str | None = None,
+    save: bool = False,
 ) -> _InstallResult:
     """Install an approved version, an explicit SHA, or a linked local project.
 
@@ -1229,7 +1322,13 @@ def install(
     return _admit(source, directory, subdirectory, revision, vis_version, release)
 
 
-def _replace_managed(directory, active, current, release, vis_version):
+def _replace_managed(
+    directory: Path,
+    active: Path,
+    current: _Receipt,
+    release: _CatalogRelease | _Receipt,
+    vis_version: str | None,
+) -> _InstallResult:
     """Activate a managed version and keep its sync ownership in the same operation."""
     name = current["name"]
     lock = directory / ".sync-lock"
@@ -1259,6 +1358,7 @@ def _replace_managed(directory, active, current, release, vis_version):
         )
         if spec is None:
             return result
+        assert "path" in result  # Admission always installs a path.
         # Configuration pins remain authoritative on the next reconciliation.
         if spec["revision"] is not None:
             spec["revision"] = result["revision"]
@@ -1283,7 +1383,12 @@ def _replace_managed(directory, active, current, release, vis_version):
 
 
 def update(
-    source, directory, trust=False, version=None, vis_version=None, subdirectory=None
+    source: str,
+    directory: str | PathLike[str],
+    trust: bool = False,
+    version: str | None = None,
+    vis_version: str | None = None,
+    subdirectory: str | None = None,
 ) -> _InstallResult:
     """Update a managed repository slug or URL. Name a folder if several are installed."""
     _trust(trust)
@@ -1320,7 +1425,12 @@ def update(
 
 
 def rollback(
-    source, directory, trust=False, version=None, vis_version=None, subdirectory=None
+    source: str,
+    directory: str | PathLike[str],
+    trust: bool = False,
+    version: str | None = None,
+    vis_version: str | None = None,
+    subdirectory: str | None = None,
 ) -> _InstallResult:
     """Restore a managed repository slug or URL's previous pinned source or an older release.
 
@@ -1360,7 +1470,7 @@ def rollback(
     return _replace_managed(directory, active, current, release, vis_version)
 
 
-def _sync_spec(spec):
+def _sync_spec(spec: object) -> _SyncSpec:
     if not isinstance(spec, dict) or set(spec) - {
         "source",
         "subdirectory",
@@ -1401,11 +1511,11 @@ def _sync_spec(spec):
     }
 
 
-def _tracks_latest(spec):
+def _tracks_latest(spec: _SyncSpec) -> bool:
     return spec["version"] == LATEST
 
 
-def _sync_records(directory):
+def _sync_records(directory: Path) -> dict[str, _SyncRecord]:
     path = directory / ".sync.json"
     if not path.exists():
         return {}
@@ -1426,7 +1536,7 @@ def _sync_records(directory):
     return records
 
 
-def _save_sync_records(directory, records):
+def _save_sync_records(directory: Path, records: Mapping[str, _SyncRecord]) -> None:
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=directory, prefix=".sync-", delete=False
     ) as output:
@@ -1438,11 +1548,11 @@ def _save_sync_records(directory, records):
         temporary.unlink(missing_ok=True)
 
 
-def _link_target(destination):
+def _link_target(destination: Path) -> str | None:
     return str(destination.resolve()) if os.path.lexists(destination) else None
 
 
-def _sync_owned(destination, record):
+def _sync_owned(destination: Path, record: _SyncRecord | None) -> bool:
     return (
         record is not None
         and destination.is_symlink()
@@ -1450,7 +1560,7 @@ def _sync_owned(destination, record):
     )
 
 
-def _relocated(destination, record):
+def _relocated(destination: Path, record: _SyncRecord | None) -> _SyncRecord | None:
     """Return the record of an unchanged GitHub snapshot that moved with its project.
 
     A copied project keeps the relative `current` link and the snapshot receipt, but the
@@ -1492,7 +1602,13 @@ def _relocated(destination, record):
     }
 
 
-def _restore_saved_link(directory, name, expected, target, version=None):
+def _restore_saved_link(
+    directory: Path,
+    name: str,
+    expected: str | None,
+    target: str | Path | None,
+    version: str | None = None,
+) -> None:
     destination = _destination(directory, name)
     lock = directory / ("." + name + ".install-lock")
     fd = _acquire(lock)
@@ -1539,7 +1655,12 @@ def _restore_saved_link(directory, name, expected, target, version=None):
 
 
 def _install_saved(
-    source, directory, subdirectory, revision, vis_version, release
+    source: str | PathLike[str],
+    directory: str | PathLike[str],
+    subdirectory: str,
+    revision: str | None,
+    vis_version: str | None,
+    release: _CatalogRelease | None,
 ) -> _InstallResult:
     path = Path(source).expanduser()
     local = path.is_dir() or (path.is_file() and path.name == "pyproject.toml")
@@ -1552,6 +1673,7 @@ def _install_saved(
         if release:
             declaration["version"] = str(Version(release["version"]))
         else:
+            assert revision is not None  # A remote install has a release or a revision.
             declaration["revision"] = revision
     if subdirectory:
         declaration["subdirectory"] = subdirectory
@@ -1573,7 +1695,7 @@ def _install_saved(
         )
         name = result["name"]
         save_state = result.pop("save_state")
-        record = {
+        record: _SyncRecord = {
             "spec": spec,
             "transaction": uuid.uuid4().hex,
             "target": str(_destination(directory, name).resolve()),
@@ -1598,7 +1720,9 @@ def _install_saved(
         _release(lock, fd)
 
 
-def rollback_saved_install(directory, name, save_state) -> _SavedRollback:
+def rollback_saved_install(
+    directory: str | PathLike[str], name: str, save_state: _SaveState
+) -> _SavedRollback:
     """Undo this saved admission after configuration failed, never a later installation.
 
     The host returns the opaque token from install(save=True). Source checkouts and Git
@@ -1612,7 +1736,11 @@ def rollback_saved_install(directory, name, save_state) -> _SavedRollback:
     try:
         records = _sync_records(directory)
         current = records.get(name)
-        if current is None or current != save_state["installed"]:
+        if (
+            current is None
+            or "installed" not in save_state
+            or current != save_state["installed"]
+        ):
             raise ValueError(
                 "Installation changed; refusing to roll back another operation"
             )
@@ -1644,7 +1772,7 @@ _CLAIMS_LOCK = ".vis-claims.lock"
 _PRUNE_PREFIX = ".prune-"
 
 
-def _claimed(snapshot):
+def _claimed(snapshot: Path) -> bool:
     """True while a live process claims `snapshot`. A claim that cannot be tested is held."""
     path = snapshot / _CLAIM_FILE
     if not os.path.lexists(path):
@@ -1662,14 +1790,16 @@ def _claimed(snapshot):
     return False
 
 
-def _sweep_pruned(directory):
+def _sweep_pruned(directory: Path) -> None:
     """Remove snapshots that an interrupted prune already moved out of their packages."""
     for leftover in directory.glob(_PRUNE_PREFIX + "*"):
         if leftover.is_dir() and not leftover.is_symlink():
             shutil.rmtree(leftover)
 
 
-def _prune_snapshots(directory, name, dry_run, removing=False):
+def _prune_snapshots(
+    directory: Path, name: str, dry_run: bool, removing: bool = False
+) -> list[_PrunedSnapshot]:
     """Remove inactive managed snapshots of one package and report each one.
 
     Keep the active snapshot and PRUNE_KEEP others: its rollback target first, then the
@@ -1723,7 +1853,7 @@ def _prune_snapshots(directory, name, dry_run, removing=False):
     return results
 
 
-def _tree_bytes(path):
+def _tree_bytes(path: str | Path) -> int:
     """The bytes of the files under `path`. Links are not followed."""
     total = 0
     for root, _, files in os.walk(path):
@@ -1735,7 +1865,7 @@ def _tree_bytes(path):
     return total
 
 
-def prune(directory, dry_run=False) -> list[_PruneRow]:
+def prune(directory: str | PathLike[str], dry_run: bool = False) -> list[_PruneRow]:
     """Remove old snapshots of each package in one scope and report each one.
 
     The gateway janitor runs this for the global scope and for each known project every
@@ -1776,15 +1906,15 @@ def prune(directory, dry_run=False) -> list[_PruneRow]:
 
 
 def _sync_one(
-    name,
-    spec,
-    directory,
-    current,
-    refresh,
-    vis_version,
-    frozen=False,
-    source_cache=None,
-):
+    name: str,
+    spec: _SyncSpec,
+    directory: Path,
+    current: _SyncRecord | None,
+    refresh: bool,
+    vis_version: str | None,
+    frozen: bool = False,
+    source_cache: str | PathLike[str] | None = None,
+) -> _SyncedInstall:
     destination = _destination(directory, name)
     exists = os.path.lexists(destination)
     tracking = _tracks_latest(spec)
@@ -1794,6 +1924,8 @@ def _sync_one(
             f"Keep any local edits, remove {destination.parent} and run sync again"
         )
     # A link that sync owns and whose directory is gone holds nothing: install again.
+    if exists:
+        assert current is not None  # An existing link must be owned by sync.
     missing = exists and not destination.exists()
     if missing and not spec["source"].startswith("https://"):
         folder = Path(spec["source"]) / spec["subdirectory"]
@@ -1805,6 +1937,7 @@ def _sync_one(
     if (
         exists
         and not missing
+        and current is not None
         and current["spec"] == spec
         and not refresh
         and (frozen or not tracking)
@@ -1838,7 +1971,12 @@ def _sync_one(
                 release = _select(_releases(source, folder), version)
                 save_release = record_path is not None
             revision = release["revision"]
-        if exists and not missing and current["result"]["mode"] == "github":
+        if (
+            exists
+            and not missing
+            and current is not None
+            and current["result"]["mode"] == "github"
+        ):
             active, receipt = _managed(directory, name)
             if (
                 receipt["repository_url"].lower() == source.lower()
@@ -1857,6 +1995,7 @@ def _sync_one(
                         "Installed source no longer matches the selected release"
                     )
                 if save_release:
+                    assert record_path is not None and release is not None
                     _keep_release(record_path, release)
                 return {**current["result"], "status": "cached"}
     result = _admit(
@@ -1869,15 +2008,25 @@ def _sync_one(
         name if active else None,
         active.name if active else None,
         expected_name=name,
-        expected_target=current["target"] if exists and active is None else None,
+        expected_target=current["target"]
+        if exists and active is None and current is not None
+        else None,
         source_cache=source_cache,
     )
     if save_release:
+        assert record_path is not None and release is not None
         _keep_release(record_path, release)
     return {**result, "status": "updated" if exists and not missing else "installed"}
 
 
-def _kept(name, spec, directory, current, vis_version, failure):
+def _kept(
+    name: str,
+    spec: _SyncSpec | None,
+    directory: Path,
+    current: _SyncRecord | None,
+    vis_version: str | None,
+    failure: _SyncRow,
+) -> _SyncRow | None:
     """Return the installed package that a load keeps when its changed declaration fails.
 
     Only a valid package that sync owns qualifies. The record keeps the old spec, so the
@@ -1910,7 +2059,12 @@ def _kept(name, spec, directory, current, vis_version, failure):
     return {**current["result"], **failure, "status": "kept"}
 
 
-def _sync_read_only(specs, directory, frozen=False, vis_version=None):
+def _sync_read_only(
+    specs: Mapping[str, _SyncSpec],
+    directory: Path,
+    frozen: bool = False,
+    vis_version: str | None = None,
+) -> list[_SyncRow]:
     """Reconcile a scope that cannot be written, without the sync lock or network.
 
     A container image or a read-only mount holds packages that a writable sync prepared.
@@ -1929,7 +2083,7 @@ def _sync_read_only(specs, directory, frozen=False, vis_version=None):
         ):
             results.append({**current["result"], "name": name, "status": "cached"})
         else:
-            failure = {
+            failure: _SyncRow = {
                 "name": name,
                 "status": "failed",
                 "error": f"{directory} is read-only. Run the sync where it is writable",
@@ -1942,15 +2096,15 @@ def _sync_read_only(specs, directory, frozen=False, vis_version=None):
 
 
 def sync(
-    configured,
-    directory,
-    trust=False,
-    refresh=False,
-    prune=False,
-    dry_run=False,
-    vis_version=None,
-    frozen=False,
-    source_cache=None,
+    configured: Mapping[str, JSONValue],
+    directory: str | PathLike[str],
+    trust: bool = False,
+    refresh: bool = False,
+    prune: bool = False,
+    dry_run: bool = False,
+    vis_version: str | None = None,
+    frozen: bool = False,
+    source_cache: str | PathLike[str] | None = None,
 ) -> list[_SyncRow]:
     """Reconcile one YAML scope. Reuse pins until refresh, and prune only owned packages.
 
@@ -1985,7 +2139,7 @@ def sync(
     fd = None if dry_run else _acquire(lock)
     lock_wait_ms = round((time.monotonic() - started) * 1000)
 
-    def timed(result, started):
+    def timed(result: _SyncRow, started: float) -> _SyncRow:
         """Add to a row where its package spent time. The saved record does not keep it."""
         result["timing"] = {
             "ms": round((time.monotonic() - started) * 1000),
@@ -2017,7 +2171,7 @@ def sync(
                 if relocated is not None:
                     current = relocated
                 if spec is None:
-                    result = {"name": name, "status": "orphaned"}
+                    result: _SyncRow = {"name": name, "status": "orphaned"}
                     if prune:
                         if os.path.lexists(destination) and not _sync_owned(
                             destination, current
@@ -2045,7 +2199,7 @@ def sync(
                 else:
                     activation.clear()
                     try:
-                        result = _sync_one(
+                        synced = _sync_one(
                             name,
                             spec,
                             directory,
@@ -2055,13 +2209,15 @@ def sync(
                             frozen,
                             source_cache,
                         )
-                        record = {
+                        record: _SyncRecord = {
                             "spec": spec,
                             "target": str(destination.resolve()),
-                            "result": {
-                                k: v for k, v in result.items() if k != "status"
-                            },
+                            "result": cast(
+                                _InstallResult,
+                                {k: v for k, v in synced.items() if k != "status"},
+                            ),
                         }
+                        result = {**synced}
                         if records.get(name) != record:
                             _save_sync_records(directory, {**records, name: record})
                             records[name] = record
@@ -2092,7 +2248,11 @@ def sync(
                         _prune_snapshots(directory, name, dry_run, spec is None)
                     )
             except (ValueError, OSError) as error:
-                row = {"name": name, "status": "failed", "error": str(error)[:1024]}
+                row: _SyncRow = {
+                    "name": name,
+                    "status": "failed",
+                    "error": str(error)[:1024],
+                }
                 if frozen:
                     row = _kept(name, spec, directory, current, vis_version, row) or row
                 results.append(timed(row, started))
@@ -2101,5 +2261,5 @@ def sync(
         _steps.reset(scope)
         _working.reset(working)
         _activation.reset(activated)
-        if not dry_run:
+        if fd is not None:
             _release(lock, fd)
