@@ -343,7 +343,7 @@ export function VoicesPanel({
 
   return (
     <SettingsChoiceGroup label="Voices" isNested>
-      <div className="divide-y divide-dialog-edge">
+      <div className="divide-y divide-edge">
         {(err || note) && (
           <div className="space-y-2 py-3 pl-6 pr-3">
             {err && <Banner kind="err">{err}</Banner>}
@@ -469,12 +469,12 @@ export function VoicesPanel({
                 />
               </SwipeActions>
               {model?.status === 'failed' && model.error && (
-                <div className="border-t border-dialog-edge p-3">
+                <div className="border-t border-edge-strong p-3">
                   <Banner kind="err">{model.error}</Banner>
                 </div>
               )}
               {confirmingInstall === voice.id && (
-                <div className="border-t border-dialog-edge">
+                <div className="border-t border-edge-strong">
                   <div className="space-y-2 px-3 pt-3 sm:px-4">
                     <Text as="p" variant="description">
                       {voice.notice ?? `This voice requires acceptance of ${voice.license}.`}
@@ -522,7 +522,7 @@ export function VoicesPanel({
 
       {catalogue && (
         <form
-          className="space-y-3 border-t border-dialog-edge px-3 py-3 sm:px-4"
+          className="space-y-3 border-t border-edge-strong px-3 py-3 sm:px-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (!isTesting) void playSample();
@@ -784,7 +784,7 @@ function EngineProblem({
   }
   const isDownload = state?.status === 'absent';
   return (
-    <div className="space-y-2 border-t border-dialog-edge px-3 py-3 sm:px-4">
+    <div className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
       {reading?.absence && (
         <Text as="p" variant="description">
           {reading.absence.reasons?.length
@@ -1051,7 +1051,7 @@ export function SpeechEnginesPanel({
 
   return (
     <SettingsPanel title="Speech engines" isFoldable>
-      <div className="divide-y divide-dialog-edge">
+      <div className="divide-y divide-edge">
         {err && (
           <div className="p-3 sm:p-4">
             <Banner kind="err">{err}</Banner>
@@ -1067,9 +1067,9 @@ export function SpeechEnginesPanel({
             onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
           />
           {open === 'asr' && (
-            <div id="speech-asr-engines" className="border-t border-dialog-edge">
+            <div id="speech-asr-engines" className="border-t border-edge-strong">
               {asrEngines.length > 0 ? (
-                <div className="grid grid-cols-1 gap-px bg-dialog-edge">
+                <div className="grid grid-cols-1 gap-px bg-edge">
                   {asrEngines.map((engine) => {
                     const reading = listening[engine.id] ?? null;
                     return (
@@ -1117,9 +1117,9 @@ export function SpeechEnginesPanel({
             onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
           />
           {open === 'tts' && (
-            <div id="speech-tts-engines" className="border-t border-dialog-hint/30">
+            <div id="speech-tts-engines" className="border-t border-edge-strong">
               <section role="group" aria-label="TTS engines" className="min-w-0">
-                <div className="grid grid-cols-1 divide-y divide-dialog-hint/30">
+                <div className="grid grid-cols-1 divide-y divide-edge">
                   <div data-speech-engine="device" className="grid bg-input">
                     <SettingsChoiceDisclosure
                       title="This device"
@@ -1133,14 +1133,14 @@ export function SpeechEnginesPanel({
                     {openTtsSettings.has('device') && (
                       <div id="speech-tts-settings-device" className="grid">
                         {voices === null && (
-                          <div className="border-t border-dialog-edge px-3 py-4 sm:px-4">
+                          <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
                             <Text as="p" variant="description">
                               Asking this device what it can speak in…
                             </Text>
                           </div>
                         )}
                         {voices !== null && voices.length === 0 && (
-                          <div className="border-t border-dialog-edge px-3 py-4 sm:px-4">
+                          <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
                             <Text as="p" variant="description">
                               This device has no system TTS engine installed.
                             </Text>
@@ -1148,7 +1148,7 @@ export function SpeechEnginesPanel({
                         )}
                         {voices !== null && voices.length > 0 && (
                           <SettingsChoiceGroup label="Voices" isNested>
-                            <div className="grid grid-cols-1 gap-px bg-dialog-edge">
+                            <div className="grid grid-cols-1 gap-px bg-edge">
                               <ChoiceCell
                                 title="System default"
                                 sub="the voice this device prefers"
@@ -1207,7 +1207,7 @@ export function SpeechEnginesPanel({
                               })}
                             </div>
                             {voiceDownloadGuidance && (
-                              <div className="border-t border-dialog-edge p-3 sm:p-4">
+                              <div className="border-t border-edge-strong p-3 sm:p-4">
                                 <Text as="p" variant="description">
                                   {voiceDownloadGuidance}
                                 </Text>
@@ -1216,7 +1216,7 @@ export function SpeechEnginesPanel({
                           </SettingsChoiceGroup>
                         )}
                         <SettingsChoiceGroup label="Speech rate" isNested>
-                          <div className="grid grid-cols-3 gap-px bg-dialog-edge">
+                          <div className="grid grid-cols-3 gap-px bg-edge">
                             {SPEECH_RATES.map((rate) => (
                               <ChoiceCell
                                 key={rate}

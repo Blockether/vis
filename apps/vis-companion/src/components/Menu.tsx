@@ -114,8 +114,7 @@ export function AnchoredPanel({
         role={role}
         aria-modal={role === 'dialog' ? true : undefined}
         aria-label={label}
-        // A framed panel sits inside its field, so it drops the float shadow of a free panel.
-        className={`absolute bottom-[var(--menu-bottom,auto)] left-[var(--menu-left)] top-[var(--menu-top,auto)] flex max-h-[min(var(--menu-max-height,70vh),calc(100vh-var(--menu-keyboard,0px)-var(--menu-top,0px)-24px))] flex-col overflow-hidden rounded-none border border-dialog-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none ${place.width === undefined ? `shadow-float ${PANEL_SIZES[size].className}` : 'w-[var(--menu-width)]'}`}
+        className={`absolute bottom-[var(--menu-bottom,auto)] left-[var(--menu-left)] top-[var(--menu-top,auto)] flex max-h-[min(var(--menu-max-height,70vh),calc(100vh-var(--menu-keyboard,0px)-var(--menu-top,0px)-24px))] flex-col overflow-hidden rounded-none border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none ${place.width === undefined ? PANEL_SIZES[size].className : 'w-[var(--menu-width)]'}`}
         style={
           {
             '--menu-keyboard': `${keyboardInset}px`,
@@ -148,8 +147,8 @@ const BAND = 'px-3 py-2 font-mono text-chip font-bold uppercase tracking-[0.08em
  * Every primary menu heading uses the same dark title band as a dialog. The accent
  * belongs to the heading's verb, not to the whole strip behind it.
  */
-const LOUD = 'border-b-2 border-dialog-title bg-dialog-title text-dialog-title-foreground';
-const QUIET = 'border-b border-dialog-edge bg-panel-2 text-dialog-hint';
+const LOUD = 'border-b border-edge-strong bg-dialog-title text-dialog-title-foreground';
+const QUIET = 'border-b border-edge-strong bg-panel-2 text-dialog-hint';
 
 /**
  * The panel, anchored to the control that opened it at every width.
@@ -338,7 +337,7 @@ export function MenuItem({
       className={`group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9 ${
         // The border is part of the bottom padding. A full 8px under it leaves an odd content
         // height, and a 16px badge centred in it lands on half a pixel: its text sits 1px off.
-        action ? 'min-w-0 flex-1 pb-2 pr-0.5' : 'w-full border-b border-dialog-edge pb-[7px] pr-3'
+        action ? 'min-w-0 flex-1 pb-2 pr-0.5' : 'w-full border-b border-edge pb-[7px] pr-3'
       } ${danger ? 'focus-visible:bg-err-surface' : 'focus-visible:bg-hover'}`}
       onClick={(event) => onSelect(event.currentTarget)}
     >
@@ -363,7 +362,7 @@ export function MenuItem({
       </span>
       {badge && (
         <span
-          className={`${onFirstLine} shrink-0 border border-edge px-1 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint`}
+          className={`${onFirstLine} shrink-0 border border-field-edge px-1 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint`}
         >
           {badge}
         </span>
@@ -376,7 +375,7 @@ export function MenuItem({
   if (!action) return row;
   return (
     // Align the independent action with the heading exit while keeping its hit area inside the sheet.
-    <div className="flex items-center gap-2 border-b border-dialog-edge pr-[3px] sm:pr-[7px] mouse:pr-[9px]">
+    <div className="flex items-center gap-2 border-b border-edge pr-[3px] sm:pr-[7px] mouse:pr-[9px]">
       {row}
       {action}
     </div>

@@ -117,7 +117,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
   if (preview.kind === 'image') {
     return (
       <div className={PREVIEW_EDGE}>
-        <img src={preview.url} alt={entry.name} className="max-h-96 max-w-full border border-code-edge object-contain" />
+        <img src={preview.url} alt={entry.name} className="max-h-96 max-w-full border border-edge-strong object-contain" />
       </div>
     );
   }
@@ -130,7 +130,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
       media === 'text/csv' || media === 'text/tab-separated-values' ? (
         <DataTable body={tableBlock(entry, media, preview.text)} compact isNameShown={false} />
       ) : (
-        <div className="my-2 max-h-96 overflow-auto border border-code-edge">
+        <div className="my-2 max-h-96 overflow-auto border border-edge-strong">
           <TextBody text={preview.text} mime={media} name={entry.name} />
         </div>
       );
@@ -185,12 +185,12 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
         {`${count} ${count === 1 ? 'file' : 'files'}, ${attachmentBytes(total)} unpacked`}
       </p>
       {count === 0 ? <p className="px-3 font-mono text-meta text-dialog-hint sm:px-4">This archive is empty.</p> : null}
-      <ul aria-label={`Files in ${name}`} className={count > 0 ? 'border-t border-dialog-edge' : ''}>
+      <ul aria-label={`Files in ${name}`} className={count > 0 ? 'border-t border-edge-strong' : ''}>
         {archive.entries.map((entry) => {
           const isOpen = selected === entry.name;
           const media = zipEntryMediaType(entry.name);
           return (
-            <li key={`${entry.offset}:${entry.name}`} className="border-b border-dialog-edge">
+            <li key={`${entry.offset}:${entry.name}`} className="border-b border-edge">
               <div className="flex items-center gap-2 pr-3 sm:pr-4">
                 <ListRow
                   density="compact"

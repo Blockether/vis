@@ -1499,18 +1499,18 @@ const LiveTableRow = memo(function LiveTableRow({
       {detailAt.map((index) => (
         <td
           key={columns[index]?.id ?? index}
-          className="border-l border-edge-strong px-(--live-view-inset) py-2 align-baseline text-meta text-dialog-hint [overflow-wrap:anywhere]"
+          className="border-l border-edge px-(--live-view-inset) py-2 align-baseline text-meta text-dialog-hint [overflow-wrap:anywhere]"
         >
           <InlineMarkdown>{row.cells[index] ?? ''}</InlineMarkdown>
         </td>
       ))}
       {valueAt >= 0 && (
-        <td className="border-l border-edge-strong px-(--live-view-inset) py-2 text-right align-baseline tabular-nums text-ui text-white">
+        <td className="border-l border-edge px-(--live-view-inset) py-2 text-right align-baseline tabular-nums text-ui text-white">
           <InlineMarkdown>{row.cells[valueAt] ?? ''}</InlineMarkdown>
         </td>
       )}
       {hasState && (
-        <td className="border-l border-edge-strong px-(--live-view-inset) py-2 align-baseline whitespace-nowrap">
+        <td className="border-l border-edge px-(--live-view-inset) py-2 align-baseline whitespace-nowrap">
           <ToneWord tone={row.tone} />
         </td>
       )}
@@ -1778,7 +1778,7 @@ function TableRows({
                 key={column.id}
                 scope="col"
                 className={`px-(--live-view-inset) py-1.5 font-normal text-meta text-dialog-hint ${
-                  index > 0 ? 'border-l border-edge-strong' : ''
+                  index > 0 ? 'border-l border-edge' : ''
                 } ${column.align === 'right' ? 'text-right' : 'text-left'}`}
               >
                 {index > 0 ? (
@@ -1793,14 +1793,14 @@ function TableRows({
             {hasState && (
               <th
                 scope="col"
-                className="border-l border-edge-strong px-(--live-view-inset) py-1.5 text-left font-normal text-meta text-dialog-hint"
+                className="border-l border-edge px-(--live-view-inset) py-1.5 text-left font-normal text-meta text-dialog-hint"
               >
                 State
               </th>
             )}
           </tr>
         </thead>
-        <tbody className="divide-y divide-edge-strong">
+        <tbody className="divide-y divide-edge">
           {rows.length === 0 && (
             <tr>
               <td className="px-(--live-view-inset) py-2" colSpan={span}>
@@ -1837,7 +1837,7 @@ function TableRows({
 function LinkRows({ node }: { node: LiveLinkNode }) {
   if (node.links.length === 0) return <Empty>{EMPTY_LINE.link}</Empty>;
   return (
-    <ul className="min-w-0 divide-y divide-edge-strong font-mono text-ui">
+    <ul className="min-w-0 divide-y divide-edge font-mono text-ui">
       {node.links.map((link) => (
         <li key={link.id} className="flex min-w-0 items-start gap-2 py-1.5 first:pt-0 last:pb-0">
           {link.tone && link.tone !== 'idle' && <LineMark tone={link.tone} />}
@@ -2006,7 +2006,7 @@ function CardTile({
       )}
     </>
   );
-  // One frame for both cards. A card that takes a click stands on the input paper.
+  // A card that takes a click uses the same frame and fill as other controls.
   const frame = 'block w-full min-w-0 space-y-1 border border-edge-strong px-3 py-2.5 text-left';
   if (!node.is_selectable) return <div className={frame}>{body}</div>;
   return (
@@ -2568,7 +2568,7 @@ export function LiveViewPanel({
           bands beside it. Only the standalone dialog keeps a frame. */}
       <section
         className={`live-view-panel min-w-0 overflow-clip ${
-          isCard ? 'border border-dialog-edge bg-panel' : ''
+          isCard ? 'border border-edge-strong bg-panel' : ''
         }`}
         data-execution-run={embedded || undefined}
         data-live-view-id={view.id}
@@ -2583,7 +2583,7 @@ export function LiveViewPanel({
               ? 'flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7'
               : inDialog
                 ? 'flex min-w-0 items-center gap-2 px-(--live-view-inset) pb-2'
-                : 'flex items-start gap-2 border-b border-dialog-edge px-(--live-view-inset) py-2.5'
+                : 'flex items-start gap-2 border-b border-edge-strong px-(--live-view-inset) py-2.5'
           }
         >
           {embedded ? (
@@ -2718,7 +2718,7 @@ export function LiveViewPanel({
                   key={node.id}
                   className={`min-w-0 ${node.type === 'divider' || node.type === 'diff' ? '' : 'px-(--live-view-inset)'} ${
                     node.type === 'log' && index > 0
-                      ? 'relative pt-4 before:absolute before:inset-x-(--live-view-inset) before:top-0 before:border-t before:border-dialog-edge/40'
+                      ? 'relative pt-4 before:absolute before:inset-x-(--live-view-inset) before:top-0 before:border-t before:border-edge-strong'
                       : ''
                   }`}
                 >

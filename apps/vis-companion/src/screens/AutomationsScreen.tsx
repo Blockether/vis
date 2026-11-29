@@ -198,7 +198,7 @@ export function AutomationsWorkspace({
         />
       ) : (
         // Rules only between rows: the band and the column draw the rules at its edges.
-        <div className="min-h-0 flex-1 divide-y divide-dialog-edge overflow-y-auto" aria-busy={!list && !error}>
+        <div className="min-h-0 flex-1 divide-y divide-edge overflow-y-auto" aria-busy={!list && !error}>
           {list?.automations.length === 0 && (
             <p className="py-4 text-center">
               <Text variant="description">No automations on this machine.</Text>
@@ -490,11 +490,11 @@ function AutomationDetail({
           )}
           {runs?.length === 0 && <p className="font-mono text-ui text-dialog-hint">No runs yet.</p>}
           {runs && runs.length > 0 && (
-            <ul className="border-t border-dialog-edge">
+            <ul className="border-t border-edge-strong">
               {runs.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-start gap-2 border-b border-dialog-edge py-2 font-mono text-ui"
+                  className="flex items-start gap-2 border-b border-edge py-2 font-mono text-ui"
                 >
                   <RunStatusIcon status={item.status} />
                   <span className="min-w-0 flex-1">

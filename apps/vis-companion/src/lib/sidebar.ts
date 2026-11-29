@@ -68,6 +68,6 @@ export function sidebarRailClass(isUp: boolean): string {
   const box =
     'relative h-full w-[26rem] min-w-[26rem] max-w-[26rem] shrink-0 border-r transition-[margin-left,visibility,border-color] duration-200 ease-in-out motion-reduce:transition-none';
   return isUp
-    ? `${box} border-dialog-edge`
+    ? `${box} border-edge-strong`
     : `${box} -ml-[26rem] invisible border-transparent`;
 }

@@ -65,13 +65,13 @@ export function PasteEditor({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain border-t border-dialog-edge bg-input p-3 font-mono text-body text-dialog-foreground outline-none sm:p-4"
+          className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain border-t border-field-edge bg-input p-3 font-mono text-body text-dialog-foreground outline-none sm:p-4"
           aria-label={`Content of pasted block ${paste.id}`}
         />
 
         <footer
           style={safeBottomStyle}
-          className="flex shrink-0 items-center justify-end gap-2 border-t border-dialog-edge bg-panel-2 px-3 py-2 pb-[max(0.5rem,var(--safe-bottom,env(safe-area-inset-bottom)))] font-mono text-meta text-dialog-hint sm:px-4"
+          className="flex shrink-0 items-center justify-end gap-2 border-t border-edge-strong bg-panel-2 px-3 py-2 pb-[max(0.5rem,var(--safe-bottom,env(safe-area-inset-bottom)))] font-mono text-meta text-dialog-hint sm:px-4"
         >
           <span className="mr-auto hidden truncate sm:block">Esc cancels · ⌘↵ saves</span>
           <Button variant="secondary" onMouseDown={keepKeyboard} onClick={onDismiss}>

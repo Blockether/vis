@@ -46,7 +46,7 @@ function ZenPictureSide({
   };
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <div className="grid size-12 shrink-0 place-items-center overflow-hidden border border-dialog-edge bg-ink">
+      <div className="grid size-12 shrink-0 place-items-center overflow-hidden border border-field-edge bg-ink">
         {picture ? (
           <img src={picture} alt={`Zen picture, ${side}`} className="size-full object-cover" />
         ) : (

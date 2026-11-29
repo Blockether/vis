@@ -16,7 +16,7 @@ import { SettingsColumn, SettingsPanel } from './SettingsLayout';
 
 const body = (
   <SettingsPanel title="Theme">
-    <div className="grid grid-cols-1 gap-px bg-dialog-edge">
+    <div className="grid grid-cols-1 gap-px bg-edge">
       <ChoiceCell title="Vis Light" isSelected isLeaf />
       <ChoiceCell title="Vis Dark" isSelected={false} isLeaf />
     </div>

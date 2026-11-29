@@ -57,7 +57,7 @@ type BranchControl = {
 };
 
 function Divider() {
-  return <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-dialog-edge mouse:h-2" />;
+  return <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />;
 }
 
 /**

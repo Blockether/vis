@@ -48,7 +48,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   return (
     <section
       aria-label="Subagents of this turn"
-      className="mb-1.5 border border-dialog-edge bg-panel font-mono text-meta text-white sm:text-ui"
+      className="mb-1.5 border border-edge-strong bg-panel font-mono text-meta text-white sm:text-ui"
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
@@ -66,7 +66,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
           <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <TeamFold id={body} isOpen={open} className="max-h-[40dvh] space-y-2 overflow-y-auto border-t border-dialog-edge px-3 sm:px-0">
+      <TeamFold id={body} isOpen={open} className="max-h-[40dvh] space-y-2 overflow-y-auto border-t border-edge-strong px-3 sm:px-0">
         <TurnAgents agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
       </TeamFold>
     </section>

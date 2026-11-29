@@ -354,7 +354,7 @@ export function useFileActions(source: ArtifactShareSource | null): {
       {error ? (
         <div
           role="alert"
-          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-warn-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
+          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
         >
           {error}
         </div>
@@ -500,7 +500,7 @@ export function RecordingPlayer({
         type="button"
         onClick={toggle}
         aria-label={isPlaying ? 'Pause' : 'Play'}
-        className="flex size-11 shrink-0 items-center justify-center border border-code-edge bg-thinking-surface text-accent-ink mouse:size-9 mouse:hover:text-accent"
+        className="flex size-11 shrink-0 items-center justify-center border border-field-edge bg-thinking-surface text-accent-ink mouse:size-9 mouse:hover:text-accent"
       >
         {isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
       </button>
@@ -621,7 +621,7 @@ export function MediaRecording({
           plate's caption sits straight on the picture frame — a recording has a
           transcription band between the two, so borrowing it left the name
           floating in a three-sided box under a second box. */}
-      <div className="min-w-0 border border-code-edge bg-code">
+      <div className="min-w-0 border border-edge-strong bg-code">
         <div className="min-w-0 p-2">
           <RecordingTimelineContext.Provider
             value={{ position, audioRef, onPosition: setPosition }}
@@ -630,7 +630,7 @@ export function MediaRecording({
           </RecordingTimelineContext.Provider>
         </div>
         {name || meta || statusLabel || action ? (
-          <figcaption className="flex min-w-0 items-center gap-2 border-t border-code-edge bg-thinking-surface px-2 py-1 font-mono text-chip text-footer-muted">
+          <figcaption className="flex min-w-0 items-center gap-2 border-t border-edge bg-thinking-surface px-2 py-1 font-mono text-chip text-footer-muted">
             <span className="min-w-0 flex-1 truncate">{name}</span>
             {/* Its OWN word beside the format, never joined to it: what the
                 reader is waiting for is not a property of the container. */}
@@ -656,14 +656,14 @@ export function MediaRecording({
           </Disclosure>
           {isTranscriptOpen ? (
             lines.length > 0 ? (
-              <div className="min-w-0 border-l-2 border-code-edge bg-code px-3 py-2">
+              <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
                 {lines.map((line, index) => (
                   <button
                     key={`${line.start}-${index}`}
                     type="button"
                     onClick={() => playFrom(line.start)}
                     aria-current={index === activeLine ? 'true' : undefined}
-                    className={`block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left text-meta italic ${PROSE} ${index === activeLine ? 'text-accent-ink' : 'text-dialog-hint mouse:hover:text-accent'}`}
+                    className={`block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 py-0.5 text-left text-meta italic ${PROSE} ${index === activeLine ? 'bg-accent text-accent-foreground' : 'bg-transparent text-dialog-hint mouse:hover:text-accent'}`}
                   >
                     {line.text}
                   </button>
@@ -671,7 +671,7 @@ export function MediaRecording({
               </div>
             ) : (
               <p
-                className={`min-w-0 whitespace-pre-wrap break-words border-l-2 border-code-edge bg-code px-3 py-2 text-meta italic text-dialog-hint ${PROSE}`}
+                className={`min-w-0 whitespace-pre-wrap break-words border-l border-edge-strong bg-code px-3 py-2 text-meta italic text-dialog-hint ${PROSE}`}
               >
                 {`“${transcript}”`}
               </p>

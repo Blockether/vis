@@ -60,7 +60,7 @@ function IssueCard({ issue, person, epic, today, open, move, canDrag, isDragged 
   const total = issue.subtasks_total ?? 0;
   const done = Math.min(total, issue.subtasks_done ?? 0);
   return (
-    <article className={`relative min-w-0 border border-edge bg-panel motion-safe:transition-colors hover:border-edge-strong focus-within:border-edge-strong ${issue.is_flagged ? 'border-s-2 border-s-warn bg-warn-surface' : ''} ${isDragged ? 'opacity-45' : ''}`} data-board-issue={issue.id}
+    <article className={`relative min-w-0 border border-edge-strong bg-panel motion-safe:transition-colors hover:border-field-edge focus-within:border-field-edge ${issue.is_flagged ? 'border-s-warn bg-warn-surface' : ''} ${isDragged ? 'opacity-45' : ''}`} data-board-issue={issue.id}
       data-mouse-drag={canDrag || undefined}>
       {open && <SurfaceButton className="z-10"
         aria-label={[issue.key, issue.title].filter(Boolean).join(' ')} aria-describedby={metadata} onClick={open} />}
@@ -497,7 +497,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
             const total = totals.get(column.id) ?? 0;
             const over = column.limit !== undefined && total > column.limit;
             const Collapse = closed ? ChevronRight : ChevronLeft;
-            return <div className={`z-[2] flex min-h-11 min-w-0 items-center gap-1.5 border max-sm:sticky max-sm:top-0 max-sm:snap-start ${closed ? 'justify-center' : 'justify-between pl-2.5 pr-1.5'} ${over ? 'border-edge border-t-err bg-err/10' : 'border-edge bg-panel-2'}`} key={column.id}>
+            return <div className={`z-[2] flex min-h-11 min-w-0 items-center gap-1.5 border max-sm:sticky max-sm:top-0 max-sm:snap-start ${closed ? 'justify-center' : 'justify-between pl-2.5 pr-1.5'} ${over ? 'border-edge-strong border-t-err bg-err/10' : 'border-edge-strong bg-panel-2'}`} key={column.id}>
               {!closed && <><div className="flex min-w-0 items-center gap-2">
                 <span className={`size-2 shrink-0 ${TONE_MARK[column.tone ?? (column.is_done ? 'ok' : 'idle')]}`} aria-hidden="true" />
                 <h3 className="min-w-0 truncate text-ui font-semibold uppercase tracking-wide" title={column.title}>{column.title}</h3>
@@ -526,10 +526,10 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
                 </Button></div>
               </div>}
               {!laneClosed && node.columns.map((column) => {
-                if (closedColumns.includes(column.id)) return <div key={column.id} className="min-w-0 border border-edge bg-panel-2" />;
+                if (closedColumns.includes(column.id)) return <div key={column.id} className="min-w-0 border border-edge-strong bg-panel-2" />;
                 const cards = lane.columns.get(column.id) ?? [];
                 const drop = drag?.drop?.column === column.id && drag.drop.lane === laneKey ? drag.drop : null;
-                return <div key={column.id} className={`flex min-h-32 min-w-0 flex-col gap-1.5 border bg-panel-2 p-1.5 ${drop ? 'border-accent' : 'border-edge'}`} data-board-column={column.id} data-board-lane={laneKey}>
+                return <div key={column.id} className={`flex min-h-32 min-w-0 flex-col gap-1.5 border bg-panel-2 p-1.5 ${drop ? 'border-accent' : 'border-edge-strong'}`} data-board-column={column.id} data-board-lane={laneKey}>
                   <div className="min-h-11 max-h-[min(55dvh,34rem)] space-y-2.5 overflow-auto overscroll-y-contain p-1.5 [scrollbar-width:thin]" data-board-column-scroll aria-label={`${column.title} issues`}>
                     {cards.map((issue) => <div className="relative data-[drop]:after:pointer-events-none data-[drop]:after:absolute data-[drop]:after:inset-x-0 data-[drop]:after:z-[3] data-[drop]:after:h-[3px] data-[drop]:after:bg-accent data-[drop=before]:after:-top-1.5 data-[drop=after]:after:-bottom-1.5" key={issue.id}
                       data-drop={drop?.near?.id === issue.id ? (drop.near.after ? 'after' : 'before') : undefined}>

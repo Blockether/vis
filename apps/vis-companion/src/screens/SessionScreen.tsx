@@ -6548,7 +6548,7 @@ export function SessionScreen({
             className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${
               zen
                 ? 'zen-footer'
-                : `${isSubagent ? '' : 'border-t border-dialog-edge'} bg-ink pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))]`
+                : `${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))]`
             } ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* Anchored to the footer's top edge, so it always clears the queue
@@ -6635,7 +6635,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border border-dialog-edge bg-input transition-colors focus-within:border-accent ${zen ? 'shadow-float' : ''} ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-none border border-field-edge bg-input transition-colors focus-within:border-accent ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   pastes={activePastes}

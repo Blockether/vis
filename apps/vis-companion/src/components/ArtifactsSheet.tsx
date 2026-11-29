@@ -325,7 +325,7 @@ function useArtifactPreview(source: Blob | null, enabled: boolean): string {
 const PEEK_TONE: Record<PreviewLine['kind'], string> = {
   heading: 'font-bold text-white',
   bullet: '',
-  quote: 'border-l border-dialog-edge pl-1',
+  quote: 'border-l border-edge-strong pl-1',
   code: 'font-mono',
   text: '',
 };
@@ -399,7 +399,7 @@ function Thumb({
   artifact: SessionArtifact;
   hasHistory: boolean;
 }) {
-  const box = 'h-24 sm:h-28 shrink-0 border-b border-dialog-edge';
+  const box = 'h-24 sm:h-28 shrink-0 border-b border-edge';
   const table = isTableMedia(artifact.mediaType, artifact.name);
   const subtitles = isSubtitleMedia(artifact.mediaType, artifact.name);
   const previewable =
@@ -470,14 +470,14 @@ function Thumb({
             {rows.map((row, rowAt) => (
               <span
                 key={rowAt}
-                className={`flex min-w-0 border-dialog-edge ${
-                  rowAt === 0 ? 'border-b font-bold text-white' : 'border-b/50'
+                className={`flex min-w-0 border-b ${
+                  rowAt === 0 ? 'border-edge-strong font-bold text-white' : 'border-edge'
                 }`}
               >
                 {Array.from({ length: columns }, (_, columnAt) => (
                   <span
                     key={columnAt}
-                    className="min-w-0 flex-1 truncate border-r border-dialog-edge px-1 py-0.5 last:border-r-0"
+                    className="min-w-0 flex-1 truncate border-r border-edge px-1 py-0.5 last:border-r-0"
                   >
                     {row[columnAt] ?? ''}
                   </span>
@@ -609,7 +609,7 @@ function Tile({
   onVersions: (artifact: SessionArtifact) => void;
 }) {
   const shell =
-    'flex min-h-11 w-full min-w-0 flex-col border border-dialog-edge bg-panel text-left';
+    'flex min-h-11 w-full min-w-0 flex-col border border-field-edge bg-panel text-left';
   const versions = artifact.versions ?? [];
   const body = (
     <>
@@ -677,7 +677,7 @@ function FilterStrip({
   onPick: (label: string) => void;
 }) {
   return (
-    <div className="flex min-h-9 shrink-0 items-stretch border-b border-dialog-edge bg-panel px-3 mouse:min-h-8 sm:px-4">
+    <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong bg-panel px-3 mouse:min-h-8 sm:px-4">
       <div
         role="group"
         aria-label="Filter artifacts by kind"

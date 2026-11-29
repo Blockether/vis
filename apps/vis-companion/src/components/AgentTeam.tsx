@@ -526,10 +526,10 @@ const PHONE_ROW = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-base
 const WIDE_ROW = 'grid w-full min-w-0 grid-cols-[var(--role)_min(var(--title),32%)_minmax(0,1fr)_var(--time)_7ch] items-baseline gap-x-3 px-3';
 
 // The hairline after a cell: in the middle of the gap, through the row inset, so the rows join it.
-const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-dialog-edge';
+const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-edge';
 
 // The TIME cell of a chart row also has the hairline before it, after the time bar.
-const TIME_RULES = `${CELL_RULE} before:absolute before:-inset-y-1 before:-left-1.5 before:w-px before:bg-dialog-edge`;
+const TIME_RULES = `${CELL_RULE} before:absolute before:-inset-y-1 before:-left-1.5 before:w-px before:bg-edge`;
 
 const FOCUS = 'rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent';
 
@@ -574,7 +574,7 @@ function GridLines({ total }: { total: number }) {
   return (
     <span aria-hidden className="pointer-events-none absolute inset-y-0" style={BAR_COLUMN}>
       {axisMarks(total).map((at) => (
-        <span key={at} className="absolute inset-y-0 w-px bg-dialog-edge/40" style={{ left: `${(at / total) * 100}%` }} />
+        <span key={at} className="absolute inset-y-0 w-px bg-edge" style={{ left: `${(at / total) * 100}%` }} />
       ))}
     </span>
   );
@@ -645,7 +645,7 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
 
 function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
   return (
-    <ul className="divide-y divide-dialog-edge/40" style={columnWidths(rows, leader)}>
+    <ul className="divide-y divide-edge" style={columnWidths(rows, leader)}>
       {leader && <PhoneLeaderRow leader={leader} now={now} />}
       {rows.map((agent) => {
         const role = agentRole(agent);
@@ -723,7 +723,7 @@ function WideAgentTable(props: TableProps) {
 function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   const times = leaderTimes(leader, now);
   return (
-    <li className={`border-b border-dialog-edge py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
+    <li className={`border-b border-edge py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
       <span className={`font-bold uppercase ${CELL_RULE} ${LEADER_INK}`}>{LEADER_ROLE}</span>
       <HoverNote className={`col-span-2 min-w-0 ${CELL_RULE}`} note={leader.note}>
         <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint">{leader.note ?? ''}</span>
@@ -755,7 +755,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
     <div style={widths} className="-mx-3 pb-1 sm:mx-0" data-team-chart>
       <div aria-hidden className={`pt-1 text-dialog-hint ${CHART_ROW}`}>
         <span className={CELL_RULE} />
-        <span className="relative h-[calc(1lh+0.25rem)] border-b border-dialog-edge/50"><AxisLabels total={total} /></span>
+        <span className="relative h-[calc(1lh+0.25rem)] border-b border-edge"><AxisLabels total={total} /></span>
         <span className={TIME_RULES} />
       </div>
       <div className={`relative ${CHART_TIME}`}>
@@ -807,7 +807,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
           })}
         </ul>
       </div>
-      <ul aria-label="Legend" className="border-t border-dialog-edge pt-1">
+      <ul aria-label="Legend" className="border-t border-edge-strong pt-1">
         {leader && (
           <li className={LEGEND_ROW} data-hover-note-frame>
             <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}</span>
@@ -884,7 +884,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   return placement === 'transcript' ? (
     <section
       aria-label="Subagents"
-      className="my-3 border border-dialog-edge font-mono text-meta text-white sm:text-ui"
+      className="my-3 border border-edge-strong font-mono text-meta text-white sm:text-ui"
       data-transcript-part
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
@@ -902,7 +902,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
           <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <TeamFold id={body} isOpen={isOpen} className="border-t border-dialog-edge px-3 sm:px-0">
+      <TeamFold id={body} isOpen={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
         {hasOpened && table}
       </TeamFold>
     </section>

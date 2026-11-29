@@ -145,7 +145,7 @@ function ItemMedia({ media }: { media: LiveCanvasMedia }) {
 function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
   const [isStarted, setIsStarted] = useState(false);
   const isVideo = media.kind === 'video';
-  const frame = `pointer-events-auto mt-2 block w-full border border-[var(--cv-edge)] ${
+  const frame = `pointer-events-auto mt-2 block w-full border border-field-edge ${
     isVideo ? 'aspect-video bg-black' : 'h-8'
   }`;
   if (isStarted) {
@@ -176,7 +176,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
     >
       <span
         aria-hidden="true"
-        className={`flex shrink-0 items-center justify-center border border-current transition-transform duration-150 group-hover/media:scale-110 motion-reduce:transition-none ${
+        className={`flex shrink-0 items-center justify-center border border-field-edge transition-transform duration-150 group-hover/media:scale-110 motion-reduce:transition-none ${
           isVideo ? 'size-9' : 'size-5'
         }`}
       >
@@ -254,7 +254,7 @@ function TalkMark({
     'origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
   const face = isOpen
     ? 'border-accent bg-accent text-accent-foreground'
-    : 'border-[var(--cv-edge)] bg-ink text-[color:var(--cv-ink)] hover:border-accent';
+    : 'border-field-edge bg-ink text-[color:var(--cv-ink)] hover:border-accent';
   if (!state) {
     return (
       <button
@@ -626,9 +626,7 @@ function Item({
         data-canvas-border={isBoxed ? card.border : undefined}
         className={`group/item relative text-left ${motion} ${ring} ${
           isBoxed ? 'border border-[var(--cv-edge)] bg-[var(--cv-fill)]' : ''
-        } ${isShape ? 'grid' : ''} ${
-          kind === 'note' ? '[filter:drop-shadow(2px_2px_0_var(--cv-edge))]' : ''
-        }`}
+        } ${isShape ? 'grid' : ''}`}
         style={style}
       >
         {isShape && <ShapeOutline card={card} box={box} isSelected={isSelected} />}

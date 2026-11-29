@@ -324,7 +324,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
   };
   return (
     <section
-      className="min-w-0 space-y-2 border-l-2 border-dialog-edge bg-panel-2 px-3 py-2"
+      className="min-w-0 space-y-2 border-l border-edge-strong bg-panel-2 px-3 py-2"
       aria-label={title ?? 'Thread'}
       data-thread-id={thread.id}
     >

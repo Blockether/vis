@@ -287,7 +287,7 @@ const HUMAN_INPUT_SEEDS: Record<string, Record<string, string>> = {
 function ParkedTranscript() {
   return (
     <section className="flex h-full min-h-0 flex-col bg-ink">
-      <header className="flex min-h-13 shrink-0 items-center gap-2 border-b border-dialog-edge bg-panel-2 px-3">
+      <header className="flex min-h-13 shrink-0 items-center gap-2 border-b border-edge-strong bg-panel-2 px-3">
         <span className="truncate font-mono text-ui text-white">vis · release</span>
         <span className="ml-auto shrink-0 font-mono text-chip text-dialog-hint">5ca90155</span>
       </header>

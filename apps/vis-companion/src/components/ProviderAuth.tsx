@@ -964,7 +964,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
   const apiKeyHint = flow.kind === 'api-key' ? apiKeyHintLine(flow.instructions) : null;
 
   return (
-    <div className="space-y-3 border border-accent/50 bg-panel-2 p-3">
+    <div className="space-y-3 border border-edge-strong bg-panel-2 p-3">
       <Text as="p" variant="heading">
         {flow.kind === 'api-key' || (flow.kind === 'pkce' && showManual)
           ? 'Finish sign-in'
@@ -972,7 +972,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       </Text>
 
       {flow.user_code && (
-        <p className="select-all break-all border border-dialog-edge bg-input px-3 py-2 text-center font-mono text-display font-bold tracking-[0.2em] text-accent-ink">
+        <p className="select-all break-all border border-field-edge bg-input px-3 py-2 text-center font-mono text-display font-bold tracking-[0.2em] text-accent-ink">
           {flow.user_code}
         </p>
       )}
@@ -1091,7 +1091,7 @@ export function ProviderNotice({
   if (!err && !note && !isFlowing) return null;
 
   return (
-    <div className="space-y-2 border-t border-dialog-edge p-3">
+    <div className="space-y-2 border-t border-edge-strong p-3">
       {err && <Banner kind="err">{err.text}</Banner>}
       {note && <Banner kind="ok">{note.text}</Banner>}
       {isFlowing && <ProviderFlowPanel key={auth.flow?.flow_id} auth={auth} />}
@@ -1505,7 +1505,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
 
   return (
     // No rows leave this div empty; hidden, it adds no second rule under its band's divider.
-    <div className="divide-y divide-dialog-edge empty:hidden">
+    <div className="divide-y divide-edge empty:hidden">
       {rows.map((provider) => {
         const status = providerStatusMark(provider);
         const authed = isProviderAuthed(provider);
@@ -1700,7 +1700,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 id={panelId}
                 role="region"
                 aria-label={`${provider.label} limits`}
-                className="space-y-2 border-t border-dialog-edge bg-panel-2 p-3"
+                className="space-y-2 border-t border-edge-strong bg-panel-2 p-3"
               >
                 <Text as="p" variant="section">
                   Limits

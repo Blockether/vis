@@ -291,7 +291,7 @@ const DiffBlock = memo(function DiffBlock({
   const rows = unifiedDiff(value);
   return (
     <div
-      className={`${compact ? 'my-2' : 'my-3'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-code-edge'}`}
+      className={`${compact ? 'my-2' : 'my-3'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-edge-strong'}`}
       aria-label="Unified diff"
     >
       {!frameless && (
@@ -428,7 +428,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
 
   return (
     <div
-      className={`relative overflow-hidden bg-code ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-code-edge'}`}`}
+      className={`relative overflow-hidden bg-code ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
@@ -687,7 +687,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         },
         blockquote: ({ children: quote }) => (
           <blockquote
-            className={`${compact ? 'my-2 pl-3' : 'my-3 pl-4'} border-l-2 border-answer-edge text-dialog-hint`}
+            className={`${compact ? 'my-2 pl-3' : 'my-3 pl-4'} border-l border-edge-strong text-dialog-hint`}
           >
             {quote}
           </blockquote>
@@ -698,7 +698,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         h1: ({ children: heading1 }) => (
           <h1
             aria-level={headingLevel}
-            className={`${heading('mb-1 mt-3 text-ui', 'mb-1.5 mt-4 text-subhead', 'mb-2 mt-6 text-head')} border-b-2 border-answer-edge pb-1 font-semibold tracking-[-0.015em] text-heading-1`}
+            className={`${heading('mb-1 mt-3 text-ui', 'mb-1.5 mt-4 text-subhead', 'mb-2 mt-6 text-head')} border-b border-edge-strong pb-1 font-semibold tracking-[-0.015em] text-heading-1`}
           >
             {heading1}
           </h1>
@@ -706,7 +706,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         h2: ({ children: heading2 }) => (
           <h2
             aria-level={headingLevel}
-            className={`${heading('mb-1 mt-3 text-ui', 'mb-1 mt-3.5 text-title', 'mb-1.5 mt-5 text-subhead')} border-b border-answer-edge pb-0.5 font-semibold tracking-[-0.01em] text-heading-2`}
+            className={`${heading('mb-1 mt-3 text-ui', 'mb-1 mt-3.5 text-title', 'mb-1.5 mt-5 text-subhead')} border-b border-edge-strong pb-0.5 font-semibold tracking-[-0.01em] text-heading-2`}
           >
             {heading2}
           </h2>
@@ -743,7 +743,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
             {heading6}
           </h6>
         ),
-        hr: () => <hr className={`${compact ? 'my-3' : 'my-5'} border-answer-edge`} />,
+        hr: () => <hr className={`${compact ? 'my-3' : 'my-5'} border-edge-strong`} />,
         // A task item shows its box in the marker column, as the TUI shows `[✓]`.
         li: ({ children: item, className }) => (
           <JustifiedProse
@@ -763,7 +763,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
               aria-checked={Boolean(checked)}
               aria-disabled="true"
               aria-label={checked ? 'Done' : 'Not done'}
-              className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-current ${checked ? 'bg-answer-edge' : 'opacity-70'}`}
+              className={`absolute left-0 top-[0.25lh] inline-flex size-[1.5ch] items-center justify-center border border-field-edge ${checked ? 'bg-accent text-accent-foreground' : 'opacity-70'}`}
             >
               {checked && <CheckIcon aria-hidden="true" className="size-full" />}
             </span>
@@ -868,7 +868,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
               <div
                 role="group"
                 aria-label={picture.name}
-                className={`${compact ? 'my-2' : 'my-3'} border border-code-edge bg-code px-3 py-2 font-mono text-meta text-code-foreground`}
+                className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 font-mono text-meta text-code-foreground`}
               >
                 <div className="font-semibold">
                   {attachmentId
@@ -895,7 +895,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
             role="region"
             aria-label="Table"
             tabIndex={0}
-            className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-code-edge`}
+            className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
           >
             {/* The table sits on the SAME step as the surrounding prose — hardcoding
                 `text-ui` made a tool result's table one step BIGGER than the compact
@@ -922,14 +922,14 @@ const MarkdownPiece = memo(function MarkdownPiece({
         // when every cell starts on the first line.
         td: ({ children: cell }) => (
           <td
-            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-t border-code-edge text-left align-top last:border-r-0`}
+            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-t border-edge text-left align-top last:border-r-0`}
           >
             {cell}
           </td>
         ),
         th: ({ children: cell }) => (
           <th
-            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-code-edge bg-code text-left align-top font-semibold last:border-r-0`}
+            className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top font-semibold last:border-r-0`}
           >
             {cell}
           </th>
@@ -1509,7 +1509,7 @@ const ToolCard = memo(function ToolCard({
       {/* Tool payloads retain the compact code/diff scale, below message prose. */}
       {wasOpened && (
         <div
-          className="min-w-0 overflow-hidden border-t border-code-edge bg-result px-2.5 py-1.5 text-meta text-code-result"
+          className="min-w-0 overflow-hidden border-t border-edge bg-result px-2.5 py-1.5 text-meta text-code-result"
         >
           <Markdown compact nested>
             {body}
@@ -1568,7 +1568,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
             <pre
               key={index}
               className={`m-0 whitespace-pre-wrap break-words font-mono${
-                index > 0 ? ' mt-1 border-t border-code-edge pt-1' : ''
+                index > 0 ? ' mt-1 border-t border-edge pt-1' : ''
               }`}
             >
               {resultBody(card)}
@@ -1685,7 +1685,7 @@ const CardGrid = memo(function CardGrid({
   // joined, some are not" - one run of work, one frame.
   return (
     <div
-      className={`grid grid-cols-[minmax(0,1fr)] gap-px${bare ? '' : ' overflow-hidden border border-dialog-edge bg-dialog-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
+      className={`grid grid-cols-[minmax(0,1fr)] gap-px${bare ? '' : ' overflow-hidden border border-edge-strong bg-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
       aria-label={`${cards.length} ${cards.length === 1 ? 'result' : 'results'}`}
     >
       {cards.map((card, cardIndex) => (
@@ -3250,7 +3250,7 @@ function DeliveredMessage({
   );
   return (
     <div
-      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-code-edge pt-2' : ''}`}
+      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
     >
       <UserMessageParts parts={parseUserMessage(deliveredText(message))} />
       {pictures.length > 0 && (
@@ -3278,7 +3278,7 @@ function DeliveredMessage({
       {chips.map((preview, previewIndex) => (
         <span
           key={previewIndex}
-          className="my-1 mr-1 inline-flex items-center gap-1 border border-code-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint"
+          className="my-1 mr-1 inline-flex items-center gap-1 border border-field-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint"
         >
           {`🖼 ${typeof preview.filename === 'string' ? preview.filename : 'image'}`}
         </span>
@@ -3313,7 +3313,7 @@ function DeliveredUserInputBand({
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className={`${RAIL_SPINE} border-l-2 border-you-role bg-code px-3 py-2 text-ui text-you-message-foreground mouse:text-title`}
+        className={`${RAIL_SPINE} border-l border-you-role bg-code px-3 py-2 text-ui text-you-message-foreground mouse:text-title`}
       >
         {messages.map((message, index) => (
           <DeliveredMessage
@@ -3990,7 +3990,7 @@ export function SpeechBlock({ text }: { text: string }) {
       <Disclosure isOpen={open} tone="caption" onClick={() => setOpen((was) => !was)}>
         Transcript
       </Disclosure>
-      <section className="border border-accent bg-panel">
+      <section className="border border-edge-strong bg-panel">
         {/* ONE band, and everything the reader can PRESS rides in it. The transport
             LEADS the row: the gesture comes before the shape it moves, and the clock
             it produces ends the row. */}
@@ -4084,7 +4084,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-3 border-l-2 border-warn-edge bg-warn-surface text-answer-foreground"
+      className="my-3 border-l border-warn-edge bg-warn-surface text-answer-foreground"
     >
       <div className="flex items-start gap-2.5 px-3 py-3">
         <span aria-hidden="true" className="mt-0.5 shrink-0 text-err">
@@ -4101,7 +4101,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       </div>
 
       {nextStep && (
-        <div className="border-t border-warn-edge px-3 py-2.5">
+        <div className="border-t border-edge px-3 py-2.5">
           <p className={`${PROSE} text-body font-medium text-answer-foreground`}>{nextStep}</p>
         </div>
       )}
@@ -4115,7 +4115,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       )}
 
       {hasFacts && (
-        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-warn-edge px-3 py-2 font-mono text-meta">
+        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-edge px-3 py-2 font-mono text-meta">
           {status && (
             <div>
               <dt className="inline text-dialog-hint">HTTP</dt>{' '}
@@ -4144,7 +4144,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       )}
 
       {hasDiagnostics && (
-        <div className="border-t border-warn-edge px-1">
+        <div className="border-t border-edge px-1">
           <Disclosure
             isOpen={diagnosticsOpen}
             tone="caption"
@@ -4231,7 +4231,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       return <ErrorBlockCard block={block} />;
     case 'attachment':
       return (
-        <div className="my-2 flex w-fit items-center gap-1.5 border border-dialog-edge bg-panel px-2.5 py-1.5 font-mono text-meta text-dialog-foreground">
+        <div className="my-2 flex w-fit items-center gap-1.5 border border-field-edge bg-panel px-2.5 py-1.5 font-mono text-meta text-dialog-foreground">
           <ArrowOutIcon />
           <span className="min-w-0 truncate">{block.name ?? 'Attachment'}</span>
           <small className="text-dialog-hint">{block.media_type}</small>
@@ -4239,7 +4239,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       );
     case 'notice':
       return (
-        <div className="my-2 border border-dialog-edge bg-panel px-2.5 py-2 font-mono text-meta text-dialog-hint">
+        <div className="my-2 border border-edge-strong bg-panel px-2.5 py-2 font-mono text-meta text-dialog-hint">
           {block.message}
         </div>
       );
@@ -5326,7 +5326,7 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
         ) : part.type === 'image' ? (
           <span
             key={part.key}
-            className="my-1 mr-1 inline-flex items-center gap-1 border border-code-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint first:mt-0"
+            className="my-1 mr-1 inline-flex items-center gap-1 border border-field-edge bg-code px-2 py-1 align-middle font-mono text-meta text-dialog-hint first:mt-0"
           >
             {part.summary}
           </span>
@@ -5339,13 +5339,13 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
           <details
             key={part.key}
             data-paste
-            className="group -mx-3 my-3 block max-w-none border-y border-code-edge bg-code text-code-foreground first:mt-0 last:mb-0"
+            className="group -mx-3 my-3 block max-w-none border-y border-edge-strong bg-code text-code-foreground first:mt-0 last:mb-0"
           >
             <summary className="cursor-pointer list-none px-3 py-2 font-mono text-meta font-semibold text-accent-ink marker:hidden [&::-webkit-details-marker]:hidden">
               <ChevronIcon className="mr-1.5 inline-block text-dialog-hint group-open:rotate-90" />
               {part.summary}
             </summary>
-            <pre className="max-h-[min(28rem,60dvh)] overflow-auto overscroll-contain border-t border-code-edge px-3 py-2 font-mono text-meta [tab-size:2]">
+            <pre className="max-h-[min(28rem,60dvh)] overflow-auto overscroll-contain border-t border-edge px-3 py-2 font-mono text-meta [tab-size:2]">
               <code>{part.content}</code>
             </pre>
           </details>
@@ -5469,7 +5469,7 @@ export const UserMessage = memo(function UserMessage({
           The rail carries on down the attachment blocks below. */}
       {requestKind === 'council' || hasBody ? (
         <div
-          className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l-2 border-you-role bg-code px-3 py-2 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l border-you-role bg-code px-3 py-2 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         >
           {councilNote !== undefined ? (
             <>

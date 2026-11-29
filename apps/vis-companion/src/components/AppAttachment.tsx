@@ -680,7 +680,7 @@ export function AppSurface({
       <section
         aria-label={title}
         data-app-frame={viewId}
-        className={`app-header-container flex min-w-0 flex-col bg-panel ${isPane ? 'min-h-0 flex-1' : 'border border-dialog-edge'}`}
+        className={`app-header-container flex min-w-0 flex-col bg-panel ${isPane ? 'min-h-0 flex-1' : 'border border-edge-strong'}`}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !event.defaultPrevented) {
             event.preventDefault();
@@ -710,16 +710,16 @@ export function AppSurface({
         )}
         {/* In a pane the log takes at most half of the frame and scrolls; the app keeps the rest. */}
         {logPanel && (
-          <div className={`border-t border-dialog-edge ${isPane ? 'flex max-h-[50%] min-h-0 flex-col' : ''}`}>{logPanel}</div>
+          <div className={`border-t border-edge-strong ${isPane ? 'flex max-h-[50%] min-h-0 flex-col' : ''}`}>{logPanel}</div>
         )}
         {/* A pane header is light like the app, so the app meets it without a rule, as in T3 Code. */}
         <div
-          className={`${isPane && !logPanel ? '' : 'border-t border-dialog-edge'} ${isPane ? 'flex min-h-0 flex-1 flex-col' : ''}`}
+          className={`${isPane && !logPanel ? '' : 'border-t border-edge-strong'} ${isPane ? 'flex min-h-0 flex-1 flex-col' : ''}`}
         >
           {body}
         </div>
         {footer && (
-          <footer className="border-t border-dialog-edge bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
+          <footer className="border-t border-edge-strong bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
             {footer}
           </footer>
         )}

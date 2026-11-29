@@ -92,7 +92,7 @@ export function SessionSearchDialog({
   return (
     <Modal onDismiss={onClose} size="split">
       <DialogFrame title="Search sessions" onClose={onClose} closeLabel="Close search">
-        <div className="shrink-0 border-b border-dialog-edge px-3 py-3 sm:px-4">
+        <div className="shrink-0 border-b border-edge-strong px-3 py-3 sm:px-4">
           <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
           {scope && <div className="mt-3">{scope}</div>}
         </div>
@@ -112,7 +112,7 @@ export function SessionSearchDialog({
             {/* On narrow dialogs, show messages below the sessions only while searching.
                 Wide dialogs always show both panes side by side. */}
             <div
-              className={`${query.trim() ? 'flex' : 'hidden'} h-[45%] min-h-0 min-w-0 shrink-0 flex-col border-t border-dialog-edge @min-[40rem]/search:flex @min-[40rem]/search:h-auto @min-[40rem]/search:flex-1 @min-[40rem]/search:border-t-0 @min-[40rem]/search:border-l`}
+              className={`${query.trim() ? 'flex' : 'hidden'} h-[45%] min-h-0 min-w-0 shrink-0 flex-col border-t border-edge-strong @min-[40rem]/search:flex @min-[40rem]/search:h-auto @min-[40rem]/search:flex-1 @min-[40rem]/search:border-t-0 @min-[40rem]/search:border-l`}
             >
               {messages}
             </div>

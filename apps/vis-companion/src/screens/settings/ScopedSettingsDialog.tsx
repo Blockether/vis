@@ -121,7 +121,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       onOpenSettings={setting.decided_in && canOpen(setting.decided_in) ? openSettings : undefined} />
   ));
   const rows = (group: ToggleGroup) => group.toggles.length > 0 && (
-    <div className="divide-y divide-dialog-edge">{group.toggles.map((toggle) => row(toggle))}</div>
+    <div className="divide-y divide-edge">{group.toggles.map((toggle) => row(toggle))}</div>
   );
   const clearSearch = () => {
     setSearch('');
@@ -136,7 +136,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       <DialogFrame title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
         subtitle={scope === 'session' ? undefined : label ?? data?.label ?? target_id} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
-          <div className="sticky top-0 z-10 border-b border-dialog-edge bg-panel-2 px-3 py-3 sm:px-4">
+          <div className="sticky top-0 z-10 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
             <Input
               ref={searchInput}
               type="search"
@@ -186,7 +186,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             // A search opens every band again, so a folded band cannot hide a match.
             <SettingsBandsOpen.Provider value={bandsOpen || Boolean(needle)}>
             {/* `divide-y` rules only between bands, so the last band gets its own rule and does not look open. */}
-            <div className="divide-y divide-dialog-edge [&>:last-child]:border-b [&>:last-child]:border-dialog-edge">
+            <div className="divide-y divide-edge [&>:last-child]:border-b [&>:last-child]:border-edge">
               {groups.filter((group) => !isExtensionGroup(group) && group !== tools).map((group) => <SettingsPanel key={needle ? `${group.id}:search` : group.id} title={group.title} note={appliesNote(group.toggles)} headingLevel={3}>
                 {rows(group)}
               </SettingsPanel>)}

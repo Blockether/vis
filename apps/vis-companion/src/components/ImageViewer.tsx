@@ -414,7 +414,7 @@ export function ImageViewer({
       {error && (
         <div
           role="alert"
-          className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto max-w-lg border border-warn-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
+          className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
         >
           {error}
         </div>
@@ -471,7 +471,7 @@ export function ImageViewer({
         </div>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 z-20 border-t border-dialog-edge bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
+      <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
         <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
           <div
             className="flex shrink-0 items-center gap-3.5 mouse:gap-2"

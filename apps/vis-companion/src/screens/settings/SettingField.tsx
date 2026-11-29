@@ -176,7 +176,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
   const [isOpen, setOpen] = useState(isAdded);
   const bodyId = useId();
   return (
-    <div className="border border-dialog-edge">
+    <div className="border border-edge-strong">
       <Disclosure
         isOpen={isOpen}
         aria-controls={isOpen ? bodyId : undefined}
@@ -190,7 +190,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && <span className="ms-auto shrink-0 tabular-nums">{index + 1} / {count}</span>}
       </Disclosure>
       {isOpen && (
-        <div id={bodyId} className="space-y-2 border-t border-dialog-edge p-3">
+        <div id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
           {children}
         </div>
       )}

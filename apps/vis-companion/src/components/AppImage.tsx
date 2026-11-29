@@ -35,7 +35,7 @@ function pictureBox(picture: LivePicture): CSSProperties | undefined {
 }
 
 const PICTURE = 'block h-full w-full object-contain';
-const PLATE = 'max-w-full overflow-hidden border border-dialog-edge bg-panel-2';
+const PLATE = 'max-w-full overflow-hidden border border-field-edge bg-panel-2';
 const CAPTION = 'font-mono text-meta font-bold uppercase tracking-wide text-dialog-hint';
 
 /**
@@ -152,7 +152,7 @@ function Swipe({ node, before }: { node: LiveImageNode; before: LivePicture }) {
       />
       <span
         aria-hidden
-        className="pointer-events-none absolute top-1/2 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center border-2 border-accent bg-panel text-accent-ink shadow app-focus-ring"
+        className="pointer-events-none absolute top-1/2 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center border border-field-edge bg-panel text-accent-ink app-focus-ring"
         style={{ left: `${position}%` }}
       >
         <SwipeHandleIcon className="size-4" />

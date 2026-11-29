@@ -85,7 +85,7 @@ export function DiagnosticsPanel({
         <>
           <dl
             aria-label="Application diagnostics"
-            className="grid grid-cols-2 gap-px bg-dialog-edge"
+            className="grid grid-cols-2 gap-px bg-edge"
           >
             <DiagnosticFact label="Version" value={APP_VERSION} />
             <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />

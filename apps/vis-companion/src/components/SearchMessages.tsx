@@ -67,7 +67,7 @@ export function SearchMessages({
       aria-label="Matching messages"
       className={`flex min-h-0 min-w-0 flex-col bg-page ${className}`}
     >
-      <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-dialog-edge py-1.5 pl-4 pr-2 mouse:min-h-9 mouse:py-1">
+      <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-edge-strong py-1.5 pl-4 pr-2 mouse:min-h-9 mouse:py-1">
         <h2 className="min-w-0 flex-1 truncate font-mono text-body font-bold text-dialog-foreground">
           <Highlighted text={title} terms={terms} />
         </h2>

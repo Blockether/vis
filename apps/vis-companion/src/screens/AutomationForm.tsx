@@ -72,7 +72,7 @@ function Choices({ label, children }: { label: string; children: ReactNode }) {
     <div
       role="group"
       aria-label={label}
-      className="grid grid-cols-1 gap-px border border-dialog-edge bg-dialog-edge"
+      className="grid grid-cols-1 gap-px border border-edge-strong bg-edge"
     >
       {children}
     </div>
@@ -100,10 +100,10 @@ function TriggerFields({
   onRemove?: () => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="space-y-3 border border-dialog-edge p-3">
+    <div role="group" aria-label={label} className="space-y-3 border border-edge-strong p-3">
       {(isKindShown || onRemove) && (
         // The kind is the card's own head: one segmented strip across the full width.
-        <div className="-mx-3 -mt-3 flex items-stretch border-b border-dialog-edge">
+        <div className="-mx-3 -mt-3 flex items-stretch border-b border-edge-strong">
           {isKindShown && (
             <div
               role="radiogroup"
@@ -121,7 +121,7 @@ function TriggerFields({
                     disabled={busy || (option.value === 'webhook' && isWebhookTaken)}
                     onClick={() => !isOn && onChange({ kind: option.value })}
                     className={`min-h-8 min-w-0 flex-1 truncate px-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7 ${
-                      index > 0 ? 'border-l border-dialog-edge' : ''
+                      index > 0 ? 'border-l border-field-edge' : ''
                     } ${
                       isOn
                         ? 'bg-accent font-bold text-accent-foreground'
@@ -135,7 +135,7 @@ function TriggerFields({
             </div>
           )}
           {onRemove && (
-            <span className="ml-auto grid w-9 shrink-0 place-items-center border-l border-dialog-edge mouse:w-8">
+            <span className="ml-auto grid w-9 shrink-0 place-items-center border-l border-edge mouse:w-8">
               <IconButton
                 label={`Remove ${label.toLowerCase()}`}
                 variant="remove"
@@ -326,7 +326,7 @@ function ReviewRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-dialog-edge py-2 last:border-b-0">
+    <div className="flex items-start justify-between gap-3 border-b border-edge py-2 last:border-b-0">
       <div className="min-w-0 space-y-1">
         <dt className="font-mono text-meta text-dialog-hint">{label}</dt>
         <dd className="whitespace-pre-wrap break-words font-mono text-body text-white">
@@ -432,13 +432,13 @@ export function AutomationForm({
         else next();
       }}
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-dialog-edge px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-strong px-3 py-2">
         <h2 className="min-w-0 break-words font-mono text-body font-semibold text-white">{title}</h2>
         <CloseButton label="Cancel" disabled={busy} onClick={cancel} />
       </div>
       <ol
         aria-label="Steps"
-        className="flex shrink-0 justify-between gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-dialog-edge px-3 font-mono text-meta [scrollbar-width:none]"
+        className="flex shrink-0 justify-between gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-edge-strong px-3 font-mono text-meta [scrollbar-width:none]"
       >
         {STEPS.map((item, index) => (
           <li key={item.id}>
@@ -657,7 +657,7 @@ export function AutomationForm({
           </>
         )}
         {input && (
-          <dl aria-label="Review" className="border border-dialog-edge px-3">
+          <dl aria-label="Review" className="border border-edge-strong px-3">
             <ReviewRow label="When it runs" busy={busy} onChange={() => goTo('when')}>
               {input.triggers.map((trigger) => triggerLabel(trigger)).join('\n')}
             </ReviewRow>
@@ -713,7 +713,7 @@ export function AutomationForm({
           <div
             role="group"
             aria-label="Step actions"
-            className="flex shrink-0 items-center gap-3 border-t border-dialog-edge p-3"
+            className="flex shrink-0 items-center gap-3 border-t border-edge-strong p-3"
           >
             {at > 0 && (
               <Button type="button" variant="secondary" disabled={busy} onClick={() => go(at - 1)}>

@@ -94,7 +94,7 @@ export function SettingsColumn({
     // Separate panels inside the column; the settings grid separates columns.
     // Side by side, the last band also gets a rule, so it does not look open at the end.
     // Stacked, the grid rule follows the column. No trailing rule above the bottom safe area.
-    <div className="min-w-0 divide-y divide-dialog-edge sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overscroll-contain sm:[&>:last-child]:border-b sm:[&>:last-child]:border-dialog-edge">
+    <div className="min-w-0 divide-y divide-edge sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overscroll-contain sm:[&>:last-child]:border-b sm:[&>:last-child]:border-edge-strong">
       {children}
     </div>
   );
@@ -120,7 +120,7 @@ export function SettingsColumn({
   );
   return (
     <section className="flex min-w-0 flex-col sm:min-h-0">
-      <header className="min-w-0 shrink-0 border-b border-dialog-edge bg-level-machine">
+      <header className="min-w-0 shrink-0 border-b border-edge-strong bg-level-machine">
         <SettingsHeader action={action} disclosure={fold}>
           {titleBlock}
         </SettingsHeader>
@@ -299,7 +299,7 @@ export function SettingsPanel({
       {/* A visible body owns one header divider; an empty body adds no second rule.
           A closed fold removes the body, so its content is not on the page. */}
       {(!fold || fold.isOpen) && (
-        <div className="overflow-hidden divide-y divide-dialog-edge border-t border-dialog-edge empty:hidden">
+        <div className="overflow-hidden divide-y divide-edge border-t border-edge-strong empty:hidden">
           {children}
         </div>
       )}
@@ -327,7 +327,7 @@ export function SettingsLoading({ headingLevel }: { headingLevel?: 3 | 4 }) {
       {/* `bg-panel-2` equals `bg-panel` in the shipped themes, so plain
           tinted blocks were an invisible skeleton — a blank hole where
           the settings should be. Bars are drawn in `--color-muted`. */}
-      <div className="space-y-px bg-dialog-edge" role="status" aria-live="polite" aria-label="Loading settings">
+      <div className="space-y-px bg-edge" role="status" aria-live="polite" aria-label="Loading settings">
         <div className="bg-panel px-4 py-2">
           <Text as="p" variant="description">
             Loading settings…

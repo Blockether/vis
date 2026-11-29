@@ -381,7 +381,7 @@ export function ProjectFolderSheet({
       )}
 
       <div
-        className={`flex shrink-0 flex-col gap-2 border-b border-dialog-edge bg-panel-2 py-2 ${SHEET_EDGE}`}
+        className={`flex shrink-0 flex-col gap-2 border-b border-edge-strong bg-panel-2 py-2 ${SHEET_EDGE}`}
         onMouseDown={holdField}
       >
         <div className={LOCATION_FIELD}>
@@ -522,7 +522,7 @@ export function ProjectFolderSheet({
 
       {/* The commit stands in the panel's own footer, outside the scrolling list, so it
           stays on screen while the rows scroll and above a raised keyboard. */}
-      <footer className={`shrink-0 border-t border-dialog-edge bg-panel py-2 ${SHEET_EDGE}`}>
+      <footer className={`shrink-0 border-t border-edge-strong bg-panel py-2 ${SHEET_EDGE}`}>
         <Button
           className="flex w-full min-w-0 items-center justify-center gap-1.5"
           disabled={saving || !target || alreadyProject}

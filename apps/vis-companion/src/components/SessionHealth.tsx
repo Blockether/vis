@@ -100,7 +100,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
         </span>
       </div>
 
-      <div className="mt-4 border-t border-dialog-edge py-2.5">
+      <div className="mt-4 border-t border-edge-strong py-2.5">
         {estimatedInput !== undefined ? (
           <>
             <Disclosure

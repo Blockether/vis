@@ -737,7 +737,7 @@ export function LiveCanvas({
             <div
               role="group"
               aria-label="Canvas comments"
-              className="pointer-events-auto flex max-w-full flex-wrap items-center border border-edge-strong bg-ink"
+              className="pointer-events-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
             >
               <Button
                 variant="quiet"
@@ -780,7 +780,7 @@ export function LiveCanvas({
             <div
               role="group"
               aria-label="Canvas camera"
-              className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-edge-strong bg-ink"
+              className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
             >
               <IconButton label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
                 <MinusIcon className="size-3" />

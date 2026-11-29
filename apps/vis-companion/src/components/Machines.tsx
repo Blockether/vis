@@ -628,7 +628,7 @@ export function MachineRows({
   if (kept.size !== keptPanels.size || [...kept].some((key) => !keptPanels.has(key)))
     setKeptPanels(kept);
   return (
-    <div className="divide-y divide-dialog-edge">
+    <div className="divide-y divide-edge">
       {conns.map((conn, index) => {
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
@@ -806,7 +806,7 @@ export function MachineRows({
               <div
                 id={panelId}
                 hidden={!isOpen}
-                className={`min-w-0 ${isFleet ? 'border-l border-dialog-edge' : ''}`}
+                className={`min-w-0 ${isFleet ? 'border-l border-edge-strong' : ''}`}
               >
                 {renderPanel(conn)}
               </div>
@@ -847,7 +847,7 @@ function ScannerOpening({ onCancel }: { onCancel: () => void }) {
           <p className="font-mono text-ui text-white">Opening the scanner…</p>
         </div>
       </div>
-      <div className="border-t border-dialog-edge bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
+      <div className="border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
         <Button variant="secondary" className="w-full" onClick={onCancel}>
           Cancel
         </Button>
@@ -1033,11 +1033,11 @@ function PairingProgress({
   const plural = run.candidates.length === 1 ? 'address' : 'addresses';
   return (
     <div
-      className="mt-3 overflow-hidden border border-dialog-edge bg-panel"
+      className="mt-3 overflow-hidden border border-edge-strong bg-panel"
       role="status"
       aria-live="polite"
     >
-      <header className="flex items-center gap-2 border-b border-dialog-edge bg-panel-2 px-3 py-2.5">
+      <header className="flex items-center gap-2 border-b border-edge-strong bg-panel-2 px-3 py-2.5">
         <span className={PROBE_MARK}>
           <Spinner tone="accent" />
         </span>
@@ -1054,7 +1054,7 @@ function PairingProgress({
           Stop
         </Button>
       </header>
-      <ul className="divide-y divide-dialog-edge">
+      <ul className="divide-y divide-edge">
         {run.candidates.map((probe) => {
           const view = candidateView(probe);
           return (
@@ -1087,7 +1087,7 @@ function PairStep({ n, title, children }: { n: number; title: string; children: 
   return (
     <li
       className={`grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 ${
-        n > 1 ? '@3xl:border-l @3xl:border-dialog-edge @3xl:pl-6' : ''
+        n > 1 ? '@3xl:border-l @3xl:border-edge-strong @3xl:pl-6' : ''
       }`}
     >
       <span
@@ -1131,7 +1131,7 @@ export function PairCommand({ value, isInline = false }: { value: string; isInli
     return <code className="font-mono text-accent-ink">{value}</code>;
   }
   return (
-    <div className="flex items-center gap-2 border border-dialog-edge bg-input py-1 pl-3 pr-1">
+    <div className="flex items-center gap-2 border border-field-edge bg-input py-1 pl-3 pr-1">
       {/* A narrow column wraps the command, and a browser will break a word at the
           hyphen inside `--require-token`; a flag torn in two is a different flag. Each
           word is one unbreakable box, so the line only ever wraps between words. */}
@@ -1400,9 +1400,9 @@ export function AddMachine({
             </Button>
           </PairChoice>
           <div aria-hidden="true" className="flex items-center gap-3">
-            <span className="h-px flex-1 bg-dialog-edge" />
+            <span className="h-px flex-1 bg-edge-strong" />
             <Text variant="meta">or</Text>
-            <span className="h-px flex-1 bg-dialog-edge" />
+            <span className="h-px flex-1 bg-edge-strong" />
           </div>
           <PairChoice title="I have a pairing link">
             <Text as="p" variant="description">

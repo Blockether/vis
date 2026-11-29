@@ -268,7 +268,7 @@ export function PenToolbar({
     <div
       role="group"
       aria-label="Drawing tools"
-      className={`flex flex-col items-center gap-2 rounded-none border border-dialog-edge bg-panel px-0 py-1 sm:p-1 ${className}`}
+      className={`flex flex-col items-center gap-2 rounded-none border border-dialog-edge bg-panel px-0 py-1 shadow-float sm:p-1 ${className}`}
     >
       {PEN_COLORS.map((pen) => (
         <button
@@ -280,8 +280,8 @@ export function PenToolbar({
           aria-pressed={color === pen.token}
         >
           <span
-            className={`size-7 rounded-none border-2 ${pen.className} ${
-              color === pen.token ? 'border-accent' : 'border-edge-strong'
+            className={`size-7 rounded-none border border-field-edge ${pen.className} ${
+              color === pen.token ? 'ring-2 ring-accent' : ''
             }`}
           />
         </button>

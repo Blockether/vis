@@ -91,7 +91,7 @@ export function ProviderLimitReset({
     <div
       ref={group}
       tabIndex={-1}
-      className="border-t border-dialog-edge pt-3 font-mono text-ui text-dialog-foreground"
+      className="border-t border-edge-strong pt-3 font-mono text-ui text-dialog-foreground"
       aria-label="Codex limit resets"
       role="group"
     >

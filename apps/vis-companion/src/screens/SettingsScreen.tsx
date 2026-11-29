@@ -359,7 +359,7 @@ export function SettingsDialog({
     // holds two columns of settings side by side; the height is every dialog's.
     <Modal size="wide" onDismiss={onClose}>
       <DialogFrame title="Settings" onClose={onClose}>
-        <div className="sticky top-0 z-10 shrink-0 border-b border-dialog-edge bg-panel-2 px-3 py-3 sm:px-4">
+        <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
           <Input
             ref={searchInput}
             type="search"
@@ -386,7 +386,7 @@ export function SettingsDialog({
             column a 1500px empty gutter: scrolling to a machine's Sandbox panel dragged
             Theme off the top of the screen for no reason. Below `sm:` the halves stack
             and the dialog body is the one scroller again. */}
-        <div className="grid min-w-0 grid-cols-1 divide-y divide-dialog-edge sm:min-h-0 sm:flex-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
+        <div className="grid min-w-0 grid-cols-1 divide-y divide-edge-strong sm:min-h-0 sm:flex-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
           <SettingsColumn
             title="Machines"
             action={
@@ -469,7 +469,7 @@ export function SettingsDialog({
               </SettingsPanel>
             )}
             {hiddenMachines.length > 0 && (
-              <Text as="p" role="status" variant="meta" className="border-t border-dialog-edge px-3 py-3 sm:px-4">
+              <Text as="p" role="status" variant="meta" className="border-t border-edge px-3 py-3 sm:px-4">
                 Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
               </Text>
             )}
@@ -494,7 +494,7 @@ export function SettingsDialog({
                 No application settings match “{search.trim()}”.
               </Text>
             )}
-            <div className="min-w-0 divide-y divide-dialog-edge bg-panel empty:hidden">
+            <div className="min-w-0 divide-y divide-edge bg-panel empty:hidden">
               {/* Only the desktop app has this state: Vis on this computer and its update. */}
               {local.engine && isEngineShown && (
                 <div className="px-3 py-3 sm:px-4">
@@ -536,7 +536,7 @@ export function SettingsDialog({
             </div>
             {isThemeShown && (
               <SettingsPanel title="Theme">
-                <div className="grid grid-cols-1 gap-px bg-dialog-edge">
+                <div className="grid grid-cols-1 gap-px bg-edge">
                   {/* NO MODE COLUMN. Every theme is named `Blockether Light`, `Solarized
                       Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
                       of its own row six times down the list. The name is the whole answer. */}

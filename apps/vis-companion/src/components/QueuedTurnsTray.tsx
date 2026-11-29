@@ -75,7 +75,7 @@ export function QueuedTurnsTray({
   return (
     <>
       {paused && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-none border border-warn-strong bg-warn-surface px-2.5 py-1.5 font-mono text-meta text-warn">
+        <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-none border border-edge-strong bg-warn-surface px-2.5 py-1.5 font-mono text-meta text-warn">
           <span className="size-1.5 shrink-0 bg-warn-strong" aria-hidden="true" />
           <span className="font-bold text-warn">Queue paused</span>
           <span className="min-w-0 flex-1 truncate">
@@ -101,8 +101,8 @@ export function QueuedTurnsTray({
 
       {/* The queue shares the composer's flat square frame above the dock. */}
       {queued.length > 0 && (
-        <div className="mb-1.5 overflow-clip rounded-none border border-dialog-edge bg-panel">
-          <div className="flex items-center gap-1.5 border-b border-dialog-edge bg-dialog-title px-2.5 py-1 font-mono text-meta font-bold text-dialog-title-foreground">
+        <div className="mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
+          <div className="flex items-center gap-1.5 border-b border-edge-strong bg-dialog-title px-2.5 py-1 font-mono text-meta font-bold text-dialog-title-foreground">
             QUEUED · {queued.length}
             {/* Primary brings its own ink pair; the page ink vanishes on the dark band. */}
             {/* User decision: one markable row has its own button, so this one starts at two. */}
@@ -136,7 +136,7 @@ export function QueuedTurnsTray({
                   <div
                     key={item.turnId}
                     role="listitem"
-                    className={`flex items-center gap-2 border-t border-dialog-edge px-2.5 py-0.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex items-center gap-2 border-t border-edge px-2.5 py-0.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none${isBusy ? ' opacity-50' : ''}`}
                   >
                     <span className="shrink-0 font-mono text-ui font-bold text-accent-ink">
                       #{index + 1}

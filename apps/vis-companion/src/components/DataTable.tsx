@@ -222,11 +222,11 @@ const VIEW_FRACTION = 0.6;
 
 /** A CSV is a document: one neutral paper, one typeface, and one ink. */
 const SHEET = 'bg-panel';
-const HEAD_CELL = 'sticky top-0 z-10 h-[30px] border-b border-code-edge bg-code p-0 align-middle';
-const BODY_CELL = 'h-[26px] border-b border-code-edge p-0 align-middle';
+const HEAD_CELL = 'sticky top-0 z-10 h-[30px] border-b border-edge-strong bg-code p-0 align-middle';
+const BODY_CELL = 'h-[26px] border-b border-edge p-0 align-middle';
 
 /** The `│` of the TUI grid: every column but the first carries its own rule. */
-const COLUMN_RULE = 'border-l border-code-edge';
+const COLUMN_RULE = 'border-l border-edge';
 
 /** The caption's plain phrase: `3 rows, 2 columns, 64 B`. */
 export function tableShape(rows: number, cols: number, size: string): string {
@@ -408,9 +408,9 @@ export const DataTable = memo(function DataTable({
 
   return (
     <div
-      className={`${fill ? 'h-full w-full' : `${compact ? 'my-2' : 'my-3'} w-fit max-w-full`} flex max-h-full min-h-0 flex-col overflow-hidden font-mono text-meta text-code-foreground [-webkit-text-size-adjust:none] [text-size-adjust:none] ${SHEET} ${frameless ? '' : 'border border-code-edge'}`}
+      className={`${fill ? 'h-full w-full' : `${compact ? 'my-2' : 'my-3'} w-fit max-w-full`} flex max-h-full min-h-0 flex-col overflow-hidden font-mono text-meta text-code-foreground [-webkit-text-size-adjust:none] [text-size-adjust:none] ${SHEET} ${frameless ? '' : 'border border-edge-strong'}`}
     >
-      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-b border-code-edge bg-panel px-2 py-1.5">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge-strong bg-panel px-2 py-1.5">
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           {isNameShown ? <span className="min-w-0 truncate font-semibold text-white">{label}</span> : null}
           <span className="shrink-0 text-dialog-hint">{shape}</span>
@@ -424,7 +424,7 @@ export const DataTable = memo(function DataTable({
       </div>
 
       {cell !== null && (
-        <div className="flex items-start gap-2 border-b border-code-edge bg-panel-2 px-2 py-1.5">
+        <div className="flex items-start gap-2 border-b border-edge bg-panel-2 px-2 py-1.5">
           <span className="shrink-0 pt-0.5 text-chip text-dialog-hint">
             {`${header[cell.col] ?? ''}, row ${cell.row + 1}`}
           </span>
@@ -442,7 +442,7 @@ export const DataTable = memo(function DataTable({
       )}
 
       {paged && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-code-edge bg-panel px-2 py-1">
+        <div className="flex flex-wrap items-center gap-2 border-b border-edge bg-panel px-2 py-1">
           <label className="flex shrink-0 items-center gap-1 text-ui text-code-foreground">
             Rows
             <Select
@@ -503,7 +503,7 @@ export const DataTable = memo(function DataTable({
           >
             <thead>
               <tr>
-                <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-code-edge`}>
+                <th scope="col" className={`${HEAD_CELL} left-0 z-20 border-r border-edge`}>
                   <button
                     type="button"
                     tabIndex={-1}
@@ -558,7 +558,7 @@ export const DataTable = memo(function DataTable({
                     className={picked ? 'bg-panel-2' : 'mouse:hover:text-accent-ink'}
                   >
                     <td
-                      className={`${BODY_CELL} sticky left-0 z-10 border-r border-code-edge ${picked ? 'bg-panel-2' : 'bg-panel'}`}
+                      className={`${BODY_CELL} sticky left-0 z-10 border-r border-edge ${picked ? 'bg-panel-2' : 'bg-panel'}`}
                     >
                       <button
                         type="button"
@@ -612,7 +612,7 @@ export const DataTable = memo(function DataTable({
         {sheet.overflowX && (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-y-0 right-0 w-6 border-r border-code-edge bg-gradient-to-l from-panel to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 w-6 border-r border-edge bg-gradient-to-l from-panel to-transparent"
           />
         )}
       </div>

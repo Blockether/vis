@@ -112,7 +112,7 @@ export function McpAppFrame({
     // A frame keeps its mode: a new mode is a new frame (`McpAppAttachment`).
   }, [client, sid, envelope, iterationId, index, mode]);
 
-  const border = envelope.prefers_border ? 'border border-hairline' : '';
+  const border = envelope.prefers_border ? 'border border-edge-strong' : '';
   return (
     <div className={`flex min-h-0 min-w-0 flex-col ${mode === 'fullscreen' ? 'flex-1' : ''}`}>
       <iframe
@@ -126,7 +126,7 @@ export function McpAppFrame({
         style={mode === 'inline' ? { height } : undefined}
       />
       {consent && (
-        <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-2 border-t border-hairline px-2 py-1.5">
+        <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-2 border-t border-edge-strong px-2 py-1.5">
           <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted" title={consent.text}>
             Send “{consent.text}”?
           </span>

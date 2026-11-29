@@ -313,7 +313,7 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
   picture.setAttribute('aria-hidden', 'true');
   if (ids.length > 1) {
     const badge = document.createElement('span');
-    badge.className = 'absolute right-2 top-1 border border-accent bg-panel px-2 font-mono text-meta font-bold text-accent-ink';
+    badge.className = 'absolute right-2 top-1 border border-field-edge bg-panel px-2 font-mono text-meta font-bold text-accent-ink';
     badge.textContent = `${ids.length} sessions`;
     picture.append(badge);
   }
@@ -356,7 +356,6 @@ export const SessionRow = memo(function SessionRow({
   location,
   draft,
   conn,
-  needle,
   commands,
   deletion,
   isOpen = false,
@@ -660,7 +659,7 @@ export const SessionRow = memo(function SessionRow({
             }
           : undefined
       }
-      className={`${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} [&+&]:border-t ${needle ? '[&+&]:border-dialog-hint' : '[&+&]:border-edge'} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
+      className={`${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} [&+&]:border-t [&+&]:border-edge ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}
@@ -1026,7 +1025,7 @@ export function SessionStatsPanel({
 
   return (
     <div
-      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-dialog-edge bg-panel-2 py-4 font-mono ${LIST_EDGE} ${LIST_EDGE_END}`}
+      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-4 font-mono ${LIST_EDGE} ${LIST_EDGE_END}`}
     >
       {phase === 'loading' && (
         <p role="status" className="text-ui text-dialog-hint">
@@ -1046,7 +1045,7 @@ export function SessionStatsPanel({
       {phase === 'ready' && usage && (
         <>
           <SessionHealth snapshot={usage.health} />
-          <h3 className="border-t border-dialog-edge pt-4 text-title font-bold text-white">
+          <h3 className="border-t border-edge-strong pt-4 text-title font-bold text-white">
             Session totals
           </h3>
           <p className="mt-1 text-ui text-dialog-hint">
@@ -1066,7 +1065,7 @@ export function SessionStatsPanel({
             <Stat label="Tool failures" value={compactCount(usage.tool_failure_count)} />
           </dl>
           {usage.subagents && (
-            <section aria-label="Subagents" className="mt-4 border-t border-dialog-edge pt-4">
+            <section aria-label="Subagents" className="mt-4 border-t border-edge-strong pt-4">
               <h3 className="text-title font-bold text-white">Subagents</h3>
               <p className="mt-1 text-ui text-dialog-hint">
                 Every subagent below this session, at any depth.
@@ -1084,7 +1083,7 @@ export function SessionStatsPanel({
             </section>
           )}
           {usage.extensions && (
-            <section aria-label="Extensions" className="mt-4 border-t border-dialog-edge pt-4">
+            <section aria-label="Extensions" className="mt-4 border-t border-edge-strong pt-4">
               <h3 className="text-title font-bold text-white">Extensions</h3>
               <p className="mt-1 text-ui text-dialog-hint">
                 Every extension child session below this session, at any depth.
@@ -1099,13 +1098,13 @@ export function SessionStatsPanel({
             </section>
           )}
           {(usage.subagents || usage.extensions) && (
-            <dl className="mt-4 border-t border-dialog-edge pt-4">
+            <dl className="mt-4 border-t border-edge-strong pt-4">
               <Stat label="Total cost" value={formatUsd(usage.total_cost_usd)} />
             </dl>
           )}
           <dl
             aria-label="Prompt cache"
-            className="mt-2.5 grid grid-cols-2 gap-3 border-t border-dialog-edge/40 pt-2"
+            className="mt-2.5 grid grid-cols-2 gap-3 border-t border-edge pt-2"
           >
             <CacheStat
               label="Cached input"
@@ -1126,7 +1125,7 @@ export function SessionStatsPanel({
               }
             />
           </dl>
-          <dl className="mt-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-dialog-edge/40 pt-2">
+          <dl className="mt-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-edge pt-2">
             {/* `/usage` names the model the session actually RAN on, but only
                 once a turn has finished stamping it — a live session's newest
                 turn has none. The pin (list row) and the state's root model are

@@ -35,13 +35,13 @@ export function ComposerPayloadShelf({
       {comments.length > 0 && (
         <div
           aria-label="Comments"
-          className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-dialog-edge px-1.5 py-1 [scrollbar-width:thin]"
+          className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1 [scrollbar-width:thin]"
         >
           {comments.map((comment) => (
             <span
               key={comment.key}
               title={comment.detail ? `${comment.label}: ${comment.detail}` : comment.label}
-              className="inline-flex min-h-7 max-w-[min(18rem,100%)] shrink-0 items-center gap-1 overflow-hidden rounded-none border border-code-edge bg-code pl-1.5 font-mono text-chip"
+              className="inline-flex min-h-7 max-w-[min(18rem,100%)] shrink-0 items-center gap-1 overflow-hidden rounded-none border border-field-edge bg-code pl-1.5 font-mono text-chip"
             >
               <span className="min-w-0 shrink truncate text-dialog-foreground">{comment.reference}</span>
               {comment.detail && (
@@ -58,11 +58,11 @@ export function ComposerPayloadShelf({
       )}
 
       {pastes.length > 0 && (
-        <div className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-dialog-edge px-1.5 py-1 [scrollbar-width:thin]">
+        <div className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1 [scrollbar-width:thin]">
           {pastes.map((paste) => (
             <span
               key={paste.id}
-              className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none border border-code-edge bg-code font-mono text-chip"
+              className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none border border-field-edge bg-code font-mono text-chip"
             >
               <TextButton
                 isToken
@@ -85,11 +85,11 @@ export function ComposerPayloadShelf({
       )}
 
       {attachments.length > 0 && (
-        <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain border-b border-dialog-edge px-1.5 py-1.5 [scrollbar-width:thin]">
+        <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1.5 [scrollbar-width:thin]">
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className="group relative flex min-w-0 max-w-40 shrink-0 items-center gap-1.5 overflow-hidden rounded-none border border-dialog-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+              className="group relative flex min-w-0 max-w-40 shrink-0 items-center gap-1.5 overflow-hidden rounded-none border border-field-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
               {isVideoMediaType(attachment.media_type) ? (
                 <ClipVideo

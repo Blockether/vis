@@ -135,7 +135,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
   return (
     <li
       data-log-level={entry.level}
-      className={`border-l-2 px-3 ${entry.level === 'error' ? 'border-err bg-err-surface' : entry.level === 'warn' ? 'border-warn' : 'border-transparent'}`}
+      className={`border-l px-3 ${entry.level === 'error' ? 'border-err bg-err-surface' : entry.level === 'warn' ? 'border-warn' : 'border-transparent'}`}
     >
       {entry.detail ? (
         <>
@@ -157,7 +157,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
               id={detailId}
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
-              className="mb-1 ml-5 max-h-64 overflow-auto whitespace-pre border border-dialog-edge bg-panel-2 p-2 font-mono text-ui text-code-result"
+              className="mb-1 ml-5 max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 font-mono text-ui text-code-result"
             >
               {entry.detail}
             </pre>
@@ -193,7 +193,7 @@ export function AppLogPanel({
     <section
       aria-label={`Log of ${title}`}
       data-app-log
-      className={`flex min-h-0 flex-col border-b border-dialog-edge bg-panel ${isPane ? 'max-h-[50%]' : ''}`}
+      className={`flex min-h-0 flex-col border-b border-edge-strong bg-panel ${isPane ? 'max-h-[50%]' : ''}`}
     >
       <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
         <div role="group" aria-label="Filter log by level" className="flex flex-wrap gap-1.5">
@@ -208,7 +208,7 @@ export function AppLogPanel({
       </div>
       <ol
         aria-label="Log entries"
-        className={`m-0 list-none overflow-y-auto overscroll-contain border-t border-dialog-edge/60 p-0 py-1 ${isPane ? 'min-h-0 flex-1' : 'max-h-72'}`}
+        className={`m-0 list-none overflow-y-auto overscroll-contain border-t border-edge-strong p-0 py-1 ${isPane ? 'min-h-0 flex-1' : 'max-h-72'}`}
       >
         {shown.map((entry) => (
           <LogEntryRow key={entry.seq} entry={entry} />

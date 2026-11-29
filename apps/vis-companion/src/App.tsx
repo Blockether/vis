@@ -1822,10 +1822,8 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
       <BrandLogo
         className={brand.logo ? 'h-8 w-auto max-w-32 object-contain' : 'h-8 w-9 -translate-y-px object-contain'}
       />
-      {/* The face stays in foreground ink. Blockether Dark shares Light's yellow
-          hard offset rather than the dialog's black shadow. */}
       {word && (
-        <span className="truncate font-mono text-head font-extrabold tracking-[0.14em] text-white [text-shadow:2px_2px_0_var(--dialog-shadow)] blockether-dark:[text-shadow:2px_2px_0_var(--primary)]">
+        <span className="truncate font-mono text-head font-extrabold tracking-[0.14em] text-white">
           {word}
         </span>
       )}
@@ -1836,7 +1834,7 @@ export function Header({ onSearch, onAppSettings, globalApps }: HeaderProps) {
     <header
       data-app-header
       data-tauri-drag-region
-      className={`relative z-30 shrink-0 border-b border-dialog-edge bg-panel-2 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`}
+      className={`relative z-30 shrink-0 border-b border-edge-strong bg-panel-2 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`}
     >
       {/* SEARCH IS A DIALOG, AND THE BAR IS ITS DOOR.
 

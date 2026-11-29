@@ -186,7 +186,7 @@ export function ProviderRouterDialog({
             const authed = isProviderAuthed(provider);
 
             return (
-              <div key={provider.id} className="border border-dialog-edge bg-panel-2">
+              <div key={provider.id} className="border border-edge-strong bg-panel-2">
                 <ListRow
                   onClick={() => setExpanded(open ? null : provider.id)}
                   aria-expanded={open}
@@ -206,7 +206,7 @@ export function ProviderRouterDialog({
                 </ListRow>
 
                 {open && (
-                  <div className="space-y-2 border-t border-dialog-edge p-3">
+                  <div className="space-y-2 border-t border-edge-strong p-3">
                     <p className="font-mono text-meta text-dialog-hint">
                       {providerStatusLine(provider)}
                     </p>

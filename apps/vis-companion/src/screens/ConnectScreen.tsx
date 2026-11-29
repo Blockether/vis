@@ -44,7 +44,7 @@ function PageHeading({ title, children }: { title: string; children?: ReactNode 
       <h2 className="font-mono text-body font-black uppercase tracking-[0.12em] text-white">
         {title}
       </h2>
-      <span className="h-px flex-1 bg-dialog-edge" />
+      <span className="h-px flex-1 bg-edge-strong" />
       {children}
     </div>
   );
@@ -94,7 +94,7 @@ export function ConnectScreen({
           <PageHeading title="Machines">
             {onClose && <CloseButton label="Close machines" isStandalone onClick={onClose} />}
           </PageHeading>
-          <div className="border border-dialog-edge bg-panel">
+          <div className="border border-edge-strong bg-panel">
             <MachineRows
               conns={conns}
               selectedUrl={active?.url}
@@ -112,7 +112,7 @@ export function ConnectScreen({
       {engine && isLocalShown && (
         <section>
           <PageHeading title="This computer" />
-          <div className="border border-dialog-edge bg-panel p-4 sm:p-5">
+          <div className="border border-edge-strong bg-panel p-4 sm:p-5">
             <ThisComputer
               engine={engine}
               isUpdateShown={false}
@@ -131,7 +131,7 @@ export function ConnectScreen({
         <PageHeading title="Add a machine" />
         {/* The same plane the machines stand on: a heading, then ONE edge around what it
             heads. Bare on the page, the steps had no visible end and no visible start. */}
-        <div className="border border-dialog-edge bg-panel p-4 sm:p-5">
+        <div className="border border-edge-strong bg-panel p-4 sm:p-5">
           <AddMachine onAdd={onAdd} />
         </div>
       </section>

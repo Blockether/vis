@@ -462,13 +462,13 @@ export const DocStack = memo(function DocStack({
   children: ReactNode;
 }) {
   return (
-    <div className="mt-2 min-w-0 border border-code-edge bg-input">
+    <div className="mt-2 min-w-0 border border-edge-strong bg-input">
       {summary ? (
-        <p className="border-b border-code-edge bg-panel px-3 py-1 font-mono text-chip text-footer-muted">
+        <p className="border-b border-edge-strong bg-panel px-3 py-1 font-mono text-chip text-footer-muted">
           {summary}
         </p>
       ) : null}
-      <div className="divide-y divide-code-edge">{children}</div>
+      <div className="divide-y divide-edge">{children}</div>
     </div>
   );
 });

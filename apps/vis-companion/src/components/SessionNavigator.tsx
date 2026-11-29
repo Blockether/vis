@@ -25,11 +25,10 @@ const HEADER_TYPE = 'text-title';
 
 /**
  * Project headings stay taller than their groups and session rows.
- * The next header supplies the lower rule, so adjacent headings share one border.
- * A soft lower shadow separates each sticky heading from the content below.
+ * A lower rule separates each sticky heading from the content below.
  */
 const HEADER_BAND =
-  'min-h-14 items-stretch mouse:min-h-12 z-10 border-t border-project-header-border shadow-project [--dialog-hint:var(--footer-strong)]';
+  'min-h-14 items-stretch mouse:min-h-12 z-10 border-b border-edge-strong [--dialog-hint:var(--footer-strong)]';
 
 /**
  * The session list's pull gesture takes over the app bar with the action a release would take.
@@ -48,7 +47,7 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
     >
       <div
         ref={ref}
-        className={`flex h-full items-center justify-center gap-2 border-b border-dialog-edge font-mono text-meta transition-[translate] duration-150 motion-reduce:transition-none ${
+        className={`flex h-full items-center justify-center gap-2 border-b border-edge-strong font-mono text-meta transition-[translate] duration-150 motion-reduce:transition-none ${
           isShown ? 'translate-y-0' : '-translate-y-full'
         } ${isArmed ? 'bg-accent-surface text-accent-ink' : 'bg-level-project text-dialog-hint'}`}
       >
@@ -755,14 +754,13 @@ export function MachineTab({
       aria-live={isDown ? 'polite' : undefined}
       onClick={onClick}
       // The focus ring is drawn INSIDE the tab: the scrolling strip clips anything outside it.
-      // Every tab has a frame. The others wear the quiet resting hairline of `Chip`'s OFF.
-      // The chosen frame is the dialog edge: the resting hairline measures 1.3:1 on the page.
-      className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border px-2.5 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none ${
+      // The selected tab uses a fill without changing the frame.
+      className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none border border-field-edge px-2.5 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none ${
         isDown
-          ? 'border-edge-strong text-err-ink focus-visible:outline-err-ink'
+          ? 'text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'border-dialog-edge font-bold text-white focus-visible:outline-white'
-            : 'border-edge-strong text-dialog-hint hover:border-dialog-hint hover:text-white focus-visible:outline-white'
+            ? 'bg-accent/15 font-bold text-white focus-visible:outline-white'
+            : 'text-dialog-hint hover:border-accent hover:text-white focus-visible:outline-white'
       }`}
     >
       {children}

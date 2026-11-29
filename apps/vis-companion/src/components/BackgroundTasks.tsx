@@ -39,7 +39,7 @@ export function BackgroundTasks({ client, subscriptions, sid, views, onOpenView 
 
   if (!tasks?.length && !error) return null;
   return (
-    <section aria-label="Background tasks" className="mb-1.5 border border-dialog-edge bg-panel px-2.5 py-1">
+    <section aria-label="Background tasks" className="mb-1.5 border border-edge-strong bg-panel px-2.5 py-1">
       <h2 className="font-mono text-meta font-bold">Background</h2>
       <ul className="max-h-32 overflow-y-auto">
         {tasks?.map((task) => {

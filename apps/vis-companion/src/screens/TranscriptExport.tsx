@@ -59,7 +59,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
       {opened.length > 0 && (
         <nav
           aria-label="Subagent path"
-          className="flex min-h-13 shrink-0 items-stretch border-b border-dialog-edge bg-panel-2"
+          className="flex min-h-13 shrink-0 items-stretch border-b border-edge-strong bg-panel-2"
         >
           <button
             type="button"
@@ -170,14 +170,14 @@ function SessionTranscript({ data, client, top, onOpen }: {
             className={transcriptColumnClass({ zen: false, outline: showsOutline, empty: turns.length === 0 })}
           >
             <div className="mb-8">
-              <section aria-label="Session metrics" className="border-b border-dialog-edge">
+              <section aria-label="Session metrics" className="border-b border-edge-strong">
                 <Disclosure tone="step" isOpen={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
                   Metrics
                 </Disclosure>
                 {showsMetrics && <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}
               </section>
               {failures.length > 0 && (
-                <section aria-label="Failed tools" className="border-b border-dialog-edge">
+                <section aria-label="Failed tools" className="border-b border-edge-strong">
                   <Disclosure
                     tone="step"
                     isOpen={showsFailures}
@@ -187,7 +187,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                     Failed tools
                   </Disclosure>
                   {showsFailures && (
-                    <ol className="divide-y divide-dialog-edge/40 border-t border-dialog-edge font-mono text-ui">
+                    <ol className="divide-y divide-edge border-t border-edge-strong font-mono text-ui">
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
                           <button

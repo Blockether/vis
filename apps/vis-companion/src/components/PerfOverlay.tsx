@@ -109,7 +109,7 @@ function HeatRowView({
   current: boolean;
 }) {
   return (
-    <tr aria-current={current ? 'true' : undefined} className={current ? 'outline outline-1 outline-accent' : undefined}>
+    <tr aria-current={current ? 'true' : undefined} className={current ? 'bg-accent/15' : undefined}>
       <th
         scope="row"
         className={`max-w-40 truncate border border-edge px-1.5 py-0.5 text-left ${current ? 'font-bold' : 'font-normal'}`}

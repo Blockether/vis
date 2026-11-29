@@ -269,7 +269,7 @@ export function QrScannerView({
             className="pointer-events-none absolute inset-0 grid place-items-center"
             aria-hidden="true"
           >
-            <div className="aspect-square w-[68vmin] border-2 border-accent/80 shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)]" />
+            <div className="aspect-square w-[68vmin] border-2 border-accent/80 shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)]" /> {/* surface-lint: allow camera viewfinder */}
           </div>
         )}
 
@@ -301,7 +301,7 @@ export function QrScannerView({
         )}
       </div>
 
-      <div className="space-y-2 border-t border-dialog-edge bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
+      <div className="space-y-2 border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
         {error && (
           <p
             className="border border-err/50 bg-err/10 px-3 py-2 font-mono text-meta text-err"

@@ -243,7 +243,7 @@ export function PresetsField({
       {draft && (
         <form
           aria-label={draft.editing === undefined ? 'New preset' : `Edit ${draft.editing}`}
-          className="flex min-w-0 flex-col gap-3 border-t border-dialog-edge pt-3"
+          className="flex min-w-0 flex-col gap-3 border-t border-edge-strong pt-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!locked && !problem) void submit();

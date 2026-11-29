@@ -163,7 +163,7 @@ export function StringSetting({
         )}
       </div>
       {multiline ? <textarea aria-label={toggle.label} value={draft} disabled={busy || disabled}
-        className="min-h-24 w-full border border-dialog-edge bg-input p-2 font-mono text-meta"
+        className="min-h-24 w-full border border-field-edge bg-input p-2 font-mono text-meta"
         onChange={(event) => setDraft(event.target.value)} /> : <div className="w-40 sm:w-56">
         <Input
           aria-label={toggle.label}
@@ -518,7 +518,7 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
     <Fragment key={toggle.id}>
       {render(toggle)}
       {children.length > 0 && (
-        <div className="divide-y divide-dialog-edge ps-3 sm:ps-4">
+        <div className="divide-y divide-edge ps-3 sm:ps-4">
           {children.map((child) => settingTree(child, render))}
         </div>
       )}
@@ -825,7 +825,7 @@ export function MachineSettings({
     );
   const rowList = (toggles: Toggle[]) =>
     toggles.length > 0 && (
-      <div className="divide-y divide-dialog-edge">
+      <div className="divide-y divide-edge">
         {toggles.map((toggle) => settingRow(toggle))}
       </div>
     );
@@ -849,7 +849,7 @@ export function MachineSettings({
     // the machine row that owns it with nothing between them, and Providers read as
     // part of that row instead of the first thing under it.
     <SettingMachine.Provider value={settingMachine}>
-    <div className="min-w-0 touch-pan-y divide-y divide-dialog-edge overflow-x-hidden border-t border-dialog-edge">
+    <div className="min-w-0 touch-pan-y divide-y divide-edge overflow-x-hidden border-t border-edge-strong">
       {err && (
         <div className="p-3 sm:p-4">
           <Banner kind="err">{err}</Banner>
@@ -1383,7 +1383,7 @@ export function McpServersPanel({
 
   // Editing owns its divider; an add form uses the enclosing list or panel boundary.
   const form = showForm && (
-    <div className={`space-y-3 bg-panel-2 p-3 ${editing ? 'border-t border-dialog-edge' : ''}`}>
+    <div className={`space-y-3 bg-panel-2 p-3 ${editing ? 'border-t border-edge-strong' : ''}`}>
       {!editing && (
         <div className="grid grid-cols-2 gap-1" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
@@ -1428,7 +1428,7 @@ export function McpServersPanel({
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/path'}
-              className="min-h-24 w-full resize-y border border-dialog-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-24 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
           <FormLabel label="Working directory (optional)">
@@ -1452,7 +1452,7 @@ export function McpServersPanel({
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
-              className="min-h-20 w-full resize-y border border-dialog-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>
@@ -1499,7 +1499,7 @@ export function McpServersPanel({
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
-              className="min-h-20 w-full resize-y border border-dialog-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>
@@ -1519,7 +1519,7 @@ export function McpServersPanel({
           Validated {test.name}: {test.tools.length} tools discovered.
         </Banner>
       )}
-      <div className="flex flex-wrap justify-end gap-2 border-t border-dialog-edge pt-2">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-edge-strong pt-2">
         <Button variant="secondary" disabled={busy !== null} onClick={() => closeForm()}>
           Cancel
         </Button>
@@ -1548,7 +1548,7 @@ export function McpServersPanel({
         )
       }
     >
-      <div ref={listRef} className="divide-y divide-dialog-edge">
+      <div ref={listRef} className="divide-y divide-edge">
         {error && (
           <div className="p-3">
             <Banner kind="err">{error}</Banner>
@@ -1876,7 +1876,7 @@ function McpServerDetails({ id, server }: { id: string; server: McpServer }) {
       id={id}
       role="region"
       aria-label={`${server.name} details`}
-      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-dialog-edge bg-panel-2 p-3"
+      className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-edge-strong bg-panel-2 p-3"
     >
       {rows.map(([term, value]) => (
         <Fragment key={term}>

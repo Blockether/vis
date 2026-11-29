@@ -204,7 +204,7 @@ export const Button = forwardRef<
   // inks are their message. Press feedback and keyboard focus are independent states.
   const styles = {
     primary: `border-accent bg-accent text-accent-foreground ${dimmed}`,
-    secondary: `border-edge-strong bg-transparent text-white enabled:hover:bg-white/5 ${dimmed}`,
+    secondary: `border-field-edge bg-transparent text-white enabled:hover:bg-white/5 ${dimmed}`,
     // Quiet text actions stay frameless beside the primary.
     quiet:
       'border-transparent bg-transparent text-dialog-hint enabled:hover:text-white disabled:border-transparent disabled:bg-transparent disabled:text-muted',
@@ -285,7 +285,7 @@ export function KeyCap({
   size?: 'chip' | 'text';
   className?: string;
 }) {
-  const ink = isLit ? 'border-accent text-accent-ink' : 'border-dialog-edge text-dialog-foreground';
+  const ink = isLit ? 'border-accent text-accent-ink' : 'border-field-edge text-dialog-foreground';
   // One display utility, so Tailwind's emission order never decides between two.
   const display = isPointerOnly ? 'hidden mouse:inline-flex' : 'inline-flex';
   const arrow = shortcutArrow(keyName);
@@ -400,10 +400,9 @@ export function IconLink({ label, href, children }: { label: string; href: strin
  * hover at all. Three sizes of the same control, on two screens a tap apart.
  *
  * Selection is the app's amber, exactly as `MachineTab` spells it, and OFF is
- * the quiet frame every other resting control wears — `border-edge-strong`, the
- * same hairline `Button`'s `secondary` and `Switch`'s OFF draw. It is NOT
- * `border-edge`: that is the FIELD hairline, which always has `bg-input` under it
- * to separate the box, and on its own it measures 1.18:1 against the page. An
+ * the frame every other resting control wears — `border-field-edge`, the same
+ * edge as `Button`'s `secondary`, `Switch`, `Checkbox` and the fields. It reads at
+ * 3:1 on each ground. `border-edge` and `border-edge-strong` are for structure. An
  * enum toggle's choices and the boolean toggle's switch stand one row apart in
  * the same settings list, so they carry one frame or they read as two ranks of
  * control. A chip that leads nowhere (a filter with nothing behind it) is
@@ -421,7 +420,7 @@ export const Chip = forwardRef<
       className={`relative inline-flex min-h-8 min-w-11 shrink-0 items-center justify-center gap-1.5 border px-2 font-mono text-ui font-bold transition-colors duration-150 after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none mouse:min-h-7 mouse:min-w-7 mouse:text-meta mouse:after:content-none ${
         isOn
           ? 'border-accent bg-accent text-accent-foreground'
-          : 'border-edge-strong bg-transparent text-dialog-hint enabled:hover:text-white'
+          : 'border-field-edge bg-transparent text-dialog-hint enabled:hover:text-white'
       } ${className}`}
       {...props}
     />
@@ -461,7 +460,7 @@ export function LoadMore({
   tone?: 'muted' | 'error';
 }) {
   const ink = tone === 'error' ? 'text-err-ink' : 'text-dialog-hint';
-  const line = tone === 'error' ? 'bg-err-edge' : 'bg-dialog-edge';
+  const line = tone === 'error' ? 'bg-err-edge' : 'bg-edge-strong';
   const target = onClick ? 'min-h-11 mouse:min-h-7' : 'min-h-6';
   const shape = `mt-1.5 flex ${target} w-full min-w-0 items-center gap-2 font-mono text-meta ${ink} ${className}`;
   const inside = (
@@ -683,7 +682,7 @@ export function CopyChip({
           isCopied ? 'text-ok' : 'text-white enabled:hover:text-accent-ink'
         }`
       : `min-w-[6ch] bg-button text-button-foreground ${
-          isCopied ? 'border-ok' : error ? 'border-err' : 'border-dialog-edge'
+          isCopied ? 'border-ok' : error ? 'border-err' : 'border-field-edge'
         }`;
   // On the filled face, ok and err ink fall under 3:1 in light themes (1.4:1 in
   // tokyonight-day), so the state shows in the edge and the word, not in the ink.
@@ -749,7 +748,7 @@ export const ListRow = forwardRef<
   ref,
 ) {
   const paper = isFramed
-    ? `border ${isSelected ? 'border-accent bg-panel-2' : 'border-dialog-edge bg-panel'}`
+    ? `border ${isSelected ? 'border-accent bg-panel-2' : 'border-edge-strong bg-panel'}`
     : isSelected
       ? 'bg-panel-2'
       : '';
@@ -1102,7 +1101,7 @@ export function Checkbox({
           className={`grid size-4 shrink-0 place-items-center border transition-colors duration-150 motion-reduce:transition-none ${
             isOn
               ? 'border-accent bg-accent text-accent-foreground'
-              : 'border-edge-strong bg-transparent text-transparent'
+              : 'border-field-edge bg-transparent text-transparent'
           }`}
         >
           <CheckIcon
@@ -1148,7 +1147,7 @@ export function ChoiceRow({
       : `w-full ${variant === 'card' ? 'px-3 py-2.5' : 'px-2.5 py-1'} ${
           isOn
             ? 'z-[1] border-accent bg-hover text-accent-ink'
-            : 'border-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover'
+            : 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover'
         }`;
   return (
     <button
@@ -1214,7 +1213,7 @@ export function ChoiceSegments({
             className={`relative -ml-px -mt-px flex min-h-11 min-w-16 items-center justify-center border px-3 font-mono text-ui transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7 ${
               isOn
                 ? 'z-[1] border-accent bg-accent text-accent-foreground'
-                : 'border-edge-strong bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover'
+                : 'border-field-edge bg-input text-white enabled:hover:text-accent-ink enabled:active:bg-hover'
             }`}
             onClick={() => onValueChange(option.value)}
           >
@@ -1472,7 +1471,7 @@ export function OptionRow({
       role="option"
       aria-selected={isActive}
       onMouseDown={(event) => event.preventDefault()}
-      className={`grid min-h-9 w-full gap-3 border-t border-dialog-edge px-3 py-1.5 text-left transition-colors duration-150 motion-reduce:transition-none ${
+      className={`grid min-h-9 w-full gap-3 border-t border-edge px-3 py-1.5 text-left transition-colors duration-150 motion-reduce:transition-none ${
         isActive
           ? 'bg-accent text-accent-foreground'
           : 'text-dialog-foreground enabled:hover:text-accent-ink'
@@ -1782,7 +1781,7 @@ const IsNestedChoice = createContext(false);
  * hand-spelled copies of it had already drifted apart in height and gap.
  *
  * It is a CELL and not a `ChoiceRow`, and the difference is real rather than
- * cosmetic: the grid draws the hairlines (`gap-px` over `bg-dialog-edge`), so a
+ * cosmetic: the grid draws the hairlines (`gap-px` over `bg-edge`), so a
  * cell that framed itself would double every line in the grid. A `ChoiceRow`
  * stands on its own and brings its own frame. Selection is the amber FILL here,
  * as it is on every other segmented thing in the app (`Chip`, `MachineTab`,
@@ -2005,18 +2004,18 @@ export function SettingsChoiceGroup({
       aria-labelledby={headingId}
       className={`min-w-0 ${
         isNested
-          ? 'border-l-2 border-t border-dialog-edge bg-panel'
+          ? 'border-l border-t border-edge-strong bg-panel'
           : isFramed
-            ? 'border border-dialog-hint/30'
+            ? 'border border-edge-strong'
             : ''
       }`}
     >
       <header
         className={`flex min-h-6 items-center bg-panel pb-1.5 pt-3 ${
           isNested
-            ? 'border-b border-dialog-edge pl-6 pr-3'
+            ? 'border-b border-edge-strong pl-6 pr-3'
             : isFramed
-              ? 'border-b border-dialog-hint/30 px-3'
+              ? 'border-b border-edge-strong px-3'
               : 'px-3'
         }`}
       >
@@ -2025,7 +2024,7 @@ export function SettingsChoiceGroup({
         </Text>
       </header>
       <IsNestedChoice.Provider value={isNested}>{children}</IsNestedChoice.Provider>
-      {isNested && <div className="h-px w-full bg-dialog-edge" />}
+      {isNested && <div className="h-px w-full bg-edge-strong" />}
     </section>
   );
 }
@@ -2194,7 +2193,7 @@ export function Switch({
       aria-checked={isOn}
       aria-busy={isBusy}
       className={`relative inline-flex shrink-0 items-center rounded-none border p-0.5 transition-colors duration-150 ease-out after:absolute after:inset-x-0 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none ${track} ${
-        isOn ? 'border-white bg-accent' : 'border-white bg-transparent'
+        isOn ? 'border-field-edge bg-accent' : 'border-field-edge bg-transparent'
       } ${className}`}
       {...props}
     >
@@ -3141,7 +3140,7 @@ export const Select = forwardRef<
                   aria-disabled={row.disabled || undefined}
                   data-disabled={row.disabled ? '' : undefined}
                   onClick={(event) => commit(row, event.currentTarget)}
-                  className="flex min-h-11 select-none items-center gap-2 border-b border-edge-strong px-2.5 py-1.5 outline-none last:border-b-0 aria-selected:bg-panel-2 data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled])]:hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7"
+                  className="flex min-h-11 select-none items-center gap-2 border-b border-edge px-2.5 py-1.5 outline-none last:border-b-0 aria-selected:bg-panel-2 data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled])]:hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-7"
                 >
                   <span className="min-w-0 flex-1 break-words">{row.label}</span>
                   <span aria-hidden="true" className="ml-auto flex size-3 shrink-0 items-center justify-center">
@@ -3727,7 +3726,7 @@ export function PaneHeader({
     // the header's icons (user report: the close button stood 4px higher).
     <header role="presentation" className={`pane-header flex shrink-0 items-center gap-1 px-2 text-fg ${wrapActions ? 'app-header-wrap min-h-13' : 'h-13'}`}>
       {leading}
-      <h2 className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-lg bg-hover px-2 text-[12px] leading-4 font-medium">
+      <h2 className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-none bg-hover px-2 text-[12px] leading-4 font-medium">
         <span className={wrapActions ? '[overflow-wrap:anywhere]' : 'truncate'}>{title}</span>
       </h2>
       {subtitle && (
@@ -3946,7 +3945,7 @@ export function DialogFrame({
   const isContentSheet = useContext(IsContentSheet);
   return (
     <section
-      className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t-2 border-accent bg-panel ${
+      className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel ${
         isContentSheet ? '' : 'pt-[env(safe-area-inset-top)]'
       } pb-[env(safe-area-inset-bottom)] transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2 ${manageFocus ? 'outline-none' : ''} ${wrapActions ? 'app-header-container' : ''} ${className}`}
       role="dialog"
@@ -3972,11 +3971,11 @@ export function DialogFrame({
           own `flex-1` list and its own `New folder` / `Use project` footer inside it,
           nothing established a column, so the list grew to its content and the two verbs
           the sheet exists for scrolled off the bottom of it. */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-t border-dialog-edge">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-t border-edge-strong">
         {children}
       </div>
       {footer && (
-        <footer className="shrink-0 border-t border-dialog-edge bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
+        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
           {footer}
         </footer>
       )}

@@ -215,7 +215,7 @@ function NameForm({
 }) {
   return (
     <form
-      className="flex items-center gap-2 border-b border-dialog-edge px-3 py-1.5 mouse:py-1"
+      className="flex items-center gap-2 border-b border-edge px-3 py-1.5 mouse:py-1"
       onSubmit={(event) => {
         event.preventDefault();
         if (value.trim() !== '') onCommit();
@@ -361,7 +361,7 @@ function SetHeader({
   return (
     <div
       ref={headerRef}
-      className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0 border-t border-b border-b-edge-strong last:border-b-0 pl-4 mouse:static mouse:min-h-8 ${label === 'Groups' ? 'border-t-set-groups-border bg-set-groups' : 'border-t-set-sessions-border bg-set-sessions'}`}
+      className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0 border-b border-edge-strong last:border-b-0 pl-4 mouse:static mouse:min-h-8 ${label === 'Groups' ? 'bg-set-groups' : 'border-t bg-set-sessions'}`}
     >
       <span className="font-mono text-ui font-medium text-white">{label}</span>
       {isArchived && <span className="font-mono text-ui text-white">Archived</span>}
@@ -2389,7 +2389,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         {paintsSets && (
           <div
             ref={rowsRef}
-            className={`border-b bg-set-sessions ${needle ? 'border-dialog-hint' : 'border-edge'}`}
+            className="border-b border-edge bg-set-sessions"
           >
             {!searching && (
               <div>
@@ -2793,10 +2793,8 @@ export const ProjectGroup = memo(function ProjectGroup({
                         }
                       >
                         <span
-                          className={`size-7 rounded-none border-2 ${groupSwatch(color)} ${
-                            color === groupColor(band.color)
-                              ? 'border-accent'
-                              : 'border-edge-strong'
+                          className={`size-7 rounded-none border border-field-edge ${groupSwatch(color)} ${
+                            color === groupColor(band.color) ? 'ring-2 ring-inset ring-accent' : ''
                           }`}
                         />
                       </button>
