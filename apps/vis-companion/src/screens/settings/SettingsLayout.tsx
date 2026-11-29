@@ -68,12 +68,15 @@ type HeaderDisclosure = {
 
 export function SettingsColumn({
   title,
+  context,
   meta,
   action,
   disclosure,
   children,
 }: {
   title: string;
+  /** What the column's bands are about now, in quiet type after the title. */
+  context?: string;
   meta?: ReactNode;
   /** One icon action; the header owns its alignment and trailing space. */
   action?: ReactNode;
@@ -110,6 +113,7 @@ export function SettingsColumn({
         className="min-w-0 flex-auto truncate"
       >
         {title}
+        {context && <span className="font-normal text-dialog-hint"> › {context}</span>}
       </Text>
       {meta && (
         <span className="ms-auto min-w-0 max-w-full break-words text-right">

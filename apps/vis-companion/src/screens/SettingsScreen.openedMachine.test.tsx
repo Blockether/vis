@@ -92,6 +92,25 @@ describe('machine settings disclosures', () => {
     expect(screen.getByText('Tools')).toBeVisible();
   });
 
+  // Reported over the settings dialog: a band scrolled the machine row out of view,
+  // so General no longer said whose settings it showed.
+  it('names the open machine in the column heading', async () => {
+    const view = open([
+      { url: URL_A, token: 't', label: 'tower' },
+      { url: URL_B, token: 't', label: 'laptop' },
+    ]);
+    const heading = () => screen.getByRole('heading', { level: 3, name: /^Machines/ });
+
+    const [tower, laptop] = await onlineRows(2);
+    expect(heading()).toHaveTextContent(/^Machines$/);
+    fireEvent.click(tower);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^Machines › tower$/));
+    // Two open machines have no one name.
+    fireEvent.click(laptop);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^Machines$/));
+    view.unmount();
+  });
+
   it('opens the requested machine directly at its provider settings', async () => {
     const view = open(
       [

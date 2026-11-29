@@ -252,6 +252,12 @@ export function SettingsDialog({
     searchMachine(catalogs[conn.url], search).isEmpty;
   const hiddenMachines = gateways.filter(isWithoutMatch);
   const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
+  // The heading names the one machine whose settings show, because a band scrolls its
+  // row out of view. A sole online machine is always open; several open have no one name.
+  const panelMachines = shownMachines.filter(
+    (conn) => health[conn.url]?.state === 'online' && (shownMachines.length === 1 || openUrls.has(conn.url)),
+  );
+  const openMachine = panelMachines.length === 1 ? machineLabel(panelMachines[0]) : undefined;
 
   // Simplified thinking modes belong to the primary machine. The row stays hidden
   // until that machine answers, because a guess would show the wrong state. An offline
@@ -389,6 +395,7 @@ export function SettingsDialog({
         <div className="grid min-w-0 grid-cols-1 divide-y divide-edge-strong sm:min-h-0 sm:flex-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
           <SettingsColumn
             title="Machines"
+            context={openMachine}
             action={
               /* Like Providers, the band uses one +/− toggle on the disclosure rail. */
               <IconButton
