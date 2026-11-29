@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import threading
 from abc import abstractmethod
+from collections.abc import Callable, Iterable
 from contextvars import copy_context
-from typing import Generic, Literal, TypeVar
+from typing import Generic, Literal, Protocol, TypeVar, cast
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from blockether.vis._contracts import validate
 from blockether.vis._task_future import _HostFuture
+
+from ._types import CouncilReadiness
 
 _observers = WeakKeyDictionary()
 _door_observers = {}
@@ -18,7 +21,7 @@ _T = TypeVar("_T")
 
 
 class _SessionTask(_HostFuture[_T], Generic[_T]):
-    def __init__(self, session, task_id, kind):
+    def __init__(self, session, task_id, kind) -> None:
         super().__init__()
         self._session = session
         self._task_id = task_id
@@ -96,8 +99,8 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
         pass
 
 
-class _CouncilWatch(_SessionTask):
-    def _result_from(self, answer):
+class _CouncilWatch(_SessionTask[CouncilReadiness]):
+    def _result_from(self, answer) -> CouncilReadiness:
         return validate("gateway", "council_readiness", answer.get("value"))
 
     def _acknowledge(self):
@@ -113,7 +116,18 @@ class _CouncilWatch(_SessionTask):
             pass
 
 
-def _admit(session, submit):
+class _AdmittedHandle(Protocol):
+    _task_id: str
+
+    def done(self) -> bool: ...
+
+    def set_exception(self, exception: BaseException) -> None: ...
+
+
+_Handles = TypeVar("_Handles", bound=Iterable[_AdmittedHandle])
+
+
+def _admit(session, submit: Callable[[], _Handles]) -> _Handles:
     # Do not open another observer for another Session wrapper of this owner.
     with _lock:
         owners = _observers.setdefault(session.client, WeakValueDictionary())
@@ -124,13 +138,13 @@ def _admit(session, submit):
 
 
 class _Observer:
-    def __init__(self, session):
+    def __init__(self, session) -> None:
         self._session = session
         self._lock = threading.Lock()
         self._pending = {}
         self._stream = None
 
-    def admit(self, submit):
+    def admit(self, submit: Callable[[], _Handles]) -> _Handles:
         with self._lock:
             fresh = self._stream is None
             handles = submit()
@@ -242,7 +256,7 @@ class _Observer:
             if not handles:
                 del self._pending[handle._task_id]
         if state == "done":
-            handle.set_result(result)
+            cast(_HostFuture[object], handle).set_result(result)
         elif state == "cancelled":
             handle._settle_cancelled()
         else:

@@ -41,7 +41,7 @@ test('pdoc documents public modules, re-exports and typed methods from the SDK c
   expect(files).toContain('index.html');
   expect(files).toContain('blockether/vis/extension.html');
   expect(files).toContain('blockether/vis/activity.html');
-  expect(files).toContain('blockether/vis/views.html');
+  expect(files).toContain('blockether/vis/engine.html');
   expect(files.some((file) => /(^|\/)_[^/]+/.test(file))).toBe(false);
   const [command, ...pythonArgs] = sdkPython();
   const exports = JSON.parse(

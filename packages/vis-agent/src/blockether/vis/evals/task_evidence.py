@@ -5,11 +5,25 @@ import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
+from typing import TypedDict
 
 FILE = "task-evidence.json"
 
 
-def capture(session_id, home, database, *, include_handoff=False):
+class _TaskHandoff(TypedDict, total=False):
+    child_tasks: dict[str, dict[str, object]]
+    leader_messages: list[dict[str, object]]
+
+
+class _TaskEvidence(_TaskHandoff, total=False):
+    events: list[dict[str, object]]
+    questions: list[dict[str, object]]
+    replies: list[dict[str, object]]
+    children: dict[str, str]
+    shells: list[dict[str, object]]
+
+
+def capture(session_id, home, database, *, include_handoff=False) -> _TaskEvidence:
     """Collect Task transitions and Council questions and replies for this session."""
     try:
         if str(uuid.UUID(session_id)) != session_id:
@@ -38,7 +52,7 @@ def capture(session_id, home, database, *, include_handoff=False):
     questions = []
     replies = []
     children = {}
-    handoff = {}
+    handoff: _TaskHandoff = {}
     shells = []
     if database.is_file():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -138,7 +152,7 @@ def capture(session_id, home, database, *, include_handoff=False):
     }
 
 
-def tasks(evidence, kind):
+def tasks(evidence, kind) -> list[tuple[dict[str, object], dict[str, object]]]:
     """Pair the start and terminal rows of each Task in its start order."""
     starts = {}
     ends = {}

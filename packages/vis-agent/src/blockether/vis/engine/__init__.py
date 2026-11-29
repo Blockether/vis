@@ -55,6 +55,15 @@ from ._routes import Query, Routes
 from ._service import HttpLocalEngineClient
 from ._sounds import SoundPreset, Sounds, SoundSettings
 from ._speech import Speech, SpeechAudio, Transcript, Voice
+from ._views import (
+    InputResult,
+    InputViewRecord,
+    LivePatch,
+    LiveResult,
+    LiveViewRecord,
+    ViewEvent,
+    ViewSnapshot,
+)
 
 __all__ = [
     "Agent",
@@ -78,10 +87,15 @@ __all__ = [
     "GatewayProxy",
     "Groups",
     "HttpLocalEngineClient",
+    "InputResult",
+    "InputViewRecord",
     "InstallError",
     "JSONValue",
     "JobEvent",
     "JobEvents",
+    "LivePatch",
+    "LiveResult",
+    "LiveViewRecord",
     "MachineName",
     "Model",
     "Models",
@@ -113,6 +127,8 @@ __all__ = [
     "Transcript",
     "TransportError",
     "Turn",
+    "ViewEvent",
+    "ViewSnapshot",
     "VisTimeout",
     "Voice",
     "ensure_installed",

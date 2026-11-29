@@ -147,7 +147,7 @@ class SubagentTask(_SessionTask[SubagentRecord]):
 
     _vis_cancel_on_await = True
 
-    def __init__(self, session: Session, descriptor: dict[str, str]):
+    def __init__(self, session: Session, descriptor: dict[str, str]) -> None:
         validate("agents", "subagent_task", descriptor)
         super().__init__(session, descriptor["task_id"], "subagent")
         self._descriptor = descriptor.copy()

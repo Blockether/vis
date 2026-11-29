@@ -92,7 +92,7 @@ class Routes:
             timeout=timeout,
         ).json()
 
-    def __init__(self, client: EngineClient):
+    def __init__(self, client: EngineClient) -> None:
         self._client = client
 
     def put_session_client_extensions(

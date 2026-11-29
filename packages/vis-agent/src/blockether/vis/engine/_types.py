@@ -3791,7 +3791,7 @@ RESPONSE_TYPES: dict[str, str] = {
 if TYPE_CHECKING:
     from blockether.vis.activity import ActivityProjection
     from blockether.vis.engine._client import Event
-    from blockether.vis.views import ViewEvent
+    from blockether.vis.engine._views import ViewEvent
 
     class BlockActivityEvent(Event):
         """An event of type `block.activity`."""

@@ -443,7 +443,7 @@ def test_a_goal_is_checked_by_the_bounds_of_the_schema_before_the_network(monkey
 
 
 def test_each_view_event_of_the_gateway_has_a_view_definition():
-    from blockether.vis.views import EVENT_DEFINITIONS
+    from blockether.vis.engine._views import EVENT_DEFINITIONS
 
     events = {
         branch["const"]

@@ -132,9 +132,8 @@ import blockether.vis.extension as sdk   # the bundled module
 from blockether.vis.engine import Agent  # ModuleNotFoundError
 ```
 
-`blockether.vis.engine` and `blockether.vis.views` belong to the [Python SDK](python-sdk.md),
-which drives Vis from your own program. Install `vis-agent` and run that code in your own
-interpreter.
+`blockether.vis.engine` belongs to the [Python SDK](python-sdk.md). To use this SDK in your
+own program, install `vis-agent` and run your program in your own interpreter.
 
 A name in the bundled module that starts with `_` is internal. No extension registers in
 `py3`, also when you run an extension entry file yourself with `importlib`. The file

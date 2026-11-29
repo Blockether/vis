@@ -51,7 +51,12 @@ from blockether.vis.engine._groups import SessionGroup
 from blockether.vis.engine._models import Model, SessionModel
 from blockether.vis.engine._proxy import GatewayProxy
 from blockether.vis.engine._routes import Routes
-from blockether.vis.views import EVENT_DEFINITIONS, InputView, LiveView, ViewEvent
+from blockether.vis.engine._views import (
+    EVENT_DEFINITIONS,
+    InputViewRecord,
+    LiveViewRecord,
+    ViewEvent,
+)
 
 if TYPE_CHECKING:
     from blockether.vis.extension import LiveAttachment
@@ -137,7 +142,7 @@ class GatewayError(RuntimeError):
         *,
         input_tokens: int | None = None,
         max_input_tokens: int | None = None,
-    ):
+    ) -> None:
         self.status = status
         self.code = code
         self.input_tokens = input_tokens
@@ -159,7 +164,7 @@ class GatewayError(RuntimeError):
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
         return None
 
 
@@ -222,17 +227,17 @@ def _inflated(content: bytes, limit: int) -> bytes:
 class _Inflated:
     """One whole gzip answer, read as its plain bytes."""
 
-    def __init__(self, raw):
+    def __init__(self, raw) -> None:
         self._raw = raw
         self.status = raw.status
         self.headers = raw.headers
         del self.headers["Content-Encoding"]
         del self.headers["Content-Length"]
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *args):
+    def __exit__(self, *args) -> None:
         self._raw.close()
 
     def read(self) -> bytes:
@@ -245,7 +250,7 @@ class _Inflated:
 class _InflatedLines:
     """The lines of one gzip event stream, each given when the gateway flushes it."""
 
-    def __init__(self, raw):
+    def __init__(self, raw) -> None:
         self._raw = raw
         self._inflate = zlib.decompressobj(31)
         self._plain = bytearray()
@@ -357,7 +362,11 @@ class Response:
     headers: dict[str, str]
 
     def json(self) -> Any:
-        """Decode `content` as JSON, or raise `ProtocolError` if it is invalid."""
+        """Decode `content` as JSON, or raise `ProtocolError` if it is invalid.
+
+        The value has no schema here. Typed routes specify their response shapes
+        separately, from the gateway contract.
+        """
         try:
             return json.loads(self.content)
         except (ValueError, UnicodeError):
@@ -505,7 +514,7 @@ class EngineClient(ABC):
     channel defaults belong to the client, not to `Agent`.
     """
 
-    def __init__(self, *, timeout: float = 30):
+    def __init__(self, *, timeout: float = 30) -> None:
         self.timeout = _duration(timeout)
         self._lease: str | None = None
         self._closed = False
@@ -513,7 +522,7 @@ class EngineClient(ABC):
         self._client_extensions = {}
 
     @abstractmethod
-    def connect(self) -> EngineClient:
+    def connect(self) -> Self:
         """Connect or start the client. Repeated calls keep the same connection."""
 
     @abstractmethod
@@ -550,11 +559,11 @@ class EngineClient(ABC):
             self._lease = client_id
         return self._lease
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         """Connect and return this client."""
         return self.connect()
 
-    def __exit__(self, *args):
+    def __exit__(self, *args) -> None:
         """Close the client at the end of the `with` block."""
         self.close()
 
@@ -709,6 +718,16 @@ class EngineClient(ABC):
         """
         return Session(self, sid)
 
+    def _bound_session(self, call: str) -> str:
+        """The bound session of an extension. A gateway client has none."""
+        raise ValueError(f"client.sessions.{call} needs a session ID")
+
+    def _inspect_session(self, sid: str | None, query: dict) -> _types.SessionInspect:
+        """Read the inspection record of session `sid` through the gateway route."""
+        if sid is None:
+            raise ValueError("client.sessions.inspect needs a session ID")
+        return self.routes.get_session_inspect(sid, query=query)
+
     def _session_create_timeout(self, timeout: float | None) -> float | None:
         """Wait for the first extension load of a project, which a fast request outlives."""
         return max(self.timeout, 120) if timeout is None else timeout
@@ -735,7 +754,7 @@ class EngineClient(ABC):
 class _ClientNamespace:
     """One group of methods of an `EngineClient`. It borrows the client."""
 
-    def __init__(self, client: EngineClient):
+    def __init__(self, client: EngineClient) -> None:
         self._client = client
 
 
@@ -804,9 +823,12 @@ class Sessions(_ClientNamespace):
         ).json()
         return self.get(_field(data, "id", str))
 
-    def export(self, sid: str) -> bytes:
-        """Export the session `sid` as one snapshot, as `Session.export` does."""
-        return self.get(sid).export()
+    def export(self, sid: str | None = None) -> bytes:
+        """Export the session `sid` as one snapshot, as `Session.export` does.
+
+        Only an extension can omit `sid`: it then exports its bound session.
+        """
+        return self.get(sid or self._client._bound_session("export")).export()
 
     def restore(
         self,
@@ -844,7 +866,7 @@ class Sessions(_ClientNamespace):
         return self.get(_field(reply, "id", str))
 
     @staticmethod
-    def snapshot(data: bytes) -> dict[str, Any]:
+    def snapshot(data: bytes) -> dict[str, JSONValue]:
         """Read the manifest of session snapshot `data` without a gateway request.
 
         The manifest gives `format_version`, `vis_version`, `created_at`,
@@ -870,7 +892,7 @@ class Sessions(_ClientNamespace):
 
     def inspect(
         self,
-        sid: str,
+        sid: str | None = None,
         *,
         view: str = "index",
         turn: int | None = None,
@@ -883,7 +905,8 @@ class Sessions(_ClientNamespace):
         """Read the stored record of one session for diagnostics.
 
         Args:
-            sid: The session ID.
+            sid: The session ID. An extension can also give a unique prefix or a
+                copied `vis_session_id#<uuid>` marker, or omit it for its bound session.
             view: `index` (the default), `blocks`, `diagnosis`, `usage`,
                 `council`, `events` or `full`.
             turn: Optional turn number, from 1. It limits the answer to that turn.
@@ -910,7 +933,7 @@ class Sessions(_ClientNamespace):
             )
             if value is not None
         }
-        return self._client.routes.get_session_inspect(sid, query=query)
+        return self._client._inspect_session(sid, query)
 
     def list(
         self,
@@ -1119,11 +1142,11 @@ class Apps(_ClientNamespace):
     `Session.views`.
     """
 
-    def get(self, view_id: str) -> LiveView:
+    def get(self, view_id: str) -> LiveViewRecord:
         """Read one global app by id, also a closed or restored app."""
         data = _field(self._client.routes.get_app(view_id), "view", dict)
         try:
-            return LiveView.from_wire(data)
+            return LiveViewRecord.from_wire(data)
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
@@ -1158,8 +1181,8 @@ class Apps(_ClientNamespace):
             app, door=_AppDoor(self._client, owner), on_event=on_event
         )
 
-    def list(self, archived: bool = False) -> list[LiveView]:
-        """Read the global apps, oldest first, as typed `LiveView` records.
+    def list(self, archived: bool = False) -> list[LiveViewRecord]:
+        """Read the global apps, oldest first, as typed `LiveViewRecord` records.
 
         A closed app stays listed. `archived=True` lists only the archived apps.
         The list is empty while the person turns global apps off. This is a
@@ -1169,7 +1192,9 @@ class Apps(_ClientNamespace):
             query={"archived": "true"} if archived else {}
         )
         try:
-            return [LiveView.from_wire(item) for item in _field(answer, "views", list)]
+            return [
+                LiveViewRecord.from_wire(item) for item in _field(answer, "views", list)
+            ]
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
@@ -1316,7 +1341,7 @@ class MachineName(_ClientNamespace):
 class _UploadStream:
     """Bound a chunked upload to its declared length without buffering the body."""
 
-    def __init__(self, source: BinaryIO, length: int):
+    def __init__(self, source: BinaryIO, length: int) -> None:
         self._source = source
         self._remaining = length
 
@@ -1374,7 +1399,9 @@ class GatewayClient(EngineClient):
     deadline and protocol failures use the `TransportError` exception family.
     """
 
-    def __init__(self, url: str, *, token: str | None = None, timeout: float = 30):
+    def __init__(
+        self, url: str, *, token: str | None = None, timeout: float = 30
+    ) -> None:
         parts = urlsplit(url)
         if (
             parts.scheme not in {"http", "https"}
@@ -1544,7 +1571,7 @@ class GatewayClient(EngineClient):
             answer, host=urlsplit(self._url).hostname or "", token=self._token
         )
 
-    def connect(self) -> GatewayClient:
+    def connect(self) -> Self:
         """Check protocol compatibility and acquire this client's lease once.
 
         Return this client. Repeated calls reuse its lease. An incompatible
@@ -2009,7 +2036,7 @@ class _SessionNamespace:
 
     __slots__ = ("_session",)
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session) -> None:
         self._session = session
 
 
@@ -2105,19 +2132,19 @@ class SessionViews(_SessionNamespace):
 
     __slots__ = ()
 
-    def inputs(self) -> list[InputView]:
-        """Read pending input requests as typed `blockether.vis.views.InputView` records.
+    def inputs(self) -> list[InputViewRecord]:
+        """Read pending input requests as typed `InputViewRecord` records.
 
         Use their view IDs with `answer` to submit values. An empty list means no
         input requests were returned in this snapshot.
         """
         data = _field(self._session._call("GET", "/views/input"), "requests", list)
         try:
-            return [InputView.from_wire(item) for item in data]
+            return [InputViewRecord.from_wire(item) for item in data]
         except ValueError:
             raise ProtocolError("invalid input View response") from None
 
-    def get(self, view_id: str) -> LiveView:
+    def get(self, view_id: str) -> LiveViewRecord:
         """Read one live view or app by id, also a closed or restored app.
 
         This is a snapshot, like `list`. Malformed view data raises
@@ -2128,7 +2155,7 @@ class SessionViews(_SessionNamespace):
         )
         data = _field(answer, "view", dict)
         try:
-            return LiveView.from_wire(data)
+            return LiveViewRecord.from_wire(data)
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
@@ -2179,8 +2206,8 @@ class SessionViews(_SessionNamespace):
 
     def list(
         self, placement: str | None = None, archived: bool = False
-    ) -> list[LiveView]:
-        """Read current live views as typed `blockether.vis.views.LiveView` records.
+    ) -> list[LiveViewRecord]:
+        """Read current live views as typed `LiveViewRecord` records.
 
         This fetches a snapshot and does not subscribe to future updates. Use
         `events` to follow view events. A `placement` (`inline`, `panel` or
@@ -2194,7 +2221,7 @@ class SessionViews(_SessionNamespace):
             self._session._call("GET", "/views/live", query=query), "views", list
         )
         try:
-            return [LiveView.from_wire(item) for item in data]
+            return [LiveViewRecord.from_wire(item) for item in data]
         except ValueError:
             raise ProtocolError("invalid live View response") from None
 
@@ -2496,7 +2523,7 @@ class _ActivityStreamDecoder:
 
     _FORM_LIMIT = 256
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._forms = {}
 
     @staticmethod
@@ -2512,7 +2539,7 @@ class _ActivityStreamDecoder:
             by_id[row_id] = row
         return by_id
 
-    def __call__(self, event):
+    def __call__(self, event: JSONValue) -> JSONValue:
         if not isinstance(event, dict):
             return event
         if event.get("type") == "event.elided":
@@ -2558,7 +2585,9 @@ class _EventStream(Generic[_T]):
     a running generator. `async for` steps on one worker thread of the stream.
     """
 
-    def __init__(self, client, *, reconnects=3, retry_delay=0.2, idle_timeout=None):
+    def __init__(
+        self, client, *, reconnects=3, retry_delay=0.2, idle_timeout=None
+    ) -> None:
         if (
             type(reconnects) is not int
             or reconnects < 0
@@ -2886,7 +2915,7 @@ class Events(_EventStream["StreamEvent"]):
     `ProtocolError`.
     """
 
-    def __init__(self, session: Session, *, cursor=0, **options):
+    def __init__(self, session: Session, *, cursor=0, **options) -> None:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
         self.session, self.cursor = session, cursor
@@ -2981,7 +3010,9 @@ class JobEvents(_EventStream[JobEvent]):
     that the contract defines.
     """
 
-    def __init__(self, client, route, job_id, event_name, *, snapshot=None, **options):
+    def __init__(
+        self, client, route, job_id, event_name, *, snapshot=None, **options
+    ) -> None:
         self._route, self._job_id, self._event_name = route, job_id, event_name
         self._snapshot = snapshot
         self._previous = None

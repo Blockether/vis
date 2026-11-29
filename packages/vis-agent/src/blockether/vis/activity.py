@@ -319,6 +319,6 @@ class ActivityProjection:
             freeze(value["history"]) if "history" in value else None,
         )
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> dict[str, object]:
         """Return a fresh portable receipt without computed reader grouping fields."""
         return to_wire(self)

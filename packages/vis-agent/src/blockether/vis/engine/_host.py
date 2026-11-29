@@ -11,9 +11,12 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import PurePosixPath
+from typing import Any, Self, cast
 
+from . import _types
 from ._client import (
     EngineClient,
+    GatewayError,
     ProtocolError,
     SessionOptions,
     TransportError,
@@ -35,11 +38,47 @@ class HostLayer(EngineClient):
     callback limits the whole work.
     """
 
-    def __init__(self, call: Callable[[str], str], *, timeout: float = 30):
+    def __init__(
+        self,
+        call: Callable[[str], str],
+        *,
+        timeout: float = 30,
+        read_session: Callable[[dict], Any] | None = None,
+        bound_session: Callable[[], str | None] | None = None,
+    ) -> None:
         super().__init__(timeout=timeout)
         self._call = call
+        self._read_session = read_session
+        self._bound = bound_session
 
-    def connect(self) -> HostLayer:
+    def _bound_session(self, call: str) -> str:
+        """The bound session of the extension, or a refusal without one."""
+        sid = self._bound() if self._bound else None
+        if not sid:
+            raise RuntimeError(
+                f"vis.sessions.{call} needs a session ID or a bound session"
+            )
+        return sid
+
+    def _inspect_session(self, sid: str | None, query: dict) -> _types.SessionInspect:
+        """Read a session view through the host, as the sandbox reads it.
+
+        The host also takes a prefix or a `vis_session_id#<uuid>` marker, and without
+        `sid` it reads the bound session.
+        """
+        if self._read_session is None:
+            return super()._inspect_session(sid, query)
+        keys = ("view", "turn", "iteration", "block", "offset", "limit", "search")
+        options = {"target": None if sid is None else str(sid)}
+        answer = self._read_session({**options, **{k: query.get(k) for k in keys}})
+        # The gateway route refuses these two answers, so both paths raise the same error.
+        if not isinstance(answer, dict) or answer.get("session") is None:
+            raise GatewayError(404, "session-not-found")
+        if answer.get("error"):
+            raise GatewayError(400, "invalid-request")
+        return cast(_types.SessionInspect, answer)
+
+    def connect(self) -> Self:
         """Return this layer. The host is already running."""
         if self._closed:
             raise TransportError("host layer is closed")

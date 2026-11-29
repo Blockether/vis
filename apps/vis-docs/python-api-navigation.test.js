@@ -219,9 +219,9 @@ test('deep links reveal inherited documentation on load and hash changes', () =>
 });
 
 test('view decoding inherited from private SDK bases remains available on each record', () => {
-  const dom = page('blockether/vis/views.html');
+  const dom = page('blockether/vis/engine.html');
   try {
-    for (const name of ['InputView', 'LiveView', 'LivePatch', 'LiveResult', 'ViewSnapshot']) {
+    for (const name of ['InputViewRecord', 'LiveViewRecord', 'LivePatch', 'LiveResult', 'ViewSnapshot']) {
       for (const method of ['from_wire', 'to_wire']) {
         const member = dom.window.document.getElementById(name + '.' + method);
         expect(member.querySelector('.docstring')).not.toBeNull();

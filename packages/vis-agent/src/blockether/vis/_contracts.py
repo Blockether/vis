@@ -6,7 +6,7 @@ import re
 import uuid
 from functools import cache, lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple, TypeGuard
+from typing import Any, NamedTuple, TypeGuard, TypeVar
 
 _DATA = Path(__file__).with_name("_data")
 if not _DATA.is_dir():
@@ -310,7 +310,10 @@ def problems(name: str, definition: str, value: Any) -> list[str]:
     ]
 
 
-def validate(name: str, definition: str, value: Any) -> Any:
+_T = TypeVar("_T")
+
+
+def validate(name: str, definition: str, value: _T) -> _T:
     """Validate portable JSON data, returning it or raising a payload-free ValueError.
 
     The error names each failed field, rule and limit, never the value. Schemas

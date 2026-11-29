@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 from blockether.vis._contracts import validate
 
+from . import _types
 from ._agents import Subagent, SubagentRecord, SubagentTask
+from ._task_observer import _CouncilWatch
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +29,7 @@ class CouncilSource:
     tool_call_id: str | None = None
 
     @classmethod
-    def from_wire(cls, data):
+    def from_wire(cls, data) -> Self:
         """Make a source reference from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "source_ref", data)
         return cls(
@@ -72,7 +74,7 @@ class CouncilEntry:
     replies: tuple[CouncilReply, ...] = ()
 
     @classmethod
-    def from_wire(cls, data):
+    def from_wire(cls, data) -> Self:
         """Make a Council entry from its wire form. Raise ValueError when the data does not match the contract schema."""
         validate("council", "entry", data)
         return cls(
@@ -117,7 +119,7 @@ class CouncilPage:
     has_more: bool
 
     @classmethod
-    def from_wire(cls, data, row, definition):
+    def from_wire(cls, data, row, definition) -> Self:
         """Make a page from its wire form. Raise ValueError when the data does not match the contract schema.
 
         Use `row` to convert each item. Use `definition` to select the Council
@@ -285,7 +287,7 @@ class Council:
         validate("agents", "spawn", body)
         return Subagent.from_wire(self._session._call("POST", "/agents", body=body))
 
-    def timeline(self, session_id: str) -> dict[str, Any]:
+    def timeline(self, session_id: str) -> _types.AgentsTimeline:
         """Return the steps of one owned subagent, oldest first.
 
         ``items`` holds each turn start, progress note, Council message and the end of the
@@ -313,13 +315,13 @@ class Council:
             return child.session_id
         return child
 
-    def changed(self, *, after: str | None = None):
+    def changed(self, *, after: str | None = None) -> _CouncilWatch:
         """Return a Task for the next batch of open child requests.
 
         Omit `after` to include requests that are already open. Pass the result's
         `cursor` to the next call. Cancelling the watch does not cancel a child.
         """
-        from ._task_observer import _admit, _CouncilWatch
+        from ._task_observer import _admit
 
         body = {"after": after} if after is not None else {}
         validate("gateway", "council_watch_request", body)
@@ -426,7 +428,7 @@ class Council:
 
     def route(
         self, model: str, *, provider: str, session_id: str | None = None
-    ) -> dict[str, Any]:
+    ) -> _types.AgentsRoute:
         """Change this session or an owned child at the next request boundary.
 
         Human model locks and inherited allowlists still take priority. The shared

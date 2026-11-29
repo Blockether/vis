@@ -706,7 +706,7 @@ class _EventRenderer:
             "if TYPE_CHECKING:\n"
             "    from blockether.vis.activity import ActivityProjection\n"
             "    from blockether.vis.engine._client import Event\n"
-            "    from blockether.vis.views import ViewEvent\n\n"
+            "    from blockether.vis.engine._views import ViewEvent\n\n"
             + "\n".join(classes)
             + "\n    StreamEvent: TypeAlias = (\n        "
             + union

@@ -1,31 +1,35 @@
 """Inspect the straight-line forms and observations of Task trials."""
 
+from __future__ import annotations
+
 import ast
 import json
+from collections.abc import Iterator
+from typing import cast
 
 
 class _LiveBranches(ast.NodeTransformer):
-    def visit_If(self, node):
+    def visit_If(self, node: ast.If) -> ast.If | list[ast.stmt]:
         try:
             condition = ast.literal_eval(node.test)
         except (ValueError, TypeError):
-            return self.generic_visit(node)
+            return cast(ast.If, self.generic_visit(node))
         return self.visit(
             ast.Module(body=node.body if condition else node.orelse, type_ignores=[])
         ).body
 
-    def visit_While(self, node):
+    def visit_While(self, node: ast.While) -> ast.While | list[ast.stmt]:
         if isinstance(node.test, ast.Constant) and not node.test.value:
             return self.visit(ast.Module(body=node.orelse, type_ignores=[])).body
-        return self.generic_visit(node)
+        return cast(ast.While, self.generic_visit(node))
 
 
-def live_form(code):
+def live_form(code) -> ast.Module:
     """Remove literal dead branches before looking for Task idioms."""
     return _LiveBranches().visit(ast.parse(code))
 
 
-def observations(stdout):
+def observations(stdout) -> Iterator[dict[str, object]]:
     """Read structured observations in their output order."""
     for line in stdout.splitlines():
         try:
@@ -36,7 +40,7 @@ def observations(stdout):
             yield value
 
 
-def resolve(tree, value, before):
+def resolve(tree: ast.AST, value: ast.expr | None, before: int) -> ast.expr | None:
     """Follow earlier simple assignments to the expression they name."""
     while isinstance(value, ast.Name):
         bindings = [
@@ -54,7 +58,7 @@ def resolve(tree, value, before):
     return value
 
 
-def argument(call, index, name):
+def argument(call: ast.Call, index: int, name: str) -> ast.expr | None:
     """Read a positional argument or the equivalent keyword argument."""
     return (
         call.args[index]
@@ -63,7 +67,7 @@ def argument(call, index, name):
     )
 
 
-def writes_file(code, filename):
+def writes_file(code, filename) -> bool:
     """Find explicit Python writes to the trial output, not path mentions in task text."""
     try:
         tree = live_form(code or "")
@@ -121,7 +125,7 @@ def writes_file(code, filename):
     return False
 
 
-def prints_marker(node, marker):
+def prints_marker(node, marker) -> bool:
     """Check for an explicit print of the trial marker."""
     return (
         isinstance(node, ast.Call)
@@ -136,13 +140,13 @@ def prints_marker(node, marker):
 class TaskFlow:
     """Follow Task values and their bound methods through successive Python blocks."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.names = {}
         self.folded = False
         self.released = self.recovered_await = False
         self.record_read = self.cancelled = self.caught_cancel = False
 
-    def feed(self, code):
+    def feed(self, code) -> None:
         """Read one successful block, in source order."""
         self._body(live_form(code).body)
 

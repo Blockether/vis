@@ -1,4 +1,8 @@
-"""Immutable input-form, live-view and view-event records.
+"""Immutable input-form, live-view and view-event records of the HTTP SDK.
+
+Import them from `blockether.vis.engine`. `LiveViewRecord` is the stored state of a
+view that `session.views` reads; `blockether.vis.extension.LiveView` is the handle
+that an extension writes to.
 
 For reading receipts, see the
 [Sessions API guide](https://vis.blockether.com/sessions-api.html#read-activity-and-view-receipts).
@@ -10,11 +14,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self, cast
 
-from blockether.vis._contracts import validate
-
-from ._wire import freeze, to_wire
+from blockether.vis._contracts import validate as _validate
+from blockether.vis._wire import freeze as _freeze
+from blockether.vis._wire import to_wire as _to_wire
 
 
 class _ViewRecord:
@@ -22,22 +26,22 @@ class _ViewRecord:
     _definition: ClassVar[str]
 
     @classmethod
-    def from_wire(cls, value: Any):
+    def from_wire(cls, value: Any) -> Self:
         """Validate a raw mapping and return an immutable record.
 
         Raises:
             ValueError: The mapping does not match this record's View schema.
         """
-        validate("view", cls._definition, value)
-        return cls(**freeze(value))
+        _validate("view", cls._definition, value)
+        return cls(**_freeze(cast(dict[str, Any], value)))
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> dict[str, object]:
         """Return a fresh JSON-compatible copy, including nested mappings and lists."""
-        return to_wire(self)
+        return cast(dict[str, object], _to_wire(self))
 
 
 @dataclass(frozen=True, slots=True)
-class InputView(_ViewRecord):
+class InputViewRecord(_ViewRecord):
     """An open input form, including its component tree and engine-owned timeout metadata.
 
     This describes the form, not a person's answers. Public close events do not
@@ -61,7 +65,7 @@ class InputView(_ViewRecord):
 
 
 @dataclass(frozen=True, slots=True)
-class LiveView(_ViewRecord):
+class LiveViewRecord(_ViewRecord):
     """An open live interface at sequence `seq`, with immutable semantic nodes.
 
     In your consumer, apply later `LivePatch` operations in sequence order. This
@@ -155,18 +159,18 @@ class LiveResult(_ViewRecord):
     error: str | None = None
 
     @classmethod
-    def from_wire(cls, value: Any) -> LiveResult:
+    def from_wire(cls, value: Any) -> Self:
         """Validate a close receipt and decode its optional `ViewSnapshot`.
 
         Raises:
             ValueError: The receipt or its view document does not match the View
                 schema.
         """
-        validate("view", cls._definition, value)
+        _validate("view", cls._definition, value)
         picture = (
             {"view": ViewSnapshot.from_wire(value["view"])} if "view" in value else {}
         )
-        return cls(**{**freeze(value), **picture})
+        return cls(**{**_freeze(cast(dict[str, Any], value)), **picture})
 
 
 # The view schema definition of the payload of each View event, by event type.
@@ -183,7 +187,7 @@ class ViewEvent:
 
     kind: str
     view_id: str
-    view: InputView | LiveView | None = None
+    view: InputViewRecord | LiveViewRecord | None = None
     patch: LivePatch | None = None
     result: InputResult | LiveResult | None = None
     first_seq: int | None = None
@@ -200,10 +204,10 @@ class ViewEvent:
             KeyError: The event type is unsupported.
             ValueError: The payload, view identity or patch sequence is invalid.
         """
-        validate("view", EVENT_DEFINITIONS[event_type], value)
+        _validate("view", EVENT_DEFINITIONS[event_type], value)
         payload: dict[str, Any]
         if event_type == "view.open":
-            model = InputView if value["kind"] == "input" else LiveView
+            model = InputViewRecord if value["kind"] == "input" else LiveViewRecord
             document = model.from_wire(value["view"])
             payload, identity = {"view": document}, document.id
         elif event_type == "view.patch":
@@ -226,6 +230,6 @@ class ViewEvent:
             raise ValueError("invalid View identity")
         return cls(kind=value["kind"], view_id=identity, **payload)
 
-    def to_wire(self) -> dict[str, Any]:
+    def to_wire(self) -> dict[str, object]:
         """Return this typed View payload as fresh JSON-compatible data."""
-        return to_wire(self)
+        return _to_wire(self)

@@ -10,7 +10,7 @@ from types import ModuleType
 
 import blockether.vis as sdk
 import pytest
-from blockether.vis import activity, engine, extension, extension_package, views
+from blockether.vis import activity, engine, extension, extension_package
 
 
 @pytest.mark.parametrize("owner", [extension.extension.method])
@@ -39,7 +39,7 @@ def test_reference_examples_execute_without_host_or_network(owner, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "module", [sdk, engine, extension, activity, views, extension_package]
+    "module", [sdk, engine, extension, activity, extension_package]
 )
 def test_module_introductions_link_to_pages_of_the_manual(module):
     source = inspect.getdoc(module)

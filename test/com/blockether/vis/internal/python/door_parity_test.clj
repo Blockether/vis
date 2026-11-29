@@ -395,6 +395,12 @@
     :reason
     "`ls` is a shim of the sandbox, not a tool of the session, so `vis.tools` has no `ls`."}
    {:door :extension
+    :rows #{:read-session-unknown}
+    :answer {"error" "GatewayError"
+             "message" "Gateway HTTP 404 (session-not-found)"
+             "printed" ""}
+    :reason "`vis.sessions.inspect` follows HTTP and raises a gateway error for a missing session."}
+   {:door :extension
     :rows #{:list-sessions :sessions-empty}
     :answer {"error" "VisToolError"
              "message" (str "vis.tools: no active tool is named `list_sessions` in this session; pass "
@@ -469,15 +475,11 @@
         :else answer))
 
 (def ^:private twin-verbs-code
-  "A row that sets `out` to each verb of [[sdk-twins]] that the SDK has and the sandbox binds."
-  (str "import blockether.vis.extension as _sdk\n"
-       "import functools as _functools\n"
-       "_twins = {"
-       (str/join ", " (for [[verb path] sdk-twins] (str "'" verb "': '" path "'")))
-       "}\n"
-       "out = sorted(name for name, path in _twins.items()"
-       " if callable(_functools.reduce(getattr, path.split('.'), _sdk))"
-       " and callable(globals().get(name)))"))
+  "A row that sets `out` to each verb of [[sdk-twins]] that the sandbox binds.
+   The extension resolves the SDK names in [[parity-source]]."
+  (str "out = sorted(name for name in ("
+       (str/join ", " (for [verb (keys sdk-twins)] (str "'" verb "'")))
+       ",) if callable(globals().get(name)))"))
 
 (defn- called?
   "True when the code of some row calls `verb`, by its name or through `tool`."

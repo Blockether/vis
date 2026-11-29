@@ -49,3 +49,22 @@ def test_answers_the_host_read_as_one_string_keyed_dict(monkeypatch):
 def test_refuses_outside_a_vis_session(call, message):
     with pytest.raises(_outside.Refused, match=message):
         call()
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [
+        ({"session": None}, 404),
+        ({"session": {"id": "S"}, "error": "Unknown session selector: x"}, 400),
+    ],
+)
+def test_refuses_what_the_gateway_route_refuses(monkeypatch, answer, status):
+    # The host read gave an unknown session or a bad selector as a normal answer,
+    # while `GET /v1/sessions/:sid/inspect` refuses both.
+    from blockether.vis.engine import GatewayError
+
+    monkeypatch.setattr(vis._host, "read_session", lambda options: answer)
+    monkeypatch.setattr(vis, "_LAYER", [])
+    with pytest.raises(GatewayError) as refused:
+        vis.sessions.inspect("S")
+    assert refused.value.status == status

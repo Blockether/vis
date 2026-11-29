@@ -15,18 +15,18 @@ def fixtures():
 
 
 def test_view_records_are_canonical_immutable_and_roundtrip():
-    from blockether.vis.views import (
+    from blockether.vis.engine import (
         InputResult,
-        InputView,
+        InputViewRecord,
         LivePatch,
         LiveResult,
-        LiveView,
+        LiveViewRecord,
     )
 
     samples = fixtures()
     for name, model in (
-        ("input", InputView),
-        ("live", LiveView),
+        ("input", InputViewRecord),
+        ("live", LiveViewRecord),
         ("patch", LivePatch),
         ("input_result", InputResult),
         ("result", LiveResult),
@@ -38,16 +38,16 @@ def test_view_records_are_canonical_immutable_and_roundtrip():
             setattr(value, fields(value)[0].name, "invalid")
         with pytest.raises(ValueError):
             model.from_wire({**sample, "legacy": True})
-    live = LiveView.from_wire(samples["live"])
+    live = LiveViewRecord.from_wire(samples["live"])
     with pytest.raises(TypeError):
         live.nodes[0]["text"] = "different"
     assert LiveResult.from_wire(samples["result"]).view.title == "Build"
 
 
 def test_a_view_record_takes_each_field_that_its_schema_allows():
-    from blockether.vis import views
+    from blockether.vis.engine import _views as views
 
-    # An app with an icon made `LiveView` refuse its view event, and `Turn.wait` failed.
+    # An app with an icon made `LiveViewRecord` refuse its view event, and `Turn.wait` failed.
     records = [
         value for value in vars(views).values() if getattr(value, "_definition", None)
     ]
@@ -60,7 +60,7 @@ def test_a_view_record_takes_each_field_that_its_schema_allows():
 
 
 def test_live_app_header_ids_roundtrip_as_immutable_metadata():
-    from blockether.vis.views import LiveView
+    from blockether.vis.engine import LiveViewRecord
 
     sample = {
         **fixtures()["live"],
@@ -83,18 +83,18 @@ def test_live_app_header_ids_roundtrip_as_immutable_metadata():
         ],
         "header": ["menu"],
     }
-    view = LiveView.from_wire(sample)
+    view = LiveViewRecord.from_wire(sample)
     assert view.header == ("menu",)
     assert view.to_wire() == sample
 
 
 def test_live_view_owner_roundtrips_as_immutable_metadata():
-    from blockether.vis.views import LiveView
+    from blockether.vis.engine import LiveViewRecord
 
     # SDK dogfooding: host-stamped ownership must survive view.open admission.
     owner = {"invocation_id": "00000000-0000-0000-0000-000000000001"}
     sample = {**fixtures()["live"], "owner": owner}
-    view = LiveView.from_wire(sample)
+    view = LiveViewRecord.from_wire(sample)
     assert view.to_wire() == sample
     assert view.owner == owner
     with pytest.raises(TypeError):
@@ -175,7 +175,7 @@ def test_view_events_validate_kind_identity_and_patch_sequence():
 
 
 def test_view_actions_are_closed_and_recorder_emits_a_real_result():
-    from blockether.vis.views import LiveResult
+    from blockether.vis.engine import LiveResult
 
     valid = [
         {"action": "submit", "values": {"name": "Ada"}},
@@ -219,7 +219,7 @@ def test_view_actions_are_closed_and_recorder_emits_a_real_result():
 
 
 def test_public_close_receipts_do_not_require_or_expose_host_answers():
-    from blockether.vis.views import InputResult, LiveResult
+    from blockether.vis.engine import InputResult, LiveResult
 
     samples = fixtures()
     assert InputResult.from_wire(samples["input_result"]).reason == "submitted"

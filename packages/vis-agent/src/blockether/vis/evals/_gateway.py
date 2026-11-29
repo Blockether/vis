@@ -22,8 +22,8 @@ from .leaderboard import read_leaderboard
 __all__ = ["OPERATIONS", "handle", "plain"]
 
 
-def plain(value):
-    """Convert a result to JSON values: dataclasses to objects, tuples to arrays."""
+def plain(value: object) -> object:
+    """Convert structured values to JSON forms. Pass unrecognized values through."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
             field.name: plain(getattr(value, field.name))
@@ -167,7 +167,7 @@ OPERATIONS: dict[str, Callable[[Mapping], object]] = {
 }
 
 
-def handle(operation: str, body: object) -> dict:
+def handle(operation: str, body: object) -> dict[str, object]:
     """Run `operation` on the request `body` and give a JSON envelope."""
     run = OPERATIONS.get(operation)
     if run is None:

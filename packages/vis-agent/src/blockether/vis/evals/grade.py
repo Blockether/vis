@@ -32,11 +32,23 @@ import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Never, TypedDict, cast
 
 from .task_evidence import FILE as TASK_EVIDENCE_FILE
 from .task_evidence import tasks
 from .trajectory import Trajectory, load_trajectory
+
+
+class _TokenSummary(TypedDict):
+    input: int
+    cached: int
+    output: int
+    reasoning: int | None
+    cache_created: int | None
+    total: int | None
+    uncached: int
+    cached_input_percent: float
+
 
 TRACE_FILE = "trace.jsonl"
 STDERR_FILE = "stderr.txt"
@@ -84,7 +96,7 @@ CHECK_KEYS = frozenset(
 TERMINAL_ACTIVITY_STATES = {"succeeded", "failed", "cancelled"}
 
 
-def literal_fold_keys(code):
+def literal_fold_keys(code) -> list[str]:
     """Return literal first arguments from direct fold_session calls in one form.
 
     Vis repairs a block with a syntax error before it runs it, so an invalid form
@@ -111,7 +123,7 @@ def literal_fold_keys(code):
     ]
 
 
-def fold_first_failures(code, error, needles):
+def fold_first_failures(code, error, needles) -> list[str]:
     """Check that the fold is the first call of its block and that the work follows it.
 
     Statements before the fold may only bind values, such as the gist, without a call.
@@ -159,14 +171,14 @@ CACHE_USAGE_FIELDS = (
 )
 
 
-def usage_percent(part, total):
+def usage_percent(part, total) -> int:
     """Match the gateway's nonnegative, nearest-integer percentage."""
     if total <= 0:
         return 0
     return min(100, int((100.0 * part / total) + 0.5))
 
 
-def fold_count_failures(usage):
+def fold_count_failures(usage) -> list[str]:
     """Verify executed prefix folds from engine accounting, never printed receipts."""
     count = usage.get("fold_count")
     if type(count) is not int or count != 1:
@@ -177,7 +189,7 @@ def fold_count_failures(usage):
 CONTEXT_BUDGET_KEYS = ("auto_compress_above", "model_input_limit")
 
 
-def context_budget_failures(usage, form_outputs, answer, expected):
+def context_budget_failures(usage, form_outputs, answer, expected) -> list[str]:
     """Match the budget a model saw and reported with persisted request health.
 
     Every route must keep a positive soft budget within 90% of its input limit and
@@ -239,7 +251,7 @@ def context_budget_failures(usage, form_outputs, answer, expected):
     return failures
 
 
-def token_summary(tokens):
+def token_summary(tokens) -> tuple[_TokenSummary | dict[str, Never], list[str]]:
     """Keep provider totals separate from cache shares and character counts."""
     if not isinstance(tokens, dict):
         return {}, ["provider tokens are not an object"]
@@ -268,11 +280,11 @@ def token_summary(tokens):
     values["cached_input_percent"] = (
         round(100 * values["cached"] / values["input"], 2) if values["input"] else 0.0
     )
-    return values, failures
+    return cast(_TokenSummary, values), failures
 
 
-def exact_json(text):
-    """Reject ambiguous duplicate keys in answer and fixture evidence."""
+def exact_json(text) -> Any:
+    """Decode raw JSON without a schema, and reject duplicate object keys."""
 
     def object_pairs(pairs):
         result = dict(pairs)
@@ -283,14 +295,16 @@ def exact_json(text):
     return json.loads(text, object_pairs_hook=object_pairs)
 
 
-def unfenced_json(text):
+def unfenced_json(text) -> str:
     """Unwrap one whole-answer ```json fence, the only wrapper exact answers allow."""
     if text.startswith("```json\n") and text.endswith("\n```"):
         return text[8:-4]
     return text
 
 
-def council_recovery_evidence(form_outputs, activities, expected):
+def council_recovery_evidence(
+    form_outputs, activities, expected
+) -> tuple[list[str], set[int], list[str]]:
     """Accept one reply-ID error only after a verified read of its real thread."""
     errors = [event for event in form_outputs if event.get("error")]
     failed_reads = [
@@ -395,7 +409,9 @@ def _headline(answer):
     return next((line.strip() for line in answer.splitlines() if line.strip()), "")
 
 
-def council_attempt_failures(form_outputs, host_evidence, mode, work, answer):
+def council_attempt_failures(
+    form_outputs, host_evidence, mode, work, answer
+) -> list[str]:
     """Check two Council attempts against their gateway Task transitions."""
     attempts = tasks(host_evidence, "subagent")
     if len(attempts) != 2 or any(end.get("state") != "done" for _, end in attempts):
@@ -482,7 +498,7 @@ def council_attempt_failures(form_outputs, host_evidence, mode, work, answer):
     return []
 
 
-def structured_failures(sc, work, answer, activities):
+def structured_failures(sc, work, answer, activities) -> list[str]:
     """Check exact fixture truth, not numbers or JSON fragments embedded in prose."""
 
     def same_json_value(actual, expected):
@@ -563,7 +579,7 @@ def structured_failures(sc, work, answer, activities):
     return failures
 
 
-def helper_reuse_evidence(forms, want):
+def helper_reuse_evidence(forms, want) -> tuple[dict[str, int], list[str]]:
     """Prove a helper was defined once and then CALLED by a later sandbox form.
 
     Saved definitions persist, so reuse means a later top-level form calls a
@@ -631,7 +647,7 @@ def helper_reuse_evidence(forms, want):
     return metrics, failures
 
 
-def discovery_evidence(forms, activities, rules):
+def discovery_evidence(forms, activities, rules) -> tuple[dict[str, int], list[str]]:
     """Audit simple Python syntax; runtime Activities independently prove host calls.
 
     This is not execution tracing for stdlib inspection. Resolve ordinary aliases
@@ -931,7 +947,9 @@ def discovery_evidence(forms, activities, rules):
     }, failures
 
 
-def cache_metric_failures(usage, result_tokens, provider_call_count, folded_prefix):
+def cache_metric_failures(
+    usage, result_tokens, provider_call_count, folded_prefix
+) -> list[str]:
     """Independently reconcile one real run's provider, DB, and wire cache totals."""
     failures = []
     values = {}
@@ -1014,7 +1032,7 @@ def cache_metric_failures(usage, result_tokens, provider_call_count, folded_pref
     return failures
 
 
-def stdout_recovery_failures(form_outputs, form_events, expected):
+def stdout_recovery_failures(form_outputs, form_events, expected) -> list[str]:
     """Require each saved stdout by its own scope and tool-call id."""
     cases = expected if isinstance(expected, list) else [expected]
     seen = set()
@@ -1766,8 +1784,9 @@ def grade_trial(
             "verified Council recovery: 1 expected error and 1 failed Activity"
         )
     if tokens and not token_failures:
+        summary_tokens = cast(_TokenSummary, tokens)
         evidence.append(
-            f"tokens=input {tokens['input']} (cached {tokens['cached']}, uncached {tokens['uncached']}, share {tokens['cached_input_percent']}%), output {tokens['output']}, reasoning {tokens['reasoning'] if tokens['reasoning'] is not None else 'unavailable'}"
+            f"tokens=input {summary_tokens['input']} (cached {summary_tokens['cached']}, uncached {summary_tokens['uncached']}, share {summary_tokens['cached_input_percent']}%), output {summary_tokens['output']}, reasoning {summary_tokens['reasoning'] if summary_tokens['reasoning'] is not None else 'unavailable'}"
         )
     if discovery:
         evidence.append(

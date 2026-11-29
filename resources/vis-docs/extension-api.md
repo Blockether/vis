@@ -1798,7 +1798,7 @@ raise `RuntimeError`.
 
 ## Find and read sessions
 
-Use `vis.sessions.list(search=...)` to find a saved session. Use `vis.sessions.inspect(id, turn=N)`
+Use `vis.sessions.list(search=...)` to find a saved session. Use `vis.sessions.inspect(sid, turn=N)`
 to read the final answer of turn `N`.
 
 ```python
@@ -1818,10 +1818,13 @@ the page has only the matches, best match first.
 Use `limit` to set the page size. When `has_more` is true, pass `next_cursor` as `cursor` with the
 same search to read the next page. A cursor that is not valid raises `GatewayError`.
 
-`vis.sessions.inspect()` reads the session that runs your extension. The target can be an ID, a unique
-prefix, or a `vis_session_id#<uuid>` marker. The default view shows six turn previews. With `turn`, it
-returns the request, final `answer`, and iteration summaries in `turn`. To continue a long answer,
-use `answer_next_offset` as `offset`. It is `None` after the last slice.
+`vis.sessions.inspect()` reads the session that runs your extension. To read another session, pass
+an ID, a unique prefix, or a `vis_session_id#<uuid>` marker as `sid`. The default view shows six
+turn previews.
+
+With `turn`, the response has the request, final `answer`, and iteration summaries
+in `turn`. To continue a long answer, use `answer_next_offset` as `offset`. The value is `None`
+after the last slice. A missing session or an invalid selector raises `GatewayError`.
 
 Use `view="blocks"` with `turn`, `iteration`, and `block` to read one block. Set `limit` to its
 `stdout_chars` if you need all its output. Store the result in a variable, then filter the output
@@ -1848,8 +1851,12 @@ There, use `client.sessions.list()` and `client.sessions.inspect(session_id)` of
 
 ## Create and control sessions
 
-Use `vis.sessions` and `vis.session` when your extension must start work in other
-sessions. These calls return the `Session` handles of the [Sessions API](sessions-api.md).
+Use `vis.sessions` to find, create, or restore sessions. Use `vis.session` to work with
+the session that called your extension.
+
+`vis.sessions` and `client.sessions` use the same `Sessions` class from `blockether.vis.engine`.
+`vis.models` and `client.models` use the same `Models` class. For the methods of both classes,
+read the [Sessions API](sessions-api.md#operations).
 
 ```python
 import blockether.vis.extension as vis
@@ -1874,7 +1881,7 @@ def start_review(path: str) -> str:
 - `vis.sessions.create(provider=..., model=..., **options)` creates a session.
   Without `root`, it starts in the root of the bound session. The options are those of
   `client.sessions.create`.
-- `vis.sessions.get(session_id)` returns a handle without a request.
+- `vis.sessions.get(sid)` returns a `Session` handle without a request.
   `vis.sessions.list()` returns one page of session records, as
   [Find and read sessions](#find-and-read-sessions) shows.
 - Each record in the `sessions` of a page has the `status`, the `current_turn_id`, and the
@@ -1882,9 +1889,10 @@ def start_review(path: str) -> str:
   from stored data. To check the state or the folder of other sessions, use these records. Do
   not read the [context](context-management-api.md) of each session for this check. A context
   read builds the context of the session and runs the context hooks of its extensions.
-- `vis.sessions.export(session_id=None)` returns a
-  [snapshot](sessions-api.md#save-and-restore-a-session-snapshot) of the bound session or of
-  `session_id`. `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores one.
+- `vis.sessions.export(sid)` returns a
+  [snapshot](sessions-api.md#save-and-restore-a-session-snapshot) of that session. Omit `sid`
+  to export the bound session. `vis.sessions.restore(data, root=..., group_id=..., key=...)`
+  restores a snapshot.
 - `Session.run(request, ...)` runs one turn and waits for its result. To ask a new session one
   question, call `vis.sessions.create().run(request)`. It takes the arguments of `Agent.run`,
   also `response_model`. Without `response_model`, check the `status` of the turn.

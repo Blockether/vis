@@ -260,7 +260,7 @@ Neither cancellation nor this event undoes completed actions.
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(sid)` |
 | Export a transcript | `session.transcript(format=...)` | `client.routes.get_session_transcript(sid)`, `client.routes.get_session_transcript_md(sid)`, `client.routes.get_session_transcript_html(sid)` |
-| Save a snapshot | `session.export()` | `client.routes.get_session_snapshot(sid)` |
+| Save a snapshot | `session.export()`, `client.sessions.export(sid)` | `client.routes.get_session_snapshot(sid)` |
 | Read the manifest of a snapshot | `client.sessions.snapshot(data)` | No generated method |
 | Restore a snapshot | `client.sessions.restore(data, ...)` | `client.routes.post_sessions_import(query=..., content=...)` |
 | List live views | `session.views.list()` | `client.routes.get_session_views_live(sid)` |
@@ -947,7 +947,7 @@ reads a completed live-view receipt without a call to Vis:
 
 ```python
 # view_receipt.py
-from blockether.vis.views import LiveResult
+from blockether.vis.engine import LiveResult
 
 result = LiveResult.from_wire(
     {
@@ -1076,7 +1076,7 @@ for form in session.views.inputs():
     session.views.answer(form.id, {"env": "staging"})
 ```
 
-`session.views.inputs()` returns typed `InputView` records. To close a form without values, call
+`session.views.inputs()` returns `InputViewRecord` records. To close a form without values, call
 `session.views.action(form.id, "cancel")`.
 
 </div>

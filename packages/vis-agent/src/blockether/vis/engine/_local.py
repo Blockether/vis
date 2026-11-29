@@ -24,6 +24,7 @@ import weakref
 from collections.abc import Sequence
 from email.message import Message
 from pathlib import Path
+from typing import Self
 from urllib.parse import urlencode
 
 from ._client import (
@@ -47,7 +48,7 @@ _STDERR_TAIL = 4096
 
 
 class _Reply(io.BytesIO):
-    def __init__(self, status, content, headers):
+    def __init__(self, status, content, headers) -> None:
         super().__init__(content)
         self.status = status
         self.headers = Message()
@@ -192,7 +193,7 @@ class StdioEngineClient(EngineClient):
         root: str | os.PathLike[str] = ".",
         timeout: float = 30,
         startup_timeout: float = 120,
-    ):
+    ) -> None:
         super().__init__(timeout=timeout)
         if os.name != "posix":
             raise ValueError("local engines currently support Linux and macOS")
@@ -256,7 +257,7 @@ class StdioEngineClient(EngineClient):
         except (ValueError, UnicodeError):
             raise ProtocolError("malformed local engine response") from None
 
-    def connect(self):
+    def connect(self) -> Self:
         """Start the owned process once and validate its protocol handshake.
 
         Return this client for chaining. A closed client cannot be restarted. After a
@@ -266,7 +267,7 @@ class StdioEngineClient(EngineClient):
         with self._exchange:
             return self._connect()
 
-    def _connect(self):
+    def _connect(self) -> Self:
         if self._closed:
             raise TransportError("client is closed")
         if self._process is not None:
@@ -379,7 +380,7 @@ class StdioEngineClient(EngineClient):
     def _job_events(self, route, job_id, event_name, snapshot, **options):
         return _LocalJobEvents(self, route, job_id, event_name, snapshot, **options)
 
-    def close(self):
+    def close(self) -> None:
         """Stop this process, close its streams and remove its temporary database.
 
         Repeated calls are safe, including retrying cleanup after a signal fails.
@@ -439,7 +440,7 @@ class _LocalSession(Session):
 
     __slots__ = ()
 
-    def events(self, **options):
+    def events(self, **options) -> _SessionPollingEvents:
         """Return a polling stream of the events of this session."""
         return _SessionPollingEvents(self, **options)
 
@@ -447,7 +448,7 @@ class _LocalSession(Session):
 class _LocalJobEvents(_PollingEvents, JobEvents):
     """A polling stream of the events of one local job."""
 
-    def __init__(self, client, route, job_id, event_name, snapshot, **options):
+    def __init__(self, client, route, job_id, event_name, snapshot, **options) -> None:
         super().__init__(
             client, route, job_id, event_name, snapshot=snapshot, **options
         )

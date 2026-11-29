@@ -20,7 +20,7 @@ import tomllib
 import uuid
 from http.client import HTTPException
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -64,6 +64,80 @@ _EXCLUDED = {".git", ".venv", "venv", "__pycache__", "node_modules", ".DS_Store"
 _EXCLUDED_PREFIXES = (".env", ".venv-")
 
 
+class _SkillMetadata(TypedDict):
+    path: str
+    settings: bool
+
+
+class _SourceMetadata(TypedDict):
+    name: str
+    version: str
+    description: str
+    category: str
+    requires_python: str
+    dependencies: list[str]
+    source_paths: list[str]
+    skills: list[_SkillMetadata]
+    repository: NotRequired[str]
+
+
+class _CatalogRelease(TypedDict):
+    repository_url: str
+    subdirectory: NotRequired[str]
+    revision: str
+    version: str
+
+
+class _VersionList(TypedDict):
+    repository_url: str
+    subdirectory: str
+    installed: str | None
+    latest: str | None
+    update_available: bool
+    releases: list[_CatalogRelease]
+
+
+class _InstallResult(TypedDict):
+    name: str
+    repository: str | None
+    subdirectory: str
+    version: str
+    path: NotRequired[str]
+    mode: Literal["github", "source"]
+    revision: str | None
+    next: str
+    declaration: NotRequired[dict[str, str]]
+    save_state: NotRequired[dict[str, object]]
+
+
+class _SavedRollback(TypedDict):
+    name: str
+    status: Literal["restored", "removed"]
+
+
+class _PruneRow(TypedDict):
+    name: str
+    status: Literal["pruned", "would-prune", "failed"]
+    version: NotRequired[str]
+    path: NotRequired[str]
+    bytes: NotRequired[int]
+    error: NotRequired[str]
+
+
+class _SyncRow(TypedDict):
+    name: str
+    status: str
+    timing: NotRequired[dict[str, int]]
+    version: NotRequired[str]
+    path: NotRequired[str]
+    error: NotRequired[str]
+    repository: NotRequired[str | None]
+    subdirectory: NotRequired[str]
+    mode: NotRequired[Literal["github", "source"]]
+    revision: NotRequired[str | None]
+    next: NotRequired[str]
+
+
 def _relative(value):
     if not isinstance(value, str) or not value or "\\" in value or ":" in value:
         raise ValueError("Project paths must be relative portable paths")
@@ -77,7 +151,7 @@ def _relative(value):
     return value
 
 
-def _skill(entry):
+def _skill(entry) -> _SkillMetadata:
     """Normalize a skills entry: a directory, or a table with path and settings."""
     if isinstance(entry, str):
         return {"path": _relative(entry), "settings": True}
@@ -93,12 +167,12 @@ def _skill(entry):
     return {"path": _relative(entry["path"]), "settings": settings}
 
 
-def project_subdirectory(value=""):
+def project_subdirectory(value="") -> str:
     """An empty value or dot selects the repository root. Otherwise, use a portable path."""
     return "" if value in ("", ".") else _relative(value)
 
 
-def github_repository(value):
+def github_repository(value) -> str:
     """Accept a GitHub owner/repository slug or HTTPS repository URL, without credentials."""
     if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
         raise ValueError("Use a GitHub owner/repository slug or HTTPS repository URL")
@@ -122,7 +196,7 @@ def github_repository(value):
     return "https://github.com" + path.lower()
 
 
-def github_source(value, subdirectory=None):
+def github_source(value, subdirectory=None) -> tuple[str, str]:
     """Split one catalog identifier into a repository URL and its project folder.
 
     Accepts `owner/repository`, the Extension Center listing path
@@ -158,7 +232,7 @@ def github_source(value, subdirectory=None):
     return repository, folder
 
 
-def manifest_metadata(text, vis_version=None, python_version=None):
+def manifest_metadata(text, vis_version=None, python_version=None) -> _SourceMetadata:
     """Parse and validate manifest metadata without importing publisher code.
 
     Args:
@@ -240,7 +314,7 @@ def manifest_metadata(text, vis_version=None, python_version=None):
         ) from exc
 
 
-def inspect_source(directory, vis_version=None, python_version=None):
+def inspect_source(directory, vis_version=None, python_version=None) -> _SourceMetadata:
     """Inspect a local project without importing or executing its Python code.
 
     Args:
@@ -512,7 +586,7 @@ def _copy_project(source, destination):
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
         return None
 
 
@@ -742,7 +816,7 @@ def _installed_repository(directory, repository, subdirectory=None, required=Tru
     return None, None
 
 
-def versions(source, subdirectory=None, directory=None):
+def versions(source, subdirectory=None, directory=None) -> _VersionList:
     """List approved releases for a catalog identifier, including the installed version.
 
     A source may name its project folder, as `owner/repository/folder` or the
@@ -1110,7 +1184,7 @@ def install(
     vis_version=None,
     version=None,
     save=False,
-):
+) -> _InstallResult:
     """Install an approved version, an explicit SHA, or a linked local project.
 
     Without a selector, install uses the latest approved stable release, never a moving
@@ -1210,7 +1284,7 @@ def _replace_managed(directory, active, current, release, vis_version):
 
 def update(
     source, directory, trust=False, version=None, vis_version=None, subdirectory=None
-):
+) -> _InstallResult:
     """Update a managed repository slug or URL. Name a folder if several are installed."""
     _trust(trust)
     directory = Path(directory).expanduser().resolve()
@@ -1247,7 +1321,7 @@ def update(
 
 def rollback(
     source, directory, trust=False, version=None, vis_version=None, subdirectory=None
-):
+) -> _InstallResult:
     """Restore a managed repository slug or URL's previous pinned source or an older release.
 
     Versions still on disk are validated and activated again, and local edits stay.
@@ -1464,7 +1538,9 @@ def _restore_saved_link(directory, name, expected, target, version=None):
         _release(lock, fd)
 
 
-def _install_saved(source, directory, subdirectory, revision, vis_version, release):
+def _install_saved(
+    source, directory, subdirectory, revision, vis_version, release
+) -> _InstallResult:
     path = Path(source).expanduser()
     local = path.is_dir() or (path.is_file() and path.name == "pyproject.toml")
     declaration = {
@@ -1510,16 +1586,19 @@ def _install_saved(source, directory, subdirectory, revision, vis_version, relea
                 directory, name, record["target"], save_state["previous_target"]
             )
             raise
-        return {
-            **result,
-            "declaration": declaration,
-            "save_state": {**save_state, "installed": record},
-        }
+        return cast(
+            _InstallResult,
+            {
+                **result,
+                "declaration": declaration,
+                "save_state": {**save_state, "installed": record},
+            },
+        )
     finally:
         _release(lock, fd)
 
 
-def rollback_saved_install(directory, name, save_state):
+def rollback_saved_install(directory, name, save_state) -> _SavedRollback:
     """Undo this saved admission after configuration failed, never a later installation.
 
     The host returns the opaque token from install(save=True). Source checkouts and Git
@@ -1656,7 +1735,7 @@ def _tree_bytes(path):
     return total
 
 
-def prune(directory, dry_run=False):
+def prune(directory, dry_run=False) -> list[_PruneRow]:
     """Remove old snapshots of each package in one scope and report each one.
 
     The gateway janitor runs this for the global scope and for each known project every
@@ -1872,7 +1951,7 @@ def sync(
     vis_version=None,
     frozen=False,
     source_cache=None,
-):
+) -> list[_SyncRow]:
     """Reconcile one YAML scope. Reuse pins until refresh, and prune only owned packages.
 
     A `latest` version follows the newest approved stable release on every sync. A frozen

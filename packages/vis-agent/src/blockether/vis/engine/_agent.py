@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from functools import lru_cache
 from itertools import islice
-from typing import Any, TypeVar, overload
+from typing import Any, Self, TypeVar, overload
 
 from blockether.vis.engine import _types
 from jsonschema import Draft202012Validator, validators
@@ -100,7 +100,7 @@ class StructuredOutputError(ValueError):
     `hide_input_in_errors`, messages include no answer values.
     """
 
-    def __init__(self, reason: str, attempts: list[dict]):
+    def __init__(self, reason: str, attempts: list[dict]) -> None:
         self.attempts = attempts
         self.turn = attempts[-1]["turn"]
         self.errors = attempts[-1]["errors"]
@@ -298,7 +298,7 @@ def _turn_problem(turn: Mapping[str, Any]) -> dict:
 class _ResponseContract:
     """Prompts and validation for one `response_model`."""
 
-    def __init__(self, model: Any):
+    def __init__(self, model: Any) -> None:
         if not isinstance(model, type) or not issubclass(model, BaseModel):
             raise TypeError("response_model must be a Pydantic BaseModel subclass")
         schema = model.model_json_schema(mode="validation")
@@ -455,10 +455,10 @@ class AgentExtensions:
 
     __slots__ = ("_agent",)
 
-    def __init__(self, agent: "Agent"):
+    def __init__(self, agent: "Agent") -> None:
         self._agent = agent
 
-    def register(self, extension):
+    def register(self, extension) -> None:
         """Add an application-owned Extension to this conversation.
 
         Callables keep their Python objects and execute on the SDK calling thread
@@ -472,7 +472,7 @@ class AgentExtensions:
             self._agent._extensions.with_extension(extension)
         )
 
-    def set_prompt(self, name: str, prompt: str | None):
+    def set_prompt(self, name: str, prompt: str | None) -> None:
         """Replace the static prompt of a registered extension, or remove it with None.
 
         The symbols of the extension stay the same. The new text is in the system
@@ -540,7 +540,7 @@ class Agent:
         tools=None,
         provider: str | None = None,
         model: str | None = None,
-    ):
+    ) -> None:
         from ._extensions import ClientExtensions
 
         if (provider is None) != (model is None):
@@ -703,7 +703,7 @@ class Agent:
             options=options,
         )
 
-    def close(self):
+    def close(self) -> None:
         """Detach callbacks and release only resources owned by this agent.
 
         Repeated calls are safe. The default local engine stops, and its temporary
@@ -729,11 +729,11 @@ class Agent:
                 if self._owns_client:
                     self.client.close()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         """Start the session when necessary and return this agent."""
         _ = self.session
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *_) -> None:
         """Close the agent at the end of the `with` block."""
         self.close()

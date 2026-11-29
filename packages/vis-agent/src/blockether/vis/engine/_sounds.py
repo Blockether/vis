@@ -116,7 +116,7 @@ def _custom_wire(preset: SoundPreset) -> dict[str, Any]:
 class Sounds:
     """Read and change the sounds that the gateway machine plays."""
 
-    def __init__(self, client: EngineClient):
+    def __init__(self, client: EngineClient) -> None:
         self._client = client
 
     def get(self) -> SoundSettings:

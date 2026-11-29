@@ -9,8 +9,9 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
+from . import _types
 from ._client import _JOB_EVENTS, GatewayError, ProtocolError, VisTimeout
 
 if TYPE_CHECKING:
@@ -108,7 +109,7 @@ class Speech:
     job; these methods wait for it and return the result.
     """
 
-    def __init__(self, client: EngineClient):
+    def __init__(self, client: EngineClient) -> None:
         self._client = client
 
     def voices(self, engine: str | None = None) -> list[Voice]:
@@ -198,12 +199,20 @@ class Speech:
             voice_id, query=_engine_query(engine)
         ).content
 
-    def model(self, engine: str | None = None, *, prepare: bool = False) -> dict:
+    def model(
+        self, engine: str | None = None, *, prepare: bool = False
+    ) -> _types.VoiceModel:
         """Return the readiness of a speaking engine; `prepare=True` starts its download."""
         query = _engine_query(engine)
         if prepare:
-            return _object(self._client.routes.post_speech_model(query=query), "model")
-        return _object(self._client.routes.get_speech_model(query=query), "model")
+            return cast(
+                _types.VoiceModel,
+                _object(self._client.routes.post_speech_model(query=query), "model"),
+            )
+        return cast(
+            _types.VoiceModel,
+            _object(self._client.routes.get_speech_model(query=query), "model"),
+        )
 
     def speak(
         self,

@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from asyncio import CancelledError as _CancelledError
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import MutableMapping as _MutableMapping
 from concurrent.futures import InvalidStateError
 from concurrent.futures import wait as _wait_futures
@@ -40,20 +40,25 @@ from types import (
     MappingProxyType,
     MethodType,
     ModuleType,
+    NotImplementedType,
     SimpleNamespace,
     UnionType,
 )
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
     Generic,
     Literal,
+    Never,
     Optional,
     Protocol,
+    Self,
     TypeAlias,
     TypeVar,
     Union,
+    cast,
     get_args,
     get_origin,
     overload,
@@ -110,19 +115,19 @@ class Host(Protocol):
         """Read one value out of the extension's durable state."""
         ...
 
-    def state_put(self, key: str, value: Any) -> Any:
+    def state_put(self, key: str, value: Any) -> None:
         """Write one JSON value into the extension's durable state."""
         ...
 
-    def state_del(self, key: str) -> Any:
+    def state_del(self, key: str) -> None:
         """Drop one key from the extension's durable state."""
         ...
 
-    def state_keys(self) -> Any:
+    def state_keys(self) -> list[str]:
         """List every key the extension's durable state holds."""
         ...
 
-    def log(self, level: str, message: str) -> Any:
+    def log(self, level: str, message: str) -> None:
         """Emit one engine log line at a level."""
         ...
 
@@ -134,7 +139,7 @@ class Host(Protocol):
         duration_ms: int | None,
         notice_id: str | None,
         scope: str | None,
-    ) -> Any:
+    ) -> None:
         """Show one toast in the session, or in every open session for a global scope."""
         ...
 
@@ -172,7 +177,9 @@ class Host(Protocol):
         """Run one shell operation inside the workspace jail."""
         ...
 
-    def shell_task(self, token: Any, op: str, options: Mapping[str, Any]) -> Any:
+    def shell_task(
+        self, token: Any, op: str, options: Mapping[str, Any]
+    ) -> Mapping[str, Any] | list[Mapping[str, Any]] | bool:
         """Read, cancel, or send to the shell Task that this capability names."""
         ...
 
@@ -213,11 +220,11 @@ class Host(Protocol):
         """Replace the running symbol's headline, summary, content and sections."""
         ...
 
-    def reveal_secret(self, handle: str) -> Any:
+    def reveal_secret(self, handle: str) -> str | None:
         """Resolve a `vis-secret:` handle to its plaintext."""
         ...
 
-    def forget_secret(self, handle: str) -> Any:
+    def forget_secret(self, handle: str) -> bool:
         """Drop the plaintext a secret handle stands for."""
         ...
 
@@ -259,7 +266,7 @@ class Host(Protocol):
         """Return the bytes of one artifact as base64 text."""
         ...
 
-    def show_attachment(self, target: str, version: int | None) -> Sequence[Any]:
+    def show_attachment(self, target: str, version: int | None) -> Sequence[str | int]:
         """Queue a stored image for the next model request: id, filename, type, size."""
         ...
 
@@ -286,139 +293,43 @@ def _host_layer() -> Any:
                 f"vis.sessions needs the Python package {missing.name!r}. "
                 "Add vis-agent to the dependencies of the extension project."
             ) from None
-        _LAYER.append(HostLayer(request))
+        _LAYER.append(
+            HostLayer(
+                request,
+                read_session=lambda options: _host.read_session(options),
+                bound_session=lambda: _host.bound_session(),
+            )
+        )
     return _LAYER[0]
 
 
-class Sessions:
-    """Create, find and read Vis sessions from an extension, as `vis.sessions`.
+if TYPE_CHECKING:
+    from blockether.vis.engine import Council, Models, Session, Sessions, Sounds, Speech
 
-    `create`, `get` and `restore` return host `Session` handles, `list` one gateway page,
-    `inspect` one session view and `export` bytes. The host records this extension as the
-    origin of the sessions it creates. An extension changes only its bound, child and own sessions.
-    """
-
-    def create(
-        self,
-        *,
-        provider: str | None = None,
-        model: str | None = None,
-        is_child: bool = False,
-        **options,
-    ) -> Any:
-        """Create a session and return its `Session`.
-
-        Set `is_child=True` to create a child of the bound session. By default,
-        the new session is independent. Without `root`, the session starts in the
-        root of the bound session. A callback of a global extension, such as a
-        global app, has no bound session: it must give `root`, and it can then
-        change only the sessions that it created. The other options are those of
-        `blockether.vis.engine.Sessions.create`. This call needs a Vis extension callback.
-        """
-        if is_child is not False:
-            options["is_child"] = is_child
-        return _host_layer().sessions.create(provider=provider, model=model, **options)
-
-    def get(self, session_id: str) -> Any:
-        """Return the `Session` handle of `session_id` without a request."""
-        return _host_layer().sessions.get(session_id)
-
-    def list(self, search=None, *, limit=None, cursor=None, **query):
-        """Read one page of sessions and return the page of the gateway.
-
-        The page has `sessions`, `next_cursor` and `has_more`. Use `search` for
-        the TUI and app search order. Pass the `next_cursor` of a page as
-        `cursor` to read the next page. The other filters are those of
-        `blockether.vis.engine.Sessions.list`.
-        """
-        return _host_layer().sessions.list(search, limit=limit, cursor=cursor, **query)
-
-    def inspect(
-        self,
-        target=None,
-        *,
-        view="index",
-        turn=None,
-        iteration=None,
-        block=None,
-        offset=None,
-        limit=None,
-        search=None,
-    ):
-        """Read one session view, as in the sandbox.
-
-        Pass a bare id, a unique prefix or a copied `vis_session_id#<uuid>` marker.
-        With no target, read the current session. Select `index`, `blocks`,
-        `diagnosis`, `usage`, `council`, `events` or `full`. Positions start at 1.
-        With the default view, pass `turn=N` to read one turn's request, final
-        answer, and iteration summaries. Use the `blocks` view to read its blocks.
-        For answers and stdout, `offset` and `limit` count Unicode characters.
-        Select one block with `turn`, `iteration`, and `block`. Set `limit` to its
-        `stdout_chars` to get the entire output. Filter the output before you print.
-        Continue with `answer_next_offset`, `stdout_next_offset`, or `next_offset`.
-        A continuation is None at the end. Unsupported selectors return an error.
-        With `search`, the views `index` and `blocks` answer `matches`: the lines
-        that hold the words, newest turn first.
-        """
-        return _host.read_session(
-            {
-                "target": None if target is None else str(target),
-                "view": view,
-                "turn": turn,
-                "iteration": iteration,
-                "block": block,
-                "offset": offset,
-                "limit": limit,
-                "search": search,
-            }
-        )
-
-    def export(self, session_id: str | None = None) -> bytes:
-        """Return a `.vissnap` snapshot of a session and its children as bytes.
-
-        Without `session_id`, export the bound session. See `Session.export`.
-        """
-        sid = session_id or _host.bound_session()
-        if not sid:
-            raise RuntimeError(
-                "vis.sessions.export needs a session ID or a bound session"
-            )
-        return _host_layer().sessions.get(sid).export()
-
-    def restore(
-        self,
-        data: bytes,
-        *,
-        root: str | None = None,
-        group_id: str | None = None,
-        key: str | None = None,
-    ) -> Any:
-        """Restore snapshot `data` as a new session and return its `Session`.
-
-        The arguments are those of `blockether.vis.engine.Sessions.restore`. Only an extension
-        callback can restore a session.
-        """
-        return _host_layer().sessions.restore(
-            data, root=root, group_id=group_id, key=key
-        )
+    sessions: Sessions
+    models: Models
+    session: Session
+    council: Council
+    speech: Speech
+    sounds: Sounds
 
 
-sessions = Sessions()
-
-
-def __getattr__(name: str) -> Any:
+def __getattr__(
+    name: str,
+) -> Sessions | Models | Session | Council | Speech | Sounds | str | tuple[str, ...]:
     """Create the API of the bound session through the host on first use.
 
-    `session` is the `Session` of the bound Vis session, and `council` is its
+    `sessions` and `models` are the same `blockether.vis.engine.Sessions` and
+    `blockether.vis.engine.Models` classes as `client.sessions` and `client.models`.
+    In an extension, `vis.sessions.inspect()` and `vis.sessions.export()` without an ID
+    read the bound session. `session` is the `Session` of the bound Vis session, and `council` is its
     `Council`. Without a bound session, both raise `RuntimeError`. `speech` is the
     `blockether.vis.engine.Speech` API of the gateway: voices, synthesis and
     transcription. A voice change needs an extension callback. `sounds` is the
     `blockether.vis.engine.Sounds` API: the sounds that the gateway machine plays.
     """
-    if name == "speech":
-        return _host_layer().speech
-    if name == "sounds":
-        return _host_layer().sounds
+    if name in ("sessions", "models", "speech", "sounds"):
+        return getattr(_host_layer(), name)
     if name in ("session", "council"):
         sid = _host.bound_session()
         if not sid:
@@ -538,15 +449,15 @@ class _Tools:
     on this one.
     """
 
-    def __init__(self, name=""):
+    def __init__(self, name="") -> None:
         self._name = name
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> _Tools:
         if name.startswith("_"):
             raise AttributeError(name)
         return self[name]
 
-    def __getitem__(self, name):
+    def __getitem__(self, name) -> _Tools:
         """Return a handle for this tool name or namespace. The lookup does not check that the name exists."""
         if not isinstance(name, str) or not name:
             raise TypeError(
@@ -554,7 +465,7 @@ class _Tools:
             )
         return _Tools(f"{self._name}.{name}" if self._name else name)
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args, **kwargs) -> Any:
         """Call this tool with the given arguments and return its result."""
         if not self._name:
             raise TypeError(
@@ -567,7 +478,7 @@ class _Tools:
         value = _host.call_tool(self._name, _tool_data(args), _tool_data(kwargs))
         return _shell_answer(value, is_tool=True) if self._name == "shell" else value
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<vis tool {self._name}>" if self._name else "<vis tools>"
 
 
@@ -657,7 +568,7 @@ class ActivityText(_ActivityBlock):
     text: str
     type: ClassVar[str] = "text"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.text, str):
             raise ValueError("Activity text must be text")
 
@@ -683,7 +594,7 @@ class ActivityCode(ActivityText):
     language: str | None = None
     type: ClassVar[str] = "code"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         ActivityText.__post_init__(self)
         if self.language is not None:
             limit = _activity_block(self.type)["language"]["maxLength"]
@@ -710,7 +621,7 @@ class ActivityTable(_ActivityBlock):
     paths: tuple[str, ...] | None = None
     type: ClassVar[str] = "table"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.columns, (tuple, list)) or not self.columns:
             raise ValueError("Activity table requires at least one column")
         if not isinstance(self.rows, (tuple, list)):
@@ -743,7 +654,7 @@ class ActivityFile(_ActivityBlock):
     label: str
     type: ClassVar[str] = "file"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         rules = _activity_block(self.type)
         _bounded_text(
             self.attachment_id,
@@ -785,7 +696,7 @@ class ActivityProgress(_ActivityBlock):
     total: int | float | None = None
     type: ClassVar[str] = "progress"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         limit = _activity_block(self.type)["label"]["maxLength"]
         _bounded_text(self.label, limit, "Activity label")
         if self.value is None and self.total is None:
@@ -825,7 +736,7 @@ class ActivityTerminalLine:
     text: str
     stream: _ActivityStream = "stdout"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         rules = _activity_block("terminal")["lines"]["items"]["properties"]
         _activity_line(
             self.text,
@@ -859,7 +770,7 @@ class ActivityTerminal(_ActivityBlock):
     exit: int | None = None
     type: ClassVar[str] = "terminal"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         rules = _activity_block(self.type)
         stages, stage = rules["command"], rules["command"]["items"]
         if (
@@ -969,7 +880,7 @@ class ActivitySection:
     content: tuple[ActivityBlock, ...] = ()
     summary_format: _ActivitySummaryFormat | None = field(default=None, kw_only=True)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         byte_limit = _activity_text_bytes()
         for name in ("headline", "summary"):
             value = getattr(self, name)
@@ -1032,7 +943,7 @@ class ActivityPresentation(ActivitySection):
     outcome: str | None = field(default=None, kw_only=True)
     aside: str | None = field(default=None, kw_only=True)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         ActivitySection.__post_init__(self)
         if not isinstance(self.sections, (tuple, list)) or any(
             type(section) is not ActivitySection for section in self.sections
@@ -1140,7 +1051,7 @@ class Activity:
     render: Callable[..., ActivityPresentation | None] | None = None
     show_start: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.show_start, bool):
             raise TypeError("Activity show_start must be a boolean")
         if self.render is not None and (
@@ -1314,7 +1225,7 @@ class Setting(Generic[_SettingValue]):
     read: Callable[[str], _SettingValue | None] | None = None
     write: Callable[[str, _SettingValue | None], Any] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name, value in (("scopes", self.scopes), ("choices", self.choices)):
             if name == "scopes" and value is None:
                 continue
@@ -1465,7 +1376,7 @@ class Extension:
     env: Sequence[str] = ()
     grants: Sequence[Grant] = ()
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("vis.Extension requires name=<non-empty string>")
         if not isinstance(self.description, str) or not self.description.strip():
@@ -1597,7 +1508,10 @@ def _register_extension(extension: Extension) -> None:
     _registration["spec"] = spec
 
 
-def _host_env(name, default=None):
+_EnvDefault = TypeVar("_EnvDefault")
+
+
+def _host_env(name, default: _EnvDefault | None = None) -> str | _EnvDefault | None:
     """Read a host environment variable. Return `default` when the variable is not set.
 
     In Vis, declare the name in `vis.Extension(env=[...])` so that the host supplies
@@ -1952,11 +1866,11 @@ class _Unfit:
 
     __slots__ = ("path", "reason")
 
-    def __init__(self, reason, path=""):
+    def __init__(self, reason, path="") -> None:
         self.reason = reason
         self.path = path
 
-    def at(self, step):
+    def at(self, step) -> _Unfit:
         """This misfit one step deeper: `step` is like `[2]` or `.name`."""
         return _Unfit(self.reason, step + self.path)
 
@@ -2422,7 +2336,7 @@ class _SignatureSource(str):
 
     __slots__ = ()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return str.__str__(self)
 
 
@@ -2667,10 +2581,11 @@ def _sequence(*, field: str) -> Callable[[_SequenceClass], _SequenceClass]:
     return decorate
 
 
-_Method = TypeVar(
-    "_Method",
-    bound="Callable[..., Any] | staticmethod[Any, Any] | classmethod[Any, Any, Any]",
+_MethodValue: TypeAlias = (
+    "Callable[..., Any] | staticmethod[Any, Any] | classmethod[Any, Any, Any]"
 )
+_Method = TypeVar("_Method", bound=_MethodValue)
+_MarkedMethod = TypeVar("_MarkedMethod", bound=_MethodValue)
 
 
 class _MethodDecorator(Protocol):
@@ -2703,12 +2618,12 @@ def _method(
 
 
 def _method(
-    fn: Any = None,
+    fn: _Method | None = None,
     *,
     tag: SymbolTag = "observation",
     is_hidden: bool = False,
     activity: Activity | None = None,
-) -> Any:
+) -> _Method | _MethodDecorator:
     """Describe a public method on an object exported through `Symbol`.
 
     Args:
@@ -2752,7 +2667,7 @@ def _method(
         )
     _activity_spec(activity)
 
-    def _mark(actual: _Method) -> _Method:
+    def _mark(actual: _MarkedMethod) -> _MarkedMethod:
         declared = _method_function(actual)
         if not callable(declared):
             raise ValueError("vis.extension.method(...) requires a callable method")
@@ -2879,7 +2794,7 @@ class Symbol:
     activity: Activity | None = None
     detachable: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.detachable) is not bool:
             raise TypeError("vis.Symbol detachable must be a boolean")
         if type(self.is_hidden) is not bool:
@@ -3067,7 +2982,7 @@ class Catalog:
     This is an adapter, not a registry, dispatcher or runtime type validator.
     """
 
-    def __init__(self, symbols: Sequence[Symbol]):
+    def __init__(self, symbols: Sequence[Symbol]) -> None:
         if (
             not isinstance(symbols, Sequence)
             or isinstance(symbols, (str, bytes))
@@ -3168,7 +3083,7 @@ class SlashCommand:
     usage: str | None = None
     saveable: bool = False
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("vis.SlashCommand requires name=<non-empty string>")
         if not callable(self.run):
@@ -3253,7 +3168,7 @@ class Automation:
     push: bool = True
     enabled: bool = True
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         from blockether.vis import _contracts
 
         rules = _automation_rules()
@@ -3364,7 +3279,7 @@ class Keybinding:
     group: str | None = None
     run: Callable[..., Any] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         rules = _keybinding_rules()
         if not isinstance(self.key, str) or not re.fullmatch(
             rules["key"]["pattern"], self.key
@@ -3462,7 +3377,7 @@ class SessionApp:
     surfaces: Mapping[str, Any] | None = None
     roles: Sequence[str] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ("key", "title"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -3531,7 +3446,7 @@ class GlobalApp:
     open: Callable[..., Any]
     icon: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ("key", "title"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -3568,7 +3483,7 @@ class OpHook:
     phase: Literal["before", "after"] = "before"
     is_async: bool = False
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.phase not in ("before", "after"):
             raise ValueError("vis.OpHook phase must be before or after")
         if not callable(self.fn):
@@ -3608,7 +3523,7 @@ class NetworkFilter:
 
     fn: Callable[..., Any]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not callable(self.fn):
             raise ValueError("vis.NetworkFilter requires a callable")
 
@@ -3639,7 +3554,7 @@ class Grant:
     mode: Literal["read", "read_write"] = "read"
     reason: str = field(kw_only=True)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         path = os.fspath(self.path) if isinstance(self.path, PathLike) else self.path
         if not isinstance(path, str) or not path.strip():
             raise ValueError("vis.Grant requires path=<non-empty string>")
@@ -3834,7 +3749,7 @@ class ProviderPreset(_ProviderValue):
     is_hidden: bool | None = None
     extra: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.base_url, "base_url")
         _provider_text(self.responses_path, "responses_path")
         _provider_enum(self.api_style, "api_style")
@@ -3869,7 +3784,7 @@ class ProviderCredential(_ProviderValue):
     llm_headers: Mapping[str, str] | None = field(default=None, repr=False)
     source: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.token, "token", required=True)
         for name in ("api_url", "responses_path", "source"):
             _provider_text(getattr(self, name), name)
@@ -3895,7 +3810,7 @@ class ProviderStatus(_ProviderValue):
     config_path: str | None = None
     extra: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_bool(self.is_authenticated, "is_authenticated")
         for name in (
             "error",
@@ -3926,7 +3841,7 @@ class ProviderModel(_ProviderValue):
     is_tool_call: bool | None = field(default=None, repr=False, compare=False)
     is_image_input: bool | None = field(default=None, repr=False, compare=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.name, "model name", required=True)
         _provider_number(self.context, "context", integer=True, minimum=1)
         for new, old in (
@@ -3951,7 +3866,7 @@ class ProviderLimitWindow(_ProviderValue):
     size: int | None = None
     resets_at_ms: int | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.kind, "window kind", required=True)
         _provider_enum(self.kind, "window kind")
         _provider_enum(self.unit, "window unit")
@@ -3980,7 +3895,7 @@ class ProviderLimit(_ProviderValue):
     subject: Mapping[str, ProviderJSON] | None = None
     note: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for name in ("id", "label", "scope", "kind", "precision", "source"):
             _provider_text(getattr(self, name), name, required=True)
         for name in ("scope", "kind", "precision", "source"):
@@ -4002,7 +3917,7 @@ class ProviderError(_ProviderValue):
     message: str
     data: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.type, "error type", required=True)
         _provider_text(self.message, "error message", required=True)
         object.__setattr__(self, "data", _provider_mapping(self.data, "error data"))
@@ -4021,7 +3936,7 @@ class ProviderLimits(_ProviderValue):
     provider_id: str | None = None
     fetched_at_ms: int | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.status, "limits status", required=True)
         _provider_enum(self.status, "limits status")
         object.__setattr__(
@@ -4155,7 +4070,7 @@ class Provider:
     ) = None
     on_selected_fn: Callable[[Mapping[str, ProviderJSON]], None] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         _provider_text(self.id, "provider id", required=True)
         _provider_text(self.label, "provider label", required=True)
         _provider_bool(self.is_managed, "is_managed")
@@ -4177,7 +4092,7 @@ class Provider:
         }
 
 
-def _ok(title, body=None, data=None):
+def _ok(title, body=None, data=None) -> dict[str, Any]:
     """Return a successful slash command result with a title and an optional body and data."""
     return {
         "marker": "slash_result",
@@ -4188,7 +4103,7 @@ def _ok(title, body=None, data=None):
     }
 
 
-def _err(title, body=None, data=None):
+def _err(title, body=None, data=None) -> dict[str, Any]:
     """Return a slash command error with a title and an optional body and data."""
     return {
         "marker": "slash_result",
@@ -4199,7 +4114,7 @@ def _err(title, body=None, data=None):
     }
 
 
-def _block(reason, hint=None):
+def _block(reason, hint=None) -> dict[str, Any]:
     """Refuse the call a `before` op hook is deciding.
 
     The model reads `reason` as the tool failure. `hint` tells it what to do next;
@@ -4211,7 +4126,7 @@ def _block(reason, hint=None):
     return refusal
 
 
-def _repair(source, *, notes):
+def _repair(source, *, notes) -> dict[str, Any]:
     """Return repaired source from a before hook, without writing or running it.
 
     Only patch accepts this decision. Vis repairs py3 blocks
@@ -4230,7 +4145,7 @@ def _repair(source, *, notes):
     return {"marker": "repair", "source": source, "notes": list(notes)}
 
 
-def _with_env(variables):
+def _with_env(variables) -> dict[str, Any]:
     """Allow the call a `before` op hook is deciding, with more environment variables.
 
     The tool reads them with `call_env()` and gives them to the processes that
@@ -4288,29 +4203,29 @@ class _State(_MutableMapping):
     no host can tell a stored JSON null from a key nobody wrote.
     """
 
-    def _keys(self):
+    def _keys(self) -> list[str]:
         # Inside Vis the host answers a host-marshalled list; outside it, a real one.
         return [str(key) for key in _host.state_keys()]
 
-    def get(self, key, default=None):
+    def get(self, key, default=None) -> Any:
         """Return the value of `key`, or `default` when the key is absent."""
         # The mixin would go through `__getitem__` and catch the KeyError it just
         # made; asking the host once is the whole read.
         value = _host.state_get(str(key))
         return default if value is None else value
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> Any:
         """Return the value of `key`. Raise KeyError when the key is absent."""
         value = _host.state_get(str(key))
         if value is None:
             raise KeyError(key)
         return value
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key, value) -> None:
         """Store a JSON value under `key`. A None value makes the key absent."""
         _host.state_put(str(key), value)
 
-    def __delitem__(self, key):
+    def __delitem__(self, key) -> None:
         """Remove `key`. Raise KeyError when the key is absent."""
         # `state_del` forgives a key that was never there, so this read is the
         # KeyError a mapping owes its caller — and what `pop` reports.
@@ -4318,15 +4233,15 @@ class _State(_MutableMapping):
             raise KeyError(key)
         _host.state_del(str(key))
 
-    def __contains__(self, key):
+    def __contains__(self, key) -> bool:
         """Return True when `key` has a value."""
         return _host.state_get(str(key)) is not None
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[str]:
         """Iterate over the stored keys."""
         return iter(self._keys())
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Return the number of stored keys."""
         return len(self._keys())
 
@@ -4516,7 +4431,7 @@ class Subscription:
 
     __slots__ = ("id", "pattern")
 
-    def __init__(self, subscription_id: str, pattern: str):
+    def __init__(self, subscription_id: str, pattern: str) -> None:
         self.id = subscription_id
         self.pattern = pattern
 
@@ -4815,10 +4730,10 @@ class _ShellLogs:
 
     __slots__ = ("_shell",)
 
-    def __init__(self, shell):
+    def __init__(self, shell) -> None:
         self._shell = shell
 
-    def __call__(self, offset=None, lines=None, limit=None, **aliases):
+    def __call__(self, offset=None, lines=None, limit=None, **aliases) -> ShellResult:
         """Read one log page.
 
         Omit `offset` to read the end. Use `offset=0` to start at the beginning,
@@ -4828,14 +4743,14 @@ class _ShellLogs:
         """
         return self._shell._vis_logs(offset, lines, limit, **aliases)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> Callable[..., object]:
         if name in _SHELL_LOG_TEXT_READS:
             return getattr(self()["out"], name)
         raise AttributeError(
             f"'{type(self).__name__}' object has no attribute '{name}'"
         )
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> Any:
         """Read one page from the end of the log. Return the named field, or a slice of the output text for a slice key."""
         return self()[key]
 
@@ -4845,7 +4760,7 @@ class ShellResult(dict):
 
     _vis_logs_spec: dict[str, Any] | None = None
 
-    def __init__(self, raw, read_logs):
+    def __init__(self, raw, read_logs) -> None:
         super().__init__(raw)
         self._vis_read_logs = read_logs
 
@@ -4855,7 +4770,7 @@ class ShellResult(dict):
     def _vis_keys_text(self, empty):
         return ", ".join(repr(key) for key in self) or empty
 
-    def __missing__(self, key):
+    def __missing__(self, key) -> Never:
         if not isinstance(key, str):
             raise KeyError(
                 f"cannot index this shell result with {key!r}: a dict is not "
@@ -4873,13 +4788,13 @@ class ShellResult(dict):
             ".get(k, default) when the field is optional."
         )
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> Any:
         """Return one field. On a log page, a slice reads the text of the page."""
         if isinstance(key, slice) and self._vis_is_log_page():
             return dict.__getitem__(self, "out")[key]
         return dict.__getitem__(self, key)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> Any:
         # A private name is not a field: copy and pickle look for such names.
         if name.startswith("_"):
             raise AttributeError(name)
@@ -4903,27 +4818,27 @@ class ShellResult(dict):
             f"{_shell_name_tip(self, name)}"
         )
 
-    def _vis_log_text_concat(self, other, is_reversed):
+    def _vis_log_text_concat(self, other, is_reversed) -> str | NotImplementedType:
         if not self._vis_is_log_page() or not isinstance(other, str):
             return NotImplemented
         out = dict.__getitem__(self, "out")
         return other + out if is_reversed else out + other
 
-    def __add__(self, other):
+    def __add__(self, other) -> str | NotImplementedType:
         return self._vis_log_text_concat(other, False)
 
-    def __radd__(self, other):
+    def __radd__(self, other) -> str | NotImplementedType:
         return self._vis_log_text_concat(other, True)
 
     @property
-    def stdout(self):
+    def stdout(self) -> str:
         """Return the captured output in `out`. The `stdout` and `stderr` properties return the same field."""
         return self["out"]
 
     stderr = stdout
 
     @property
-    def logs(self):
+    def logs(self) -> _ShellLogs:
         """Return a callable that reads one page of the process log.
 
         Call it as `logs(offset=None, lines=None, limit=None)`;
@@ -4964,7 +4879,7 @@ class ShellResult(dict):
             {key: value for key, value in named.items() if value is not None}
         )
 
-    def __next__(self):
+    def __next__(self) -> ShellResult:
         """Read the next page in the current paging direction. Start with a page from `logs()`.
 
         Raise StopIteration when paging cannot continue. On a result that is not
@@ -4984,7 +4899,7 @@ class ShellResult(dict):
                 raise StopIteration
         return self._vis_log_page(dict(spec, offset=int(cursor)))
 
-    def pages(self, max_pages=None):
+    def pages(self, max_pages=None) -> Iterator[ShellResult]:
         """Yield this log page, then follow its paging direction.
 
         Yield this page even when `max_pages` is zero or negative. The default
@@ -5006,7 +4921,7 @@ class ShellResult(dict):
 class ShellFuture(_HostFuture[ShellResult]):
     """The Future for a shell process owned by the host."""
 
-    def __init__(self, descriptor, call, *, is_tool=False):
+    def __init__(self, descriptor, call, *, is_tool=False) -> None:
         super().__init__()
         self._vis_is_tool = is_tool
         self._vis_call = call
@@ -5046,7 +4961,7 @@ class ShellFuture(_HostFuture[ShellResult]):
     def _op(self, op, **options):
         return self._vis_call(self._vis_token, op, options)
 
-    def _result_from(self, value):
+    def _result_from(self, value) -> ShellResult:
         if self._vis_is_tool:
             value = {"op": "shell", **value}
         return ShellResult(value, self._read_logs)
@@ -5055,11 +4970,11 @@ class ShellFuture(_HostFuture[ShellResult]):
         return self._op("logs", **spec)
 
     @property
-    def logs(self):
+    def logs(self) -> _ShellLogs:
         """Return the log reader of the process."""
         return self._vis_snapshot.logs
 
-    def type(self, text, is_enter=True):
+    def type(self, text, is_enter=True) -> Self:
         """Send `text` to the input of a process that started with `stdin="tty"`. Return this future.
 
         With `is_enter=True`, the default, Enter follows the text.
@@ -5071,12 +4986,12 @@ class ShellFuture(_HostFuture[ShellResult]):
         self._op("send", text=text, is_enter=is_enter)
         return self
 
-    def _read_snapshot(self):
+    def _read_snapshot(self) -> ShellResult:
         if self.done() and not self.cancelled() and self.exception() is None:
             return self.result()
         return self._vis_snapshot
 
-    def snapshot(self):
+    def snapshot(self) -> ShellResult:
         """Read the current process state without waiting for it to exit."""
         if self.done():
             return self._read_snapshot()
@@ -5085,21 +5000,21 @@ class ShellFuture(_HostFuture[ShellResult]):
             value = {**value, "already_running": True}
         return self._result_from(value)
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> Any:
         """Return a field of the most recent result that the future received. Raise KeyError when it is absent.
 
         Use `snapshot()` to read the current process state.
         """
         return self._read_snapshot()[key]
 
-    def get(self, key, default=None):
+    def get(self, key, default=None) -> Any:
         """Return a field of the most recent result that the future received, or `default` when it is absent.
 
         Use `snapshot()` to read the current process state.
         """
         return self._read_snapshot().get(key, default)
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> Any:
         if name == "wait":
             raise AttributeError(
                 "Use await asyncio.wait([task], timeout=seconds), "
@@ -5110,11 +5025,11 @@ class ShellFuture(_HostFuture[ShellResult]):
             raise AttributeError(name)
         return getattr(self._read_snapshot(), name)
 
-    def running(self):
+    def running(self) -> bool:
         """Return True until the future completes."""
         return not self.done()
 
-    def cancel(self, msg=None):
+    def cancel(self, msg=None) -> bool:
         """Ask the host to stop the process. Return True when the host accepts the request.
 
         Return False when the future is done or the host refuses the request.
@@ -5169,14 +5084,14 @@ class ShellFuture(_HostFuture[ShellResult]):
                 self.set_exception(outcome[1])
 
 
-def _shell_answer(raw, *, is_tool=False):
+def _shell_answer(raw, *, is_tool=False) -> ShellFuture:
     descriptor = raw.get("__vis_shell_task__")
     if descriptor is None:
         raise RuntimeError("Shell start did not return a process Task.")
     return ShellFuture(descriptor, _host.shell_task, is_tool=is_tool)
 
 
-def _shell(command=_SHELL_UNSET, **options):
+def _shell(command=_SHELL_UNSET, **options) -> ShellFuture:
     """Start a command and return a ShellFuture, or attach by live id.
 
     Use `shell("ls", cwd="src")` or `shell(op="attach", id="build")`.
@@ -5188,7 +5103,7 @@ def _shell(command=_SHELL_UNSET, **options):
     return _shell_answer(_host.shell(_shell_options(command, options)))
 
 
-def _jailed_shell(command=_SHELL_UNSET, **options):
+def _jailed_shell(command=_SHELL_UNSET, **options) -> ShellFuture:
     """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
     return _shell_answer(
         _host.jailed_shell(_shell_options(command, options, jailed=True))
@@ -5225,17 +5140,17 @@ class _Fs:
         return _vis_fs
 
     @staticmethod
-    def read(path):
+    def read(path) -> bytes:
         """Return the bytes of a file."""
         return _Fs._door().read(str(path))
 
     @staticmethod
-    def read_text(path, encoding="utf-8"):
+    def read_text(path, encoding="utf-8") -> str:
         """Return the text of a file, decoded with `encoding`."""
         return _Fs._door().read(str(path)).decode(encoding)
 
     @staticmethod
-    def write(path, data, append=False):
+    def write(path, data, append=False) -> int:
         """Write bytes or UTF-8 text to a file. Return the number of bytes written.
 
         Replace the contents, or add to the end when `append` is True.
@@ -5243,32 +5158,32 @@ class _Fs:
         return _Fs._door().write(str(path), data, bool(append))
 
     @staticmethod
-    def list(path):
+    def list(path) -> list[str]:
         """Return the names of the directory entries in no specified order."""
         return _Fs._door().list(str(path))
 
     @staticmethod
-    def copy(src, dst):
+    def copy(src, dst) -> int:
         """Copy the file `src` to `dst` and return the number of bytes copied."""
         return _Fs._door().copy(str(src), str(dst))
 
     @staticmethod
-    def move(src, dst):
+    def move(src, dst) -> None:
         """Move `src` to `dst` and return None. The move is atomic only on one filesystem."""
         return _Fs._door().move(str(src), str(dst))
 
     @staticmethod
-    def remove(path):
+    def remove(path) -> bool:
         """Remove a file or an empty directory. Return True when something was removed."""
         return bool(_Fs._door().remove(str(path)))
 
     @staticmethod
-    def mkdir(path):
+    def mkdir(path) -> bool:
         """Create a directory and its parents. Return True when this call creates a directory."""
         return bool(_Fs._door().mkdir(str(path)))
 
     @staticmethod
-    def stat(path):
+    def stat(path) -> dict[str, Any] | None:
         """Return the kind, the size in bytes and the modification time, or None when unreadable.
 
         The dict keys are `kind`, `size` and `mtime`. `mtime` is in seconds
@@ -5277,7 +5192,7 @@ class _Fs:
         return _Fs._door().stat(str(path))
 
     @staticmethod
-    def exists(path):
+    def exists(path) -> bool:
         """Return True when `stat(path)` returns metadata."""
         return _Fs._door().stat(str(path)) is not None
 
@@ -5293,38 +5208,38 @@ class Answer:
     not submitted, `values` can be empty.
     """
 
-    def __init__(self, raw):
+    def __init__(self, raw) -> None:
         raw = raw or {}
         self.is_submitted = bool(raw.get("is_submitted"))
         self.reason = str(raw.get("reason") or "cancelled")
         self.request_id = raw.get("request_id")
         self.values = dict(raw.get("values") or {})
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         """Return True when the form was submitted."""
         return self.is_submitted
 
-    def __contains__(self, name):
+    def __contains__(self, name) -> bool:
         """Return True when the answer has a field with this name."""
         return str(name) in self.values
 
-    def __getitem__(self, name):
+    def __getitem__(self, name) -> Any:
         """Return the value of one field. Raise KeyError for an unknown name."""
         return self.values[str(name)]
 
-    def get(self, name, default=None):
+    def get(self, name, default=None) -> Any:
         """Return the value of one field, or `default` when the value is None or absent."""
         v = self.values.get(str(name))
         return default if v is None else v
 
-    def reveal(self, name):
+    def reveal(self, name) -> str | None:
         """Return the plaintext behind the handle of a password or otp field, or None.
 
         Use it only on the trusted side, and never log the result.
         """
         return _reveal(self.values.get(str(name)))
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return (
             f"Answer(is_submitted={self.is_submitted!r}, reason={self.reason!r}, "
             f"fields={sorted(self.values)!r})"
@@ -5492,7 +5407,7 @@ def _request_spec(title, nodes, options, validators):
     return request
 
 
-def _ask(title, nodes, **options):
+def _ask(title, nodes, **options) -> Answer:
     """Ask for form values and return an Answer.
 
     `nodes` is a list of field dicts or `vis.ui` field builders. Use snake_case for
@@ -5588,20 +5503,20 @@ def _ask(title, nodes, **options):
 # is what carries it to the engine that judges it.
 
 
-def _node(type_name, name, spec):
+def _node(type_name, name, spec) -> dict[str, Any]:
     node = {str(k): v for k, v in spec.items()}
     node["type"] = type_name
     node["name"] = str(name)
     return node
 
 
-def _ui_plaintext(name, **spec):
+def _ui_plaintext(name, **spec) -> dict[str, Any]:
     """Return a single-line text field. The answer is a string or None."""
     _command_icon(spec.get("icon"))
     return _node("plaintext", name, spec)
 
 
-def _ui_password(name, **spec):
+def _ui_password(name, **spec) -> dict[str, Any]:
     """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
 
     `reveal` the handle on the trusted side, and never log it. An optional field
@@ -5610,7 +5525,7 @@ def _ui_password(name, **spec):
     return _node("password", name, spec)
 
 
-def _ui_multiline(name, **spec):
+def _ui_multiline(name, **spec) -> dict[str, Any]:
     """Return a multiline text field. A text answer keeps its newlines.
 
     An optional field without a value can give None.
@@ -5618,7 +5533,7 @@ def _ui_multiline(name, **spec):
     return _node("multiline", name, spec)
 
 
-def _ui_select(name, options, *, is_multiple=False, **spec):
+def _ui_select(name, options, *, is_multiple=False, **spec) -> dict[str, Any]:
     """Return a select field for one or more option values.
 
     The answer is one option value or None. With `is_multiple=True`, it is a list in
@@ -5630,7 +5545,7 @@ def _ui_select(name, options, *, is_multiple=False, **spec):
     return _node("select", name, spec)
 
 
-def _ui_checkbox(name, **spec):
+def _ui_checkbox(name, **spec) -> dict[str, Any]:
     """Return a checkbox field. The answer is a bool.
 
     In Vis, `is_required=True` means that the box must be ticked.
@@ -5638,7 +5553,7 @@ def _ui_checkbox(name, **spec):
     return _node("checkbox", name, spec)
 
 
-def _ui_slider(name, **spec):
+def _ui_slider(name, **spec) -> dict[str, Any]:
     """Return a slider field. In Vis, the answer is a number.
 
     Set `min`, `max` and `step` to change the defaults of 0, 100 and 1. The wire
@@ -5647,7 +5562,7 @@ def _ui_slider(name, **spec):
     return _node("range", name, spec)
 
 
-def _ui_datetime(name, mode=None, **spec):
+def _ui_datetime(name, mode=None, **spec) -> dict[str, Any]:
     """Return a date, time or date-and-time field. The answer is text or None.
 
     The text has no time zone. Its form is `YYYY-MM-DD` for mode "date", `HH:MM` for
@@ -5659,7 +5574,7 @@ def _ui_datetime(name, mode=None, **spec):
     return _node("datetime", name, spec)
 
 
-def _ui_otp(name, **spec):
+def _ui_otp(name, **spec) -> dict[str, Any]:
     """Return a one-time code field. In Vis, a nonblank answer is a `vis-secret:` handle.
 
     `min_length` and `max_length` set the permitted number of digits: 6 by default,
@@ -5669,7 +5584,7 @@ def _ui_otp(name, **spec):
     return _node("otp", name, spec)
 
 
-def _ui_option(value, label=None):
+def _ui_option(value, label=None) -> dict[str, Any]:
     """Return one option of a select: the `value` of the answer and the `label` that shows.
 
     Without a label, the value shows.
@@ -5687,7 +5602,7 @@ def _command_icon(icon):
     return icon
 
 
-def _ui_toggle(name, options, *, is_multiple=False, **spec):
+def _ui_toggle(name, options, *, is_multiple=False, **spec) -> dict[str, Any]:
     """Choose one option, or a list of options when ``is_multiple`` is true."""
     spec["options"] = [
         _toggle_option(one) if isinstance(one, str) else one for one in options
@@ -5699,7 +5614,7 @@ def _ui_toggle(name, options, *, is_multiple=False, **spec):
     return _node("toggle", name, spec)
 
 
-def _toggle_option(value, label=None, *, icon=None):
+def _toggle_option(value, label=None, *, icon=None) -> dict[str, Any]:
     """An option with a value and label. An icon replaces the visible label."""
     option = {"value": value, "label": value if label is None else label}
     if icon is not None:
@@ -5707,7 +5622,7 @@ def _toggle_option(value, label=None, *, icon=None):
     return option
 
 
-def _container(kind, children, *, id=None, **spec):
+def _container(kind, children, *, id=None, **spec) -> dict[str, Any]:
     if children and isinstance(children[0], str):
         if id is not None:
             raise TypeError(f"vis.ui.{kind}() takes an id once")
@@ -5733,7 +5648,7 @@ def _ui_flex(
     align=None,
     justify=None,
     is_growing=None,
-):
+) -> dict[str, Any]:
     """Lay out children in a row or a column. A leading string names this layout.
 
     ``align`` sets the cross axis. In a row, ``justify`` sets the main axis,
@@ -5757,7 +5672,7 @@ def _ui_flex(
 
 def _ui_grid(
     *children, id=None, columns=None, min_width=None, gap=None, is_growing=None
-):
+) -> dict[str, Any]:
     """Lay out children in equal columns. A leading string names this layout.
 
     ``columns`` caps the number of columns, and ``min_width`` sets the smallest
@@ -5776,7 +5691,7 @@ def _ui_grid(
 
 def _ui_section(
     *children, id=None, label=None, description=None, icon=None, is_growing=None
-):
+) -> dict[str, Any]:
     """Frame children with an optional label, description and icon.
 
     A leading string names this section.
@@ -5792,7 +5707,7 @@ def _ui_section(
     )
 
 
-def _ui_card(node_id, title, **spec):
+def _ui_card(node_id, title, **spec) -> dict[str, Any]:
     """A titled card with optional ``text``, ``tone`` and one ``meta`` line.
 
     With ``is_selectable=True`` the human can activate it like a button, and
@@ -5802,7 +5717,7 @@ def _ui_card(node_id, title, **spec):
     return _live_node("card", node_id, dict(spec, title=str(title)))
 
 
-def _ui_heading(text, live_text=None, *, is_growing=None, **spec):
+def _ui_heading(text, live_text=None, *, is_growing=None, **spec) -> dict[str, Any]:
     """Form heading, or live ``heading(id, text, level=1..6)``."""
     growth = {} if is_growing is None else {"is_growing": is_growing}
     if live_text is not None:
@@ -5816,7 +5731,7 @@ def _ui_heading(text, live_text=None, *, is_growing=None, **spec):
     return {"type": "heading", "text": str(text), **growth}
 
 
-def _ui_paragraph(text, live_text=None, *, is_growing=None, **spec):
+def _ui_paragraph(text, live_text=None, *, is_growing=None, **spec) -> dict[str, Any]:
     """Form Markdown prose, or live ``paragraph(id, text)`` with inline Markdown."""
     growth = {} if is_growing is None else {"is_growing": is_growing}
     if live_text is not None:
@@ -5826,7 +5741,7 @@ def _ui_paragraph(text, live_text=None, *, is_growing=None, **spec):
     return {"type": "paragraph", "text": str(text), **growth}
 
 
-def _reveal(handle):
+def _reveal(handle) -> str | None:
     """Return the plaintext behind a `vis-secret:` handle, or None for an unknown handle.
 
     A forgotten handle is unknown. Never log or return the plaintext.
@@ -5836,7 +5751,7 @@ def _reveal(handle):
     return _host.reveal_secret(str(handle))
 
 
-def _forget(handle):
+def _forget(handle) -> bool:
     """Drop the plaintext behind a handle when you do not need it. Return True when it was known."""
     if not handle:
         return False
@@ -5885,7 +5800,7 @@ _PIL_FORMATS = {
 }
 
 
-def _attachment_row(row):
+def _attachment_row(row) -> dict[str, Any]:
     # The engine sends kebab-case keys; each verb returns snake_case keys.
     return {str(k).replace("-", "_"): v for k, v in dict(row).items()}
 
@@ -6025,7 +5940,7 @@ def _attachment_verbs(host, *, present=None, app_door=None):
         on_event=None,
         on_reload=None,
         **aliases,
-    ):
+    ) -> dict[str, Any] | LiveAttachment:
         """Store an artifact as a durable attachment of the running block, or open an app.
 
         `source` is required: a path, bytes, a Matplotlib figure or a Pillow image.
@@ -6128,7 +6043,7 @@ def _attachment_verbs(host, *, present=None, app_door=None):
             )
         return row
 
-    def list_attachments(name=None):
+    def list_attachments(name=None) -> list[dict[str, Any]]:
         """List the artifact descriptors of this session, oldest first.
 
         The list includes the artifacts that the running block attached. With `name`,
@@ -6141,7 +6056,7 @@ def _attachment_verbs(host, *, present=None, app_door=None):
         versions = [row for row in rows if row.get("filename") == str(name)]
         return sorted(versions, key=lambda row: int(row.get("version") or 1))
 
-    def get_attachment(target, version=None):
+    def get_attachment(target, version=None) -> dict[str, Any]:
         """Return the descriptor of one artifact, without its bytes.
 
         `target` is a filename, an id or a descriptor. A filename means the latest
@@ -6151,13 +6066,13 @@ def _attachment_verbs(host, *, present=None, app_door=None):
         payload = host().get_attachment(*wanted)
         return _attachment_row(_attachment_json(payload, "get_attachment"))
 
-    def read_attachment(target, version=None):
+    def read_attachment(target, version=None) -> bytes:
         """Return the bytes of one artifact. `target` works as in `get_attachment`."""
         wanted = _attachment_target("read_attachment", target, version)
         encoded = host().read_attachment(*wanted)
         return base64.b64decode(encoded) if encoded else b""
 
-    def show_attachment(target, version=None):
+    def show_attachment(target, version=None) -> dict[str, str | int]:
         """Show a stored image to the model for the next request only.
 
         `target` works as in `get_attachment`. Returns the id, filename, media_type
@@ -6212,7 +6127,7 @@ class Interrupted(Exception):
     reason it is being stopped, in their words.
     """
 
-    def __init__(self, view_id, reason=None, note=None):
+    def __init__(self, view_id, reason=None, note=None) -> None:
         self.view_id = view_id
         self.reason = reason
         self.note = note
@@ -6289,15 +6204,15 @@ class LiveEvent:
 class _Node:
     """One node of a live view, addressed by its id."""
 
-    def __init__(self, view, node_id, type_name):
+    def __init__(self, view, node_id, type_name) -> None:
         self._view = view
         self.node_id = str(node_id)
         self.type = str(type_name)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<vis {self.type} {self.node_id!r}>"
 
-    def _op(self, name, keep_none=False, **payload):
+    def _op(self, name, keep_none=False, **payload) -> LiveView:
         payload["op"] = name
         payload["node_id"] = self.node_id
         return self._view._push(
@@ -6308,7 +6223,7 @@ class _Node:
 class _KeyedNode(_Node):
     """A node holding items the extension addresses by id: it can drop them."""
 
-    def remove(self: _Node, *item_ids):
+    def remove(self: _Node, *item_ids) -> LiveView:
         """Remove items by id. Give the ids as arguments or as one iterable."""
         # Stat, Steps and Timeline borrow this method, so `self` can be any node.
         # Ids as arguments or as one iterable, because a caller with a list
@@ -6320,7 +6235,7 @@ class _KeyedNode(_Node):
         )
         return self._op("remove", item_ids=[str(i) for i in ids])
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Remove all items."""
         return self._op("clear")
 
@@ -6328,7 +6243,7 @@ class _KeyedNode(_Node):
 class TextNode(_Node):
     """A paragraph, heading or code block, replaced in place."""
 
-    def set(self, text, **spec):
+    def set(self, text, **spec) -> LiveView:
         """Replace the text. Use keyword arguments to change other fields that this node supports."""
         return self._op("set", text=str(text), **spec)
 
@@ -6336,7 +6251,7 @@ class TextNode(_Node):
 class Spinner(_Node):
     """A spinner with a text, a variant and an active state."""
 
-    def set(self, text=None, *, variant=None, is_active=None):
+    def set(self, text=None, *, variant=None, is_active=None) -> LiveView:
         """Change the text, the variant or the active state. None keeps the current value."""
         return self._op("set", text=text, variant=variant, is_active=is_active)
 
@@ -6344,12 +6259,12 @@ class Spinner(_Node):
 class Button(_Node):
     """A button that the person can press. `clicks` counts the presses."""
 
-    def set(self, label=None, *, is_disabled=None):
+    def set(self, label=None, *, is_disabled=None) -> LiveView:
         """Change the label or the disabled state. None keeps the current value."""
         return self._op("set", label=label, is_disabled=is_disabled)
 
     @property
-    def clicks(self):
+    def clicks(self) -> int:
         """How often the human pressed this button."""
         return int(self._view._node_state(self.node_id).get("clicks") or 0)
 
@@ -6357,7 +6272,9 @@ class Button(_Node):
 class Card(_Node):
     """A titled card. A selectable card counts activations like a button."""
 
-    def set(self, title=None, *, text=None, tone=None, meta=None, is_selectable=None):
+    def set(
+        self, title=None, *, text=None, tone=None, meta=None, is_selectable=None
+    ) -> LiveView:
         """Change the title, text, tone, meta or selectable state. None keeps the current value."""
         return self._op(
             "set",
@@ -6369,7 +6286,7 @@ class Card(_Node):
         )
 
     @property
-    def clicks(self):
+    def clicks(self) -> int:
         """How often the human activated this card."""
         return int(self._view._node_state(self.node_id).get("clicks") or 0)
 
@@ -6381,16 +6298,16 @@ class Input(_Node):
     arrives only in the `submit` event, as a `vis-secret:` handle.
     """
 
-    def set(self, value):
+    def set(self, value) -> LiveView:
         """Set the input value. Use None to clear it. Do not set a secret input to a value."""
         return self._op("set-value", value=value, keep_none=True)
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Clear the value of the input."""
         return self.set(None)
 
     @property
-    def value(self):
+    def value(self) -> Any:
         """The current value, as the human or the extension last set it."""
         return self._view._node_state(self.node_id).get("value")
 
@@ -6398,7 +6315,7 @@ class Input(_Node):
 class Status(_Node):
     """One line that tells what happens now."""
 
-    def set(self, text, tone=None, detail=None, label=None):
+    def set(self, text, tone=None, detail=None, label=None) -> LiveView:
         """Show one line that tells what happens now, with an optional tone, detail and label."""
         return self._op("set", text=str(text), tone=tone, detail=detail, label=label)
 
@@ -6406,7 +6323,7 @@ class Status(_Node):
 class Progress(_Node):
     """A progress bar that shows a fraction, or has no known total."""
 
-    def set(self, value=None, done=None, total=None, label=None):
+    def set(self, value=None, done=None, total=None, label=None) -> LiveView:
         """Change the progress bar. Omitted arguments keep their values.
 
         Give `value` from 0 to 1, or `done` and `total`. When `value` is set, it
@@ -6418,7 +6335,7 @@ class Progress(_Node):
 class Stat(_Node):
     """A node that shows counters. Each counter has an id."""
 
-    def set(self, stat_id, value_text, label, tone=None):
+    def set(self, stat_id, value_text, label, tone=None) -> LiveView:
         """Add or replace one counter by id. Give the label in each call."""
         return self._op(
             "append",
@@ -6430,11 +6347,11 @@ class Stat(_Node):
             ],
         )
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Remove all counters."""
         return self._op("clear")
 
-    def remove(self, *item_ids):
+    def remove(self, *item_ids) -> LiveView:
         """Remove counters by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
@@ -6442,7 +6359,7 @@ class Stat(_Node):
 class Steps(_Node):
     """A node that shows steps and their status. Each step has an id."""
 
-    def set(self, step_id, label, tone=None, detail=None, value=None):
+    def set(self, step_id, label, tone=None, detail=None, value=None) -> LiveView:
         """Add or replace one step by id. Give the label in each call.
 
         Use the same id to change the label, tone, detail or value of the step.
@@ -6458,11 +6375,11 @@ class Steps(_Node):
             ],
         )
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Remove all steps."""
         return self._op("clear")
 
-    def remove(self, *item_ids):
+    def remove(self, *item_ids) -> LiveView:
         """Remove steps by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
@@ -6470,7 +6387,7 @@ class Steps(_Node):
 class Timeline(_Node):
     """Bars of parallel work on one shared time scale."""
 
-    def set(self, lane_id, label, start, end=None, tone=None, detail=None):
+    def set(self, lane_id, label, start, end=None, tone=None, detail=None) -> LiveView:
         """Add or replace one lane by id. Times are epoch milliseconds.
 
         A lane without ``end`` still runs. The new lane replaces the old one, so give
@@ -6493,11 +6410,11 @@ class Timeline(_Node):
             raise ValueError(f"timeline {self.node_id}: {complaint}")
         return self._op("append", lanes=[lane])
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Remove all lanes."""
         return self._op("clear")
 
-    def remove(self, *item_ids):
+    def remove(self, *item_ids) -> LiveView:
         """Remove lanes by id. Give the ids as arguments or as one iterable."""
         return _KeyedNode.remove(self, *item_ids)
 
@@ -6505,7 +6422,7 @@ class Timeline(_Node):
 class Badge(_KeyedNode):
     """A row of short labels, each with an optional tone."""
 
-    def set(self, badge_id, label, tone=None):
+    def set(self, badge_id, label, tone=None) -> LiveView:
         """Add or replace one badge by id."""
         return self._op(
             "append", badges=[_live_item(badge_id, {"label": label, "tone": tone})]
@@ -6515,14 +6432,14 @@ class Badge(_KeyedNode):
 class ListNode(_KeyedNode):
     """A bulleted or numbered list of items."""
 
-    def set(self, item_id, text, detail=None, tone=None):
+    def set(self, item_id, text, detail=None, tone=None) -> LiveView:
         """Add or replace one item by id."""
         return self._op(
             "append",
             items=[_live_item(item_id, {"text": text, "detail": detail, "tone": tone})],
         )
 
-    def order(self, is_ordered=True):
+    def order(self, is_ordered=True) -> LiveView:
         """Number the items, or show them as bullets again."""
         return self._op("set", is_ordered=bool(is_ordered))
 
@@ -6530,7 +6447,7 @@ class ListNode(_KeyedNode):
 class Chart(_KeyedNode):
     """Bars or lines of numbers, one series for each set of values."""
 
-    def set(self, series_id, label, values, tone=None):
+    def set(self, series_id, label, values, tone=None) -> LiveView:
         """Add or replace one series by id. ``values`` are finite numbers."""
         return self._op(
             "append",
@@ -6541,7 +6458,7 @@ class Chart(_KeyedNode):
             ],
         )
 
-    def configure(self, kind=None, categories=None, label=None):
+    def configure(self, kind=None, categories=None, label=None) -> LiveView:
         """Change the kind (``"bar"`` or ``"line"``), the category names or the label."""
         return self._op(
             "set",
@@ -6564,7 +6481,9 @@ def _log_text(text):
 class Log(_Node):
     """Lines of output, with an optional tone for each write."""
 
-    def write(self, *lines: str | Sequence[str], tone: LogTone | None = None):
+    def write(
+        self, *lines: str | Sequence[str], tone: LogTone | None = None
+    ) -> LiveView:
         """Append complete lines, optionally styled by severity. Redact before writing.
 
         Each argument is one stored line, not a raw byte fragment. A tone applies only
@@ -6578,7 +6497,7 @@ class Log(_Node):
         given = lines[0] if len(lines) == 1 and not isinstance(lines[0], str) else lines
         return self._op("append", lines=[_log_text(line) for line in given], tone=tone)
 
-    def clear(self):
+    def clear(self) -> LiveView:
         """Remove all lines. The record starts again, so earlier lines do not come back."""
         return self._op("clear")
 
@@ -6586,7 +6505,7 @@ class Log(_Node):
 class Table(_KeyedNode):
     """Rows of cells, each row changed by id, with optional groups and selection."""
 
-    def upsert(self, row_id, cells, tone=None, parent=None):
+    def upsert(self, row_id, cells, tone=None, parent=None) -> LiveView:
         """Add a row or replace it, by id. `parent` puts the row under a group."""
         return self._op(
             "append",
@@ -6602,7 +6521,9 @@ class Table(_KeyedNode):
             ],
         )
 
-    def group(self, group_id, label=None, tone=None, order=None, is_open=None):
+    def group(
+        self, group_id, label=None, tone=None, order=None, is_open=None
+    ) -> LiveView:
         """Declare or change one table group by id.
 
         A row's `parent` names this id. `label` is the heading, `tone` the style
@@ -6625,7 +6546,7 @@ class Table(_KeyedNode):
             ],
         )
 
-    def select(self, *item_ids):
+    def select(self, *item_ids) -> LiveView:
         """Set the selected rows of a selectable table. Give the ids of rows that exist.
 
         The other rows lose their selection. The selection is shared engine
@@ -6633,7 +6554,7 @@ class Table(_KeyedNode):
         """
         return self._op("set", selected_ids=[str(item_id) for item_id in item_ids])
 
-    def replace(self, rows):
+    def replace(self, rows) -> LiveView:
         """Make ``rows`` the whole table, in their order, in one step.
 
         Each row is a ``vis.ui.table.row(row_id, cells, tone=, parent=)``. Rows not
@@ -6654,7 +6575,7 @@ class Table(_KeyedNode):
 class Link(_KeyedNode):
     """Links that the person can open: URLs, paths or attachments."""
 
-    def add(self, link_id, label, target, target_kind=None, tone=None):
+    def add(self, link_id, label, target, target_kind=None, tone=None) -> LiveView:
         """Add or replace one link by id.
 
         Set `target_kind` to "path" for a file path or to "attachment" for an
@@ -6680,7 +6601,9 @@ class Link(_KeyedNode):
 class DiffNode(_Node):
     """A unified diff that people review line by line, with threads on lines."""
 
-    def set(self, patch=None, *, old_revision=None, new_revision=None, previews=None):
+    def set(
+        self, patch=None, *, old_revision=None, new_revision=None, previews=None
+    ) -> LiveView:
         """Replace the patch, its revisions or its previews. Drafts of an older
         revision go stale."""
         return self._op(
@@ -6692,11 +6615,11 @@ class DiffNode(_Node):
         )
 
     @property
-    def threads(self):
+    def threads(self) -> list[dict[str, Any]]:
         """The threads on the lines of this diff, as the surfaces paint them."""
         return list(self._view._node_state(self.node_id).get("threads") or [])
 
-    def reply(self, body, **where):
+    def reply(self, body, **where) -> dict[str, Any]:
         """Answer in a thread of this diff. See `LiveAttachment.reply`."""
         return self._view.reply(self.node_id, body, **where)
 
@@ -6719,11 +6642,11 @@ class ThreadNode(_Node):
     """One conversation between people and the owner of the app."""
 
     @property
-    def messages(self):
+    def messages(self) -> list[dict[str, Any]]:
         """The messages of this thread, oldest first."""
         return list(self._view._node_state(self.node_id).get("messages") or [])
 
-    def reply(self, body, **where):
+    def reply(self, body, **where) -> dict[str, Any]:
         """Answer in this thread. See `LiveAttachment.reply`."""
         return self._view.reply(self.node_id, body, **where)
 
@@ -6731,7 +6654,9 @@ class ThreadNode(_Node):
 class Scene(_KeyedNode):
     """A 3D world that surfaces draw. A tick sends only what changed."""
 
-    def set(self, *, background=None, fov=None, is_wrapping=None, tick_ms=None):
+    def set(
+        self, *, background=None, fov=None, is_wrapping=None, tick_ms=None
+    ) -> LiveView:
         """Change the background, the field of view, wrapping or the tick length."""
         return self._op(
             "set",
@@ -6741,17 +6666,17 @@ class Scene(_KeyedNode):
             tick_ms=tick_ms,
         )
 
-    def put(self, object_id, **changes):
+    def put(self, object_id, **changes) -> LiveView:
         """Add an object, or change the given keys of one: mesh, x, y, z, rx, ry,
         rz, scale, color, is_emissive. A new object needs `mesh`."""
         return self._op("append", objects=[_live_item(object_id, changes)])
 
-    def mesh(self, mesh_id, vertices, faces):
+    def mesh(self, mesh_id, vertices, faces) -> LiveView:
         """Add or replace a custom mesh. See `vis.ui.scene.mesh`."""
         return self._op("append", meshes=[_ui_scene_mesh(mesh_id, vertices, faces)])
 
     @property
-    def objects(self):
+    def objects(self) -> dict[str, dict[str, Any]]:
         """The objects of this scene as the host holds them, by id."""
         held = self._view._node_state(self.node_id).get("objects") or []
         return {one["id"]: one for one in held}
@@ -6770,7 +6695,7 @@ class Canvas(_KeyedNode):
         is_locked=None,
         is_selectable=None,
         label=None,
-    ):
+    ) -> LiveView:
         """Move the camera or change the layout and controls.
 
         `zoom=0` fits the focus and `focus=""` shows the whole board.
@@ -6793,7 +6718,7 @@ class Canvas(_KeyedNode):
             label=label,
         )
 
-    def put(self, *cards):
+    def put(self, *cards) -> LiveView:
         """Add items, or replace each item that has the same ID.
 
         Build the items with `vis.ui.canvas.card`, `.shape`, `.note`, `.frame`,
@@ -6801,32 +6726,34 @@ class Canvas(_KeyedNode):
         """
         return self._op("append", cards=list(cards))
 
-    def card(self, card_id, title, **spec):
+    def card(self, card_id, title, **spec) -> LiveView:
         """Add or replace one card. See `vis.ui.canvas.card`."""
         return self.put(_ui_canvas_card(card_id, title, **spec))
 
-    def shape(self, item_id, title, **spec):
+    def shape(self, item_id, title, **spec) -> LiveView:
         """Add or replace a shape. See `vis.ui.canvas.shape`."""
         return self.put(_ui_canvas_shape(item_id, title, **spec))
 
-    def note(self, item_id, title, **spec):
+    def note(self, item_id, title, **spec) -> LiveView:
         """Add or replace a note. See `vis.ui.canvas.note`."""
         return self.put(_ui_canvas_note(item_id, title, **spec))
 
-    def frame(self, item_id, title, **spec):
+    def frame(self, item_id, title, **spec) -> LiveView:
         """Add or replace a frame. See `vis.ui.canvas.frame`."""
         return self.put(_ui_canvas_frame(item_id, title, **spec))
 
-    def text(self, item_id, title, **spec):
+    def text(self, item_id, title, **spec) -> LiveView:
         """Add or replace text. See `vis.ui.canvas.text`."""
         return self.put(_ui_canvas_text(item_id, title, **spec))
 
     @property
-    def threads(self):
+    def threads(self) -> list[dict[str, Any]]:
         """The threads of the items on this canvas."""
         return list(self._view._node_state(self.node_id).get("threads") or [])
 
-    def reply(self, body, *, thread_id=None, item_id=None, submission_id=None):
+    def reply(
+        self, body, *, thread_id=None, item_id=None, submission_id=None
+    ) -> dict[str, Any]:
         """Answer a thread or start a thread on an item. See `LiveAttachment.reply`."""
         from blockether.vis import _contracts
 
@@ -6839,32 +6766,32 @@ class Canvas(_KeyedNode):
             submission_id=submission_id,
         )
 
-    def resolve(self, thread_id, *, is_resolved=True):
+    def resolve(self, thread_id, *, is_resolved=True) -> LiveView:
         """Set a thread's resolved state. The thread keeps its messages and draft."""
         return self._op(
             "thread", thread={"id": str(thread_id), "is_resolved": is_resolved}
         )
 
-    def fit(self):
+    def fit(self) -> LiveView:
         """Show the whole board."""
         return self._op("set", zoom=0, focus="")
 
-    def focus(self, card_id, zoom=None):
+    def focus(self, card_id, zoom=None) -> LiveView:
         """Put one card in the centre. Without `zoom`, the scale stays."""
         return self._op("set", focus=str(card_id), zoom=zoom)
 
-    def select(self, *card_ids):
+    def select(self, *card_ids) -> LiveView:
         """Mark cards as selected. The canvas must be selectable."""
         return self._op("set", selected_ids=[str(card_id) for card_id in card_ids])
 
     @property
-    def cards(self):
+    def cards(self) -> dict[str, dict[str, Any]]:
         """The items of this canvas as the host holds them, by ID."""
         held = self._view._node_state(self.node_id).get("cards") or []
         return {one["id"]: one for one in held}
 
     @property
-    def selected_ids(self):
+    def selected_ids(self) -> list[str]:
         """The ids of the cards that a person or the owner selected."""
         return list(self._view._node_state(self.node_id).get("selected_ids") or [])
 
@@ -6872,7 +6799,7 @@ class Canvas(_KeyedNode):
 class Toggle(Input):
     """An input that shows its options side by side."""
 
-    def set_label(self, label):
+    def set_label(self, label) -> LiveView:
         """Change the label of the toggle."""
         return self._op("set", label=label)
 
@@ -6880,7 +6807,7 @@ class Toggle(Input):
 class Section(_Node):
     """A section or collapsible part of a view."""
 
-    def set(self, *, label=None, description=None):
+    def set(self, *, label=None, description=None) -> LiveView:
         """Change the label or description."""
         return self._op("set", label=label, description=description)
 
@@ -6888,7 +6815,7 @@ class Section(_Node):
 class Dialog(_Node):
     """A dialog over the view while it is open."""
 
-    def set(self, *, is_open=None, label=None, description=None):
+    def set(self, *, is_open=None, label=None, description=None) -> LiveView:
         """Open or close the dialog, or change its label or description."""
         return self._op("set", is_open=is_open, label=label, description=description)
 
@@ -6896,7 +6823,7 @@ class Dialog(_Node):
 class Menu(_Node):
     """A list of commands that opens from a trigger."""
 
-    def set(self, *, label):
+    def set(self, *, label) -> LiveView:
         """Change the label of the menu."""
         return self._op("set", label=label)
 
@@ -6919,7 +6846,7 @@ class Board(_KeyedNode):
         is_selectable=None,
         label=None,
         group_by=None,
-    ):
+    ) -> LiveView:
         """Change the columns, people, epics, rows or controls of the board."""
         return self._op(
             "set",
@@ -6932,33 +6859,33 @@ class Board(_KeyedNode):
             group_by=group_by,
         )
 
-    def put(self, *issues):
+    def put(self, *issues) -> LiveView:
         """Add issues, or replace each issue that has the same ID.
 
         Build each issue with `vis.ui.board.issue`.
         """
         return self._op("append", issues=list(issues))
 
-    def issue(self, issue_id, title, column, **spec):
+    def issue(self, issue_id, title, column, **spec) -> LiveView:
         """Add or replace one issue. See `vis.ui.board.issue`."""
         return self.put(_ui_board_issue(issue_id, title, column, **spec))
 
-    def replace(self, issues):
+    def replace(self, issues) -> LiveView:
         """Make `issues` all the issues of the board, in their order, in one step."""
         if isinstance(issues, (str, dict)) or not hasattr(issues, "__iter__"):
             raise TypeError("replace takes a list of vis.ui.board.issue(...) values")
         return self._op("replace", issues=[dict(one) for one in issues])
 
-    def select(self, *issue_ids):
+    def select(self, *issue_ids) -> LiveView:
         """Mark one issue as selected, or none. The board must be selectable."""
         return self._op("set", selected_ids=[str(one) for one in issue_ids])
 
-    def move(self, issue_id, column, index):
+    def move(self, issue_id, column, index) -> LiveView | None:
         """Put issue `issue_id` at place `index` of `column`, 0 at the top, as a person does."""
         changed = _board_moved(self.issues, str(issue_id), str(column), int(index))
         return self.put(*changed) if changed else None
 
-    def apply(self, event, *, key_prefix=None):
+    def apply(self, event, *, key_prefix=None) -> str | None:
         """Do the change of an `edit` event, and give the ID of the issue.
 
         A new issue goes to the bottom of its column. With `key_prefix`, it gets
@@ -7002,18 +6929,18 @@ class Board(_KeyedNode):
         return issue["id"]
 
     @property
-    def issues(self):
+    def issues(self) -> dict[str, dict[str, Any]]:
         """The issues of this board as the host holds them, by ID."""
         held = self._view._node_state(self.node_id).get("issues") or []
         return {one["id"]: one for one in held}
 
     @property
-    def columns(self):
+    def columns(self) -> list[dict[str, Any]]:
         """The columns of this board, in their order."""
         return list(self._view._node_state(self.node_id).get("columns") or [])
 
     @property
-    def selected_ids(self):
+    def selected_ids(self) -> list[str]:
         """The ID of the selected issue, in a list, or an empty list."""
         return list(self._view._node_state(self.node_id).get("selected_ids") or [])
 
@@ -7094,7 +7021,7 @@ def _cell(value):
     return "" if value is None else str(value)
 
 
-def _live_item(item_id, spec):
+def _live_item(item_id, spec) -> dict[str, Any]:
     item = {"id": str(item_id)}
     item.update({k: v for k, v in spec.items() if v is not None})
     return item
@@ -7134,14 +7061,14 @@ def _view_watch_batch(envelope, read):
 class _LocalLiveWatches:
     """Readiness for hosts whose view is already in this Python process."""
 
-    def __init__(self, condition, readiness, closed_result):
+    def __init__(self, condition, readiness, closed_result) -> None:
         self._condition = condition
         self._readiness = readiness
         self._closed_result = closed_result
         self._watches = {}
         self._next_id = 0
 
-    def call(self, envelope):
+    def call(self, envelope) -> dict[str, Any]:
         op = envelope["op"]
         if op == "watch":
             baseline = (envelope["after_seq"], envelope["after"])
@@ -7171,7 +7098,7 @@ class _LocalLiveWatches:
             answer["result"] = self._closed_result()
         return answer
 
-    def notify(self, *, closed=False):
+    def notify(self, *, closed=False) -> None:
         for watch_id, (baseline, result) in self._watches.items():
             if result is None:
                 ready = "closed" if closed else self._readiness(*baseline)
@@ -7180,10 +7107,15 @@ class _LocalLiveWatches:
         self._condition.notify_all()
 
 
-class _ChangeFuture(_HostFuture[str]):
+_ViewReadiness = Literal["changed", "event", "closed"]
+
+_EventCallback = TypeVar("_EventCallback", bound=Callable[[LiveEvent], object])
+
+
+class _ChangeFuture(_HostFuture[_ViewReadiness]):
     """A one-shot observation of a view, not ownership of the view itself."""
 
-    def __init__(self, call, envelope, ready, door):
+    def __init__(self, call, envelope, ready, door) -> None:
         super().__init__()
         self._call = call
         self._ready = ready
@@ -7252,7 +7184,7 @@ class _ChangeFuture(_HostFuture[str]):
             # The host lease releases a watch after a disconnected client stops polling.
             pass
 
-    def cancel(self, msg=None):
+    def cancel(self, msg=None) -> bool:
         if self.done() or not super().cancel(msg):
             return False
         try:
@@ -7289,7 +7221,7 @@ class LiveView:
     the body raised. A run that died midway still owes the model what happened.
     """
 
-    def __init__(self, request, flush_ms=None, on_event=None):
+    def __init__(self, request, flush_ms=None, on_event=None) -> None:
         self._prepare(flush_ms)
         request, self._validators = _live_validators(request)
         envelope = self._open_envelope(request)
@@ -7355,7 +7287,7 @@ class LiveView:
     # The host function that carries the envelopes of this handle. None is the
     # extension host. The py3 sandbox gives its own app door.
 
-    def _live(self, envelope, listener=None):
+    def _live(self, envelope, listener=None) -> dict[str, Any]:
         """Cross one envelope to the host and answer the decoded reply."""
         door = self._door or _host.live
         text = self._json.dumps(envelope)
@@ -7363,7 +7295,7 @@ class LiveView:
             door(text) if listener is None else door(text, listener)
         )
 
-    def _call(self, envelope):
+    def _call(self, envelope) -> dict[str, Any]:
         return self._live(envelope)
 
     def _judge(self, raw):
@@ -7398,7 +7330,7 @@ class LiveView:
         """Answer an exception of an `on_event` callback. A plain view raises it."""
         raise error
 
-    def _settle(self, answer):
+    def _settle(self, answer) -> dict[str, Any]:
         """Learn from every answer whether the view is still open."""
         self._is_open = bool(answer.get("is_open"))
         view = answer.get("view")
@@ -7440,11 +7372,11 @@ class LiveView:
             if isinstance(children, list):
                 self._index(children, str(node_id))
 
-    def _refuse_closed(self):
+    def _refuse_closed(self) -> Never:
         raise Interrupted(self.view_id, self.reason, self.note)
 
     @contextmanager
-    def batch(self):
+    def batch(self) -> Iterator[Self]:
         """Send one complete picture for a related group of node changes.
 
         Node handles still coalesce exactly as usual, but neither the leading edge nor
@@ -7466,7 +7398,7 @@ class LiveView:
 
     # -- pushing --------------------------------------------------------------
 
-    def _push(self, op):
+    def _push(self, op) -> Self:
         # Leading edge, then a window: the first op after a quiet stretch crosses
         # at once, and whatever arrives within `flush_ms` of it rides the next
         # push, read or close. A loop reporting every iteration costs one host
@@ -7517,7 +7449,7 @@ class LiveView:
             break
         self._buffer.append(op)
 
-    def flush(self):
+    def flush(self) -> Self:
         """Send everything buffered. Called for you before any read or close."""
         if not self._buffer:
             return self
@@ -7530,28 +7462,29 @@ class LiveView:
             # the ids of nodes that the view still has.
             envelope["validators"] = sorted(self._validators)
             self._is_declaring = False
-        answer = self._settle(self._call(envelope))
+        self._settle(self._call(envelope))
         self._last_flush = time.monotonic()
         if not self._is_open:
             self._refuse_closed()
-        return answer and self
+        return self
 
     # -- reading --------------------------------------------------------------
 
-    def state(self):
+    def state(self) -> dict[str, Any] | None:
         """What the view looks like right now, as the surfaces paint it."""
         self.flush()
         answer = self._settle(self._call({"op": "state", "view_id": self.view_id}))
         self._last_read = time.monotonic()
         return answer.get("view")
 
-    def changed(self):
+    def changed(self) -> _ChangeFuture:
         """Return a handle for the next unread view change, event, or close.
 
-        Use `await asyncio.wait([watch], timeout=seconds)` to wait without
-        cancelling. The result is `"changed"`, `"event"`, or `"closed"`.
-        Read `state()` for the current picture or `events()` for human actions.
-        Cancelling the handle leaves the view open.
+        Use `concurrent.futures.wait([watch], timeout=seconds)` to wait without
+        cancelling. You can also await the handle. In the model sandbox, the
+        handle is a host task that you can await. The result is `"changed"`,
+        `"event"`, or `"closed"`. Read `state()` for the current picture or
+        `events()` for human actions. Cancelling the handle leaves the view open.
         """
         try:
             self.flush()
@@ -7591,13 +7524,13 @@ class LiveView:
             if result is not None:
                 self._result = result
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> Never:
         if name == "sleep":
             raise AttributeError(_LIVE_WAIT_HINT)
         raise AttributeError(name)
 
     @property
-    def is_interrupted(self):
+    def is_interrupted(self) -> bool:
         """True once the human stopped watching.
 
         Asks the engine at most once per flush window. So a compute loop can poll it on
@@ -7615,12 +7548,12 @@ class LiveView:
         return self._result.get(key) if isinstance(self._result, dict) else None
 
     @property
-    def reason(self):
+    def reason(self) -> str | None:
         """Why the view ended, or None while open or after a compact result."""
         return self._result_field("reason")
 
     @property
-    def is_from_human(self):
+    def is_from_human(self) -> bool:
         """True when a PERSON ended it, rather than the run itself or a deadline.
 
         A view is always stoppable. Nothing is asked of the human, so stopping it leaves
@@ -7629,7 +7562,7 @@ class LiveView:
         return bool(self._result_field("is_from_human"))
 
     @property
-    def note(self):
+    def note(self) -> str | None:
         """The comment the human left with their stop, or None.
 
         The stop always lands. The note says WHY in their own words, and the same words
@@ -7638,7 +7571,7 @@ class LiveView:
         return self._result_field("note")
 
     @property
-    def result(self):
+    def result(self) -> dict[str, Any] | str | None:
         """The structured verdict or compact model result, once ended."""
         return self._result
 
@@ -7646,7 +7579,7 @@ class LiveView:
 
     def _node_state(self, node_id):
         """The current wire map of node `node_id`, read from the host."""
-        stack = list(self.state().get("nodes") or [])
+        stack = list(cast("dict[str, Any]", self.state()).get("nodes") or [])
         while stack:
             node = stack.pop(0)
             if not isinstance(node, dict):
@@ -7656,10 +7589,10 @@ class LiveView:
             stack.extend(node.get("children") or [])
         raise KeyError(f"this view has no node {node_id!r}")
 
-    def values(self):
+    def values(self) -> dict[str, Any]:
         """Every visible input value by node id. Secret inputs are left out."""
         found = {}
-        stack = list(self.state().get("nodes") or [])
+        stack = list(cast("dict[str, Any]", self.state()).get("nodes") or [])
         inputs = _input_types()
         while stack:
             node = stack.pop(0)
@@ -7675,7 +7608,7 @@ class LiveView:
         for raw in answer.get("validations", ()):
             self._judge(raw)
 
-    def events(self, **options):
+    def events(self, **options) -> list[LiveEvent]:
         """Drain human actions since the last read and run their callbacks."""
         if "timeout" in options:
             raise TypeError(_LIVE_WAIT_HINT)
@@ -7710,7 +7643,7 @@ class LiveView:
                         _call_sync(callback, "on_event", event)
             return fresh
 
-    def on_event(self, callback):
+    def on_event(self, callback: _EventCallback) -> _EventCallback:
         """Call `callback(event)` for each event that `events()` reads.
 
         A panel view opened with `vis.views.live(..., on_event=...)` gets its
@@ -7723,7 +7656,7 @@ class LiveView:
         return callback
 
     def node(self, node_id) -> Any:
-        """The typed handle for one node, by id."""
+        """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type."""
         name = str(node_id)
         type_name = self._nodes.get(name)
         if not type_name:
@@ -7735,19 +7668,22 @@ class LiveView:
             handle = Input if type_name in _input_types() else _LIVE_NODES[type_name]
         return handle(self, name, type_name)
 
-    def __getitem__(self, node_id):
-        """Return the handle of the node with this id. Raise KeyError when the node is absent."""
+    def __getitem__(self, node_id) -> Any:
+        """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type.
+
+        Raise KeyError when the node is absent.
+        """
         return self.node(node_id)
 
-    def __contains__(self, node_id):
+    def __contains__(self, node_id) -> bool:
         """Return True when the view has a node with this id."""
         return str(node_id) in self._nodes
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[str]:
         """Iterate over the node ids in view order."""
         return iter(list(self._order))
 
-    def _only(self, type_name, verb):
+    def _only(self, type_name, verb) -> Any:
         ids = [i for i in self._order if self._nodes.get(i) == type_name]
         if len(ids) == 1:
             return self.node(ids[0])
@@ -7760,43 +7696,47 @@ class LiveView:
             f"address one by id ({', '.join(ids)})"
         )
 
-    def status(self, text, tone=None, detail=None):
+    def status(self, text, tone=None, detail=None) -> LiveView:
         """Set the text of the only status node. Raise KeyError unless the view has exactly one status node."""
         return self._only("status", "status").set(text, tone=tone, detail=detail)
 
-    def progress(self, value=None, done=None, total=None):
+    def progress(self, value=None, done=None, total=None) -> LiveView:
         """Set the bar of the only progress node. Raise KeyError unless the view has exactly one progress node."""
         return self._only("progress", "progress").set(
             value=value, done=done, total=total
         )
 
-    def stat(self, stat_id, value_text, label, tone=None):
+    def stat(self, stat_id, value_text, label, tone=None) -> LiveView:
         """Add or replace a counter of the only stat node. Raise KeyError unless the view has exactly one stat node."""
         return self._only("stat", "stat").set(stat_id, value_text, label, tone=tone)
 
-    def step(self, step_id, label, tone=None, detail=None, value=None):
+    def step(self, step_id, label, tone=None, detail=None, value=None) -> LiveView:
         """Add or replace a step of the only steps node. Raise KeyError unless the view has exactly one steps node."""
         return self._only("steps", "step").set(
             step_id, label, tone=tone, detail=detail, value=value
         )
 
-    def write(self, *lines: str | Sequence[str], tone: LogTone | None = None):
+    def write(
+        self, *lines: str | Sequence[str], tone: LogTone | None = None
+    ) -> LiveView:
         """Append lines to the only log node. Raise KeyError unless the view has exactly one log node."""
         return self._only("log", "write").write(*lines, tone=tone)
 
-    def row(self, row_id, cells, tone=None, parent=None):
+    def row(self, row_id, cells, tone=None, parent=None) -> LiveView:
         """Add or replace a row of the only table node. Raise KeyError unless the view has exactly one table node."""
         return self._only("table", "row").upsert(
             row_id, cells, tone=tone, parent=parent
         )
 
-    def group(self, group_id, label=None, tone=None, order=None, is_open=None):
+    def group(
+        self, group_id, label=None, tone=None, order=None, is_open=None
+    ) -> LiveView:
         """Declare or change a group of the only table node. Raise KeyError unless the view has exactly one table node."""
         return self._only("table", "group").group(
             group_id, label=label, tone=tone, order=order, is_open=is_open
         )
 
-    def link(self, link_id, label, target, target_kind=None, tone=None):
+    def link(self, link_id, label, target, target_kind=None, tone=None) -> LiveView:
         """Add or replace a link of the only link node. Raise KeyError unless the view has exactly one link node."""
         return self._only("link", "link").add(
             link_id, label, target, target_kind=target_kind, tone=tone
@@ -7804,9 +7744,12 @@ class LiveView:
 
     # -- shape ----------------------------------------------------------------
 
-    def add(self, node, after=None):
+    def add(self, node, after=None) -> Any:
         """Add a whole node to a running view — a scan that discovers a seventh
-        device should not have to have declared it."""
+        device should not have to have declared it.
+
+        Return the new node handle, or this view when the node is a layout.
+        """
         cleaned, found = _live_validators({"nodes": [node]})
         node = cleaned["nodes"][0]
         if found:
@@ -7825,7 +7768,7 @@ class LiveView:
         # arranged are addressable by their own ids.
         return self.node(node_id) if node_id in self._nodes else self
 
-    def drop(self, node_id):
+    def drop(self, node_id) -> Self:
         """Drop a whole node, its items with it. A group drops its nodes too."""
         gone = self._inside(str(node_id))
         if [i for i in gone if self._validators.pop(i, None) is not None]:
@@ -7861,7 +7804,7 @@ class LiveView:
         artifact_id=None,
         selection_snapshots=None,
         model_result=None,
-    ):
+    ) -> dict[str, Any] | str | None:
         """End the view and answer the result the model reads.
 
         ``model_result`` is an optional compact string returned instead of the
@@ -7903,11 +7846,11 @@ class LiveView:
         self._result = answer.get("result") or self._result
         return self._result
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         """Return this view for a `with` block."""
         return self
 
-    def __exit__(self, kind, error, traceback):
+    def __exit__(self, kind, error, traceback) -> Literal[False]:
         """Close the view when the `with` block ends.
 
         An open view closes as "cancelled" for `asyncio.CancelledError` and as
@@ -7925,7 +7868,7 @@ class LiveView:
             self.close(reason="failed", error=str(error) or kind.__name__)
         return False
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         state = "open" if self._is_open else (self.reason or "closed")
         return f"<vis live view {self.view_id!r} {state}>"
 
@@ -7973,7 +7916,7 @@ class _AppDoor:
     the events of that app.
     """
 
-    def __init__(self, target, owner):
+    def __init__(self, target, owner) -> None:
         import threading
 
         if not isinstance(owner, str) or not _OWNER_PATTERN.fullmatch(owner):
@@ -8010,7 +7953,7 @@ class _AppDoor:
         answer = self._exchange(envelope, wait_ms)
         return answer if isinstance(answer, dict) else {}
 
-    def __call__(self, text, listener=None):
+    def __call__(self, text, listener=None) -> str:
         envelope = json.loads(text)
         op = envelope.get("op")
         if op == "_task_await_batch":
@@ -8034,7 +7977,7 @@ class _AppDoor:
                 self.follow(view_id, listener, int(answer.get("events_cursor") or 0))
         return json.dumps(answer)
 
-    def follow(self, view_id, listener, cursor=0):
+    def follow(self, view_id, listener, cursor=0) -> threading.Thread:
         """Give each event of app `view_id` after `cursor` to `listener` on a daemon thread."""
         import threading
 
@@ -8244,7 +8187,7 @@ class LiveAttachment(LiveView):
 
     def __init__(
         self, request, flush_ms=None, on_event=None, door=None, on_reload=None
-    ):
+    ) -> None:
         import threading
 
         # A client extension callback binds the HTTP door of its session.
@@ -8320,22 +8263,22 @@ class LiveAttachment(LiveView):
             on_reload=on_reload,
         )
 
-    def _push(self, op):
+    def _push(self, op) -> Self:
         # An event callback can patch the app from the poller thread.
         with self._lock:
             return super()._push(op)
 
-    def flush(self):
+    def flush(self) -> Self:
         """Send everything buffered. Called for you before any read or close."""
         with self._lock:
             return super().flush()
 
     @property
-    def id(self):
+    def id(self) -> str:
         """The app identity: the view id that every surface and record uses."""
         return self.view_id
 
-    def _app_call(self, envelope):
+    def _app_call(self, envelope) -> dict[str, Any]:
         """Cross one app op. An answer without `is_open` keeps the open state."""
         self.flush()
         answer = self._call({k: v for k, v in envelope.items() if v is not None})
@@ -8353,7 +8296,7 @@ class LiveAttachment(LiveView):
         anchor=None,
         item_id=None,
         submission_id=None,
-    ):
+    ) -> dict[str, Any]:
         """Answer people in a thread of node `node_id`, as the owner of the app.
 
         `thread_id` names an existing thread. On a diff without it, `anchor`
@@ -8382,7 +8325,7 @@ class LiveAttachment(LiveView):
             }
         )
 
-    def set_status(self, submission_id, status, *, note=None):
+    def set_status(self, submission_id, status, *, note=None) -> dict[str, Any] | None:
         """Move the receipt of Send `submission_id` to `status`, and answer it.
 
         `status` is `delivered`, `processing`, `answered` or `failed`. People see the
@@ -8404,7 +8347,7 @@ class LiveAttachment(LiveView):
         )
         return answer.get("submission")
 
-    def submissions(self, status=None):
+    def submissions(self, status=None) -> list[dict[str, Any]]:
         """The Send receipts of this app, oldest first, as dicts.
 
         Each has `id`, `idempotency_key`, `status`, `created_at` and `updated_at`,
@@ -8419,7 +8362,7 @@ class LiveAttachment(LiveView):
         receipts = [dict(r) for r in (self.state() or {}).get("submissions") or []]
         return [r for r in receipts if status is None or r.get("status") == status]
 
-    def submission(self, submission_id):
+    def submission(self, submission_id) -> dict[str, Any]:
         """One Send receipt by id. An unknown id raises KeyError."""
         wanted = str(submission_id)
         for receipt in self.submissions():
@@ -8427,7 +8370,7 @@ class LiveAttachment(LiveView):
                 return receipt
         raise KeyError(f"this app has no submission {wanted!r}")
 
-    def thread(self, node_id, thread_id=None):
+    def thread(self, node_id, thread_id=None) -> dict[str, Any]:
         """One thread as a dict: `id`, `anchor`, `messages`, `draft`, `is_resolved`.
 
         A thread node is its own thread. On a diff or a canvas, `thread_id`
@@ -8442,7 +8385,7 @@ class LiveAttachment(LiveView):
                 return dict(found)
         raise KeyError(f"node {node_id!r} has no thread {thread_id!r}")
 
-    def set_shortcuts(self, shortcuts):
+    def set_shortcuts(self, shortcuts) -> dict[str, Any]:
         """Replace the shortcuts of this app with `vis.ui.app.shortcut(...)` values.
 
         An empty list removes every shortcut. Answers the new `seq`.
@@ -8456,7 +8399,7 @@ class LiveAttachment(LiveView):
             }
         )
 
-    def log(self, message, level="info", detail=None):
+    def log(self, message, level="info", detail=None) -> Self:
         """Write one entry to the debug log of this app, for the Log panel.
 
         `level` is debug, info, warn or error. `detail` holds more text, for
@@ -8487,7 +8430,7 @@ class LiveAttachment(LiveView):
                 "vis app %s: the failure did not reach its log", self.view_id
             )
 
-    def set_agent_note(self, text):
+    def set_agent_note(self, text) -> dict[str, Any]:
         """Tell the model the current state of this app, in plain text.
 
         The model reads the newest note with the next user message, also when no
@@ -8503,7 +8446,7 @@ class LiveAttachment(LiveView):
             }
         )
 
-    def run(self, callback):
+    def run(self, callback) -> int:
         """Serve events with `callback(event)` in a synchronous program.
 
         Return the number of events served when the app closes, the callback
@@ -8538,7 +8481,7 @@ class LiveAttachment(LiveView):
                 watch.cancel()
         return served
 
-    def archive(self):
+    def archive(self) -> dict[str, Any]:
         """Close the app and keep it only in the archived list of its session.
 
         The record stays readable. A second archive changes nothing.
@@ -8547,7 +8490,7 @@ class LiveAttachment(LiveView):
         self._is_open = False
         return answer
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         state = "open" if self._is_open else "closed"
         return f"<vis app {self.view_id!r} {state}>"
 
@@ -8584,7 +8527,9 @@ def _merge_append(earlier, op):
     return True
 
 
-def _live(title, nodes, placement=None, key=None, on_event=None, **options):
+def _live(
+    title, nodes, placement=None, key=None, on_event=None, **options
+) -> LiveView | LiveAttachment:
     """Open a live view and answer the handle that drives it.
 
     View options: description, source, session_id, channel_ids, plus `flush_ms`
@@ -8603,7 +8548,7 @@ def _live(title, nodes, placement=None, key=None, on_event=None, **options):
     manager so it closes itself:
 
         with vis.views.live('Deploy', [vis.ui.steps('plan', steps=[...])]) as view:
-            view['plan'].set('build', tone='running')
+            view['plan'].set('build', 'Build', tone='running')
 
     Closing answers the verdict: `is_completed`, `reason`, the finished picture
     as data, and whatever `summary` the extension chose to end with.
@@ -8632,14 +8577,14 @@ class _DeliveringLock:
     the app's own lock, which a producer thread holds while it waits for this lock.
     """
 
-    def __init__(self, on_free):
+    def __init__(self, on_free) -> None:
         import threading
 
         self._lock = threading.RLock()
         self._depth = 0
         self._on_free = on_free
 
-    def acquire(self, blocking=True, timeout=-1):
+    def acquire(self, blocking=True, timeout=-1) -> bool:
         if self._lock.acquire(blocking, timeout):
             self._depth += 1
             return True
@@ -8647,14 +8592,14 @@ class _DeliveringLock:
 
     __enter__ = acquire
 
-    def release(self):
+    def release(self) -> None:
         self._depth -= 1
         is_free = self._depth == 0
         self._lock.release()
         if is_free:
             self._on_free()
 
-    def __exit__(self, kind, error, traceback):
+    def __exit__(self, kind, error, traceback) -> Literal[False]:
         try:
             self.release()
         except Exception as listener_error:
@@ -8664,7 +8609,7 @@ class _DeliveringLock:
             error.add_note(f"a live listener also failed: {listener_error!r}")
         return False
 
-    def locked(self):
+    def locked(self) -> bool:
         return self._depth > 0
 
     def _is_owned(self):
@@ -8699,7 +8644,7 @@ class _LiveRecorder:
     # How long a submit waits for the owner to judge its inputs, as in Vis.
     _validate_wait_s = 5.0
 
-    def __init__(self, inner, view_id="test-live-view", extension=None):
+    def __init__(self, inner, view_id="test-live-view", extension=None) -> None:
         import threading
 
         from blockether.vis import _contracts
@@ -8723,7 +8668,7 @@ class _LiveRecorder:
         self._cursor = 0
         self._listener = None
 
-    def __getattr__(self, name):
+    def __getattr__(self, name) -> Any:
         return getattr(self._inner, name)
 
     @staticmethod
@@ -8754,7 +8699,7 @@ class _LiveRecorder:
                 + "\n".join(faults.nodes.values())
             )
 
-    def view_json(self):
+    def view_json(self) -> str:
         """The current view as JSON text, for example to save it for `live_check`."""
         import json
 
@@ -8766,7 +8711,7 @@ class _LiveRecorder:
             raise AssertionError("no test live view is open")
         return self._view
 
-    def node(self, node_id):
+    def node(self, node_id) -> dict[str, Any]:
         """Return one materialized node by id, at any depth."""
         return next(
             node
@@ -8843,7 +8788,7 @@ class _LiveRecorder:
         except ValueError as error:
             raise RuntimeError(f"timeline {node.get('id')}: {error}") from None
 
-    def picture(self):
+    def picture(self) -> dict[str, Any]:
         """Return the terminal, layout-free picture surfaces and the model read."""
         from blockether.vis import _contracts
 
@@ -8868,7 +8813,7 @@ class _LiveRecorder:
             return "changed"
         return None
 
-    def host_live(self, envelope_json):
+    def host_live(self, envelope_json) -> str:
         """Apply an envelope without recording it as extension output."""
         import json
 
@@ -9008,7 +8953,7 @@ class _LiveRecorder:
             raise AssertionError(f"unsupported test live envelope: {envelope!r}")
         return json.dumps(answer)
 
-    def live(self, envelope_json, listener=None):
+    def live(self, envelope_json, listener=None) -> str:
         """Record and apply one envelope emitted by the extension.
 
         A `listener` gets each simulated event of a panel view, as the
@@ -9021,7 +8966,7 @@ class _LiveRecorder:
         self.said.append(json.loads(envelope_json))
         return self.host_live(envelope_json)
 
-    def activate(self, node_id):
+    def activate(self, node_id) -> dict[str, Any]:
         """Simulate an accepted operator press and wake state() waiters."""
 
         with self._condition:
@@ -9048,7 +8993,7 @@ class _LiveRecorder:
             self._event("activate", node_id)
         return answer
 
-    def press_shortcut(self, key):
+    def press_shortcut(self, key) -> dict[str, Any]:
         """Simulate a press of app shortcut `key`, as a surface sends it.
 
         An `action` shortcut queues a `shortcut` event with `action` and `key`. A
@@ -9171,7 +9116,7 @@ class _LiveRecorder:
             )
         )
 
-    def change(self, node_id, value):
+    def change(self, node_id, value) -> dict[str, Any]:
         """Simulate the human setting one input; queue its `change` event."""
         with self._condition:
             node = self.node(node_id)
@@ -9186,7 +9131,7 @@ class _LiveRecorder:
             self._event("change", node_id, value=self._copy(value))
             return {"is_accepted": True, "node_id": str(node_id)}
 
-    def submit(self, node_id, values=None):
+    def submit(self, node_id, values=None) -> dict[str, Any]:
         """Simulate a submit button: check its container and queue one `submit` event.
 
         A required input without a value gives field errors and changes nothing,
@@ -9273,7 +9218,7 @@ class _LiveRecorder:
         nodes = self._open_view().get("nodes")
         return walk(nodes, nodes) or []
 
-    def select(self, node_id, selected_ids):
+    def select(self, node_id, selected_ids) -> dict[str, Any]:
         """Simulate a surface selecting rows without recording extension output.
 
         An accepted selection queues a `select` event with `node_id` and `item_ids`.
@@ -9313,7 +9258,7 @@ class _LiveRecorder:
             return "unknown_column"
         return None
 
-    def move(self, node_id, item_id, column, index):
+    def move(self, node_id, item_id, column, index) -> dict[str, Any]:
         """Simulate a person moving a board issue, as the host does.
 
         An accepted move changes the ranks of the column and queues a `move` event.
@@ -9335,7 +9280,7 @@ class _LiveRecorder:
             )
             return {"is_accepted": True}
 
-    def edit(self, node_id, values, item_id=None, is_removed=False):
+    def edit(self, node_id, values, item_id=None, is_removed=False) -> dict[str, Any]:
         """Simulate a person making, changing or deleting a board issue.
 
         The host changes nothing: an accepted edit queues an `edit` event for the owner.
@@ -9356,7 +9301,7 @@ class _LiveRecorder:
         self._event("edit", node_id, **payload)
         return {"is_accepted": True}
 
-    def close(self, reason="interrupted", **ending):
+    def close(self, reason="interrupted", **ending) -> dict[str, Any] | str | None:
         """Simulate an external close and return its terminal result."""
         import json
 
@@ -9373,11 +9318,11 @@ class _LiveRecorder:
         )
         return answer["result"]
 
-    def ops(self):
+    def ops(self) -> list[dict[str, Any]]:
         """Return recorded envelopes with their run-specific view id removed."""
         return [{k: v for k, v in one.items() if k != "view_id"} for one in self.said]
 
-    def patched(self):
+    def patched(self) -> list[dict[str, Any]]:
         """Return every patch op emitted by the extension, in order."""
         return [
             op
@@ -9387,7 +9332,7 @@ class _LiveRecorder:
         ]
 
 
-def _assert_tree(actual, expected, path="view"):
+def _assert_tree(actual, expected, path="view") -> None:
     """Compare a nested golden and report the exact leaf that moved."""
     assert (path, type(expected)) == (path, type(actual))
     if isinstance(expected, dict):
@@ -9451,7 +9396,7 @@ def _assert_catalog(
         check_type(tool.returns, tool.name + ".returns")
 
 
-def _testing_bounds(node_type):
+def _testing_bounds(node_type) -> Iterator[tuple[str, str, int]]:
     """Yield `(field, keyword, limit)` for each schema bound of `node_type`.
 
     The keyword is `maxItems` for a list and `maxLength` for text. A test can give
@@ -9460,7 +9405,7 @@ def _testing_bounds(node_type):
     """
     from blockether.vis import _contracts
 
-    yield from (tuple(bound) for bound in _contracts.bounds(node_type))
+    yield from ((b.field, b.keyword, b.limit) for b in _contracts.bounds(node_type))
 
 
 class _Testing:
@@ -9485,7 +9430,7 @@ testing = _Testing()
 # container id to find its children when it applies a patch.
 
 
-def _live_node(type_name, node_id, spec):
+def _live_node(type_name, node_id, spec) -> dict[str, Any]:
     node = {str(k): v for k, v in spec.items() if v is not None}
     node["type"] = type_name
     node["id"] = str(node_id)
@@ -9500,7 +9445,7 @@ def _ui_collapsible(
     description=None,
     icon=None,
     is_growing=None,
-):
+) -> dict[str, Any]:
     """A part of the view that a person opens and closes with its label.
 
     Local choices stay through updates. Receipts start closed.
@@ -9519,7 +9464,7 @@ def _ui_collapsible(
 
 def _ui_dialog(
     node_id, title, *children, is_open=False, description=None, is_growing=None
-):
+) -> dict[str, Any]:
     """A dialog with ``title`` that shows its children over the view while open.
 
     Open or close it with ``view[node_id].set(is_open=...)``. When the person
@@ -9537,7 +9482,7 @@ def _ui_dialog(
     )
 
 
-def _ui_menu(node_id, label, *items, icon=None, is_growing=None):
+def _ui_menu(node_id, label, *items, icon=None, is_growing=None) -> dict[str, Any]:
     """Open a list of buttons, submenus and dividers.
 
     A button sends its own ``activate`` event. ``is_selected`` marks a current
@@ -9553,17 +9498,19 @@ def _ui_menu(node_id, label, *items, icon=None, is_growing=None):
     )
 
 
-def _ui_divider(node_id, *, is_growing=None):
+def _ui_divider(node_id, *, is_growing=None) -> dict[str, Any]:
     """A horizontal rule. In a menu, it separates commands."""
     return _live_node("divider", node_id, {"is_growing": is_growing})
 
 
-def _ui_code(node_id, text, *, language=None, **spec):
+def _ui_code(node_id, text, *, language=None, **spec) -> dict[str, Any]:
     """Literal code. Whitespace is kept, and content is never executed."""
     return _live_node("code", node_id, dict(spec, text=str(text), language=language))
 
 
-def _ui_spinner(node_id, text="Working", *, variant="braille", is_active=True, **spec):
+def _ui_spinner(
+    node_id, text="Working", *, variant="braille", is_active=True, **spec
+) -> dict[str, Any]:
     """A braille, dots, line or pulse indicator. Receipts never animate."""
     return _live_node(
         "spinner",
@@ -9572,7 +9519,9 @@ def _ui_spinner(node_id, text="Working", *, variant="braille", is_active=True, *
     )
 
 
-def _ui_button(node_id, label, *, is_disabled=False, variant=None, **spec):
+def _ui_button(
+    node_id, label, *, is_disabled=False, variant=None, **spec
+) -> dict[str, Any]:
     """An operator action. Accepted presses increment ``clicks`` in ``view.state()``.
 
     ``variant`` is ``"primary"``, ``"secondary"`` (the default) or ``"destructive"``.
@@ -9593,7 +9542,7 @@ def _ui_button(node_id, label, *, is_disabled=False, variant=None, **spec):
     )
 
 
-def _ui_status(node_id, text=None, **spec):
+def _ui_status(node_id, text=None, **spec) -> dict[str, Any]:
     """Return a status node: one line that tells what happens now.
 
     Options: `text`, `tone`, `detail` and `label`.
@@ -9601,7 +9550,7 @@ def _ui_status(node_id, text=None, **spec):
     return _live_node("status", node_id, dict(spec, text=text))
 
 
-def _ui_progress(node_id, **spec):
+def _ui_progress(node_id, **spec) -> dict[str, Any]:
     """Return a progress bar node. Give `value` from 0 to 1, or `done` and `total`.
 
     Without them, the bar is indeterminate.
@@ -9609,12 +9558,12 @@ def _ui_progress(node_id, **spec):
     return _live_node("progress", node_id, spec)
 
 
-def _ui_stat(node_id, stats=None, **spec):
+def _ui_stat(node_id, stats=None, **spec) -> dict[str, Any]:
     """Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."""
     return _live_node("stat", node_id, dict(spec, stats=stats))
 
 
-def _ui_steps(node_id, steps=None, **spec):
+def _ui_steps(node_id, steps=None, **spec) -> dict[str, Any]:
     """Return a node that shows steps and their status. Give each step an `id` and a `label`.
 
     The default tone is "idle".
@@ -9622,7 +9571,7 @@ def _ui_steps(node_id, steps=None, **spec):
     return _live_node("steps", node_id, dict(spec, steps=steps))
 
 
-def _ui_timeline(node_id, lanes=None, **spec):
+def _ui_timeline(node_id, lanes=None, **spec) -> dict[str, Any]:
     """Parallel work as bars on one shared time scale, like a Gantt chart.
 
     Each lane is ``{'id': ..., 'label': ..., 'tone': ..., 'start': ms}`` with an
@@ -9640,7 +9589,7 @@ def _ui_timeline(node_id, lanes=None, **spec):
     return _live_node("timeline", node_id, dict(spec, lanes=lanes))
 
 
-def _ui_badge(node_id, badges=None, **spec):
+def _ui_badge(node_id, badges=None, **spec) -> dict[str, Any]:
     """A row of short labels, each ``{'id': ..., 'label': ...}`` with an optional ``tone``.
 
     Use it for the state or the kind of a thing: ``Stable``, ``Beta``, ``3 open``.
@@ -9648,7 +9597,7 @@ def _ui_badge(node_id, badges=None, **spec):
     return _live_node("badge", node_id, dict(spec, badges=badges))
 
 
-def _ui_listing(node_id, items=None, *, is_ordered=False, **spec):
+def _ui_listing(node_id, items=None, *, is_ordered=False, **spec) -> dict[str, Any]:
     """A list of items, each ``{'id': ..., 'text': ...}`` with an optional ``detail`` and ``tone``.
 
     ``is_ordered=True`` numbers the items. It is ``list`` on the wire; the builder is
@@ -9659,7 +9608,9 @@ def _ui_listing(node_id, items=None, *, is_ordered=False, **spec):
     )
 
 
-def _ui_chart(node_id, series=None, *, kind=None, categories=None, **spec):
+def _ui_chart(
+    node_id, series=None, *, kind=None, categories=None, **spec
+) -> dict[str, Any]:
     """Numbers as bars or lines. ``kind`` is ``"bar"`` (the default) or ``"line"``.
 
     Each series is ``{'id': ..., 'label': ..., 'values': [numbers]}`` with an optional
@@ -9678,7 +9629,7 @@ def _ui_chart(node_id, series=None, *, kind=None, categories=None, **spec):
     )
 
 
-def _ui_output(node_id, **spec):
+def _ui_output(node_id, **spec) -> dict[str, Any]:
     """Durable output with an independent disclosure, collapsed by default.
 
     ``default_expanded=True`` opens an active log initially. Updates preserve the local
@@ -9692,7 +9643,7 @@ def _ui_output(node_id, **spec):
     return _live_node("log", node_id, spec)
 
 
-def _ui_table(node_id, columns=None, **spec):
+def _ui_table(node_id, columns=None, **spec) -> dict[str, Any]:
     """Return a table node. Rows have ids, and cells follow the column order.
 
     `order` sets the row order: "insertion" (the default), "newest-first" or `{'by':
@@ -9713,17 +9664,17 @@ def _ui_table(node_id, columns=None, **spec):
     return _live_node("table", node_id, dict(spec, columns=columns))
 
 
-def _ui_table_column(column_id, label=None, **spec):
+def _ui_table_column(column_id, label=None, **spec) -> dict[str, Any]:
     """Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."""
     return _live_item(column_id, dict(spec, label=label))
 
 
-def _ui_table_row(row_id, cells, **spec):
+def _ui_table_row(row_id, cells, **spec) -> dict[str, Any]:
     """Return one row of a table: the id that later updates use, and its cells."""
     return _live_item(row_id, dict(spec, cells=[_cell(c) for c in cells]))
 
 
-def _ui_table_group(group_id, label=None, **spec):
+def _ui_table_group(group_id, label=None, **spec) -> dict[str, Any]:
     """Return a table group. Set the `parent` of a row to the group id to put the row in it.
 
     `label` shows instead of the id, and `tone`, `order` and `is_open` are optional.
@@ -9732,7 +9683,7 @@ def _ui_table_group(group_id, label=None, **spec):
     return _live_item(group_id, dict(spec, label=label))
 
 
-def _ui_link(node_id, links=None, **spec):
+def _ui_link(node_id, links=None, **spec) -> dict[str, Any]:
     """Return a link node. Each link has an `id`, a `label` and a `target`.
 
     Use `target_kind` to mark a path or an attachment.
@@ -9749,7 +9700,7 @@ def _ui_diff(
     children=None,
     previews=None,
     **spec,
-):
+) -> dict[str, Any]:
     """A unified diff that people review line by line in an app.
 
     People comment on a line and send their comments. The owner answers in the same
@@ -9773,7 +9724,7 @@ def _ui_diff(
     )
 
 
-def _ui_diff_preview(path, node):
+def _ui_diff_preview(path, node) -> dict[str, Any]:
     """The picture, sound or video of the changed file `path` of a diff.
 
     `node` is a `vis.ui.image(...)` or a `vis.ui.media(...)`. With `before`, it
@@ -9782,7 +9733,7 @@ def _ui_diff_preview(path, node):
     return {"path": str(path), "node": node}
 
 
-def _ui_picture_type(data):
+def _ui_picture_type(data) -> str | None:
     """The media type of picture bytes from the magic bytes of the contract, or None."""
     from blockether.vis import _contracts
 
@@ -9823,7 +9774,7 @@ def _picture_media_type(data, media_type, types):
     return found
 
 
-def _ui_picture(data_or_path, *, media_type=None):
+def _ui_picture(data_or_path, *, media_type=None) -> dict[str, Any]:
     """One picture for `vis.ui.image(..., before=...)`, from bytes or a file path.
 
     The media type comes from the magic bytes; a given `media_type` must match
@@ -9850,7 +9801,7 @@ def _ui_image(
     before=None,
     media_type=None,
     is_growing=None,
-):
+) -> dict[str, Any]:
     """A picture in an app, from bytes or a file path.
 
     `alt` says what it shows, for a person who cannot see it. With `before` (bytes,
@@ -9955,7 +9906,7 @@ def _ui_media(
     before=None,
     media_type=None,
     is_growing=None,
-):
+) -> dict[str, Any]:
     """A sound or a video in an app, from bytes, a file path or a web address.
 
     `alt` says what it holds, for a person who cannot play it. The media type of
@@ -9986,12 +9937,14 @@ def _ui_media(
     )
 
 
-def _ui_thread(node_id, *, messages=None, **spec):
+def _ui_thread(node_id, *, messages=None, **spec) -> dict[str, Any]:
     """One conversation in an app: people write and send, the owner replies."""
     return _live_node("thread", node_id, dict(spec, messages=list(messages or [])))
 
 
-def _ui_scene(node_id, width, height, *, objects=None, meshes=None, **spec):
+def _ui_scene(
+    node_id, width, height, *, objects=None, meshes=None, **spec
+) -> dict[str, Any]:
     """A 3D world in an app. Send shapes, places and colours, never code.
 
     Axes: x right, y up, z toward the viewer. The camera fits the rectangle from
@@ -10017,13 +9970,13 @@ def _ui_scene(node_id, width, height, *, objects=None, meshes=None, **spec):
 class _CanvasValue(dict):
     """A builder value with a record of the wire data that passed its check."""
 
-    def __init__(self, kind, value):
+    def __init__(self, kind, value) -> None:
         super().__init__(value)
         self._kind = kind
         self._checked = json.dumps(value)
 
     @staticmethod
-    def checked(value, kind):
+    def checked(value, kind) -> bool:
         return (
             type(value) is _CanvasValue
             and value._kind == kind
@@ -10041,7 +9994,7 @@ def _canvas_list(value, argument):
     raise TypeError(f"{argument} must be a collection")
 
 
-def _ui_canvas(node_id, cards=None, *, threads=None, **spec):
+def _ui_canvas(node_id, cards=None, *, threads=None, **spec) -> dict[str, Any]:
     """A board of items with arrows that a person can pan and zoom.
 
     Build items with `ui.canvas.card` or a builder for another item kind.
@@ -10077,7 +10030,7 @@ def _ui_canvas(node_id, cards=None, *, threads=None, **spec):
     return node
 
 
-def _ui_canvas_card(card_id, title, *, after=None, **spec):
+def _ui_canvas_card(card_id, title, *, after=None, **spec) -> _CanvasValue:
     """Build an item with a title and optional text, style, and arrows.
 
     Pass an item ID or a `ui.canvas.edge` value to `after`, or pass a list of
@@ -10129,27 +10082,27 @@ def _ui_canvas_card(card_id, title, *, after=None, **spec):
     return _CanvasValue("card", item)
 
 
-def _ui_canvas_shape(item_id, title, **spec):
+def _ui_canvas_shape(item_id, title, **spec) -> _CanvasValue:
     """Build a shape. `shape` sets the outline. The default is `rectangle`."""
     return _ui_canvas_card(item_id, title, kind="shape", **spec)
 
 
-def _ui_canvas_note(item_id, title, **spec):
+def _ui_canvas_note(item_id, title, **spec) -> _CanvasValue:
     """Build a note. Set its content with `text`."""
     return _ui_canvas_card(item_id, title, kind="note", **spec)
 
 
-def _ui_canvas_frame(item_id, title, **spec):
+def _ui_canvas_frame(item_id, title, **spec) -> _CanvasValue:
     """Build a frame. Its items use this ID as their `parent`."""
     return _ui_canvas_card(item_id, title, kind="frame", **spec)
 
 
-def _ui_canvas_text(item_id, title, **spec):
+def _ui_canvas_text(item_id, title, **spec) -> _CanvasValue:
     """Build a text label. Add a second line with `text`."""
     return _ui_canvas_card(item_id, title, kind="text", **spec)
 
 
-def _ui_canvas_picture(data_or_path, *, alt, media_type=None, fit=None):
+def _ui_canvas_picture(data_or_path, *, alt, media_type=None, fit=None) -> _CanvasValue:
     """Build an item picture from bytes or a file path.
 
     `alt` says what the picture shows. The media type and size come from the
@@ -10166,7 +10119,7 @@ def _ui_canvas_picture(data_or_path, *, alt, media_type=None, fit=None):
     )
 
 
-def _ui_canvas_edge(source_id, **spec):
+def _ui_canvas_edge(source_id, **spec) -> _CanvasValue:
     """Build an arrow from `source_id` to the item that holds it.
 
     Pass the arrow to the item's `after`. Set its appearance with `label`,
@@ -10182,7 +10135,7 @@ def _ui_canvas_edge(source_id, **spec):
     return _CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
 
 
-def _ui_scene_object(object_id, mesh, **spec):
+def _ui_scene_object(object_id, mesh, **spec) -> dict[str, Any]:
     """One object of a scene: a builtin or custom mesh, placed and coloured.
 
     Keys: x, y, z, rx, ry, rz (degrees, applied X then Y then Z), scale, color
@@ -10192,7 +10145,7 @@ def _ui_scene_object(object_id, mesh, **spec):
     return _live_item(object_id, dict(spec, mesh=str(mesh)))
 
 
-def _ui_scene_mesh(mesh_id, vertices, faces):
+def _ui_scene_mesh(mesh_id, vertices, faces) -> dict[str, Any]:
     """A custom scene mesh: vertices `[x, y, z]` and triangles `[a, b, c]`.
 
     List the vertices of each face counterclockwise, seen from outside.
@@ -10217,7 +10170,7 @@ def _ui_app(
     scope=None,
     is_persistent=None,
     **options,
-):
+) -> dict[str, Any]:
     """An app declaration for `vis.attachments.create`: a live view that stays in the session.
 
     The nodes are the same components as in `vis.views.live`, plus `diff` and `thread`.
@@ -10326,7 +10279,7 @@ def _shortcut_rules():
     }
 
 
-def _ui_shortcut(key, action=None, *, node_id=None, label=None):
+def _ui_shortcut(key, action=None, *, node_id=None, label=None) -> dict[str, Any]:
     """One app shortcut: `key` sends `action` to the owner, or presses `node_id`.
 
     `key` is one printable ASCII character from `!` to `~` (case-sensitive) or
@@ -10467,7 +10420,9 @@ def _ui_fit(items: Sequence[Any], node_type: str, field: str) -> tuple[list[Any]
     return kept[:limit], max(0, len(kept) - limit)
 
 
-def _ui_board(node_id, columns, issues=None, *, people=None, epics=None, **spec):
+def _ui_board(
+    node_id, columns, issues=None, *, people=None, epics=None, **spec
+) -> dict[str, Any]:
     """A board: columns of issues that people move, open and change.
 
     Build `columns` with `vis.ui.board.column`, `issues` with
@@ -10495,7 +10450,9 @@ def _ui_board(node_id, columns, issues=None, *, people=None, epics=None, **spec)
     return node
 
 
-def _ui_board_column(column_id, title, *, tone=None, limit=None, is_done=None):
+def _ui_board_column(
+    column_id, title, *, tone=None, limit=None, is_done=None
+) -> dict[str, Any]:
     """One column of a board. `limit` marks a column that holds too many issues.
     `is_done=True` marks the issues in it as done."""
     return _live_item(
@@ -10504,17 +10461,17 @@ def _ui_board_column(column_id, title, *, tone=None, limit=None, is_done=None):
     )
 
 
-def _ui_board_person(person_id, name, *, color=None):
+def _ui_board_person(person_id, name, *, color=None) -> dict[str, Any]:
     """One person that an issue can name as its `assignee`. `color` is #rrggbb."""
     return _live_item(person_id, {"name": str(name), "color": color})
 
 
-def _ui_board_epic(epic_id, title, *, color=None):
+def _ui_board_epic(epic_id, title, *, color=None) -> dict[str, Any]:
     """One epic that an issue can name as its `epic`. `color` is #rrggbb."""
     return _live_item(epic_id, {"title": str(title), "color": color})
 
 
-def _ui_board_issue(issue_id, title, column, **spec):
+def _ui_board_issue(issue_id, title, column, **spec) -> dict[str, Any]:
     """One issue in `column`.
 
     Optional fields: `key` (for example VIS-12), `rank`, `kind` (task, story, bug,
@@ -10729,7 +10686,7 @@ class _ViewsNamespace:
 views = _ViewsNamespace()
 
 
-def _notice_level(level: str) -> Any:
+def _notice_level(level: str) -> staticmethod[..., None]:
     def show(
         text,
         *,
@@ -10775,7 +10732,7 @@ class _NoticeNamespace:
 notice = _NoticeNamespace()
 
 
-def _log_level(level: str) -> Any:
+def _log_level(level: str) -> staticmethod[..., None]:
     def write(msg) -> None:
         _host.log(level, str(msg))
 
@@ -10802,7 +10759,7 @@ def _refuse_shell_op(name: str, options: dict[str, Any]) -> None:
         raise TypeError(f"vis.shells.{name} takes no `op`; use vis.shells.attach(id).")
 
 
-def _shells_start(command, **options):
+def _shells_start(command, **options) -> ShellFuture:
     """Start a command and return a ShellFuture.
 
     Use `vis.shells.start("ls", cwd="src")`. Use `snapshot()` for current process
@@ -10815,13 +10772,13 @@ def _shells_start(command, **options):
     return _shell(command, **options)
 
 
-def _shells_jailed(command, **options):
+def _shells_jailed(command, **options) -> ShellFuture:
     """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
     _refuse_shell_op("jailed", options)
     return _jailed_shell(command, **options)
 
 
-def _shells_attach(id, *, is_jailed=False):
+def _shells_attach(id, *, is_jailed=False) -> ShellFuture:
     """Return the ShellFuture of the live shell `id`.
 
     A shell answers only to the door that started it. Pass `is_jailed=True` for
@@ -10915,19 +10872,3 @@ class _SecretsNamespace:
 
 
 secrets = _SecretsNamespace()
-
-
-class _ModelsNamespace:
-    """The models that Vis can run."""
-
-    @staticmethod
-    def list(*, provider: str | None = None, is_available: bool | None = None):
-        """Return the `Model` records that the model pickers show, in picker order.
-
-        The filters are those of `blockether.vis.engine.Models.list`. A thread of your extension
-        can also call it.
-        """
-        return _host_layer().models.list(provider=provider, is_available=is_available)
-
-
-models = _ModelsNamespace()

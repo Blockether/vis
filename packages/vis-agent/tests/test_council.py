@@ -406,7 +406,7 @@ def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
     assert vis.sessions.create().id == "N"
     assert vis.sessions.create(is_child=False).id == "N"
     assert vis.sessions.create(is_child=True).id == "N"
-    assert create_bodies == [{}, {}, {"is_child": True}]
+    assert create_bodies == [{}, {"is_child": False}, {"is_child": True}]
     assert vis.sessions.get("N").id == "N"
     assert vis.models.list(is_available=True) == ()
     assert frames == [

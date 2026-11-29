@@ -6,6 +6,7 @@ import asyncio
 import logging
 import threading
 from asyncio import CancelledError as _CancelledError
+from collections.abc import Generator
 from concurrent.futures import CancelledError as _FutureCancelledError
 from concurrent.futures import Future, InvalidStateError
 from contextvars import copy_context
@@ -30,14 +31,14 @@ class _HostFuture(Future[_FutureValue]):
         # handle we only observe, let it cancel its own await wrapper instead.
         return False if self._vis_cancel_on_await or self.done() else None
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         # Notify aggregate waiters before any user cancellation callback.
         super().add_done_callback(self._notify_cancelled)
         self._vis_async_callbacks = []
         super().add_done_callback(self._publish_async_callbacks)
 
-    def cancel(self, msg=None):
+    def cancel(self, msg=None) -> bool:
         return super().cancel()
 
     @staticmethod
@@ -45,12 +46,12 @@ class _HostFuture(Future[_FutureValue]):
         if future.cancelled():
             future.set_running_or_notify_cancel()
 
-    def get_loop(self):
+    def get_loop(self) -> asyncio.AbstractEventLoop:
         """Return the running event loop of the caller. Raise RuntimeError when no loop runs."""
         # The host work belongs to none of its callers' event loops.
         return asyncio.get_running_loop()
 
-    def add_done_callback(self, fn, *, context=None):
+    def add_done_callback(self, fn, *, context=None) -> None:
         """Call `fn(future)` when the future is done.
 
         In an event loop, the callback runs in that loop with `context`.
@@ -66,7 +67,7 @@ class _HostFuture(Future[_FutureValue]):
                 return
         self._schedule_async_callback(fn, loop, context)
 
-    def remove_done_callback(self, fn):
+    def remove_done_callback(self, fn) -> int:
         """Remove the pending event-loop registrations of `fn` and return their count.
 
         Callbacks that the loop has scheduled, or that were registered outside a
@@ -91,7 +92,7 @@ class _HostFuture(Future[_FutureValue]):
         for fn, loop, context in callbacks:
             self._schedule_async_callback(fn, loop, context)
 
-    def __await__(self):
+    def __await__(self) -> Generator[Any, None, _FutureValue]:
         """Wait for the result in an event loop.
 
         For some handles, a cancellation of the wait asks the host to cancel the
@@ -99,7 +100,7 @@ class _HostFuture(Future[_FutureValue]):
         """
         return self._await_result().__await__()
 
-    async def _await_result(self):
+    async def _await_result(self) -> _FutureValue:
         # asyncio.wait accepts this Future by its asyncio surface; typeshed asks
         # for an asyncio.Future, so the type says what the runtime already does.
         waitable = cast("asyncio.Future[Any]", self)

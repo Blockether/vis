@@ -15,7 +15,7 @@ from dataclasses import fields, is_dataclass, replace
 import blockether.vis.extension as vis
 from blockether.vis import _contracts
 
-from ._client import GatewayError, ProtocolError
+from ._client import GatewayError, JSONValue, ProtocolError
 
 _MAX_BYTES = 1024 * 1024
 _MAX_CALLS = 4096
@@ -28,7 +28,7 @@ def _owner_slug(name):
     return slug[:64].rstrip("._-") or "extension"
 
 
-def _json_value(value, *, depth=0):
+def _json_value(value, *, depth=0) -> JSONValue:
     """Copy public result data without object loading, default execution or repr()."""
     if depth > 64:
         raise ValueError("callback result nesting exceeds 64 levels")
@@ -58,7 +58,7 @@ def _json_text(value):
     return text
 
 
-def _failure(error):
+def _failure(error) -> dict[str, JSONValue]:
     try:
         message = str(error)[:4096]
     except Exception:
@@ -95,7 +95,7 @@ def _gate_answer(answer):
 class ClientExtensions:
     """Hold one Agent's declarations and invocation receipts on its calling thread."""
 
-    def __init__(self, declarations=()):
+    def __init__(self, declarations=()) -> None:
         self.declarations = tuple(declarations)
         self.manifest = []
         self._functions = {}
@@ -219,11 +219,11 @@ class ClientExtensions:
         successor._receipt_bytes = self._receipt_bytes
         return successor
 
-    def with_extension(self, extension):
+    def with_extension(self, extension) -> ClientExtensions:
         """Return these declarations with one more extension added."""
         return self._successor((*self.declarations, extension))
 
-    def with_prompt(self, name, prompt):
+    def with_prompt(self, name, prompt) -> ClientExtensions:
         """Return these declarations with a new static prompt for one extension."""
         if prompt is not None and not isinstance(prompt, str):
             raise TypeError("an extension prompt update must be text or None")
@@ -238,7 +238,7 @@ class ClientExtensions:
         if threading.get_ident() != self._thread:
             raise RuntimeError("client extensions must run on their SDK calling thread")
 
-    def dispatch(self, call, publish, session=None):
+    def dispatch(self, call, publish, session=None) -> dict[str, JSONValue]:
         """Run one client call. With `session`, its apps use that session's HTTP door."""
         self._check_thread()
         if (
@@ -292,7 +292,10 @@ class ClientExtensions:
                         raise RuntimeError(
                             "async client callbacks require a calling thread without a running event loop"
                         )
-                result = {"status": "success", "result": _json_value(value)}
+                result: dict[str, JSONValue] = {
+                    "status": "success",
+                    "result": _json_value(value),
+                }
                 _json_text(result)
             except Exception as error:
                 result = _failure(error)
@@ -311,7 +314,7 @@ class ClientExtensions:
                 vis._app_door.reset(door)
             vis._activity_publisher.reset(token)
 
-    def drain(self, client, session_id):
+    def drain(self, client, session_id) -> None:
         self._check_thread()
         if self._draining:
             return
@@ -347,7 +350,7 @@ class ClientExtensions:
         finally:
             self._draining = False
 
-    def clear(self):
+    def clear(self) -> None:
         self.declarations = ()
         self.manifest.clear()
         self._functions.clear()

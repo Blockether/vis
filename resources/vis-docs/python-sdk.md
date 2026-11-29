@@ -415,6 +415,8 @@ and create them there. A singular namespace holds the one value of its owner.
 | `session.model`, `session.group`, `session.speech` | The model, the group, and the speech events of one session |
 
 The [operations of the Sessions API](sessions-api.md#operations) list each call with its route.
+To use the same `Sessions` and `Models` classes in an extension, read
+[Create and control sessions](extension-api.md#create-and-control-sessions).
 
 The session uses the `app` channel, so the app on that gateway shows it. Each new `Agent` creates a
 new session. Keep the printed session ID. To resume the session

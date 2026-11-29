@@ -21,7 +21,7 @@ import time
 import urllib.request
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import Self, TypedDict
 
 from ._client import (
     GatewayClient,
@@ -108,14 +108,14 @@ class HttpLocalEngineClient(GatewayClient):
         home: str | os.PathLike[str] | None = None,
         timeout: float = 30,
         startup_timeout: float = 120,
-    ):
+    ) -> None:
         # The gateway takes a free port at its start, so `connect` sets the origin.
         super().__init__(f"http://{_HOST}", timeout=timeout)
         self._executable = executable
         self._home = home
         self._startup_timeout = _duration(startup_timeout)
 
-    def connect(self) -> HttpLocalEngineClient:
+    def connect(self) -> Self:
         """Attach to the running gateway of `home`, or start it, and take a lease.
 
         Return this client. Repeated calls reuse its lease. A file lock in `home`
