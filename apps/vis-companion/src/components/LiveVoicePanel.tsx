@@ -116,7 +116,7 @@ export function LiveVoicePanel({
     setReason(null);
     onBegin();
     onActive(true);
-    try {
+    const connect = async () => {
       const previous = ownSession();
       await previous?.stop();
       if (attempt.current !== id) return;
@@ -138,16 +138,17 @@ export function LiveVoicePanel({
       if (!claimLiveVoice({ base: client.base, sid, title, session: next, view: next.current() }))
         throw new Error(VOICE_ELSEWHERE);
       void next.start();
-    } catch (error) {
+    };
+    await connect().catch((error: unknown) => {
       if (attempt.current !== id) return;
       setReason(error instanceof Error ? error.message : 'Could not connect to voice. Try again.');
       onActive(false);
-    } finally {
+    }).finally(() => {
       if (attempt.current === id) {
         pending.current = false;
         setLoading(false);
       }
-    }
+    });
   }, [client, sid, title, disabled, needsConsent, consent, mobile, muted, onActive, onBegin, ownSession]);
   useEffect(() => {
     if (!startRequest || handledRequest.current === startRequest) return;

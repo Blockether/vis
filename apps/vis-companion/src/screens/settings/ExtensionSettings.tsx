@@ -230,9 +230,8 @@ export function ExtensionsPanel({
       setReported(true);
     } catch (error) {
       setStatus({ summary: [actionError(error)], details: [] });
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (

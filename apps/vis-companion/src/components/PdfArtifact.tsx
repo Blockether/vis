@@ -28,6 +28,14 @@ export function rasterScale(zoom: number): number {
 /** How long a zoom has to rest before the page is drawn again at its new density. */
 const SHARPEN_MS = 200;
 
+function warmAdjacentPages(doc: PdfPages, page: number) {
+  for (const near of [page + 1, page - 1]) {
+    if (near >= 1 && near <= doc.pageCount) {
+      doc.render(near, rasterScale(FIT_SCALE)).catch(() => undefined);
+    }
+  }
+}
+
 /**
  * A PDF PAGE FITTED BY THE APP, WITH THE PAGER FLOATING ON IT.
  *
@@ -121,11 +129,7 @@ export const PdfReader = memo(function PdfReader({
         if (!live) return;
         setRendered(next);
         doc.keep([page - 1, page, page + 1]);
-        for (const near of [page + 1, page - 1]) {
-          if (near >= 1 && near <= doc.pageCount) {
-            doc.render(near, rasterScale(FIT_SCALE)).catch(() => undefined);
-          }
-        }
+        warmAdjacentPages(doc, page);
       } catch {
         if (live) setStatus('This page could not be rendered.');
       }

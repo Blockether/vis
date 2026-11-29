@@ -827,7 +827,8 @@ export function JustifiedProse({
           lines = null;
         }
         if (!lines) return () => {};
-        const id = ++compositions;
+        compositions += 1;
+        const id = compositions;
         const read = lines;
         return () => {
           composed = true;

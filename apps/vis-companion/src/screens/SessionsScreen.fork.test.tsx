@@ -44,6 +44,8 @@ describe('forking a session from its list row', () => {
       },
     });
     restore = view.restore;
+    // A group starts folded: the reader opens it first.
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand Forks' }));
     await screen.findByText('A session');
     expect(await screen.findByRole('button', { name: 'Collapse Forks' })).toBeVisible();
 

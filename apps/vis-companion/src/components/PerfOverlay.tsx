@@ -137,6 +137,10 @@ interface Anchor {
   top: number;
 }
 
+function isSameAnchor(a: Anchor | null, b: Anchor | null): boolean {
+  return a?.left === b?.left && a?.top === b?.top;
+}
+
 /**
  * Where the closed dot goes: just after the VIS wordmark, at the bar's middle. `null` while
  * the overlay is open or the wordmark is not on screen, as under the splash.
@@ -148,7 +152,7 @@ function useWordmarkAnchor(active: boolean): Anchor | null {
     const place = () => {
       const box = document.querySelector(WORDMARK)?.getBoundingClientRect();
       const next = box && box.width > 0 ? { left: Math.round(box.right), top: Math.round(box.top + box.height / 2) } : null;
-      setAnchor((previous) => (previous?.left === next?.left && previous?.top === next?.top ? previous : next));
+      setAnchor((previous) => (isSameAnchor(previous, next) ? previous : next));
     };
     place();
     const timer = setInterval(place, ANCHOR_MS);

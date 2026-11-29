@@ -107,7 +107,8 @@ export function PresetsField({
       setPreview((now) => (now?.key === key ? next : now));
     try {
       const result = await machine.client.previewSetting(toggle.id, slot, text);
-      settle(result.is_played ? null : { key, note: 'The gateway did not play this sound.' });
+      if (result.is_played) settle(null);
+      else settle({ key, note: 'The gateway did not play this sound.' });
     } catch (e) {
       settle({ key, note: (e as Error).message });
     }

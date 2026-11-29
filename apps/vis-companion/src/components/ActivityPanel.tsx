@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
-import { BandLabel, BandTally, CopyChip, Disclosure, LoadMore } from './ui';
+import { BandLabel, BandTally, CopyChip, Disclosure, Fold, LoadMore } from './ui';
 import type {
   ActivityDiffEvidence,
   ActivityProjection,
@@ -439,7 +439,7 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: ActivityDiffEvidence
       >
         <ActivityPath id={id} />
       </Disclosure>
-      {open && <ActivityDiff diff={diff} />}
+      <Fold isOpen={open}>{() => <ActivityDiff diff={diff} />}</Fold>
     </li>
   );
 }
@@ -875,7 +875,7 @@ function ActivitySectionView({
         )}
         {hasContent && linkedSummary && summary}
       </h5>
-      {open && hasContent && <ActivityBody content={section.content} running={running} />}
+      {hasContent && <Fold isOpen={open}>{() => <ActivityBody content={section.content} running={running} />}</Fold>}
     </section>
   );
 }
@@ -1082,8 +1082,9 @@ function ActivityStep({
       {row.state === 'cancelled' && (
         <p className="pb-1 pl-3 text-meta text-dialog-hint">Cancelled</p>
       )}
+      <Fold isOpen={open}>{() => (<>
       {/* A phone has no room for the aside in the head line, so an open step shows it first. */}
-      {open && aside && (
+      {aside && (
         <p
           data-activity-aside-body
           className="truncate px-3 pb-1 font-mono text-meta text-dialog-hint sm:hidden"
@@ -1091,38 +1092,38 @@ function ActivityStep({
           {aside}
         </p>
       )}
-      {open && content && content.length > 0 && (
+      {content && content.length > 0 && (
         <ActivityBody content={content} running={running} />
       )}
-      {open &&
-        sections.map((section, index) => (
+      {sections.map((section, index) => (
           <ActivitySectionView
             key={index}
             section={section}
             running={running}
             className={
-              index > 0 ? '' : open && content?.length ? 'mt-[var(--text-ui--line-height)]' : 'mt-1'
+              index > 0 ? '' : content?.length ? 'mt-[var(--text-ui--line-height)]' : 'mt-1'
             }
           />
         ))}
-      {open && showsOutcome && (
+      {showsOutcome && (
         <p className="whitespace-pre-wrap break-words text-meta text-err-ink">{outcome}</p>
       )}
       {/* A GROUP'S PATHS BELONG TO ITS CHANGES, not to the group as well: the head
           carries every child's resource, so painting them here and again under each
           child is the same twelve paths printed twice. */}
-      {open && showsFiles && <ActivityFiles resources={touched} />}
-      {open && diffs.length > 0 && (
+      {showsFiles && <ActivityFiles resources={touched} />}
+      {diffs.length > 0 && (
         <ActivityChanges diffs={diffs} files={hasChildren ? [] : touched} />
       )}
-      {open && error && <ActivityError evidence={error} />}
-      {open && hasChildren && (
+      {error && <ActivityError evidence={error} />}
+      {hasChildren && (
         <ol data-activity-children={row.id} className="min-w-0 pl-4.5">
           {children.map((child) => (
             <ActivityStep key={child.id} row={child} depth={depth + 1} />
           ))}
         </ol>
       )}
+      </>)}</Fold>
     </li>
   );
 }
@@ -1325,7 +1326,7 @@ function ActivityGroup({
           <span className="min-w-0 break-words font-semibold">{title}</span>
         </Disclosure>
       )}
-      {expanded && (
+      <Fold isOpen={expanded}>{() => (
         <ol
           className={singleton ? 'min-w-0' : 'min-w-0 pl-3'}
           aria-label={singleton ? undefined : `${title} operations`}
@@ -1344,7 +1345,7 @@ function ActivityGroup({
                 />
               ))}
         </ol>
-      )}
+      )}</Fold>
     </li>
   );
 }
@@ -1455,9 +1456,8 @@ function ActivityHistoryThread({
       } catch (cause) {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : 'Activity could not be loaded.');
-      } finally {
-        if (!controller.signal.aborted) setBusy(false);
       }
+      if (!controller.signal.aborted) setBusy(false);
     })();
     return () => controller.abort();
   }, [attempt, historyKey, incomplete, isOpen, source]);

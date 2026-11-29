@@ -48,7 +48,7 @@ import {
   PlayIcon,
   ShareIcon,
 } from './icons';
-import { BandButton, Disclosure, IconButton, PROSE } from './ui';
+import { BandButton, Disclosure, Fold, IconButton, PROSE } from './ui';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with
@@ -187,19 +187,15 @@ export function MediaShareButton({
     setNotice('');
     try {
       const blob = await load();
-      setNotice(
-        archive
-          ? await keepArchive(blob, name, mediaType)
-          : await shareArtifact(blob, name, mediaType, {
-              dialogTitle: `Share ${noun.toLowerCase()}`,
-              noun,
-            }),
-      );
+      if (archive) setNotice(await keepArchive(blob, name, mediaType));
+      else setNotice(await shareArtifact(blob, name, mediaType, {
+        dialogTitle: `Share ${noun.toLowerCase()}`,
+        noun,
+      }));
     } catch {
       setNotice(archive ? 'Could not save archive. Try again.' : `Could not share ${noun.toLowerCase()}. Try again.`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
     <>
@@ -654,8 +650,8 @@ export function MediaRecording({
           >
             TRANSCRIPTION
           </Disclosure>
-          {isTranscriptOpen ? (
-            lines.length > 0 ? (
+          <Fold isOpen={isTranscriptOpen}>
+            {lines.length > 0 ? (
               <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
                 {lines.map((line, index) => (
                   <button
@@ -675,8 +671,8 @@ export function MediaRecording({
               >
                 {`“${transcript}”`}
               </p>
-            )
-          ) : null}
+            )}
+          </Fold>
         </div>
       ) : null}
     </figure>

@@ -193,9 +193,12 @@ function mount(
   };
 }
 
-/** The band and the rows filed under it, as one block inside the project's list. */
+/** The band and the rows filed under it, as one block inside the project's list. A band
+ * starts folded, so this opens it as the reader does. */
 async function band(name: string): Promise<HTMLElement> {
-  const disclosure = await screen.findByRole('button', { name: `Collapse ${name}` });
+  const names = [`Expand ${name}`, `Collapse ${name}`];
+  const disclosure = await screen.findByRole('button', { name: (label) => names.includes(label) });
+  if (disclosure.getAttribute('aria-label') === names[0]) fireEvent.click(disclosure);
   return disclosure.closest('div')!.parentElement as HTMLElement;
 }
 
@@ -256,6 +259,18 @@ describe('ProjectGroup groups', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  // Reported in this Vis session: opening a project also opened its groups, so the
+  // filed rows filled the screen. A group starts folded, and the reader opens it.
+  it('opens a project with its groups folded', async () => {
+    mount();
+    expect(await screen.findByRole('button', { name: 'Expand Wallet work' })).toBeVisible();
+    expect(await screen.findByText(LOOSE.title!)).toBeVisible();
+    expect(screen.queryByText(ROWS[0].title!)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Wallet work' }));
+    expect(await screen.findByText(ROWS[0].title!)).toBeVisible();
   });
 
   it('updates the group sticky offset and releases its observer when the project folds', async () => {
@@ -1487,8 +1502,8 @@ describe('ProjectGroup groups', () => {
     mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
 
     const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
-    await screen.findByRole('button', { name: 'Collapse Band 01' });
-    expect(await screen.findByRole('button', { name: 'Collapse Band 23' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Expand Band 01' });
+    expect(await screen.findByRole('button', { name: 'Expand Band 23' })).toBeInTheDocument();
     expect(within(groups).queryByText('24 groups')).toBeNull();
     expect(within(groups).queryByRole('navigation')).toBeNull();
     // Neither read carries a window of bands: the gateway answers the whole live wall.

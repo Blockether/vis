@@ -33,7 +33,8 @@ function PriorityMark({ priority = DEFAULT_PRIORITY }: { priority?: BoardPriorit
   return <span role="img" aria-label={label} title={label} className={color}><Icon aria-hidden="true" size={16} /></span>;
 }
 
-function Avatar({ person, name = person?.name ?? 'Unassigned' }: { person?: BoardPerson; name?: string }) {
+function Avatar({ person, name: label }: { person?: BoardPerson; name?: string }) {
+  const name = label === undefined ? person?.name ?? 'Unassigned' : label;
   const initials = name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
   return <span className={`inline-grid size-6 place-items-center font-mono text-[0.625rem]/none font-semibold ${markClass}`} title={name} role="img" aria-label={name} style={colorStyle(person?.color)}>
     {name === 'Unassigned' ? <UserRound size={14} aria-hidden="true" /> : initials}
@@ -458,7 +459,9 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
   const send = async (action: BoardAction) => {
     setFailure('');
     try {
-      if (await onAction?.(action)) return true;
+      let result: ReturnType<NonNullable<typeof onAction>> | undefined;
+      if (onAction) result = onAction(action);
+      if (await result) return true;
       setFailure('The board did not accept the change.');
     } catch {
       setFailure('The change could not be sent. Check the connection and try again.');

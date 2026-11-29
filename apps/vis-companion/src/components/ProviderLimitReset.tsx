@@ -81,10 +81,9 @@ export function ProviderLimitReset({
         text: 'Reset could not be confirmed. Check the result by retrying the same request; do not start another reset.',
         error: true,
       });
-    } finally {
-      inFlight.current = false;
-      setBusy(false);
     }
+    inFlight.current = false;
+    setBusy(false);
   }
 
   return (

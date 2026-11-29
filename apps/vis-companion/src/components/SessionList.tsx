@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { Banner, ConfirmRow, LIST_EDGE } from './ui';
+import { Banner, ConfirmRow, Fold, LIST_EDGE } from './ui';
 import { SessionHealth } from './SessionHealth';
 import {
   EditableNameField,
@@ -80,11 +80,6 @@ const SKELETON_GROUPS = [
   ['w-3/5', 'w-2/5', 'w-1/2'],
   ['w-1/2', 'w-2/3'],
 ];
-
-// How long the row's disclosure takes to open or close. It is duplicated by the
-// `duration-200` utilities below on purpose: the class drives the paint, this
-// number only decides when the panel may leave the tree.
-const STATS_MOTION_MS = 200;
 
 // How long a mouse pointer rests on a row before its transcript is read ahead of
 // the click. Shorter also reads the rows a pointer merely crosses; longer gives
@@ -445,24 +440,10 @@ export const SessionRow = memo(function SessionRow({
   // The right chevron is a real DISCLOSURE, not decoration: it opens this
   // session's usage rollup in place. It stays a sibling of the open-session
   // button, never nested inside it, so "tell me more" cannot navigate away.
+  // The rollup fetches on mount and aborts on unmount: `Fold` mounts it at the open
+  // and lets it go when the close motion ends.
   const [statsOpen, setStatsOpen] = useState(false);
-  // The rollup FETCHES on mount and aborts on unmount, so it cannot simply stay
-  // mounted while closed. Dropping it on the same commit that closes the row
-  // would pull the content out from under the collapse, so it outlives
-  // `statsOpen` by exactly one transition and is only then let go.
-  const [statsMounted, setStatsMounted] = useState(false);
-  useEffect(() => {
-    if (statsOpen || !statsMounted) return;
-    const timer = window.setTimeout(() => setStatsMounted(false), STATS_MOTION_MS);
-    return () => window.clearTimeout(timer);
-  }, [statsOpen, statsMounted]);
-  // Mount and open in ONE commit. The grid wrapper never leaves the tree, so
-  // 0fr -> 1fr is a transition on a persistent element — no `@starting-style`,
-  // which WebKit applies a frame late to freshly inserted nodes.
-  const toggleStats = useCallback(() => {
-    setStatsMounted(true);
-    setStatsOpen((open) => !open);
-  }, []);
+  const toggleStats = useCallback(() => setStatsOpen((open) => !open), []);
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameError, setRenameError] = useState('');
@@ -477,12 +458,12 @@ export const SessionRow = memo(function SessionRow({
     selectRenameOnFocusRef.current = true;
     setRenameError('');
     setRenameDraft(session.title?.trim() ?? '');
-  }, [session.title]);
+  }, [session.title, setRenameError]);
   const cancelRename = useCallback(() => {
     selectRenameOnFocusRef.current = false;
     setRenameError('');
     setRenameDraft(null);
-  }, []);
+  }, [setRenameError]);
   const commitRename = useCallback(async () => {
     if (renameDraft === null || renameSavingRef.current) return;
     const next = renameDraft.trim();
@@ -504,11 +485,10 @@ export const SessionRow = memo(function SessionRow({
     } catch (cause) {
       setRenameError(cause instanceof Error ? cause.message : 'Session could not be renamed.');
       requestAnimationFrame(() => renameInputRef.current?.focus());
-    } finally {
-      renameSavingRef.current = false;
-      setRenameBusy(false);
     }
-  }, [cancelRename, commands, conn, renameDraft, session]);
+    renameSavingRef.current = false;
+    setRenameBusy(false);
+  }, [cancelRename, commands, conn, renameDraft, session, setRenameError]);
 
   const [forkBusy, setForkBusy] = useState(false);
   const [forkError, setForkError] = useState('');
@@ -522,11 +502,10 @@ export const SessionRow = memo(function SessionRow({
       await commands.fork(session, conn);
     } catch (cause) {
       setForkError(cause instanceof Error ? cause.message : 'Session could not be forked.');
-    } finally {
-      forkingRef.current = false;
-      setForkBusy(false);
     }
-  }, [commands, conn, session]);
+    forkingRef.current = false;
+    setForkBusy(false);
+  }, [commands, conn, session, setForkError]);
 
   // The menu closes under the press, so a copy that worked says nothing; only a
   // refused clipboard speaks, in the row's own banner. Same marked id as the header.
@@ -538,7 +517,7 @@ export const SessionRow = memo(function SessionRow({
     } catch {
       setCopyError('Could not copy the session id.');
     }
-  }, [session.id]);
+  }, [session.id, setCopyError]);
 
   // The star is the GATEWAY's, and the row is holding the only copy of it there is:
   // `favorite_rank`, straight off this session. No device-side store can disagree
@@ -560,7 +539,7 @@ export const SessionRow = memo(function SessionRow({
   useEffect(() => {
     if (!isWorking) setArchiveError((shown) => (shown === STILL_WORKING ? '' : shown));
   }, [isWorking]);
-  const toggleArchive = useCallback(() => {
+  const toggleArchive = () => {
     const archive = commands.archive;
     if (!archive) return;
     if (!isPutAway && (sessionIsLive(session) || sessionNeedsInput(session))) {
@@ -575,7 +554,7 @@ export const SessionRow = memo(function SessionRow({
         setArchiveError(archiveRefusal(cause, isPutAway));
       }
     })();
-  }, [commands, conn, isPutAway, session]);
+  };
   const archiving: SwipeAction[] = commands.archive && !groupIsArchived
     ? [
         {
@@ -952,26 +931,7 @@ export const SessionRow = memo(function SessionRow({
           </Banner>
         </div>
       )}
-      {/* Height eases through a 0fr -> 1fr grid track: the one pure-CSS way to
-          animate to CONTENT height without measuring it, and unlike a mount it
-          plays in BOTH directions. The inner clip keeps the rollup from
-          spilling over the next row while the track is still closing. */}
-      <div
-        aria-hidden={!statsOpen}
-        className={`grid transition-[grid-template-rows] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none ${
-          statsOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-        }`}
-      >
-        <div className="overflow-hidden">
-          <div
-            className={`transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none ${
-              statsOpen ? 'opacity-100' : '-translate-y-1 opacity-0'
-            }`}
-          >
-            {statsMounted && <SessionStats session={session} conn={conn} />}
-          </div>
-        </div>
-      </div>
+      <Fold isOpen={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</Fold>
     </div>
   );
 });

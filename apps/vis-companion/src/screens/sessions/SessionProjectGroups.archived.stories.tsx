@@ -106,8 +106,10 @@ const painted = (scope: HTMLElement) =>
     slab.getAttribute('data-session-id'),
   );
 
-/** The band and the rows filed under it, as one block inside the project's list. */
+/** The band and the rows filed under it, opened, as one block inside the project's list. */
 const band = async (page: ReturnType<typeof within>, name: string) => {
+  const folded = page.queryByRole('button', { name: `Expand ${name}` });
+  if (folded) await userEvent.click(folded);
   const disclosure = await page.findByRole('button', { name: `Collapse ${name}` });
   return disclosure.closest('div')!.parentElement as HTMLElement;
 };
@@ -139,7 +141,7 @@ export const Default: Story = {
     await expect(painted(receipts)).toEqual([SHELVED_AWAY.id]);
     await expect(painted(canvasElement)).toEqual([SHELVED_AWAY.id, LOOSE_AWAY.id]);
     // The session archived INSIDE the live group stays that group's business.
-    await expect(page.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull();
+    await expect(page.queryByRole('button', { name: /(Collapse|Expand) Wallet work/ })).toBeNull();
 
     const header = canvasElement.querySelector('header')!;
     await expect(within(header).getByText('ARCHIVED')).toBeVisible();

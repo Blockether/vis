@@ -1063,12 +1063,8 @@ export function App({ launch = null }: AppProps = {}) {
       let advertised: string[] = [];
       let activeResponded = false;
       try {
-        advertised =
-          (
-            await new GatewayClient(creds).capabilities(signal, {
-              force: true,
-            })
-          ).addresses ?? [];
+        const { addresses } = await new GatewayClient(creds).capabilities(signal, { force: true });
+        if (addresses != null) advertised = addresses;
         activeResponded = true;
       } catch {
         // An address can disappear while the device remains online (for example,
@@ -1369,21 +1365,24 @@ export function App({ launch = null }: AppProps = {}) {
     const sync = async () => {
       if (busy || ctrl.signal.aborted) return;
       busy = true;
-      try {
-        const ids = await new GatewayClient(owner).machineOrder(
-          conns.flatMap((conn) => (conn.id ? [conn.id] : [])),
-          ctrl.signal,
-        );
-        if (ctrl.signal.aborted) return;
-        await saveMachineOrder(primaryId, ids);
-        const next = await loadConnections();
-        if (!ctrl.signal.aborted && next.some((conn, index) => conn.url !== conns[index]?.url))
-          setConns(next);
-      } catch {
-        // The cached server order remains usable offline; retry on wake or reconnect.
-      } finally {
+      await (async () => {
+        try {
+          const ids = await new GatewayClient(owner).machineOrder(
+            conns.flatMap((conn) => (conn.id ? [conn.id] : [])),
+            ctrl.signal,
+          );
+          if (ctrl.signal.aborted) return;
+          await saveMachineOrder(primaryId, ids);
+          const next = await loadConnections();
+          if (!ctrl.signal.aborted) {
+            if (next.some((conn, index) => conn.url !== conns[index]?.url)) setConns(next);
+          }
+        } catch {
+          // The cached server order remains usable offline; retry on wake or reconnect.
+        }
+      })().finally(() => {
         busy = false;
-      }
+      });
     };
     // The order changes only on a pairing or a reorder, and each sync takes the
     // gateway's `state.yml` lock. So it syncs on a connections change (this effect),

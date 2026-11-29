@@ -225,7 +225,7 @@ export function ImageViewer({
 
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
-  const zoom = useZoomPan({
+  const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy } = useZoomPan({
     resetKey: shown.src,
     pen: drawing ? annotationRef : null,
     swipe: gallery
@@ -274,7 +274,7 @@ export function ImageViewer({
    */
   async function trimToView() {
     const image = imageRef.current;
-    const frame = zoom.viewportRef.current;
+    const frame = viewportRef.current;
     if (!image || !frame) return;
     const part = visiblePart(image.getBoundingClientRect(), frame.getBoundingClientRect());
     if (!part) {
@@ -286,22 +286,25 @@ export function ImageViewer({
     setError('');
     setStatus('Trimming…');
     try {
-      const blob = await flattenAnnotations(image, annotationRef.current?.canvas() ?? null, part);
+      const annotation = annotationRef.current;
+      let canvas: HTMLCanvasElement | null = null;
+      if (annotation) canvas = annotation.canvas();
+      const blob = await flattenAnnotations(image, canvas, part);
       const url = URL.createObjectURL(blob);
       trimUrlsRef.current.push(url);
       const size = partPixels(part, image.naturalWidth, image.naturalHeight);
       // The strokes went INTO the trim; left on the layer they would be
       // painted a second time, stretched across the pixels that survived.
-      annotationRef.current?.clear();
-      zoom.reset();
+      const current = annotationRef.current;
+      if (current) current.clear();
+      reset();
       setTrimmed({ src: url, name: shown.name });
       setStatus(`Trimmed to ${size.width} × ${size.height}.`);
     } catch (cause) {
       setStatus('');
       setError(cause instanceof Error ? cause.message : 'Could not trim this image');
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   function editedImage(): Promise<Blob> {
@@ -331,9 +334,8 @@ export function ImageViewer({
       setStatus(await work(await editedImage()));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : fallback);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   /**
@@ -443,11 +445,11 @@ export function ImageViewer({
           picture. */}
       <div
         className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-24 pt-[calc(5rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-20 ${ZOOM_FRAME_CLASS}`}
-        {...zoom.handlers}
-        ref={zoom.viewportRef}
+        {...handlers}
+        ref={viewportRef}
       >
         <div
-          ref={zoom.transformedRef}
+          ref={transformedRef}
           className={`relative inline-block ${ZOOMED_CLASS}`}
         >
           <img
@@ -480,7 +482,7 @@ export function ImageViewer({
           >
             <IconButton
               variant="secondary"
-              onClick={() => zoom.zoomBy(1 / 1.35)}
+              onClick={() => zoomBy(1 / 1.35)}
               label="Zoom out"
               title="Zoom out"
             >
@@ -489,14 +491,14 @@ export function ImageViewer({
             <Button
               variant="secondary"
               className="min-w-14"
-              onClick={zoom.reset}
+              onClick={reset}
               aria-label="Reset zoom"
             >
-              <span ref={zoom.labelRef}>100%</span>
+              <span ref={labelRef}>100%</span>
             </Button>
             <IconButton
               variant="secondary"
-              onClick={() => zoom.zoomBy(1.35)}
+              onClick={() => zoomBy(1.35)}
               label="Zoom in"
               title="Zoom in"
             >
@@ -569,7 +571,7 @@ export function ImageViewer({
               onClick={() => {
                 annotationRef.current?.clear();
                 dropTrim();
-                zoom.reset();
+                reset();
                 setStatus('');
                 setError('');
               }}

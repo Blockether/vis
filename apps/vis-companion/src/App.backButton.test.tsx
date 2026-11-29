@@ -151,7 +151,10 @@ describe("the phone's back button", () => {
     });
     restore = view.restore;
     const under = await waitFor(() => {
-      const pane = document.querySelector<HTMLElement>('[inert]');
+      // A closed fold is inert too, so find the pane by what it holds.
+      const pane = [...document.querySelectorAll<HTMLElement>('[inert]')].find((el) =>
+        el.textContent?.includes('Leader session'),
+      );
       expect(pane?.textContent).toContain('Leader session');
       return pane!;
     });

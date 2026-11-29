@@ -113,7 +113,11 @@ export const Grouped: Story = {
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    const wallet = await page.findByRole('button', { name: /(Collapse|Expand) Wallet work/ });
+    // Groups start folded; open both to see their rows.
+    for (const name of ['Wallet work', 'Receipts']) {
+      await userEvent.click(await page.findByRole('button', { name: `Expand ${name}` }));
+    }
+    const wallet = page.getByRole('button', { name: 'Collapse Wallet work' });
     const band = wallet.closest('div')!.parentElement!;
     await expect(within(band).queryByText('2 sessions')).toBeNull();
     await expect(band.querySelectorAll('[data-session-id]')).toHaveLength(2);

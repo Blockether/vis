@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { LiveSceneNode } from '../lib/live-view';
 import type { SceneEngine } from '../lib/scene-three';
 
+/** The renderer module; the compiler cannot lower `import()` inside a component. */
+const loadSceneEngine = () => import('../lib/scene-three');
+
 /**
  * A live `scene`, drawn by three.js. The renderer loads on first use, so a view
  * without a scene never downloads it. Without WebGL the node says what it holds.
@@ -11,11 +14,10 @@ export function LiveScene({ node }: { node: LiveSceneNode }) {
   const engine = useRef<SceneEngine | null>(null);
   const latest = useRef(node);
   const [isUnavailable, setUnavailable] = useState(false);
-  latest.current = node;
 
   useEffect(() => {
     let isMounted = true;
-    import('../lib/scene-three')
+    loadSceneEngine()
       .then(({ createSceneEngine }) => {
         if (!isMounted || !host.current) return;
         engine.current = createSceneEngine(host.current);
@@ -32,6 +34,7 @@ export function LiveScene({ node }: { node: LiveSceneNode }) {
   }, []);
 
   useEffect(() => {
+    latest.current = node;
     engine.current?.update(node);
   }, [node]);
 

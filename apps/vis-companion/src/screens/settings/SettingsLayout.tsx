@@ -217,8 +217,21 @@ export function SettingsPanel({
   const sectionRef = useRef<HTMLElement>(null);
   const isRevealDue = useRef(false);
   const isFoldOpen = fold?.isOpen ?? false;
-  // The body grows over 200ms, so the band also scrolls when that motion ends.
-  const reveal = () => sectionRef.current?.scrollIntoView?.({ block: 'nearest' });
+  // The body grows over 200ms, so the band also scrolls when that motion ends. It scrolls
+  // only when the reader sees too little of the body: all of it, or a third of the window,
+  // is enough. Reported over General: a band taller than the window always moved its
+  // header to the top after the motion ended, so the column jumped up.
+  const reveal = () => {
+    const section = sectionRef.current;
+    const header = section?.firstElementChild;
+    const view = section?.ownerDocument.defaultView;
+    if (!section || !header || !view) return;
+    const start = header.getBoundingClientRect().bottom;
+    const body = section.getBoundingClientRect().bottom - start;
+    if (view.innerHeight - start >= Math.min(body, view.innerHeight / 3)) return;
+    const isReduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView?.({ block: 'nearest', behavior: isReduced ? 'auto' : 'smooth' });
+  };
   useEffect(() => {
     if (isFoldOpen && isRevealDue.current) reveal();
   }, [isFoldOpen]);

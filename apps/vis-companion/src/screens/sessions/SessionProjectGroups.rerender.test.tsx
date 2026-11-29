@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { memo, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
+import { machineKey } from '../../lib/fleet';
 import type { GatewayClient } from '../../lib/gateway';
+import { groupFoldKey, writeProjectFold } from '../../lib/project-fold';
 import type { Session, SessionGroup } from '../../lib/types';
 import { ProjectGroup, type SessionRowsContext } from './SessionProjectGroups';
 
@@ -77,6 +79,8 @@ function mount({ carried = false } = {}) {
       initiallyOpen
     />
   );
+  // The reader opened the group: its rows are what these tests count.
+  writeProjectFold(groupFoldKey(machineKey(conn), ROOT, GROUP), true);
   const view = render(project());
   return {
     server, client,
@@ -111,6 +115,18 @@ function mount({ carried = false } = {}) {
 
 beforeEach(() => { localStorage.clear(); renders.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+// Regression, user report in this Vis session: a project fold felt slow. A collapse gave
+// every row new commands, so each row rendered again before the fold could move.
+it('collapses a project without a new render of its rows', async () => {
+  mount();
+  await waitFor(() => expect(document.querySelectorAll('[data-session-id]')).toHaveLength(12));
+  await act(async () => {});
+  const before = new Map(renders);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Project' }));
+  expect(renders).toEqual(before);
+});
 
 // Regression: each revalidation re-rendered every row of a band and blocked a fast scroll.
 describe('session group revalidation', () => {

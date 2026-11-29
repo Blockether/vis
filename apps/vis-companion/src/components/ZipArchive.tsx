@@ -18,7 +18,7 @@ import { DataTable, parseCsv } from './DataTable';
 import { ChevronIcon } from './icons';
 import { MediaShareButton } from './Media';
 import { TextBody } from './TextArtifact';
-import { ListRow } from './ui';
+import { Fold, ListRow } from './ui';
 
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'log', 'xml', 'html', 'htm',
@@ -215,7 +215,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   />
                 ) : null}
               </div>
-              {isOpen ? <EntryPreview buffer={archive.buffer} entry={entry} /> : null}
+              <Fold isOpen={isOpen}>{() => <EntryPreview buffer={archive.buffer} entry={entry} />}</Fold>
             </li>
           );
         })}

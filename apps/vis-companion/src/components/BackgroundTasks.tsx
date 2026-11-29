@@ -28,13 +28,12 @@ export function BackgroundTasks({ client, subscriptions, sid, views, onOpenView 
       }
     } catch {
       setError(`Could not cancel ${name}.`);
-    } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
     }
+    setPending((current) => {
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
   }
 
   if (!tasks?.length && !error) return null;

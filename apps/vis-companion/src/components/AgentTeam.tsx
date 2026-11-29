@@ -18,7 +18,7 @@ import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/
 export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
-import { HoverNote } from './ui';
+import { Fold, HoverNote } from './ui';
 
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;
@@ -232,28 +232,6 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
  */
 export function hasTimeline(agents: readonly Subagent[], leader?: LeaderLane): boolean {
   return (agents.length > 1 || (agents.length > 0 && leader != null)) && !!chartSpan(agents, Date.now(), leader);
-}
-
-/**
- * The body of a team fold. It grows from its top and shrinks back, so a click on the team line shows motion, not a jump.
- * The content mounts at the first open and stays, so the fold can also close with motion. A closed body is inert and
- * hidden from assistive technology.
- */
-export function TeamFold({ id, isOpen, className, children }: { id: string; isOpen: boolean; className: string; children: ReactNode }) {
-  return (
-    <div
-      id={id}
-      aria-hidden={!isOpen}
-      inert={!isOpen}
-      className={`grid transition-[grid-template-rows] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none ${
-        isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-      }`}
-    >
-      <div className="min-h-0 overflow-hidden">
-        <div className={className}>{children}</div>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -863,8 +841,6 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
 }) {
   const [isOwnTimeline, setOwnTimeline] = useState(false);
   const [isOpen, setOpen] = useState(false);
-  const [hasOpened, setOpened] = useState(false);
-  if (isOpen && !hasOpened) setOpened(true);
   const body = useId();
   const line = useId();
   const now = useNow(agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null));
@@ -902,9 +878,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
           <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <TeamFold id={body} isOpen={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
-        {hasOpened && table}
-      </TeamFold>
+      <Fold id={body} isOpen={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
+        {table}
+      </Fold>
     </section>
   ) : table;
 }

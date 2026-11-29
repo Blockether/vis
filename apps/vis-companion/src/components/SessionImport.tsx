@@ -5,6 +5,10 @@ import { SESSION_IMPORT_ACCEPT, importFailure, type ImportTarget } from '../lib/
 import type { Session } from '../lib/types';
 import type { Notices } from '../lib/use-notices';
 
+function importedName(session: Session): string {
+  return session.title?.trim() || 'the session';
+}
+
 /**
  * The session import of one screen. `open` shows the file picker of the host. The selected
  * file becomes a new session at `target`. A toast of `notices` says what happened or why it
@@ -37,7 +41,7 @@ export function useSessionImport(notices: Notices): {
     push({ id, kind: 'neutral', title, text: `Importing ${file.name}…`, durationMs: 120_000 });
     try {
       const session = await request.client.importSession(file, request.target);
-      const name = session.title?.trim() || 'the session';
+      const name = importedName(session);
       push({ id, kind: 'ok', title, text: `Imported ${name} as a new session.`, durationMs: 8_000 });
       request.onImported(session);
     } catch (cause) {

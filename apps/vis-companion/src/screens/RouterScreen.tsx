@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
-import { BandButton, Banner, Button, DialogFrame, ListRow, Modal } from '../components/ui';
+import { BandButton, Banner, Button, DialogFrame, Fold, ListRow, Modal } from '../components/ui';
 import { ChevronIcon, MARK_NUDGE, RefreshIcon, SettingsIcon } from '../components/icons';
 import {
   defaultFirstProviders,
@@ -69,7 +69,9 @@ export function ProviderRouterDialog({
       if (!sid) return;
       try {
         const current = await client.sessionModel(sid, signal);
-        if (signal?.aborted) return;
+        if (signal) {
+          if (signal.aborted) return;
+        }
         setPref(current);
       } catch {
         // The fleet is the point of this dialog: an unreadable pin paints as
@@ -97,11 +99,11 @@ export function ProviderRouterDialog({
 
   async function choose(next: ModelPref, key: string) {
     setPicking(key);
-    try {
+    await (async () => {
       if (await onChoose!(next)) onClose();
-    } finally {
+    })().finally(() => {
       setPicking(null);
-    }
+    });
   }
 
   async function pick(provider: RouterProvider, model: string) {
@@ -111,13 +113,14 @@ export function ProviderRouterDialog({
     try {
       const next = await client.setSessionModel(sid, provider.id, model);
       setPref(next);
-      if (next) onPicked?.(next);
+      if (next) {
+        if (onPicked) onPicked(next);
+      }
       onClose();
     } catch (e) {
       fleet.setErr((e as Error).message);
-    } finally {
-      setPicking(null);
     }
+    setPicking(null);
   }
 
   function manageProviders(providerId?: string) {
@@ -205,44 +208,42 @@ export function ProviderRouterDialog({
                   <ChevronIcon open={open} className="size-3.5 text-dialog-hint" />
                 </ListRow>
 
-                {open && (
-                  <div className="space-y-2 border-t border-edge-strong p-3">
-                    <p className="font-mono text-meta text-dialog-hint">
-                      {providerStatusLine(provider)}
-                    </p>
+                <Fold isOpen={open} className="space-y-2 border-t border-edge-strong p-3">
+                  <p className="font-mono text-meta text-dialog-hint">
+                    {providerStatusLine(provider)}
+                  </p>
 
-                    {!authed && (
-                      <Button className="w-full" onClick={() => manageProviders(provider.id)}>
-                        {signInLabel(provider)}
-                      </Button>
-                    )}
+                  {!authed && (
+                    <Button className="w-full" onClick={() => manageProviders(provider.id)}>
+                      {signInLabel(provider)}
+                    </Button>
+                  )}
 
-                    {canPick && provider.models.length > 0 && (
-                      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {preferredModelFirst(provider.models, provider.default_model).map(
-                          (model) => {
-                            const active = pref?.provider === provider.id && pref?.model === model;
-                            return (
-                              <li key={model} className="min-w-0">
-                                <ListRow
-                                  isFramed
-                                  isSelected={active}
-                                  disabled={picking === `${provider.id}:${model}`}
-                                  onClick={() => void pick(provider, model)}
-                                  aria-pressed={active}
-                                >
-                                  <span className="min-w-0 flex-1 truncate font-mono text-ui">
-                                    {model}
-                                  </span>
-                                </ListRow>
-                              </li>
-                            );
-                          },
-                        )}
-                      </ul>
-                    )}
-                  </div>
-                )}
+                  {canPick && provider.models.length > 0 && (
+                    <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {preferredModelFirst(provider.models, provider.default_model).map(
+                        (model) => {
+                          const active = pref?.provider === provider.id && pref?.model === model;
+                          return (
+                            <li key={model} className="min-w-0">
+                              <ListRow
+                                isFramed
+                                isSelected={active}
+                                disabled={picking === `${provider.id}:${model}`}
+                                onClick={() => void pick(provider, model)}
+                                aria-pressed={active}
+                              >
+                                <span className="min-w-0 flex-1 truncate font-mono text-ui">
+                                  {model}
+                                </span>
+                              </ListRow>
+                            </li>
+                          );
+                        },
+                      )}
+                    </ul>
+                  )}
+                </Fold>
               </div>
             );
           })}

@@ -98,44 +98,47 @@ function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
   const enable = useCallback(async () => {
     setBusy('enable');
     setErr(null);
+    if (!supported) {
+      setErr('This browser does not support background Web Push.');
+      setBusy(null);
+      return;
+    }
     try {
-      if (!supported) throw new Error('This browser does not support background Web Push.');
       const permission = await requestWebPushPermission();
       setPerm(permission);
-      if (permission !== 'granted')
-        throw new Error(
-          'Notifications are blocked in this browser. Allow them in browser settings first.',
+      if (permission !== 'granted') {
+        setErr('Notifications are blocked in this browser. Allow them in browser settings first.');
+      } else {
+        const target = new GatewayClient(gateway).pushTarget();
+        const status = await target.status();
+        const next = await ensureWebPushSubscription(
+          gateway.url,
+          webPushApplicationServerKey(status),
         );
-      const target = new GatewayClient(gateway).pushTarget();
-      const status = await target.status();
-      const next = await ensureWebPushSubscription(
-        gateway.url,
-        webPushApplicationServerKey(status),
-      );
-      await registerWebPushForGateway(gateway, next);
-      await applyLocalGatewayNotify(gateway.url, true);
-      setSubscription(next);
-      setNotify(true);
+        await registerWebPushForGateway(gateway, next);
+        await applyLocalGatewayNotify(gateway.url, true);
+        setSubscription(next);
+        setNotify(true);
+      }
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }, [gateway, supported]);
 
   const disable = useCallback(async () => {
     setBusy('disable');
     setErr(null);
     try {
-      const current = subscription ?? (await getExistingWebPushSubscription(gateway.url));
+      let current = subscription;
+      if (current === null) current = await getExistingWebPushSubscription(gateway.url);
       if (current) await unregisterWebPushForGateway(gateway, current);
       await applyLocalGatewayNotify(gateway.url, false);
       setNotify(false);
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }, [gateway, subscription]);
 
   const notifying = supported && notify && perm === 'granted' && subscription !== null;
@@ -228,14 +231,16 @@ export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn })
     try {
       const permission = await requestDesktopNotificationPermission();
       setPerm(permission);
-      if (permission === 'unsupported') throw new Error('This window cannot raise system alerts.');
-      await applyLocalGatewayNotify(gateway.url, true);
-      setNotify(true);
+      if (permission === 'unsupported') {
+        setErr('This window cannot raise system alerts.');
+      } else {
+        await applyLocalGatewayNotify(gateway.url, true);
+        setNotify(true);
+      }
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }, [gateway.url]);
 
   const disable = useCallback(async () => {
@@ -246,9 +251,8 @@ export function DesktopNotificationsPanel({ gateway }: { gateway: GatewayConn })
       setNotify(false);
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }, [gateway.url]);
 
   const blocked = perm === 'denied';
@@ -332,7 +336,9 @@ export function NativeNotificationsPanel({
           pushPermission(),
           getGatewayNotify(gateway.url),
         ]);
-        if (signal?.aborted) return;
+        if (signal) {
+          if (signal.aborted) return;
+        }
         setPush(state.push);
         setDevices(state.devices);
         setPerm(permission);
@@ -386,21 +392,23 @@ export function NativeNotificationsPanel({
   const enable = useCallback(async () => {
     setBusy('enable');
     setErr(null);
-    try {
-      const fresh = await acquirePushToken();
-      await applyGatewayNotify(gateway.url, true, () =>
-        registerForPush(deviceRegistration(fresh), client.pushTarget()),
-      );
-      setNotify(true);
-      await load();
-    } catch (e) {
-      // This device's answer may already be stored even though the machine refused
-      // the call, so show what this device WILL do once it can reach it again.
-      setNotify(await getGatewayNotify(gateway.url));
-      setErr(e instanceof GatewayError ? e.message : (e as Error).message);
-    } finally {
+    await (async () => {
+      try {
+        const fresh = await acquirePushToken();
+        await applyGatewayNotify(gateway.url, true, () =>
+          registerForPush(deviceRegistration(fresh), client.pushTarget()),
+        );
+        setNotify(true);
+        await load();
+      } catch (e) {
+        // This device's answer may already be stored even though the machine refused
+        // the call, so show what this device WILL do once it can reach it again.
+        setNotify(await getGatewayNotify(gateway.url));
+        setErr(e instanceof GatewayError ? e.message : (e as Error).message);
+      }
+    })().finally(() => {
       setBusy(null);
-    }
+    });
   }, [client, gateway.url, load]);
 
   const disable = useCallback(async () => {
@@ -412,18 +420,20 @@ export function NativeNotificationsPanel({
     const current = cachedPushToken() ?? '';
     setBusy('disable');
     setErr(null);
-    try {
-      await applyGatewayNotify(gateway.url, false, () =>
-        unregisterFromPush(current, client.pushTarget()),
-      );
-      setNotify(false);
-      await load();
-    } catch (e) {
-      setNotify(await getGatewayNotify(gateway.url));
-      setErr(e instanceof GatewayError ? e.message : (e as Error).message);
-    } finally {
+    await (async () => {
+      try {
+        await applyGatewayNotify(gateway.url, false, () =>
+          unregisterFromPush(current, client.pushTarget()),
+        );
+        setNotify(false);
+        await load();
+      } catch (e) {
+        setNotify(await getGatewayNotify(gateway.url));
+        setErr(e instanceof GatewayError ? e.message : (e as Error).message);
+      }
+    })().finally(() => {
       setBusy(null);
-    }
+    });
   }, [client, gateway.url, load]);
 
   // Push has two independent halves; this device only cares about its own. An

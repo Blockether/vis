@@ -46,14 +46,17 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       const version = epoch.current;
       try {
         const next = await client.settings(controller.signal, owner);
-        if (!controller.signal.aborted && version === epoch.current) {
-          setData(next);
-          // A slow gateway that answers again ends the failure it reported.
-          setError(null);
+        if (!controller.signal.aborted) {
+          if (version === epoch.current) {
+            setData(next);
+            // A slow gateway that answers again ends the failure it reported.
+            setError(null);
+          }
         }
       } catch (err) {
         if (!controller.signal.aborted) setError((err as Error).message);
-      } finally { reading = false; }
+      }
+      reading = false;
     };
     // No timer: only this dialog or another client changes these settings, and a
     // 3 s poll cost 27 statements a read, also while the app was hidden. Read on
@@ -69,14 +72,21 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     epoch.current += 1;
     setPending(toggle.id);
     setError(null);
-    try {
-      const saved = await client.setSetting(toggle.id, action, value, owner);
-      setData(await client.settings(undefined, owner));
-      // The value is saved, but the extension could not act on the change.
-      if (saved.change_error) setError(saved.change_error);
-      return true;
-    } catch (err) { setError(secretSafeMessage((err as Error).message, toggle, value)); return false; }
-    finally { saving.current = false; setPending(null); }
+    return (async () => {
+      try {
+        const saved = await client.setSetting(toggle.id, action, value, owner);
+        setData(await client.settings(undefined, owner));
+        // The value is saved, but the extension could not act on the change.
+        if (saved.change_error) setError(saved.change_error);
+        return true;
+      } catch (err) {
+        setError(secretSafeMessage((err as Error).message, toggle, value));
+        return false;
+      }
+    })().finally(() => {
+      saving.current = false;
+      setPending(null);
+    });
   };
   // An explicit refresh replaces the catalog; a poll that started earlier must not.
   const reread = async () => {

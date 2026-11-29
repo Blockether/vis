@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -174,9 +174,8 @@ export function SettingsDialog({
       paintThemePref(next);
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   async function changeSpeech(write: () => Promise<void>): Promise<SpeechPrefs> {
@@ -227,7 +226,9 @@ export function SettingsDialog({
   const onlineConns = gateways.filter((conn) => health[conn.url]?.state === 'online');
   // The parent gives a fresh array on each refresh, so the effect keys on the addresses.
   const onlineRef = useRef(onlineConns);
-  onlineRef.current = onlineConns;
+  useLayoutEffect(() => {
+    onlineRef.current = onlineConns;
+  }, [onlineConns]);
   const onlineKey = onlineConns.map((conn) => conn.url).join('\n');
   const contextUrl = contextSession?.url;
   const contextSid = contextSession?.sid;
@@ -285,9 +286,8 @@ export function SettingsDialog({
       );
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setThinkingBusy(false);
     }
+    setThinkingBusy(false);
   }
 
   // The application rows, as data: the search reads the same name and description that a row shows.

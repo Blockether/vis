@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import type { SessionRowCommands } from '../../components/SessionList';
@@ -227,9 +227,12 @@ function mount(
   return { client, user: userEvent.setup(), unmount: () => view.unmount() };
 }
 
-/** The band and the rows filed under it, as one block inside the project's list. */
+/** The band and the rows filed under it, as one block inside the project's list. A band
+ * starts folded, so this opens it as the reader does. */
 async function band(name: string): Promise<HTMLElement> {
-  const disclosure = await screen.findByRole('button', { name: `Collapse ${name}` });
+  const names = [`Expand ${name}`, `Collapse ${name}`];
+  const disclosure = await screen.findByRole('button', { name: (label) => names.includes(label) });
+  if (disclosure.getAttribute('aria-label') === names[0]) fireEvent.click(disclosure);
   return disclosure.closest('div')!.parentElement as HTMLElement;
 }
 

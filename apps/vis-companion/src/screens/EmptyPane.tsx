@@ -1,4 +1,5 @@
 import { BrandLogo } from '../components/BrandLogo';
+import { PANE_BAR } from '../components/SessionHeader';
 import { SidebarToggle } from '../components/ui';
 
 /**
@@ -19,7 +20,7 @@ export function EmptyPane({ sidebar }: { sidebar?: { isShown: boolean; onToggle:
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none"
     >
       {sidebar && (
-        <div className="flex min-h-13 shrink-0 items-stretch box-content pt-[env(safe-area-inset-top)] mouse:min-h-9 mouse:pt-0">
+        <div className={`${PANE_BAR} mouse:pt-0`}>
           <SidebarToggle isShown={sidebar.isShown} onClick={sidebar.onToggle} />
         </div>
       )}

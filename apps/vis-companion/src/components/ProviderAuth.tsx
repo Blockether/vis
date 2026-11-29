@@ -15,6 +15,7 @@ import {
   Banner,
   Button,
   ConfirmRow,
+  Fold,
   IconButton,
   Input,
   ListRow,
@@ -406,12 +407,12 @@ export function useProviderFleet(
 
   const reload = useCallback(
     async (signal?: AbortSignal, opts?: { force?: boolean; live?: boolean }) => {
+      const options = contextSessionId ? { ...opts, contextSessionId } : opts;
       try {
-        const rows = await client.router(
-          signal,
-          contextSessionId ? { ...opts, contextSessionId } : opts,
-        );
-        if (signal?.aborted) return;
+        const rows = await client.router(signal, options);
+        if (signal) {
+          if (signal.aborted) return;
+        }
         setProviders(rows);
         setErr(null);
       } catch (e) {
@@ -426,11 +427,11 @@ export function useProviderFleet(
   const refresh = useCallback(async () => {
     setPending('reload');
     setNote(null);
-    try {
+    await (async () => {
       await reload(undefined, { force: true });
-    } finally {
+    })().finally(() => {
       setPending(null);
-    }
+    });
   }, [reload, setNote, setPending]);
 
   useEffect(
@@ -603,21 +604,24 @@ export function useProviderAuth(
       setNote(null);
       setRedirectUrl('');
       setApiKey('');
-      try {
-        const started = await client.startProviderAuth(provider.id, contextSessionId);
-        if (generation !== startGeneration.current) {
-          void client.cancelProviderAuth(started.provider_id, started.flow_id).catch(() => {});
-          return;
+      await (async () => {
+        try {
+          const started = await client.startProviderAuth(provider.id, contextSessionId);
+          if (generation !== startGeneration.current) {
+            void client.cancelProviderAuth(started.provider_id, started.flow_id).catch(() => {});
+            return;
+          }
+          let url = started.url;
+          if (url == null) url = started.verification_uri;
+          const presented = clientAuthFlow({ ...started, url }, client.base);
+          setFlow(presented);
+          watchFlow(presented);
+        } catch (e) {
+          if (generation === startGeneration.current) setErr((e as Error).message, provider.id);
         }
-        const url = started.url ?? started.verification_uri;
-        const presented = clientAuthFlow({ ...started, url }, client.base);
-        setFlow(presented);
-        watchFlow(presented);
-      } catch (e) {
-        if (generation === startGeneration.current) setErr((e as Error).message, provider.id);
-      } finally {
+      })().finally(() => {
         if (generation === startGeneration.current) setPending(null);
-      }
+      });
     },
     [client, contextSessionId, setErr, setFlow, setNote, setPending, stopPolling, watchFlow],
   );
@@ -646,18 +650,17 @@ export function useProviderAuth(
         );
       } catch (e) {
         setErr((e as Error).message, providerId);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, contextSessionId, setErr, setPending, setProviders],
   );
 
   const resetLimits = useCallback(
     async (providerId: string, accountId: string) => {
-      try {
+      return (async () => {
         return await client.consumeProviderResetCredit(providerId, accountId);
-      } finally {
+      })().finally(async () => {
         // Do not keep an old allowance actionable if the following live read fails.
         setProviders(
           (rows) =>
@@ -681,7 +684,7 @@ export function useProviderAuth(
             ) ?? rows,
         );
         await recheck(providerId);
-      }
+      });
     },
     [client, recheck, setProviders],
   );
@@ -701,9 +704,8 @@ export function useProviderAuth(
         await watchRef.current.complete(input.trim());
       } catch (e) {
         if (generation === startGeneration.current) setErr((e as Error).message, flow.provider_id);
-      } finally {
-        if (generation === startGeneration.current) setPending(null);
       }
+      if (generation === startGeneration.current) setPending(null);
     },
     [flow, setErr, setPending],
   );
@@ -733,9 +735,8 @@ export function useProviderAuth(
     } catch (e) {
       setErr((e as Error).message);
       setPresets([]);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }, [client, setErr, setPending]);
 
   /**
@@ -758,15 +759,13 @@ export function useProviderAuth(
         setPresets((current) => current?.filter((row) => row.id !== preset.id) ?? null);
         setNote(`Added ${preset.label}.`, preset.id);
         const added = rows.find((row) => row.id === preset.id);
-        if (added && preset.auth_kind !== 'none') {
-          await signIn(added);
-          return;
+        if (added) {
+          if (preset.auth_kind !== 'none') await signIn(added);
         }
       } catch (e) {
         setErr((e as Error).message, preset.id);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, setErr, setNote, setPending, setProviders, signIn],
   );
@@ -789,9 +788,8 @@ export function useProviderAuth(
         setNote(`Removed ${provider.label}.`, provider.id);
       } catch (e) {
         setErr((e as Error).message, provider.id);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, setErr, setNote, setPending, setProviders],
   );
@@ -809,19 +807,19 @@ export function useProviderAuth(
       setPending(`${role}:${provider.id}`);
       setErr(null);
       setNote(null);
+      const label = role === 'fallback' ? 'Fallback' : 'Default';
       try {
         if (role === 'fallback') await client.setFallbackModel(provider.id, model);
         else await client.setDefaultModel(provider.id, model);
         await reload(undefined, { force: true });
         setNote(
-          `${role === 'fallback' ? 'Fallback' : 'Default'} set to ${provider.label} / ${model}.`,
+          `${label} set to ${provider.label} / ${model}.`,
           provider.id,
         );
       } catch (e) {
         setErr((e as Error).message, provider.id);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, reload, setErr, setNote, setPending],
   );
@@ -837,9 +835,8 @@ export function useProviderAuth(
         setNote('Fallback cleared.', provider.id);
       } catch (e) {
         setErr((e as Error).message, provider.id);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, reload, setErr, setNote, setPending],
   );
@@ -863,20 +860,17 @@ export function useProviderAuth(
       setPending(`thinking:${provider.id}`);
       setErr(null);
       setNote(null);
+      const note = value
+        ? `Sessions on ${provider.label} think at ${value} unless they choose another level.`
+        : `Sessions on ${provider.label} use the built-in thinking level.`;
       try {
         await client.setProviderThinking(provider.id, setting, value);
         await reload(undefined, { force: true });
-        setNote(
-          value
-            ? `Sessions on ${provider.label} think at ${value} unless they choose another level.`
-            : `Sessions on ${provider.label} use the built-in thinking level.`,
-          provider.id,
-        );
+        setNote(note, provider.id);
       } catch (e) {
         setErr((e as Error).message, provider.id);
-      } finally {
-        setPending(null);
       }
+      setPending(null);
     },
     [client, reload, setErr, setNote, setPending],
   );
@@ -1684,9 +1678,8 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 </ListRow>
               </div>
             </SwipeActions>
-            {isOpen && (
+            <Fold isOpen={isOpen} id={panelId}>
               <div
-                id={panelId}
                 role="region"
                 aria-label={`${provider.label} limits`}
                 className="space-y-2 border-t border-edge-strong bg-panel-2 p-3"
@@ -1722,7 +1715,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   />
                 )}
               </div>
-            )}
+            </Fold>
             <ProviderNotice auth={auth} provider={provider} />
           </div>
         );

@@ -4,7 +4,7 @@
  */
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Chip, CloseButton, Disclosure } from './ui';
+import { Chip, CloseButton, Disclosure, Fold } from './ui';
 import { ResizeEdge } from './ResizeEdge';
 import { clampWidth, useChosenWidth } from '../lib/chosen-width';
 import { LiveView, ToneMark, runSummary, runTone } from './LiveView';
@@ -79,11 +79,11 @@ export function LiveViewList({
                 <span className="min-w-0 truncate text-body font-semibold text-white">{view.title}</span>
               </Disclosure>
             </span>
-            {isOpen && (
-              <div className="-mx-3 min-w-0 pb-2">
+            <div className="-mx-3 min-w-0">
+              <Fold isOpen={isOpen} className="pb-2">
                 <LiveView views={[view]} client={client} sid={sid} inPanel />
-              </div>
-            )}
+              </Fold>
+            </div>
           </li>
         );
       })}

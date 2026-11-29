@@ -13,7 +13,7 @@ import {
 import { TranscriptOutline } from '../components/TranscriptOutline';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
-import { BAND_EDGE_CLASS, Disclosure } from '../components/ui';
+import { BAND_EDGE_CLASS, Disclosure, Fold } from '../components/ui';
 import { councilRequestContent } from '../lib/council-request';
 import type { GatewayClient } from '../lib/gateway';
 import {
@@ -174,7 +174,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                 <Disclosure tone="step" isOpen={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
                   Metrics
                 </Disclosure>
-                {showsMetrics && <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}
+                <Fold isOpen={showsMetrics}>{() => <SessionStatsPanel session={session} usage={data.usage} phase="ready" wide />}</Fold>
               </section>
               {failures.length > 0 && (
                 <section aria-label="Failed tools" className="border-b border-edge-strong">
@@ -186,7 +186,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                   >
                     Failed tools
                   </Disclosure>
-                  {showsFailures && (
+                  <Fold isOpen={showsFailures}>
                     <ol className="divide-y divide-edge border-t border-edge-strong font-mono text-ui">
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
@@ -206,7 +206,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                         </li>
                       ))}
                     </ol>
-                  )}
+                  </Fold>
                 </section>
               )}
             </div>
@@ -326,7 +326,7 @@ function useNearRows(
           onNear();
           return () => {};
         }
-        observer ??= new IntersectionObserver(
+        observer = observer ?? new IntersectionObserver(
           (entries) => {
             for (const { target, isIntersecting } of entries) {
               const ready = isIntersecting ? preparations.get(target) : undefined;

@@ -38,11 +38,11 @@ export function useWorkspaceBranches(
   const choose = useCallback(
     async (branch: string) => {
       setSwitching(true);
-      try {
+      await (async () => {
         setBranches(await client.switchBranch(sid, branch));
-      } finally {
+      })().finally(() => {
         setSwitching(false);
-      }
+      });
     },
     [client, sid],
   );

@@ -19,7 +19,7 @@ import type { LiveLogEntry, LiveLogLevel } from '../lib/live-view';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { ChevronIcon, FullScreenIcon, LogIcon, MoreIcon } from './icons';
 import { Menu, MenuItem, MENU_WIDTH } from './Menu';
-import { BandButton, Chip, CopyChip } from './ui';
+import { BandButton, Chip, CopyChip, Fold } from './ui';
 
 /** The ink of each level: errors and warnings stand out, debug steps back. */
 const LEVEL_INK: Record<LiveLogLevel, string> = {
@@ -152,16 +152,15 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             </span>
             {columns}
           </button>
-          {isOpen && (
+          <Fold isOpen={isOpen} id={detailId} className="mb-1 ml-5">
             <pre
-              id={detailId}
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
-              className="mb-1 ml-5 max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 font-mono text-ui text-code-result"
+              className="max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 font-mono text-ui text-code-result"
             >
               {entry.detail}
             </pre>
-          )}
+          </Fold>
         </>
       ) : (
         <div className={ROW}>

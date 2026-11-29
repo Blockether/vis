@@ -504,6 +504,13 @@ export function LiveCanvas({
     if (held.size < 2) held.set(event.pointerId, { x: event.clientX, y: event.clientY });
   }
 
+  function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (pointers.current.delete(event.pointerId) && pointers.current.size === 0) {
+      delete event.currentTarget.dataset.dragging;
+      holdUnselected(false);
+    }
+  }
+
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const held = pointers.current;
     const from = held.get(event.pointerId);
@@ -538,13 +545,6 @@ export function LiveCanvas({
     const next = canvasZoomedAt(readCamera(), factor, inFrame(frame.current, oldMid), latest.current.whole.scale);
     move({ ...next, x: next.x + newMid.x - oldMid.x, y: next.y + newMid.y - oldMid.y });
     state.hasMoved = true;
-  }
-
-  function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    if (pointers.current.delete(event.pointerId) && pointers.current.size === 0) {
-      delete event.currentTarget.dataset.dragging;
-      holdUnselected(false);
-    }
   }
 
   function onPointerLeave(event: ReactPointerEvent<HTMLDivElement>) {

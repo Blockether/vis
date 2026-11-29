@@ -425,7 +425,7 @@ export function AppSurface({
     return {
       isReadOnly,
       baseSeq: view.seq,
-      draft: (nodeId, target, baseSeq = view.seq) => act(draftAction({ ...view, seq: baseSeq }, nodeId, target)),
+      draft: (nodeId, target, baseSeq) => act(draftAction({ ...view, seq: baseSeq ?? view.seq }, nodeId, target)),
     };
   }, [view, isReadOnly, act]);
 
@@ -535,7 +535,7 @@ export function AppSurface({
   const attachSurface = useCallback((node: HTMLDivElement | null) => {
     surface.current = node;
     if (!node) return;
-    opener.current ??= document.activeElement ?? document.body;
+    opener.current = opener.current ?? document.activeElement ?? document.body;
     const held = document.activeElement;
     if (!held || held === document.body || held === opener.current || !held.isConnected)
       node.focus({ preventScroll: true });

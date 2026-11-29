@@ -62,9 +62,8 @@ export function DiagnosticsPanel({
           ? cause.message
           : 'The app logs could not be exported.',
       );
-    } finally {
-      setIsExporting(false);
     }
+    setIsExporting(false);
   }
 
   /** The probes install at startup, so the choice applies when the page loads again. */

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { homeifyPath } from '../../lib/path';
 import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
@@ -664,6 +664,10 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
  * what left is the frame around them, and the dialog now owns Escape, the title and
  * the way out.
  */
+function settingsGroups(settings: Awaited<ReturnType<GatewayClient['settings']>>) {
+  return settings.groups ?? [];
+}
+
 export function MachineSettings({
   gateway,
   speechPrefs,
@@ -717,10 +721,12 @@ export function MachineSettings({
       // synchronously and none after unmount.
       try {
         const settings = await client.settings(undefined, undefined, contextSessionId);
-        if (signal?.aborted) return;
+        if (signal) {
+          if (signal.aborted) return;
+        }
         setErr(null);
         setFailure(null);
-        setGroups(settings.groups ?? []);
+        setGroups(settingsGroups(settings));
         setProjectExtensions(settings.project_extensions);
       } catch (e) {
         if (signal?.aborted) return;
@@ -777,41 +783,44 @@ export function MachineSettings({
       if (toggle.is_experimental) await load();
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   async function pick(toggle: Toggle, value: SettingValue) {
     setErr(null);
     setRowErr(null);
     setPending(toggle.id);
-    try {
-      patch(await client.setSetting(toggle.id, 'value', value));
-      return true;
-    } catch (e) {
-      const message = secretSafeMessage((e as Error).message, toggle, value);
-      if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
-      else setErr(message);
-      return false;
-    } finally {
+    return (async () => {
+      try {
+        patch(await client.setSetting(toggle.id, 'value', value));
+        return true;
+      } catch (e) {
+        const message = secretSafeMessage((e as Error).message, toggle, value);
+        if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
+        else setErr(message);
+        return false;
+      }
+    })().finally(() => {
       setPending(null);
-    }
+    });
   }
 
   /** Deletes a secret's saved machine value; a configured value can still apply. */
   async function remove(toggle: Toggle) {
     setErr(null);
     setPending(toggle.id);
-    try {
-      patch(await client.setSetting(toggle.id, 'inherit'));
-      return true;
-    } catch (e) {
-      setErr((e as Error).message);
-      return false;
-    } finally {
+    return (async () => {
+      try {
+        patch(await client.setSetting(toggle.id, 'inherit'));
+        return true;
+      } catch (e) {
+        setErr((e as Error).message);
+        return false;
+      }
+    })().finally(() => {
       setPending(null);
-    }
+    });
   }
 
   // A Vis band and an extension under Extensions draw and save their rows the same way.
@@ -1275,9 +1284,8 @@ export function McpServersPanel({
       setRevealed(serverName);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   async function toggle(server: McpServer) {
@@ -1287,9 +1295,8 @@ export function McpServersPanel({
       await load();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   // Kill / start are RUNTIME ops: they stop or revive the child process without
@@ -1298,13 +1305,13 @@ export function McpServersPanel({
   async function setRunning(server: McpServer, running: boolean) {
     setBusy(server.name);
     try {
-      await (running ? client.startMcpServer(server.name) : client.killMcpServer(server.name));
+      if (running) await client.startMcpServer(server.name);
+      else await client.killMcpServer(server.name);
       await load();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   // Bind every flow to the paired client that initiated it, never the currently
@@ -1320,26 +1327,28 @@ export function McpServersPanel({
     setBusy(server.name);
     setError(null);
     const tab = reserveAuthTab();
-    try {
-      const flow = await client.mcpAuthStart(server.name, target);
-      if (authEpoch.current !== epoch) {
+    await (async () => {
+      try {
+        const flow = await client.mcpAuthStart(server.name, target);
+        if (authEpoch.current !== epoch) {
+          if (tab) tab.close();
+          await client.mcpAuthCancel(flow.server, flow.flow_id).catch(() => {});
+          return;
+        }
+        setAuth({ flow, scope, tab });
+      } catch (error) {
         tab?.close();
-        await client.mcpAuthCancel(flow.server, flow.flow_id).catch(() => {});
-        return;
+        if (authEpoch.current === epoch)
+          setError(
+            error instanceof GatewayOAuthError
+              ? error.message
+              : (gatewayErrorMessage(error) ??
+                  'Cannot start sign-in. Check the gateway and MCP server settings, then try again.'),
+          );
       }
-      setAuth({ flow, scope, tab });
-    } catch (error) {
-      tab?.close();
-      if (authEpoch.current === epoch)
-        setError(
-          error instanceof GatewayOAuthError
-            ? error.message
-            : (gatewayErrorMessage(error) ??
-                'Cannot start sign-in. Check the gateway and MCP server settings, then try again.'),
-        );
-    } finally {
+    })().finally(() => {
       if (authEpoch.current === epoch) setBusy(null);
-    }
+    });
   }
 
   function cancelAuth() {
@@ -1356,9 +1365,8 @@ export function McpServersPanel({
       await load();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   async function remove(server: McpServer) {
@@ -1368,9 +1376,8 @@ export function McpServersPanel({
       await load();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   function toggleOpen(name: string) {
@@ -1381,6 +1388,17 @@ export function McpServersPanel({
       return next;
     });
   }
+
+  const actionHandlers = useRef({ authorize, cancelAuth, setRunning, openForm });
+  useLayoutEffect(() => {
+    actionHandlers.current = { authorize, cancelAuth, setRunning, openForm };
+  });
+  const [rowActions] = useState(() => ({
+    authorize: (server: McpServer) => actionHandlers.current.authorize(server),
+    cancelAuth: () => actionHandlers.current.cancelAuth(),
+    setRunning: (server: McpServer, running: boolean) => actionHandlers.current.setRunning(server, running),
+    openForm: (server: McpServer) => actionHandlers.current.openForm(server),
+  }));
 
   // Editing owns its divider; an add form uses the enclosing list or panel boundary.
   const form = showForm && (
@@ -1531,6 +1549,7 @@ export function McpServersPanel({
     </div>
   );
 
+
   return (
     <SettingsPanel
       title="MCP servers"
@@ -1613,7 +1632,7 @@ export function McpServersPanel({
                     label: 'Cancel',
                     name: `Cancel signing in to ${server.name}`,
                     icon: <CircleSlashIcon className="size-4" />,
-                    onSelect: cancelAuth,
+                    onSelect: rowActions.cancelAuth,
                   }
                 : {
                     key: 'auth',
@@ -1621,7 +1640,7 @@ export function McpServersPanel({
                     name: server.is_authorized ? `Sign in to ${server.name} again` : `Sign in to ${server.name} with OAuth`,
                     icon: <ArrowOutIcon className="size-4" />,
                     onSelect: () => {
-                      if (idle) void authorize(server);
+                      if (idle) void rowActions.authorize(server);
                     },
                   },
             );
@@ -1645,7 +1664,7 @@ export function McpServersPanel({
               <StopIcon className="size-4" />
             ),
             onSelect: () => {
-              if (idle) void setRunning(server, server.is_killed);
+              if (idle) void rowActions.setRunning(server, server.is_killed);
             },
           });
           if (server.is_managed) {
@@ -1655,7 +1674,7 @@ export function McpServersPanel({
               name: `Edit ${server.name}`,
               icon: <PencilIcon className="size-4" />,
               onSelect: () => {
-                if (idle) openForm(server);
+                if (idle) rowActions.openForm(server);
               },
             });
             if (!isScoped || server.is_override) actions.push({
@@ -1682,7 +1701,7 @@ export function McpServersPanel({
                         density="compact"
                         aria-label={`Sign in to ${server.name}`}
                         disabled={!idle}
-                        onClick={() => void authorize(server)}
+                        onClick={() => void rowActions.authorize(server)}
                       >
                         Sign in
                       </Button>

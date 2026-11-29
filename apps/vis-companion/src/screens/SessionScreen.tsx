@@ -1009,6 +1009,14 @@ export function SessionScreen({
   // The composer footer carries `--safe-bottom` itself; see `useSafeBottomStyle`.
   const safeBottomStyle = useSafeBottomStyle();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  // Staged files are part of the unsent message, not a side effect of the screen:
+  // they are seeded from the stored draft message on the FIRST frame, exactly like
+  // its text, so leaving and reopening a session does not eat the picture.
+  const [attachments, setAttachmentsSnapshot] = useState<PendingAttachment[]>(() => [
+    ...peekDraftMessage(draftMessageId).attachments,
+  ]);
+  const attachmentsRef = useRef(attachments);
+  const imageCounterRef = useRef(peekDraftMessage(draftMessageId).imageCounter ?? 0);
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
@@ -1271,14 +1279,6 @@ export function SessionScreen({
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
     client.cachedCapabilities(),
   );
-  // Staged files are part of the unsent message, not a side effect of the screen:
-  // they are seeded from the stored draft message on the FIRST frame, exactly like
-  // its text, so leaving and reopening a session does not eat the picture.
-  const [attachments, setAttachmentsSnapshot] = useState<PendingAttachment[]>(() => [
-    ...peekDraftMessage(draftMessageId).attachments,
-  ]);
-  const attachmentsRef = useRef(attachments);
-  const imageCounterRef = useRef(peekDraftMessage(draftMessageId).imageCounter ?? 0);
   const intakeGenerationRef = useRef(0);
   useLayoutEffect(() => {
     intakeGenerationRef.current += 1;
@@ -1568,7 +1568,6 @@ export function SessionScreen({
   useEffect(() => {
     runningRef.current = running;
     turnsRef.current = turns;
-    cancelRef.current = () => void cancel();
   });
 
   // Remember the running-turn bubble so LEAVING and RE-ENTERING this session repaints it
@@ -1818,11 +1817,10 @@ export function SessionScreen({
     } catch (e) {
       if (switchTaps.current.get(id) === tap) receive(setting);
       setComposerNotice((e as Error).message);
-    } finally {
-      const left = (writes.get(id) ?? 1) - 1;
-      if (left > 0) writes.set(id, left);
-      else writes.delete(id);
     }
+    const left = (writes.get(id) ?? 1) - 1;
+    if (left > 0) writes.set(id, left);
+    else writes.delete(id);
   }
 
   // With simplified thinking modes off, one tap opens the list and one row picks the
@@ -1840,10 +1838,9 @@ export function SessionScreen({
       else setReasoning(saved);
     } catch (e) {
       setComposerNotice((e as Error).message);
-    } finally {
-      setPendingLevel(null);
-      setReasoningBusy(false);
     }
+    setPendingLevel(null);
+    setReasoningBusy(false);
   }
 
   // Simplified thinking modes have three levels, so a tap steps to the next one.
@@ -1857,10 +1854,9 @@ export function SessionScreen({
       setReasoning(await client.setSetting(setting.id, 'cycle', undefined, settingsTarget));
     } catch (e) {
       setComposerNotice((e as Error).message);
-    } finally {
-      setPendingLevel(null);
-      setReasoningBusy(false);
     }
+    setPendingLevel(null);
+    setReasoningBusy(false);
   }
 
   async function cycleVerbosity() {
@@ -1870,9 +1866,8 @@ export function SessionScreen({
       setVerbosity(await client.setSetting(verbosity.id, 'cycle', undefined, settingsTarget));
     } catch (e) {
       setComposerNotice((e as Error).message);
-    } finally {
-      setVerbosityBusy(false);
     }
+    setVerbosityBusy(false);
   }
 
   async function cycleCodexSpeed(setting: Toggle) {
@@ -1885,9 +1880,8 @@ export function SessionScreen({
       setCodexSpeed(await client.setSetting(setting.id, 'cycle', undefined, settingsTarget));
     } catch (e) {
       setComposerNotice((e as Error).message);
-    } finally {
-      setCodexSpeedBusy(false);
     }
+    setCodexSpeedBusy(false);
   }
 
   const activeProvider = modelPref?.provider ?? defaultPref?.provider;
@@ -2370,11 +2364,11 @@ export function SessionScreen({
   // joining a read the session list already started when the reader reached for it.
   const loadTranscript = useCallback(
     async (row?: Session | null, signal?: AbortSignal) => {
-      try {
-        const received =
-          row === undefined
-            ? await client.openingTranscript(sid, signal)
-            : await client.transcriptIfMoved(sid, row, signal);
+      const read = () =>
+        row === undefined
+          ? client.openingTranscript(sid, signal)
+          : client.transcriptIfMoved(sid, row, signal);
+      const settle = (received: TranscriptTurn[] | null) => {
         // This screen deliberately survives a sid change. Its outgoing read may
         // still settle after the next session is already painted (some WebViews
         // do not stop a fetch promptly), so cancellation guards the state as well
@@ -2407,16 +2401,51 @@ export function SessionScreen({
           setLoading(false);
         }
         return next;
-      } catch (cause) {
+      };
+      const fail = (cause: unknown) => {
         if (signal?.aborted) return null;
         setError((cause as Error).message);
         initialScrollPendingRef.current = false;
         setLoading(false);
         return null;
+      };
+      try {
+        return settle(await read());
+      } catch (cause) {
+        return fail(cause);
       }
     },
     [client, sid, handOverSettledRow],
   );
+  // Activity is transcript-native, like in the TUI. Resolve its live picture before
+  // building either row owner so optimistic and persisted handoff paints one slot.
+  const revealFiledLiveRecord = useCallback(
+    async (viewId: string) => {
+      if (transcriptShowsRecord(turnsRef.current, viewId)) return true;
+      return transcriptShowsRecord(await loadTranscript(), viewId);
+    },
+    [loadTranscript],
+  );
+  const sessionLiveViews = useLiveViews(client, subscriptions, sid, revealFiledLiveRecord);
+  // Comments that were sent or removed stay hidden until the gateway's list shows the change.
+  const [hiddenComments, setHiddenComments] = useState<{
+    views: readonly LiveView[];
+    keys: ReadonlySet<string>;
+  } | null>(null);
+
+  /** Hide `comments` until the list of apps changes: the gateway removes them. */
+  function hideComments(comments: readonly ComposerComment[]) {
+    setHiddenComments({
+      views: sessionLiveViews,
+      keys: new Set(comments.map((comment) => comment.key)),
+    });
+  }
+  const pendingComments = useMemo(() => {
+    const all = composerComments(sessionLiveViews);
+    return hiddenComments?.views === sessionLiveViews
+      ? all.filter((comment) => !hiddenComments.keys.has(comment.key))
+      : all;
+  }, [sessionLiveViews, hiddenComments]);
 
   // A live-only subscription cannot replay `turn.started`. When opening an already
   // running session, seed its bubble from persisted session and trace state before
@@ -2511,14 +2540,17 @@ export function SessionScreen({
       const noRows = !client.cachedTranscript(sid)?.length;
       const body = noRows ? loadTranscript(undefined, controller.signal) : null;
       let row: Session | null = null;
-      try {
-        row = await client.session(sid, controller.signal, true);
+      const applyMeta = (next: Session) => {
         if (controller.signal.aborted) return;
-        setSession(row);
+        setSession(next);
         acceptQueueBacklog(client.cachedQueuedTurns(sid) ?? [], backlogReadAt);
         if (queuePausedRevisionRef.current === queuePausedRevision) {
           setQueuePaused(client.cachedQueuePaused(sid));
         }
+      };
+      try {
+        row = await client.session(sid, controller.signal, true);
+        applyMeta(row);
       } catch {
         /* Unreachable gateway: fall through, the transcript read reports it. */
       }
@@ -2578,13 +2610,15 @@ export function SessionScreen({
       // A turn can finish while the socket is suspended. Revalidate the transcript
       // even when no terminal frame arrived.
       const runningTurnId = runningTurnRef.current?.id ?? '';
+      // Gated on the row this tick just read: an idle session costs one tiny
+      // request per tick instead of re-reading its whole transcript.
+      const read = () =>
+        repair
+          ? client.transcript(sid, undefined, undefined, true)
+          : client.transcriptIfMoved(sid, next);
       let nextTurns: TranscriptTurn[] | null = null;
       try {
-        // Gated on the row this tick just read: an idle session costs one tiny
-        // request per tick instead of re-reading its whole transcript.
-        nextTurns = repair
-          ? await client.transcript(sid, undefined, undefined, true)
-          : await client.transcriptIfMoved(sid, next);
+        nextTurns = await read();
       } catch {
         if (repair) return false;
       }
@@ -2646,15 +2680,18 @@ export function SessionScreen({
       const tid = next.live ? next.current_turn_id : undefined;
       if (repair && tid && runningTurnRef.current?.id === tid) {
         const before = runningTurnRef.current;
-        try {
-          const restored = await client.turnTrace(sid, tid);
+        const applyTrace = (restored: TranscriptIteration[]) => {
           const current = runningTurnRef.current;
           if (!cancelled && current?.id === tid && current.status === 'running') {
             const { turn, complete } = repairRunningTrace(current, before, restored);
             runningTurnRef.current = turn;
             setRunningTurn(turn);
-            if (!complete) return false;
+            return complete;
           }
+          return true;
+        };
+        try {
+          if (!applyTrace(await client.turnTrace(sid, tid))) return false;
         } catch {
           return false;
         }
@@ -2673,22 +2710,22 @@ export function SessionScreen({
       inflight = attempt;
       lastReconcileAt = since;
       const revision = repairRevision;
-      try {
-        if (await reconcileOnce(revision > repairedRevision)) {
-          repairedRevision = Math.max(repairedRevision, revision);
-        }
-      } finally {
-        if (inflight === attempt) inflight = null;
-        if (!cancelled && repairedRevision < repairRevision && repairTimer === null) {
-          repairTimer = window.setTimeout(() => {
-            repairTimer = null;
-            void reconcile();
-          }, 500);
-        }
-      }
+      await reconcileOnce(revision > repairedRevision)
+        .then((isRepaired) => {
+          if (isRepaired) repairedRevision = Math.max(repairedRevision, revision);
+        })
+        .finally(() => {
+          if (inflight === attempt) inflight = null;
+          if (!cancelled && repairedRevision < repairRevision && repairTimer === null) {
+            repairTimer = window.setTimeout(() => {
+              repairTimer = null;
+              void reconcile();
+            }, 500);
+          }
+        });
     };
     const reconcileGap = () => {
-      repairRevision++;
+      repairRevision += 1;
       void reconcile();
     };
     reconcileRefusedStopRef.current = reconcileGap;
@@ -2792,7 +2829,7 @@ export function SessionScreen({
         lastReadyReconcileAt = now;
         // A read issued over the socket that just died cannot answer for the gap,
         // so its silence must not suppress the one reconcile that can.
-        if (repair) repairRevision++;
+        if (repair) repairRevision += 1;
         else inflight = null;
         void reconcile();
       },
@@ -2869,40 +2906,45 @@ export function SessionScreen({
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    void (async () => {
-      try {
-        const next = await client.capabilities(controller.signal);
-        const engine = await chosenAsrEngine(next);
-        const model = engine
-          ? await client.voiceModel({ signal: controller.signal, engine })
-          : next.features.voice.model;
+    // Probe the live answer first, then a voice-model answer, then the cache.
+    const probe = async () => {
+      const next = await client.capabilities(controller.signal);
+      const engine = await chosenAsrEngine(next);
+      const model = engine
+        ? await client.voiceModel({ signal: controller.signal, engine })
+        : next.features.voice.model;
+      return { next, model };
+    };
+    const fallback = async () => {
+      const engine = await chosenAsrEngine(client.cachedCapabilities());
+      return client.voiceModel({ signal: controller.signal, engine });
+    };
+    void probe()
+      .then(({ next, model }) => {
         if (!active) return;
         setCapabilities(next);
         setVoiceSupported(next.features.voice.enabled);
         setVoiceModel(model);
-      } catch {
-        try {
-          const engine = await chosenAsrEngine(client.cachedCapabilities());
-          const model = await client.voiceModel({
-            signal: controller.signal,
-            engine,
-          });
-          if (!active) return;
-          // An ANSWER of `unavailable` is the gateway saying it has no voice
-          // extension — that one is authoritative and does hide the mic.
-          setVoiceSupported(model.status !== 'unavailable');
-          setVoiceModel(model);
-        } catch {
-          if (!active) return;
-          // Both probes failed to ARRIVE: that is a transport verdict about the
-          // network, not about the gateway's features. Keep the last answer this
-          // gateway actually gave instead of inventing "voice is gone".
-          const cached = client.cachedCapabilities()?.features.voice;
-          setVoiceSupported(cached?.enabled ?? false);
-          setVoiceModel(cached?.model ?? { status: 'unavailable' });
-        }
-      }
-    })();
+      })
+      .catch(() =>
+        fallback()
+          .then((model) => {
+            if (!active) return;
+            // An ANSWER of `unavailable` is the gateway saying it has no voice
+            // extension — that one is authoritative and does hide the mic.
+            setVoiceSupported(model.status !== 'unavailable');
+            setVoiceModel(model);
+          })
+          .catch(() => {
+            if (!active) return;
+            // Both probes failed to ARRIVE: that is a transport verdict about the
+            // network, not about the gateway's features. Keep the last answer this
+            // gateway actually gave instead of inventing "voice is gone".
+            const cached = client.cachedCapabilities()?.features.voice;
+            setVoiceSupported(cached?.enabled ?? false);
+            setVoiceModel(cached?.model ?? { status: 'unavailable' });
+          }),
+      );
     return () => {
       active = false;
       controller.abort();
@@ -3018,12 +3060,11 @@ export function SessionScreen({
             ? 'Saved what you said — it transcribes as soon as the gateway is reachable.'
             : message,
         );
-      } finally {
-        setVoicePhase('idle');
-        setVoiceProgress(null);
       }
+      setVoicePhase('idle');
+      setVoiceProgress(null);
     },
-    [capabilities, chosenAsrEngine, client, sid, revealComposerEnd, voiceMailboxId],
+    [capabilities, chosenAsrEngine, client, sid, revealComposerEnd, setPrompt, voiceMailboxId],
   );
 
   // End dictation and transcribe what WAS captured. Every path that takes the
@@ -3951,12 +3992,9 @@ export function SessionScreen({
     measure.style.width = `${textarea.clientWidth}px`;
     measure.value = textarea.value;
     textarea.parentElement?.appendChild(measure);
-    try {
-      const height = `${Math.min(measure.scrollHeight, 80)}px`;
-      if (textarea.style.height !== height) textarea.style.height = height;
-    } finally {
-      measure.remove();
-    }
+    const height = `${Math.min(measure.scrollHeight, 80)}px`;
+    if (textarea.style.height !== height) textarea.style.height = height;
+    measure.remove();
   }, []);
 
   useEffect(() => {
@@ -4036,6 +4074,47 @@ export function SessionScreen({
     recordComposerDraft(composerRef.current?.value ?? '');
   }, [draftMessageReady, prompt, recordComposerDraft]);
 
+  // Every chooser ends the same way — the OS sheet, then the ONE gate, then the
+  // composer's own notice — so only the picker itself varies. Keeping that shape
+  // in one place is what lets a third door (Files) exist without a third idea of
+  // what is acceptable or a third way of reporting a refusal.
+  async function chooseAttachments(
+    pick: (limits: AttachmentLimits) => Promise<PickAttachmentResult>,
+    dismissedNotice: string,
+  ) {
+    const generation = intakeGenerationRef.current;
+    const limits = capabilities?.features.attachments;
+    const maximum = limits?.max_files ?? 8;
+    const remaining = maximum - attachments.length;
+    if (remaining <= 0) {
+      setComposerNotice(`You can attach up to ${maximum} files`);
+      return;
+    }
+
+    // Take the keyboard down HERE, before the sheet: the composer keeps DOM focus
+    // across a native sheet, so on cancel nothing puts the keyboard back, and on
+    // delivery iOS raises it again itself. Blur first, refocus once it settles.
+    const restoreKeyboard = holdKeyboardAcrossSheet(composerRef.current);
+    const options = {
+      maxFiles: remaining,
+      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
+      maxVideoBytes: limits?.max_video_bytes,
+      maxAudioBytes: limits?.max_audio_bytes,
+      mediaTypes: limits?.media_types,
+    };
+    await pick(options)
+      .then((result) => {
+        if (generation !== intakeGenerationRef.current) return;
+        stageAttachments(result.attachments, maximum);
+        setComposerNotice(rejectionNotice(result.rejected));
+      })
+      .catch((cause: unknown) => {
+        // A dismissed sheet is a decision, not a failure.
+        setComposerNotice(sheetDismissed(cause) ? dismissedNotice : (cause as Error).message);
+      });
+    restoreKeyboard();
+  }
+
   // Consume shared input after draft hydration, append it to existing text, and persist
   // the one-time handoff.
   useEffect(() => {
@@ -4068,46 +4147,6 @@ export function SessionScreen({
     };
   }, [draftMessageReady, draftMessageId]);
 
-  // Every chooser ends the same way — the OS sheet, then the ONE gate, then the
-  // composer's own notice — so only the picker itself varies. Keeping that shape
-  // in one place is what lets a third door (Files) exist without a third idea of
-  // what is acceptable or a third way of reporting a refusal.
-  async function chooseAttachments(
-    pick: (limits: AttachmentLimits) => Promise<PickAttachmentResult>,
-    dismissedNotice: string,
-  ) {
-    const generation = intakeGenerationRef.current;
-    const limits = capabilities?.features.attachments;
-    const maximum = limits?.max_files ?? 8;
-    const remaining = maximum - attachments.length;
-    if (remaining <= 0) {
-      setComposerNotice(`You can attach up to ${maximum} files`);
-      return;
-    }
-
-    // Take the keyboard down HERE, before the sheet: the composer keeps DOM focus
-    // across a native sheet, so on cancel nothing puts the keyboard back, and on
-    // delivery iOS raises it again itself. Blur first, refocus once it settles.
-    const restoreKeyboard = holdKeyboardAcrossSheet(composerRef.current);
-    try {
-      const result = await pick({
-        maxFiles: remaining,
-        maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-        maxVideoBytes: limits?.max_video_bytes,
-        maxAudioBytes: limits?.max_audio_bytes,
-        mediaTypes: limits?.media_types,
-      });
-      if (generation !== intakeGenerationRef.current) return;
-      stageAttachments(result.attachments, maximum);
-      setComposerNotice(rejectionNotice(result.rejected));
-    } catch (cause) {
-      // A dismissed sheet is a decision, not a failure.
-      setComposerNotice(sheetDismissed(cause) ? dismissedNotice : (cause as Error).message);
-    } finally {
-      restoreKeyboard();
-    }
-  }
-
   async function pickNativeAttachments(source: ComposerAttachmentSource) {
     const [pick, dismissedNotice]: [
       (limits: AttachmentLimits) => Promise<PickAttachmentResult>,
@@ -4131,14 +4170,15 @@ export function SessionScreen({
       return;
     }
 
+    const intake = {
+      maxFiles: remaining,
+      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
+      maxVideoBytes: limits?.max_video_bytes,
+      maxAudioBytes: limits?.max_audio_bytes,
+      mediaTypes: limits?.media_types,
+    };
     try {
-      const result = await attachmentsFromFiles(files, {
-        maxFiles: remaining,
-        maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-        maxVideoBytes: limits?.max_video_bytes,
-        maxAudioBytes: limits?.max_audio_bytes,
-        mediaTypes: limits?.media_types,
-      });
+      const result = await attachmentsFromFiles(files, intake);
       if (generation !== intakeGenerationRef.current) return;
       stageAttachments(result.attachments, maximum);
       setComposerNotice(rejectionNotice(result.rejected));
@@ -4277,14 +4317,15 @@ export function SessionScreen({
       setComposerNotice(`You can attach up to ${maximum} files`);
       return;
     }
+    const intake = {
+      maxFiles: remaining,
+      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
+      maxVideoBytes: limits?.max_video_bytes,
+      maxAudioBytes: limits?.max_audio_bytes,
+      mediaTypes: limits?.media_types,
+    };
     try {
-      const result = await attachmentsFromFiles(files, {
-        maxFiles: remaining,
-        maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-        maxVideoBytes: limits?.max_video_bytes,
-        maxAudioBytes: limits?.max_audio_bytes,
-        mediaTypes: limits?.media_types,
-      });
+      const result = await attachmentsFromFiles(files, intake);
       if (generation !== intakeGenerationRef.current) return;
       stageAttachments(result.attachments, maximum);
       setComposerNotice(rejectionNotice(result.rejected));
@@ -4334,13 +4375,14 @@ export function SessionScreen({
     const target = attachments.find((entry) => entry.id === id);
     if (!target) return;
     const limits = capabilities?.features.attachments;
+    const intake = {
+      maxFileBytes: limits?.max_file_bytes,
+      maxVideoBytes: limits?.max_video_bytes,
+      maxAudioBytes: limits?.max_audio_bytes,
+      mediaTypes: limits?.media_types,
+    };
     try {
-      const next = await editedAttachment(target, edited, {
-        maxFileBytes: limits?.max_file_bytes,
-        maxVideoBytes: limits?.max_video_bytes,
-        maxAudioBytes: limits?.max_audio_bytes,
-        mediaTypes: limits?.media_types,
-      });
+      const next = await editedAttachment(target, edited, intake);
       setAttachments((current) => current.map((entry) => (entry.id === id ? next : entry)));
       setComposerNotice(null);
     } catch (cause) {
@@ -4355,14 +4397,6 @@ export function SessionScreen({
     removeAttachment,
     removeComment,
   };
-
-  /** Hide `comments` until the list of apps changes: the gateway removes them. */
-  function hideComments(comments: readonly ComposerComment[]) {
-    setHiddenComments({
-      views: sessionLiveViews,
-      keys: new Set(comments.map((comment) => comment.key)),
-    });
-  }
 
   function removeComment(comment: ComposerComment) {
     hideComments([comment]);
@@ -4456,68 +4490,66 @@ export function SessionScreen({
     const operation = { cancelled: false };
     voiceAcquisitionRef.current = operation;
     setVoiceStarting(true);
-    const acquisition = (async () => {
-      let recording: WavRecording | null = null;
-      try {
-        recording = await startWavRecording({
-          // The mic can die without ending the turn: suspension, a call, another
-          // app. Close the sentence on the spot instead of leaving a recorder
-          // nobody will ever stop.
-          onInterrupted: (reason) => {
-            if (!operation.cancelled) void finishVoiceRef.current({ notice: reason });
-          },
-        });
-        if (operation.cancelled) return;
-        // A gateway we cannot REACH is not a reason to refuse dictation: capture,
-        // resampling and WAV encoding are entirely local, and the result queues in
-        // the voice outbox until the link is back. Only a gateway that ANSWERS
-        // "not ready" can stop a recording.
-        let model = voiceModel;
-        if (model?.status !== 'ready') {
-          let reachable = true;
-          try {
-            const engine = await chosenAsrEngine(capabilities);
-            if (operation.cancelled) return;
-            model = await client.voiceModel({ start: true, engine });
-            if (operation.cancelled) return;
-            setVoiceModel(model);
-          } catch {
-            reachable = false;
-          }
+    let recording: WavRecording | null = null;
+    const acquire = async () => {
+      recording = await startWavRecording({
+        // The mic can die without ending the turn: suspension, a call, another
+        // app. Close the sentence on the spot instead of leaving a recorder
+        // nobody will ever stop.
+        onInterrupted: (reason) => {
+          if (!operation.cancelled) void finishVoiceRef.current({ notice: reason });
+        },
+      });
+      if (operation.cancelled) return;
+      // A gateway we cannot REACH is not a reason to refuse dictation: capture,
+      // resampling and WAV encoding are entirely local, and the result queues in
+      // the voice outbox until the link is back. Only a gateway that ANSWERS
+      // "not ready" can stop a recording.
+      let model = voiceModel;
+      if (model?.status !== 'ready') {
+        let reachable = true;
+        try {
+          const engine = await chosenAsrEngine(capabilities);
           if (operation.cancelled) return;
-          if (!reachable) {
-            setComposerNotice(
-              'Gateway unreachable — recording anyway; it transcribes once it answers.',
-            );
-          } else if (model && model.status !== 'ready') {
-            setComposerNotice(
-              model.status === 'downloading'
-                ? 'Downloading the voice model — dictation starts when it lands.'
-                : model.status === 'failed'
-                  ? `Voice model failed${model.error ? ` · ${model.error}` : ''}`
-                  : 'Voice model is not ready yet.',
-            );
-            return;
-          }
+          model = await client.voiceModel({ start: true, engine });
+          if (operation.cancelled) return;
+          setVoiceModel(model);
+        } catch {
+          reachable = false;
         }
         if (operation.cancelled) return;
-        recordingRef.current = recording;
-        recording = null;
-        setVoicePhase('recording');
-      } catch (cause) {
+        if (!reachable) {
+          setComposerNotice(
+            'Gateway unreachable — recording anyway; it transcribes once it answers.',
+          );
+        } else if (model && model.status !== 'ready') {
+          setComposerNotice(
+            model.status === 'downloading'
+              ? 'Downloading the voice model — dictation starts when it lands.'
+              : model.status === 'failed'
+                ? `Voice model failed${model.error ? ` · ${model.error}` : ''}`
+                : 'Voice model is not ready yet.',
+          );
+          return;
+        }
+      }
+      if (operation.cancelled) return;
+      recordingRef.current = recording;
+      recording = null;
+      setVoicePhase('recording');
+    };
+    const acquisition = acquire()
+      .catch((cause: unknown) => {
         if (!operation.cancelled) {
           setVoicePhase('idle');
           setComposerNotice((cause as Error).message);
         }
-      } finally {
-        try {
-          await recording?.cancel();
-        } finally {
-          if (voiceAcquisitionRef.current === operation) voiceAcquisitionRef.current = null;
-          if (voiceMountedRef.current) setVoiceStarting(false);
-        }
-      }
-    })();
+      })
+      .then(() => recording?.cancel())
+      .finally(() => {
+        if (voiceAcquisitionRef.current === operation) voiceAcquisitionRef.current = null;
+        if (voiceMountedRef.current) setVoiceStarting(false);
+      });
     trackDictationAudio(acquisition);
     await acquisition.catch(() => {
       if (!operation.cancelled) setComposerNotice('Microphone cleanup failed. Try again.');
@@ -4538,9 +4570,8 @@ export function SessionScreen({
       setSession(await client.setSessionArchived(sid, false));
     } catch (cause) {
       setComposerNotice((cause as Error).message);
-    } finally {
-      setUnarchiving(false);
     }
+    setUnarchiving(false);
   }
 
   async function send() {
@@ -4597,7 +4628,7 @@ export function SessionScreen({
               turnKey: `companion:${randomUuid()}`,
             };
       newSessionAttemptRef.current = attempt;
-      try {
+      const start = async () => {
         let createdId = attempt.sid;
         if (!createdId) {
           // Start in THIS session's project, as the TUI command does. Without a root,
@@ -4615,12 +4646,12 @@ export function SessionScreen({
         if (args) await client.submitTurn(createdId, args, { idempotencyKey: attempt.turnKey });
         newSessionAttemptRef.current = null;
         onOpenSession(createdId, true);
-      } catch (cause) {
+      };
+      await start().catch((cause: unknown) => {
         setPrompt(request);
         setError((cause as Error).message);
-      } finally {
-        setRunning(false);
-      }
+      });
+      setRunning(false);
       return;
     }
 
@@ -4636,7 +4667,7 @@ export function SessionScreen({
       setComposerNotice(null);
       setSlashDismissed(false);
       setError(null);
-      try {
+      const send = async () => {
         const sent: GatewayAttachment[] = pendingAttachments.map(
           ({ filename, media_type, base64, reference }) => ({
             reference,
@@ -4684,12 +4715,13 @@ export function SessionScreen({
           imageCounterRef.current = 0;
           recordComposerDraft('');
         }
-      } catch (cause) {
+      };
+      await send().catch((cause: unknown) => {
         restoreComposerImages(authoredRequest, pendingAttachments, true);
         setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
         requestAnimationFrame(() => composerRef.current?.focus());
-      }
+      });
       return;
     }
 
@@ -4733,73 +4765,74 @@ export function SessionScreen({
     setRunningTurn(optimistic);
 
     submitsInFlightRef.current += 1;
-    try {
-      const submitted = await client.submitTurn(sid, request, {
-        displayRequest,
-        attachments: sent,
-        comments: sentComments,
-        onUploadProgress: (percent) =>
+    await client
+      .submitTurn(sid, request, {
+          displayRequest,
+          attachments: sent,
+          comments: sentComments,
+          onUploadProgress: (percent) =>
+            setRunningTurn((turn) => {
+              // Only OUR optimistic bubble, the one with no id, shows the upload.
+              if (!turn || turn.id || turn.upload?.percent === percent) return turn;
+              const next: RunningTurn = { ...turn, upload: { percent } };
+              runningTurnRef.current = next;
+              return next;
+            }),
+      })
+      .then((submitted) => {
+        if (comments.length) hideComments(comments);
+        const submittedId = submitted.turn_id;
+        rememberSent(submittedId, sent);
+        if (isQueuedSubmission(submitted)) {
+          // The gateway QUEUED us: a turn started between our liveness read and this
+          // POST (another channel, or a queued row draining). A queued message is
+          // the tray's alone, so the optimistic bubble goes — left up it showed the
+          // message as SENT while the same text sat in the tray, on top of a rail it
+          // had already taken from the turn actually running.
+          rememberQueued(submittedId, {
+            request: authoredRequest,
+            attachments: pendingAttachments,
+            pastes: pendingPastes,
+          });
           setRunningTurn((turn) => {
-            // Only OUR optimistic bubble, the one with no id, shows the upload.
-            if (!turn || turn.id || turn.upload?.percent === percent) return turn;
-            const next: RunningTurn = { ...turn, upload: { percent } };
+            // Only OUR optimistic bubble is reverted — it is the one with no id. A
+            // `turn.started` that landed while the POST was in flight has already
+            // replaced it and owns the rail.
+            const next = turn && !turn.id ? previousLive : turn;
             runningTurnRef.current = next;
             return next;
-          }),
+          });
+        } else {
+          // The gateway has ACCEPTED this turn, which overrules any verdict a
+          // reconcile reached while the POST was still on the wire. Only OUR
+          // bubble is put back on its feet — the one with no id; a bubble that
+          // already carries one was seeded by a gateway frame and owns its status.
+          const unacknowledged = !runningTurnRef.current?.id;
+          setRunningTurn((turn) => {
+            if (!turn) return turn;
+            const next: RunningTurn = turn.id
+              ? { ...turn, id: submittedId }
+              : { ...turn, id: submittedId, status: 'running', upload: undefined };
+            runningTurnRef.current = next;
+            return next;
+          });
+          if (unacknowledged) setRunning(true);
+        }
+        if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
+          imageCounterRef.current = 0;
+          recordComposerDraft('');
+        }
+      })
+      .catch((cause: unknown) => {
+        setRunning(false);
+        runningTurnRef.current = null;
+        setRunningTurn(null);
+        restoreComposerImages(authoredRequest, pendingAttachments, true);
+        setPastes((current) => new Map([...pendingPastes, ...current]));
+        showSendRefusal(cause);
+        requestAnimationFrame(() => composerRef.current?.focus());
       });
-      if (comments.length) hideComments(comments);
-      const submittedId = submitted.turn_id;
-      rememberSent(submittedId, sent);
-      if (isQueuedSubmission(submitted)) {
-        // The gateway QUEUED us: a turn started between our liveness read and this
-        // POST (another channel, or a queued row draining). A queued message is
-        // the tray's alone, so the optimistic bubble goes — left up it showed the
-        // message as SENT while the same text sat in the tray, on top of a rail it
-        // had already taken from the turn actually running.
-        rememberQueued(submittedId, {
-          request: authoredRequest,
-          attachments: pendingAttachments,
-          pastes: pendingPastes,
-        });
-        setRunningTurn((turn) => {
-          // Only OUR optimistic bubble is reverted — it is the one with no id. A
-          // `turn.started` that landed while the POST was in flight has already
-          // replaced it and owns the rail.
-          const next = turn && !turn.id ? previousLive : turn;
-          runningTurnRef.current = next;
-          return next;
-        });
-      } else {
-        // The gateway has ACCEPTED this turn, which overrules any verdict a
-        // reconcile reached while the POST was still on the wire. Only OUR
-        // bubble is put back on its feet — the one with no id; a bubble that
-        // already carries one was seeded by a gateway frame and owns its status.
-        const unacknowledged = !runningTurnRef.current?.id;
-        setRunningTurn((turn) => {
-          if (!turn) return turn;
-          const next: RunningTurn = turn.id
-            ? { ...turn, id: submittedId }
-            : { ...turn, id: submittedId, status: 'running', upload: undefined };
-          runningTurnRef.current = next;
-          return next;
-        });
-        if (unacknowledged) setRunning(true);
-      }
-      if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
-        imageCounterRef.current = 0;
-        recordComposerDraft('');
-      }
-    } catch (cause) {
-      setRunning(false);
-      runningTurnRef.current = null;
-      setRunningTurn(null);
-      restoreComposerImages(authoredRequest, pendingAttachments, true);
-      setPastes((current) => new Map([...pendingPastes, ...current]));
-      showSendRefusal(cause);
-      requestAnimationFrame(() => composerRef.current?.focus());
-    } finally {
-      submitsInFlightRef.current -= 1;
-    }
+    submitsInFlightRef.current -= 1;
   }
 
   // Cancel is "stop", not "stop and then run the rest": the gateway terminally drops
@@ -4823,7 +4856,7 @@ export function SessionScreen({
       runningTurnRef.current = next;
       return next;
     });
-    try {
+    const stop = async () => {
       // Prefer the id-addressed route: the turn id every channel learns from
       // `turn.started` needs no ownership proof, and it survives a reload that
       // forgot which correlation id this client submitted under.
@@ -4858,7 +4891,8 @@ export function SessionScreen({
       }
       if (restored.size) setQueued((current) => current.filter((item) => !restored.has(item.turnId)));
       requestAnimationFrame(() => composerRef.current?.focus());
-    } catch (cause) {
+    };
+    await stop().catch((cause: unknown) => {
       // The stop never landed, so the affordance has to come back.
       setRunningTurn((turn) => {
         const next = turn ? { ...turn, cancelling: false } : turn;
@@ -4866,8 +4900,12 @@ export function SessionScreen({
         return next;
       });
       setError((cause as Error).message);
-    }
+    });
   }
+
+  useEffect(() => {
+    cancelRef.current = () => void cancel();
+  });
 
   function handleDisclosureClick(event: ReactMouseEvent<HTMLDivElement>) {
     const target = event.target;
@@ -5326,27 +5364,6 @@ export function SessionScreen({
     },
     [teams, clocks, docked, onOpenSession],
   );
-  // Activity is transcript-native, like in the TUI. Resolve its live picture before
-  // building either row owner so optimistic and persisted handoff paints one slot.
-  const revealFiledLiveRecord = useCallback(
-    async (viewId: string) => {
-      if (transcriptShowsRecord(turnsRef.current, viewId)) return true;
-      return transcriptShowsRecord(await loadTranscript(), viewId);
-    },
-    [loadTranscript],
-  );
-  const sessionLiveViews = useLiveViews(client, subscriptions, sid, revealFiledLiveRecord);
-  // Comments that were sent or removed stay hidden until the gateway's list shows the change.
-  const [hiddenComments, setHiddenComments] = useState<{
-    views: readonly LiveView[];
-    keys: ReadonlySet<string>;
-  } | null>(null);
-  const pendingComments = useMemo(() => {
-    const all = composerComments(sessionLiveViews);
-    return hiddenComments?.views === sessionLiveViews
-      ? all.filter((comment) => !hiddenComments.keys.has(comment.key))
-      : all;
-  }, [sessionLiveViews, hiddenComments]);
   // A new comment puts its marker at the caret of the message, so the human can
   // place it in the text. A marker that is already there stays.
   const placedCommentsRef = useRef(new Set<string>());
@@ -5479,18 +5496,20 @@ export function SessionScreen({
     const controller = new AbortController();
     let cancelled = false;
     let timer: number | undefined;
+    const applyRows = (rows: TranscriptAttachment[]) => {
+      if (cancelled || !rows.length) return;
+      setFetchedRunningTurnAttachments({ id: runningTurnId, rows });
+      const pending = rows.some(
+        (row) =>
+          row.media_type?.startsWith('audio/') &&
+          !row.transcription &&
+          (!row.transcription_status || row.transcription_status === 'pending'),
+      );
+      if (pending) timer = window.setTimeout(refresh, 1000);
+    };
     const refresh = async () => {
       try {
-        const rows = await client.fetchTurnAttachments(sid, runningTurnId, controller.signal, true);
-        if (cancelled || !rows.length) return;
-        setFetchedRunningTurnAttachments({ id: runningTurnId, rows });
-        const pending = rows.some(
-          (row) =>
-            row.media_type?.startsWith('audio/') &&
-            !row.transcription &&
-            (!row.transcription_status || row.transcription_status === 'pending'),
-        );
-        if (pending) timer = window.setTimeout(refresh, 1000);
+        applyRows(await client.fetchTurnAttachments(sid, runningTurnId, controller.signal, true));
       } catch {
         // A reconnect or transcript reload gets another chance; the recording remains playable.
       }
@@ -5609,9 +5628,8 @@ export function SessionScreen({
         onOpenSession(forked.id, true);
       } catch (cause) {
         setError((cause as Error).message);
-      } finally {
-        setForkingTurnId(null);
       }
+      setForkingTurnId(null);
     },
     [client, sid, onOpenSession],
   );
@@ -5668,7 +5686,7 @@ export function SessionScreen({
   const openPath = useCallback((path: string, line?: number) => {
     setError(null);
     setPreviewed({ path, line });
-  }, []);
+  }, [setPreviewed]);
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
@@ -5738,6 +5756,7 @@ export function SessionScreen({
   }, [
     teamFor,
     runningTurn,
+    runningTurnId,
     turns.length,
     openedAt,
     client,
@@ -5974,7 +5993,7 @@ export function SessionScreen({
       let older: TranscriptTurn[] | null = null;
       // Ask for one page that reaches the turn. The byte cap of the gateway can send
       // fewer turns, so ask again until the turn is held or no page moves the window.
-      for (let remaining = earlierRemaining; ; ) {
+      for (let remaining = earlierRemaining; remaining > 0; ) {
         const limit = Math.max(INITIAL_VISIBLE_TURNS, remaining - index);
         const page = await client.transcriptEarlier(sid, undefined, limit);
         if (!page) break;
@@ -6118,22 +6137,22 @@ export function SessionScreen({
       recordingRef.current = null;
       setVoicePhase('idle');
     }
-    try {
-      await dictationAudioSettled();
-      if (
-        !voiceMountedRef.current ||
-        voiceVisitRef.current !== visit ||
-        voiceHandoffRef.current !== handoff
-      ) return;
-      setComposerNotice(null);
-      setLiveVoiceRequest((previous) => ({ sid, count: previous.count + 1 }));
-    } catch {
-      if (voiceMountedRef.current && voiceVisitRef.current === visit) {
-        setComposerNotice('Microphone cleanup failed. Try again.');
-      }
-    } finally {
-      if (voiceHandoffRef.current === handoff) voiceHandoffRef.current = null;
-    }
+    await dictationAudioSettled()
+      .then(() => {
+        if (
+          !voiceMountedRef.current ||
+          voiceVisitRef.current !== visit ||
+          voiceHandoffRef.current !== handoff
+        ) return;
+        setComposerNotice(null);
+        setLiveVoiceRequest((previous) => ({ sid, count: previous.count + 1 }));
+      })
+      .catch(() => {
+        if (voiceMountedRef.current && voiceVisitRef.current === visit) {
+          setComposerNotice('Microphone cleanup failed. Try again.');
+        }
+      });
+    if (voiceHandoffRef.current === handoff) voiceHandoffRef.current = null;
   };
 
   // Preserve a recording when a mode gesture finishes it.

@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
-import { Disclosure } from './ui';
+import { Disclosure, Fold } from './ui';
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
@@ -116,63 +116,61 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                 </span>
               </span>
             </Disclosure>
-            {partsOpen && (
-              <div id={`${id}-parts`} className="pb-3 pl-4.5">
-                <dl className="mb-4 space-y-2 text-ui">
+            <Fold isOpen={partsOpen} id={`${id}-parts`} className="pb-3 pl-4.5">
+              <dl className="mb-4 space-y-2 text-ui">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <dt className="text-dialog-hint">Local estimate</dt>
+                  <dd className="tabular-nums text-white">
+                    {estimatedInput.toLocaleString('en-US')} tokens
+                  </dd>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <dt className="text-dialog-hint">Provider-reported input</dt>
+                  <dd className="tabular-nums text-white">
+                    {input.toLocaleString('en-US')} tokens
+                  </dd>
+                </div>
+                {difference !== undefined && (
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <dt className="text-dialog-hint">Local estimate</dt>
+                    <dt className="text-dialog-hint">Estimate − reported</dt>
                     <dd className="tabular-nums text-white">
-                      {estimatedInput.toLocaleString('en-US')} tokens
+                      {difference
+                        .toLocaleString('en-US', {
+                          signDisplay: 'exceptZero',
+                        })
+                        .replace('-', '−')}{' '}
+                      tokens
+                      {differencePercent !== undefined &&
+                        ` (${differencePercent.toLocaleString('en-US', { signDisplay: difference === 0 ? 'never' : 'always', minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−')}%)`}
                     </dd>
                   </div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <dt className="text-dialog-hint">Provider-reported input</dt>
-                    <dd className="tabular-nums text-white">
-                      {input.toLocaleString('en-US')} tokens
-                    </dd>
-                  </div>
-                  {difference !== undefined && (
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <dt className="text-dialog-hint">Estimate − reported</dt>
-                      <dd className="tabular-nums text-white">
-                        {difference
-                          .toLocaleString('en-US', {
-                            signDisplay: 'exceptZero',
-                          })
-                          .replace('-', '−')}{' '}
-                        tokens
-                        {differencePercent !== undefined &&
-                          ` (${differencePercent.toLocaleString('en-US', { signDisplay: difference === 0 ? 'never' : 'always', minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−')}%)`}
+                )}
+              </dl>
+              <dl className="space-y-3 text-ui">
+                {breakdown?.map((part) => (
+                  <div
+                    key={`${part.label}:${part.path ?? ''}`}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3"
+                  >
+                    <dt className="text-white">{part.label}</dt>
+                    <dd className="tabular-nums text-white">≈{humanizeCount(part.tokens)}</dd>
+                    {part.path && (
+                      <dd className="col-span-2 mt-0.5 break-all text-dialog-hint">
+                        {part.path}
                       </dd>
-                    </div>
-                  )}
-                </dl>
-                <dl className="space-y-3 text-ui">
-                  {breakdown?.map((part) => (
-                    <div
-                      key={`${part.label}:${part.path ?? ''}`}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3"
-                    >
-                      <dt className="text-white">{part.label}</dt>
-                      <dd className="tabular-nums text-white">≈{humanizeCount(part.tokens)}</dd>
-                      {part.path && (
-                        <dd className="col-span-2 mt-0.5 break-all text-dialog-hint">
-                          {part.path}
-                        </dd>
-                      )}
-                    </div>
-                  ))}
-                </dl>
-                <p className="mt-3 text-ui text-dialog-hint">
-                  {isPrepared
-                    ? '≈ Local estimates describe the full prepared request after provider adaptation, including retained replay and wire-shaped tools, not just a WebSocket delta. '
-                    : '≈ Local estimates describe logical messages and tools before provider adaptation, not the prepared request used for preflight. Adapters may drop or reshape content. '}
-                  Svar tokenizes text and tool payloads and estimates images, reasoning and framing.
-                  Provider-reported input for this same call, including cached input, determines
-                  context pressure above; estimates do not.
-                </p>
-              </div>
-            )}
+                    )}
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3 text-ui text-dialog-hint">
+                {isPrepared
+                  ? '≈ Local estimates describe the full prepared request after provider adaptation, including retained replay and wire-shaped tools, not just a WebSocket delta. '
+                  : '≈ Local estimates describe logical messages and tools before provider adaptation, not the prepared request used for preflight. Adapters may drop or reshape content. '}
+                Svar tokenizes text and tool payloads and estimates images, reasoning and framing.
+                Provider-reported input for this same call, including cached input, determines
+                context pressure above; estimates do not.
+              </p>
+            </Fold>
           </>
         ) : (
           <p className="py-3 text-ui text-dialog-hint">Prompt breakdown unavailable</p>
@@ -194,30 +192,28 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                 </span>
               </span>
             </Disclosure>
-            {rootsOpen && (
-              <div id={`${id}-roots`} className="pb-3 pl-4.5">
-                <ul className="space-y-3 text-ui">
-                  {roots.map((item) => (
-                    <li key={item.path}>
-                      <p className="break-all text-white">{item.path}</p>
-                      <p className="mt-0.5 text-dialog-hint">
-                        {item.guidance?.status === 'available'
-                          ? `${item.guidance.path.split('/').pop()} · ≈${humanizeCount(item.guidance.tokens)} tokens on disk`
-                          : item.guidance?.status === 'missing'
-                            ? 'No AGENTS.md or CLAUDE.md'
-                            : item.guidance?.status === 'error'
-                              ? 'Could not read guidance · check file access'
-                              : 'Guidance estimate unavailable'}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-3 text-ui text-dialog-hint">
-                  Disk estimates do not add to context usage or imply that the agent loaded the
-                  file. Main workspace guidance is listed above.
-                </p>
-              </div>
-            )}
+            <Fold isOpen={rootsOpen} id={`${id}-roots`} className="pb-3 pl-4.5">
+              <ul className="space-y-3 text-ui">
+                {roots.map((item) => (
+                  <li key={item.path}>
+                    <p className="break-all text-white">{item.path}</p>
+                    <p className="mt-0.5 text-dialog-hint">
+                      {item.guidance?.status === 'available'
+                        ? `${item.guidance.path.split('/').pop()} · ≈${humanizeCount(item.guidance.tokens)} tokens on disk`
+                        : item.guidance?.status === 'missing'
+                          ? 'No AGENTS.md or CLAUDE.md'
+                          : item.guidance?.status === 'error'
+                            ? 'Could not read guidance · check file access'
+                            : 'Guidance estimate unavailable'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 text-ui text-dialog-hint">
+                Disk estimates do not add to context usage or imply that the agent loaded the
+                file. Main workspace guidance is listed above.
+              </p>
+            </Fold>
           </>
         ) : (
           <p className="py-3 text-ui text-dialog-hint">Linked filesystem details unavailable</p>

@@ -88,6 +88,7 @@ import {
   BandTally,
   CopyChip,
   Disclosure,
+  Fold,
   Button,
   IconButton,
   ListRow,
@@ -1413,7 +1414,7 @@ const ToolCard = memo(function ToolCard({
     return (
       <div
         data-code-result
-        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-code' : 'bg-result'} ${resultOpen || !embedded ? 'pb-1' : ''}`}
+        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-code' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
       >
         <div className="flex min-h-8 items-center gap-2">
           <Disclosure
@@ -1433,7 +1434,7 @@ const ToolCard = memo(function ToolCard({
             <CopyChip value={body} label="Copy result" density="compact" edge />
           )}
         </div>
-        {resultOpen && <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}
+        <Fold isOpen={resultOpen} className={embedded ? 'pb-1' : ''}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</Fold>
       </div>
     );
   if (embedded)
@@ -1456,13 +1457,13 @@ const ToolCard = memo(function ToolCard({
             <BandLabel tone={stateTone}>RESULT</BandLabel>
           </Disclosure>
         )}
-        {resultShown && (
-          <div>
+        <Fold isOpen={resultShown}>
+          {() => (
             <Markdown compact nested>
               {body}
             </Markdown>
-          </div>
-        )}
+          )}
+        </Fold>
       </div>
     );
   const headline = (
@@ -1563,8 +1564,8 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
             </span>
           )}
         </div>
-        {open &&
-          failures.map((card, index) => (
+        <Fold isOpen={open}>
+          {() => failures.map((card, index) => (
             <pre
               key={index}
               className={`m-0 whitespace-pre-wrap break-words font-mono${
@@ -1574,6 +1575,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
               {resultBody(card)}
             </pre>
           ))}
+        </Fold>
       </div>
     </>
   );
@@ -1649,7 +1651,8 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
         )}
         {showCode && <CopyChip value={value} label="Copy code" density="compact" edge />}
       </div>
-      {expanded && showCode && (
+      {showCode ? (
+        <Fold isOpen={expanded}>{() => (<>
         <div data-code-body className={hasActivity ? undefined : 'last:pb-2'}>
           <SyntaxCodeBlock
             value={value}
@@ -1660,8 +1663,9 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
             padded={false}
           />
         </div>
-      )}
-      {(expanded || !showCode) && children}
+        {children}
+        </>)}</Fold>
+      ) : children}
     </section>
   );
 });
@@ -2724,7 +2728,7 @@ export const AttachmentRail = memo(function AttachmentRail({
             </span>
             {rest > 0 && <span className="shrink-0 opacity-70">+{rest} more</span>}
           </Disclosure>
-          {open && (
+          <Fold isOpen={open}>
             <ul className="grid min-w-0 gap-0.5 pl-4">
               {files.map((file) => {
                 const iterationId = file.attachment.iteration_id;
@@ -2769,7 +2773,7 @@ export const AttachmentRail = memo(function AttachmentRail({
                 );
               })}
             </ul>
-          )}
+          </Fold>
         </div>
       )}
     </>
@@ -3901,7 +3905,9 @@ export function SpeechBlock({ text }: { text: string }) {
   // machine hands over audio.
   const duration = track?.duration ?? speechDuration(text);
   const durationRef = useRef(duration);
-  durationRef.current = duration;
+  useLayoutEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
 
   const rememberPosition = (next: number) => {
     const clamped = Math.max(0, Math.min(1, next));
@@ -3916,7 +3922,8 @@ export function SpeechBlock({ text }: { text: string }) {
   }, []);
 
   const play = useCallback(
-    (requested = positionRef.current) => {
+    (position?: number) => {
+      const requested = position === undefined ? positionRef.current : position;
       const from = requested >= 0.995 ? 0 : requested;
       const spoken = speechFrom(text, from);
       const run = runRef.current + 1;
@@ -4017,7 +4024,7 @@ export function SpeechBlock({ text }: { text: string }) {
             <span className="hidden sm:inline"> / {speechTime(duration)}</span>
           </span>
         </div>
-        {open && (
+        <Fold isOpen={open}>
           <div className="border-t border-edge">
             <p
               lang={language}
@@ -4027,7 +4034,7 @@ export function SpeechBlock({ text }: { text: string }) {
             </p>
             {error && <p className="px-2.5 pb-2 font-mono text-meta text-err">{error}</p>}
           </div>
-        )}
+        </Fold>
       </section>
     </div>
   );
@@ -4152,7 +4159,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
           >
             Diagnostics
           </Disclosure>
-          {diagnosticsOpen && (
+          <Fold isOpen={diagnosticsOpen}>
             <div className="space-y-2 px-2 pb-3 font-mono text-meta text-dialog-hint">
               {code && (
                 <p>
@@ -4183,7 +4190,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
                 </div>
               )}
             </div>
-          )}
+          </Fold>
         </div>
       )}
     </section>
@@ -4723,9 +4730,8 @@ function TurnTrace({
       if (!signal.aborted) setHistory(rows);
     } catch (cause) {
       if (!signal.aborted) setHistoryError((cause as Error).message);
-    } finally {
-      reading.current = false;
     }
+    reading.current = false;
   };
   const reach = useRef(readHistory);
   useEffect(() => {
@@ -5190,13 +5196,18 @@ function UserFileAttachment({
           setBusy(true);
           setNotice('');
           try {
-            const blob = asset?.blob ?? (url ? await (await fetch(url)).blob() : await onLoad!(attachment));
-            setNotice(archive ? await keepArchive(blob, name, media) : await shareArtifact(blob, name, media));
+            let blob: Blob | undefined;
+            if (asset) blob = asset.blob;
+            if (blob == null) {
+              if (url) blob = await (await fetch(url)).blob();
+              else blob = await onLoad!(attachment);
+            }
+            if (archive) setNotice(await keepArchive(blob, name, media));
+            else setNotice(await shareArtifact(blob, name, media));
           } catch {
             setNotice(archive ? 'Could not save archive. Try again.' : 'Could not share file. Try again.');
-          } finally {
-            setBusy(false);
           }
+          setBusy(false);
         }}
       >
         <span className="min-w-0 flex-1">
@@ -5475,14 +5486,14 @@ export const UserMessage = memo(function UserMessage({
             <>
               <div className="truncate">{councilNote}</div>
               {!!council?.entries?.length && (
-                <div id={councilDetailsId} hidden={!councilOpen}>
-                  {councilOpen && council.entries.map((entry) => (
+                <Fold id={councilDetailsId} isOpen={councilOpen}>
+                  {() => council.entries?.map((entry) => (
                     <div key={entry.entry_id} className="mt-2">
                       {entry.note !== undefined && <div className="font-bold">{entry.note}</div>}
                       <CouncilRequestBody>{entry.content}</CouncilRequestBody>
                     </div>
                   ))}
-                </div>
+                </Fold>
               )}
             </>
           ) : requestKind === 'council' ? (

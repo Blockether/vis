@@ -533,10 +533,10 @@ export function HumanInputFieldRow({
   const options = field.options ?? [];
   const controlId = useId();
   const [expanded, setExpanded] = useState(field.default_expanded === true);
-  const describedBy =
-    [field.description ? `${controlId}-description` : '', error ? `${controlId}-error` : '']
-      .filter(Boolean)
-      .join(' ') || undefined;
+  const describedIds = [field.description ? `${controlId}-description` : '', error ? `${controlId}-error` : '']
+    .filter(Boolean)
+    .join(' ');
+  const describedBy = describedIds || undefined;
 
   // A heading and a paragraph explain the form but collect no answer. The heading
   // is plain text; the paragraph uses the same safe Markdown as the description.

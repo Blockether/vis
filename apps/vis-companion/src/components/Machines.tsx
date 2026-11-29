@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -170,8 +171,10 @@ export function useFleetHealth(
   // 6s sweep below never closes over a stale watched gateway or handler.
   const watchedUrlRef = useRef<string | null>(null);
   const recoverRef = useRef<(() => void) | undefined>(undefined);
-  watchedUrlRef.current = watch?.url ?? null;
-  recoverRef.current = watch?.onRecovered;
+  useLayoutEffect(() => {
+    watchedUrlRef.current = watch?.url ?? null;
+    recoverRef.current = watch?.onRecovered;
+  }, [watch]);
 
   // Deduplicate per machine: a slow address must not block retrying another row.
   const probe = useCallback(async (list: GatewayConn[], forceChecking = false) => {
@@ -197,7 +200,7 @@ export function useFleetHealth(
         if (probeInFlight.current.has(conn.url)) return;
         probeInFlight.current.add(conn.url);
         const started = Date.now();
-        try {
+        await (async () => {
           const { state, why } = await probeOnce(conn);
           remember(conn.url, {
             state,
@@ -209,9 +212,9 @@ export function useFleetHealth(
           // offline gate lifts on this call, and lifting it on a remembered
           // "online" put the shell in a mount/fail/gate loop.
           if (state === 'online' && conn.url === watchedUrlRef.current) recoverRef.current?.();
-        } finally {
+        })().finally(() => {
           probeInFlight.current.delete(conn.url);
-        }
+        });
       }),
     );
   }, []);
@@ -222,7 +225,9 @@ export function useFleetHealth(
   // dead gateway turned that into a probe storm. Key on the addresses instead
   // and read the live list from a ref.
   const connsRef = useRef(conns);
-  connsRef.current = conns;
+  useLayoutEffect(() => {
+    connsRef.current = conns;
+  }, [conns]);
   const connsKey = conns.map((conn) => conn.url).join('\n');
   useEffect(() => {
     if (connsKey === '') return;
@@ -381,16 +386,18 @@ function useAddressReach(conn: GatewayConn | null): Record<string, AddressReach>
       const ctrl = new AbortController();
       const deadline = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
       inFlight.add(ctrl);
-      try {
-        return await new GatewayClient({ url, token }).ping(ctrl.signal);
-      } catch (cause) {
-        // Reachable-but-unauthorized still proves the address routes here; only a
-        // transport failure means the address is unusable from this device.
-        return cause instanceof GatewayError;
-      } finally {
+      return (async () => {
+        try {
+          return await new GatewayClient({ url, token }).ping(ctrl.signal);
+        } catch (cause) {
+          // Reachable-but-unauthorized still proves the address routes here; only a
+          // transport failure means the address is unusable from this device.
+          return cause instanceof GatewayError;
+        }
+      })().finally(() => {
         clearTimeout(deadline);
         inFlight.delete(ctrl);
-      }
+      });
     };
 
     void Promise.all(
@@ -1227,7 +1234,7 @@ export function AddMachine({
           : current,
       );
 
-    try {
+    const pair = async () => {
       const { chosen, unauthorized } = await bestReachable(base, candidates, report, ctrl.signal);
       // Stop means STOP, and the banner promises nothing was saved. Aborting the
       // run settles whatever was still in flight, so an address that had already
@@ -1267,13 +1274,14 @@ export function AddMachine({
             ? `Can't reach ${candidates.map(hostOf).join(' or ')}. Check you're on the same network/Tailscale and that vis is running there.`
             : `Can't reach ${hostOf(conn.url)}. Check the URL, that you're on the same network/Tailscale, and that vis is running on that machine.`,
       });
-    } catch (e) {
+    };
+    await pair().catch((e: unknown) => {
       setMsg({ kind: 'err', text: `Can't reach ${hostOf(conn.url)}: ${(e as Error).message}` });
-    } finally {
+    }).finally(() => {
       if (stopRef.current === ctrl) stopRef.current = null;
       setRun(null);
       setBusy(false);
-    }
+    });
   }
 
   // A pairing link carries its own token; a typed address may skip the scheme,

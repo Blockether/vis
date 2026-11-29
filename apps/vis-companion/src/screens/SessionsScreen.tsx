@@ -24,7 +24,6 @@ import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
   ProjectGroup,
-  creationKey,
   type ProjectActions,
   type ProjectPicking,
   type ProjectCreation,
@@ -103,6 +102,7 @@ import {
   type FleetMachine,
   type ProjectGroupView,
 } from '../lib/fleet';
+import { creationKey } from './sessions/creation-key';
 
 const SESSION_LIST_EVENTS = new Set([
   'turn.started',
@@ -373,6 +373,25 @@ interface Props {
   share?: SharedPayload | null;
   /** Throw the parked share away, staged files included. */
   onDiscardShare?: () => void;
+}
+
+async function deleteOtherSessions(api: GatewayClient, ids: string[], gone: string[], kept: string[]) {
+  for (const sid of ids) {
+    try {
+      await api.deleteSession(sid);
+      gone.push(sid);
+    } catch {
+      kept.push(sid);
+    }
+  }
+}
+
+function hasGoodSnapshot(machine: FleetMachine | undefined) {
+  return machine?.answered && machine.error === null;
+}
+
+function outageChanged(held: FleetMachine | undefined, failure: string, isHidden: boolean) {
+  return held?.error !== failure || held.isRemembered || held.isHidden !== isHidden;
 }
 
 export function SessionsScreen({
@@ -648,103 +667,112 @@ export function SessionsScreen({
         searchSilentRef.current.delete(key);
         clearMachineOutage(key);
       };
-      try {
-        // A poll that answers with the rows already on screen is NOT NEWS. Patching
-        // anyway handed the list a new fleet array every ten seconds, and every memo
-        // built from it — the scope filter, the sort, the project grouping, the pager
-        // — re-ran under a reader who was only reading.
-        const settle = (rows: Session[]) => {
-          const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
-          const current = rows.flatMap((row) => {
-            const update = updates.get(row.id);
-            if (update === null) {
-              const previous = held?.sessions?.find((session) => session.id === row.id);
-              return previous ? [previous] : [];
-            }
-            const received = update ? { ...row, ...update } : row;
-            const seen = readFloorsRef.current.get(sessionRowKey(conn, row.id));
-            const unread = unreadAfterVisit(received, seen);
-            const nextRow = unread < unreadTurnCount(received)
-              ? { ...received, is_unread: unread > 0, unread_answers: unread }
-              : received;
-            return [nextRow];
-          });
-          const merged = reconcileSessions(held?.sessions ?? null, current);
-          // The stable project totals arrive BESIDE the head window. Adopt both in one
-          // patch so no intermediate frame tallies whichever session pages landed first.
-          const reportedOverview = api.projectsOverview();
-          const overview =
-            reportedOverview && held?.overview && sameOverview(held.overview, reportedOverview)
-              ? held.overview
-              : reportedOverview;
-          // Rows are muted above for visits made here, but the overview counted what the
-          // gateway SERVED: that verdict travels beside the rows it no longer matches.
-          const countedUnread = servedUnread(rows, held?.countedUnread);
-          const countedStopped = servedStopped(rows, held?.countedStopped);
-          if (!quiet) setMachineReads((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
-          if (
-            held &&
-            held.error === null &&
-            held.answered &&
-            merged === held.sessions &&
-            overview === held.overview &&
-            countedUnread === held.countedUnread &&
-            countedStopped === held.countedStopped
-          )
-            return;
-          patchMachine(key, (machine) => ({
-            ...machine,
-            sessions: merged,
-            overview,
-            countedUnread,
-            countedStopped,
-            error: null,
-            answered: true,
-            isRemembered: false,
-            isHidden: false,
-          }));
-        };
-        const next = await api.listSessions(probe?.signal ?? signal);
-        if (signal?.aborted || flight.superseded) return null;
-        // Set insertion order is request order. A newer accepted snapshot supersedes
-        // older reads of this machine, not a later read that is still in flight.
+      // Set insertion order is request order. A newer accepted snapshot supersedes
+      // older reads of this machine, not a later read that is still in flight.
+      const supersedeOlderReads = () => {
         for (const pending of fleetReads.current) {
           if (pending === flight) break;
           if (pending.key === key) pending.superseded = true;
         }
-        alive();
-        settle(next);
-        return null;
-      } catch (cause) {
-        if (signal?.aborted || flight.superseded) return null;
-        const failure =
-          probe?.signal.aborted && silence !== null ? silence : (cause as Error).message;
-        const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
-        const misses = rememberMachineOutage(key, failure);
-        // Keep a previously active list through one miss, but save every failed attempt.
-        if (misses < OUTAGE_CONFIRMING_MISSES && held?.answered && held.error === null)
+      };
+      const requestSignal = probe?.signal ?? signal;
+      const cancelled = () => signal?.aborted || flight.superseded;
+      const failureMessage = (cause: unknown) =>
+        probe?.signal.aborted && silence !== null ? silence : (cause as Error).message;
+      return (async () => {
+        try {
+          // A poll that answers with the rows already on screen is NOT NEWS. Patching
+          // anyway handed the list a new fleet array every ten seconds, and every memo
+          // built from it — the scope filter, the sort, the project grouping, the pager
+          // — re-ran under a reader who was only reading.
+          const settle = (rows: Session[]) => {
+            const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
+            const current = rows.flatMap((row) => {
+              const update = updates.get(row.id);
+              if (update === null) {
+                const previous = held?.sessions?.find((session) => session.id === row.id);
+                return previous ? [previous] : [];
+              }
+              const received = update ? { ...row, ...update } : row;
+              const seen = readFloorsRef.current.get(sessionRowKey(conn, row.id));
+              const unread = unreadAfterVisit(received, seen);
+              const nextRow = unread < unreadTurnCount(received)
+                ? { ...received, is_unread: unread > 0, unread_answers: unread }
+                : received;
+              return [nextRow];
+            });
+            const merged = reconcileSessions(held?.sessions ?? null, current);
+            // The stable project totals arrive BESIDE the head window. Adopt both in one
+            // patch so no intermediate frame tallies whichever session pages landed first.
+            const reportedOverview = api.projectsOverview();
+            const overview =
+              reportedOverview && held?.overview && sameOverview(held.overview, reportedOverview)
+                ? held.overview
+                : reportedOverview;
+            // Rows are muted above for visits made here, but the overview counted what the
+            // gateway SERVED: that verdict travels beside the rows it no longer matches.
+            const countedUnread = servedUnread(rows, held?.countedUnread);
+            const countedStopped = servedStopped(rows, held?.countedStopped);
+            if (!quiet) setMachineReads((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
+            if (
+              held &&
+              held.error === null &&
+              held.answered &&
+              merged === held.sessions &&
+              overview === held.overview &&
+              countedUnread === held.countedUnread &&
+              countedStopped === held.countedStopped
+            )
+              return;
+            patchMachine(key, (machine) => ({
+              ...machine,
+              sessions: merged,
+              overview,
+              countedUnread,
+              countedStopped,
+              error: null,
+              answered: true,
+              isRemembered: false,
+              isHidden: false,
+            }));
+          };
+          const next = await api.listSessions(requestSignal);
+          if (cancelled()) return null;
+          supersedeOlderReads();
+          alive();
+          settle(next);
+          return null;
+        } catch (cause) {
+          if (cancelled()) return null;
+          const failure = failureMessage(cause);
+          const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
+          const misses = rememberMachineOutage(key, failure);
+          // Keep a previously active list through one miss, but save every failed attempt.
+          if (misses < OUTAGE_CONFIRMING_MISSES) {
+            if (hasGoodSnapshot(held)) return failure;
+          }
+          const isHidden = isMachineHidden(key);
+          // A FAILURE THAT SAYS NOTHING NEW IS NOT NEWS EITHER (same rule as `settle`).
+          // Re-patching an unchanged verdict handed the list a new fleet array on every
+          // poll — and with it a re-anchored scroll position and every memo built from the
+          // fleet — for a machine that has not been on screen since it went dark.
+          // A REMEMBERED failure is not this same verdict: this read is what CONFIRMS the
+          // darkness in THIS run, and the shell's offline gate waits for exactly that.
+          if (outageChanged(held, failure, isHidden))
+            patchMachine(key, (machine) => ({
+              ...machine,
+              error: failure,
+              answered: false,
+              isRemembered: false,
+              isHidden,
+            }));
           return failure;
-        const isHidden = isMachineHidden(key);
-        // A FAILURE THAT SAYS NOTHING NEW IS NOT NEWS EITHER (same rule as `settle`).
-        // Re-patching an unchanged verdict handed the list a new fleet array on every
-        // poll — and with it a re-anchored scroll position and every memo built from the
-        // fleet — for a machine that has not been on screen since it went dark.
-        // A REMEMBERED failure is not this same verdict: this read is what CONFIRMS the
-        // darkness in THIS run, and the shell's offline gate waits for exactly that.
-        if (held?.error !== failure || held.isRemembered || held.isHidden !== isHidden)
-          patchMachine(key, (machine) => ({
-            ...machine,
-            error: failure,
-            answered: false,
-            isRemembered: false,
-            isHidden,
-          }));
-        return failure;
-      } finally {
+        }
+      })().finally(() => {
         fleetReads.current.delete(flight);
         if (giveUp !== undefined) window.clearTimeout(giveUp);
         signal?.removeEventListener('abort', cancel);
-      }
+      });
     },
     [patchMachine],
   );
@@ -885,7 +913,7 @@ export function SessionsScreen({
       const unconfirmed = (conn: GatewayConn) =>
         machinesRef.current.find((machine) => machineKey(machine.conn) === machineKey(conn))
           ?.answered !== true;
-      try {
+      await (async () => {
         do {
           // Read an event's own gateway, also when the event arrives during a partial poll.
           const queued = background ? new Set(gatewayRefreshes.current) : null;
@@ -903,9 +931,9 @@ export function SessionsScreen({
           // A terminal or reconnect during a slow poll still needs one fresh read.
           // Ordinary timer ticks remain droppable, and every response can paint.
         } while (background && gatewayRefreshes.current.size > 0 && !signal?.aborted);
-      } finally {
+      })().finally(() => {
         if (background) pollStartedAt.current = null;
-      }
+      });
     },
     [loadMachine, reconnectMachine],
   );
@@ -1385,24 +1413,22 @@ export function SessionsScreen({
       };
       update((previous) => ({ ...previous, paging: true, pageError: false }));
       void (async () => {
-        try {
-          const page = await readSearchPage(clientFor(conn), live.needle ?? '', controller.signal, {
-            ...searchFilter.request(key), after: cursor,
-          });
-          if (page === null) {
-            update((previous) => ({ ...previous, paging: false, pageError: true }));
-            return;
-          }
-          update((previous) => ({
-            ...previous,
-            rows: [...new Map([...previous.rows, ...page.sessions].map((row) => [row.id, row])).values()],
-            matches: [...new Map([...previous.matches, ...page.matches].map((match) => [match.sessionId, match])).values()],
-            total: page.total, nextCursor: page.nextCursor, paging: false, pageError: false,
-          }));
-        } finally {
-          searchPagesRef.current.delete(flight);
+        const page = await readSearchPage(clientFor(conn), live.needle ?? '', controller.signal, {
+          ...searchFilter.request(key), after: cursor,
+        });
+        if (page === null) {
+          update((previous) => ({ ...previous, paging: false, pageError: true }));
+          return;
         }
-      })();
+        update((previous) => ({
+          ...previous,
+          rows: [...new Map([...previous.rows, ...page.sessions].map((row) => [row.id, row])).values()],
+          matches: [...new Map([...previous.matches, ...page.matches].map((match) => [match.sessionId, match])).values()],
+          total: page.total, nextCursor: page.nextCursor, paging: false, pageError: false,
+        }));
+      })().finally(() => {
+        searchPagesRef.current.delete(flight);
+      });
     }
   };
   const searchAnswered = useMemo(
@@ -1686,9 +1712,8 @@ export function SessionsScreen({
         void load();
       } catch (cause) {
         setCreateError({ key: machineKey(on), message: (cause as Error).message });
-      } finally {
-        setCreating(null);
       }
+      setCreating(null);
     },
     [load, onOpen],
   );
@@ -1812,6 +1837,7 @@ export function SessionsScreen({
     const action = rowAction;
     setActionBusy(true);
     setActionError(null);
+    const ids = action.ids ?? [];
     try {
       // Regression, user report: deleting one session used to end in `load()`, a full
       // walk of every paired machine. The DELETE already names the one row to forget.
@@ -1819,31 +1845,24 @@ export function SessionsScreen({
       const anchor = action.session.id;
       // The confirm stands on the anchor row, so it goes last: a refusal keeps the row
       // and its note, and Yes retries only the sessions that remain.
-      const others = (action.ids ?? []).filter((sid) => sid !== anchor);
+      const others = ids.filter((sid) => sid !== anchor);
       const gone: string[] = [];
       const kept: string[] = [];
-      for (const sid of others) {
-        try {
-          await api.deleteSession(sid);
-          gone.push(sid);
-        } catch {
-          kept.push(sid);
-        }
-      }
+      await deleteOtherSessions(api, others, gone, kept);
       if (kept.length > 0) {
         forgetSessions(action.conn, gone);
         const remaining = { ...action, ids: [anchor, ...kept] };
         setRowAction((current) => (current === action ? remaining : current));
-        throw new Error(`${kept.length} of ${others.length + 1} sessions could not be deleted.`);
+        setActionError(`${kept.length} of ${others.length + 1} sessions could not be deleted.`);
+      } else {
+        await api.deleteSession(anchor);
+        forgetSessions(action.conn, [...gone, anchor]);
+        setRowAction((current) => (current === action ? null : current));
       }
-      await api.deleteSession(anchor);
-      forgetSessions(action.conn, [...gone, anchor]);
-      setRowAction((current) => (current === action ? null : current));
     } catch (cause) {
       setActionError((cause as Error).message);
-    } finally {
-      setActionBusy(false);
     }
+    setActionBusy(false);
   }
 
   // Deleting ONE session is confirmed IN the row, so the confirm has to reach
@@ -1851,7 +1870,9 @@ export function SessionsScreen({
   // closure per paint: that would re-render every row of a 700-row list on
   // every poll.
   const commitRef = useRef<() => void>(() => {});
-  commitRef.current = () => void commitDelete();
+  useLayoutEffect(() => {
+    commitRef.current = () => void commitDelete();
+  });
   const confirmDelete = useCallback(() => commitRef.current(), []);
   const deleting = rowAction?.mode === 'delete' ? rowAction : null;
   // THE OPEN SESSION'S ROW runs the Session verbs of the C-x keys and the palette.
@@ -2608,7 +2629,8 @@ function MachineSections({
               : [],
           groups,
           setRoots: (roots) => setPicks(roots.length > 0 ? { machine: key, roots } : null),
-          anchor: pickAnchor,
+          readAnchor: () => pickAnchor.current,
+          setAnchor: (root) => { pickAnchor.current = root; },
         },
       ];
     }),

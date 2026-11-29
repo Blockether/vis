@@ -42,6 +42,10 @@ import {
 import { SwipeActions } from '../../components/SwipeActions';
 import { FormLabel, SettingsPanel } from './SettingsLayout';
 
+function speechVoiceLabel(voice: SpeechVoice): string {
+  return voice.label ?? voice.id;
+}
+
 /**
  * Voices for one engine, including local recording and file import for cloning engines.
  * A clip is uploaded only after the user confirms its name. Imported voices belong
@@ -50,7 +54,7 @@ import { FormLabel, SettingsPanel } from './SettingsLayout';
 export function VoicesPanel({
   client,
   prefs,
-  engine = prefs.ttsEngine,
+  engine: requestedEngine,
   onChange,
 }: {
   client: GatewayClient;
@@ -58,6 +62,7 @@ export function VoicesPanel({
   engine?: string | null;
   onChange: SaveSpeechPrefs;
 }) {
+  const engine = requestedEngine === undefined ? prefs.ttsEngine : requestedEngine;
   const [catalogue, setCatalogue] = useState<SpeechVoices | null>(null);
   const [isAbsent, setIsAbsent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -119,7 +124,9 @@ export function VoicesPanel({
           signal,
           engine,
         });
-        if (signal?.aborted) return;
+        if (signal) {
+          if (signal.aborted) return;
+        }
         setCatalogue(answer);
         setIsAbsent(false);
         setErr(null);
@@ -168,26 +175,27 @@ export function VoicesPanel({
     const previewVoice = voice?.id ?? null;
     setPlaying({ voice: previewVoice, phase: 'loading' });
     setErr(null);
-    try {
-      const options = { signal: controller.signal, engine };
-      const audio = voice
-        ? await client.speechVoiceSample(voice.id, options)
-        : await client.speakText(null, testText.trim(), {
-            ...options,
-            voice: selectedVoice?.id ?? null,
-          });
-      if (controller.signal.aborted || auditionRef.current !== controller) return;
-      setPlaying({ voice: previewVoice, phase: 'playing' });
-      await speechOutput.playSample(audio);
-    } catch (e) {
-      if (controller.signal.aborted || auditionRef.current !== controller) return;
-      setErr((e as Error).message);
-    } finally {
+    const options = { signal: controller.signal, engine };
+    const sample = () => voice
+      ? client.speechVoiceSample(voice.id, options)
+      : client.speakText(null, testText.trim(), { ...options, voice: selectedVoice?.id ?? null });
+    const cancelled = () => controller.signal.aborted || auditionRef.current !== controller;
+    await (async () => {
+      try {
+        const audio = await sample();
+        if (cancelled()) return;
+        setPlaying({ voice: previewVoice, phase: 'playing' });
+        await speechOutput.playSample(audio);
+      } catch (e) {
+        if (cancelled()) return;
+        setErr((e as Error).message);
+      }
+    })().finally(() => {
       if (auditionRef.current === controller) {
         auditionRef.current = null;
         setPlaying(null);
       }
-    }
+    });
   }
   function chooseClip(file: File | null) {
     setClip(file);
@@ -243,47 +251,45 @@ export function VoicesPanel({
     if (!recorder) return;
     take.recorder = null;
     setRecording('stopping');
-    try {
-      const audio = await recorder.stop();
-      if (recordingRef.current !== take) return;
-      chooseClip(new File([audio], 'My voice.wav', { type: 'audio/wav' }));
-    } catch (e) {
-      if (recordingRef.current !== take) return;
-      setErr(
-        `${e instanceof Error ? e.message : 'Recording could not be saved'}. Record again or import an audio file.`,
-      );
-    } finally {
+    await (async () => {
+      try {
+        const audio = await recorder.stop();
+        if (recordingRef.current !== take) return;
+        chooseClip(new File([audio], 'My voice.wav', { type: 'audio/wav' }));
+      } catch (e) {
+        if (recordingRef.current !== take) return;
+        setErr(
+          `${e instanceof Error ? e.message : 'Recording could not be saved'}. Record again or import an audio file.`,
+        );
+      }
+    })().finally(() => {
       if (recordingRef.current === take) {
         recordingRef.current = null;
         setRecording(null);
       }
-    }
+    });
   }
   async function importClip() {
     if (!clip || !voiceName.trim()) return;
     setPending('import');
     setErr(null);
+    const request = {
+      name: voiceName.trim(),
+      lang: language.trim() || undefined,
+      text: says.trim() || undefined,
+    };
     try {
-      const voice = await client.importSpeechVoice(
-        clip,
-        {
-          name: voiceName.trim(),
-          lang: language.trim() || undefined,
-          text: says.trim() || undefined,
-        },
-        { engine },
-      );
+      const voice = await client.importSpeechVoice(clip, request, { engine });
       chooseClip(null);
-      setNote(`${voice.label ?? voice.id} can speak on this machine now.`);
+      setNote(`${speechVoiceLabel(voice)} can speak on this machine now.`);
       setVoiceName('');
       setLanguage('');
       setSays('');
       await load();
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   async function forget(voice: SpeechVoice) {
@@ -296,12 +302,12 @@ export function VoicesPanel({
       await load();
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   async function prepareVoice(voice: SpeechVoice, isLicenseAccepted: boolean) {
+    const label = speechVoiceLabel(voice);
     setPending(`install:${voice.id}`);
     setErr(null);
     try {
@@ -313,21 +319,18 @@ export function VoicesPanel({
       });
       setConfirmingInstall(null);
       if (state.status === 'failed') {
-        setErr(state.error ?? `Could not download ${voice.label ?? voice.id}.`);
+        if (state.error == null) setErr(`Could not download ${label}.`);
+        else setErr(state.error);
         setNote(null);
       } else {
-        setNote(
-          state.status === 'ready'
-            ? `${voice.label ?? voice.id} is ready.`
-            : `${voice.label ?? voice.id} is downloading.`,
-        );
+        if (state.status === 'ready') setNote(`${label} is ready.`);
+        else setNote(`${label} is downloading.`);
       }
       await load();
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setPending(null);
     }
+    setPending(null);
   }
 
   if (isAbsent) return null;
@@ -984,17 +987,19 @@ export function SpeechEnginesPanel({
     deviceAuditionRef.current = audition;
     setPlayingDeviceVoice(voiceId);
     setErr(null);
-    try {
-      await speechOutput.playDeviceSample(DEVICE_VOICE_SAMPLE, voiceId, prefs.rate);
-    } catch (cause) {
-      if (deviceAuditionRef.current !== audition) return;
-      setErr((cause as Error).message);
-    } finally {
+    await (async () => {
+      try {
+        await speechOutput.playDeviceSample(DEVICE_VOICE_SAMPLE, voiceId, prefs.rate);
+      } catch (cause) {
+        if (deviceAuditionRef.current !== audition) return;
+        setErr((cause as Error).message);
+      }
+    })().finally(() => {
       if (deviceAuditionRef.current === audition) {
         deviceAuditionRef.current = null;
         setPlayingDeviceVoice(undefined);
       }
-    }
+    });
   }
 
   function toggleTtsSettings(engine: string) {
@@ -1010,10 +1015,9 @@ export function SpeechEnginesPanel({
     const busyKey = `${direction}:${engine}`;
     setBusy(busyKey);
     try {
-      const state =
-        direction === 'asr'
-          ? await client.voiceModel({ start: true, engine })
-          : await client.speechModel({ start: true, engine });
+      let state: VoiceModelState;
+      if (direction === 'asr') state = await client.voiceModel({ start: true, engine });
+      else state = await client.speechModel({ start: true, engine });
       const reading: EngineReading = { state, absence: null, error: null };
       if (direction === 'asr') {
         setListening((current) => ({ ...current, [engine]: reading }));
@@ -1031,9 +1035,8 @@ export function SpeechEnginesPanel({
       } else {
         setSpeaking((current) => ({ ...current, [engine]: failed }));
       }
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   }
 
   const asrChoice = asrEngines.find((engine) => engine.id === asrEngine);

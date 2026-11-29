@@ -94,9 +94,8 @@ export function AutomationsWorkspace({
       await action();
     } catch (reason) {
       setError(message(reason));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const refresh = () => {
     setError(null);

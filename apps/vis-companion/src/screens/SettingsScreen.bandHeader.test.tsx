@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IconButton } from '../components/ui';
 import { SettingsBandsOpen, SettingsPanel, SettingsSection } from './settings/SettingsLayout';
 
 afterEach(() => {
   document.body.innerHTML = '';
+  vi.restoreAllMocks();
 });
+
+/** Puts the band named `title` on the page: where its header ends and where its body ends. */
+function placeBand(title: string, headerBottom: number, bodyBottom: number) {
+  const rect = (bottom: number) => ({ top: 0, bottom, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function place(this: Element) {
+    const section = this.closest('section');
+    if (section?.querySelector('[role=heading]')?.textContent !== title) return rect(0);
+    return rect(this === section ? bodyBottom : headerBottom);
+  });
+}
 
 describe('every settings band with a body folds', () => {
   it('starts open where the caller or a search asks for it', () => {
@@ -116,6 +127,8 @@ describe('every settings band with a body folds', () => {
           </SettingsPanel>
         );
       }
+      // The window is 768px tall; the header ends 8px above its bottom.
+      placeBand('Diagnostics', 760, 900);
       render(
         <>
           <SettingsBandsOpen.Provider value>
@@ -129,12 +142,27 @@ describe('every settings band with a body folds', () => {
       expect(revealed).toEqual([]);
       fireEvent.click(screen.getByRole('button', { name: 'Show diagnostics' }));
       expect(screen.getByText('App version')).toBeVisible();
-      expect(revealed).toEqual([['Diagnostics', { block: 'nearest' }]]);
+      expect(revealed).toEqual([['Diagnostics', expect.objectContaining({ block: 'nearest' })]]);
       // Folding it again moves nothing.
       fireEvent.click(screen.getByRole('button', { name: 'Show diagnostics' }));
       expect(revealed).toHaveLength(1);
     } finally {
       Element.prototype.scrollIntoView = scroll;
     }
+  });
+
+  // Reported over General: a band taller than the window moved its header to the top
+  // when its motion ended, so the column jumped up under the reader.
+  it('keeps the column still when the reader already sees the opened body', () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    placeBand('General', 300, 1500);
+    render(
+      <SettingsPanel title="General">
+        <p>Agent name</p>
+      </SettingsPanel>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show General' }));
+    expect(screen.getByText('Agent name')).toBeVisible();
+    expect(scroll).not.toHaveBeenCalled();
   });
 });

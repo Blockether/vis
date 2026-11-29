@@ -143,9 +143,8 @@ export function useSessionExport(notices: Notices): {
       } else await keep({ session, format, blob, ways }, ways[0]!);
     } catch (cause) {
       push({ id, kind: 'err', title, text: exportFailure(cause, format) });
-    } finally {
-      running.current.delete(id);
     }
+    running.current.delete(id);
   };
   const menu = made ? (
     <ChoiceMenu label="Keep the export" heading="The export is ready" at={made.at} onDismiss={drop}>

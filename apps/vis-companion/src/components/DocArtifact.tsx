@@ -334,7 +334,9 @@ export const DocFrame = memo(function DocFrame({
         const page = await (await fetch(url)).blob();
         const bytes = withDocLinkBridge(new Uint8Array(await page.arrayBuffer()));
         if (!alive) return;
-        made = URL.createObjectURL(new Blob([bytes as BlobPart], { type: page.type || mime }));
+        let type = page.type;
+        if (!type) type = mime;
+        made = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
         setBridged({ from: url, url: made });
       } catch {
         // Without the bridge the page still paints; only its links stay inside the frame.

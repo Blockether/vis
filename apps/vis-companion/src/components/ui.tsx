@@ -34,6 +34,7 @@ import {
   createContext,
   forwardRef,
   useContext,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -501,6 +502,41 @@ function clipboardBlob(result: string | Blob, type: string): Blob {
   return typeof result === 'string' ? new Blob([result], { type }) : result;
 }
 
+/** Puts `value` on the clipboard; throws when the browser cannot. Outside the component, so the compiler memoizes `CopyChip`. */
+async function writeClipboard(
+  value: string | ((signal: AbortSignal) => Promise<string | Blob>),
+  type: 'text/plain' | 'image/png',
+  label: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (typeof value === 'string') {
+    await navigator.clipboard.writeText(value);
+  } else if (type === 'image/png' && isNativeShell()) {
+    // A native WebView cannot put a picture on the system clipboard; the plugin can.
+    const picture = await value(signal);
+    signal.throwIfAborted();
+    const { copyImage } = await import('../lib/image-share');
+    await copyImage(clipboardBlob(picture, type), label);
+  } else {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      // WebKit needs write() during the press, before retained history finishes loading.
+      const blob = Promise.resolve().then(async () => {
+        const result = await value(signal);
+        signal.throwIfAborted();
+        return clipboardBlob(result, type);
+      });
+      const write = async () => navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+      await Promise.all([blob, write()]);
+    } else if (type !== 'text/plain') {
+      throw new Error('Image copying is not supported by this browser.');
+    } else {
+      const result = await value(signal);
+      signal.throwIfAborted();
+      await navigator.clipboard.writeText(typeof result === 'string' ? result : await result.text());
+    }
+  }
+}
+
 /**
  * Copies a value without activating the surrounding header or disclosure.
  * Without children, uses the app's quiet icon button and a checkmark on success.
@@ -563,48 +599,24 @@ export function CopyChip({
     setIsCopying(true);
     setError('');
     onError?.('');
-    try {
-      if (typeof value === 'string') {
-        await navigator.clipboard.writeText(value);
-      } else if (type === 'image/png' && isNativeShell()) {
-        // A native WebView cannot put a picture on the system clipboard; the plugin can.
-        const picture = await value(controller.signal);
-        controller.signal.throwIfAborted();
-        const { copyImage } = await import('../lib/image-share');
-        await copyImage(clipboardBlob(picture, type), label);
-      } else {
-        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-          // WebKit needs write() during the press, before retained history finishes loading.
-          const blob = Promise.resolve().then(async () => {
-            const result = await value(controller.signal);
-            controller.signal.throwIfAborted();
-            return clipboardBlob(result, type);
-          });
-          const write = async () => navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
-          await Promise.all([blob, write()]);
-        } else if (type !== 'text/plain') {
-          throw new Error('Image copying is not supported by this browser.');
-        } else {
-          const result = await value(controller.signal);
-          controller.signal.throwIfAborted();
-          await navigator.clipboard.writeText(typeof result === 'string' ? result : await result.text());
+    await writeClipboard(value, type, label, controller.signal).then(
+      () => {
+        if (controller.signal.aborted) return;
+        setIsCopied(true);
+        reset.current = window.setTimeout(() => setIsCopied(false), 1_500);
+      },
+      (cause: unknown) => {
+        if (!controller.signal.aborted) {
+          const message = cause instanceof Error ? cause.message : 'Clipboard unavailable.';
+          setError(message);
+          onError?.(message);
+          controller.abort();
         }
-      }
-      if (controller.signal.aborted) return;
-      setIsCopied(true);
-      reset.current = window.setTimeout(() => setIsCopied(false), 1_500);
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        const message = cause instanceof Error ? cause.message : 'Clipboard unavailable.';
-        setError(message);
-        onError?.(message);
-        controller.abort();
-      }
-    } finally {
-      if (pending.current === controller) {
-        pending.current = null;
-        setIsCopying(false);
-      }
+      },
+    );
+    if (pending.current === controller) {
+      pending.current = null;
+      setIsCopying(false);
     }
   }
   const tapPress = useTapPress(copy, isCopying);
@@ -1301,26 +1313,90 @@ export function ViewSection({ label, description, icon, children }: {
 }
 
 /**
- * THE ONE MOTION OF A FOLD. A chevron's body grows from its top and shrinks back, with
- * the curve of the team and session folds, so a press shows motion, not a jump. The body
- * mounts at its open and leaves when the close motion ends. While it closes it is inert,
- * and `invisible` takes it out of the page only when the motion ends.
- * `isKept` holds a closed body mounted and hides it at once: a machine that goes offline
- * keeps its running sign-in. `onOpened` runs when the open motion ends.
+ * THE ONE MOTION OF A FOLD. A chevron's body grows from its top and shrinks back, so a
+ * press shows motion, not a jump. The body mounts at its open and leaves when the close
+ * motion ends; while it closes it is inert. `isKept` holds a closed body mounted and
+ * hides it at once: a machine that goes offline keeps its running sign-in. `onOpened`
+ * runs when the open motion ends.
+ *
+ * The height is an animation, not a transition of the layout, so rows that arrive while
+ * it runs (a project's first page, a team's agents) cannot make it jump: the motion turns
+ * toward the new height from where it stands. Rows that arrive within `FOLD_SETTLE_MS` of
+ * the open grow the same way. Later growth, such as streamed output, is not delayed.
  */
+const FOLD_MS = 200;
+const FOLD_EASE = 'cubic-bezier(0.22,0.61,0.36,1)';
+const FOLD_SETTLE_MS = 1000;
+
 export function Fold({ isOpen, id, isKept = false, className = '', onOpened, children }: {
   isOpen: boolean; id?: string; isKept?: boolean; className?: string; onOpened?: () => void;
   /** A function renders only while the body is mounted. */
   children: ReactNode | (() => ReactNode);
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const motion = useRef<Animation | null>(null);
+  const wasOpen = useRef(isOpen);
   const [isMounted, setMounted] = useState(isOpen);
   if (isOpen && !isMounted) setMounted(true);
-  // A close without motion (reduced motion, or no style engine) has no transition end.
+  // The latest callback, so a new one each render does not restart the motion or its window.
+  const opened = useRef(onOpened);
+  useLayoutEffect(() => {
+    opened.current = onOpened;
+  });
+  // Moves the fold from the height on screen to `to`, and ends where the layout says.
+  const move = useCallback((start: number, end: number, isOpening: boolean) => {
+    const fold = ref.current;
+    motion.current?.cancel();
+    motion.current = null;
+    if (!fold || typeof fold.animate !== 'function') return false;
+    // Only the part on screen moves. A tall body under the window edge snaps there unseen,
+    // so its visible rows take the whole motion instead of one frame.
+    const seen = Math.max(0, (fold.ownerDocument.defaultView?.innerHeight ?? Infinity) - fold.getBoundingClientRect().top);
+    const from = Math.min(start, seen);
+    const to = Math.min(end, seen);
+    if (Math.abs(to - from) < 1) return false;
+    if (fold.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+    const animation = fold.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: FOLD_MS, easing: FOLD_EASE });
+    motion.current = animation;
+    animation.addEventListener('finish', () => {
+      if (motion.current !== animation) return;
+      motion.current = null;
+      if (isOpening) opened.current?.();
+      else setMounted(false);
+    });
+    return true;
+  }, []);
+  useLayoutEffect(() => {
+    const fold = ref.current;
+    const body = bodyRef.current;
+    if (!fold || !body || wasOpen.current === isOpen) return;
+    wasOpen.current = isOpen;
+    const full = body.getBoundingClientRect().height;
+    // A running motion holds the height on screen; without one, the fold was at rest.
+    const from = motion.current ? fold.getBoundingClientRect().height : isOpen ? 0 : full;
+    if (!move(from, isOpen ? full : 0, isOpen)) {
+      if (isOpen) opened.current?.();
+      else setMounted(false);
+    }
+  }, [isOpen, move]);
   useEffect(() => {
-    if (isOpen || !isMounted || ref.current?.getAnimations?.().length) return;
-    setMounted(false);
-  }, [isOpen, isMounted]);
+    const fold = ref.current;
+    const body = bodyRef.current;
+    if (!isOpen || !fold || !body || typeof ResizeObserver === 'undefined') return;
+    const openedAt = performance.now();
+    let height = body.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() => {
+      const next = body.getBoundingClientRect().height;
+      const isSettling = performance.now() - openedAt < FOLD_SETTLE_MS;
+      if (Math.abs(next - height) >= 1 && (motion.current || (isSettling && next > height))) {
+        move(fold.getBoundingClientRect().height, next, true);
+      }
+      height = next;
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [isOpen, move]);
   const isShown = isMounted || isKept;
   return (
     <div
@@ -1329,18 +1405,10 @@ export function Fold({ isOpen, id, isKept = false, className = '', onOpened, chi
       aria-hidden={!isOpen}
       inert={!isOpen}
       hidden={!isOpen && isKept}
-      className={`grid transition-[grid-template-rows,visibility] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)] motion-reduce:transition-none ${
-        isOpen ? 'grid-rows-[1fr]' : 'invisible grid-rows-[0fr]'
-      }`}
-      onTransitionEnd={(event) => {
-        if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return;
-        if (isOpen) onOpened?.();
-        else setMounted(false);
-      }}
+      // `clip`, not `hidden`: a sticky heading inside still sticks to the page's scroller.
+      className={`overflow-clip ${isOpen ? '' : 'h-0'}`}
     >
-      <div className="min-h-0 overflow-hidden">
-        <div className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>
-      </div>
+      <div ref={bodyRef} className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>
     </div>
   );
 }

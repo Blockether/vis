@@ -51,7 +51,7 @@ import {
   TrashIcon,
   UploadIcon,
 } from '../../components/icons';
-import { Button, IconButton, Input, LoadMore, TextButton } from '../../components/ui';
+import { Button, Fold, IconButton, Input, LoadMore, TextButton } from '../../components/ui';
 import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
 import {
   draftMessageKey,
@@ -98,6 +98,7 @@ import type {
 import { unreadAfterVisit } from '../../lib/unread';
 import { isKeyboardInputElement } from '../../lib/viewport';
 import { SHELF_ROWS, nestAgentSessions, shelfRows, type NestedSession } from './agent-nesting';
+import { creationKey } from './creation-key';
 
 /** Where inside the group sheet the reader is standing (`ProjectGroup`). */
 type MenuStep =
@@ -426,10 +427,9 @@ function NameField({
           : 'That did not reach the machine. Try again.',
       );
       requestAnimationFrame(() => inputRef.current?.focus());
-    } finally {
-      saving.current = false;
-      setBusy(false);
     }
+    saving.current = false;
+    setBusy(false);
   };
   return (
     <span className="flex min-w-0 flex-1 flex-col justify-center py-1.5">
@@ -688,18 +688,11 @@ export type ProjectPicking = {
   /** Replace the selection; an empty list ends it. */
   setRoots: (roots: string[]) => void;
   /** The root that a Shift click extends from. */
-  anchor: { current: string | null };
+  readAnchor: () => string | null;
+  setAnchor: (root: string | null) => void;
 };
 
 const NO_ROOTS: readonly string[] = [];
-
-/**
- * Which plus is busy: one machine's project, and the band inside it when the reader
- * started the session on a group rather than on the project header.
- */
-export function creationKey(base: string, root: string, groupId?: string): string {
-  return groupId ? `${base}\u0000${root}\u0000${groupId}` : `${base}\u0000${root}`;
-}
 
 // A page whose read has not answered yet paints nothing rather than rows from
 // another place in the project (`ProjectGroup`).
@@ -1014,6 +1007,25 @@ export const ProjectGroup = memo(function ProjectGroup({
           read: groupsRead,
         });
     }
+    const answersWall = !readGroupsAside && !after;
+    const noteWall = (page: SessionGroupPage | null | undefined) => {
+      answerWall(page ?? null, archived, bandOffset, groupsRead);
+      noteRefresh('page', groupsRead);
+    };
+    const readAhead = async (startAt: number, nextCursor: string) => {
+      let at = startAt;
+      let cursor = nextCursor;
+      for (let ahead = 0; isVisible && ahead < PAGES_AHEAD && cursor; ahead += 1) {
+        const next = await api.listProjectPage(
+          root, pageSize, cursor, pins.current, control.signal, false, archived, bandWindow,
+        );
+        if (!live) return;
+        if (next.rows.length === 0) break;
+        if (next.nextCursor) cursors.current.set(at + next.rows.length, next.nextCursor);
+        at += next.rows.length;
+        cursor = next.nextCursor;
+      }
+    };
     void (async () => {
       try {
         const answer = await api.listProjectPage(
@@ -1046,32 +1058,10 @@ export const ProjectGroup = memo(function ProjectGroup({
           view: archived,
           read: groupsRead,
         }));
-        if (!readGroupsAside && !after) {
-          answerWall(answer.groupPage ?? null, archived, bandOffset, groupsRead);
-          noteRefresh('page', groupsRead);
-        }
-        // Behind the answer, never beside it: the reader's own page is never waiting on
-        // a read taken for a page they have not asked for. A project that has ended
-        // (`nextCursor === ''`) is not read past.
-        let at = from + answer.rows.length;
-        let cursor = answer.nextCursor;
-        for (let ahead = 0; isVisible && ahead < PAGES_AHEAD && cursor; ahead += 1) {
-          const next = await api.listProjectPage(
-            root,
-            pageSize,
-            cursor,
-            pins.current,
-            control.signal,
-            false,
-            archived,
-            bandWindow,
-          );
-          if (!live) return;
-          if (next.rows.length === 0) break;
-          if (next.nextCursor) cursors.current.set(at + next.rows.length, next.nextCursor);
-          at += next.rows.length;
-          cursor = next.nextCursor;
-        }
+        if (answersWall) noteWall(answer.groupPage);
+        // Behind the answer, never beside it: a read for a page they have not asked for
+        // must not hold up the visible page.
+        await readAhead(from + answer.rows.length, answer.nextCursor);
       } catch {
         // A read that failed, or one this effect replaced, leaves the page already
         // on screen standing: an unreachable machine is said once, by its own band.
@@ -1508,8 +1498,10 @@ export const ProjectGroup = memo(function ProjectGroup({
   const [groupFolds, setGroupFolds] = useState<Record<string, boolean>>({});
   // How many rows each shelf paints; more only when the reader asks (`SHELF_ROWS`).
   const [shelfLimits, setShelfLimits] = useState<Record<string, number>>({});
+  // A GROUP STARTS FOLDED. Opening a project shows its group names, not every filed row:
+  // the reader opens the group they came for. A fold the reader chose is kept per device.
   const isGroupOpen = (gid: string) =>
-    groupFolds[gid] ?? readProjectFold(groupFoldKey(machineKey(conn), root, gid)) ?? true;
+    groupFolds[gid] ?? readProjectFold(groupFoldKey(machineKey(conn), root, gid)) ?? false;
   const foldGroup = (gid: string, open: boolean) => {
     if (!open) {
       // Folding hides only this band's rows; a selection in another band stays put.
@@ -1543,6 +1535,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     page, groupPage, pageSize, needle, archived, groupArchived, isShowing,
   ]);
   const anchor = useRef<{ id: string; scope: string } | null>(null);
+  const clearAnchor = () => { anchor.current = null; };
   const [selection, setSelection] = useState<{ scope: string; ids: string[] } | null>(null);
   const selectedIds = selection?.scope === selectionScope
     ? visibleIds.filter((id) => selection.ids.includes(id))
@@ -1556,30 +1549,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   const clearPicks = () => {
     if (picking && picking.roots.length > 0) picking.setRoots([]);
   };
-  useEffect(() => {
-    if (!hasPicks) return;
-    setSelection(null);
-    anchor.current = null;
-  }, [hasPicks]);
-  useEffect(() => {
-    if (selectedIds.length === 0) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setSelection(null);
-        anchor.current = null;
-        return;
-      }
-      // Delete, or the Mac delete key (Backspace), asks to delete the whole selection.
-      // A key typed into a field still edits that field.
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isKeyboardInputElement(event.target as Element | null)) return;
-      if (latestDeleteSelection.current()) event.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectedIds.length]);
+
   // A SEARCH PREVIEWS BEFORE IT OPENS. The pane beside the list shows one row's matching
   // messages: a press on another row moves the pane to it, and a press on the row it
   // already shows opens that session. The terminal switcher does the same with its
@@ -1660,9 +1630,32 @@ export const ProjectGroup = memo(function ProjectGroup({
     latestDeleteSelection.current = deleteSelection;
     latestBatchDelete.current = requestBatchDelete;
   });
-  const onRowSelectionClick = useCallback(
-    (id: string, event: MouseEvent<HTMLButtonElement>) => latestSelectionClick.current(id, event),
-    [],
+  useEffect(() => {
+    if (!hasPicks) return;
+    setSelection(null);
+    clearAnchor();
+  }, [hasPicks]);
+  useEffect(() => {
+    if (selectedIds.length === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSelection(null);
+        clearAnchor();
+        return;
+      }
+      // Delete, or the Mac delete key (Backspace), asks to delete the whole selection.
+      // A key typed into a field still edits that field.
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isKeyboardInputElement(event.target as Element | null)) return;
+      if (latestDeleteSelection.current()) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedIds.length]);
+  const [onRowSelectionClick] = useState(
+    () => (id: string, event: MouseEvent<HTMLButtonElement>) => latestSelectionClick.current(id, event),
   );
   // Group names edit in their bands; the sheet holds only actions that need a choice.
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
@@ -1724,9 +1717,8 @@ export const ProjectGroup = memo(function ProjectGroup({
             ? 'This project already has a group with that name.'
             : 'That did not reach the machine. Try again.',
       );
-    } finally {
-      setIsBusy(false);
     }
+    setIsBusy(false);
   };
   // Deleting a group answers what becomes of its sessions; the menu returns to its root.
   const deleteGroup = (id: string, sessions: 'detach' | 'with-sessions') =>
@@ -1744,34 +1736,36 @@ export const ProjectGroup = memo(function ProjectGroup({
   const archiveAll = async (dryRun: boolean, ids?: string[]) => {
     setIsBusy(true);
     setFailure(null);
-    try {
-      const scope = ids ? { ids } : { root, loose: true };
-      const done = await getClient(conn).archiveSessions(scope, dryRun);
-      if (dryRun) {
-        goTo({ kind: 'archive-all', ids, count: done.archived.length, working: done.working.length });
-        return;
-      }
-      // Hold the rows as archived until the list reads them again, as one row's Archive does.
-      const gone = new Set(done.archived);
-      const at = Date.now();
-      setRefiled((held) => {
-        const next = new Map(held);
-        for (const row of [...sessions, ...painted]) {
-          if (gone.has(row.id)) next.set(row.id, { ...row, archived_at: at });
+    const scope = ids ? { ids } : { root, loose: true };
+    await (async () => {
+      try {
+        const done = await getClient(conn).archiveSessions(scope, dryRun);
+        if (dryRun) {
+          goTo({ kind: 'archive-all', ids, count: done.archived.length, working: done.working.length });
+          return;
         }
-        return next;
-      });
-      setGroupsRead((read) => read + 1);
-      if (done.working.length > 0) {
-        goTo({ kind: 'archived-all', archived: done.archived.length, working: done.working.length });
-      } else {
-        setMenu(null);
+        // Hold the rows as archived until the list reads them again, as one row's Archive does.
+        const gone = new Set(done.archived);
+        const at = Date.now();
+        setRefiled((held) => {
+          const next = new Map(held);
+          for (const row of [...sessions, ...painted]) {
+            if (gone.has(row.id)) next.set(row.id, { ...row, archived_at: at });
+          }
+          return next;
+        });
+        setGroupsRead((read) => read + 1);
+        if (done.working.length > 0) {
+          goTo({ kind: 'archived-all', archived: done.archived.length, working: done.working.length });
+        } else {
+          setMenu(null);
+        }
+      } catch {
+        setFailure('That did not reach the machine. Try again.');
       }
-    } catch {
-      setFailure('That did not reach the machine. Try again.');
-    } finally {
+    })().finally(() => {
       setIsBusy(false);
-    }
+    });
   };
   // A project's verbs run on the screen that holds its machine. A refusal stays in this
   // sheet; a partial delete says how many sessions stayed.
@@ -1793,9 +1787,8 @@ export const ProjectGroup = memo(function ProjectGroup({
             ? failed.message
             : 'That did not reach the machine. Try again.',
       );
-    } finally {
-      setIsBusy(false);
     }
+    setIsBusy(false);
   };
   // SELECTING PROJECTS. Shift or Command (Control off Apple) on the header selects it like a
   // session row; a plain click folds it and ends the selection. Delete asks once, on the
@@ -1813,7 +1806,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     const order = picking.groups.map((one) => one.root);
     if ((isApple ? event.metaKey : event.ctrlKey) && !event.shiftKey) {
       event.preventDefault();
-      picking.anchor.current = root;
+      picking.setAnchor(root);
       const next = new Set(picking.roots);
       if (next.has(root)) next.delete(root);
       else next.add(root);
@@ -1824,13 +1817,14 @@ export const ProjectGroup = memo(function ProjectGroup({
       event.preventDefault();
       const end = order.indexOf(root);
       if (end < 0) return true;
-      const start = picking.anchor.current ? order.indexOf(picking.anchor.current) : -1;
+      const first = picking.readAnchor();
+      const start = first ? order.indexOf(first) : -1;
       const from = start < 0 ? end : start;
-      if (start < 0) picking.anchor.current = root;
+      if (start < 0) picking.setAnchor(root);
       picking.setRoots(order.slice(Math.min(from, end), Math.max(from, end) + 1));
       return true;
     }
-    picking.anchor.current = root;
+    picking.setAnchor(root);
     clearPicks();
     return false;
   };
@@ -1867,7 +1861,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       if (event.key === 'Escape') {
         event.preventDefault();
         picking.setRoots([]);
-        picking.anchor.current = null;
+        picking.setAnchor(null);
         return;
       }
       // Delete, or the Mac delete key (Backspace). A key typed into a field still edits it.
@@ -1895,42 +1889,39 @@ export const ProjectGroup = memo(function ProjectGroup({
   // band it left stops painting it without waiting for a poll.
   // A row's own Archive inside a held selection puts every selected session away. The
   // other rows go first; a refusal keeps the clicked row, its note and the refused rows.
-  const archiveSession = useMemo(() => {
-    const putAway = rowActions.commands.archive;
-    if (!putAway) return undefined;
+  const putAway = rowActions.commands.archive;
+  const archiveSelected = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     const one = async (session: Session, rowConn: GatewayConn, away: boolean) => {
       const moved = await putAway(session, rowConn, away);
       setRefiled((held) => new Map(held).set(moved.id, moved));
       return moved;
     };
-    return async (session: Session, rowConn: GatewayConn, away: boolean) => {
-      const held = latestSelectedIds.current;
-      const others = held.length > 1 && held.includes(session.id)
-        ? latestPainted.current.filter(
-            (row) => row.id !== session.id && held.includes(row.id) && sessionIsArchived(row) !== away,
-          )
-        : [];
-      // An archive changes the project's page and its count (#387). Read both again after the
-      // batch, also after a refusal, so that the rows below move up without a poll.
-      try {
-        let failed = 0;
-        for (const row of others) {
-          try {
-            await one(row, rowConn, away);
-          } catch {
-            failed += 1;
-          }
+    const held = latestSelectedIds.current;
+    const others = held.length > 1 && held.includes(session.id)
+      ? latestPainted.current.filter(
+          (row) => row.id !== session.id && held.includes(row.id) && sessionIsArchived(row) !== away,
+        )
+      : [];
+    // An archive changes the project's page and its count (#387). Read both again after the
+    // batch, also after a refusal, so that the rows below move up without a poll.
+    return (async () => {
+      let failed = 0;
+      for (const row of others) {
+        try {
+          await one(row, rowConn, away);
+        } catch {
+          failed += 1;
         }
-        if (failed > 0) {
-          const verb = away ? 'archived' : 'unarchived';
-          throw new Error(`${failed} of ${others.length + 1} sessions could not be ${verb}.`);
-        }
-        return await one(session, rowConn, away);
-      } finally {
-        setGroupsRead((read) => read + 1);
       }
-    };
-  }, [rowActions.commands.archive]);
+      if (failed > 0) {
+        const verb = away ? 'archived' : 'unarchived';
+        throw new Error(`${failed} of ${others.length + 1} sessions could not be ${verb}.`);
+      }
+      return await one(session, rowConn, away);
+    })().finally(() => {
+      setGroupsRead((read) => read + 1);
+    });
+  } : undefined;
   // The row's Move action opens the same anchored popup on a phone and a desktop.
   const [moveMenu, setMoveMenu] = useState<{ id: string; at: MenuPosition } | null>(null);
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
@@ -1952,10 +1943,9 @@ export const ProjectGroup = memo(function ProjectGroup({
     } catch {
       setMoveFailure('That did not reach the machine. Try again.');
       requestAnimationFrame(() => moveChoicesRef.current?.querySelector('button')?.focus());
-    } finally {
-      moving.current = false;
-      setMoveBusy(false);
     }
+    moving.current = false;
+    setMoveBusy(false);
   };
   // One session's row, wherever it stands: inside a group's area, or under the
   // project itself with everything nobody filed. A drop onto either area runs the
@@ -1976,7 +1966,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     setDropFailure(null);
     const completed = new Set(unique.filter((id) => (known.get(id)!.group_id ?? null) === gid));
     let failed = 0;
-    try {
+    await (async () => {
       for (const session of moving) {
         try {
           await assignGroup(session, gid);
@@ -1987,7 +1977,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       }
       // Keep a successful visible move selected. A partial failure keeps only the
       // failed rows for retry; a closed destination cannot display moved rows.
-      const targetOpen = gid === null || (readProjectFold(groupFoldKey(machineKey(conn), root, gid)) ?? true);
+      const targetOpen = gid === null || isGroupOpen(gid);
       if (completed.size > 0 && (failed > 0 || !targetOpen)) {
         setSelection((held) => {
           if (!held || held.scope !== selectionScope) return held;
@@ -1998,24 +1988,41 @@ export const ProjectGroup = memo(function ProjectGroup({
       if (completed.size > unique.length - moving.length) setGroupsRead((read) => read + 1);
       if (failed > 0)
         setDropFailure(`${failed} of ${moving.length} sessions could not be moved. Try again.`);
-    } finally {
+    })().finally(() => {
       dropping.current = false;
-    }
+    });
   };
   const retainTranscript = useCallback(
     (rowConn: GatewayConn, session: Session) => getClient(rowConn).retainTranscript(session),
     [getClient],
   );
-  const retain = isVisible && isShowing ? retainTranscript : undefined;
+  // A fold that closes unmounts its rows, and that releases what they hold. Keying `retain` on
+  // the fold gave every row new commands, so a collapse rendered each row once more first.
+  const retain = isVisible ? retainTranscript : undefined;
   // A row's own Delete inside a held selection asks for the whole selection.
-  const requestDelete = useCallback(
-    (session: Session, target: GatewayConn) => {
-      const held = latestSelectedIds.current;
-      if (held.length > 1 && held.includes(session.id) && latestBatchDelete.current(held, target)) return;
-      rowActions.commands.requestDelete(session, target);
-    },
-    [rowActions.commands],
+  const requestDelete = (session: Session, target: GatewayConn) => {
+    const held = latestSelectedIds.current;
+    if (held.length > 1 && held.includes(session.id) && latestBatchDelete.current(held, target)) return;
+    rowActions.commands.requestDelete(session, target);
+  };
+  // Rows keep their handlers across paging and folds, even without the compiler.
+  const archiveRef = useRef(archiveSelected);
+  const deleteRef = useRef(requestDelete);
+  useLayoutEffect(() => {
+    archiveRef.current = archiveSelected;
+    deleteRef.current = requestDelete;
+  });
+  const [deleteRow] = useState(
+    () => (session: Session, target: GatewayConn) => deleteRef.current(session, target),
   );
+  const [archiveRow] = useState(
+    () => async (session: Session, target: GatewayConn, away: boolean) => {
+      const archive = archiveRef.current;
+      if (!archive) return session;
+      return archive(session, target, away);
+    },
+  );
+  const archiveSession = putAway ? archiveRow : undefined;
   const renameRow = useCallback(
     async (session: Session, rowConn: GatewayConn, title: string) => {
       await rowActions.commands.rename(session, rowConn, title);
@@ -2027,7 +2034,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   const rowCommands = useMemo<SessionRowCommands>(
     () => ({
       ...rowActions.commands,
-      requestDelete,
+      requestDelete: deleteRow,
       rename: renameRow,
       archive: archiveSession,
       retain,
@@ -2041,7 +2048,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         },
       }),
     }),
-    [archiveSession, bands.length, renameRow, requestDelete, retain, rowActions.commands],
+    [archiveSession, bands.length, renameRow, deleteRow, retain, rowActions.commands],
   );
   // The project's only group is the one this row is under, so there is no other
   // destination to choose: Ungroup acts directly. A refused move leaves the row put.
@@ -2060,13 +2067,13 @@ export const ProjectGroup = memo(function ProjectGroup({
   const soleGroupCommands = useMemo<SessionRowCommands>(
     () => ({
       ...rowActions.commands,
-      requestDelete,
+      requestDelete: deleteRow,
       rename: renameRow,
       archive: archiveSession,
       ungroup: ungroupSession,
       retain,
     }),
-    [archiveSession, renameRow, requestDelete, retain, rowActions.commands, ungroupSession],
+    [archiveSession, renameRow, deleteRow, retain, rowActions.commands, ungroupSession],
   );
   const row = (session: Session) => {
     const pending = pendingDeleteId === session.id;
@@ -2228,7 +2235,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     const control = new AbortController();
     liveRequest.current = control;
     setIsOpeningLive(true);
-    try {
+    const findLive = async () => {
       const api = getClient(conn);
       const windows: ProjectWindows = new Map();
       const found = new Map<string, Session>();
@@ -2242,17 +2249,23 @@ export const ProjectGroup = memo(function ProjectGroup({
         for (const row of liveRuns([...answer.rows, ...answer.grouped])) found.set(row.id, row);
         after = answer.nextCursor;
       } while (found.size < running && after && !visited.has(after));
-      const target = liveRuns(found.values())[0];
-      if (target) void rowActions.commands.open(conn, target.id);
-      else setLiveFailure('No sessions are running in this project now.');
-    } catch {
-      if (!control.signal.aborted) setLiveFailure('Could not open the live session. Try again.');
-    } finally {
+      return liveRuns(found.values())[0];
+    };
+    await (async () => {
+      try {
+        const target = await findLive();
+        if (control.signal.aborted) return;
+        if (target) void rowActions.commands.open(conn, target.id);
+        else setLiveFailure('No sessions are running in this project now.');
+      } catch {
+        if (!control.signal.aborted) setLiveFailure('Could not open the live session. Try again.');
+      }
+    })().finally(() => {
       if (liveRequest.current === control) {
         liveRequest.current = null;
         setIsOpeningLive(false);
       }
-    }
+    });
   };
 
   const counts = (
@@ -2386,7 +2399,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           </p>
         )}
         {/* Rows own their internal dividers; the wrapper closes the final session. */}
-        {paintsSets && (
+        <Fold isOpen={paintsSets}>
           <div
             ref={rowsRef}
             className="border-b border-edge bg-set-sessions"
@@ -2417,9 +2430,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                 {bands.map((band, index) => {
                   const held = filed.byGroup.get(band.id) ?? NO_ROWS;
                   const isBandOpen = isGroupOpen(band.id);
-                  const shelf = isBandOpen
-                    ? shelfRows(nestAgentSessions(held), shelfLimits[band.id] ?? SHELF_ROWS)
-                    : null;
                   return (
                     <SessionDropArea
                       key={band.id}
@@ -2445,8 +2455,11 @@ export const ProjectGroup = memo(function ProjectGroup({
                         }}
                         onCancelRename={() => setRenamingGroupId(null)}
                       />
-                      {shelf?.shown.map(nestedRow)}
-                      {shelf && shelf.hidden > 0 && (
+                      <Fold isOpen={isBandOpen}>{() => {
+                        const shelf = shelfRows(nestAgentSessions(held), shelfLimits[band.id] ?? SHELF_ROWS);
+                        return (<>
+                      {shelf.shown.map(nestedRow)}
+                      {shelf.hidden > 0 && (
                         <LoadMore
                           label={`Show ${Math.min(shelf.hidden, SHELF_ROWS)} more sessions in ${band.name}`}
                           onClick={() =>
@@ -2459,6 +2472,8 @@ export const ProjectGroup = memo(function ProjectGroup({
                           Show {Math.min(shelf.hidden, SHELF_ROWS)} more · {shelf.hidden} hidden
                         </LoadMore>
                       )}
+                        </>);
+                      }}</Fold>
                     </SessionDropArea>
                   );
                 })}
@@ -2501,7 +2516,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               )}
             </SessionDropArea>
           </div>
-        )}
+        </Fold>
       </section>
       {settingsTarget && <ScopedSettingsDialog key={`${settingsTarget.scope}:${settingsTarget.target_id}`} client={getClient(conn)} target={settingsTarget} onClose={() => setSettingsTarget(null)} />}
       {menu && (

@@ -25,6 +25,7 @@ import {
   BandSlotContext,
   DialogFrame,
   Disclosure,
+  Fold,
   ExecutionAction,
   Input,
   ListRow,
@@ -976,6 +977,25 @@ function LogLines({
   });
 }
 
+function searchLogWindow(node: LiveLogNode, windowStart: number, from: number, query: string): LiveLogPage {
+  const needle = query.toLowerCase();
+  const matches = node.lines.flatMap((line, index) =>
+    line.toLowerCase().includes(needle)
+      ? [{ line, number: windowStart + index + 1, tone: node.line_tones?.[index] ?? null }]
+      : [],
+  );
+  const slice = matches.slice(from, from + LOG_PAGE);
+  return {
+    node_id: node.id,
+    from,
+    total: node.total_lines,
+    matched: matches.length,
+    lines: slice.map((match) => match.line),
+    line_numbers: slice.map((match) => match.number),
+    line_tones: slice.map((match) => match.tone),
+  };
+}
+
 /**
  * Output as it arrives — ALL of it.
  *
@@ -1044,37 +1064,14 @@ function LogRows({
     setSearchError(false);
     setIsSearching(true);
     try {
-      const matches = load
-        ? []
-        : node.lines.flatMap((line, index) =>
-            line.toLowerCase().includes(query.toLowerCase())
-              ? [
-                  {
-                    line,
-                    number: windowStart + index + 1,
-                    tone: node.line_tones?.[index] ?? null,
-                  },
-                ]
-              : [],
-          );
-      const slice = matches.slice(from, from + LOG_PAGE);
-      const page = load
-        ? await load(from, LOG_PAGE, query)
-        : {
-            node_id: node.id,
-            from,
-            total: node.total_lines,
-            matched: matches.length,
-            lines: slice.map((match) => match.line),
-            line_numbers: slice.map((match) => match.number),
-            line_tones: slice.map((match) => match.tone),
-          };
+      let page: LiveLogPage;
+      if (load) page = await load(from, LOG_PAGE, query);
+      else page = searchLogWindow(node, windowStart, from, query);
       if (request === searchRequest.current) setResult({ page, window: node.lines });
     } catch {
       if (request === searchRequest.current) setSearchError(true);
-    } finally {
-      if (request === searchRequest.current) setIsSearching(false);
     }
+    if (request === searchRequest.current) setIsSearching(false);
   };
 
   // The panel builds its reader inline, so the effect below reads the LATEST one
@@ -1109,7 +1106,9 @@ function LogRows({
           const page = await reader(start, from - start);
           if (!isWanted) return;
           earlier = page.lines.concat(earlier);
-          tones = (page.line_tones ?? page.lines.map(() => null)).concat(tones);
+          const pageTones = page.line_tones;
+          if (pageTones) tones = pageTones.concat(tones);
+          else tones = page.lines.map<LiveTone | null>(() => null).concat(tones);
           from = start;
           setHead({ from, lines: earlier, tones });
           if (page.lines.length === 0) break;
@@ -1695,7 +1694,10 @@ function TableRows({
   const ordered: LiveGroup[] = [
     ...node.groups
       .map((group, index) => ({ group, index }))
-      .sort((a, b) => (a.group.order ?? 0) - (b.group.order ?? 0) || a.index - b.index)
+      .sort((a, b) => {
+        const order = (a.group.order ?? 0) - (b.group.order ?? 0);
+        return order || a.index - b.index;
+      })
       .map(({ group }) => group),
     ...[...legs.keys()].filter((id) => !declared.has(id)).map((id) => ({ id })),
   ];
@@ -2021,11 +2023,11 @@ function CardTile({
       onClick={async () => {
         if (!onActivate || pending) return;
         setPending(true);
-        try {
+        await (async () => {
           await onActivate(node.id);
-        } finally {
+        })().finally(() => {
           setPending(false);
-        }
+        });
       }}
     >
       <span className="block space-y-1">{body}</span>
@@ -2063,11 +2065,11 @@ function ActionButton({
   const activate = async () => {
     if (!onActivate || pending) return;
     setPending(true);
-    try {
+    await (async () => {
       await onActivate(node.id);
-    } finally {
+    })().finally(() => {
       setPending(false);
-    }
+    });
   };
   if (node.is_selected !== undefined) {
     return (
@@ -2181,6 +2183,127 @@ function NodeCell({
     ? presentation.expanded[node.id]
     : !presentation.isSettled && isDisclosure && node.default_expanded === true;
   const label = node.label || (node.type === 'log' ? 'Output' : node.id);
+  const body = (
+    <div id={contentId} className="min-w-0">
+      {/* A divider is vertical in a flex row. */}
+      {node.type === 'divider' &&
+        (inRow ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            className="flex h-[1lh] items-center font-mono text-body"
+          >
+            <span className="h-full w-px bg-edge-strong" />
+          </div>
+        ) : (
+          <hr className="m-0 w-full border-0 border-t border-edge-strong" />
+        ))}
+      {node.type === 'paragraph' && (
+        <ViewParagraph>
+          <InlineMarkdown>{node.text}</InlineMarkdown>
+        </ViewParagraph>
+      )}
+      {node.type === 'heading' && (
+        <ViewHeading level={node.level}>
+          <InlineMarkdown>{node.text}</InlineMarkdown>
+        </ViewHeading>
+      )}
+      {node.type === 'code' && (
+        <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
+          {node.language && (
+            <span className="block pb-1 font-mono text-meta text-dialog-hint">
+              {node.language}
+            </span>
+          )}
+          <pre
+            tabIndex={0}
+            aria-label={node.label || 'Code'}
+            className="max-h-64 overflow-auto whitespace-pre font-mono text-body text-code-foreground"
+          >
+            <code>{node.text}</code>
+          </pre>
+        </div>
+      )}
+      {node.type === 'spinner' && (
+        <p className="flex items-center gap-2 font-mono text-body text-white">
+          {node.is_active && !presentation.isSettled && (
+            <Spinner variant={node.variant} tone="accent" />
+          )}
+          <span>{node.text}</span>
+        </p>
+      )}
+      {node.type === 'button' && (
+        <ActionButton
+          node={node}
+          isSettled={presentation.isSettled}
+          onActivate={node.action === 'submit' ? presentation.onSubmit : presentation.onActivate}
+          shortcut={presentation.keys?.get(node.id)}
+          isIconOnly={compact}
+        />
+      )}
+      {node.type === 'card' && (
+        <CardTile
+          node={node}
+          isSettled={presentation.isSettled}
+          onActivate={presentation.onActivate}
+          shortcut={presentation.keys?.get(node.id)}
+        />
+      )}
+      {node.type === 'status' && <StatusRow node={node} action={statusAction} />}
+      {node.type === 'progress' && <ProgressRow node={node} />}
+      {node.type === 'progress' && statusAction && (
+        <div className="flex pt-4">{statusAction}</div>
+      )}
+      {node.type === 'stat' && <StatRow node={node} />}
+      {node.type === 'steps' && <StepsRows node={node} />}
+      {node.type === 'timeline' && (
+        <TimelineRows node={node} isSettled={presentation.isSettled} />
+      )}
+      {node.type === 'badge' && <BadgeRow node={node} />}
+      {node.type === 'list' && <ListRows node={node} />}
+      {node.type === 'chart' && <ChartView node={node} />}
+      {node.type === 'log' && (
+        <LogRows
+          node={node}
+          load={
+            load &&
+            ((from, limit, query) =>
+              query === undefined
+                ? load(node.id, from, limit)
+                : load(node.id, from, limit, query))
+          }
+        />
+      )}
+      {node.type === 'table' && <TableRows node={node} onSelect={onSelect} />}
+      {node.type === 'link' && <LinkRows node={node} />}
+      {node.type === 'diff' && (
+        <DiffNodeView
+          node={node}
+          heading={node.label ? <NodeLabel>{node.label}</NodeLabel> : undefined}
+          actions={presentation.app}
+          commands={{
+            onActivate: presentation.onActivate,
+            keys: presentation.keys,
+            isSettled: presentation.isSettled,
+            renderToggle: (toggle) => <LiveInput node={toggle} presentation={presentation} isInline />,
+          }}
+        />
+      )}
+      {node.type === 'thread' && <ThreadNodeView node={node} actions={presentation.app} />}
+      {node.type === 'scene' && <LiveScene node={node} />}
+      {node.type === 'board' && (
+        <LiveBoard node={node} seq={presentation.seq} onSelect={onSelect} onAction={presentation.onBoardAction} />
+      )}
+      {node.type === 'canvas' &&
+        (node.cards.length === 0 ? (
+          <Empty>{EMPTY_LINE.canvas}</Empty>
+        ) : (
+          <LiveCanvas node={node} mark={canvasMark} onSelect={onSelect} app={presentation.app} />
+        ))}
+      {node.type === 'image' && <ImageNodeView node={node} />}
+      {node.type === 'media' && <MediaNodeView node={node} />}
+    </div>
+  );
   return (
     <div className="min-w-0 space-y-2">
       {isLiveInputNode(node) ? (
@@ -2204,127 +2327,7 @@ function NodeCell({
         node.type !== 'diff' && node.type !== 'board' && <NodeLabel>{node.label}</NodeLabel>
       )}
       {node.type === 'log' && !isOpen && <LogErrors node={node} label={label} />}
-      {!isLiveInputNode(node) && (!isDisclosure || isOpen) && (
-        <div id={contentId} className="min-w-0">
-          {/* A divider is vertical in a flex row. */}
-          {node.type === 'divider' &&
-            (inRow ? (
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                className="flex h-[1lh] items-center font-mono text-body"
-              >
-                <span className="h-full w-px bg-edge-strong" />
-              </div>
-            ) : (
-              <hr className="m-0 w-full border-0 border-t border-edge-strong" />
-            ))}
-          {node.type === 'paragraph' && (
-            <ViewParagraph>
-              <InlineMarkdown>{node.text}</InlineMarkdown>
-            </ViewParagraph>
-          )}
-          {node.type === 'heading' && (
-            <ViewHeading level={node.level}>
-              <InlineMarkdown>{node.text}</InlineMarkdown>
-            </ViewHeading>
-          )}
-          {node.type === 'code' && (
-            <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
-              {node.language && (
-                <span className="block pb-1 font-mono text-meta text-dialog-hint">
-                  {node.language}
-                </span>
-              )}
-              <pre
-                tabIndex={0}
-                aria-label={node.label || 'Code'}
-                className="max-h-64 overflow-auto whitespace-pre font-mono text-body text-code-foreground"
-              >
-                <code>{node.text}</code>
-              </pre>
-            </div>
-          )}
-          {node.type === 'spinner' && (
-            <p className="flex items-center gap-2 font-mono text-body text-white">
-              {node.is_active && !presentation.isSettled && (
-                <Spinner variant={node.variant} tone="accent" />
-              )}
-              <span>{node.text}</span>
-            </p>
-          )}
-          {node.type === 'button' && (
-            <ActionButton
-              node={node}
-              isSettled={presentation.isSettled}
-              onActivate={node.action === 'submit' ? presentation.onSubmit : presentation.onActivate}
-              shortcut={presentation.keys?.get(node.id)}
-              isIconOnly={compact}
-            />
-          )}
-          {node.type === 'card' && (
-            <CardTile
-              node={node}
-              isSettled={presentation.isSettled}
-              onActivate={presentation.onActivate}
-              shortcut={presentation.keys?.get(node.id)}
-            />
-          )}
-          {node.type === 'status' && <StatusRow node={node} action={statusAction} />}
-          {node.type === 'progress' && <ProgressRow node={node} />}
-          {node.type === 'progress' && statusAction && (
-            <div className="flex pt-4">{statusAction}</div>
-          )}
-          {node.type === 'stat' && <StatRow node={node} />}
-          {node.type === 'steps' && <StepsRows node={node} />}
-          {node.type === 'timeline' && (
-            <TimelineRows node={node} isSettled={presentation.isSettled} />
-          )}
-          {node.type === 'badge' && <BadgeRow node={node} />}
-          {node.type === 'list' && <ListRows node={node} />}
-          {node.type === 'chart' && <ChartView node={node} />}
-          {node.type === 'log' && (
-            <LogRows
-              node={node}
-              load={
-                load &&
-                ((from, limit, query) =>
-                  query === undefined
-                    ? load(node.id, from, limit)
-                    : load(node.id, from, limit, query))
-              }
-            />
-          )}
-          {node.type === 'table' && <TableRows node={node} onSelect={onSelect} />}
-          {node.type === 'link' && <LinkRows node={node} />}
-          {node.type === 'diff' && (
-            <DiffNodeView
-              node={node}
-              heading={node.label ? <NodeLabel>{node.label}</NodeLabel> : undefined}
-              actions={presentation.app}
-              commands={{
-                onActivate: presentation.onActivate,
-                keys: presentation.keys,
-                isSettled: presentation.isSettled,
-                renderToggle: (toggle) => <LiveInput node={toggle} presentation={presentation} isInline />,
-              }}
-            />
-          )}
-          {node.type === 'thread' && <ThreadNodeView node={node} actions={presentation.app} />}
-          {node.type === 'scene' && <LiveScene node={node} />}
-          {node.type === 'board' && (
-            <LiveBoard node={node} seq={presentation.seq} onSelect={onSelect} onAction={presentation.onBoardAction} />
-          )}
-          {node.type === 'canvas' &&
-            (node.cards.length === 0 ? (
-              <Empty>{EMPTY_LINE.canvas}</Empty>
-            ) : (
-              <LiveCanvas node={node} mark={canvasMark} onSelect={onSelect} app={presentation.app} />
-            ))}
-          {node.type === 'image' && <ImageNodeView node={node} />}
-          {node.type === 'media' && <MediaNodeView node={node} />}
-        </div>
-      )}
+      {!isLiveInputNode(node) && (isDisclosure ? <Fold isOpen={isOpen}>{body}</Fold> : body)}
     </div>
   );
 }
@@ -2908,7 +2911,7 @@ export function useLiveViews(
     const reload = () => {
       requested += 1;
       const request = requested;
-      journal ??= [];
+      journal = journal ?? [];
       const from = journal.length;
       inFlight += 1;
       client
@@ -2957,7 +2960,9 @@ export function useLiveViews(
       const attempt = async () => {
         const shown = await onRecordFiled?.(viewId);
         if (cancelled || shown === true || step >= RECORD_REREAD_MS.length) return;
-        recordRefreshTimers.push(setTimeout(() => void attempt(), RECORD_REREAD_MS[step++]));
+        const delay = RECORD_REREAD_MS[step];
+        step += 1;
+        recordRefreshTimers.push(setTimeout(() => void attempt(), delay));
       };
       void attempt();
     };
@@ -2985,7 +2990,7 @@ export function useLiveViews(
         // Activity can emit much faster than WKWebView can paint. Fold a burst in
         // memory and give React one picture, leaving the clock and touch handling
         // enough main-thread time to move independently.
-        patchTimer ??= setTimeout(flushPatches, 80);
+        if (patchTimer === null) patchTimer = setTimeout(flushPatches, 80);
         return;
       }
       flushPatches();
@@ -3017,6 +3022,10 @@ export function useLiveViews(
 }
 
 /** Open views as one-line runs, or in the session's dialog when `onClose` is given. */
+function submitFailure(outcome: { errors?: Record<string, string>; reason?: string }) {
+  return Object.values(outcome.errors ?? {})[0] ?? outcome.reason ?? 'The view did not accept these values.';
+}
+
 export function LiveView({
   views,
   client,
@@ -3091,8 +3100,7 @@ export function LiveView({
     try {
       const outcome = await send(viewId, { action: 'submit', node_id: nodeId, values });
       if (!outcome.is_accepted) {
-        const named = Object.values(outcome.errors ?? {});
-        setError(named[0] ?? outcome.reason ?? 'The view did not accept these values.');
+        setError(submitFailure(outcome));
       }
     } catch {
       setError('These values could not be sent. Check the connection and try again.');

@@ -39,7 +39,8 @@ function ZenPictureSide({
   const choose = async (file: File) => {
     try {
       const kept = setZenPicture(side, await zenPictureFromFile(file));
-      onProblem(kept ? null : 'This device could not keep the picture. It shows until a reload.');
+      if (kept) onProblem(null);
+      else onProblem('This device could not keep the picture. It shows until a reload.');
     } catch {
       onProblem('This browser cannot open that file as a picture.');
     }

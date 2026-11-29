@@ -72,7 +72,7 @@ import { DiffSearch, useDiffSearch } from './AppDiffSearch';
 import { ImageNodeView } from './AppImage';
 import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
-import { Button, CopyChip, DropdownMenu, type DropdownItem } from './ui';
+import { Button, CopyChip, DropdownMenu, Fold, type DropdownItem } from './ui';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 
@@ -219,15 +219,15 @@ export function DraftEditor({
     }
     saving.current = true;
     setOutcome({ status: 'saving' });
+    const draft = isBlank ? '' : text;
     try {
-      const result = await onSave(isBlank ? '' : text);
+      const result = await onSave(draft);
       setOutcome(result);
       if (result.status === 'saved') close();
     } catch {
       setOutcome({ status: 'failed' });
-    } finally {
-      saving.current = false;
     }
+    saving.current = false;
   };
   return (
     <form
@@ -1584,12 +1584,13 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
               aria-label={file.path}
             >
               <FileHeader file={file} canFold={canFold(file)} isOpen={!folded.has(file.path)} onToggle={() => toggle(file.path)} />
-              {!folded.has(file.path) && previews.get(file.path)?.map((preview, at) => (
+              <Fold isOpen={!folded.has(file.path)}>{() => (<>
+              {previews.get(file.path)?.map((preview, at) => (
                 <div key={`${preview.id}:${at}`} className="p-2">
                   {preview.type === 'image' ? <ImageNodeView node={preview} /> : <MediaNodeView node={preview} />}
                 </div>
               ))}
-              {!folded.has(file.path) && file.hunks.length > 0 && (
+              {file.hunks.length > 0 && (
                 <NearChunk
                   store={store}
                   chunk={fileChunkKey(file.path)}
@@ -1654,6 +1655,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                 </div>
                 </NearChunk>
               )}
+              </>)}</Fold>
             </section>
           ))}
         </div>
@@ -1703,11 +1705,11 @@ export function AppCommandMenu({ node, isSettled, onActivate, keys }: DiffComman
       onChoose={async (id) => {
         if (!onActivate || pending) return;
         setPending(true);
-        try {
+        await (async () => {
           await onActivate(id);
-        } finally {
+        })().finally(() => {
           setPending(false);
-        }
+        });
       }}
     />
   );
@@ -1733,13 +1735,14 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
       aria-busy={pending}
       disabled={commands?.isSettled || !commands?.onActivate || pending || node.is_disabled}
       onClick={async () => {
-        if (!commands?.onActivate || pending) return;
+        const onActivate = commands?.onActivate;
+        if (!onActivate || pending) return;
         setPending(true);
-        try {
-          await commands.onActivate(node.id);
-        } finally {
+        await (async () => {
+          await onActivate(node.id);
+        })().finally(() => {
           setPending(false);
-        }
+        });
       }}
     >
       {Icon === RefreshIcon ? <RefreshIcon isBusy={pending} className="size-3.5" /> : Icon ? (
