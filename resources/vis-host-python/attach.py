@@ -16,7 +16,7 @@ def __vis_install_attach__():
     import types as _types
 
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
-    # which `vis.attach` of an extension also uses. This shim gives it the host
+    # which `vis.attachments.create` of an extension also uses. This shim gives it the host
     # doors of this session, prints the transcript fence of a stored artifact and
     # holds the `doc()` pages.
     __vis_sdk = _importlib.import_module("blockether.vis.extension")
@@ -234,7 +234,9 @@ def __vis_install_attach__():
     def __vis_app_changed(view, envelope):
         import json
 
-        task = __vis_task_handle__(json.loads(__vis_app_start_watch(json.dumps(envelope))))
+        task = __vis_task_handle__(
+            json.loads(__vis_app_start_watch(json.dumps(envelope)))
+        )
         # A recovered Task has the same id. Another watch of the same view id does not.
         watches[task._id] = view
         if view._validators:

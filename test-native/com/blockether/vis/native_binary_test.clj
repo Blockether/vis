@@ -590,8 +590,8 @@
             "assert 'label' in inspect.signature(sdk.ActivityProgress).parameters\n"
             "assert sdk.ActivityProgress('Inspect SDK', value=1, total=2).value == 1\n"
             "prototype = sdk.Extension(name='native-prototype', description='Local declaration')\n"
-            "for operation in [lambda: sdk.register_extension(prototype), "
-            "lambda: sdk.state.get('key'), lambda: sdk.shell('exit 0')]:\n"
+            "for operation in [lambda: sdk.extension.register(prototype), "
+            "lambda: sdk.state.get('key'), lambda: sdk.shells.start('exit 0')]:\n"
             "    try:\n"
             "        operation()\n" "    except RuntimeError as error:\n"
             "        assert 'unavailable in py3' in str(error)\n" "    else:\n"
@@ -1615,7 +1615,7 @@
                    "# project = '../../implementation'\n"
                    "# source_paths = ['../../implementation/src']\n# ///\n"
                    "import blockether.vis.extension as vis\nfrom fixture_value import answer\n"
-                   "vis.register_extension(vis.Extension(name='native-uv-value-' + str(answer()), "
+                   "vis.extension.register(vis.Extension(name='native-uv-value-' + str(answer()), "
                    "description='Native locked project fixture'))\n"))
         (let [locked (run-binary dir
                                  ["uv" "lock" "--project" (str project) "--offline" "--python"
@@ -1718,7 +1718,7 @@
          "from pathlib import Path\nimport blockether.vis.extension as vis\n"
          "Path(" (pr-str (str (io/file dir "imported")))
          ").write_text('loaded')\n"
-         "vis.register_extension(vis.Extension(name='native-github-example', description='Git fixture'))\n")
+         "vis.extension.register(vis.Extension(name='native-github-example', description='Git fixture'))\n")
 
        url
        "https://github.com/example-owner/extensions"
@@ -1888,7 +1888,7 @@
             "from dataclasses import dataclass\n"
             "@dataclass(frozen=True, slots=True)\nclass PackageStatus:\n    state: str\n"
             "def packages_status():\n    \"Return a typed extension result.\"\n    return PackageStatus('ready')\n"
-            "vis.register_extension(vis.Extension(name='package-check', alias='packages', "
+            "vis.extension.register(vis.Extension(name='package-check', alias='packages', "
             "description='Native package compatibility', "
             "symbols=[vis.Symbol(packages_check), vis.Symbol(packages_status)]))\n"))
         (let [locked (run-binary dir
@@ -2087,7 +2087,7 @@
               (str "# /// script\n# [tool.vis]\n# project = '../../project'\n# ///\n"
                    "import blockether.vis.extension as vis\n"
                    "from vis_editable_fixture import VALUE\n"
-                   "vis.register_extension(vis.Extension(name='native-editable-' + str(VALUE), "
+                   "vis.extension.register(vis.Extension(name='native-editable-' + str(VALUE), "
                    "description='Native editable source fixture'))\n"))
         (let [locked (run-binary dir
                                  ["uv" "lock" "--project" (str project) "--offline" "--python"

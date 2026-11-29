@@ -56,7 +56,7 @@ def test_activity_presentation_reports_a_check_verdict():
 
 def test_method_activity_is_explicit_and_does_not_inherit_a_fake_state():
     class Checks:
-        @vis.method(activity=vis.Activity(presenter="tests"))
+        @vis.extension.method(activity=vis.Activity(presenter="tests"))
         def check(self):
             """Check one component."""
             return True
@@ -309,7 +309,7 @@ def test_custom_activity_callbacks_preserve_results_and_errors(monkeypatch):
 
     def check(value):
         """Check one value."""
-        vis.publish_activity(
+        vis.activity.publish(
             vis.ActivityPresentation(
                 "Working", "In progress", (vis.ActivityProgress("Working"),)
             )
@@ -481,7 +481,7 @@ def test_large_typed_presentation_publishes_all_content(monkeypatch):
     view = vis.ActivityPresentation(
         "Complete results", "Nine sections", blocks, sections
     )
-    assert vis.publish_activity(view)
+    assert vis.activity.publish(view)
     assert updates == [view.to_wire()]
     assert updates[0]["content"][0]["text"] == text
     assert updates[0]["sections"][-1]["content"][-1]["rows"][-1][-1] == "Cell" * 100

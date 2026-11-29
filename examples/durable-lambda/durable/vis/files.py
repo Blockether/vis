@@ -53,7 +53,7 @@ class Files:
         if self.open is None:
             return
         try:
-            files = [file for file in self.open(session).attachments() if file.filename and FILE.fullmatch(file.filename)]
+            files = [file for file in self.open(session).attachments.list() if file.filename and FILE.fullmatch(file.filename)]
             newest = {file.filename: file for file in sorted(files, key=lambda file: file.version)}
             for name, file in newest.items():
                 if self.stored(session, name)["version"] < file.version and file.size <= ATTACHED_LIMIT:

@@ -1237,7 +1237,7 @@
                                                   "YXR0YWNobWVudC1wYXlsb2FkLWZpeHR1cmU=")))))))
 
 (defn- extension-attach
-  "Call the `vis.attach` door of a Python extension; answer the descriptor or the error."
+  "Call the `vis.attachments.create` door of a Python extension; answer the descriptor or the error."
   [opts]
   (let [door (get (shim-attach/extension-host-doors) "__vis_host_attach__")]
     (try (charred/read-json (door opts)) (catch Exception e (ex-message e)))))

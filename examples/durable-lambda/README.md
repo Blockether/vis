@@ -143,10 +143,12 @@ session again. A request on another model does not use the prompt cache.
 @activity(title="Review the song")
 def review(ctx) -> list[str]:
     plan = ctx.ask("Name the two weakest parts of the song.", llm="qwen3.8-max")
-    return ctx.delegate([
-        {"task": f"Check the chords. {plan}", "role": "research", "title": "Chords"},
-        {"task": f"Check the drums. {plan}", "role": "research", "model": "gpt-oss-120b"},
-    ])
+    return ctx.delegate(
+        [
+            {"task": f"Check the chords. {plan}", "role": "research", "title": "Chords"},
+            {"task": f"Check the drums. {plan}", "role": "research", "model": "gpt-oss-120b"},
+        ]
+    )
 ```
 
 A task of `ctx.delegate` is a text, or a `Task`: a typed dict with `task` and optional
@@ -188,8 +190,7 @@ def cheap(ctx: Context, request: Request, send: Send) -> Reply:
 
 
 @workflow(title="Song factory", activities=[audited], requests=[cheap])
-def song_factory(ctx, prompt: str = "A slow song about a night train"):
-    ...
+def song_factory(ctx, prompt: str = "A slow song about a night train"): ...
 ```
 
 | Middleware | Gets | The next function |

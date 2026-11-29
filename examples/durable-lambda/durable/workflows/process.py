@@ -46,7 +46,7 @@ def main(run_id: str) -> int:
 
         def fresh() -> Session:
             """Make a session for the run. The run works in its own directory. Its session is in the group of the runs, in the one project."""
-            session = client.create_session(provider=PROVIDER if about.model else None, model=about.model, group=RUN_GROUP or None, **client.session_options(os.getcwd()))
+            session = client.sessions.create(provider=PROVIDER if about.model else None, model=about.model, group=RUN_GROUP or None, **client.sessions.options(os.getcwd()))
             session.update(title=f"{run['title']} · run {run_id[:8]}")
             return session
 
@@ -56,7 +56,7 @@ def main(run_id: str) -> int:
             A worker that stops before its first checkpoint takes a new session with it.
             The run then has no transcript: it starts again in a new session.
             """
-            session = client.session(known)
+            session = client.sessions.get(known)
             try:
                 return session, len(session.turns())
             except GatewayError as failure:

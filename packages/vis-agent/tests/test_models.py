@@ -65,7 +65,7 @@ def respond(method, path, body):
 def test_models_returns_typed_catalog_with_filters():
     with endpoint(respond) as (url, _):
         with GatewayClient(url) as client:
-            models = client.models()
+            models = client.models.list()
             assert [(m.provider, m.name) for m in models] == [
                 ("alpha", "large"),
                 ("beta", "small"),
@@ -75,10 +75,10 @@ def test_models_returns_typed_catalog_with_filters():
             assert models[0].reasoning_options == ("low", "high")
             assert models[0].limits["provider_id"] == "alpha"
             assert models[1].pricing is None
-            assert [m.name for m in client.models(provider="beta")] == ["small"]
-            assert [m.name for m in client.models(is_available=True)] == ["large"]
-            assert client.models(provider="alpha", is_available=False) == ()
-            assert client.model_limits("alpha")["status"] == "unauthenticated"
+            assert [m.name for m in client.models.list(provider="beta")] == ["small"]
+            assert [m.name for m in client.models.list(is_available=True)] == ["large"]
+            assert client.models.list(provider="alpha", is_available=False) == ()
+            assert client.models.limits("alpha")["status"] == "unauthenticated"
 
 
 def test_model_rejects_a_catalog_row_outside_the_schema():
@@ -112,29 +112,29 @@ def session_respond(method, path, raw):
 def test_session_model_pin_and_fork():
     with endpoint(session_respond) as (url, calls):
         with GatewayClient(url) as client:
-            session = client.create_session(provider="beta", model="small")
+            session = client.sessions.create(provider="beta", model="small")
             assert session.id == "s1"
             created = next(call for call in calls if call[1] == "/v1/sessions")
             assert {"provider": "beta", "model": "small"}.items() <= json.loads(
                 created[3]
             ).items()
-            assert session.model() == SessionModel(
+            assert session.model.get() == SessionModel(
                 "alpha", "large", False, "alpha", "large"
             )
-            pinned = session.set_model("beta", "small")
+            pinned = session.model.set("beta", "small")
             assert (pinned.provider, pinned.model, pinned.is_pinned) == (
                 "beta",
                 "small",
                 True,
             )
-            assert session.set_model(None, None).is_pinned is False
+            assert session.model.set(None, None).is_pinned is False
             assert session.fork().id == "s2"
             session.fork("t1")
             assert json.loads(calls[-1][3]) == {"through_turn_id": "t1"}
             with pytest.raises(ValueError):
-                session.set_model("beta", None)
+                session.model.set("beta", None)
             with pytest.raises(ValueError):
-                client.create_session(model="small")
+                client.sessions.create(model="small")
 
 
 class Answer(BaseModel):
@@ -153,7 +153,7 @@ def test_session_run_waits_on_the_same_conversation(monkeypatch):
         return Done()
 
     monkeypatch.setattr(Session, "send", send)
-    session = GatewayClient("http://127.0.0.1:9").session("s1")
+    session = GatewayClient("http://127.0.0.1:9").sessions.get("s1")
     assert session.run("Hello", model="small")["status"] == "completed"
     assert sent == [("s1", "Hello", {"model": "small"})]
     with pytest.raises(ValueError):

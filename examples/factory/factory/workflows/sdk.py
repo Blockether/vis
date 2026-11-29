@@ -722,7 +722,7 @@ class Context:
     def _attached(self, name: str, request: Request) -> Attachment | None:
         """Make a request and return the newest file with a name that its turn attached."""
         reply = self._request(request.text, request.timeout, request.llm, request.provider)
-        files = [file for file in self.session.attachments(reply.turn_id) if file.filename == name]
+        files = [file for file in self.session.attachments.list(reply.turn_id) if file.filename == name]
         return max(files, key=lambda file: file.version, default=None)
 
     def gate(self, key: str, title: str, *, about: str = "", document: Document | None = None) -> Decision:

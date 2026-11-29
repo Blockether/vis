@@ -19,7 +19,7 @@ class Reading:
 
 
 class Items:
-    @vis.method(tag="mutation")
+    @vis.extension.method(tag="mutation")
     def write(self, value: int, /, *, note: str | None = None) -> Reading:
         """Write one value. Requires a nonnegative count; raises ValueError otherwise."""
         return Reading(value, ())
@@ -30,7 +30,7 @@ class Items:
         """Read the current count. Does not change stored state."""
         pytest.fail("read executed during discovery")
 
-    @vis.method(is_hidden=True)
+    @vis.extension.method(is_hidden=True)
     def internal(self) -> None:
         """Not part of public discovery."""
         pytest.fail("hidden tool ran")
@@ -200,7 +200,7 @@ def test_wrapped_methods_keep_annotations_and_actual_registered_invocation(monke
     catalog = vis.Catalog([symbol])
     assert catalog.spec("wrapped.write").returns.fields[0].name == "value"
     monkeypatch.setattr(vis, "_registration", {"spec": None})
-    vis.register_extension(
+    vis.extension.register(
         vis.Extension(
             name="catalog-test",
             description="Catalog test.",

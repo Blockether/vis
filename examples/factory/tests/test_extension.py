@@ -129,7 +129,7 @@ def test_digest_excludes_tool_output_and_incomplete_turns(tools, monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(vis, "read_session", read_session)
+    monkeypatch.setattr(vis.sessions, "inspect", read_session)
     assert tools.transcript("session-id", limit=4)["turns"] == [{"request": "A", "answer": "Answer A"}, {"request": "B" * 160, "answer": "Answer B"}]
     with pytest.raises(ValueError, match="between 1 and 20"):
         tools.transcript("session-id", limit=21)

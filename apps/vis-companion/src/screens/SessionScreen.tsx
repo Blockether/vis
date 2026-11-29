@@ -1042,7 +1042,7 @@ export function SessionScreen({
   // being written under the new session's key.
   const draftMessageReadyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  // The toasts of this session: the `vis.notify` notices and the result of an export.
+  // The toasts of this session: the `vis.notice` notices and the result of an export.
   const notices = useNotices();
   const { push: pushNotice, clear: clearNotices } = notices;
   useEffect(() => {

@@ -1469,7 +1469,7 @@
       "extensions.reloaded"
       {:phase :extensions-reloaded :reload-id (event-get event :reload-id)}
 
-      ;; `vis.notify` of an extension, live only. It shows as a toast.
+      ;; `vis.notice` of an extension, live only. It shows as a toast.
       "notification"
       {:phase :notification
        :text (event-get event :text)

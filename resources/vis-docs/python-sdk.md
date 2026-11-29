@@ -401,9 +401,24 @@ name is the HTTP method and the words of the route path, for example
 `client.routes.get_session_usage(session_id)`. Each generated method returns the parsed JSON answer.
 Use a generated method only when no typed call does the task.
 
+The typed calls are in namespaces. A plural namespace holds records that have IDs. You list, get,
+and create them there. A singular namespace holds the one value of its owner.
+
+| Namespace | Contents |
+|---|---|
+| `client.sessions` | `create`, `get`, `list`, `inspect`, `export`, `restore`, `snapshot`, `options` |
+| `client.models` | `list`, `limits` |
+| `client.groups` | `create`, `ensure`, `update`, `delete`, `list` |
+| `client.apps` | `attach`, `get`, `action`, `list` |
+| `client.brand`, `client.agent`, `client.machine` | The brand of the web app, the agent name, and the machine name |
+| `session.attachments`, `session.views`, `session.keybindings` | The files, the views, and the key bindings of one session |
+| `session.model`, `session.group`, `session.speech` | The model, the group, and the speech events of one session |
+
+The [operations of the Sessions API](sessions-api.md#operations) list each call with its route.
+
 The session uses the `app` channel, so the app on that gateway shows it. Each new `Agent` creates a
 new session. Keep the printed session ID. To resume the session
-later, open a `GatewayClient(url, token=...)` context and call `client.session(session_id)`.
+later, open a `GatewayClient(url, token=...)` context and call `client.sessions.get(session_id)`.
 
 To follow the progress of a turn, read [Follow progress](sessions-api.md#follow-progress).
 
@@ -415,7 +430,7 @@ client of an `Agent`:
 ```python
 # session_events.py
 def recent_session_ids(client):
-    page = client.list_sessions(limit=20, include_empty="true")
+    page = client.sessions.list(limit=20, include_empty="true")
     return [row["id"] for row in page["sessions"]]
 
 
@@ -558,21 +573,21 @@ The agent finds the contract through `apropos` and `doc`, calls the function thr
 
 ### Add or change a function between turns
 
-To add an extension after you enter the `Agent` context, call `agent.register_extension(extension)`.
-To replace the static prompt of an extension, call `agent.update_extension_prompt(name, prompt)`.
+To add an extension after you enter the `Agent` context, call `agent.extensions.register(extension)`.
+To replace the static prompt of an extension, call `agent.extensions.set_prompt(name, prompt)`.
 `prompt=None` removes the prompt, and the functions of the extension stay the same:
 
 ```python
 with Agent(project=".") as agent:
     agent.run("Read the project layout. Do not change files.")
-    agent.register_extension(make_delivery_extension(quoted_weights))
-    agent.update_extension_prompt("delivery", "Quote only standard delivery.")
+    agent.extensions.register(make_delivery_extension(quoted_weights))
+    agent.extensions.set_prompt("delivery", "Quote only standard delivery.")
     agent.run("Quote delivery for a 1200-gram parcel.")
 ```
 
 Call both methods only while no turn runs. The new functions and the new prompt apply from the next
 turn. During a turn, both methods raise `GatewayError` with the status 409 and the code
-`client_extension_busy`. `update_extension_prompt()` raises `ValueError` when no registered extension
+`client_extension_busy`. `agent.extensions.set_prompt()` raises `ValueError` when no registered extension
 has that name.
 
 For a remote agent, pass the same extension object to
@@ -596,7 +611,7 @@ asyncio event loop.
 ### Refuse a tool call from your application
 
 Add a `vis.OpHook` to a client extension when your application must refuse some tool calls. The
-function runs before the call and returns `None` to allow it or `vis.block(reason)` to refuse it.
+function runs before the call and returns `None` to allow it or `vis.hook.block(reason)` to refuse it.
 The model sees the reason as a tool failure. The function cannot change the arguments or the
 result.
 
@@ -607,7 +622,7 @@ import blockether.vis.extension as vis
 def no_push(call):
     command = call["args"][0] if call["args"] else ""
     if "git push" in str(command):
-        return vis.block("This application does not allow git push.")
+        return vis.hook.block("This application does not allow git push.")
     return None
 ```
 
@@ -631,12 +646,12 @@ refuses a pattern such as `"*"` with the status 400 and the code `client_gate_to
 A client extension declares functions, bound methods, and object namespaces with `Symbol`. It
 needs an explicit Activity for every exported method, and it can have a static `prompt`. For an
 object namespace, use `Symbol(object, name="inventory")` and annotate its methods with
-`@vis.method(activity=...)`. The [extension API](extension-api.md) has the details.
+`@vis.extension.method(activity=...)`. The [extension API](extension-api.md) has the details.
 
 Vis rejects the host-only features: `activation`, `ctx`, `env`,
 providers, op hooks with `phase="after"`, network filters, slash commands, and callable prompts. For those features,
 write an [engine-side extension](extending.md). Its registration entry point is
-`vis.register_extension(...)`.
+`vis.extension.register(...)`.
 
 Arguments must be JSON data. A result can be a JSON value, a tuple, or a dataclass instance. A
 tuple becomes a list, and dataclass fields become ordinary data that keeps `None` fields. The

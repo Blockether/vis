@@ -45,7 +45,7 @@ class GitHubIssues:
         with self._ledger.open("a") as ledger:
             ledger.write(json.dumps(event, sort_keys=True) + "\n")
 
-    @sdk.method(
+    @sdk.extension.method(
         activity=sdk.Activity(
             label="Search GitHub issues", show_start=False, render=search_activity
         )
@@ -58,7 +58,7 @@ class GitHubIssues:
         self._record({"op": "find", "repo": repo.lower()})
         return {"matches": [self._created.url] if self._created else []}
 
-    @sdk.method(
+    @sdk.extension.method(
         tag="mutation",
         activity=sdk.Activity(
             label="Create GitHub issue", show_start=False, render=create_activity
@@ -79,7 +79,9 @@ class GitHubIssues:
 
 
 class JiraIssues:
-    @sdk.method(activity=sdk.Activity(label="Search Jira issues", show_start=False))
+    @sdk.extension.method(
+        activity=sdk.Activity(label="Search Jira issues", show_start=False)
+    )
     def issue_find(self, project: str, query: str) -> dict[str, list[str]]:
         """Search a Jira project, not a GitHub repository. BLOCKETHER is not a project."""
         raise ValueError(
@@ -87,7 +89,7 @@ class JiraIssues:
         )
 
 
-sdk.register_extension(
+sdk.extension.register(
     sdk.Extension(
         name="issue-fixture",
         description="Local issue-reporting fixture with separate GitHub and Jira tools.",

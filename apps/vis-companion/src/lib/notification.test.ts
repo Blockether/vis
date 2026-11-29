@@ -20,7 +20,7 @@ function event(value: Record<string, unknown>): SseEvent {
 }
 
 describe('noticeOf', () => {
-  it('gives each vis.notify level its banner kind', () => {
+  it('gives each vis.notice level its banner kind', () => {
     expect(noticeOf(event({ text: 'Deployed', level: 'success' }))).toEqual({ id: 's:1', text: 'Deployed', kind: 'ok' });
     expect(noticeOf(event({ text: 'Slow', level: 'warn' }))?.kind).toBe('warn');
     expect(noticeOf(event({ text: 'Failed', level: 'error' }))?.kind).toBe('err');

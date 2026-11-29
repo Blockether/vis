@@ -35,7 +35,7 @@
        "    \"Return what the handlers kept, or null while a signal waits.\"\n"
        "    return json.dumps(finish(vis))\n"
        "\n\n"
-       "vis.register_extension(vis.Extension(name=\"buscontract\", description=\"Bus contract fixture\", alias=\"buscontract\", symbols=[vis.Symbol(begin), vis.Symbol(end)]))\n"))
+       "vis.extension.register(vis.Extension(name=\"buscontract\", description=\"Bus contract fixture\", alias=\"buscontract\", symbols=[vis.Symbol(begin), vis.Symbol(end)]))\n"))
 
 (defn- answers
   "The answers of the runner by case, from a real extension worker: the answers of

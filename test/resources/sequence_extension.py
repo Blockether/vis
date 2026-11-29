@@ -12,7 +12,7 @@ class Page:
     title: str
 
 
-@vis.sequence(field="results")
+@vis.extension.sequence(field="results")
 @dataclass(frozen=True, slots=True)
 class PageList:
     results: tuple[Page, ...]
@@ -82,7 +82,7 @@ def sequence_probe_invalid(kind: str) -> PageList:
     return PageList(values[kind], 0)
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="sequence-probe",
         alias="sequence_probe",

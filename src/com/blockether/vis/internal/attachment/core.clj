@@ -819,7 +819,7 @@
 
 (defn attached-media-type
   "The media type of bytes that a tool attaches without an explicit type. This is
-   the one rule for the sandbox `attach` and for `vis.attach` of an extension, in
+   the one rule for the sandbox `attach` and for `vis.attachments.create` of an extension, in
    this order:
 
    1. A signature or root-element sniff, also for a picture that

@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.python.shell-handle-contract-test
   "The shell handle of an extension gives the answers of the contract fixture
    `vis-contract/fixtures/shell-handle.json`. A real extension worker runs each case
-   through `vis.shell` (the SDK handle), and a second one through `vis.tools.shell` (the
+   through `vis.shells.start` (the SDK handle), and a second one through `vis.tools.shell` (the
    runtime handle). The SDK test `test_shell_contract.py` runs the same cases outside Vis."
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
@@ -29,13 +29,13 @@
     ")\n"
     "exec(\"\\n\".join(TABLE[\"runner\"]), globals())\n" "\n"
     "\n" "def sdk() -> str:\n"
-    "    \"Run each case through vis.shell.\"\n"
-    "    return json.dumps([drive(vis.shell, case, vis.tools.shell) for case in TABLE[\"cases\"]])\n"
+    "    \"Run each case through vis.shells.start.\"\n"
+    "    return json.dumps([drive(vis._shell, case, vis.tools.shell) for case in TABLE[\"cases\"]])\n"
     "\n" "\n"
     "def tools() -> str:\n" "    \"Run each case through vis.tools.shell.\"\n"
-    "    return json.dumps([drive(vis.tools.shell, case, vis.shell) for case in TABLE[\"cases\"]])\n" "\n"
+    "    return json.dumps([drive(vis.tools.shell, case, vis._shell) for case in TABLE[\"cases\"]])\n" "\n"
     "\n"
-    "vis.register_extension(vis.Extension(name=\"shellcontract\", description=\"Shell contract fixture\", alias=\"shellcontract\", symbols=[vis.Symbol(sdk), vis.Symbol(tools)]))\n"))
+    "vis.extension.register(vis.Extension(name=\"shellcontract\", description=\"Shell contract fixture\", alias=\"shellcontract\", symbols=[vis.Symbol(sdk), vis.Symbol(tools)]))\n"))
 
 (defn- answers
   "The answers of both doors, by door name, each from its own real extension worker."

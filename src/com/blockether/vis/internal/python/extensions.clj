@@ -30,7 +30,7 @@
    (tool, activation, prompt, slash, op hook) are serialized with `locking` on its
    session name, the same proven pattern as the printer context.
 
-   The file's top-level `vis.register_extension(vis.Extension(...))` call registers through the
+   The file's top-level `vis.extension.register(vis.Extension(...))` call registers through the
    ordinary `register-extension!` — from the registry's perspective a
    Python extension is indistinguishable from a Clojure one (activation,
    prompt assembly, slash dispatch, `vis-agent extension list` all just work).
@@ -705,7 +705,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- char-count ^long [^String s] (.codePointCount s 0 (.length s)))
 
 (defn- sdk-notice
-  "The notice of one `vis.notify` call. An unknown level shows as info. A title, id
+  "The notice of one `vis.notice` call. An unknown level shows as info. A title, id
    or duration outside the `notification_payload` bounds throws, so the caller sees it."
   [text level title duration-ms notice-id]
   (let [{:keys [title-max-chars notice-id-max-chars] [low high] :duration-ms}
@@ -723,15 +723,15 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                 not-empty)]
 
     (when (and title (> (char-count title) (long title-max-chars)))
-      (throw (ex-info (str "vis.notify: title is longer than " title-max-chars " characters")
+      (throw (ex-info (str "vis.notice: title is longer than " title-max-chars " characters")
                       {:error :notify-title :max title-max-chars})))
     (when (and notice-id (> (char-count notice-id) (long notice-id-max-chars)))
       (throw (ex-info
-               (str "vis.notify: notice_id is longer than " notice-id-max-chars " characters")
+               (str "vis.notice: notice_id is longer than " notice-id-max-chars " characters")
                {:error :notify-notice-id :max notice-id-max-chars})))
     (when (and (some? duration-ms)
                (not (and (integer? duration-ms) (<= (long low) (long duration-ms) (long high)))))
-      (throw (ex-info (str "vis.notify: duration_ms must be an integer from " low " to " high)
+      (throw (ex-info (str "vis.notice: duration_ms must be an integer from " low " to " high)
                       {:error :notify-duration :duration-ms duration-ms})))
     (cond-> {:text (str text) :level (get notify-levels (str level) :info)}
       title
@@ -744,7 +744,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
       (assoc :notice-id notice-id))))
 
 (defn- notice-scope
-  "The scope of one `vis.notify` call. Without a scope, a call with a session is a session
+  "The scope of one `vis.notice` call. Without a scope, a call with a session is a session
    notice and a call without one is global. A session scope without a session throws."
   [scope session-id]
   (let [scope (some-> scope
@@ -753,17 +753,17 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     (cond
       (nil? scope) (if session-id "session" "global")
       (not (contains? gateway-contract/notification-scopes scope))
-      (throw (ex-info (str "vis.notify: scope must be one of "
+      (throw (ex-info (str "vis.notice: scope must be one of "
                            (str/join ", " (sort gateway-contract/notification-scopes)))
                       {:error :notify-scope :scope scope}))
       (and (= "session" scope) (nil? session-id))
       (throw
         (ex-info
-          "vis.notify: scope=\"session\" needs a session; use scope=\"global\" outside a session"
+          "vis.notice: scope=\"session\" needs a session; use scope=\"global\" outside a session"
           {:error :notify-scope :scope scope}))
       :else scope)))
 
-;; Notification listeners — fired for each `vis.notify`. The gateway sends the notice to every
+;; Notification listeners — fired for each `vis.notice`. The gateway sends the notice to every
 ;; client of its session, or of every open session when no session is bound.
 (defonce ^:private notification-listeners (atom {}))
 
@@ -1113,8 +1113,8 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 
 (def ^:dynamic *call-env*
   "Environment variables that `before` op hooks added to the tool call running on
-   this thread with `vis.with_env`, as `{name value}`; a nil value unsets a name.
-   `vis.call_env()` reads it, so the tool can give it to the processes it starts."
+   this thread with `vis.hook.env`, as `{name value}`; a nil value unsets a name.
+   `vis.ctx.env.call()` reads it, so the tool can give it to the processes it starts."
   nil)
 
 (declare loaded)
@@ -1189,7 +1189,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                      (not (str/starts-with? cwd "~"))
                      (not (.isAbsolute (io/file cwd))))
               (assoc opts
-                "cwd" (str (io/file (project-root-in (session-root "vis.shell") project-path) cwd)))
+                "cwd" (str (io/file (project-root-in (session-root "vis.shells.start") project-path) cwd)))
               opts)))
 
         shell-capabilities
@@ -1323,16 +1323,16 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     (put! g
           "__vis_host_workspace_root__"
           (fn []
-            (session-root "vis.workspace_root")))
+            (session-root "vis.ctx.workspace.root")))
     (put! g
           "__vis_host_workspace_files__"
           (fn []
             ;; #396: one host listing that every language guard of the session shares.
-            (workspace/workspace-files (session-root "vis.workspace_files"))))
+            (workspace/workspace-files (session-root "vis.ctx.workspace.files"))))
     (put! g
           "__vis_host_project_root__"
           (fn []
-            (project-root-in (session-root "vis.project_root") project-path)))
+            (project-root-in (session-root "vis.ctx.project.root") project-path)))
     (put! g
           "__vis_host_python_environment__"
           (fn []
@@ -1352,10 +1352,6 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
           "__vis_host_read_session__"
           (fn [target]
             (session-read "read_session" introspection/read-session target)))
-    (put! g
-          "__vis_host_list_sessions__"
-          (fn [search]
-            (session-read "list_sessions" introspection/list-sessions search)))
     (put! g
           "__vis_host_request__"
           (fn [frame]
@@ -1621,7 +1617,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     sess
     {"__vis_host_live__"
      (fn [& _]
-       (throw (ex-info "vis.live is not available while running tests; use an in-memory test host"
+       (throw (ex-info "vis.views.live is not available while running tests; use an in-memory test host"
                        {:type :vis/test-live-refused})))}
     install-sync-tool-in!)
   sess)
@@ -2231,7 +2227,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    carries atoms, contexts and other host-only handles). STRING keys —
    it crosses the strings-only boundary. `cwd` and `workspace_root` name the
    session root; `project_root` names the extension's project in it (#399).
-   `session_root` is the value of `vis.workspace_root()` in this env. It is absent
+   `session_root` is the value of `vis.ctx.workspace.root()` in this env. It is absent
    where that call fails: without a session or without a session workspace."
   [env ctx]
   (let [root
@@ -2304,7 +2300,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
   "The environment a slash callback runs in. A turn dispatches its slash command
    inside the session's extension context, so the callback inherits that whole
    environment, as a tool call does: the session's trusted worker and a
-   `vis.workspace_root()` that follows its live workspace (#301).
+   `vis.ctx.workspace.root()` that follows its live workspace (#301).
    Without a bound environment for that session, the callback gets only the
    persistence handle and session id the dispatcher stamps onto the slash ctx
    (see `slash/dispatch`)."
@@ -2430,7 +2426,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
            nil))))
 
 (defn- ctx-adapter
-  "`:ext/ctx-fn` for a Python `vis.register_extension(vis.Extension(ctx=...))` callable. Runs per turn
+  "`:ext/ctx-fn` for a Python `vis.extension.register(vis.Extension(ctx=...))` callable. Runs per turn
    during ctx render: hands the Python fn the `slim-env` dict and folds the
    dict it returns into the model's `session` bag (deep-merged with every
    other extension's slice). The returned map MUST be STRING-keyed all the way
@@ -2450,7 +2446,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 
 (defn- py-result->slash
   "The slash result of a Python callback's return: None, a text, a
-   `vis.ok(...)`/`vis.err(...)` map or any other value."
+   `vis.slash.ok(...)`/`vis.slash.err(...)` map or any other value."
   [ext-name res]
   (cond (nil? res) {:slash/status :ok :slash/title (str ext-name ": done")}
         (string? res) {:slash/status :ok :slash/title res}
@@ -2489,7 +2485,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- slash-adapter
   "`:slash/run-fn` for one `vis.SlashCommand(...)` entry. The Python callable
    receives `{'channel', 'args', 'raw', 'session_id', 'workspace_root',
-   'project_root'}` and returns `vis.ok(...)` / `vis.err(...)` (or a plain string / None)."
+   'project_root'}` and returns `vis.slash.ok(...)` / `vis.slash.err(...)` (or a plain string / None)."
   [ext-name ctx pyfn]
   (fn [sctx]
     ;; The payload crosses INTO Python (string keys); the response crossed
@@ -2519,7 +2515,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
   "The `:run` fn of one `vis.Automation(...)` entry. The runner calls it in the
    session of the run with `env` and the run payload. The Python callable receives
    that payload with `workspace_root` and `project_root`, and its raw return comes
-   back: None, a text, `vis.ok(...)` or `vis.err(...)`."
+   back: None, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`."
   [ext-name ctx pyfn]
   (fn [env payload]
     (let [{:strs [workspace_root project_root]} (slim-env env ctx)]
@@ -2547,7 +2543,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    session's extension context with `{:key :group :channel}`. The Python callable
    receives `{'key', 'group', 'channel', 'session_id', 'workspace_root',
    'project_root'}`. Its return reads like a slash command's: None, a text,
-   `vis.ok(...)` or `vis.err(...)`; None gives no title. Returns the wire
+   `vis.slash.ok(...)` or `vis.slash.err(...)`; None gives no title. Returns the wire
    `keybinding_run_result`."
   [ext-name ctx pyfn]
   (fn [{:keys [key group channel]}]
@@ -2571,7 +2567,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                          "workspace_root" workspace_root
                          "project_root" project_root}])
 
-          ;; None shows nothing: the function tells the person with vis.notify.
+          ;; None shows nothing: the function tells the person with vis.notice.
           {:slash/keys [status title body]}
           (if (nil? res) {:slash/status :ok} (py-result->slash ext-name res))]
 
@@ -2628,11 +2624,11 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- guard-adapter
   "Python `phase='before'` hook -> a host :around op hook. The callable
    receives `{'op', 'args'}`, plus `'preview'` (`{'path', 'before', 'after'}`)
-   when the op can show what it would write. Returning `vis.block(reason)`
+   when the op can show what it would write. Returning `vis.hook.block(reason)`
    refuses the op with a failure envelope the model reads; its `hint`, when
-   given, replaces the advice to ask the user. None allows it; `vis.repair`
+   given, replaces the advice to ask the user. None allows it; `vis.hook.repair`
    submits source to the patch repair contract before the patch writes, and
-   `vis.with_env` allows it with more variables in `*call-env*`.
+   `vis.hook.env` allows it with more variables in `*call-env*`.
    A hook error fails OPEN (op runs) — a broken guard must not brick the
    loop."
   [ext-name ctx pyfn]
@@ -2677,7 +2673,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- gate-adapter
   "Python hook on a GATE op -> a host `:gate` hook. The callable receives that
    gate's own ctx, string-keyed (for `fs_access`: `{'operation', 'path'}`);
-   returning `vis.block(reason)` REFUSES with that sentence and returning None
+   returning `vis.hook.block(reason)` REFUSES with that sentence and returning None
    allows.
 
    A hook error fails CLOSED — the opposite of `guard-adapter` — because a
@@ -2786,7 +2782,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    Fires at BOTH phases: the callable receives the decrypted request
    `{'phase','method','host','path','headers'}` on the way out and the upstream
    response `{'phase','method','host','path','status','headers'}` on the way back
-   (`'phase'` distinguishes them). Returning `vis.block(reason)` DENIES (a denied
+   (`'phase'` distinguishes them). Returning `vis.hook.block(reason)` DENIES (a denied
    response yields a 403 instead of the body), returning None allows it.
    FAIL-CLOSED: a hook error DENIES (a security filter must never fail open)."
   [ext-name ctx pyfn]
@@ -3298,7 +3294,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (declare close-context!)
 
 (defn- registration->spec
-  "`reg` is the dict handed to Python `vis.register_extension(...)` — STRING keys."
+  "`reg` is the dict handed to Python `vis.extension.register(...)` — STRING keys."
   [ctx reg]
   (let [ext-name
         (str (get reg "name"))
@@ -4833,7 +4829,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
        (let [reg (:registration initialized)]
          (when (nil? reg)
            (throw (ex-info (str (.getName f)
-                                " never called vis.register_extension(vis.Extension(...))")
+                                " never called vis.extension.register(vis.Extension(...))")
                            {:type ::no-registration :file path})))
          (let [metadata (:package-metadata frozen)
                spec (registration->spec ctx reg)

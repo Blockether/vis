@@ -45,7 +45,7 @@ def test_declarations_are_typed_pure_and_register_once(monkeypatch):
         for field in fields(value):
             with pytest.raises(FrozenInstanceError):
                 setattr(value, field.name, getattr(value, field.name))
-    vis.register_extension(extension)
+    vis.extension.register(extension)
     assert len(calls) == 1
     wire = vis._registration["spec"]
     assert wire["symbols"][0]["marker"] == "symbol"
@@ -60,7 +60,7 @@ def test_declarations_are_typed_pure_and_register_once(monkeypatch):
     assert wire["op_hooks"][0]["ops"] == ["shell"]
     assert wire["network_filters"][0]["marker"] == "network_filter"
     with pytest.raises(ValueError, match="once per file"):
-        vis.register_extension(extension)
+        vis.extension.register(extension)
     assert len(calls) == 1
 
 
@@ -72,9 +72,7 @@ def test_slash_command_saveable_flag():
         vis.SlashCommand("goal", greet, saveable="yes")
 
 
-@pytest.mark.parametrize(
-    "name", ["extension", "symbol", "slash", "provider", "op_hook", "network_filter"]
-)
+@pytest.mark.parametrize("name", ["symbol", "provider", "op_hook", "network_filter"])
 def test_dictionary_builders_are_retired(name):
     assert not hasattr(vis, name)
 
@@ -100,7 +98,7 @@ def test_declarations_refuse_untyped_children(field, monkeypatch):
 def test_register_refuses_raw_maps_and_failure_does_not_register(monkeypatch):
     monkeypatch.setattr(vis, "_registration", {"spec": None})
     with pytest.raises(TypeError):
-        vis.register_extension({"name": "not-a-declaration"})
+        vis.extension.register({"name": "not-a-declaration"})
     extension = vis.Extension(name="typed", description="Typed")
 
     def fail(_):
@@ -108,7 +106,7 @@ def test_register_refuses_raw_maps_and_failure_does_not_register(monkeypatch):
 
     monkeypatch.setattr(vis._host, "declare_env", fail)
     with pytest.raises(RuntimeError, match="host unavailable"):
-        vis.register_extension(extension)
+        vis.extension.register(extension)
     assert vis._registration["spec"] is None
 
 
@@ -186,15 +184,15 @@ def test_activity_publish_is_typed_and_preserves_host_result(monkeypatch):
     view = vis.ActivityPresentation(
         "Build", "1 of 2", (vis.ActivityProgress("Build", value=1, total=2),)
     )
-    assert vis.publish_activity(view)
+    assert vis.activity.publish(view)
     assert updates == [view.to_wire()]
     assert _contracts.validate("activity", "presentation", updates[0]) == updates[0]
-    assert not vis.publish_activity({"type": "text", "text": "retired raw block"})
+    assert not vis.activity.publish({"type": "text", "text": "retired raw block"})
     assert len(updates) == 1
-    assert vis.publish_activity(vis.ActivityPresentation("Build", "Complete"))
+    assert vis.activity.publish(vis.ActivityPresentation("Build", "Complete"))
     assert updates[-1]["content"] == []
     monkeypatch.setattr(vis._host, "activity", lambda _: False)
-    assert not vis.publish_activity(view)
+    assert not vis.activity.publish(view)
 
 
 def test_activity_presentation_outcome_and_aside_match_canonical_schema():
@@ -306,7 +304,7 @@ def test_async_hook_cannot_gate_file_access():
 @pytest.mark.parametrize("variables", [{}, ["A"], {"": "x"}, {"A=B": "x"}, {"A": 1}])
 def test_hook_variables_reject_what_no_process_can_receive(variables):
     with pytest.raises(ValueError):
-        vis.with_env(variables)
+        vis.hook.env(variables)
 
 
 def test_registration_snapshots_collections_and_provider_config(monkeypatch):
@@ -327,7 +325,7 @@ def test_registration_snapshots_collections_and_provider_config(monkeypatch):
     body["models"][0]["flags"].append("changed")
     with pytest.raises(TypeError):
         provider.preset.extra_body["models"][0]["name"] = "changed"
-    vis.register_extension(extension)
+    vis.extension.register(extension)
     wire = vis._registration["spec"]
     assert len(wire["symbols"]) == 1
     assert wire["providers"][0]["is_managed"] is True

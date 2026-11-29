@@ -91,7 +91,7 @@ def journal_call(operation, arguments):
 
 
 class SchemaProbe:
-    @vis.method(
+    @vis.extension.method(
         activity=vis.Activity(
             label="Read tool cards", show_start=False, render=cards_activity
         )
@@ -107,7 +107,7 @@ class SchemaProbe:
                 return card
         raise ValueError(f"Unknown tool key: {key}")
 
-    @vis.method(
+    @vis.extension.method(
         activity=vis.Activity(
             label="Read monitor snapshot", show_start=False, render=monitor_activity
         )
@@ -124,7 +124,7 @@ class SchemaProbe:
         )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="schema-probe",
         description="Read local tool cards and a typed monitor snapshot.",

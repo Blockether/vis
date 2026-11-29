@@ -246,9 +246,9 @@
    derived from it — and `cancel/worker-future` starts a bare thread that conveys
    no bindings (unlike `clojure.core/future`). Without conveyance, bounding the
    probe silently unbound the session: a callback invoked from inside a live
-   session had `vis.ask` refuse it as \"available only while handling a
+   session had `vis.views.ask` refuse it as \"available only while handling a
    session\", `vis.state` fall back to the process-wide DB,
-   and a `vis.jailed_shell` spawn scoped to the process cwd instead of the
+   and a `vis.shells.jailed` spawn scoped to the process cwd instead of the
    caller's workspace.
 
    The 4-arity takes the wall explicitly and decides whether a late probe is

@@ -9,7 +9,7 @@ from vis_board.store import Store, edit, matching, move
 
 def _store():
     """The board of the project. A linked worktree shares the board of its project."""
-    return Store(project_folder(vis.workspace_root()))
+    return Store(project_folder(vis.ctx.workspace.root()))
 
 
 def list_issues(

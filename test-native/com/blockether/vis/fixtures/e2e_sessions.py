@@ -1,4 +1,4 @@
-"""Phase 8 fixture for #405: extension calls into vis.council, vis.sessions and vis.run_session."""
+"""Phase 8 fixture for #405: extension calls into vis.council and vis.sessions."""
 
 import concurrent.futures
 import dataclasses
@@ -30,7 +30,7 @@ def _refusal(call):
 
 
 def _session_ids():
-    return {row.get("id") or row.get("session_id") for row in vis.sessions.list()}
+    return {row["id"] for row in vis.sessions.list(include_empty="true")["sessions"]}
 
 
 def _child_count():
@@ -49,7 +49,7 @@ def _activity(label, slow=True):
 class Sessions:
     """Session and Council calls that the Phase 8 scenarios make."""
 
-    @vis.method(tag="mutation", activity=_activity("Spawn children"))
+    @vis.extension.method(tag="mutation", activity=_activity("Spawn children"))
     def spawn(
         self,
         task: str,
@@ -64,7 +64,7 @@ class Sessions:
         ]
         return {"ids": ids, "child_count": _child_count()}
 
-    @vis.method(tag="mutation", activity=_activity("Run a child"))
+    @vis.extension.method(tag="mutation", activity=_activity("Run a child"))
     def run_child(self, task: str, first: str) -> dict:
         """Read a keyed child and wait for a separate Task."""
         (child,) = vis.council.run([task])
@@ -79,23 +79,27 @@ class Sessions:
                 }
             time.sleep(0.1)
 
-    @vis.method(tag="mutation", activity=_activity("Extend a child", slow=False))
+    @vis.extension.method(
+        tag="mutation", activity=_activity("Extend a child", slow=False)
+    )
     def extend(self, session_id: str, iterations: int) -> dict:
         """Give a child more iterations."""
         return _record(vis.council.extend(session_id, iterations))
 
-    @vis.method(tag="mutation", activity=_activity("Resume a child"))
+    @vis.extension.method(tag="mutation", activity=_activity("Resume a child"))
     def resume(self, session_id: str, task: str) -> dict:
         """Give a finished child a follow-up task and wait for it."""
         (child,) = vis.council.run([{"child": session_id, "task": task}])
         return _record(_settled(child))
 
-    @vis.method(tag="mutation", activity=_activity("Deny a request", slow=False))
+    @vis.extension.method(
+        tag="mutation", activity=_activity("Deny a request", slow=False)
+    )
     def deny(self, session_id: str, reason: str) -> dict:
         """Refuse the open request of a child."""
         return _record(vis.council.deny(session_id, reason))
 
-    @vis.method(activity=_activity("Spawn from a thread", slow=False))
+    @vis.extension.method(activity=_activity("Spawn from a thread", slow=False))
     def thread_spawn(self, task: str) -> dict:
         """Spawn from a thread that the extension created; the host must refuse it."""
         out = {}
@@ -109,11 +113,11 @@ class Sessions:
         out["child_count"] = _child_count()
         return out
 
-    @vis.method(tag="mutation", activity=_activity("Run a session"))
+    @vis.extension.method(tag="mutation", activity=_activity("Run a session"))
     def run(self, request: str) -> dict:
         """Run one turn in a new independent session."""
         before = _session_ids()
-        turn = vis.run_session(request)
+        turn = vis.sessions.create().run(request)
         created = sorted(_session_ids() - before)
         info = vis.sessions.get(created[0]).read() if len(created) == 1 else {}
         return {
@@ -123,17 +127,17 @@ class Sessions:
             "parent_id": info.get("parent_id"),
         }
 
-    @vis.method(activity=_activity("Read settings", slow=False))
+    @vis.extension.method(activity=_activity("Read settings", slow=False))
     def settings(self) -> dict:
         """Call a route that extensions cannot use."""
         return _refusal(lambda: vis._host_layer().routes.get_settings())
 
-    @vis.method(activity=_activity("Change another session", slow=False))
+    @vis.extension.method(activity=_activity("Change another session", slow=False))
     def mutate(self, session_id: str) -> dict:
         """Send a turn to a session that this extension did not create."""
         return _refusal(lambda: vis.sessions.get(session_id).send("Say hello."))
 
-    @vis.method(activity=_activity("Export a session"))
+    @vis.extension.method(activity=_activity("Export a session"))
     def export(self, path: str, session_id: str | None = None) -> dict:
         """Write a snapshot of a session to `path` and return its summary."""
         data = vis.sessions.export(session_id)
@@ -141,14 +145,14 @@ class Sessions:
             out.write(data)
         return {"bytes": len(data), "sha": hashlib.sha256(data).hexdigest()}
 
-    @vis.method(tag="mutation", activity=_activity("Restore a session"))
+    @vis.extension.method(tag="mutation", activity=_activity("Restore a session"))
     def restore(self, path: str, key: str | None = None) -> dict:
         """Restore a snapshot file and return the new session id."""
         with open(path, "rb") as source:
             session = vis.sessions.restore(source.read(), key=key)
         return {"session_id": session.id}
 
-    @vis.method(activity=_activity("List models", slow=False))
+    @vis.extension.method(activity=_activity("List models", slow=False))
     def models(self) -> list:
         """Return the model catalog that extensions see."""
         return [
@@ -157,7 +161,7 @@ class Sessions:
         ]
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="e2e-sessions",
         alias="e2e",

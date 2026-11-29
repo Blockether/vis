@@ -50,14 +50,14 @@ class HostLayer(EngineClient):
         self._closed = True
         self._clear_client_extensions()
 
-    def session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project=".") -> SessionOptions:
         """Prepare an app-channel session for an absolute path on the host machine."""
         path = PurePosixPath(project)
         if not path.is_absolute():
             raise ValueError("project must be an absolute path on the host machine")
         return {"root": str(path), "channel": "app"}
 
-    def session(self, sid):
+    def _session(self, sid):
         return _LocalSession(self, sid)
 
     def _job_events(self, route, job_id, event_name, snapshot, **options):

@@ -2,7 +2,7 @@
 (ns com.blockether.vis.tui.toasts
   "The toast card in the top-left corner of the session view.
 
-   Every notification shows here: the TUI's own notices and the `vis.notify`
+   Every notification shows here: the TUI's own notices and the `vis.notice`
    toasts of extensions. Each lane shows one card at a time, like the Companion card.
    The card of the global lane stands in the top-left corner of the window. The card of
    the session lane stands in the top-left corner of the transcript (`cards`). The

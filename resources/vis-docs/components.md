@@ -25,9 +25,9 @@ returns one component. A form and a live view take the same components:
 ```python
 import blockether.vis.extension as vis
 
-answer = vis.ask("Deploy", [vis.ui.select("env", ["staging", "prod"], label="Target")])
+answer = vis.views.ask("Deploy", [vis.ui.select("env", ["staging", "prod"], label="Target")])
 
-with vis.live("Deploy", [vis.ui.status("state", "Waiting", tone="idle"),
+with vis.views.live("Deploy", [vis.ui.status("state", "Waiting", tone="idle"),
                          vis.ui.select("env", ["staging", "prod"], label="Target")]) as view:
     view["state"].set("Deploying", tone="running")
 ```
@@ -249,7 +249,7 @@ live view, the input keeps its `value`.
 ### Password
 
 `vis.ui.password(name, label="Token")` masks the text. The value is an opaque `vis-secret:` handle.
-Read the text on the trusted side with `vis.reveal(handle)`. A live view never shows or stores the text, and a `change` event gives only
+Read the text on the trusted side with `vis.secrets.reveal(handle)`. A live view never shows or stores the text, and a `change` event gives only
 `is_set`.
 
 ### Otp

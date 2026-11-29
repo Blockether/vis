@@ -3,7 +3,7 @@ import type { SseEvent } from './types';
 /** The most notices that one screen keeps. One shows at a time; the others wait as pages. */
 export const MAX_NOTICES = 20;
 
-/** One toast that an extension sent with `vis.notify`. */
+/** One toast that an extension sent with `vis.notice`. */
 export interface SessionNotice {
   /** The toast identity. A later notice with the same id replaces the toast. */
   id: string;
@@ -36,7 +36,7 @@ function text(value: unknown): string | undefined {
 /**
  * The notice of a `notification` event, or null for any other event.
  *
- * An extension sends the event with `vis.notify`. The gateway sends it live only,
+ * An extension sends the event with `vis.notice`. The gateway sends it live only,
  * so a screen shows it once and never finds it in a replay.
  */
 export function noticeOf(event: SseEvent): SessionNotice | null {

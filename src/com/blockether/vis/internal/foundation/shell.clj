@@ -51,7 +51,7 @@
    the TOP level — there is no entry to unwrap and no second shape to learn.
    The `shell` toggle is registered HERE and owned by Vis core. It closes the
    MODEL's door only: an installed extension keeps its own trusted process boundary
-   (`vis.shell`, `subprocess`), which the toggle does not gate."
+   (`vis.shells.start`, `subprocess`), which the toggle does not gate."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.internal.activity.presenter :as presenter]
             [clojure.string :as str]
@@ -2494,7 +2494,7 @@
   ([env argv opts] (shell-run-impl env (vec argv) opts)))
 
 (defn trusted-extension-shell
-  "Run a trusted Python extension's ordinary `vis.shell` request without applying
+  "Run a trusted Python extension's ordinary `vis.shells.start` request without applying
    a process jail. The extension context already has direct, unrestricted
    subprocess access; this is the result-shaped convenience API for the same trust
    boundary. Foreground calls therefore work outside a session too."
@@ -2621,7 +2621,7 @@
              (catch Throwable t (cleanup) (throw t)))))))
 
 (defn jailed-shell
-  "Run `vis.jailed_shell` through a strict policy read from the latest merged
+  "Run `vis.shells.jailed` through a strict policy read from the latest merged
    on-disk configuration at every process spawn. Works with or without a session;
    invalid current config refuses that spawn instead of using a snapshot.
 

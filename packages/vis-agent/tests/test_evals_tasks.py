@@ -484,7 +484,7 @@ def test_the_mock_extension_of_the_guide_records_each_call(tmp_path, monkeypatch
 
     blocks = section_blocks("evals.md", "### Replace an extension with a mock")
     registered = []
-    monkeypatch.setattr(sdk, "register_extension", registered.append)
+    monkeypatch.setattr(sdk.extension, "register", registered.append)
     extensions = tmp_path / "workspace/.vis/extensions"
     extensions.mkdir(parents=True)
     (

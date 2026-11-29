@@ -473,7 +473,7 @@ class Uplink:
     command says, as the configured remote user.
     """
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Run remote command", show_start=True, render=_command_activity
@@ -489,7 +489,7 @@ class Uplink:
         """
         return _execute(command, timeout_s=timeout_s)
 
-    @vis.method(
+    @vis.extension.method(
         tag="observation",
         activity=vis.Activity(
             label="Check service", show_start=True, render=_service_activity
@@ -524,7 +524,7 @@ class Uplink:
             main_pid=_to_int(fields.get("MainPID")) or None,
         )
 
-    @vis.method(
+    @vis.extension.method(
         tag="observation",
         activity=vis.Activity(
             label="Check service health", show_start=True, render=_health_activity
@@ -568,7 +568,7 @@ class Uplink:
             error=None,
         )
 
-    @vis.method(
+    @vis.extension.method(
         tag="observation",
         activity=vis.Activity(
             label="Inspect server", show_start=True, render=_info_activity
@@ -612,7 +612,7 @@ class Uplink:
             mem_available_mb=megabytes("mem_available_kb"),
         )
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Upload file", show_start=True, render=_upload_activity
@@ -655,7 +655,7 @@ class Uplink:
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
-    @vis.method(
+    @vis.extension.method(
         tag="observation",
         activity=vis.Activity(
             label="Download file", show_start=True, render=_download_activity
@@ -719,23 +719,23 @@ def _slash_host(ctx: dict) -> dict:
     args = ctx.get("args") or []
     if not args:
         host = vis.state.get("host")
-        return vis.ok(
+        return vis.slash.ok(
             f"remote server: {host}"
             if host
             else "no host set — /uplink-host user@host [port]"
         )
     target = args[0]
     if "@" not in target:
-        return vis.err("host must be user@host, e.g. root@10.0.0.5")
+        return vis.slash.err("host must be user@host, e.g. root@10.0.0.5")
     port = args[1] if len(args) > 1 else vis.state.get("port") or 22
     if not str(port).isdigit():
-        return vis.err(f"port must be numeric, got {port!r}")
+        return vis.slash.err(f"port must be numeric, got {port!r}")
     vis.state["host"] = target
     vis.state["port"] = int(port)
-    return vis.ok(f"remote server set: {target} port {port}")
+    return vis.slash.ok(f"remote server set: {target} port {port}")
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="uplink",
         description=(

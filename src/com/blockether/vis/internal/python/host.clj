@@ -446,7 +446,7 @@
 
    For Python the host runs, not the model: a sandbox tool hands back a thunk
    the block runner settles, and trusted code - an extension calling
-   `vis.shell(...)` in the middle of a line - has no runner and no `await`.
+   `vis.shells.start(...)` in the middle of a line - has no runner and no `await`.
    The installer is a PARAMETER because trusted Python does not run where the
    sandbox does: an extension session binds its names in the unconfined child
    process, a sandbox session in this one, and the registry that answers them is

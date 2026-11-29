@@ -995,7 +995,7 @@
 ;; Regression, issue #104: each callback site installed its OWN SUBSET of the
 ;; context. The turn hooks, the ctx contribution and the prompt/activation
 ;; callbacks bound the extension identity but NOT the session env, so anything
-;; those callbacks raised — `vis.ask` above all — was session-less: the gateway
+;; those callbacks raised — `vis.views.ask` above all — was session-less: the gateway
 ;; bridge had no session to append the request to and no surface ever drew it.
 (defdescribe
   one-extension-context-test
@@ -1053,7 +1053,7 @@
       ;; Regression, issue #104: a caller with nothing to say about the session
       ;; passes an EMPTY env — `(prompt-fn {})`. That used to REPLACE the live
       ;; context with an empty map, so `vis.state` fell through to the
-      ;; process-wide DB and `vis.ask` raised a session-less request. An empty
+      ;; process-wide DB and `vis.views.ask` raised a session-less request. An empty
       ;; env is not a context: it inherits the ambient one, and only a real env
       ;; replaces it.
       (extension/with-context

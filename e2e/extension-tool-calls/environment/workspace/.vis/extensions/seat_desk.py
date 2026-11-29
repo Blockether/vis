@@ -42,7 +42,7 @@ class SeatDesk:
     def __init__(self) -> None:
         self._holds = 0
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Hold a seat", show_start=False, render=hold_activity
@@ -63,7 +63,7 @@ class SeatDesk:
         return Hold(f"H{self._holds}", guest, section, Seat(row, self._holds))
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="seat-desk",
         description="Hold seats in a local seating chart.",

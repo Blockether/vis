@@ -1,4 +1,4 @@
-"""`vis.attach` takes the same call forms as `attach` in `py3`.
+"""`vis.attachments.create` takes the same call forms as `attach` in `py3`.
 
 `vis-contract/fixtures/attachment-verbs.json` holds calls of the five verbs and the
 engine answers. The engine test `door-parity-test` runs the same cases at its doors.
@@ -17,13 +17,14 @@ TABLE = json.loads(
         encoding="utf-8"
     )
 )
-VERBS = (
-    "attach",
-    "list_attachments",
-    "get_attachment",
-    "read_attachment",
-    "show_attachment",
-)
+# The sandbox verb of each case, and its name in `vis.attachments`.
+VERBS = {
+    "attach": "create",
+    "list_attachments": "list",
+    "get_attachment": "get",
+    "read_attachment": "read",
+    "show_attachment": "show",
+}
 _ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -57,7 +58,7 @@ def _answer(code):
     `value` is the whole JSON value of `out`, with each attachment id as `<id>`. A
     refusal is its class name and its text.
     """
-    scope = {verb: getattr(vis, verb) for verb in VERBS}
+    scope = {verb: getattr(vis.attachments, name) for verb, name in VERBS.items()}
     try:
         exec("\n".join(code), scope)
     except Exception as error:
@@ -85,19 +86,23 @@ def test_attach_takes_the_keyword_aliases_of_the_sandbox(tmp_path):
     source = tmp_path / "notes.txt"
     source.write_text("words\n", encoding="utf-8")
 
-    row = vis.attach(path=source, name="renamed.txt", title="Notes", mime="text/x-note")
+    row = vis.attachments.create(
+        path=source, name="renamed.txt", title="Notes", mime="text/x-note"
+    )
 
     assert [row["filename"], row["media_type"]] == ["renamed.txt", "text/x-note"]
     with pytest.raises(
         TypeError, match="filename named twice, as 'name' and as 'filename'"
     ):
-        vis.attach(b"x", "a.txt", name="b.txt")
+        vis.attachments.create(b"x", "a.txt", name="b.txt")
     with pytest.raises(TypeError, match="no keyword 'colour'"):
-        vis.attach(b"x", "a.txt", colour="red")
+        vis.attachments.create(b"x", "a.txt", colour="red")
 
 
 def test_attach_takes_each_option_by_position():
-    row = vis.attach(b"words\n", "w.txt", "note", "text/x-note", "Cap", "user")
+    row = vis.attachments.create(
+        b"words\n", "w.txt", "note", "text/x-note", "Cap", "user"
+    )
 
     assert [row["kind"], row["media_type"], row["audience"]] == [
         "note",
@@ -107,15 +112,15 @@ def test_attach_takes_each_option_by_position():
 
 
 def test_attach_stores_an_image_with_alpha_as_jpeg():
-    row = vis.attach(Picture("RGBA"), "shot.jpg")
+    row = vis.attachments.create(Picture("RGBA"), "shot.jpg")
 
     assert row["media_type"] == "image/jpeg"
-    assert vis.read_attachment(row).startswith(b"\xff\xd8\xff")
+    assert vis.attachments.read(row).startswith(b"\xff\xd8\xff")
 
 
 def test_attach_names_a_directory(tmp_path):
     with pytest.raises(IsADirectoryError) as refusal:
-        vis.attach(tmp_path)
+        vis.attachments.create(tmp_path)
 
     assert str(refusal.value) == f"attach: {tmp_path} is a directory - attach one file"
 
@@ -128,7 +133,7 @@ def test_attach_sends_a_caption_of_one_line(monkeypatch):
         _outside.host, "attach", lambda options: sent.append(options) or store(options)
     )
 
-    vis.attach(b"x\n", "n.txt", label="Two\n  lines\t here ")
+    vis.attachments.create(b"x\n", "n.txt", label="Two\n  lines\t here ")
 
     assert sent[0]["label"] == "Two lines here"
 
@@ -142,7 +147,7 @@ def test_attach_writes_an_image_in_the_format_of_its_filename():
             super().save(target, format)
 
     for name in ("a.gif", "a.webp", "a.bmp", "a.png", "a.jpeg"):
-        vis.attach(Recorder("RGB"), name)
+        vis.attachments.create(Recorder("RGB"), name)
 
     assert asked == ["GIF", "WEBP", "BMP", "PNG", "JPEG"]
 
@@ -168,7 +173,7 @@ def test_attach_converts_only_a_mode_that_jpeg_refuses():
         ("RGB", "a.tiff"),
         ("RGB", "a.xyz"),
     ):
-        vis.attach(Recorder(mode), name)
+        vis.attachments.create(Recorder(mode), name)
 
     assert saved == [
         ("RGB", "JPEG"),
@@ -190,7 +195,7 @@ def test_attach_saves_a_figure_as_png():
             asked.append(format)
             target.write(b"\x89PNG\r\n\x1a\n" + bytes(8))
 
-    row = vis.attach(Figure())
+    row = vis.attachments.create(Figure())
 
     assert [asked, row["filename"], row["media_type"]] == [
         ["png"],
@@ -205,7 +210,7 @@ def test_attach_reads_a_path_with_a_variable_or_a_home_prefix(tmp_path, monkeypa
     monkeypatch.setenv("HOME", str(tmp_path))
 
     for spelled in ("$ATTACH_PARITY_DIR/notes.txt", "~/notes.txt"):
-        assert vis.read_attachment(vis.attach(spelled)) == b"words\n"
+        assert vis.attachments.read(vis.attachments.create(spelled)) == b"words\n"
 
 
 # The host keeps a reference to a file that is larger than its limit, and reads
@@ -226,7 +231,7 @@ def test_attach_sends_a_reference_only_above_the_limit_of_the_host(
         )
     for size in (4096, 4097):
         (tmp_path / f"{size}.bin").write_bytes(bytes(size))
-        vis.attach(tmp_path / f"{size}.bin")
+        vis.attachments.create(tmp_path / f"{size}.bin")
 
     (stored, whole), (reference, large) = sent
     assert [stored, len(base64.b64decode(whole["base64"])), "path" in whole] == [
@@ -256,14 +261,16 @@ def test_the_app_door_of_a_session_takes_no_callback():
 def test_an_app_takes_only_a_named_function_as_its_reload_hook():
     # A reload ends the process: Vis finds the hook by its name in the new code.
     with pytest.raises(TypeError) as refusal:
-        vis.attach(vis.ui.app("Board", key="board"), on_reload=lambda app: None)
+        vis.attachments.create(
+            vis.ui.app("Board", key="board"), on_reload=lambda app: None
+        )
 
     assert "on_reload must be a function at module level" in str(refusal.value)
 
 
 def test_an_app_names_the_arguments_that_it_refuses():
     with pytest.raises(TypeError) as refusal:
-        vis.attach(vis.ui.app("Review"), "review.json")
+        vis.attachments.create(vis.ui.app("Review"), "review.json")
 
     assert str(refusal.value) == (
         "attach: an app takes no filename, kind, media_type, label or audience."

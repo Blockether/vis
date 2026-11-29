@@ -74,7 +74,7 @@ class TaskProbe:
         return True
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="task-probe",
         description="Local Task lifecycle probe.",

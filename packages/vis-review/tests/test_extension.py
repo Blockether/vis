@@ -37,7 +37,7 @@ def door(tmp_path, monkeypatch):
     (root / "base.py").write_text("b\n")
     monkeypatch.setattr(module, "RECORDER", Recorder(tmp_path / "base", files=walked))
     monkeypatch.setattr(module, "_KEYS", {})
-    monkeypatch.setitem(vis.__dict__, "workspace_root", lambda: root)
+    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: root)
     opened = []
 
     class App:

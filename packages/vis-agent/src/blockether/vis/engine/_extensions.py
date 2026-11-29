@@ -86,7 +86,7 @@ async def _awaited_gate(answer):
 
 
 def _gate_answer(answer):
-    # `vis.block(reason)` is the refusal of a host gate; text is the short form.
+    # `vis.hook.block(reason)` is the refusal of a host gate; text is the short form.
     if isinstance(answer, Mapping) and answer.get("marker") == "block":
         return str(answer.get("reason") or "Refused by an application gate.")
     return answer
@@ -336,7 +336,7 @@ class ClientExtensions:
                     )
                     return True
 
-                result = self.dispatch(call, publish, client.session(session_id))
+                result = self.dispatch(call, publish, client.sessions.get(session_id))
                 try:
                     client.routes.post_session_client_call_result(
                         session_id, call["id"], body=result

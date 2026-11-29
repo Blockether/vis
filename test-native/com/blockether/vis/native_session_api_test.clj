@@ -35,7 +35,7 @@
        "        call()\n" "    except Exception as error:\n"
        "        return type(error).__name__\n" "    return 'allowed'\n"
        "print('E8', probe(lambda: vis.sessions.create()), "
-       "probe(lambda: vis._host_layer().create_session()))\n"))
+       "probe(lambda: vis._host_layer().sessions.create()))\n"))
 
 (defn- tool-result?
   [{:strs [role content]}]

@@ -24,7 +24,7 @@ def test_sequence_declaration_is_inert_and_describes_the_backing_field():
         def __iter__(self):
             raise AssertionError("Original methods must not run during discovery")
 
-    assert vis.sequence(field="results")(PageList) is PageList
+    assert vis.extension.sequence(field="results")(PageList) is PageList
 
     def search() -> PageList:
         """Search one page of results."""
@@ -55,7 +55,7 @@ def test_plain_records_and_subclasses_do_not_opt_in_implicitly():
     plain.__annotations__ = {"return": Plain}
     assert "sequence_field" not in vis.Symbol(plain).contract["returns"]
     assert vis.Catalog([vis.Symbol(plain)]).spec("plain").returns.sequence_field is None
-    vis.sequence(field="results")(Plain)
+    vis.extension.sequence(field="results")(Plain)
 
     @dataclass
     class Child(Plain):
@@ -76,7 +76,7 @@ def test_sequence_requires_a_public_dataclass_field(field):
         _private: list[str]
 
     with pytest.raises((TypeError, ValueError), match="field"):
-        vis.sequence(field=field)(Result)
+        vis.extension.sequence(field=field)(Result)
     assert "__vis_sequence_field__" not in vars(Result)
 
 
@@ -87,7 +87,7 @@ def test_sequence_rejects_non_dataclasses_and_instances():
 
     for value in (object, Result([]), lambda: None):
         with pytest.raises(TypeError, match="dataclass"):
-            vis.sequence(field="results")(value)
+            vis.extension.sequence(field="results")(value)
 
 
 def test_canonical_schema_refuses_sequence_metadata_on_non_records():
@@ -102,7 +102,7 @@ def test_canonical_schema_refuses_sequence_metadata_on_non_records():
 
 def test_generated_docs_distinguish_same_named_records_with_different_behavior():
     plain = make_dataclass("Pages", [("results", list[Page])])
-    marked = vis.sequence(field="results")(
+    marked = vis.extension.sequence(field="results")(
         make_dataclass("Pages", [("results", list[Page])])
     )
 

@@ -30,7 +30,7 @@ different meanings.
 Keep reads separate from mutations, and tag each tool by what it does:
 
 - `tag="mutation"` marks a tool that changes state. On a namespace method, write
-  `@vis.method(tag="mutation")`.
+  `@vis.extension.method(tag="mutation")`.
 - `tag="verification"` marks a tool that checks work.
 - `tag="external"` marks a tool that reaches people or systems outside the session.
 
@@ -144,13 +144,13 @@ def greeting_activity(*, phase, result, **_):
     )
 
 
-Greeter.hello = vis.method(
+Greeter.hello = vis.extension.method(
     activity=vis.Activity(
         label="Greet person", show_start=False, render=greeting_activity
     )
 )(Greeter.hello)
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-greeter",
         description="Typed greeting tools and an optional greeting procedure.",
@@ -221,8 +221,8 @@ installs no extension into Vis.
 
 Outside the engine, the SDK works as follows:
 
-- `vis.state`, `vis.log`, and `vis.shell` use a local host.
-- `vis.ask` prompts in the terminal. Supply answers with `vis.outside.answer_with({...})` or with
+- `vis.state`, `vis.log`, and `vis.shells.start` use a local host.
+- `vis.views.ask` prompts in the terminal. Supply answers with `vis.outside.answer_with({...})` or with
   JSON in `VIS_OUTSIDE_ANSWERS`.
 - `VIS_OUTSIDE_NONINTERACTIVE=1` makes input requests undeliverable.
 - An outside test cannot prove a session-only operation. For views, use the
@@ -342,7 +342,7 @@ def present_report(*, phase, result=None, error=None, **_):
     )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="ci-report-example",
         description="Read local CI summaries with a human-readable Activity.",
@@ -424,7 +424,7 @@ passed check.
   that you start before you rely on the report.
 - The report is feedback, not a rollback or a security boundary. An after hook cannot undo or
   refuse an edit. For a hard rule, validate inside the domain operation, or use a `before` hook
-  with `vis.block(reason)` on the operation to refuse. Keep access controls in the sandbox policy,
+  with `vis.hook.block(reason)` on the operation to refuse. Keep access controls in the sandbox policy,
   and repeat acceptance checks in CI. Read [Op hooks](extension-api.md#op-hooks) for error behavior.
 
 ### Install the check
@@ -553,7 +553,7 @@ def context(env):
     }
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="project-nesting",
         description="Report excessive Python control-flow nesting after edits.",
@@ -653,7 +653,7 @@ def present_count(*, phase, result=None, error=None, **_):
 
 
 class Counter:
-    @vis.method(activity=vis.Activity(label="Read counter", show_start=False, render=present_count))
+    @vis.extension.method(activity=vis.Activity(label="Read counter", show_start=False, render=present_count))
     def read(self, path: Annotated[str, "Caller-owned UTF-8 count file."]) -> Count:
         """Read a count; a missing file means zero. Does not create files.
 
@@ -671,7 +671,7 @@ class Counter:
         except (OSError, ValueError) as error:
             raise CounterError("Cannot read count") from error
 
-    @vis.method(tag="mutation", activity=vis.Activity(label="Write counter", show_start=False, render=present_count))
+    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Write counter", show_start=False, render=present_count))
     def write(self, path: str, *, value: Annotated[int, "Nonnegative completed-item count."]) -> Count:
         """Replace the caller-owned file's count; its parent directory must exist.
 
@@ -698,7 +698,7 @@ class Counter:
 
 symbols = (vis.Symbol(Counter(), name="counter"),)
 catalog = vis.Catalog(symbols)
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="counter-example", description="A counter with generated tool help.",
     alias="counter", symbols=(*symbols, vis.Symbol(catalog, name="doctor")),
 ))

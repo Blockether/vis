@@ -78,7 +78,7 @@ def test_real_local_engine(tmp_path, monkeypatch):
         executable=shlex.split(command), root=tmp_path, startup_timeout=180
     ) as engine:
         assert engine.routes.get_capabilities()["protocol"]["protocol"] > 0
-        session = engine.create_session(title="SDK local test", root=str(tmp_path))
+        session = engine.sessions.create(title="SDK local test", root=str(tmp_path))
         assert session.read()["id"] == session.id
         assert session.turns() == []
         session.update(title="SDK updated")
@@ -362,7 +362,7 @@ def test_local_event_polling_uses_the_canonical_cursor_key(monkeypatch, tmp_path
         return {"events": [{"type": "turn.completed", "session_id": sid, "seq": 8}]}
 
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.session("s").events(cursor=7) as events:
+    with engine.sessions.get("s").events(cursor=7) as events:
         assert next(events).seq == 8
     # The SDK follows every frame, including a turn that settled between polls.
     assert calls == [{"cursor": 7, "replay": "full"}]
@@ -389,9 +389,9 @@ def test_local_event_polling_has_a_bounded_idle_timeout(monkeypatch, tmp_path, k
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
     monkeypatch.setattr(engine.routes, "get_speech_job", page)
     with (
-        engine.session("s").events()
+        engine.sessions.get("s").events()
         if kind == "session"
-        else engine.speech_events("j") as events
+        else engine.speech.events("j") as events
     ):
         if kind == "job":
             assert next(events).phase == "running"
@@ -412,7 +412,7 @@ def test_quiet_local_event_polling_backs_off(monkeypatch, tmp_path):
         return {"events": []}
 
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.session("s").events() as events:
+    with engine.sessions.get("s").events() as events:
         with pytest.raises(VisTimeout):
             next(events)
     # Waits of 0.1, 0.2, 0.4, 0.8 and then 1 s; a fixed 0.1 s wait polls 16 times.
@@ -433,7 +433,7 @@ def test_invalid_local_event_does_not_advance_the_cursor(monkeypatch, tmp_path):
             ]
         },
     )
-    with engine.session("s").events(cursor=7) as events:
+    with engine.sessions.get("s").events(cursor=7) as events:
         with pytest.raises(ProtocolError):
             next(events)
         assert events.cursor == 7
@@ -450,13 +450,15 @@ def test_local_job_events_poll_the_canonical_resource(
     engine = StdioEngineClient(executable="unused", root=tmp_path)
     calls = []
     args = ("s", "j") if scope else ("j",)
+    owner = engine.sessions.get("s") if scope else engine
+    events_of = owner.speech.events if kind == "speech" else owner.speech.voice_events
 
     def snapshot(*received, **kwargs):
         calls.append(received)
         return {"id": "j", "phase": "completed", "is_done": True}
 
     monkeypatch.setattr(engine.routes, f"get_{scope}{kind}_job", snapshot)
-    with getattr(engine, f"{scope}{kind}_events")(*args) as events:
+    with events_of("j") as events:
         result = list(events)
         assert result[0].id == "j"
         assert result[0].is_done
@@ -478,7 +480,7 @@ def test_stream_protocol_failure_closes_the_owned_process(tmp_path):
     with StdioEngineClient(
         executable=[sys.executable, "-c", code], root=tmp_path
     ) as engine:
-        with engine.session("s").events() as events:
+        with engine.sessions.get("s").events() as events:
             with pytest.raises(ProtocolError):
                 next(events)
         assert engine._process.poll() is not None
@@ -608,7 +610,7 @@ for line in sys.stdin:
         timeout=0.3,
         startup_timeout=10,
     ) as engine:
-        assert engine.create_session(root=str(tmp_path)).id == "first"
+        assert engine.sessions.create(root=str(tmp_path)).id == "first"
 
 
 def _alive(pid):

@@ -304,7 +304,7 @@ tabs:
 | Gates | The oldest run that waits at a gate: the text of the gate, its document, a field for the comment, and the buttons Approve and Reject. |
 | History | The number of runs in progress, completed and failed, and the last 30 runs with their status and their completed workflow activities. |
 
-The worker is an SDK program: it calls `GatewayClient.attach_app` with
+The worker is an SDK program: it calls `GatewayClient.apps.attach` with
 `scope="global"`, and one thread reads the actions of a person and paints the app. A
 tab is a button with `is_selected`. The app has no Interrupt button, because an app
 has no turn to interrupt.
@@ -318,11 +318,11 @@ turn, of some turns or of the last turn.
 from blockether.vis.engine import GatewayClient
 
 with GatewayClient(url) as client:
-    session = client.session(session_id)
-    session.attachments()  # the whole conversation, oldest turn first
-    session.attachments(-1)  # the last turn; 0 is the first turn
-    session.attachments(turn_id)  # one turn: a turn ID or a `Turn`
-    session.attachments([0, -1])  # some turns
+    session = client.sessions.get(session_id)
+    session.attachments.list()  # the whole conversation, oldest turn first
+    session.attachments.list(-1)  # the last turn; 0 is the first turn
+    session.attachments.list(turn_id)  # one turn: a turn ID or a `Turn`
+    session.attachments.list([0, -1])  # some turns
 
     turn = session.send("Write the plan. Attach it as PLAN.md.")
     turn.wait(timeout=600)

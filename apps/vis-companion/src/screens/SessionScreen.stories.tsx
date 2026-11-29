@@ -215,7 +215,7 @@ export const Outline: Story = {
 };
 
 /**
- * Three `vis.notify` toasts in the top-left corner of the session: a success with a
+ * Three `vis.notice` toasts in the top-left corner of the session: a success with a
  * title and its extension, a warning and a plain info notice. The newest is on top.
  */
 export const Toasts: Story = {

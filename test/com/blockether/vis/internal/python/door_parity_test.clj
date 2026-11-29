@@ -81,6 +81,16 @@
     "        elif format == 'GIF':\n" "            target.write(b'GIF89a' + bytes(32))\n"
     "        else:\n" "            target.write(_png(3, 2))\n"))
 
+(def ^:private sdk-twins
+  "The verbs of `py3` that the extension SDK also has, and the SDK name of each."
+  (sorted-map "attach" "attachments.create"
+              "get_attachment" "attachments.get"
+              "list_attachments" "attachments.list"
+              "read_attachment" "attachments.read"
+              "read_session" "sessions.inspect"
+              "shell" "shells.start"
+              "show_attachment" "attachments.show"))
+
 (def ^:private parity-source
   "A Python extension with one tool. `parity.run(code, root)` runs the code of a
    row with the verbs of the SDK and describes its `out`."
@@ -99,6 +109,9 @@
     "class Parity:\n" "    def run(self, code: str, root: str) -> str:\n"
     "        \"Run one parity row with the verbs of the SDK.\"\n"
     "        scope = {name: getattr(vis, name) for name in dir(vis) if not name.startswith('_')}\n"
+    "        scope.update("
+    (str/join ", " (for [[verb path] sdk-twins] (str verb "=vis." path)))
+    ")\n"
     "        scope.update(ROOT=root, Figure=Figure, Picture=Picture, tool=_parity_tool, settle=_parity_settle)\n"
     "        try:\n"
     "            flags = _parity_ast.PyCF_ALLOW_TOP_LEVEL_AWAIT\n"
@@ -111,7 +124,7 @@
     "        except Exception as error:\n" "            described = _parity_error(error)\n"
     "        return _parity_json.dumps(described)\n" "\n"
     "\n"
-    "vis.register_extension(vis.Extension(name=\"parity\", description=\"Parity fixture\", alias=\"parity\", symbols=[vis.Symbol(Parity(), name=\"parity\")]))\n"))
+    "vis.extension.register(vis.Extension(name=\"parity\", description=\"Parity fixture\", alias=\"parity\", symbols=[vis.Symbol(Parity(), name=\"parity\")]))\n"))
 
 (def ^:private engine-cases
   "`[id code]` rows that need a file, a figure, a picture or a tool of the session. `code` is Python that sets `out`. It uses only names that each
@@ -169,7 +182,7 @@
    [:read-session-unknown
     "s = await settle(read_session('00000000-0000-4000-8000-000000000000'))\nout = [type(s).__name__, s['session'], s['turns']]"]
    [:list-sessions
-    "rows = await settle(list_sessions())\nout = [type(rows).__name__, [row['title'] for row in rows]]"]
+    "rows = await tool('list_sessions')\nout = [type(rows).__name__, [row['title'] for row in rows]]"]
    ;; -- a typed result of a tool --
    [:record "out = await tool('svc.reserve', 'x', profile='p')"]
    [:record-fields
@@ -209,7 +222,7 @@
     "s = await settle(read_session())\nout = [s.get('op'), str(s).startswith('read_session '), s.session.title]"]
    [:session-missing-key "s = await settle(read_session())\nout = s['bad_field']"]
    [:sessions-empty
-    "rows = await settle(list_sessions('no-such-title-zzzz'))\nout = [type(rows).__name__, len(rows), rows.get('missing', 'fallback')]"]
+    "rows = await tool('list_sessions', 'no-such-title-zzzz')\nout = [type(rows).__name__, len(rows), rows.get('missing', 'fallback')]"]
    [:grep-capped
     "p = await tool('grep', {'query':['BMW'], 'paths':[ROOT + '/paging.txt'], 'limit':1})\nq = next(p)\nout = [p.next_offset, q.next_offset, 'BMW two' in q, str(next(p)) == str(q), 'BMW three' in p.all(), 'stopped after 1' in p.all(max_pages=1)]"]
    [:grep-keywords
@@ -380,7 +393,15 @@
                             "name py3 calls, such as `alias_name` or `alias.method`")
              "printed" ""}
     :reason
-    "`ls` is a shim of the sandbox, not a tool of the session, so `vis.tools` has no `ls`."}])
+    "`ls` is a shim of the sandbox, not a tool of the session, so `vis.tools` has no `ls`."}
+   {:door :extension
+    :rows #{:list-sessions :sessions-empty}
+    :answer {"error" "VisToolError"
+             "message" (str "vis.tools: no active tool is named `list_sessions` in this session; pass "
+                            "the name py3 calls, such as `alias_name` or `alias.method`")
+             "printed" ""}
+    :reason (str "`list_sessions` is a verb of the model. An extension lists sessions with "
+                 "`vis.sessions.list`, which answers the page of the gateway as the HTTP SDK does.")}])
 
 (defn- expected-at
   "The answer that `door` must give for row `id`, from the answer of the sandbox."
@@ -448,10 +469,14 @@
         :else answer))
 
 (def ^:private twin-verbs-code
-  "A row that sets `out` to each public verb of the SDK that the sandbox also binds."
+  "A row that sets `out` to each verb of [[sdk-twins]] that the SDK has and the sandbox binds."
   (str "import blockether.vis.extension as _sdk\n"
-       "out = sorted(name for name in dir(_sdk) if not name.startswith('_')"
-       " and callable(getattr(_sdk, name)) and not isinstance(getattr(_sdk, name), type)"
+       "import functools as _functools\n"
+       "_twins = {"
+       (str/join ", " (for [[verb path] sdk-twins] (str "'" verb "': '" path "'")))
+       "}\n"
+       "out = sorted(name for name, path in _twins.items()"
+       " if callable(_functools.reduce(getattr, path.split('.'), _sdk))"
        " and callable(globals().get(name)))"))
 
 (defn- called?

@@ -13,35 +13,35 @@ def open_board(app):
 
 class _BoardTools:
     list_issues = staticmethod(
-        vis.method(
+        vis.extension.method(
             tools.list_issues,
             tag="observation",
             activity=vis.Activity(label="List board issues", show_start=False),
         )
     )
     create_issue = staticmethod(
-        vis.method(
+        vis.extension.method(
             tools.create_issue,
             tag="mutation",
             activity=vis.Activity(label="Make a board issue", show_start=False),
         )
     )
     change_issue = staticmethod(
-        vis.method(
+        vis.extension.method(
             tools.change_issue,
             tag="mutation",
             activity=vis.Activity(label="Change a board issue", show_start=False),
         )
     )
     move_issue = staticmethod(
-        vis.method(
+        vis.extension.method(
             tools.move_issue,
             tag="mutation",
             activity=vis.Activity(label="Move a board issue", show_start=False),
         )
     )
     delete_issue = staticmethod(
-        vis.method(
+        vis.extension.method(
             tools.delete_issue,
             tag="mutation",
             activity=vis.Activity(label="Delete a board issue", show_start=False),
@@ -49,7 +49,7 @@ class _BoardTools:
     )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-board",
         description="Plan and track the issues of all projects through the SDLC flow.",

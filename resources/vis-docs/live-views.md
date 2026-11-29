@@ -1,7 +1,7 @@
 # Live views
 
 A live view shows a long operation, such as a build, in one place, with no new chat message for
-each update. Your extension opens the view with `vis.live(...)` and updates its progress, tables,
+each update. Your extension opens the view with `vis.views.live(...)` and updates its progress, tables,
 logs, and controls while the work runs. The view shows in the terminal and in the Companion app,
 and a person can stop it at any time.
 
@@ -78,7 +78,7 @@ TONES = {"": "running", "success": "ok", "skipped": "idle"}  # anything else is 
 
 
 def poll(run_id):
-    sh = vis.shell(f"gh run view {run_id} --json jobs,status,conclusion,url")
+    sh = vis.shells.start(f"gh run view {run_id} --json jobs,status,conclusion,url")
     if not wait([sh], timeout=60).done:
         sh.cancel()
         raise TimeoutError("The command did not complete")
@@ -88,7 +88,7 @@ def poll(run_id):
 def watch_run(run_id: int) -> dict:
     """Watch a GitHub Actions run; stopping the view does not cancel the run."""
     run = poll(run_id)
-    with vis.live(
+    with vis.views.live(
         f"CI · run {run_id} · {len(run['jobs'])} jobs",
         [
             vis.ui.status("run", "Watching", tone="running"),
@@ -190,7 +190,7 @@ def watch_builds(builds, read_once, *, timeout_s=600.0, poll_s=5.0):
     stop = Event()
     deadline = time.monotonic() + timeout_s
     outcome = "completed"
-    with vis.live("Watch builds", [
+    with vis.views.live("Watch builds", [
         vis.ui.status("status", "Watching pinned builds", tone="running"),
         vis.ui.table("builds", columns=[vis.ui.table.column("environment", "Environment"),
                                     vis.ui.table.column("build", "Build"),
@@ -297,7 +297,7 @@ def present(*, phase, args, kwargs, result, error):
     return vis.ActivityPresentation("Watch builds", summary)
 
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="ci-monitor", alias="ci", description="Read-only monitoring of pinned CI builds.",
     symbols=[vis.Symbol(watch, name="watch_builds",
                         activity=vis.Activity(label="Watch builds", render=present))],
@@ -425,7 +425,7 @@ To tell failures, warnings, and successful steps apart in a log, write with a to
 lines of one call, not to later calls.
 
 ```python
-with vis.live("Build output", [vis.ui.output("log", label="Build log")]) as view:
+with vis.views.live("Build output", [vis.ui.output("log", label="Build log")]) as view:
     view["log"].write("10:42:00 INFO $ npm test")
     view["log"].write("10:42:01 WARN cache unavailable", tone="warn")
     view["log"].write("10:42:02 ERROR compiler failed", tone="error")
@@ -474,7 +474,7 @@ before you repeat an action with consequences.
 ```python
 import concurrent.futures
 
-with vis.live("Review", [
+with vis.views.live("Review", [
     vis.ui.heading("title", "Build review", level=1),
     vis.ui.paragraph("intro", "Read the output before continuing."),
     vis.ui.code("example", "print('ready')", language="python"),
@@ -551,7 +551,7 @@ field = vis.ui.scene(
     tick_ms=100,
     objects=[vis.ui.scene.object("ship", "cone", x=24, y=12, scale=1.2, color="#7dd3fc")],
 )
-app = vis.attach(vis.ui.app("Asteroids", field, key="asteroids"))
+app = vis.attachments.create(vis.ui.app("Asteroids", field, key="asteroids"))
 
 app["field"].put("rock-1", mesh="icosahedron", x=10, y=6, scale=2, color="#a8a29e")
 app["field"].put("ship", x=25, rz=-45)  # Sends only the changed keys.
@@ -605,7 +605,7 @@ board = ui.canvas(
     pattern="grid",
     is_selectable=True,
 )
-app = vis.attach(ui.app("Release", board, key="release"))
+app = vis.attachments.create(ui.app("Release", board, key="release"))
 canvas = app["board"]
 canvas.text("approval", "Approval required", parent="checks")
 ```
@@ -773,7 +773,7 @@ def on_event(event):
     app["sprint"].apply(event, key_prefix="WEB")
 
 
-app = vis.attach(ui.app("Sprint", board), on_event=on_event)
+app = vis.attachments.create(ui.app("Sprint", board), on_event=on_event)
 ```
 
 The host moves an issue when a person drops it, and then sends a `move` event with `item_id`,
@@ -833,7 +833,7 @@ value, change the label, for example to `5 tokens left`.
   service. The CI example keeps its five-second deadline when a view event arrives earlier.
 - `with view.batch(): ...` sends several node changes as one patch.
 - Vis sends the first update immediately and batches later updates within `flush_ms`, which is 100
-  ms by default. Set the interval with `vis.live(..., flush_ms=…)`. A read and `view.close(...)`
+  ms by default. Set the interval with `vis.views.live(..., flush_ms=…)`. A read and `view.close(...)`
   flush the updates that wait.
 - An open live view suspends the normal wall-time limit of the block that called it. Set explicit
   deadlines for external requests and for the whole monitoring task, and close the view when the
@@ -885,7 +885,7 @@ keep the layout hierarchy and the current log window.
 | `attachment` | In the transcript and the attachments of the session, as an app | Until your code closes or archives it, also after a gateway restart |
 
 Only extension code can open a `panel` view, and the `py3` sandbox refuses it. A panel
-view needs a `key`. Your extension and the key own one view, so a second `vis.live` with the same
+view needs a `key`. Your extension and the key own one view, so a second `vis.views.live` with the same
 key replaces the first view.
 
 ```python
@@ -900,7 +900,7 @@ def handle(event):
 
 
 def open_board(session_id):
-    BOARD["view"] = vis.live(
+    BOARD["view"] = vis.views.live(
         "Release board",
         [vis.ui.status("state", "Idle", tone="idle"), vis.ui.button("refresh", "Refresh")],
         placement="panel",
@@ -919,7 +919,7 @@ def open_board(session_id):
 - The Companion app shows no **Interrupt** button on a panel view, because a panel view is a tool,
   not a run. Your extension closes it.
 
-An `attachment` view is an app. Open it with `vis.attach(vis.ui.app(...))`, as [Apps](#apps) shows.
+An `attachment` view is an app. Open it with `vis.attachments.create(vis.ui.app(...))`, as [Apps](#apps) shows.
 
 ## Collect input in a view
 
@@ -932,7 +932,7 @@ import asyncio
 
 async def choose_target() -> str | None:
     """Show a deploy form in a live view and return the chosen target."""
-    with vis.live("Deploy", [
+    with vis.views.live("Deploy", [
         vis.ui.section("target",
                        vis.ui.select("env", ["staging", "prod"], label="Target", is_required=True),
                        vis.ui.multiline("notes", label="Notes"),
@@ -965,7 +965,7 @@ Each action of a person becomes a `vis.LiveEvent`:
   in [Updating](#updating).
 - `view.on_event(callback)` calls `callback(event)` in the thread that calls `view.events()`.
   Use a synchronous function. A callback that returns an awaitable gives an error.
-- In a panel view, `vis.live(..., on_event=callback)` gets each event from the host. The callback
+- In a panel view, `vis.views.live(..., on_event=callback)` gets each event from the host. The callback
   runs as an extension callback with the session of the view bound, so it can call `Session.send`
   or `vis.sessions.create`.
 - `view[id].value` reads one input, and `view[id].set(value)` changes it.
@@ -976,7 +976,7 @@ inputs and runs their validators before it sends the event. A bad value shows an
 and the view stays open. A `password` or `otp` value never reaches the
 transcript, the saved view, or a log. The `submit` event gives a `vis-secret:` handle for it.
 
-To check an input with your own code, give it `validate=`, as in `vis.ask`:
+To check an input with your own code, give it `validate=`, as in `vis.views.ask`:
 
 ```python
 vis.ui.plaintext("port", label="Port",
@@ -1021,7 +1021,7 @@ gateway restarts.
 ```python
 import blockether.vis.extension as vis
 
-app = vis.attach(vis.ui.app(
+app = vis.attachments.create(vis.ui.app(
     "Review the search change",
     vis.ui.diff("change", patch, old_revision="abc1234", new_revision="def5678"),
     vis.ui.thread("general", label="Questions"),
@@ -1075,9 +1075,9 @@ An app uses these builders and calls:
   videos are MP4, WebM or Ogg. Vis reads the type from the bytes. Give `kind="audio"` or
   `kind="video"` for MP4 bytes and for a web address. With `before`, the client also plays the old
   version. One sound or video holds at most 8 MiB, and all media in one app hold at most 16 MiB.
-- `vis.attach(...)` opens the app and returns a `vis.LiveAttachment` handle, and `app.id` is the ID
-  of the app. An app takes no other argument of `vis.attach`.
-- With `key`, `vis.attach` returns the open app of your extension with the same key in the same
+- `vis.attachments.create(...)` opens the app and returns a `vis.LiveAttachment` handle, and `app.id` is the ID
+  of the app. An app takes no other argument of `vis.attachments.create`.
+- With `key`, `vis.attachments.create` returns the open app of your extension with the same key in the same
   session. The app keeps its state, and you patch it to change it.
 - In the `py3` sandbox, import the builders with
   `from blockether.vis.extension import ui`. Then call `attach(ui.app(...))`.
@@ -1166,7 +1166,7 @@ keyboard in the Companion app, and the client shows the shortcut legend.
 ```python
 import blockether.vis.extension as vis
 
-app = vis.attach(vis.ui.app(
+app = vis.attachments.create(vis.ui.app(
     "Triage the failures",
     vis.ui.table("failures", columns=[vis.ui.table.column("test", "Test"),
                                       vis.ui.table.column("error", "Error")]),
@@ -1203,8 +1203,8 @@ shortcut or more, the terminal adds no key.
 
 An app gets its events in one of three ways:
 
-- `vis.attach(app_declaration, on_event=callback)` runs `callback(event)` for each change, submit,
-  activate, select, shortcut, move, or edit, as `vis.live(..., on_event=...)` does. In an extension, each call
+- `vis.attachments.create(app_declaration, on_event=callback)` runs `callback(event)` for each change, submit,
+  activate, select, shortcut, move, or edit, as `vis.views.live(..., on_event=...)` does. In an extension, each call
   runs with the session of the app bound, also after your tool returns.
 - In an async extension, use `asyncio.wait` to wait for `app.changed()`. In a sandbox block,
   use `wait(app.changed())`. Then call `app.events()` to read the events.
@@ -1295,7 +1295,7 @@ from blockether.vis.engine import Agent
 
 agent = Agent()
 session = agent.session
-app = session.attach(
+app = session.views.attach(
     vis.ui.app("Release checklist", vis.ui.steps("plan", steps=[...]), key="release"),
     owner="release-bot",
 )
@@ -1307,7 +1307,7 @@ app.run(handle_event)
 - With `key`, a restarted program gets its open app back with the same state.
 - `on_event=callback` runs the callback on a background thread until the app closes. A callback
   error goes to the [app log](#write-to-the-app-log) and does not raise. The app continues.
-- Inside a tool of `Agent(extensions=[...])`, `vis.attach(vis.ui.app(...))` opens the app in the
+- Inside a tool of `Agent(extensions=[...])`, `vis.attachments.create(vis.ui.app(...))` opens the app in the
   session of that call. The name of the extension is the owner.
 - [Sessions API](sessions-api.md#run-an-app-from-a-program) shows the same steps over HTTP.
 
@@ -1341,7 +1341,7 @@ person, give the app the `on_reload` hook:
 
 ```python
 def open_board():
-    return vis.attach(
+    return vis.attachments.create(
         vis.ui.app("Board", *nodes(), key="board"),
         on_event=on_event,
         on_reload=reopen,
@@ -1392,13 +1392,13 @@ with that best score.
 
 ### Keep and end an app
 
-- `vis.attach(row)` with the app row from `vis.list_attachments()` returns a new handle for the
+- `vis.attachments.create(row)` with the app row from `vis.attachments.list()` returns a new handle for the
   same app. Use it after a gateway restart or in a later `py3` block.
 - `app.close()` ends the app. People can still read it, but they cannot comment or send.
 - `app.archive()` ends the app and moves it to the archived list of the session.
 - While an app of an extension is open, Vis keeps that extension active in the session, also when
   the session is idle. Close or archive an app that you no longer use.
-- A program reads apps with `live_views(placement="attachment")` and `live_view(view_id)`, as
+- A program reads apps with `session.views.list(placement="attachment")` and `session.views.get(view_id)`, as
   [Sessions API](sessions-api.md#watch-live-views) shows.
 
 ## Stay inside the limits

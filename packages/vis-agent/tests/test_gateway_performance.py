@@ -252,7 +252,7 @@ def test_jvm_gateway_repeated_sessions(tmp_path, monkeypatch):
             }
 
         def task(streamed, *, measure_worker=False):
-            session = client.create_session(root=str(work), channel="app")
+            session = client.sessions.create(root=str(work), channel="app")
             positions = []
             try:
                 for turn_index in range(turns_per_session):

@@ -100,13 +100,11 @@ test('inherited public methods link to one definition instead of repeating it', 
   const dom = page('blockether/vis/engine.html');
   try {
     const document = dom.window.document;
-    const description = 'Create a conversation and return a Session handle.';
-    expect(document.getElementById('EngineClient.create_session').textContent).toContain(
-      description,
-    );
+    const description = 'create, get, list, inspect and restore sessions.';
+    expect(document.getElementById('EngineClient.sessions').textContent).toContain(description);
     for (const name of ['GatewayClient', 'StdioEngineClient', 'HttpLocalEngineClient']) {
-      const member = document.getElementById(name + '.create_session');
-      expect(member.querySelector('a[href="#EngineClient.create_session"]')).not.toBeNull();
+      const member = document.getElementById(name + '.sessions');
+      expect(member.querySelector('a[href="#EngineClient.sessions"]')).not.toBeNull();
       expect(member.textContent).not.toContain(description);
       expect(member.querySelector('.attr')).toBeNull();
     }
@@ -154,16 +152,12 @@ print(json.dumps(methods))
   try {
     const document = dom.window.document;
     expect(methods).toContain('Events.close');
-    expect(methods).toContain('GatewayClient.create_session');
+    expect(methods).toContain('Sessions.create');
     const experimental =
       /^Subagent(?:Record|Task)?\.|^Council\.(?:spawn|run|wait|cancel|resume|extend|deny|answer|grant|route|wake|timeline)$/;
     for (const name of methods.filter((name) => !experimental.test(name)))
       expect(document.getElementById(name), name).not.toBeNull();
-    for (const name of [
-      'Events.close',
-      'GatewayClient.create_session',
-      'StdioEngineClient.create_session',
-    ])
+    for (const name of ['Events.close', 'Sessions.create', 'SessionViews.attach'])
       expect(document.getElementById(name).querySelector('.docstring'), name).not.toBeNull();
   } finally {
     dom.window.close();
@@ -201,12 +195,12 @@ test('compact navigation closes after choosing a link and reopens on a wide view
 });
 
 test('deep links reveal inherited documentation on load and hash changes', () => {
-  const { dom } = interactivePage('#GatewayClient.create_session', true);
+  const { dom } = interactivePage('#GatewayClient.sessions', true);
   try {
     const document = dom.window.document;
     const errors = [];
     dom.window.addEventListener('error', (event) => errors.push(event.message));
-    const target = document.getElementById('GatewayClient.create_session');
+    const target = document.getElementById('GatewayClient.sessions');
     expect(target.closest('.api-inherited').open).toBe(true);
     expect(document.getElementById('Events.close').closest('.api-inherited').open).toBe(false);
     dom.window.history.replaceState(null, '', '#Events.close');

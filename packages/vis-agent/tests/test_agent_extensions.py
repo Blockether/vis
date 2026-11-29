@@ -55,7 +55,9 @@ def test_object_namespace_methods_keep_the_original_instance():
         def __init__(self):
             self._value = 0
 
-        @vis.method(activity=vis.Activity(label="Count calls", show_start=False))
+        @vis.extension.method(
+            activity=vis.Activity(label="Count calls", show_start=False)
+        )
         def increment(self, step: int = 1) -> int:
             """Increment application state; step defaults to one."""
             self._value += step
@@ -102,7 +104,7 @@ def test_activity_running_success_failure_and_empty_are_preserved():
         """Read no data, or raise when fail is true; fail defaults to false."""
         if fail:
             raise ValueError("Unavailable")
-        vis.publish_activity(vis.ActivityPresentation("Read state", "Reading"))
+        vis.activity.publish(vis.ActivityPresentation("Read state", "Reading"))
         return []
 
     bindings = ClientExtensions(
@@ -356,7 +358,9 @@ def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call():
 
     def guard(data):
         return (
-            vis.block("Secrets stay private.") if data["args"] == ["secret"] else None
+            vis.hook.block("Secrets stay private.")
+            if data["args"] == ["secret"]
+            else None
         )
 
     bindings = ClientExtensions(

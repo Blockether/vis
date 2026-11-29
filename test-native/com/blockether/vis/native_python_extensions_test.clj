@@ -125,7 +125,7 @@
               "def _render(*, result, error, **_):\n"
               "    summary = str(error) if error else f'{len(result.items)} records'\n"
               "    return vis.ActivityPresentation('Read records', summary)\n"
-              "vis.register_extension(vis.Extension(name='record-subscription', alias='records', "
+              "vis.extension.register(vis.Extension(name='record-subscription', alias='records', "
               "description='Native record fixture', settings=[enabled], symbols=[vis.Symbol(find, name='records', "
               "activity=vis.Activity(label='Read records', show_start=False, render=_render))]))\n")))
         (with-redefs-fn {#'native/stream-body #(reply true %) #'native/whole-body #(reply false %)}
@@ -208,7 +208,7 @@
                  "package_paths._test_extension_contexts = contexts\n"
                  "assert all(sys.modules.get(ctx.__name__) is ctx for ctx in contexts)\n"
                  "assert all(ctx.VIS_VERSION == VIS_VERSION for ctx in contexts)\n"
-                 "vis.register_extension(vis.Extension(name=" (pr-str name)
+                 "vis.extension.register(vis.Extension(name=" (pr-str name)
                  ", description='Native editable SDK fixture'))\n"
                  "Path(__file__).with_suffix('.loaded').write_text('registered')\n")))
            (let [port

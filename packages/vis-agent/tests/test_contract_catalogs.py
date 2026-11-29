@@ -168,13 +168,13 @@ def _content_line_stream():
             lambda: _contracts.definition("symbol", "parameter")["properties"]["kind"],
         ),
         (
-            lambda: typing.get_type_hints(vis.python_environment)["return"],
+            lambda: typing.get_type_hints(vis.python.environment)["return"],
             lambda: _contracts.definition("config", "python")["properties"][
                 "environment"
             ],
         ),
         (
-            lambda: typing.get_type_hints(vis.python_dependency_sync)["return"],
+            lambda: typing.get_type_hints(vis.python.dependency_sync)["return"],
             lambda: _contracts.definition("config", "python")["properties"][
                 "dependency_sync"
             ],
@@ -230,9 +230,9 @@ def test_a_tool_takes_each_tag_of_the_schema(monkeypatch):
     )
     assert "audit" in vis._SYMBOL_TAGS
     assert vis.Symbol(check, tag="audit")._spec()["tag"] == "audit"
-    assert vis.method(tag="audit")(check).__vis_symbol_tag__ == "audit"
+    assert vis.extension.method(tag="audit")(check).__vis_symbol_tag__ == "audit"
     with pytest.raises(ValueError, match="verification, external, audit, got 'nope'"):
-        vis.method(tag="nope")
+        vis.extension.method(tag="nope")
 
 
 def test_a_log_takes_each_tone_of_the_schema(monkeypatch):
@@ -433,7 +433,7 @@ def test_a_goal_is_checked_by_the_bounds_of_the_schema_before_the_network(monkey
     monkeypatch.setitem(rules["iteration_budget"], "maximum", 7)
     client = GatewayClient("http://127.0.0.1:1")
     try:
-        session = client.session("s1")
+        session = client.sessions.get("s1")
         with pytest.raises(ValueError, match="objective must contain 1–10 characters"):
             session.goal("x" * 11)
         with pytest.raises(ValueError, match="an integer from 1 to 7"):

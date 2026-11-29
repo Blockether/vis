@@ -195,7 +195,7 @@ class Gateway:
         rows: dict[str, dict[str, Any]] = {}
         query = {"limit": 200, "archived": "include", **query}
         while True:
-            page = self.client().list_sessions(**query)
+            page = self.client().sessions.list(**query)
             rows.update((row["id"], row) for row in (page.get("sessions") or []) + (page.get("awaiting") or []))
             if not page.get("has_more") or not page.get("next_cursor"):
                 return list(rows.values())

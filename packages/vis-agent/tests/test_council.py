@@ -51,8 +51,10 @@ def test_council_session_handle_and_thread_workflow():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.session("A"), "council"), "Session.council is missing"
-        council = client.session("A").council()
+        assert hasattr(client.sessions.get("A"), "council"), (
+            "Session.council is missing"
+        )
+        council = client.sessions.get("A").council()
         root = council.publish("API change", title="API\n")
         assert root.entry_id == root.thread_id == 142
         assert council.threads().entries[0].thread_id == root.thread_id
@@ -114,7 +116,7 @@ def test_council_wakes_its_bound_session_between_turns(activation):
         }
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.session("A").council()
+        council = client.sessions.get("A").council()
         entry = council.wake("Build finished", idempotency_key="build-1")
         assert entry.ping == ("A",)
         assert council.wake("Build finished", idempotency_key="build-1") == entry
@@ -143,8 +145,10 @@ def test_council_explicit_group_and_read_only_handle():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.session("A"), "council"), "Session.council is missing"
-        council = client.session("A").council(group_id="G")
+        assert hasattr(client.sessions.get("A"), "council"), (
+            "Session.council is missing"
+        )
+        council = client.sessions.get("A").council(group_id="G")
         assert not council.threads().has_more
         assert not council.read(after=4, limit=2).has_more
         assert all(
@@ -164,7 +168,7 @@ def test_bound_default_group_is_not_resolved_again(activation):
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.session("A").council()
+        council = client.sessions.get("A").council()
         assert any("/council" in path for _, path, _, _ in calls)
         binding.update(activation_id="later-run", default_group_id="later-group")
         assert council._activation_id == activation
@@ -223,7 +227,7 @@ def test_required_reply_and_automatic_return_notification():
         return 200, entry
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        council = client.session("A").council()
+        council = client.sessions.get("A").council()
         request = council.publish("Evidence?", ping=["B"], reply_required=True)
         assert request.reply_required
         assert request.replies[0].state == "pending"
@@ -379,8 +383,8 @@ def test_extension_host_refusal_raises_gateway_error(monkeypatch):
     assert (raised.value.status, raised.value.code) == (403, "forbidden-session")
 
 
-def test_extension_sessions_create_list_and_run_through_the_host(monkeypatch):
-    # #405: vis.sessions and vis.run_session send each SDK request through the host door.
+def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
+    # #405: vis.sessions and vis.models send each SDK request through the host door.
     from blockether.vis import extension as vis
 
     frames = []
@@ -393,10 +397,6 @@ def test_extension_sessions_create_list_and_run_through_the_host(monkeypatch):
         if frame["method"] == "POST" and frame["route"] == "/v1/sessions":
             create_bodies.append(frame["body"])
             return _host_reply(201, session)
-        if frame["route"] == "/v1/sessions":
-            return _host_reply(200, {"sessions": [session], "next_cursor": None})
-        if frame["route"] == "/v1/sessions/actions/search":
-            return _host_reply(200, {"sessions": []})
         if frame["route"] == "/v1/models":
             return _host_reply(200, {"models": []})
         raise AssertionError(frame)
@@ -408,15 +408,11 @@ def test_extension_sessions_create_list_and_run_through_the_host(monkeypatch):
     assert vis.sessions.create(is_child=True).id == "N"
     assert create_bodies == [{}, {}, {"is_child": True}]
     assert vis.sessions.get("N").id == "N"
-    assert [row["id"] for row in vis.sessions.list()] == ["N"]
-    assert vis.sessions.list(search="deploy") == []
-    assert vis.sessions.models(is_available=True) == ()
+    assert vis.models.list(is_available=True) == ()
     assert frames == [
         ("POST", "/v1/sessions", None),
         ("POST", "/v1/sessions", None),
         ("POST", "/v1/sessions", None),
-        ("GET", "/v1/sessions", None),
-        ("GET", "/v1/sessions/actions/search", "q=deploy"),
         ("GET", "/v1/models", None),
     ]
 
@@ -443,9 +439,8 @@ def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_o
 
     monkeypatch.setattr(vis._host, "request", request)
     monkeypatch.setattr(vis, "_LAYER", [])
-    turn = vis.run_session(
-        "Do it", provider="p", model="m", timeout=5, title="x", **create_options
-    )
+    session = vis.sessions.create(provider="p", model="m", **create_options)
+    turn = session.run("Do it", timeout=5, title="x")
     assert turn == {"status": "completed"}
     assert bodies[("POST", "/v1/sessions")] == {
         "provider": "p",

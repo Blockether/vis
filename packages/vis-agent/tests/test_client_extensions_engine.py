@@ -86,7 +86,9 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         def __init__(self):
             self._value = 0
 
-        @vis.method(activity=vis.Activity(label="Increment counter", show_start=False))
+        @vis.extension.method(
+            activity=vis.Activity(label="Increment counter", show_start=False)
+        )
         def increment(self, *, step: int = 1) -> int:
             """Increment this application's counter; step defaults to one."""
             assert threading.get_ident() == owner_thread
@@ -135,7 +137,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
     ):
         with Agent(work, client=client, extensions=[functions]) as agent:
             # Both public forms use the same Extension, including inside a context.
-            agent.register_extension(methods)
+            agent.extensions.register(methods)
             session_id = agent.session.id
             turn = agent.send("Exercise the application callbacks.")
             seen = []
@@ -200,7 +202,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             assert len(calls) == 2 and counter._value == 4
 
         # Closing an Agent detaches only its callbacks, not the caller's layer.
-        retained = client.session(session_id)
+        retained = client.sessions.get(session_id)
         assert (
             retained.send("Inspect callbacks after Agent closes.").wait(timeout=60)[
                 "status"

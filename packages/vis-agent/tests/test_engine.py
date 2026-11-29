@@ -26,6 +26,7 @@ from blockether.vis.engine import (
     GatewayClient,
     GatewayError,
     ProtocolError,
+    Sessions,
     _client,
     _local,
 )
@@ -37,9 +38,9 @@ def sdk_activity(phase, **_):
 
 def sdk_flow(mode):
     "Run a deterministic tool, live View, form and state update."
-    vis.publish_activity(vis.ActivityPresentation("SDK flow", "Awaiting answer", (vis.ActivityProgress("Waiting"),)))
-    with vis.live("SDK flow", [vis.ui.status("now", "Waiting", tone="running")], flush_ms=0) as view:
-        answer = vis.ask("SDK " + mode, [vis.ui.plaintext("name", label="Name", is_required=True)], timeout_ms=60000)
+    vis.activity.publish(vis.ActivityPresentation("SDK flow", "Awaiting answer", (vis.ActivityProgress("Waiting"),)))
+    with vis.views.live("SDK flow", [vis.ui.status("now", "Waiting", tone="running")], flush_ms=0) as view:
+        answer = vis.views.ask("SDK " + mode, [vis.ui.plaintext("name", label="Name", is_required=True)], timeout_ms=60000)
         if not answer:
             return {"reason": answer.reason}
         view.status("Answered", tone="ok")
@@ -65,7 +66,7 @@ def sdk_native_wait(marker: str):
     gate.release()
     waiter.acquire(timeout=120)
 
-vis.register_extension(vis.Extension(name="sdk-fixture", description="SDK integration fixture", alias="sdk",
+vis.extension.register(vis.Extension(name="sdk-fixture", description="SDK integration fixture", alias="sdk",
     symbols=[vis.Symbol(sdk_flow, activity=vis.Activity(presenter="observation", label="SDK flow", render=sdk_activity)),
              vis.Symbol(sdk_native_wait)]))
 """
@@ -81,7 +82,7 @@ def enrich(provider, router_opts):
     return [vis.ProviderModel(m["name"], context=200000, is_tool_calls_supported=True)
             for m in provider["models"]]
 
-vis.register_extension(vis.Extension(name="sdk-provider", description="Typed provider integration",
+vis.extension.register(vis.Extension(name="sdk-provider", description="Typed provider integration",
     providers=[vis.Provider("sdk-fixture", "SDK fixture", is_managed=__MANAGED__,
         preset=vis.ProviderPreset(base_url="http://127.0.0.1:1/v1", api_style="openai",
             default_models=["sdk-test"], llm_headers={"X-SDK-Preset": "kept"},
@@ -455,7 +456,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
         work,
         requests,
     ):
-        session = client.create_session(
+        session = client.sessions.create(
             title="SDK fixture", root=str(work), channel="app"
         )
         for mode in ("complete", "cancel", "complete"):
@@ -476,19 +477,19 @@ def test_real_agent_tool_view_activity_and_cancellation(
                     if event.type == "view.open":
                         if event.view.kind == "live":
                             assert any(
-                                v.id == event.view.view_id for v in session.live_views()
+                                v.id == event.view.view_id for v in session.views.list()
                             )
                         else:
                             assert any(
                                 v.id == event.view.view_id
-                                for v in session.input_views()
+                                for v in session.views.inputs()
                             )
                             pending_input = event.view.view_id
                     # Activity frames coalesce. Keep the form pending until the
                     # intermediate presentation has crossed the transport.
                     if pending_input is not None and progress_seen:
                         if mode == "complete":
-                            assert session.answer(pending_input, {"name": "Ada"})[
+                            assert session.views.answer(pending_input, {"name": "Ada"})[
                                 "is_accepted"
                             ]
                         else:
@@ -537,8 +538,8 @@ def test_real_agent_tool_view_activity_and_cancellation(
             assert result["status"] == (
                 "completed" if mode == "complete" else "cancelled"
             ), result
-            assert session.input_views() == []
-            assert session.live_views() == []
+            assert session.views.inputs() == []
+            assert session.views.list() == []
             if mode == "complete":
                 assert any(e.type == "view.patch" for e in seen)
                 assert any(e.activity and e.activity.counts.succeeded for e in seen)
@@ -577,7 +578,7 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
         work,
         _,
     ):
-        session = client.create_session(root=str(work), channel="app")
+        session = client.sessions.create(root=str(work), channel="app")
         turn = session.send("Cancel a trusted extension blocked in C")
         deadline = time.monotonic() + 60
         while True:
@@ -615,7 +616,7 @@ def hook_prompt(env):
 def hook_probe():
     "Return a marker from the trusted extension worker."
     return "EXT-ALIVE"
-vis.register_extension(vis.Extension(name="hook-{index}", description="Hook fixture",
+vis.extension.register(vis.Extension(name="hook-{index}", description="Hook fixture",
     alias="hook_{index}", {symbol}ctx=hook_ctx, prompt=hook_prompt))
 """
 
@@ -641,7 +642,7 @@ def test_real_cancel_during_stream_keeps_extension_hooks(tmp_path, monkeypatch):
         stall=stall,
         project_extensions={f"hooks_{i}.py": hook_extension(i) for i in range(7)},
     ) as (client, work, requests):
-        session = client.create_session(root=str(work), channel="app")
+        session = client.sessions.create(root=str(work), channel="app")
 
         def python_turn(runs):
             assert session.send(f"RUN {runs}").wait(timeout=60)["status"] == "completed"
@@ -688,7 +689,7 @@ def test_real_council_disabled(tmp_path, monkeypatch, transport, engines):
         ),
         engines=engines,
     ) as (client, work, requests):
-        session = client.create_session(
+        session = client.sessions.create(
             title="Council disabled", root=str(work), channel="app"
         )
         assert (
@@ -818,7 +819,7 @@ def test_real_concurrent_sessions_keep_repeated_turns_isolated(
 
         def exercise(index):
             with GatewayClient(url, token="sdk-fixture-token", timeout=60) as peer:
-                session = peer.create_session(root=str(work), channel="app")
+                session = peer.sessions.create(root=str(work), channel="app")
                 try:
                     ready.wait()
                     for turn_index in range(3):
@@ -922,7 +923,7 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         ) as (b, b_work, b_requests),
     ):
         seen["now"] = a_requests
-        original = a.create_session(title="Durable talk", root=str(a_work))
+        original = a.sessions.create(title="Durable talk", root=str(a_work))
         assert _finish(original, "remember the word ORCA-4127") == "completed"
         running = []
         assert (
@@ -938,10 +939,10 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         snapshot = tmp_path / "talk.vissnap"
         snapshot.write_bytes(original.export())
         data = snapshot.read_bytes()
-        assert GatewayClient.snapshot_info(data)["counts"]["turns"] == 3
+        assert Sessions.snapshot(data)["counts"]["turns"] == 3
 
-        restored = b.restore_session(data, root=str(b_work))
-        listed = [row["id"] for row in b.list_sessions(limit=20)["sessions"]]
+        restored = b.sessions.restore(data, root=str(b_work))
+        listed = [row["id"] for row in b.sessions.list(limit=20)["sessions"]]
         assert restored.id in listed
         assert restored.id != original.id
         assert [t["status"] for t in restored.turns()] == [
@@ -949,24 +950,24 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
             "cancelled",
             "failed",
         ]
-        assert restored.set_model("sdk-fixture", "sdk-test").model == "sdk-test"
+        assert restored.model.set("sdk-fixture", "sdk-test").model == "sdk-test"
         assert _finish(restored, "follow-up-on-b: which word?") == "completed"
         assert _asked_with(b_requests, "follow-up-on-b", "ORCA-4127")
 
         # A snapshot taken while a turn ran restores that turn as stopped and continues.
-        paused = b.restore_session(running[0], root=str(b_work))
+        paused = b.sessions.restore(running[0], root=str(b_work))
         assert [t["status"] for t in paused.turns()] == ["completed", "cancelled"]
         assert _finish(paused, "follow-up-on-paused: which word?") == "completed"
         assert _asked_with(b_requests, "follow-up-on-paused", "ORCA-4127")
 
         # The same file restores again as a second session; a key restores it once.
-        again = b.restore_session(data, root=str(b_work))
+        again = b.sessions.restore(data, root=str(b_work))
         assert again.id != restored.id
-        keyed = b.restore_session(data, root=str(b_work), key="talk-1")
-        assert b.restore_session(data, root=str(b_work), key="talk-1").id == keyed.id
+        keyed = b.sessions.restore(data, root=str(b_work), key="talk-1")
+        assert b.sessions.restore(data, root=str(b_work), key="talk-1").id == keyed.id
 
         # Reimport: the session that B continued goes back to A and continues there.
-        back = a.restore_session(restored.export(), root=str(a_work))
+        back = a.sessions.restore(restored.export(), root=str(a_work))
         seen["now"] = a_requests
         assert len(back.turns()) == 4
         assert _finish(back, "follow-up-on-a: which word?") == "completed"
@@ -999,7 +1000,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
         before_reply=before_reply,
         engines=engines,
     ) as (client, work, requests):
-        session = client.create_session(
+        session = client.sessions.create(
             title="Council SDK", root=str(work), channel="app"
         )
         project = client.routes.post_projects(body={"name": "Council SDK"})
@@ -1169,10 +1170,10 @@ def test_real_council_explicit_ping_wakes_an_idle_peer(
         before_reply=before_reply,
         engines=engines,
     ) as (client, work, requests):
-        author = client.create_session(
+        author = client.sessions.create(
             title="Council author", root=str(work), channel="app"
         )
-        peer = client.create_session(
+        peer = client.sessions.create(
             title="Past parser research", root=str(work), channel="app"
         )
         turn = author.send("Ask the peer about its research")
@@ -1244,10 +1245,10 @@ def test_real_council_reply_after_author_finishes_wakes_it(
         before_reply=before_reply,
         engines=engines,
     ) as (client, work, requests):
-        author = client.create_session(
+        author = client.sessions.create(
             title="Council author", root=str(work), channel="app"
         )
-        peer = client.create_session(
+        peer = client.sessions.create(
             title="Council researcher", root=str(work), channel="app"
         )
         try:
@@ -1324,7 +1325,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
             "print('Managed Council fixture')"
         ),
     ) as (client, work, requests):
-        parent = client.create_session(
+        parent = client.sessions.create(
             title="Managed parent", root=str(work), channel="app"
         )
         turn = parent.send("Delegate a bounded task")
@@ -1338,7 +1339,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
             if line.startswith("Fixture child: ")
         ]
         assert len(children) == 1
-        child = client.session(children[0])
+        child = client.sessions.get(children[0])
         settled_turns(child, 1)
         hold.set()
         active = parent.send("Collect another child report")

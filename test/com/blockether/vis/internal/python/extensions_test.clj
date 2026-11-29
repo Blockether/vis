@@ -268,7 +268,7 @@
             (str
               "import blockether.vis.extension as vis\n"
               "def project_value():\n    \"Read the project value.\"\n    return " (pr-str value)
-              "\n" "vis.register_extension(vis.Extension(name='project-fixture', "
+              "\n" "vis.extension.register(vis.Extension(name='project-fixture', "
               "description='Project fixture', alias='fixture', symbols=[vis.Symbol(project_value, "
               "activity=vis.Activity(label='Read project value', show_start=False))]))\n"))]
 
@@ -385,7 +385,7 @@
                        "default=False, scopes=['global', 'project', 'session'])\n"
                        "def read_feature() -> bool:\n    \"Read this response's setting.\"\n"
                        "    return enabled.value()\n"
-                       "vis.register_extension(vis.Extension(name='project-settings', "
+                       "vis.extension.register(vis.Extension(name='project-settings', "
                        "description='Project settings fixture', alias='project_settings', "
                        "settings=[enabled], symbols=[vis.Symbol(read_feature, "
                        "activity=vis.Activity(label='Read feature', show_start=False))]))\n"))
@@ -415,7 +415,7 @@
                          "type='string', default='', is_secret=True)\n"
                          "def read_token() -> str:\n    \"Read the token.\"\n"
                          "    return token.value()\n"
-                         "vis.register_extension(vis.Extension(name='project-secret', "
+                         "vis.extension.register(vis.Extension(name='project-secret', "
                          "description='Project secret fixture', alias='project_secret', "
                          "settings=[token], symbols=[vis.Symbol(read_token, "
                          "activity=vis.Activity(label='Read token', show_start=False))]))\n"))
@@ -469,7 +469,7 @@
                        "def wake() -> str:\n    \"Send a host request.\"\n"
                        "    try:\n        vis.council.wake('ping')\n"
                        "    except ValueError:\n        pass\n" "    return 'returned'\n"
-                       "vis.register_extension(vis.Extension(name='external-preference', "
+                       "vis.extension.register(vis.Extension(name='external-preference', "
                        "description='External preference fixture', alias='external_preference', "
                        "settings=[preference, plain], symbols=[vis.Symbol(read_both, "
                        "activity=vis.Activity(label='Read both', show_start=False)), "
@@ -559,7 +559,7 @@
                          (pr-str (.getPath changes))
                          ", 'a') as f:\n"
                          "        f.write(f'{old} {new} {scope}\\n')\n"
-                         "vis.register_extension(vis.Extension(name='change-hooks', "
+                         "vis.extension.register(vis.Extension(name='change-hooks', "
                          "description='Change hook fixture', "
                          "settings=[vis.Setting(id='change_hook_mode', label='Mode', type='enum', "
                          "choices=['vibe', 'control', 'broken'], default='vibe', "
@@ -591,7 +591,7 @@
             source
             (fn [length]
               (str "import blockether.vis.extension as vis\n"
-                   "vis.register_extension(vis.Extension(name='steering', "
+                   "vis.extension.register(vis.Extension(name='steering', "
                    "description='Steering fixture', "
                    "settings=[vis.Setting(id='steering_mode', label='Steering mode', type='enum', "
                    "choices=['vibe', 'control'], default='vibe', description='"
@@ -626,7 +626,7 @@
                     ".vis/extensions/shared.py"
                     (str
                       "import blockether.vis.extension as vis\n"
-                      "vis.register_extension(vis.Extension(name='shared-storage', "
+                      "vis.extension.register(vis.Extension(name='shared-storage', "
                       "description='Shared storage fixture', "
                       "settings=[vis.Setting(id='shared_storage', label='Shared', default=False, "
                       "scopes=['global', 'project'], read=lambda root: None, "
@@ -663,7 +663,7 @@
                "type='enum', choices=['default', 'ding.wav'], default='default')\n"
                "def read_sounds() -> list:\n    \"Read the sound settings.\"\n"
                "    return [enabled.value(), sound.value()]\n"
-               "vis.register_extension(vis.Extension(name='project-sounds', "
+               "vis.extension.register(vis.Extension(name='project-sounds', "
                "description='Project sounds fixture', alias='project_sounds', "
                "settings=[enabled, sound], symbols=[vis.Symbol(read_sounds, "
                "activity=vis.Activity(label='Read sounds', show_start=False))]))\n"))
@@ -709,7 +709,7 @@
                "on = vis.Setting(id='yaml_steering_on', label='Steering', default=True)\n"
                "def read_mode() -> list:\n    \"Read the steering settings.\"\n"
                "    return [mode.value(), on.value()]\n"
-               "vis.register_extension(vis.Extension(name='yaml-steering', "
+               "vis.extension.register(vis.Extension(name='yaml-steering', "
                "description='YAML steering fixture', alias='yaml_steering', "
                "settings=[mode, on], symbols=[vis.Symbol(read_mode, "
                "activity=vis.Activity(label='Read mode', show_start=False))]))\n"))
@@ -755,7 +755,7 @@
 
             source
             (str "import blockether.vis.extension as vis\n"
-                 "vis.register_extension(vis.Extension(name='reload-settings', "
+                 "vis.extension.register(vis.Extension(name='reload-settings', "
                  "description='Reload settings fixture', "
                  "settings=[vis.Setting(id='reload_setting_fixture', label='Feature', "
                  "default=False, scopes=['project']), "
@@ -806,7 +806,7 @@
           source
           (fn [name]
             (str "import blockether.vis.extension as vis\n"
-                 "vis.register_extension(vis.Extension(name='"
+                 "vis.extension.register(vis.Extension(name='"
                  name
                  "', description='Package isolation fixture'))\n"))]
 
@@ -951,7 +951,7 @@
             failure (atom [])
             source (fn [description]
                      (str "import blockether.vis.extension as vis\n"
-                          "vis.register_extension(vis.Extension(name='fixture', description='"
+                          "vis.extension.register(vis.Extension(name='fixture', description='"
                           description "'))\n"))]
         (write-ext! directory "fixture/1.0/extension.py" (source "Old fixture"))
         (write-ext! directory "fixture/2.0/extension.py" (source "New fixture"))
@@ -1346,8 +1346,8 @@
       "extension.py"
       (str "import blockether.vis.extension as vis\nimport project_fixture_dependency as dep\n"
            "def project_value():\n    \"Read the configured project value.\"\n"
-           "    return dep.VALUE + '/' + vis.host_env('PROJECT_LABEL')\n"
-           "vis.register_extension(vis.Extension(name='vis-project-fixture', "
+           "    return dep.VALUE + '/' + vis.ctx.env.host('PROJECT_LABEL')\n"
+           "vis.extension.register(vis.Extension(name='vis-project-fixture', "
            "description='Project tools', alias='project', symbols=[vis.Symbol(project_value, "
            "activity=vis.Activity(label='Read project value', show_start=False))]))\n"))
     (write-ext! root
@@ -1500,8 +1500,8 @@
            "import blockether.vis.extension as vis\n"
            "def where():\n"
            "    \"Read the project root.\"\n"
-           "    return str(vis.project_root())\n"
-           "vis.register_extension(vis.Extension(name='"
+           "    return str(vis.ctx.project.root())\n"
+           "vis.extension.register(vis.Extension(name='"
            ext-name
            "', description='"
            ext-name
@@ -1566,7 +1566,7 @@
                "choices=['default', 'workspace', 'nested', 'session', 'cli'], default='default', "
                "scopes=['global', 'project', 'group', 'session'])\n"
                "def read_mode() -> str:\n    \"Read the mode.\"\n    return mode.value()\n"
-               "vis.register_extension(vis.Extension(name='nested-mode', "
+               "vis.extension.register(vis.Extension(name='nested-mode', "
                "description='Nested mode fixture', alias='nested_mode', settings=[mode], "
                "symbols=[vis.Symbol(read_mode, activity=vis.Activity(label='Read mode', "
                "show_start=False))]))\n"))
@@ -1635,7 +1635,7 @@
                "preference = vis.Setting(id='nested_external', label='Preference', "
                "default=False, scopes=['project'], read=read, write=write)\n"
                "def read_value() -> bool:\n    \"Read the value.\"\n    return preference.value()\n"
-               "vis.register_extension(vis.Extension(name='nested-external', "
+               "vis.extension.register(vis.Extension(name='nested-external', "
                "description='Nested external fixture', alias='nested_external', "
                "settings=[preference], symbols=[vis.Symbol(read_value, "
                "activity=vis.Activity(label='Read value', show_start=False))]))\n"))
@@ -1725,7 +1725,7 @@
     "resolves a session workspace, then its new root, through the public SDK"
     (with-loaded
       {"root.py"
-       "import blockether.vis.extension as vis\ndef root():\n    \"Read the active workspace root.\"\n    return str(vis.workspace_root())\nvis.register_extension(vis.Extension(name='root', description='root', alias='r', symbols=[vis.Symbol(root)]))"}
+       "import blockether.vis.extension as vis\ndef root():\n    \"Read the active workspace root.\"\n    return str(vis.ctx.workspace.root())\nvis.extension.register(vis.Extension(name='root', description='root', alias='r', symbols=[vis.Symbol(root)]))"}
       (fn [_ _]
         (let [trunk
               (.getCanonicalPath ^java.io.File (temp-dir))
@@ -1747,12 +1747,12 @@
             (swap! workspace assoc :root (.getCanonicalPath ^java.io.File moved))
             (expect (= (.getCanonicalPath ^java.io.File moved) (:result (root)))))))))
   ;; Regression, #301: a slash command ran its callback in a session-less stub
-  ;; environment, so `vis.workspace_root()` failed instead of naming the workspace.
+  ;; environment, so `vis.ctx.workspace.root()` failed instead of naming the workspace.
   (it
     "resolves the invoking session's workspace, then its new root, in a slash command turn"
     (with-loaded
       {"slashroot.py"
-       "import blockether.vis.extension as vis\ndef where(ctx):\n    return str(vis.workspace_root())\nvis.register_extension(vis.Extension(name='slashroot', description='slashroot', slash_commands=[vis.SlashCommand('workspace-test', where)]))"}
+       "import blockether.vis.extension as vis\ndef where(ctx):\n    return str(vis.ctx.workspace.root())\nvis.extension.register(vis.Extension(name='slashroot', description='slashroot', slash_commands=[vis.SlashCommand('workspace-test', where)]))"}
       (fn [_ {:keys [store]}]
         (let [trunk
               (.getCanonicalPath ^java.io.File (temp-dir))
@@ -1803,7 +1803,7 @@
     "runs the callback of a declared automation in the session and maps its result"
     (with-loaded
       {"autoext.py"
-       "import blockether.vis.extension as vis\ndef sync(ctx):\n    \"\"\"Upload the sessions.\"\"\"\n    if ctx['run']['trigger_kind'] == 'cron':\n        return vis.err('The lake is down.')\n    return ctx['automation']['key'] + ' ' + ctx['session_id'] + ' ' + str(vis.workspace_root())\nvis.register_extension(vis.Extension(name='autoext', description='autoext', automations=[vis.Automation(key='sync', run=sync, triggers=[{'kind': 'every', 'seconds': 3600}], session='persistent')]))"}
+       "import blockether.vis.extension as vis\ndef sync(ctx):\n    \"\"\"Upload the sessions.\"\"\"\n    if ctx['run']['trigger_kind'] == 'cron':\n        return vis.slash.err('The lake is down.')\n    return ctx['automation']['key'] + ' ' + ctx['session_id'] + ' ' + str(vis.ctx.workspace.root())\nvis.extension.register(vis.Extension(name='autoext', description='autoext', automations=[vis.Automation(key='sync', run=sync, triggers=[{'kind': 'every', 'seconds': 3600}], session='persistent')]))"}
       (fn [_ {:keys [store]}]
         (let [root
               (.getCanonicalPath ^java.io.File (temp-dir))
@@ -1863,7 +1863,7 @@
     "files the row of an app that a slash command opens on the slash step"
     (with-loaded
       {"slashapp.py"
-       "import blockether.vis.extension as vis\ndef open_game(ctx):\n    vis.attach(vis.ui.app('Game', vis.ui.thread('general')))\n    return vis.ok('Game is open')\nvis.register_extension(vis.Extension(name='slashapp', description='slashapp', slash_commands=[vis.SlashCommand('open-game', open_game)]))"}
+       "import blockether.vis.extension as vis\ndef open_game(ctx):\n    vis.attachments.create(vis.ui.app('Game', vis.ui.thread('general')))\n    return vis.slash.ok('Game is open')\nvis.extension.register(vis.Extension(name='slashapp', description='slashapp', slash_commands=[vis.SlashCommand('open-game', open_game)]))"}
       (fn [_ {:keys [store]}]
         (let [root
               (.getCanonicalPath ^java.io.File (temp-dir))
@@ -1941,14 +1941,14 @@
         (expect (= :session-not-bound
                    (try (files) (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))))
   ;; Regression, #379: py tools read `python.environment` to choose the shared interpreter.
-  (it "answers the project's python.environment through vis.python_environment"
+  (it "answers the project's python.environment through vis.python.environment"
       (let [environment (get (pyx/host-doors nil "test" nil) "__vis_host_python_environment__")]
         (doseq [[python expected] [[nil "project"] [{"environment" "project"} "project"]
                                    [{"environment" "shared"} "shared"]]]
           (with-redefs [config/load-config-raw (constantly (if python {"python" python} {}))]
             (expect (= expected (environment)))))))
   ;; A benchmark container was changed by a failed install: py tools read this value to install nothing.
-  (it "answers the project's python.dependency_sync through vis.python_dependency_sync"
+  (it "answers the project's python.dependency_sync through vis.python.dependency_sync"
       (let [sync (get (pyx/host-doors nil "test" nil) "__vis_host_python_dependency_sync__")]
         (doseq [[python expected] [[nil "auto"] [{"dependency_sync" "auto"} "auto"]
                                    [{"dependency_sync" "never"} "never"]]]
@@ -1959,7 +1959,7 @@
     "names the launcher, the executables and the shared packages of this Vis through the public SDK"
     (with-loaded
       {"where.py"
-       "import blockether.vis.extension as vis\ndef where():\n    \"Read where this Vis keeps its Python.\"\n    found = vis.python_runtime()\n    return {'uv': found.uv('sync', shared=True), 'python': str(found.python_executable), 'bundled_uv': str(found.uv_executable), 'packages': str(found.shared_packages)}\nvis.register_extension(vis.Extension(name='where', description='where', alias='w', symbols=[vis.Symbol(where)]))"}
+       "import blockether.vis.extension as vis\ndef where():\n    \"Read where this Vis keeps its Python.\"\n    found = vis.python.runtime()\n    return {'uv': found.uv('sync', shared=True), 'python': str(found.python_executable), 'bundled_uv': str(found.uv_executable), 'packages': str(found.shared_packages)}\nvis.extension.register(vis.Extension(name='where', description='where', alias='w', symbols=[vis.Symbol(where)]))"}
       (fn [_ _]
         (let [found (:result ((symbol-fn (registered "where") 'where)))]
           (expect (.canExecute (io/file (first (get found "uv")))))
@@ -1968,61 +1968,45 @@
           (expect (.canExecute (io/file (get found "bundled_uv"))))
           (expect (= (str (runtime/packages-dir)) (get found "packages")))))))
   (it
-    "reads and searches sessions through the canonical doors with the introspection toggle OFF"
+    "reads a session through the canonical door with the introspection toggle OFF"
     (let [store
           (ps/db-create-connection! :memory)
 
           registered?
           (some #(= "foundation-core" (:ext/name %)) (extension/registered-extensions))
 
-          doors
-          (pyx/host-doors nil "test" nil)
-
           read-door
-          (get doors "__vis_host_read_session__")
-
-          list-door
-          (get doors "__vis_host_list_sessions__")]
+          (get (pyx/host-doors nil "test" nil) "__vis_host_read_session__")]
 
       (when-not registered? (foundation/register!))
       (try
         (let [sid
               (db-test/store-session! store {:channel :tui :title "Door fixture"})
 
-              other
-              (db-test/store-session! store {:channel :tui :title "Release notes"})
-
               _
               (ps/db-store-session-turn!
                 store
                 {:parent-session-id sid :user-request "Fix the typo." :status :running})
 
-              call
-              (fn [door arg]
-                ;; The `introspection` toggle gates only the model's tools. Extensions
-                ;; read sessions also when it is OFF.
-                (binding [toggles/*overrides*
-                          {"introspection" false}
-
-                          extension/*current-environment*
-                          {:session-id sid :db-info store}]
-
-                  (expect (false? (toggles/enabled? "introspection")))
-                  (door arg)))
-
               data
-              (call read-door nil)]
+              ;; The `introspection` toggle gates only the model's tools. Extensions
+              ;; read sessions also when it is OFF.
+              (binding [toggles/*overrides*
+                        {"introspection" false}
+
+                        extension/*current-environment*
+                        {:session-id sid :db-info store}]
+
+                (expect (false? (toggles/enabled? "introspection")))
+                (read-door nil))]
 
           (expect (= (str sid) (get-in data ["session" "id"])))
           (expect (= [[1 "Fix the typo."]]
                      (mapv (juxt #(get % "position") #(get % "request_preview"))
                            (get data "turns"))))
-          (expect (= #{(str sid) (str other)} (set (map #(get % "id") (call list-door nil)))))
-          (expect (= [(str other)] (mapv #(get % "id") (call list-door "Release"))))
-          (expect (= [:session-not-bound :session-not-bound]
-                     (for [door [read-door list-door]]
-                       (try (door nil)
-                            (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))))
+          (expect (= :session-not-bound
+                     (try (read-door nil)
+                          (catch clojure.lang.ExceptionInfo e (:error (ex-data e)))))))
         (finally (when-not registered? (extension/deregister-extension! "foundation-core"))
                  (ps/db-dispose-connection! store))))))
 
@@ -2066,9 +2050,9 @@
     (with-fresh-loaded
       {"entry.py" "from registration_helper import register\nregister()\n"
        "other.py"
-       "import blockether.vis.extension as vis\nvis.register_extension(vis.Extension(name='other-registration', description='Independent registration'))\n"
+       "import blockether.vis.extension as vis\nvis.extension.register(vis.Extension(name='other-registration', description='Independent registration'))\n"
        "registration_helper/__init__.py"
-       "import blockether.vis.extension as vis\nclass Probe:\n    def ready(self):\n        'Return the registration owner.'\n        return vis._registration['spec']['name']\ndef register():\n    vis.register_extension(vis.Extension(name='helper-reload', alias='helper_reload', description='Reload fixture', symbols=[vis.Symbol(Probe(), name='probe')]))\n"}
+       "import blockether.vis.extension as vis\nclass Probe:\n    def ready(self):\n        'Return the registration owner.'\n        return vis._registration['spec']['name']\ndef register():\n    vis.extension.register(vis.Extension(name='helper-reload', alias='helper_reload', description='Reload fixture', symbols=[vis.Symbol(Probe(), name='probe')]))\n"}
       (fn [result {:keys [ext-dir]}]
         (expect (= 2 (:loaded result)) (pr-str (pyx/load-failures)))
         (letfn
@@ -2128,7 +2112,7 @@
                  "        vis.state['owner'] = value\n"
                  "    return [vis.__name__, vis._registration['spec']['name'], "
                  "vis.state.get('owner'), hasattr(package, '_host'), hasattr(package, 'state')]\n"
-                 "vis.register_extension(vis.Extension(name="
+                 "vis.extension.register(vis.Extension(name="
                  (pr-str name)
                  ", alias="
                  (pr-str symbol)
@@ -2163,7 +2147,7 @@ def counter_bump(by):
 
 def counter_read():
     \"\"\"await counter_read() -> {\\\"count\\\"} — read the counter.\"\"\"
-    vis.publish_activity(vis.ActivityPresentation(\"Counter\", \"Ready\", (vis.ActivityMarkdown(\"**Counter** ready\"),)))
+    vis.activity.publish(vis.ActivityPresentation(\"Counter\", \"Ready\", (vis.ActivityMarkdown(\"**Counter** ready\"),)))
     return {\"count\": vis.state.get(\"count\", 0)}
 
 def counter_boom():
@@ -2171,9 +2155,9 @@ def counter_boom():
     raise ValueError(\"kaboom\")
 
 def _slash(ctx):
-    return vis.ok(\"count is \" + str(vis.state.get(\"count\", 0)), data={\"args\": ctx[\"args\"]})
+    return vis.slash.ok(\"count is \" + str(vis.state.get(\"count\", 0)), data={\"args\": ctx[\"args\"]})
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"counter\",
     description=\"Counter fixture extension.\",
     version=\"0.1.0\",
@@ -2245,14 +2229,14 @@ vis.register_extension(vis.Extension(
 
 def compare(handle, note, fail=False):
     '''Compare one visual result.'''
-    vis.publish_activity(vis.ActivityPresentation(
+    vis.activity.publish(vis.ActivityPresentation(
         'Checking visual differences', note,
         (vis.ActivityText(note),), handle_id=handle))
     if fail:
         raise ValueError('Comparison unavailable')
     return {'ok': True}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='visual-compare', alias='visual_compare',
     description='Compare visual results',
     symbols=[vis.Symbol(compare, tag='observation',
@@ -2475,14 +2459,14 @@ vis.register_extension(vis.Extension(
 
 def check_activity(label: str, fail: bool) -> str:
     \"Publish this invocation's content and optionally fail validation.\"
-    vis.publish_activity(vis.ActivityPresentation(
+    vis.activity.publish(vis.ActivityPresentation(
         \"Invocation \" + label, \"Check \" + label,
         (vis.ActivityMarkdown(\"Content \" + label),)))
     if fail:
         raise ValueError(\"Rejected \" + label)
     return label
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"activity-isolation\", alias=\"activity_isolation\",
     description=\"Concurrent Activity ownership fixture\",
     symbols=[vis.Symbol(check_activity, tag=\"observation\",
@@ -2601,7 +2585,7 @@ import blockether.vis.extension as vis
 "
          "    return {'file': ENTRY_FILE, 'globals': CONVENTIONAL}
 "
-         "vis.register_extension(vis.Extension(name='entry-globals', description='entry globals', alias='entry', "
+         "vis.extension.register(vis.Extension(name='entry-globals', description='entry globals', alias='entry', "
          "symbols=[vis.Symbol(entry_metadata)]))
 ")}
       (fn [result {:keys [ext-dir]}]
@@ -2627,7 +2611,7 @@ class Jenkins:
         \"\"\"Poll one Jenkins build.\"\"\"
         return BuildStatus(f'{job}:{number}:{wait}')
 
-    @vis.method(tag='mutation')
+    @vis.extension.method(tag='mutation')
     def deploy_status(self, job, number=None):
         \"\"\"Inspect deployment stages for one build.\"\"\"
         return {'job': job, 'number': number}
@@ -2637,7 +2621,7 @@ class Jenkins:
         return 'secret'
 
 jenkins = Jenkins()
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='glms', description='Object namespace fixture.', kind='integration', alias='glms',
     symbols=[vis.Symbol(jenkins, name='glms_jenkins')],))
 ")
@@ -2707,7 +2691,7 @@ class IssueNamespace:
         \"\"\"Find one issue.\"\"\"
         return {'query': query}
 
-    @vis.method(tag='mutation')
+    @vis.extension.method(tag='mutation')
     def create_issue(self, title):
         \"\"\"Create one issue.\"\"\"
         return {'title': title}
@@ -2727,7 +2711,7 @@ class UberworkspaceNamespace:
         \"\"\"Check the workspace.\"\"\"
         return 'pong'
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='uberworkspace', description='Recursive object namespace fixture.',
     kind='integration', alias='uberworkspace',
     symbols=[vis.Symbol(UberworkspaceNamespace(), name='uberworkspace')],))
@@ -3022,7 +3006,7 @@ def session_probe(path):
     text = vis.fs.read_text(path)
     return {'pid': os.getpid(), 'value': marker.value, 'text': text, 'native': native}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='trusted-process',
     description='Trusted extension process probe.',
     alias='trusted_process',
@@ -3173,7 +3157,7 @@ def wake_now():
     \"\"\"Exercise the registration-only context's missing session binding.\"\"\"
     return vis.council.wake(\"No session\")
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"council-watch\", alias=\"watch\", description=\"Bound Council watcher fixture.\",
     symbols=[
         vis.Symbol(start_watch, activity=vis.Activity(label=\"Start watcher\", show_start=False)),
@@ -3456,8 +3440,6 @@ def _calls():
     child = SubagentTask(council._session, {'task_id': 't1', 'id': 'a1', 'session_id': 'C'})
     return [
         ('sessions.create', lambda: vis.sessions.create()),
-        ('sessions.list', lambda: vis.sessions.list()),
-        ('sessions.search', lambda: vis.sessions.list(search='deploy')),
         ('sessions.export', lambda: vis.sessions.export()),
         ('sessions.restore', lambda: vis.sessions.restore(b'VISSNAP', key='k')),
         ('council.publish', lambda: council.publish('Done')),
@@ -3503,7 +3485,7 @@ def wait_large():
     record = child.record()
     return {'child': record.session_id, 'answer': len(record.answer)}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='session-boundary', alias='boundary', description='Session API boundary fixture.',
     symbols=[
         vis.Symbol(call_sync, activity=vis.Activity(label='Call sync', show_start=False)),
@@ -3546,8 +3528,6 @@ vis.register_extension(vis.Extension(
                                route
                                (str "/v1/sessions/" sid route))]]))
                     {"sessions.create" ["POST" "/v1/sessions"]
-                     "sessions.list" ["GET" "/v1/sessions"]
-                     "sessions.search" ["GET" "/v1/sessions/actions/search"]
                      "sessions.export" ["GET" "/snapshot"]
                      "sessions.restore" ["POST" "/v1/sessions/actions/import"]
                      "council.publish" ["POST" "/council/entries"]
@@ -3663,7 +3643,7 @@ def kw_mapping(payload):
     \"\"\"await kw_mapping(payload) -> {\\\"payload\\\"} — echo a mapping positional.\"\"\"
     return {\"payload\": payload}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"kwargs\",
     description=\"Keyword-argument fixture extension.\",
     version=\"0.1.0\",
@@ -3718,10 +3698,10 @@ def env_probe():
     \"\"\"await env_probe() -> {\"has_path\", \"has_unset\", \"host_path\", \"host_default\"} -- report declared env reachability.\"\"\"
     return {\"has_path\": os.environ.get(\"PATH\") is not None,
             \"has_unset\": os.environ.get(\"VIS_TEST_NEVER_SET_129\") is not None,
-            \"host_path\": vis.host_env(\"PATH\") is not None,
-            \"host_default\": vis.host_env(\"VIS_TEST_NEVER_SET_129\", \"fallback\")}
+            \"host_path\": vis.ctx.env.host(\"PATH\") is not None,
+            \"host_default\": vis.ctx.env.host(\"VIS_TEST_NEVER_SET_129\", \"fallback\")}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"env-allowlist\",
     description=\"Declared env allowlist fixture.\",
     version=\"0.1.0\",
@@ -3735,7 +3715,7 @@ vis.register_extension(vis.Extension(
   "\"\"\"Bad env= fixture -- not a list.\"\"\"
 import blockether.vis.extension as vis
 
-vis.register_extension(vis.Extension(name=\"env-bad\", description=\"bad env fixture.\", env=\"PATH\"))
+vis.extension.register(vis.Extension(name=\"env-bad\", description=\"bad env fixture.\", env=\"PATH\"))
 ")
 
 ;; Regression, issue #129: a Python extension could not read host env vars.
@@ -3829,7 +3809,7 @@ def state_probe():
     probe[\"cleared\"] = list(vis.state)
     return probe
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"state-mapping\",
     description=\"vis.state mapping fixture.\",
     version=\"0.1.0\",
@@ -3866,10 +3846,10 @@ vis.register_extension(vis.Extension(
   "import blockether.vis.extension as vis
 
 def _deploy(ctx):
-    vis.notify('Deploy of ' + ctx['group'] + ' ' + ctx['key'], level='success')
-    return vis.ok('Deployed')
+    vis.notice.success('Deploy of ' + ctx['group'] + ' ' + ctx['key'])
+    return vis.slash.ok('Deployed')
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='deploy',
     description='Run binding fixture.',
     keybindings=[vis.Keybinding('d', run=_deploy, label='Deploy', group='Release')],))
@@ -3877,9 +3857,9 @@ vis.register_extension(vis.Extension(
 
 (defdescribe
   keybinding-run-test
-  ;; A key binding runs an extension function without a turn, and its vis.notify
+  ;; A key binding runs an extension function without a turn, and its vis.notice
   ;; reaches the gateway for the session that pressed the key.
-  (it "runs the function in the session and announces its vis.notify for that session"
+  (it "runs the function in the session and announces its vis.notice for that session"
       (with-loaded {"deploy.py" deploy-py}
                    (fn [_ _]
                      (let [notices
@@ -3914,18 +3894,18 @@ vis.register_extension(vis.Extension(
   "import blockether.vis.extension as vis
 
 def _toast(ctx):
-    vis.notify('Deployed', 'success', title='Release', duration_ms=5000, notice_id='deploy')
+    vis.notice.success('Deployed', title='Release', duration_ms=5000, notice_id='deploy')
     try:
-        vis.notify('Too short', duration_ms=10)
+        vis.notice.info('Too short', duration_ms=10)
     except Exception as error:
         short = str(error)
     try:
-        vis.notify('Mine', scope='session')
+        vis.notice.info('Mine', scope='session')
     except Exception as error:
-        return vis.ok(short + ' | ' + str(error))
-    return vis.ok('accepted')
+        return vis.slash.ok(short + ' | ' + str(error))
+    return vis.slash.ok('accepted')
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='toast',
     description='Toast fixture.',
     keybindings=[vis.Keybinding('t', run=_toast, label='Toast', group='Release')],))
@@ -3933,7 +3913,7 @@ vis.register_extension(vis.Extension(
 
 (defdescribe
   notify-toast-test
-  ;; The toast fields of vis.notify cross the host boundary. A notice without a session
+  ;; The toast fields of vis.notice cross the host boundary. A notice without a session
   ;; still reaches the gateway, which sends it to every open session. A duration outside
   ;; the contract bounds fails in the extension instead of showing a wrong toast.
   (it
@@ -3983,7 +3963,7 @@ vis.register_extension(vis.Extension(
                                     (expect (nil? (:ext/prompt-fn ext)))
                                     (expect (= "counter_ surface active."
                                                ((get ext prompt-key) {}))))))))
-             (it "vis.slash run-fns receive the slim ctx and map vis.ok to :slash/*"
+             (it "vis.slash run-fns receive the slim ctx and map vis.slash.ok to :slash/*"
                  (with-loaded
                    {"counter.py" counter-py}
                    (fn [_ _]
@@ -4013,9 +3993,9 @@ def _active(env):
 
 def _toggle(ctx):
     vis.state[\"mood\"] = not vis.state.get(\"mood\", False)
-    return vis.ok(\"toggled\")
+    return vis.slash.ok(\"toggled\")
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"moods\",
     description=\"Dynamic prompt fixture.\",
     kind=\"fun\",
@@ -4048,7 +4028,7 @@ def _ctx(env):
 def _bad_ctx(env):
     return \"not a dict\"
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"ctxer\",
     description=\"Ctx fixture extension.\",
     kind=\"fun\",
@@ -4058,7 +4038,7 @@ vis.register_extension(vis.Extension(
 (defdescribe
   ctx-contribution-test
   (it
-    "vis.register_extension(vis.Extension(ctx=...)) registers an :ext/ctx-fn that folds into the session bag"
+    "vis.extension.register(vis.Extension(ctx=...)) registers an :ext/ctx-fn that folds into the session bag"
     (with-loaded {"ctxer.py" ctxer-py}
                  (fn [_ _]
                    (let [ext
@@ -4083,7 +4063,7 @@ vis.register_extension(vis.Extension(
       {"badctx2.py"
        (str
          "import blockether.vis.extension as vis\n"
-         "vis.register_extension(vis.Extension(name='bc2', description='d', kind='x', ctx=42))\n")}
+         "vis.extension.register(vis.Extension(name='bc2', description='d', kind='x', ctx=42))\n")}
       (fn [result _]
         (expect (= 1 (:failed result)))
         (expect (str/includes? (:error (first (pyx/load-failures))) "ctx must be a callable"))))))
@@ -4093,13 +4073,22 @@ vis.register_extension(vis.Extension(
   "\"\"\"Guard fixture.\"\"\"
 import blockether.vis.extension as vis
 
+def _strings(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for x in value.values() for s in _strings(x)]
+    if isinstance(value, (list, tuple)):
+        return [s for x in value for s in _strings(x)]
+    return []
+
 def _guard(call):
-    for s in vis.strings_of(call[\"args\"]):
+    for s in _strings(call[\"args\"]):
         if \".env\" in s:
-            return vis.block(\"protected: \" + s)
+            return vis.hook.block(\"protected: \" + s)
     return None
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"guard\",
     description=\"Guard fixture extension.\",
     kind=\"guard\",
@@ -4121,7 +4110,7 @@ vis.register_extension(vis.Extension(
 
           (expect (= #{:fs :patch} (set (map :op hooks))))
           (expect (every? #(= :around (:phase %)) hooks))
-          ;; blocked: guard returns vis.block -> failure envelope, next never runs
+          ;; blocked: guard returns vis.hook.block -> failure envelope, next never runs
           (let [ran?
                 (atom false)
 
@@ -4173,10 +4162,10 @@ vis.register_extension(vis.Extension(
 def _guard(call):
     preview = call.get(\"preview\")
     if preview and \"BROKEN\" in preview[\"after\"]:
-        return vis.block(\"breaks \" + preview[\"path\"], hint=\"Fix the edit first.\")
+        return vis.hook.block(\"breaks \" + preview[\"path\"], hint=\"Fix the edit first.\")
     return None
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"preview-guard\",
     description=\"Preview guard fixture extension.\",
     kind=\"guard\",
@@ -4215,9 +4204,9 @@ vis.register_extension(vis.Extension(
   "import blockether.vis.extension as vis
 
 def before(call):
-    return vis.repair('print(42)', notes=['Closed the call.'])
+    return vis.hook.repair('print(42)', notes=['Closed the call.'])
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='repair-hook', description='Repair hook fixture.',
     op_hooks=[vis.OpHook(['py3', 'patch', 'shell'], before)]))
 ")
@@ -4294,7 +4283,7 @@ vis.register_extension(vis.Extension(
                         "{'marker': 'repair', 'source': 'print(42)', 'notes': 'Closed the call.'}"]]
         (with-loaded {"repair_hook.py" (str/replace
                                          repair-hook-py
-                                         "vis.repair('print(42)', notes=['Closed the call.'])"
+                                         "vis.hook.repair('print(42)', notes=['Closed the call.'])"
                                          decision)}
                      (fn [_ _]
                        (let [hook (first (:ext/op-hooks (registered "repair-hook")))
@@ -4318,7 +4307,7 @@ vis.register_extension(vis.Extension(
       ;; language extension must not replace the host parinferish repair.
       (with-fresh-loaded
         {"repair_hook.py" (str/replace repair-hook-py
-                                       "return vis.repair('print(42)', notes=['Closed the call.'])"
+                                       "return vis.hook.repair('print(42)', notes=['Closed the call.'])"
                                        "return None")}
         (fn [_ {:keys [ext-dir store]}]
           (let [ext
@@ -4352,7 +4341,7 @@ vis.register_extension(vis.Extension(
 def before(call):
     vis.state[\"before\"] = call
     if \"blocked_write\" in call[\"args\"][0][\"code\"]:
-        return vis.block(\"Use the reviewed write operation.\")
+        return vis.hook.block(\"Use the reviewed write operation.\")
     return None
 
 def after(call):
@@ -4362,7 +4351,7 @@ def after(call):
 def context(env):
     return {\"execution_hook\": dict(vis.state)}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"execution-hook\",
     description=\"Observe and guard Python blocks.\",
     ctx=context,
@@ -4468,14 +4457,14 @@ def after(call):
     code = call['args'][0]['code']
     if code == 'first':
         time.sleep(5)
-    with (vis.workspace_root() / 'async-calls.txt').open('a') as out:
+    with (vis.ctx.workspace.root() / 'async-calls.txt').open('a') as out:
         out.write(f'{code} {vis.session.id} {call[\"session_id\"]} {call[\"turn\"]} {call[\"iteration\"]}\\n')
     if code == 'first':
         raise ValueError('async observer failed')
-    return vis.block('ignored')
+    return vis.hook.block('ignored')
 
 
-vis.register_extension(vis.Extension(name='async-hook', description='Observe blocks.',
+vis.extension.register(vis.Extension(name='async-hook', description='Observe blocks.',
     op_hooks=[vis.OpHook(['py3'], after, phase='after', is_async=True)]))
 ")
 
@@ -4525,13 +4514,13 @@ vis.register_extension(vis.Extension(name='async-hook', description='Observe blo
 
 def start(cwd: str = '', *, aliases: list = ()) -> dict:
     'Report the variables this call received.'
-    return vis.call_env()
+    return vis.ctx.env.call()
 
 def other() -> dict:
     'Report the variables this call received.'
-    return vis.call_env()
+    return vis.ctx.env.call()
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='env-tool', description='Environment fixture.', alias='envtool',
     symbols=[vis.Symbol(start, activity=vis.Activity(label='Start', show_start=False)),
              vis.Symbol(other, activity=vis.Activity(label='Other', show_start=False))]))
@@ -4541,9 +4530,9 @@ vis.register_extension(vis.Extension(
   "import blockether.vis.extension as vis
 
 def before(call):
-    return vis.with_env({'HOOK_VAR': 'on', 'DROPPED': None})
+    return vis.hook.env({'HOOK_VAR': 'on', 'DROPPED': None})
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='env-hook', description='Add variables to one tool.',
     op_hooks=[vis.OpHook(['envtool/start'], before)]))
 ")
@@ -4594,7 +4583,7 @@ import blockether.vis.extension as vis
 
 def provider() -> dict:
     'Report the provider of this call and of a nested call.'
-    first = vis.tool_call_provider()
+    first = vis.ctx.provider()
     time.sleep(0.3)
     return {'direct': first, 'nested': vis.tools.inner()['provider']}
 
@@ -4606,7 +4595,7 @@ def in_thread() -> dict:
     'Read the provider in a thread that this call starts.'
     out = {}
     def work():
-        out['thread'] = vis.tool_call_provider()
+        out['thread'] = vis.ctx.provider()
     worker = threading.Thread(target=work)
     worker.start()
     worker.join(10)
@@ -4616,15 +4605,15 @@ SEEN = []
 
 def watch() -> str:
     'Open a panel whose button records the provider of each press.'
-    view = vis.live('Watch', [vis.ui.button('go', 'Go')], placement='panel', key='watch',
-                    on_event=lambda event: SEEN.append(vis.tool_call_provider()))
+    view = vis.views.live('Watch', [vis.ui.button('go', 'Go')], placement='panel', key='watch',
+                    on_event=lambda event: SEEN.append(vis.ctx.provider()))
     return view.view_id
 
 def seen() -> list:
     'Report the provider of each press.'
     return SEEN
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-tool', description='Provider fixture.', alias='prov',
     symbols=[vis.Symbol(provider, activity=vis.Activity(label='Provider', show_start=False)),
              vis.Symbol(guarded, activity=vis.Activity(label='Guarded', show_start=False)),
@@ -4638,9 +4627,9 @@ vis.register_extension(vis.Extension(
 
 def inner() -> dict:
     'Report the provider of a nested call.'
-    return {'provider': vis.tool_call_provider()}
+    return {'provider': vis.ctx.provider()}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-inner', description='Nested provider fixture.', alias='provin',
     symbols=[vis.Symbol(inner, activity=vis.Activity(label='Inner', show_start=False))]))
 ")
@@ -4649,10 +4638,10 @@ vis.register_extension(vis.Extension(
   "import blockether.vis.extension as vis
 
 def before(call):
-    if vis.tool_call_provider() != 'prod':
-        return vis.block('provider ' + str(vis.tool_call_provider()) + ' may not run it')
+    if vis.ctx.provider() != 'prod':
+        return vis.hook.block('provider ' + str(vis.ctx.provider()) + ' may not run it')
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-hook', description='Allow one provider.',
     op_hooks=[vis.OpHook(['guarded'], before)]))
 ")
@@ -4749,7 +4738,7 @@ def flat() -> dict:
     'Run a flat tool.'
     return {'flat': True}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='ns-tool', description='Namespace fixture.', alias='nst',
     symbols=[vis.Symbol(Tools(), name='nst'), vis.Symbol(flat)]))
 ")
@@ -4764,9 +4753,9 @@ vis.register_extension(vis.Extension(
        "import blockether.vis.extension as vis
 
 def before(call):
-    return vis.block('hooked ' + call['op'])
+    return vis.hook.block('hooked ' + call['op'])
 
-vis.register_extension(vis.Extension(name='name-hook', description='Name fixture.',
+vis.extension.register(vis.Extension(name='name-hook', description='Name fixture.',
     op_hooks=[vis.OpHook("
        (pr-str ops)
        ", before)]))
@@ -4815,7 +4804,7 @@ vis.register_extension(vis.Extension(name='name-hook', description='Name fixture
 def before(call):
     return None
 
-vis.register_extension(vis.Extension(name='name-hook', description='Name fixture.',
+vis.extension.register(vis.Extension(name='name-hook', description='Name fixture.',
     op_hooks=[vis.OpHook(['nst.repl_start', 'nst/repl_start', 'nst.repl_strat', 'py3'], before)]))
 "}
       (fn [_ _]
@@ -5037,10 +5026,10 @@ import blockether.vis.extension as vis
 
 def _fs_gate(access):
     if \"secrets\" in access[\"path\"] and access[\"operation\"].endswith(\"write\"):
-        return vis.block(\"the vault is written through the vault tool\")
+        return vis.hook.block(\"the vault is written through the vault tool\")
     return None
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"vault\",
     description=\"Vault fixture extension.\",
     kind=\"guard\",
@@ -5054,7 +5043,7 @@ import blockether.vis.extension as vis
 def _fs_gate(access):
     raise RuntimeError(\"the rule table is unreadable\")
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"broken-vault\",
     description=\"Broken vault fixture extension.\",
     kind=\"guard\",
@@ -5064,7 +5053,7 @@ vis.register_extension(vis.Extension(
 (defdescribe
   fs-access-gate-python-test
   "A gate is ASKED, never wrapped: the Python callable receives the gate's own
-   string-keyed ctx and answers with `vis.block(reason)` or None. The compiled
+   string-keyed ctx and answers with `vis.hook.block(reason)` or None. The compiled
    hook is what the host file tools consult before they touch a path."
   (it "compiles a Python fs_access hook into a :gate hook that refuses by sentence"
       (with-loaded
@@ -5127,15 +5116,15 @@ vis.register_extension(vis.Extension(
 
 def _req(r):
     if r['method'] == 'POST':
-        return vis.block('no posting to ' + r['host'])
+        return vis.hook.block('no posting to ' + r['host'])
     return None
 
 def _resp(r):
     if r['status'] == 403:
-        return vis.block('upstream 403')
+        return vis.hook.block('upstream 403')
     return None
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='filt',
     description='Egress filter fixture.',
     kind='guard',
@@ -5181,12 +5170,12 @@ vis.register_extension(vis.Extension(
       (with-loaded
         {"tools.py"
          (str "import blockether.vis.extension as vis\n"
-              "vis.register_extension(vis.Extension(name='tools', description='Tools.',\n"
+              "vis.extension.register(vis.Extension(name='tools', description='Tools.',\n"
               "    grants=[vis.Grant('/opt/jdk', reason='Run the JDK.'),\n"
               "            vis.Grant('~/.m2/repository', 'read_write', reason='Maven cache.')]))\n")
          "greedy.py"
          (str "import blockether.vis.extension as vis\n"
-              "vis.register_extension(vis.Extension(name='greedy', description='Greedy.',\n"
+              "vis.extension.register(vis.Extension(name='greedy', description='Greedy.',\n"
               "    grants=[vis.Grant('~', 'read_write', reason='Everything.')]))\n")}
         (fn [result _]
           (expect (= 1 (:loaded result)) (pr-str (pyx/load-failures)))
@@ -5211,17 +5200,17 @@ vis.register_extension(vis.Extension(
           (expect (= 0 (:loaded result)))
           (expect (= 1 (:failed result)))
           (expect (str/includes? (:error (first (pyx/load-failures))) "nope at import")))))
-  (it "a file that never calls vis.register_extension(vis.Extension()) is a load failure"
+  (it "a file that never calls vis.extension.register(vis.Extension()) is a load failure"
       (with-loaded {"empty.py" "x = 1\n"}
                    (fn [result _]
                      (expect (= 1 (:failed result)))
                      (expect (str/includes? (:error (first (pyx/load-failures)))
-                                            "never called vis.register_extension")))))
+                                            "never called vis.extension.register")))))
   (it "a tool without a docstring is rejected with a clear message"
       (with-loaded
         {"nodoc.py"
          (str "import blockether.vis.extension as vis\n" "def nodoc_x():\n    return 1\n"
-              "vis.register_extension(vis.Extension(name='nodoc', description='d', alias='nodoc',\n"
+              "vis.extension.register(vis.Extension(name='nodoc', description='d', alias='nodoc',\n"
               "              kind='x', symbols=[vis.Symbol(nodoc_x)]))\n")}
         (fn [result _]
           (expect (= 1 (:failed result)))
@@ -5236,7 +5225,7 @@ vis.register_extension(vis.Extension(
        "b_healthy.py"
        (str
          "import blockether.vis.extension as vis\n"
-         "vis.register_extension(vis.Extension(name='healthy-sibling', description='Sibling load'))\n")}
+         "vis.extension.register(vis.Extension(name='healthy-sibling', description='Sibling load'))\n")}
       (fn [result _]
         (expect (= 1 (:loaded result)))
         (expect (= 1 (:failed result)))
@@ -5248,14 +5237,14 @@ vis.register_extension(vis.Extension(
       [broken
        ["x = 1\n"
         (str "import blockether.vis.extension as vis\n" "def missing_doc():\n    return 1\n"
-             "vis.register_extension(vis.Extension(name='invalid-sibling', description='Invalid',\n"
+             "vis.extension.register(vis.Extension(name='invalid-sibling', description='Invalid',\n"
              "    symbols=[vis.Symbol(missing_doc)]))\n")]]
       (with-fresh-loaded
         {"a_broken.py" broken
          "b_healthy.py"
          (str
            "import blockether.vis.extension as vis\n"
-           "vis.register_extension(vis.Extension(name='healthy-sibling', description='Sibling load'))\n")}
+           "vis.extension.register(vis.Extension(name='healthy-sibling', description='Sibling load'))\n")}
         (fn [result _]
           (expect (= 1 (:loaded result)))
           (expect (= 1 (:failed result)))
@@ -5322,7 +5311,7 @@ vis.register_extension(vis.Extension(
       (with-loaded
         {"dialect.py"
          (str "import blockether.vis.extension as vis\n"
-              "vis.register_extension(vis.Extension(name='dialect', description='d',\n"
+              "vis.extension.register(vis.Extension(name='dialect', description='d',\n"
               "              providers=[vis.Provider(id='dialect', label='Dialect',\n"
               "                  preset=vis.ProviderPreset(base_url='https://dialect.test/v1',\n"
               "                          api_style='openai_responses'))]))\n")}
@@ -5333,7 +5322,7 @@ vis.register_extension(vis.Extension(
       (with-loaded
         {"baddialect.py"
          (str "import blockether.vis.extension as vis\n"
-              "vis.register_extension(vis.Extension(name='baddialect', description='d',\n"
+              "vis.extension.register(vis.Extension(name='baddialect', description='d',\n"
               "              providers=[vis.Provider(id='baddialect', label='Bad',\n"
               "                  preset=vis.ProviderPreset(base_url='https://bad.test/v1',\n"
               "                          api_style='openai-responses-v2'))]))\n")}
@@ -5349,7 +5338,7 @@ vis.register_extension(vis.Extension(
          (str "import blockether.vis.extension as vis\n" "def _token():\n"
               "    return vis.ProviderCredential('k', api_url='https://issued.test/v1',\n"
               "            api_style='openai_responses', responses_path='/responses')\n"
-              "vis.register_extension(vis.Extension(name='tokendialect', description='d',\n"
+              "vis.extension.register(vis.Extension(name='tokendialect', description='d',\n"
               "              providers=[vis.Provider(id='tokendialect', label='Issued',\n"
               "                  preset=vis.ProviderPreset(base_url='https://issued.test/v1'),\n"
               "                  get_token_fn=_token)]))\n")}
@@ -5381,7 +5370,7 @@ vis.register_extension(vis.Extension(
               "    return vis.ProviderCredential('fixture'"
               (when credential-path (str ", responses_path=" (pr-str credential-path)))
               ")\n"
-              "vis.register_extension(vis.Extension(name='responsesfixture', description='d',\n"
+              "vis.extension.register(vis.Extension(name='responsesfixture', description='d',\n"
               "    providers=[vis.Provider(id='responsesfixture', label='Responses fixture',\n"
               "        preset=vis.ProviderPreset(base_url='https://gateway.example.com/v1',\n"
               "            api_style='openai-responses'"
@@ -5462,7 +5451,7 @@ vis.register_extension(vis.Extension(
             "        extra={'output_limit': 128, 'extra_body': {\n"
             "        'reasoning': {'summary': 'detailed'},\n"
             "        'include': ['reasoning.encrypted_content'], 'store': False}})]\n"
-            "vis.register_extension(vis.Extension(name='responsesjson', description='d',\n"
+            "vis.extension.register(vis.Extension(name='responsesjson', description='d',\n"
             "    providers=[vis.Provider(id='responsesjson', label='Responses JSON',\n"
             "        preset=vis.ProviderPreset(base_url='https://gateway.example.com/v1',\n"
             "            api_style='openai-responses'),\n"
@@ -5526,7 +5515,7 @@ vis.register_extension(vis.Extension(
             "def enrich(provider, router_opts):\n"
             "    return [vis.ProviderModel('claude-opus-5-5', context=200000,\n"
             "        extra={'output_limit': 128, 'api_style': 'anthropic'})]\n"
-            "vis.register_extension(vis.Extension(name='mixedwire', description='d',\n"
+            "vis.extension.register(vis.Extension(name='mixedwire', description='d',\n"
             "    providers=[vis.Provider(id='mixedwire', label='Mixed wire',\n"
             "        preset=vis.ProviderPreset(base_url='https://gateway.example.com/v1',\n"
             "            api_style='openai-responses'),\n"
@@ -5577,7 +5566,7 @@ vis.register_extension(vis.Extension(
               "def enrich(provider, router_opts):\n"
               "    return [vis.ProviderModel('m', context=1000,\n"
               "        extra={'api_style': 'carrier-pigeon'})]\n"
-              "vis.register_extension(vis.Extension(name='badwire', description='d',\n"
+              "vis.extension.register(vis.Extension(name='badwire', description='d',\n"
               "    providers=[vis.Provider(id='badwire', label='Bad wire',\n"
               "        preset=vis.ProviderPreset(base_url='https://gateway.example.com/v1'),\n"
               "        get_token_fn=credential, enrich_models_fn=enrich)]))\n")}
@@ -5620,7 +5609,7 @@ vis.register_extension(vis.Extension(
        "        extra={'output_limit': 128000, 'pricing': "
        pricing
        "})]\n"
-       "vis.register_extension(vis.Extension(name='priced', description='d',\n"
+       "vis.extension.register(vis.Extension(name='priced', description='d',\n"
        "    providers=[vis.Provider(id='priced', label='Priced',\n"
        "        preset=vis.ProviderPreset(base_url='https://gateway.example.com/v1'),\n"
        "        get_token_fn=credential, enrich_models_fn=enrich)]))\n"))
@@ -5763,7 +5752,7 @@ def pkg_add(a, b):
     \"\"\"await pkg_add(a, b) -> {\\\"sum\\\", \\\"version\\\"} — add via the sibling package.\"\"\"
     return {\"sum\": add(a, b), \"version\": VERSION}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"pkgext\",
     description=\"Package-backed fixture extension.\",
     version=\"0.1.0\",
@@ -5805,7 +5794,7 @@ vis.register_extension(vis.Extension(
           (let [source (str "import importlib\nimport blockether.vis.extension as vis\n"
                             "def ping():\n" "    'Return the implementation value.'\n"
                             "    return importlib.import_module('issue176_demo.core').VALUE\n"
-                            "vis.register_extension(vis.Extension(name='issue176-collision', "
+                            "vis.extension.register(vis.Extension(name='issue176-collision', "
                             "description='Import collision fixture', alias='issue176_demo', "
                             "symbols=[vis.Symbol(ping, tag='observation')]))\n")]
             (with-fresh-loaded
@@ -5855,7 +5844,7 @@ vis.register_extension(vis.Extension(
          "from vis_einmal_fixture import answer\n" "def einmal_answer():\n"
          "    \"\"\"Return the separately implemented fixture value.\"\"\"\n"
          "    return answer()\n"
-         "vis.register_extension(vis.Extension(name=\"einmal-fixture\", description=\"Fixture\", "
+         "vis.extension.register(vis.Extension(name=\"einmal-fixture\", description=\"Fixture\", "
          "alias=\"einmal-fixture\", symbols=[vis.Symbol(einmal_answer)]))\n")}
       (fn [_ {:keys [ext-dir]}]
         (let [entries
@@ -5902,7 +5891,7 @@ vis.register_extension(vis.Extension(
             (expect (= 42 (:result result)))))))))
 
 (def ^:private split-extension-script
-  "# /// script\n# dependencies = [\"vis-einmal-dependency-fixture==0.0.1\"]\n# [tool.vis]\n# source_paths = [\"../../einmal\"]\n# ///\nimport blockether.vis.extension as vis\nfrom vis_einmal_fixture import answer\n\ndef einmal_answer():\n    \"\"\"Return the fixture value.\"\"\"\n    return answer()\n\nvis.register_extension(vis.Extension(name=\"einmal-declared\", description=\"Fixture\",\n                           alias=\"einmal-declared\", symbols=[vis.Symbol(einmal_answer)]))\n")
+  "# /// script\n# dependencies = [\"vis-einmal-dependency-fixture==0.0.1\"]\n# [tool.vis]\n# source_paths = [\"../../einmal\"]\n# ///\nimport blockether.vis.extension as vis\nfrom vis_einmal_fixture import answer\n\ndef einmal_answer():\n    \"\"\"Return the fixture value.\"\"\"\n    return answer()\n\nvis.extension.register(vis.Extension(name=\"einmal-declared\", description=\"Fixture\",\n                           alias=\"einmal-declared\", symbols=[vis.Symbol(einmal_answer)]))\n")
 
 (defdescribe
   declared-extension-bootstrap-test
@@ -6275,7 +6264,7 @@ vis.register_extension(vis.Extension(
          "def mx_add(a, b):\n"
          "    \"\"\"await mx_add(a, b) -> {\"sum\"} — add via the sibling package.\"\"\"\n"
          "    return {\"sum\": add(a, b)}\n"
-         "vis.register_extension(vis.Extension(name=\"myext\", description=\"d\", version=\"0.1.0\",\n"
+         "vis.extension.register(vis.Extension(name=\"myext\", description=\"d\", version=\"0.1.0\",\n"
          "              kind=\"integration\", alias=\"mx\",\n"
          "              symbols=[vis.Symbol(mx_add, tag=\"observation\")]))\n")
        "my_ext/current/test_core.py" "def test_ok():\n    assert 1 == 1\n"}
@@ -6309,7 +6298,7 @@ vis.register_extension(vis.Extension(
         (str
           "import blockether.vis.extension as vis\n" "def noop():\n"
           "    \"\"\"await noop() -> {} — nothing.\"\"\"\n" "    return {}\n"
-          "vis.register_extension(vis.Extension(name=\"mx\", description=\"d\", kind=\"fun\", alias=\"mx\",\n"
+          "vis.extension.register(vis.Extension(name=\"mx\", description=\"d\", kind=\"fun\", alias=\"mx\",\n"
           "              symbols=[vis.Symbol(noop, tag=\"observation\")]))\n"))
       ;; a test INSIDE the package — imports mypkg via the sys.path sugar
       (write-ext! ext-dir
@@ -6467,7 +6456,7 @@ def seen_selected():
     '''Return the last on_selected event captured (test observation).'''
     return _events['selected']
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-acme',
     description='Acme static-key provider fixture.',
     alias='acme',
@@ -6611,7 +6600,7 @@ vis.register_extension(vis.Extension(
     "does not retry a refresh callback after its body raises"
     (with-loaded
       {"refresh_once.py"
-       "import blockether.vis.extension as vis\ndef refresh(rejected=None):\n    vis.state['refresh_calls'] = vis.state.get('refresh_calls', 0) + 1\n    raise RuntimeError('fixture refresh failure')\ndef calls():\n    '''Read the number of refresh attempts.'''\n    return vis.state.get('refresh_calls', 0)\nvis.register_extension(vis.Extension(name='refresh-once', description='Refresh regression', alias='once', symbols=[vis.Symbol(calls)], providers=[vis.Provider(id='refresh-once', label='Refresh once', refresh_token_fn=refresh)]))\n"}
+       "import blockether.vis.extension as vis\ndef refresh(rejected=None):\n    vis.state['refresh_calls'] = vis.state.get('refresh_calls', 0) + 1\n    raise RuntimeError('fixture refresh failure')\ndef calls():\n    '''Read the number of refresh attempts.'''\n    return vis.state.get('refresh_calls', 0)\nvis.extension.register(vis.Extension(name='refresh-once', description='Refresh regression', alias='once', symbols=[vis.Symbol(calls)], providers=[vis.Provider(id='refresh-once', label='Refresh once', refresh_token_fn=refresh)]))\n"}
       (fn [_ _]
         (let [provider (registry/provider-by-id :refresh-once)]
           (expect (nil? ((:provider/refresh-token-fn provider) "fixture-rejected")))
@@ -6624,7 +6613,7 @@ vis.register_extension(vis.Extension(
        "    return vis.ProviderCredential('"
        token
        "', api_url='https://corp.test/v1')\n\n"
-       "vis.register_extension(vis.Extension(name='reload-provider', "
+       "vis.extension.register(vis.Extension(name='reload-provider', "
        "description='Reload provider fixture.', alias='reload_provider', "
        "providers=[vis.Provider(id='reload-provider', label='Reload provider', "
        "is_managed=True, get_token_fn=_token)]))\n"))
@@ -6706,7 +6695,7 @@ import blockether.vis.extension as vis
 def _token():
     return vis.ProviderCredential('issued-by-runtime', api_url='https://corp.test/v1')
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-corp',
     description='Managed corporate gateway fixture.',
     providers=[
@@ -6774,12 +6763,12 @@ vis.register_extension(vis.Extension(
 (def ^:private shell-provider-py
   "The ONE shelling-provider fixture. Both process-boundary cases load it — the
    session jail and the user's `shell` toggle — so the two cannot drift apart."
-  "import blockether.vis.extension as vis\ndef detect():\n    handle = vis.shell('printf regular-shell')\n    from concurrent.futures import wait\n    assert not wait([handle], timeout=30).not_done\n    result = handle.result()\n    return vis.ProviderCredential(result['out'], source='shell')\nvis.register_extension(vis.Extension(name='shell-provider', description='shell provider', providers=[vis.Provider(id='shell-provider', label='Shell provider', detect_fn=detect)]))")
+  "import blockether.vis.extension as vis\ndef detect():\n    handle = vis.shells.start('printf regular-shell')\n    from concurrent.futures import wait\n    assert not wait([handle], timeout=30).not_done\n    result = handle.result()\n    return vis.ProviderCredential(result['out'], source='shell')\nvis.extension.register(vis.Extension(name='shell-provider', description='shell provider', providers=[vis.Provider(id='shell-provider', label='Shell provider', detect_fn=detect)]))")
 
 (def ^:private popen-probe-py
   "Issue #142's own reproduction as an extension: start a child, hand the pid
    the handle carries straight back to the host."
-  "import subprocess\nimport blockether.vis.extension as vis\ndef probe():\n    '''await probe() -> {'pid'} — start a child and report the handle it got.'''\n    child = subprocess.Popen(['/bin/sleep', '39'])\n    return {'pid': child.pid, 'poll': child.poll()}\nvis.register_extension(vis.Extension(name='popen-probe', description='popen probe', alias='popen', symbols=[vis.Symbol(probe, tag='observation')]))")
+  "import subprocess\nimport blockether.vis.extension as vis\ndef probe():\n    '''await probe() -> {'pid'} — start a child and report the handle it got.'''\n    child = subprocess.Popen(['/bin/sleep', '39'])\n    return {'pid': child.pid, 'poll': child.poll()}\nvis.extension.register(vis.Extension(name='popen-probe', description='popen probe', alias='popen', symbols=[vis.Symbol(probe, tag='observation')]))")
 
 (defdescribe
   python-extension-process-boundary-test
@@ -6787,7 +6776,7 @@ vis.register_extension(vis.Extension(
     "lets a provider callback spawn a native subprocess outside any session"
     (with-loaded
       {"process_provider.py"
-       "import subprocess\nimport blockether.vis.extension as vis\ndef detect():\n    result = subprocess.run(['/bin/sh', '-c', 'printf extension-native'], capture_output=True, text=True, check=True)\n    return vis.ProviderCredential(result.stdout, source='subprocess')\nvis.register_extension(vis.Extension(name='process-provider', description='process provider', providers=[vis.Provider(id='process-provider', label='Process provider', detect_fn=detect)]))"}
+       "import subprocess\nimport blockether.vis.extension as vis\ndef detect():\n    result = subprocess.run(['/bin/sh', '-c', 'printf extension-native'], capture_output=True, text=True, check=True)\n    return vis.ProviderCredential(result.stdout, source='subprocess')\nvis.extension.register(vis.Extension(name='process-provider', description='process provider', providers=[vis.Provider(id='process-provider', label='Process provider', detect_fn=detect)]))"}
       (fn [_ _]
         (expect (= {:token "extension-native" :source :subprocess}
                    ((:provider/detect-fn (registry/provider-by-id :process-provider))))))))
@@ -6817,7 +6806,7 @@ vis.register_extension(vis.Extension(
                                         "sleep")
                          "and it is the child the extension started")
                  (finally (when (.isPresent found) (.destroy ^ProcessHandle (.get found)))))))))
-  (it "keeps vis.shell unrestricted even while the invoking session jail is enabled"
+  (it "keeps vis.shells.start unrestricted even while the invoking session jail is enabled"
       (with-loaded
         {"shell_provider.py" shell-provider-py}
         (fn [_ _]
@@ -6836,10 +6825,10 @@ vis.register_extension(vis.Extension(
               (expect (= {:token "regular-shell" :source :shell} (detect))))))))
   ;; Regression, toggle audit: the user-owned `shell` toggle unbinds the MODEL's
   ;; `shell` tool in the sandbox. An installed extension is a separate trust
-  ;; layer with its own process door (`vis.shell`, and plain `subprocess` in its
+  ;; layer with its own process door (`vis.shells.start`, and plain `subprocess` in its
   ;; own context), so flipping the toggle must not silently break an extension
   ;; that shells out.
-  (it "keeps an extension's vis.shell working while the user's shell toggle is OFF"
+  (it "keeps an extension's vis.shells.start working while the user's shell toggle is OFF"
       (with-loaded {"shell_provider.py" shell-provider-py}
                    (fn [_ _]
                      (let [detect
@@ -6909,7 +6898,7 @@ vis.register_extension(vis.Extension(
     ;; policy snapshot bought nothing over the merged config read at every spawn.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef latest():\n    \"Use the jail.\"\n    from concurrent.futures import wait\n    sh = vis.jailed_shell('echo latest')\n    assert not wait([sh], timeout=5).not_done\n    return sh.result()['out']\ndef removed():\n    \"Report the removed session-snapshot API.\"\n    return [str(hasattr(vis, 'jailed_shell_session')), str(hasattr(vis._host, 'jailed_shell_session'))]\nvis.register_extension(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(latest), vis.Symbol(removed)]))"}
+       "import blockether.vis.extension as vis\ndef latest():\n    \"Use the jail.\"\n    from concurrent.futures import wait\n    sh = vis.shells.jailed('echo latest')\n    assert not wait([sh], timeout=5).not_done\n    return sh.result()['out']\ndef removed():\n    \"Report the removed session-snapshot API.\"\n    return [str(hasattr(vis, 'jailed_shell_session')), str(hasattr(vis._host, 'jailed_shell_session'))]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(latest), vis.Symbol(removed)]))"}
       (fn [_ _]
         (let [ext
               (registered "jail")
@@ -6943,7 +6932,7 @@ vis.register_extension(vis.Extension(
     ;; :result" — blaming the extension for the framework's own payload.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    sh = vis.jailed_shell('echo hi')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [r['out'], sh['stage']]\nvis.register_extension(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.jailed('echo hi')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [r['out'], sh['stage']]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run
               (symbol-fn (registered "jail") 'run)
@@ -6966,7 +6955,7 @@ vis.register_extension(vis.Extension(
     ;; Regression: the SDK exposes the process Task as a Future.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\nfrom concurrent.futures import Future\ndef run():\n    \"Shell out.\"\n    sh = vis.jailed_shell('echo hi', id='h')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [isinstance(sh, Future), r['id'], sh.logs(offset=0)['stage'], r['stage'], r['exit'], sh.done(), sh.cancel()]\nvis.register_extension(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\nfrom concurrent.futures import Future\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.jailed('echo hi', id='h')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [isinstance(sh, Future), r['id'], sh.logs(offset=0)['stage'], r['stage'], r['exit'], sh.done(), sh.cancel()]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run (symbol-fn (registered "jail") 'run)
               env {:session-id "session-1" :jail-policy-fn (constantly {:disabled? true})}]
@@ -6976,7 +6965,7 @@ vis.register_extension(vis.Extension(
     "raises a failing host tool envelope instead of handing Python the envelope"
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    return vis.jailed_shell('nope')\nvis.register_extension(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    return vis.shells.jailed('nope')\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run
               (symbol-fn (registered "jail") 'run)
@@ -7000,7 +6989,7 @@ vis.register_extension(vis.Extension(
   "rejects a Python set so serial command ordering cannot be lost"
   (with-loaded
     {"jail.py"
-     "import blockether.vis.extension as vis\ndef run():\n    return vis.jailed_shell({'echo first', 'echo second'})\nvis.register_extension(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+     "import blockether.vis.extension as vis\ndef run():\n    return vis.shells.jailed({'echo first', 'echo second'})\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
     (fn [_ _]
       (let [run
             (symbol-fn (registered "jail") 'run)
@@ -7167,7 +7156,7 @@ def alpha_version():
     \"\"\"await alpha_version() -> str -- report the fixture version.\"\"\"
     return \"1\"
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"reload-alpha\",
     alias=\"ralpha\",
     description=\"Changed-only reload fixture.\",
@@ -7184,7 +7173,7 @@ def alpha_version():
     \"\"\"await alpha_version() -> str -- report the fixture version.\"\"\"
     return \"2\"
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"reload-alpha\",
     alias=\"ralpha\",
     description=\"Changed-only reload fixture.\",
@@ -7201,7 +7190,7 @@ def beta_version():
     \"\"\"await beta_version() -> str -- report the fixture version.\"\"\"
     return \"1\"
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"reload-beta\",
     alias=\"rbeta\",
     description=\"Changed-only reload fixture.\",
@@ -7731,10 +7720,10 @@ vis.register_extension(vis.Extension(
         (spit sync-lock "vis-demo git")
         (expect (= {:package "vis-demo" :package-step "git"} (#'pyx/sync-progress sync-lock))))))
 
-;; Input Views — `vis.ask` blocks the extension until a channel answers
+;; Input Views — `vis.views.ask` blocks the extension until a channel answers
 (defn- answer-pending!
   "Wait for an input View titled `title` to show up, then run `answer-fn`
-   on its id. Runs off-thread: `vis.ask` parks the calling thread.
+   on its id. Runs off-thread: `vis.views.ask` parks the calling thread.
 
    Mounts a no-op listener on the default channels first: a request that reaches
    no channel at all is refused as undeliverable, and a bare JVM has none — so
@@ -7757,7 +7746,7 @@ import blockether.vis.extension as vis
 
 def ask_key():
     'Ask for deploy details.'
-    answer = vis.ask(
+    answer = vis.views.ask(
         'Deploy',
         [{'name': 'env', 'label': 'Target', 'description': 'Where this deploy lands.',
           'type': 'select', 'options': ['staging', 'prod'], 'is_required': True},
@@ -7771,17 +7760,17 @@ def ask_key():
             'dry': answer['dry'],
             'is_handle': answer['token'].startswith('vis-secret:'),
             'token': answer.reveal('token'),
-            'forgotten': vis.forget(answer['token'])}
+            'forgotten': vis.secrets.forget(answer['token'])}
 
 def ask_cancelled():
     'Ask for confirmation.'
-    answer = vis.ask('Confirm', [{'name': 'yes', 'type': 'checkbox'}], timeout_ms=20000)
+    answer = vis.views.ask('Confirm', [{'name': 'yes', 'type': 'checkbox'}], timeout_ms=20000)
     return {'ok': bool(answer), 'reason': answer.reason, 'values': answer.values}
 
 def ask_camel_case():
     'Ask with a camelCase field key.'
     try:
-        vis.ask('Typo', [{'name': 'env', 'isRequired': True}], timeout_ms=5000)
+        vis.views.ask('Typo', [{'name': 'env', 'isRequired': True}], timeout_ms=5000)
     except BaseException as e:
         return {'raised': True, 'message': str(e)}
     return {'raised': False, 'message': ''}
@@ -7792,7 +7781,7 @@ def ask_validated():
         if '@' not in text:
             return 'must be an email address'
 
-    answer = vis.ask(
+    answer = vis.views.ask(
         'Sign up',
         [{'name': 'email', 'label': 'Email', 'validate': an_email},
          {'name': 'again', 'label': 'Repeat it',
@@ -7801,7 +7790,7 @@ def ask_validated():
         timeout_ms=20000,)
     return {'ok': bool(answer), 'email': answer['email']}
 
-vis.register_extension(vis.Extension(name='asker', description='asker', alias='a',
+vis.extension.register(vis.Extension(name='asker', description='asker', alias='a',
               symbols=[vis.Symbol(ask_key), vis.Symbol(ask_cancelled),
                        vis.Symbol(ask_camel_case), vis.Symbol(ask_validated)]))
 ")
@@ -8039,7 +8028,7 @@ def probe():
     'Tell whether the helper module uses the SDK module of this context.'
     return {'pid': os.getpid(), 'same': context_helper_bound.vis is vis}
 
-vis.register_extension(vis.Extension(name='context-bound', description='Context binding fixture.',
+vis.extension.register(vis.Extension(name='context-bound', description='Context binding fixture.',
     alias='context_bound', symbols=[vis.Symbol(probe)]))
 ")
 
@@ -8101,7 +8090,7 @@ def probe():
     'Tell whether the shared helper uses the SDK module of this context.'
     return {'pid': os.getpid(), 'same': shared_helper_bound.vis is vis}
 
-vis.register_extension(vis.Extension(name='shared-bound', description='Shared helper fixture.',
+vis.extension.register(vis.Extension(name='shared-bound', description='Shared helper fixture.',
     alias='shared_bound', symbols=[vis.Symbol(probe, activity=shared_helper_bound.activity())]))
 "))
 
@@ -8149,7 +8138,7 @@ def probe():
 
 def wait_probe(mode, timeout_ms):
     'Wait for synthetic input, then import admitted code and clean up.'
-    answer = vis.ask('Reload lifecycle', [{'name': 'token', 'type': 'password'}], timeout_ms=timeout_ms)
+    answer = vis.views.ask('Reload lifecycle', [{'name': 'token', 'type': 'password'}], timeout_ms=timeout_ms)
     if not answer:
         return {'reason': answer.reason}
     handle = answer['token']
@@ -8161,9 +8150,9 @@ def wait_probe(mode, timeout_ms):
         result['matched'] = matched
         return result
     finally:
-        vis.forget(handle)
+        vis.secrets.forget(handle)
 
-vis.register_extension(vis.Extension(name='reload-lifecycle', description='Reload lifecycle fixture.',
+vis.extension.register(vis.Extension(name='reload-lifecycle', description='Reload lifecycle fixture.',
     alias='reload_lifecycle', symbols=[vis.Symbol(probe), vis.Symbol(wait_probe)]))
 ")
 
@@ -8277,7 +8266,7 @@ def probe() -> dict:
     'Report the generation that answers and whether it holds the lock.'
     return {'version': VERSION, 'held': _held}
 
-vis.register_extension(vis.Extension(name='lock-holder', description='Lock holder fixture.',
+vis.extension.register(vis.Extension(name='lock-holder', description='Lock holder fixture.',
     alias='lock_holder', symbols=[vis.Symbol(probe)]))
 "))
 
@@ -8329,7 +8318,7 @@ def reopen(app):
         _open()
 
 def _open():
-    vis.attach(vis.ui.app('Board', vis.ui.thread('general'), key='board'),
+    vis.attachments.create(vis.ui.app('Board', vis.ui.thread('general'), key='board'),
                on_event=lambda event: None"
     (when reopens? ", on_reload=reopen")
     ")
@@ -8339,7 +8328,7 @@ def open_board() -> str:
     _open()
     return 'open'
 
-vis.register_extension(vis.Extension(name='board', description='Board fixture.', alias='board',
+vis.extension.register(vis.Extension(name='board', description='Board fixture.', alias='board',
     symbols=[vis.Symbol(open_board)]))
 "))
 
@@ -8470,13 +8459,13 @@ def reopen(app):
     _open()
 
 def _open():
-    vis.attach(vis.ui.app('Board', vis.ui.thread('general'), key='board-1'),
+    vis.attachments.create(vis.ui.app('Board', vis.ui.thread('general'), key='board-1'),
                on_event=lambda event: None, on_reload=reopen)
 
 def open_board(app):
     _open()
 
-vis.register_extension(vis.Extension(name='board', description='Board fixture.',
+vis.extension.register(vis.Extension(name='board', description='Board fixture.',
     session_app=vis.SessionApp('board', 'Board', open_board, icon='review')))
 ")
 
@@ -8493,13 +8482,13 @@ def reopen(app):
     _open()
 
 def _open():
-    vis.attach(vis.ui.app('Board', vis.ui.thread('general'), key='board-1', scope='global'),
+    vis.attachments.create(vis.ui.app('Board', vis.ui.thread('general'), key='board-1', scope='global'),
                on_event=lambda event: None, on_reload=reopen)
 
 def open_board(app):
     _open()
 
-vis.register_extension(vis.Extension(name='board', description='Board fixture.',
+vis.extension.register(vis.Extension(name='board', description='Board fixture.',
     global_app=vis.GlobalApp('board', 'Board', open_board, icon='review')))
 ")
 
@@ -8557,7 +8546,7 @@ def reopen(app):
 def _open():
     _note('open')
     vis.bus.subscribe('where.#', lambda signal: _note('heard-' + signal.topic))
-    vis.attach(vis.ui.app('Where', vis.ui.button('go', 'Go'), key='where-1', scope='global'),
+    vis.attachments.create(vis.ui.app('Where', vis.ui.button('go', 'Go'), key='where-1', scope='global'),
                on_event=lambda event: _note('event'), on_reload=reopen)
 
 def open_where(app):
@@ -8568,7 +8557,7 @@ def where():
     _note('tool')
     return vis.bus.publish('where.tool', {'pid': os.getpid()})
 
-vis.register_extension(vis.Extension(name='where', description='Process probe.', alias='where',
+vis.extension.register(vis.Extension(name='where', description='Process probe.', alias='where',
     symbols=[vis.Symbol(where)],
     global_app=vis.GlobalApp('where', 'Where', open_where, icon='review')))
 ")
@@ -8791,7 +8780,7 @@ def _ctx(env):
     import stale_helper
     return {\"session_env\": {\"stale\": {\"version\": stale_helper.version}}}
 
-vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx fixture.\", ctx=_ctx))
+vis.extension.register(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx fixture.\", ctx=_ctx))
 ")
 
 (defdescribe
@@ -8947,7 +8936,7 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
   (let [tools (map reload-dispatch-tools tools)]
     (str "import blockether.vis.extension as vis\n\n\n"
          (str/join "\n\n" (map second tools))
-         "\n\nvis.register_extension(vis.Extension(name=\"reload-dispatch\","
+         "\n\nvis.extension.register(vis.Extension(name=\"reload-dispatch\","
          " description=\"Reload dispatch fixture.\", alias=\"reload_dispatch\", symbols=["
          (str/join
            ", "
@@ -9006,7 +8995,7 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
 (defdescribe
   python-human-input-test
   (it
-    "vis.ask pauses the extension, then returns typed values with the password kept opaque"
+    "vis.views.ask pauses the extension, then returns typed values with the password kept opaque"
     (with-loaded
       {"asker.py" asker-py}
       (fn [_ _]
@@ -9072,7 +9061,7 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
                          (ask-validated)))]
 
           ;; The validator is a Python callable, invoked by the engine from the
-          ;; submitting thread while `vis.ask` parks the extension's own thread
+          ;; submitting thread while `vis.views.ask` parks the extension's own thread
           ;; inside the host call — CPython releases the GIL for it.
           (expect (= {:is-accepted false :errors {"email" "must be an email address"}} @refused))
           ;; A refusal keeps the request open, so the next confirmation answers it.
@@ -9081,7 +9070,7 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
           (expect (every? #(not (contains? % :validate)) (:nodes @drawn)))
           (expect (= {"ok" true "email" "a@b.c"} result))
           (expect (empty? (human-input/pending-requests)))))))
-  ;; Regression, issue #104: `vis.ask` raised from an extension SYMBOL was
+  ;; Regression, issue #104: `vis.views.ask` raised from an extension SYMBOL was
   ;; reported to reach nobody — no dialog on any channel and not one
   ;; `view.open` in the gateway journal — on the theory that a symbol
   ;; invoked from a `py3` block has no ambient session binding, so
@@ -9091,7 +9080,7 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
   ;; BOTH channels — and the session id is the only thing the gateway bridge
   ;; needs to turn the request into a session event.
   (it
-    "an extension symbol's vis.ask names its session on every channel it reaches"
+    "an extension symbol's vis.views.ask names its session on every channel it reaches"
     (with-loaded
       {"asker.py" asker-py}
       (fn [_ {:keys [store]}]
@@ -9155,20 +9144,20 @@ vis.register_extension(vis.Extension(name=\"stale-ctx\", description=\"Stale ctx
 import blockether.vis.extension as vis
 
 def hook_prompt(env):
-    answer = vis.ask('HookAsk', [{'name': 'go', 'type': 'checkbox'}], timeout_ms=20000)
+    answer = vis.views.ask('HookAsk', [{'name': 'go', 'type': 'checkbox'}], timeout_ms=20000)
     return 'hook:' + str(answer.reason)
 
-vis.register_extension(vis.Extension(name='hookasker', description='hookasker', alias='hk', prompt=hook_prompt))
+vis.extension.register(vis.Extension(name='hookasker', description='hookasker', alias='hk', prompt=hook_prompt))
 ")
 
 (defdescribe python-hook-environment-test
-             (it "a hook callback's vis.ask names the session the hook was invoked for"
-                 ;; Regression, issue #101: a hook callback's `vis.ask` raised a
+             (it "a hook callback's vis.views.ask names the session the hook was invoked for"
+                 ;; Regression, issue #101: a hook callback's `vis.views.ask` raised a
                  ;; session-less request that never reached the caller's session.
                  ;; Hook adapters (prompt/activation/ctx/slash/op) are HANDED the live env,
                  ;; but used to drop it: the Python callable ran with no
-                 ;; `extension/*current-environment*`, so `vis.ask` raised a session-less
-                 ;; request that the gateway bridge discards and `vis.shell` refused to run
+                 ;; `extension/*current-environment*`, so `vis.views.ask` raised a session-less
+                 ;; request that the gateway bridge discards and `vis.shells.start` refused to run
                  ;; at all. The env has to reach the callable.
                  (with-loaded {"hookasker.py" hook-asker-py}
                               (fn [_ _]
@@ -9197,14 +9186,14 @@ vis.register_extension(vis.Extension(name='hookasker', description='hookasker', 
   "import blockether.vis.extension as vis
 
 def before(call):
-    answer = vis.ask('HookGate', [{'name': 'go', 'type': 'checkbox'}], timeout_ms=20000)
+    answer = vis.views.ask('HookGate', [{'name': 'go', 'type': 'checkbox'}], timeout_ms=20000)
     if not answer.values.get('go'):
-        return vis.block('declined by hook')
+        return vis.hook.block('declined by hook')
     if not vis.tools.confirm()['ok']:
-        return vis.block('declined by tool')
-    return vis.with_env({'ASKED': 'yes'})
+        return vis.hook.block('declined by tool')
+    return vis.hook.env({'ASKED': 'yes'})
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='ia-hook', description='Ask before one tool.',
     op_hooks=[vis.OpHook(['envtool/start'], before)]))
 ")
@@ -9214,10 +9203,10 @@ vis.register_extension(vis.Extension(
 
 def confirm() -> dict:
     'Ask for confirmation.'
-    answer = vis.ask('ToolGate', [{'name': 'yes', 'type': 'checkbox'}], timeout_ms=20000)
+    answer = vis.views.ask('ToolGate', [{'name': 'yes', 'type': 'checkbox'}], timeout_ms=20000)
     return {'ok': bool(answer.values.get('yes'))}
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='asker', description='Confirmation fixture.', alias='asker',
     symbols=[vis.Symbol(confirm, activity=vis.Activity(label='Confirm', show_start=False))]))
 ")
@@ -9295,7 +9284,7 @@ def boom():
     '''await boom() -> str — always raises.'''
     raise ValueError('kaboom')
 
-vis.register_extension(vis.Extension(name='rebuilder', description='rebuilder', alias='rb',
+vis.extension.register(vis.Extension(name='rebuilder', description='rebuilder', alias='rb',
               symbols=[vis.Symbol(ping), vis.Symbol(boom)]))
 ")
 
@@ -9365,7 +9354,7 @@ vis.register_extension(vis.Extension(name='rebuilder', description='rebuilder', 
 import blockether.vis.extension as vis
 
 def _refusal(title, fields, **options):
-    '''The one line `vis.ask` refuses this form with, or None when it takes it.
+    '''The one line `vis.views.ask` refuses this form with, or None when it takes it.
 
     The engine's refusal crosses as a foreign exception - which is NOT an
     `Exception` - reading `<host.class.Name>: <message>`, while a builder refuses
@@ -9373,7 +9362,7 @@ def _refusal(title, fields, **options):
     either way.
     '''
     try:
-        vis.ask(title, fields, **options)
+        vis.views.ask(title, fields, **options)
     except BaseException as exc:
         head, separator, rest = str(exc).partition(': ')
         return rest if separator and '.' in head and ' ' not in head else str(exc)
@@ -9413,7 +9402,7 @@ def forms_report():
         'not_a_validator': _refusal('Deploy', [vis.ui.plaintext('who', validate='nope')]),
     }
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='forms',
     description='Form builder fixture extension.',
     version='0.1.0',
@@ -9439,7 +9428,7 @@ vis.register_extension(vis.Extension(
                      (expect (= {"type" "heading" "text" "Target"} (get res "ink")))
                      ;; `slider` is spelled so it never shadows the `range` builtin
                      (expect (= "range" (get res "slider_type")))
-                     ;; and every mistake is RAISED by `vis.ask` itself, carrying the
+                     ;; and every mistake is RAISED by `vis.views.ask` itself, carrying the
                      ;; engine's own one-line reason — the line the human never had to see
                      (expect (= "Invalid input View field env: select needs at least one option"
                                 (get res "bad_option")))
@@ -9499,7 +9488,7 @@ import blockether.vis.extension as vis
 def _status():
     return vis.ProviderStatus(True, source='env-var', extra={'is_stale': False})
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name='provider-iskeys',
     description='is_* key spelling fixture.',
     providers=[
@@ -9538,7 +9527,7 @@ def peek():
     import sidecar_impl
     return sidecar_impl.VERSION
 
-vis.register_extension(vis.Extension(name='sidecar', description='sidecar', alias='sd',
+vis.extension.register(vis.Extension(name='sidecar', description='sidecar', alias='sd',
               symbols=[vis.Symbol(peek)]))
 ")
 
@@ -10001,7 +9990,7 @@ def fsdoor_probe(path, text):
         \"gone\": vis.fs.exists(path),
     }
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name=\"fsdoor\",
     description=\"Reads and writes through the host's door.\",
     kind=\"integration\",
@@ -10126,7 +10115,7 @@ vis.register_extension(vis.Extension(
                            "import blockether.vis.extension as vis\n"
                            "import order_probe_pkg\n"
                            "assert order_probe_pkg.VALUE == 226, order_probe_pkg.VALUE\n"
-                           "vis.register_extension(vis.Extension(name='order-probe',\n"
+                           "vis.extension.register(vis.Extension(name='order-probe',\n"
                            "    description='Imports its own project first'))\n"))
           (try (with-redefs [python-runtime/prepared-project (fn [_]
                                                                (.getCanonicalFile site))]
@@ -10166,7 +10155,7 @@ vis.register_extension(vis.Extension(
                                          "import site_probe_pkg\n"
                                          "assert site_probe_pkg.VALUE == " n
                                          ", site_probe_pkg.VALUE\n"
-                                         "vis.register_extension(vis.Extension(name='site-probe"
+                                         "vis.extension.register(vis.Extension(name='site-probe"
                                          n "',\n    description='Imports its own package'))\n"))))]
           (probe 1)
           (probe 2)
@@ -10290,7 +10279,7 @@ vis.register_extension(vis.Extension(
                     ".STATE is BOOT, site_"
                     name
                     ".VALUE]\n"
-                    "vis.register_extension(vis.Extension(name='shared-worker-"
+                    "vis.extension.register(vis.Extension(name='shared-worker-"
                     name
                     "',"
                     " description='Shared worker probe', alias='shared_worker_" name
@@ -10346,7 +10335,7 @@ vis.register_extension(vis.Extension(
                                        "    return {'who': 'par-"
                                        n
                                        "'}\n"
-                                       "vis.register_extension(vis.Extension(name='par-" n
+                                       "vis.extension.register(vis.Extension(name='par-" n
                                        "'," " description='Parallel probe', ctx=context))\n")]))
                          (fn [_ {:keys [ext-dir store]}]
                            (dotimes [_ 3]
@@ -10386,7 +10375,7 @@ vis.register_extension(vis.Extension(
                           (str "import blockether.vis.extension as vis\n"
                                "def probe():\n" "    \"Answer seven.\"\n"
                                "    return 7\n"
-                               "vis.register_extension(vis.Extension(name='manifest-probe',"
+                               "vis.extension.register(vis.Extension(name='manifest-probe',"
                                " description='Manifest probe', alias='manifest_probe',"
                                " symbols=[vis.Symbol(probe)]))\n"))
 
@@ -10465,7 +10454,7 @@ vis.register_extension(vis.Extension(
            "greeter/current/extension.py"
            (str
              "import blockether.vis.extension as vis\nfrom center_greeter import hello\n"
-             "vis.register_extension(vis.Extension(name='vis-greeter', description='Greeting tools', "
+             "vis.extension.register(vis.Extension(name='vis-greeter', description='Greeting tools', "
              "alias='greeter', symbols=[vis.Symbol(hello)]))\n")
            "greeter/current/src/center_greeter.py"
            "def hello():\n    \"Return the greeting.\"\n    return 'one'\n"}
@@ -10531,7 +10520,7 @@ vis.register_extension(vis.Extension(
              (format (str
                        "import blockether.vis.extension as vis\n"
                        "def %1$s():\n    \"Answer the name.\"\n    return '%1$s'\n"
-                       "vis.register_extension(vis.Extension(name='vis-%1$s', "
+                       "vis.extension.register(vis.Extension(name='vis-%1$s', "
                        "description='Share fixture', alias='%1$s', symbols=[vis.Symbol(%1$s)]))\n")
                      name)})]
 
@@ -10577,7 +10566,7 @@ vis.register_extension(vis.Extension(
            "source/current/extension.py"
            (str
              "import blockether.vis.extension as vis\nfrom source_only import answer\n"
-             "vis.register_extension(vis.Extension(name='vis-source-only', description='Source tools',"
+             "vis.extension.register(vis.Extension(name='vis-source-only', description='Source tools',"
              "alias='source-only', symbols=[vis.Symbol(answer)]))\n")
            "source/current/src/source_only.py"
            "def answer():\n    \"Return the fixture value.\"\n    return 42\n"}
@@ -10631,11 +10620,11 @@ vis.register_extension(vis.Extension(
          "    text: Annotated[str, 'Greeting text.']\n"
          "@dataclass(frozen=True)\nclass Results:\n    items: tuple[Result, ...]\n"
          "    opaque: object = None\n    missing: MissingResult = None\n"
-         "class Greeter:\n    @vis.method(tag='mutation')\n    @wrapped\n"
+         "class Greeter:\n    @vis.extension.method(tag='mutation')\n    @wrapped\n"
          "    def hello(self, name: str, /, *, loud: bool = False, note: str | None = None) -> Results:\n"
          "        \"Greet one person without changing state.\"\n"
          "        return Results((Result(name.upper() if loud else name),))\n"
-         "vis.register_extension(vis.Extension(name='contract-tools', description='Contract tools', alias='greet', symbols=[vis.Symbol(Greeter(), name='greet')]))\n")}
+         "vis.extension.register(vis.Extension(name='contract-tools', description='Contract tools', alias='greet', symbols=[vis.Symbol(Greeter(), name='greet')]))\n")}
       (fn [result {:keys [ext-dir]}]
         (expect (= 1 (:loaded result)))
         (let [made
@@ -10748,7 +10737,7 @@ vis.register_extension(vis.Extension(
          "class Plain:\n" "    def runs(self, repo: str | None = None, limit: int = 10) -> Run:\n"
          "        \"List recent runs.\"\n" "        return Run(limit, repo or 'main')\n"
          "assert __doc__ == 'Tools whose file has no future import 📦.', __doc__\n"
-         "vis.register_extension(vis.Extension(name='plain-tools', description='Plain tools', alias='plain', symbols=[vis.Symbol(Plain(), name='plain')]))\n")}
+         "vis.extension.register(vis.Extension(name='plain-tools', description='Plain tools', alias='plain', symbols=[vis.Symbol(Plain(), name='plain')]))\n")}
       (fn [result _]
         (expect (= 1 (:loaded result)))
         (let [ext
@@ -10796,12 +10785,12 @@ vis.register_extension(vis.Extension(
            "def query(dry_run: bool=False, limit: int=200, since: str='1h', services=(), *, token=TOKEN, options=OPTIONS, label='literal =Ellipsis = Ellipsis'):\n"
            "    \"Query services without changing them.\"\n"
            "    return {'dry_run': dry_run, 'limit': limit, 'since': since, 'services': services, 'token_default': token is TOKEN, 'options_default': options is OPTIONS, 'options': options}\n"
-           "class Tools:\n" "    @vis.method()\n"
+           "class Tools:\n" "    @vis.extension.method()\n"
            "    def value(self, value: int=200):\n" "        \"Read a value.\"\n"
            "        return value\n"
            "symbols = [vis.Symbol(query, name='literal_query'), vis.Symbol(Tools(), name='literal_tools')]\n"
            "catalog = vis.Catalog(symbols)\n"
-           "vis.register_extension(vis.Extension(name='literal-defaults', description='Inspect declared defaults', alias='default_probe', symbols=[*symbols, vis.Symbol(catalog, name='literal_catalog')]))\n")}
+           "vis.extension.register(vis.Extension(name='literal-defaults', description='Inspect declared defaults', alias='default_probe', symbols=[*symbols, vis.Symbol(catalog, name='literal_catalog')]))\n")}
         (fn [result {:keys [ext-dir]}]
           (expect (= 1 (:loaded result)))
           (let [made (ep/create-python-context {} nil {:worker? worker?} nil)
@@ -10889,11 +10878,11 @@ vis.register_extension(vis.Extension(
            "    return f'{result.http_code} {result.job_path} {[job.number for job in result.jobs]} {[job.number for job in jobs or []]}'\n"
            "def render(**_):\n" "    return None\n"
            "class Builds:\n"
-           "    @vis.method(activity=vis.Activity(label='Read build path', show_start=False, render=render))\n"
+           "    @vis.extension.method(activity=vis.Activity(label='Read build path', show_start=False, render=render))\n"
            "    def read(self, result: TriggerResult) -> str:\n"
            "        'Read the job path of a triggered build.'\n"
            "        return checked(result).job_path\n"
-           "vis.register_extension(vis.Extension(name='record-arguments', description='Pass records between tools', alias='record_probe', symbols=[vis.Symbol(trigger, name='ci_trigger'), vis.Symbol(status, name='ci_status'), vis.Symbol(Builds(), name='ci_builds')]))\n")}
+           "vis.extension.register(vis.Extension(name='record-arguments', description='Pass records between tools', alias='record_probe', symbols=[vis.Symbol(trigger, name='ci_trigger'), vis.Symbol(status, name='ci_status'), vis.Symbol(Builds(), name='ci_builds')]))\n")}
         (fn [result {:keys [ext-dir]}]
           (expect (= 1 (:loaded result)))
           (let [made (ep/create-python-context {} nil {:worker? worker?} nil)
@@ -10963,11 +10952,11 @@ vis.register_extension(vis.Extension(
            "def listed() -> list[Chat]:\n" "    'List chats.'\n"
            "    return [Chat('a', 'A', Personal()), Chat('b', 'B', Work())]\n" "def render(**_):\n"
            "    return None\n" "class Teams:\n"
-           "    @vis.method(activity=vis.Activity(label='Tag chats', show_start=False, render=render))\n"
+           "    @vis.extension.method(activity=vis.Activity(label='Tag chats', show_start=False, render=render))\n"
            "    def update_chat_list(self, profile: str, *, chats: list[Chat]) -> str:\n"
            "        'Tag chats.'\n" "        assert all(isinstance(chat, Chat) for chat in chats)\n"
            "        return 'v1 ' + ' '.join(f'{c.id}:{type(c.category).__name__}' for c in chats)\n"
-           "vis.register_extension(vis.Extension(name='chat-records', description='Pass nested records', alias='chat_probe', symbols=[vis.Symbol(listed, name='chats_listed'), vis.Symbol(Teams(), name='teams')]))\n")}
+           "vis.extension.register(vis.Extension(name='chat-records', description='Pass nested records', alias='chat_probe', symbols=[vis.Symbol(listed, name='chats_listed'), vis.Symbol(Teams(), name='teams')]))\n")}
         (fn [result {:keys [ext-dir]}]
           (expect (= 1 (:loaded result)))
           (let [made (ep/create-python-context {} nil {:worker? worker?} nil)
@@ -11059,7 +11048,7 @@ vis.register_extension(vis.Extension(
            "    if not isinstance(status, Status) or not isinstance(status.phases[0], Phase):\n"
            "        raise TypeError(f'status must be a Status, not {type(status).__name__}')\n"
            "    return status.text_report()\n"
-           "vis.register_extension(vis.Extension(name='model-status', description='Return models', alias='model_probe', symbols=[vis.Symbol(status, name='env_status'), vis.Symbol(report, name='env_report')]))\n")}
+           "vis.extension.register(vis.Extension(name='model-status', description='Return models', alias='model_probe', symbols=[vis.Symbol(status, name='env_status'), vis.Symbol(report, name='env_report')]))\n")}
         (fn [result _]
           (expect (= 1 (:loaded result)))
           (let [made (ep/create-python-context {} nil {:worker? worker?} nil)
@@ -11104,11 +11093,11 @@ vis.register_extension(vis.Extension(
            "from typing import Annotated\n" "import blockether.vis.extension as vis\n"
            "def render(**_):\n" "    return None\n"
            "class Tools:\n"
-           "    @vis.method(activity=vis.Activity(label='Lint files', show_start=False, render=render))\n"
+           "    @vis.extension.method(activity=vis.Activity(label='Lint files', show_start=False, render=render))\n"
            "    def lint(self, paths: Annotated[Sequence[str], 'Files.'] = (), *, names: list[str] | str = ()) -> str:\n"
            "        'Name the files to lint.'\n"
            "        return f'{list(paths)!r} {names!r}'\n"
-           "vis.register_extension(vis.Extension(name='string-lists', description='Take lists of strings', alias='string_lists', symbols=[vis.Symbol(Tools(), name='list_probe')]))\n")}
+           "vis.extension.register(vis.Extension(name='string-lists', description='Take lists of strings', alias='string_lists', symbols=[vis.Symbol(Tools(), name='list_probe')]))\n")}
         (fn [result _]
           (expect (= 1 (:loaded result)))
           (let [made (ep/create-python-context {} nil {:worker? worker?} nil)
@@ -11295,7 +11284,7 @@ vis.register_extension(vis.Extension(
               "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='workflows'\n"
               "skills=['skills/review']\n")
          "skillpack/current/extension.py"
-         "import blockether.vis.extension as vis\nvis.register_extension(vis.Extension(name='vis-skillpack', description='Skill package'))\n"
+         "import blockether.vis.extension as vis\nvis.extension.register(vis.Extension(name='vis-skillpack', description='Skill package'))\n"
          "skillpack/current/skills/review/SKILL.md"
          "---\nname: review\ndescription: Review when requested.\n---\nRead v1.\n"
          "skillpack/current/skills/review/references/checklist.md" "Checklist v1."}
@@ -11361,7 +11350,7 @@ vis.register_extension(vis.Extension(
               "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='workflows'\n"
               "skills=[{path='skills/guide', settings=false}, 'skills/review']\n")
          "quietpack/current/extension.py"
-         "import blockether.vis.extension as vis\nvis.register_extension(vis.Extension(name='vis-quietpack', description='Quiet skill package'))\n"
+         "import blockether.vis.extension as vis\nvis.extension.register(vis.Extension(name='vis-quietpack', description='Quiet skill package'))\n"
          "quietpack/current/skills/guide/SKILL.md"
          "---\nname: guide\ndescription: Guide when requested.\n---\nGuide.\n"
          "quietpack/current/skills/review/SKILL.md"
@@ -11564,7 +11553,7 @@ vis.register_extension(vis.Extension(
        "def task_watch() -> WatchOutcome:\n"
        "    \"\"\"Watch a fake run until the person stops it.\"\"\"\n"
        "    from concurrent.futures import wait\n"
-       "    with vis.live('Task watch', [vis.ui.status('count', '0')], flush_ms=0) as view:\n"
+       "    with vis.views.live('Task watch', [vis.ui.status('count', '0')], flush_ms=0) as view:\n"
        "        n = 0\n"
        "        late = None\n"
        "        while not view.is_interrupted:\n"
@@ -11576,8 +11565,8 @@ vis.register_extension(vis.Extension(
        "            n += 1\n"
        "            try:\n"
        "                view['count'].set(str(n))\n"
-       "                if late is None and vis.is_detached():\n"
-       "                    late = vis.live('Late task view', [vis.ui.status('late', 'Ready')])\n"
+       "                if late is None and vis.ctx.is_detached():\n"
+       "                    late = vis.views.live('Late task view', [vis.ui.status('late', 'Ready')])\n"
        "            except vis.Interrupted:\n"
        "                break\n"
        "        return WatchOutcome(view.is_from_human)\n"
@@ -11589,12 +11578,12 @@ vis.register_extension(vis.Extension(
        "def task_ask() -> bool:\n"
        "    \"\"\"Ask the person from a Task that has detached.\"\"\"\n"
        "    import time\n"
-       "    while not vis.is_detached():\n"
+       "    while not vis.ctx.is_detached():\n"
        "        time.sleep(0.01)\n"
-       "    return bool(vis.ask('Detached question', [{'name': 'ok', 'type': 'checkbox'}],\n"
+       "    return bool(vis.views.ask('Detached question', [{'name': 'ok', 'type': 'checkbox'}],\n"
        "                        timeout_ms=5000))\n"
        "\n"
-       "vis.register_extension(vis.Extension(name='task-watch', alias='probe', description='Fake watch.', symbols=[\n"
+       "vis.extension.register(vis.Extension(name='task-watch', alias='probe', description='Fake watch.', symbols=[\n"
        "    vis.Symbol(task_watch, activity=vis.Activity(label='Watch run')),\n"
        "    vis.Symbol(task_locked_watch, detachable=False,\n"
        "               activity=vis.Activity(label='Watch run')),\n"
@@ -12205,14 +12194,14 @@ vis.register_extension(vis.Extension(
        (str
          "from __future__ import annotations\n"
          "import blockether.vis.extension as vis\n" "class Probe:\n"
-         "    @vis.method()\n"
+         "    @vis.extension.method()\n"
          "    def echo(self, value: str='default', *, suffix: str='!') -> str:\n"
          "        \"Echo a string with a suffix.\"\n"
          "        if not isinstance(value, str): raise TypeError('expected str')\n"
-         "        return value + suffix\n" "    @vis.method()\n"
+         "        return value + suffix\n" "    @vis.extension.method()\n"
          "    def mapping(self, payload):\n" "        \"Echo a positional mapping unchanged.\"\n"
          "        return payload\n"
-         "vis.register_extension(vis.Extension(name='keyword-transport', description='Keyword transport fixture.', alias='probe', symbols=[vis.Symbol(Probe(), name='probe')]))\n")}
+         "vis.extension.register(vis.Extension(name='keyword-transport', description='Keyword transport fixture.', alias='probe', symbols=[vis.Symbol(Probe(), name='probe')]))\n")}
       (fn [result _]
         (expect (= 1 (:loaded result)) (pr-str result))
         (let [ctx
@@ -12262,7 +12251,7 @@ vis.register_extension(vis.Extension(
     \"Read this response's setting.\"
     return enabled.value()
 "
-         "vis.register_extension(vis.Extension(name='setting-fixture', alias='setting_fixture', description='Settings fixture', settings=[enabled], symbols=[vis.Symbol(read_feature, activity=vis.Activity(label='Read feature', show_start=False))]))
+         "vis.extension.register(vis.Extension(name='setting-fixture', alias='setting_fixture', description='Settings fixture', settings=[enabled], symbols=[vis.Symbol(read_feature, activity=vis.Activity(label='Read feature', show_start=False))]))
 ")}
       (fn [_ _]
         (expect (= [] (pyx/load-failures)))
@@ -12294,7 +12283,7 @@ vis.register_extension(vis.Extension(
             {"decision_fixture.py"
              (str "import blockether.vis.extension as vis\n"
                   "from blockether.decision_fixture import identity\n"
-                  "vis.register_extension(vis.Extension(name='decision-fixture', alias='fixture', "
+                  "vis.extension.register(vis.Extension(name='decision-fixture', alias='fixture', "
                   "description='Installed sibling package', symbols=[vis.Symbol(identity, "
                   "activity=vis.Activity(label='Read identity', show_start=False))]))\n")}
             (fn [loaded _]
@@ -12327,7 +12316,7 @@ vis.register_extension(vis.Extension(
              "    found = any(os.path.isfile(os.path.join(d, '_host.py'))"
              " for d in spec.submodule_search_locations)\n"
              "    return 'HostLayer' if found else 'missing'\n"
-             "vis.register_extension(vis.Extension(name='stale-sdk-fixture', alias='stale', "
+             "vis.extension.register(vis.Extension(name='stale-sdk-fixture', alias='stale', "
              "description='Old vis-agent beside the bundled SDK', symbols=[vis.Symbol(layer, "
              "activity=vis.Activity(label='Read layer', show_start=False))]))\n")}
           (fn [loaded _]
@@ -12441,7 +12430,7 @@ vis.register_extension(vis.Extension(
 
 (defdescribe slim-env-session-root-test
              ;; Defect: a ctx callback that took `workspace_root` as the session root scanned the
-             ;; process cwd in a session without a workspace, where `vis.workspace_root()` fails.
+             ;; process cwd in a session without a workspace, where `vis.ctx.workspace.root()` fails.
              (let [slim-env
                    #'pyx/slim-env
 
@@ -12451,10 +12440,10 @@ vis.register_extension(vis.Extension(
                    root
                    (workspace/normalize-root (System/getProperty "user.dir"))]
 
-               (it "gives the vis.workspace_root() value of a session workspace"
+               (it "gives the vis.ctx.workspace.root() value of a session workspace"
                    (let [env {:session-id "s1" :workspace-atom (atom {:root root})}]
                      (expect (= (env-root env) (get (slim-env env nil) "session_root")))))
-               (it "leaves session_root out where vis.workspace_root() fails"
+               (it "leaves session_root out where vis.ctx.workspace.root() fails"
                    (expect (not (contains? (slim-env {:session-id "s1"} nil) "session_root")))
                    (expect (not (contains? (slim-env {:workspace/root root} nil)
                                            "session_root"))))))

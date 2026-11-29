@@ -129,7 +129,7 @@ def test_registered_check_presents_the_edit_check_fix_cycle(recipe, monkeypatch)
     assert symbol["activity"]["show_start"] is False
     shown = []
     monkeypatch.setattr(
-        vis, "publish_activity", lambda presentation: shown.append(presentation)
+        vis, "_publish_activity", lambda presentation: shown.append(presentation)
     )
     path = module.SOURCE / "orders.py"
     path.write_text(

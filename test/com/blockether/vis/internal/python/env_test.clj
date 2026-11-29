@@ -70,11 +70,11 @@
              ctx
              (str
                "import blockether.vis.extension as sdk\n"
-               "operations = [lambda: sdk.state.get('key'), lambda: sdk.notify('hello'), "
-               "lambda: sdk.shell('exit 0'), lambda: sdk.sessions.create(), "
-               "lambda: sdk.sessions.list(), lambda: sdk.run('Hello'), lambda: sdk.session, "
+               "operations = [lambda: sdk.state.get('key'), lambda: sdk.notice.info('hello'), "
+               "lambda: sdk.shells.start('exit 0'), lambda: sdk.sessions.create(), "
+               "lambda: sdk.sessions.list(), lambda: sdk.session, "
                "lambda: sdk.council, "
-               "lambda: sdk.register_extension(sdk.Extension(name='blocked', description='Not installed'))]\n"
+               "lambda: sdk.extension.register(sdk.Extension(name='blocked', description='Not installed'))]\n"
                "for operation in operations:\n"
                "    try:\n" "        operation()\n"
                "    except RuntimeError as error:\n"

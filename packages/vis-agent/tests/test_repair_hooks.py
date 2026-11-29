@@ -5,7 +5,7 @@ import pytest
 
 
 def test_repair_is_a_pure_decision():
-    assert vis.repair("(a)\n", notes=["Added a closing parenthesis."]) == {
+    assert vis.hook.repair("(a)\n", notes=["Added a closing parenthesis."]) == {
         "marker": "repair",
         "source": "(a)\n",
         "notes": ["Added a closing parenthesis."],
@@ -18,4 +18,4 @@ def test_repair_is_a_pure_decision():
 )
 def test_repair_rejects_invalid_decisions(source, notes):
     with pytest.raises((TypeError, ValueError)):
-        vis.repair(source, notes=notes)
+        vis.hook.repair(source, notes=notes)

@@ -88,7 +88,7 @@ def _session_id():
 
 def _roots():
     """Return the label and the path of each directory that a session writes in."""
-    return {"project": str(vis.workspace_root()), "tmp": "/tmp"}
+    return {"project": str(vis.ctx.workspace.root()), "tmp": "/tmp"}
 
 
 def _private(name):
@@ -312,12 +312,12 @@ def render_publish(phase, args, kwargs, result, error):
 class Durable:
     """The tools of Software factory. The sandbox has them as `durable.<name>`."""
 
-    @vis.method(activity=vis.Activity(label="List workflows", render=render_workflows, show_start=False))
+    @vis.extension.method(activity=vis.Activity(label="List workflows", render=render_workflows, show_start=False))
     def workflows(self) -> list:
         """List the workflows of Software factory with their inputs and activities."""
         return api("GET", "workflows")["workflows"]
 
-    @vis.method(tag="mutation", activity=vis.Activity(label="Start workflow", render=render_run))
+    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Start workflow", render=render_run))
     def run_workflow(self, name: str, input: dict | str | None = None, session: str | None = None) -> dict:  # noqa: A002 - the tool argument is `input`
         """Start a run of a workflow. `input` is a dict of its inputs, or a text for its first input.
 
@@ -328,19 +328,19 @@ class Durable:
         """
         return _run(name, input, session)
 
-    @vis.method(activity=vis.Activity(label="Read workflow run", render=render_status, show_start=False))
+    @vis.extension.method(activity=vis.Activity(label="Read workflow run", render=render_status, show_start=False))
     def run_status(self, run_id: str) -> dict:
         """Return a run: its status, its activities with their results, and its files."""
         run = api("GET", f"runs/{run_id}")
         run.pop("source", None)
         return run
 
-    @vis.method(activity=vis.Activity(label="Read the work directory", render=render_workspace, show_start=False))
+    @vis.extension.method(activity=vis.Activity(label="Read the work directory", render=render_workspace, show_start=False))
     def workspace(self) -> dict:
         """Return the work directory of this session: its release, the newest release, its commits and its changed files."""
         return api("GET", f"sessions/{vis.session.id}/workspace")
 
-    @vis.method(tag="mutation", activity=vis.Activity(label="Resync with the repository", render=render_resync))
+    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Resync with the repository", render=render_resync))
     def resync(self) -> dict:
         """Put the work of this session on the newest release of the repository.
 
@@ -350,14 +350,14 @@ class Durable:
         """
         return api("POST", f"sessions/{vis.session.id}/resync", {"is_own_turn": True}, timeout=300)
 
-    @vis.method(tag="external", activity=vis.Activity(label="Publish to GitHub", render=render_publish))
+    @vis.extension.method(tag="external", activity=vis.Activity(label="Publish to GitHub", render=render_publish))
     def publish(self, message: str) -> dict:
         """Commit the work in the directory of this session and push it to the GitHub repository of Software factory.
 
         The push goes to the main branch. When main moved, it goes to a new branch
         `durable/<id>`. The result names the branch, the commit and its URL.
         """
-        return api("POST", "publish", {"root": str(vis.workspace_root()), "message": message}, timeout=300)
+        return api("POST", "publish", {"root": str(vis.ctx.workspace.root()), "message": message}, timeout=300)
 
 
 # -- the /workflows command ------------------------------------------------------
@@ -369,11 +369,11 @@ def start_workflow(ctx):
     names = ", ".join(flow["name"] for flow in flows)
     words = ctx.get("args") or []
     if not words:
-        return vis.ok(f"{len(flows)} workflows", f"Open **Workflows** with the global apps button in the header of Vis, or start one with `/workflows <name> <input>`. Workflows: {names}.")
+        return vis.slash.ok(f"{len(flows)} workflows", f"Open **Workflows** with the global apps button in the header of Vis, or start one with `/workflows <name> <input>`. Workflows: {names}.")
     if words[0] not in {flow["name"] for flow in flows}:
-        return vis.err(f"No workflow {words[0]}", "Workflows: " + names)
+        return vis.slash.err(f"No workflow {words[0]}", "Workflows: " + names)
     run = _run(words[0], " ".join(words[1:]))
-    return vis.ok(f"Run {run['id'][:8]} of {run['title']} started", "Open **Workflows** with the global apps button in the header of Vis to follow it.", {"run_id": run["id"]})
+    return vis.slash.ok(f"Run {run['id'][:8]} of {run['title']} started", "Open **Workflows** with the global apps button in the header of Vis to follow it.", {"run_id": run["id"]})
 
 
 PROMPT = """Software factory runs on AWS Lambda. The work directory of this session is its own clone of the GitHub repository of Software factory. S3 keeps a copy of its Git work.
@@ -387,7 +387,7 @@ PROMPT = """Software factory runs on AWS Lambda. The work directory of this sess
 # The operations that can write a file.
 STEPS = ["py3", "patch", "shell"]
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="durable",
         description="Software factory on AWS Lambda: workflows, a work directory for each session with a copy in S3, and publishing to GitHub.",

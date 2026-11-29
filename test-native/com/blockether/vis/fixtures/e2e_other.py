@@ -12,7 +12,7 @@ def _render(*, result, error, **_):
 class Other:
     """Sessions that only this extension owns."""
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Create a session", show_start=False, render=_render
@@ -23,7 +23,7 @@ class Other:
         return {"session_id": vis.sessions.create().id}
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="e2e-other",
         alias="e2e_other",

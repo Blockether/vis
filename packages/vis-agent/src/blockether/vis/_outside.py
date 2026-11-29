@@ -67,8 +67,8 @@ class Refused(RuntimeError):
 def jailed_shell(opts):
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
-        "vis.jailed_shell needs the Vis host's jail; nothing outside a Vis process "
-        "can enforce it. Run the command with vis.shell when an unjailed process "
+        "vis.shells.jailed needs the Vis host's jail; nothing outside a Vis process "
+        "can enforce it. Run the command with vis.shells.start when an unjailed process "
         "is what you meant, or run this extension under vis-agent."
     )
 
@@ -76,7 +76,7 @@ def jailed_shell(opts):
 def request(frame):
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
-        "vis.run_session, vis.sessions, vis.session and vis.council need a Vis host. Outside an "
+        "vis.sessions, vis.session and vis.council need a Vis host. Outside an "
         "extension, use GatewayClient or StdioEngineClient from blockether.vis.engine."
     )
 
@@ -97,16 +97,8 @@ def call_tool(tool, args, kwargs):
 def read_session(options):
     """Refuse a session read without a bound Vis session and its database."""
     raise Refused(
-        "vis.read_session needs a bound Vis session. Outside an extension, read the "
-        "session with the SDK client's routes.get_session_transcript(session_id)."
-    )
-
-
-def list_sessions(options):
-    """Refuse a session search without a bound Vis session and its database."""
-    raise Refused(
-        "vis.list_sessions needs a bound Vis session. Outside an extension, list the "
-        "sessions with the SDK client's list_sessions()."
+        "vis.sessions.inspect needs a bound Vis session. Outside an extension, read the "
+        "session with `client.sessions.inspect(session_id)` of the SDK."
     )
 
 
@@ -1338,7 +1330,7 @@ def _validate(node, value, values, counts, run):
 
 
 def request_input(request_json, counts_json, run):
-    """`vis.ask` with no dialog surface: the terminal is the surface."""
+    """`vis.views.ask` with no dialog surface: the terminal is the surface."""
     request = json.loads(request_json)
     counts = json.loads(counts_json) or {}
     invalid = _check_request(request)
@@ -1355,7 +1347,7 @@ def request_input(request_json, counts_json, run):
         # extension branches on one vocabulary either side of the boundary.
         log(
             "error",
-            "vis.ask cannot reach a human here — no terminal and no primed answers",
+            "vis.views.ask cannot reach a human here — no terminal and no primed answers",
         )
         return json.dumps(
             {
@@ -1770,7 +1762,7 @@ def _read_live_watch(request):
 
 
 def live(envelope_json, listener=None):
-    """`vis.live` with no pane: stderr is the surface, and the record with it.
+    """`vis.views.live` with no pane: stderr is the surface, and the record with it.
 
     No human acts here, so a `listener` never gets an event.
     """
@@ -1917,7 +1909,6 @@ _IMPLEMENTATIONS = {
     "bound_session": bound_session,
     "call_tool": call_tool,
     "read_session": read_session,
-    "list_sessions": list_sessions,
     "request_input": request_input,
     "live": live,
     "activity": lambda blocks: False,

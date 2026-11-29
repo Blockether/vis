@@ -503,7 +503,7 @@
    \"`subprocess` might still work\"; `off` + `extension` is what DISCOVERY says,
    because a model that reads `off` alone concludes nothing in this product can
    start a process. The toggle closes the MODEL's door only: an installed Python
-   extension's `vis.shell` is wired unconditionally in
+   extension's `vis.shells.start` is wired unconditionally in
    `python-extensions/build-context` and no toggle gates it.
 
    Reaches Python as the `__vis_process_surface__` global, bound when a context
@@ -515,7 +515,7 @@
               "use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. "
               "Nothing here can start a process. Turn on 'Shell commands' in the settings dialog.")
    "extension" (str "This setting applies only to the model. An installed Python extension can use "
-                    "`vis.shell(...)`. That call returns a Python Future, not a sandbox Task.")})
+                    "`vis.shells.start(...)`. That call returns a Python Future, not a sandbox Task.")})
 
 (def ^:private shell-off-doc
   "What `apropos(\"shell\")` and `doc(\"shell\")` say while `shell` is not bound."

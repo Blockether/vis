@@ -36,7 +36,9 @@ def test_session_of_a_run_gets_the_provider_that_has_its_model(monkeypatch):
     created = []
     offered = (SimpleNamespace(provider="first", name="small"), SimpleNamespace(provider="second", name="large"), SimpleNamespace(provider="third", name="large"))
     client = SimpleNamespace(
-        models=lambda is_available: offered, group=lambda name, root: name, session_options=lambda root: {}, create_session=lambda **fields: created.append((fields["provider"], fields["model"]))
+        models=SimpleNamespace(list=lambda is_available: offered),
+        groups=SimpleNamespace(ensure=lambda name, root: name),
+        sessions=SimpleNamespace(options=lambda root: {}, create=lambda **fields: created.append((fields["provider"], fields["model"]))),
     )
     monkeypatch.setattr(settings, "PROVIDER", "")
     gateway = Gateway()

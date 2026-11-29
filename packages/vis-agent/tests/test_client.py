@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import io
 import json
+import operator
 import threading
 import time
 import zlib
@@ -19,6 +20,7 @@ from blockether.vis.engine import (
     GatewayClient,
     GatewayError,
     ProtocolError,
+    Sessions,
     TransportError,
     VisTimeout,
 )
@@ -204,7 +206,7 @@ def test_session_lifecycle_and_headers():
 
     with endpoint(respond) as (url, calls):
         with GatewayClient(url, token="test-credential") as client:
-            session = client.create_session(title="Example", root="/work")
+            session = client.sessions.create(title="Example", root="/work")
             assert session.id == "session-one"
             assert session.read()["title"] == "Example"
             turn = session.send("Hello")
@@ -309,7 +311,7 @@ def test_only_a_remote_gateway_that_inflates_gets_compressed_bodies(
     with endpoint(respond) as (url, calls):
         with remote(url) if is_remote else GatewayClient(url) as client:
             assert client.routes.patch_settings(body=sent) == reply
-            with client.session("s").events(reconnects=0) as events:
+            with client.sessions.get("s").events(reconnects=0) as events:
                 assert next(events).seq == 1
         patch = next(call for call in calls if call[0] == "PATCH")
         plain = json.dumps(sent).encode()
@@ -347,7 +349,7 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
 
     with endpoint(respond) as (url, calls):
         with remote(url) as client:
-            with client.session("s").events(reconnects=0) as events:
+            with client.sessions.get("s").events(reconnects=0) as events:
                 assert next(events).seq == 1
                 release.set()
                 assert next(events).seq == 2
@@ -369,7 +371,7 @@ def test_a_compressed_error_answer_keeps_its_type():
 
     with endpoint(respond) as (url, _), remote(url) as client:
         with pytest.raises(GatewayError) as failure:
-            client.session("s").read()
+            client.sessions.get("s").read()
         assert failure.value.code == "session-not-found"
 
 
@@ -388,11 +390,13 @@ def test_form_and_live_actions_use_one_route():
         return 200, {"is_accepted": True, **json.loads(body)}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.session("session-one")
-        assert session.input_views()[0].id == "input-one"
-        assert session.live_views()[0].id == "live-one"
-        assert session.answer("input-one", {"name": "Ada"})["values"] == {"name": "Ada"}
-        assert session.view_action("live-one", "interrupt", note="stop")["is_accepted"]
+        session = client.sessions.get("session-one")
+        assert session.views.inputs()[0].id == "input-one"
+        assert session.views.list()[0].id == "live-one"
+        assert session.views.answer("input-one", {"name": "Ada"})["values"] == {
+            "name": "Ada"
+        }
+        assert session.views.action("live-one", "interrupt", note="stop")["is_accepted"]
 
 
 def test_a_refused_view_action_raises_its_reason_as_the_code():
@@ -409,12 +413,12 @@ def test_a_refused_view_action_raises_its_reason_as_the_code():
         return 409, {"is_accepted": False, "reason": "Free text, not a token"}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.session("session-one")
+        session = client.sessions.get("session-one")
         with pytest.raises(GatewayError) as error:
-            session.view_action("app-one", "activate", node_id="ship")
+            session.views.action("app-one", "activate", node_id="ship")
         assert (error.value.status, error.value.code) == (409, "disconnected")
         with pytest.raises(GatewayError) as error:
-            session.view_action("app-one", "interrupt", note="stop")
+            session.views.action("app-one", "interrupt", note="stop")
         assert (error.value.status, error.value.code) == (409, "http_error")
         assert "Free text" not in str(error.value)
 
@@ -446,7 +450,7 @@ def test_stream_resume_deduplicates_and_honors_a_restarted_generation():
         return 200, b": heartbeat\n\n" + b"".join(map(frame, data)), "text/event-stream"
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.session(sid).events(
+        with client.sessions.get(sid).events(
             cursor=7, reconnects=1, retry_delay=0
         ) as events:
             first = next(events)
@@ -511,7 +515,7 @@ def test_compact_activity_frames_arrive_as_whole_receipts():
         return 200, b"".join(map(frame, data)), "text/event-stream"
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.session(sid).events(reconnects=0) as events:
+        with client.sessions.get(sid).events(reconnects=0) as events:
             assert next(events).type == "subscription.ready"
             assert next(events).activity == ActivityProjection.from_wire(whole)
             second = next(events)
@@ -528,7 +532,7 @@ def test_stream_budget_and_malformed_frames_fail_visibly():
         )
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.session("s").events(reconnects=0) as events:
+        with client.sessions.get("s").events(reconnects=0) as events:
             with pytest.raises(ProtocolError):
                 next(events)
 
@@ -545,7 +549,7 @@ def test_timeout_is_not_a_second_post():
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
         try:
             with pytest.raises(VisTimeout):
-                client.create_session(title="slow", timeout=0.02)
+                client.sessions.create(title="slow", timeout=0.02)
             assert (
                 sum(row[0] == "POST" and row[1] == "/v1/sessions" for row in calls) == 1
             )
@@ -563,7 +567,7 @@ def test_session_creation_outlives_the_request_timeout_of_the_client():
         return 200, {"id": "session-one"}
 
     with endpoint(respond) as (url, _), GatewayClient(url, timeout=0.2) as client:
-        assert client.create_session(title="cold").id == "session-one"
+        assert client.sessions.create(title="cold").id == "session-one"
 
 
 @pytest.mark.parametrize(
@@ -580,12 +584,12 @@ def test_reconnect_exhaustion_and_client_close_release_streams():
         return compatible(method, path, body) or (200, b"", "text/event-stream")
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        stream = client.session("s").events(reconnects=1, retry_delay=0)
+        stream = client.sessions.get("s").events(reconnects=1, retry_delay=0)
         with pytest.raises(TransportError, match="budget"):
             next(stream)
         assert sum("/v1/events?" in row[1] for row in calls) == 2
         stream.close()
-        other = client.session("s").events()
+        other = client.sessions.get("s").events()
         client.close()
         with pytest.raises(StopIteration):
             next(other)
@@ -600,7 +604,7 @@ def test_oversized_frame_is_refused():
         )
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.session("s").events() as stream:
+        with client.sessions.get("s").events() as stream:
             with pytest.raises(ProtocolError, match="1 MiB"):
                 next(stream)
 
@@ -641,14 +645,14 @@ def test_session_binary_and_history_helpers():
         return 200, {"turns": [], "artifacts": []}
 
     with endpoint(respond) as (url, calls):
-        session = GatewayClient(url).session("s")
+        session = GatewayClient(url).sessions.get("s")
         assert (
-            session.upload(
+            session.attachments.create(
                 payload, filename="example.bin", media_type="application/octet-stream"
             )["upload_id"]
             == "upload-one"
         )
-        assert session.download_attachment("iteration-one", 0).content == payload
+        assert session.attachments.read("iteration-one", 0).content == payload
         assert session.transcript(format="markdown").content == b"# Example"
         assert session.turns() == []
         assert session.artifacts() == {"turns": [], "artifacts": []}
@@ -722,7 +726,7 @@ def test_every_non_streaming_sdk_operation_uses_the_canonical_contract():
 def test_malformed_session_creation_is_a_protocol_error(payload):
     with endpoint(lambda *_: (201, payload)) as (url, calls):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).create_session()
+            GatewayClient(url).sessions.create()
         assert len(calls) == 1  # A malformed reply must not repeat the mutation.
 
 
@@ -730,7 +734,7 @@ def test_malformed_session_creation_is_a_protocol_error(payload):
 def test_malformed_cursor_prevents_turn_submission(payload):
     with endpoint(lambda *_: (200, payload)) as (url, calls):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).session("s").send("Hello")
+            GatewayClient(url).sessions.get("s").send("Hello")
         assert [call[0] for call in calls] == ["GET"]
 
 
@@ -741,7 +745,7 @@ def test_malformed_cursor_prevents_turn_submission(payload):
 def test_replay_options_require_integer_counts(options):
     client = GatewayClient("http://127.0.0.1:1")
     with pytest.raises(ValueError):
-        client.session("s").events(**options)
+        client.sessions.get("s").events(**options)
     assert not client._streams
 
 
@@ -752,24 +756,24 @@ def test_malformed_turn_creation_is_not_retried(payload):
 
     with endpoint(respond) as (url, calls):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).session("s").send("Hello")
+            GatewayClient(url).sessions.get("s").send("Hello")
         assert [call[0] for call in calls] == ["GET", "POST"]
 
 
-@pytest.mark.parametrize("operation", ["turns", "input_views", "live_views"])
+@pytest.mark.parametrize("operation", ["turns", "views.inputs", "views.list"])
 @pytest.mark.parametrize("payload", [None, [], {}])
 def test_malformed_collection_responses_are_protocol_errors(operation, payload):
     with endpoint(lambda *_: (200, payload)) as (url, _):
-        session = GatewayClient(url).session("s")
+        session = GatewayClient(url).sessions.get("s")
         with pytest.raises(ProtocolError):
-            getattr(session, operation)()
+            operator.attrgetter(operation)(session)()
 
 
 def test_malformed_turn_status_does_not_spin_until_timeout():
     from blockether.vis.engine import Turn
 
     with endpoint(lambda *_: (200, {})) as (url, calls):
-        turn = Turn(GatewayClient(url).session("s"), "t")
+        turn = Turn(GatewayClient(url).sessions.get("s"), "t")
         with pytest.raises(ProtocolError):
             turn.wait(timeout=1)
         assert len(calls) == 1
@@ -805,7 +809,9 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
         return 404, {"error": {"code": "missing", "message": path}}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.session("s"), "t").wait(timeout=2)["status"] == "completed"
+        assert (
+            Turn(client.sessions.get("s"), "t").wait(timeout=2)["status"] == "completed"
+        )
     assert len(reads) == 2
 
 
@@ -847,7 +853,7 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
         raise AssertionError(route)
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.session("s")
+        session = client.sessions.get("s")
         client._pump_client_extensions = lambda _: None
         client._client_extensions[session.id] = SimpleNamespace(manifest=True)
         try:
@@ -899,7 +905,7 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
         raise AssertionError(parsed.path)
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        (child,) = client.session("leader").council().run(["work"])
+        (child,) = client.sessions.get("leader").council().run(["work"])
         assert child in wait([child], timeout=3).done
         if code == 403:
             with pytest.raises(GatewayError) as raised:
@@ -962,7 +968,9 @@ def test_turn_wait_repairs_an_elided_terminal_frame():
         return 404, {"error": {"message": path}}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.session("s"), "t").wait(timeout=2)["status"] == "completed"
+        assert (
+            Turn(client.sessions.get("s"), "t").wait(timeout=2)["status"] == "completed"
+        )
     assert len(reads) == 2
     assert len(streams) == 1
 
@@ -995,7 +1003,7 @@ def test_turn_wait_continues_when_a_proxy_ends_streams_that_made_progress():
         return 404, {"error": {"code": "missing", "message": path}}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        turn = Turn(client.session("s"), "t")
+        turn = Turn(client.sessions.get("s"), "t")
         assert turn.wait(timeout=10)["status"] == "completed"
         assert streams == [0, 1, 2, 3, 4, 5]
         # Streams without a new event still use the budget: the wait ends.
@@ -1035,7 +1043,7 @@ def test_turn_wait_replays_sent_after_a_lost_live_notification():
         return 404, {"error": {"code": "missing"}}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.session("s"), "t").wait(timeout=2) == receipt
+        assert Turn(client.sessions.get("s"), "t").wait(timeout=2) == receipt
     assert streams == [["s:4"]]
     assert reads == [0, 1]
 
@@ -1068,7 +1076,7 @@ def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
         return 404, {"error": {"code": "missing"}}
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.session("s"), "t").wait(timeout=2) == receipt
+        assert Turn(client.sessions.get("s"), "t").wait(timeout=2) == receipt
     assert len(reads) == 2
     assert len(streams) == (2 if reconnect else 1)
 
@@ -1101,7 +1109,7 @@ def test_turn_wait_reports_deletion_without_reading_a_gone_record(kind, reason):
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
         with pytest.raises(GatewayError) as exc:
-            Turn(client.session("s"), "t").wait(timeout=2)
+            Turn(client.sessions.get("s"), "t").wait(timeout=2)
     assert (exc.value.status, exc.value.code) == (404, reason)
     assert len(reads) == 1
 
@@ -1143,17 +1151,17 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
         return [(item.filename, item.version) for item in items]
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.session("s")
-        assert names(session.attachments()) == [
+        session = client.sessions.get("s")
+        assert names(session.attachments.list()) == [
             ("SPEC.md", 1),
             ("PLAN.md", 1),
             ("SPEC.md", 2),
         ]
-        assert names(session.attachments("t2")) == [("PLAN.md", 1)]
-        assert names(session.attachments(0)) == [("SPEC.md", 1)]
+        assert names(session.attachments.list("t2")) == [("PLAN.md", 1)]
+        assert names(session.attachments.list(0)) == [("SPEC.md", 1)]
         # The last turn made no file: the answer is empty, not the newest file.
-        assert session.attachments(-1) == []
-        assert names(session.attachments(["t1", Turn(session, "t3")])) == [
+        assert session.attachments.list(-1) == []
+        assert names(session.attachments.list(["t1", Turn(session, "t3")])) == [
             ("SPEC.md", 1),
             ("SPEC.md", 2),
         ]
@@ -1166,9 +1174,9 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
         assert newest.read() == b"# Spec"
         assert newest.text() == "# Spec"
         with pytest.raises(IndexError):
-            session.attachments(7)
+            session.attachments.list(7)
         with pytest.raises(TypeError, match="turn"):
-            session.attachments(1.5)
+            session.attachments.list(1.5)
 
 
 def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
@@ -1187,7 +1195,7 @@ def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
     with endpoint(respond) as (url, _), GatewayClient(url, timeout=30) as client:
         started = time.monotonic()
         with pytest.raises(VisTimeout, match="turn was not cancelled"):
-            Turn(client.session("s"), "t").wait(timeout=0.5)
+            Turn(client.sessions.get("s"), "t").wait(timeout=0.5)
         assert time.monotonic() - started < 1.5
 
 
@@ -1237,11 +1245,11 @@ def test_extensions_reload_preserves_request_and_response():
 def test_run_keybinding_sends_the_contract_body_and_reads_the_result():
     reply = {"status": "ok", "title": "Deployed"}
     with endpoint(lambda *_: (200, reply)) as (url, calls):
-        session = GatewayClient(url).session("s")
-        assert session.run_keybinding("forge", "d") == reply
+        session = GatewayClient(url).sessions.get("s")
+        assert session.keybindings.run("forge", "d") == reply
         assert calls[-1][:2] == ("POST", "/v1/sessions/s/keybindings/run")
         assert json.loads(calls[-1][3]) == {"extension": "forge", "key": "d"}
-        session.run_keybinding("forge", "d", group="Release")
+        session.keybindings.run("forge", "d", group="Release")
         assert json.loads(calls[-1][3]) == {
             "extension": "forge",
             "key": "d",
@@ -1371,7 +1379,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(council_response) as (url, calls):
-        council = GatewayClient(url).session("example").council()
+        council = GatewayClient(url).sessions.get("example").council()
         council.members()
         council.threads()
         council.read()
@@ -1489,7 +1497,7 @@ def test_a_refused_keepalive_is_surfaced_without_sending_a_mutation(monkeypatch)
         with GatewayClient(url) as client:
             client._heartbeat.join(2)
             with pytest.raises(TransportError, match="lease"):
-                client.create_session(title="must not be sent")
+                client.sessions.create(title="must not be sent")
             with pytest.raises(TransportError, match="lease"):
                 client.connect()
         assert not any(c[1] == "/v1/sessions" for c in calls)
@@ -1619,7 +1627,7 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
             client._heartbeat.join(2)
             assert not client._heartbeat.is_alive()
             with pytest.raises(TransportError, match="lease lost"):
-                client.create_session(title="must not be sent")
+                client.sessions.create(title="must not be sent")
             with pytest.raises(TransportError, match="lease lost"):
                 client.connect()
         assert not any(c[1] == "/v1/sessions" for c in calls)
@@ -1627,26 +1635,26 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "method, args, route, event_name",
+    "method, sid, route, event_name",
     [
-        ("speech_events", ("job-one",), "/v1/speech/jobs/job-one/events", "speech.job"),
-        ("voice_events", ("job-one",), "/v1/voice/jobs/job-one/events", "voice.job"),
+        ("speech.events", None, "/v1/speech/jobs/job-one/events", "speech.job"),
+        ("speech.voice_events", None, "/v1/voice/jobs/job-one/events", "voice.job"),
         (
-            "session_speech_events",
-            ("session-one", "job-one"),
+            "speech.events",
+            "session-one",
             "/v1/sessions/session-one/speech/jobs/job-one/events",
             "speech.job",
         ),
         (
-            "session_voice_events",
-            ("session-one", "job-one"),
+            "speech.voice_events",
+            "session-one",
             "/v1/sessions/session-one/voice/jobs/job-one/events",
             "voice.job",
         ),
     ],
 )
 def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
-    method, args, route, event_name
+    method, sid, route, event_name
 ):
     def respond(verb, path, body):
         if result := compatible(verb, path, body):
@@ -1666,7 +1674,8 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
         )
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        with getattr(client, method)(*args, reconnects=0) as events:
+        owner = client if sid is None else client.sessions.get(sid)
+        with operator.attrgetter(method)(owner)("job-one", reconnects=0) as events:
             values = list(events)
         assert [v.type for v in values] == [event_name, event_name]
         assert values[-1].id == "job-one"
@@ -1690,7 +1699,7 @@ def test_job_stream_repairs_without_a_marker_id():
         return 200, {"id": "job-one", "phase": "done", "is_done": True}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        with client.speech_events("job-one", reconnects=0) as events:
+        with client.speech.events("job-one", reconnects=0) as events:
             jobs = list(events)
         assert len(jobs) == 1 and jobs[0].is_done
         assert sum(path == resource for _, path, _, _ in calls) == 1
@@ -1744,9 +1753,9 @@ def test_session_snapshot_export_and_restore_round_trip():
 
     with endpoint(respond) as (url, calls):
         client = GatewayClient(url)
-        assert client.session("S1").export() == data
+        assert client.sessions.get("S1").export() == data
         assert calls[-1][:2] == ("GET", "/v1/sessions/S1/snapshot")
-        restored = client.restore_session(data, group_id="G", key="k-1")
+        restored = client.sessions.restore(data, group_id="G", key="k-1")
         assert restored.id == "S2"
         method, path, headers, body = calls[-1]
         assert (method, urlsplit(path).path) == ("POST", "/v1/sessions/actions/import")
@@ -1756,12 +1765,12 @@ def test_session_snapshot_export_and_restore_round_trip():
 
 def test_snapshot_info_reads_the_manifest_without_a_request():
     manifest = {"format_version": 1, "counts": {"sessions": 2}}
-    assert GatewayClient.snapshot_info(_snapshot(manifest)) == manifest
+    assert Sessions.snapshot(_snapshot(manifest)) == manifest
     with pytest.raises(ValueError, match="not a Vis session snapshot"):
-        GatewayClient.snapshot_info(b"not a snapshot")
+        Sessions.snapshot(b"not a snapshot")
     damaged = _snapshot(manifest)[:20]
     with pytest.raises(ValueError, match="damaged"):
-        GatewayClient.snapshot_info(damaged)
+        Sessions.snapshot(damaged)
 
 
 def test_live_views_filter_by_placement_on_the_session_route():
@@ -1771,7 +1780,7 @@ def test_live_views_filter_by_placement_on_the_session_route():
         return 200, {"views": []}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert client.session("s1").live_views(placement="panel") == []
+        assert client.sessions.get("s1").views.list(placement="panel") == []
     sent = [
         (method, path)
         for method, path, _, _ in calls
@@ -1804,9 +1813,9 @@ def test_live_view_reads_one_app_and_the_archived_apps():
         return 200, {"views": [app]}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        session = client.session("s1")
-        view = session.live_view("app-1")
-        archived = session.live_views(placement="attachment", archived=True)
+        session = client.sessions.get("s1")
+        view = session.views.get("app-1")
+        archived = session.views.list(placement="attachment", archived=True)
     assert (view.id, view.placement, view.is_archived, view.is_closed) == (
         "app-1",
         "attachment",
@@ -1855,11 +1864,11 @@ def test_global_apps_read_and_act_on_the_global_routes():
         return 200, {"views": [app]}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        listed = client.apps(archived=True)
-        view = client.app("app-g")
-        answer = client.app_action("app-g", "activate", node_id="general")
+        listed = client.apps.list(archived=True)
+        view = client.apps.get("app-g")
+        answer = client.apps.action("app-g", "activate", node_id="general")
         with pytest.raises(ValueError):
-            client.app_action("app-g", "no-such-action")
+            client.apps.action("app-g", "no-such-action")
     assert [item.id for item in listed] == ["app-g"]
     assert (view.scope, view.is_persistent, view.settings_key) == (
         "global",
@@ -1889,13 +1898,13 @@ def test_a_web_brand_is_checked_before_it_is_sent():
 
     link = {"icon": "git", "label": "Source", "href": "https://example.test/code"}
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        saved = client.set_web_brand(name="Acme", links=[link], theme={"base": "paper"})
+        saved = client.brand.set(name="Acme", links=[link], theme={"base": "paper"})
         with pytest.raises(ValueError, match="href"):
-            client.set_web_brand(href="javascript:alert(1)")
+            client.brand.set(href="javascript:alert(1)")
         with pytest.raises(ValueError, match="icon"):
-            client.set_web_brand(links=[{**link, "icon": "no-such-icon"}])
-        client.clear_web_brand()
-        assert client.web_brand() == {}
+            client.brand.set(links=[{**link, "icon": "no-such-icon"}])
+        client.brand.clear()
+        assert client.brand.get() == {}
     assert saved == {"name": "Acme", "links": [link], "theme": {"base": "paper"}}
     sent = [
         (method, path, body)
@@ -1934,7 +1943,7 @@ def test_group_is_get_or_create_and_sessions_join_it():
 
     with endpoint(respond) as (url, calls):
         client = GatewayClient(url)
-        group = client.group("Workflows", root="/srv/shop", color="blue")
+        group = client.groups.ensure("Workflows", root="/srv/shop", color="blue")
         assert (group.id, group.name, group.color) == ("G1", "Workflows", "blue")
         assert json.loads(calls[-1][3]) == {
             "name": "Workflows",
@@ -1943,23 +1952,23 @@ def test_group_is_get_or_create_and_sessions_join_it():
         }
         # Another program created the group after the read: the 409 gives that group.
         lost_race["left"] = 1
-        assert client.group("Workflows", root="/srv/shop") == group
+        assert client.groups.ensure("Workflows", root="/srv/shop") == group
         assert [
             parse_qs(urlsplit(path).query)
             for method, path, _, _ in calls
             if method == "GET"
         ][-1] == {"root": ["/srv/shop"], "archived": ["include"]}
-        session = client.create_session(group=group, root="/srv/run-1", channel="app")
+        session = client.sessions.create(group=group, root="/srv/run-1", channel="app")
         assert json.loads(calls[-1][3]) == {
             "group_id": "G1",
             "root": "/srv/run-1",
             "channel": "app",
         }
-        assert session.set_group(None)["group_id"] is None
+        assert session.group.set(None)["group_id"] is None
         assert calls[-1][:2] == ("PUT", "/v1/sessions/S1/group")
-        assert client.session("S1").set_group("G1")["group_id"] == "G1"
+        assert client.sessions.get("S1").group.set("G1")["group_id"] == "G1"
         with pytest.raises(ValueError, match="root or project_id"):
-            client.groups()
+            client.groups.list()
 
 
 def test_agent_name_is_saved_locked_and_unlocked():
@@ -1979,29 +1988,29 @@ def test_agent_name_is_saved_locked_and_unlocked():
 
     with endpoint(respond) as (url, calls):
         client = GatewayClient(url)
-        assert client.agent_name() == "Vis"
+        assert client.agent.name() == "Vis"
         assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
-        assert client.set_agent_name("  Ada ") == "Ada"
+        assert client.agent.rename("  Ada ") == "Ada"
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "agent_name",
             "action": "value",
             "value": "Ada",
         }
-        assert client.set_agent_name("Acme", locked=True) == "Acme"
+        assert client.agent.rename("Acme", locked=True) == "Acme"
         assert json.loads(calls[-1][3])["is_locked"] is True
         # A rename without the lock argument is the rename of a client: refused.
         with pytest.raises(GatewayError) as error:
-            client.set_agent_name("Other")
+            client.agent.rename("Other")
         assert (error.value.status, error.value.code) == (409, "setting-locked")
-        assert client.agent_name() == "Acme"
-        assert client.set_agent_name("Acme", locked=False) == "Acme"
+        assert client.agent.name() == "Acme"
+        assert client.agent.rename("Acme", locked=False) == "Acme"
         assert json.loads(calls[-1][3])["is_locked"] is False
-        assert client.set_agent_name("Free") == "Free"
+        assert client.agent.rename("Free") == "Free"
         with pytest.raises(TypeError, match="must be text"):
-            client.set_agent_name(7)
+            client.agent.rename(7)
         with pytest.raises(TypeError, match="True, False or None"):
-            client.set_agent_name("Ada", locked="yes")
+            client.agent.rename("Ada", locked="yes")
 
 
 @pytest.mark.parametrize("environment", [None, "lambda-eu"])
@@ -2023,25 +2032,25 @@ def test_machine_name_reads_saves_and_removes_the_setting(environment):
 
     with endpoint(respond) as (url, calls):
         client = GatewayClient(url)
-        assert client.machine_name() == environment
+        assert client.machine.name() == environment
         assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
         # The environment of the gateway wins: the answer is the name in effect.
-        assert client.set_machine_name("  Studio Mac ") == (environment or "Studio Mac")
+        assert client.machine.rename("  Studio Mac ") == (environment or "Studio Mac")
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "machine_name",
             "action": "value",
             "value": "Studio Mac",
         }
-        assert client.machine_name() == (environment or "Studio Mac")
-        assert client.set_machine_name(" ") == environment
+        assert client.machine.name() == (environment or "Studio Mac")
+        assert client.machine.rename(" ") == environment
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "machine_name",
             "action": "inherit",
         }
         with pytest.raises(TypeError, match="text or None"):
-            client.set_machine_name(7)
+            client.machine.rename(7)
 
 
 def _ready(sid="s"):
@@ -2075,7 +2084,7 @@ def test_close_from_another_thread_stops_an_idle_stream_at_once():
     with endpoint(_idle_stream(opened)) as (url, calls):
         with GatewayClient(url, timeout=5) as client:
             seen = []
-            with client.session("s").events(retry_delay=0) as events:
+            with client.sessions.get("s").events(retry_delay=0) as events:
                 timer = threading.Timer(0.3, events.close)
                 timer.start()
                 started = time.monotonic()
@@ -2095,7 +2104,7 @@ def test_idle_timeout_ends_the_iteration_without_an_exception():
     respond = _idle_stream(opened, heartbeat=b": ping\n\n")
     with endpoint(respond) as (url, _), GatewayClient(url, timeout=5) as client:
         started = time.monotonic()
-        with client.session("s").events(idle_timeout=0.4) as events:
+        with client.sessions.get("s").events(idle_timeout=0.4) as events:
             seen = [event.type for event in events]
         elapsed = time.monotonic() - started
         assert seen == ["subscription.ready"]
@@ -2139,7 +2148,7 @@ def test_async_iteration_and_task_cancellation_close_the_stream():
         endpoint(_idle_stream(opened)) as (url, _),
         GatewayClient(url, timeout=5) as client,
     ):
-        stream = client.session("s").events()
+        stream = client.sessions.get("s").events()
 
         async def follow(seen):
             async with stream:
@@ -2175,7 +2184,7 @@ def test_close_from_another_thread_stops_a_polling_stream_at_once(monkeypatch):
             "get_session_events_since",
             lambda *a, **k: {"events": [], "cursor": k["query"]["cursor"]},
         )
-        events = _SessionPollingEvents(client.session("s"))
+        events = _SessionPollingEvents(client.sessions.get("s"))
         closed = []
 
         def close():

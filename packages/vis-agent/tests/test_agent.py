@@ -1,6 +1,7 @@
 """Agent lifecycle and transport injection; real transports live in test_sdk_guide."""
 
 import json
+import operator
 import time
 from typing import Annotated
 from unittest.mock import Mock
@@ -15,7 +16,7 @@ def local(monkeypatch):
     def create(**options):
         layer = engine._local.StdioEngineClient(**options)
         layer.connect = Mock(return_value=layer)
-        layer.create_session = Mock()
+        layer.sessions.create = Mock()
         layer.close = Mock()
         return layer
 
@@ -28,7 +29,7 @@ def local(monkeypatch):
 def remote():
     layer = engine.GatewayClient("https://gateway.example.com", token="test-token")
     layer.connect = Mock(return_value=layer)
-    layer.create_session = Mock()
+    layer.sessions.create = Mock()
     layer.close = Mock()
     return layer
 
@@ -42,8 +43,8 @@ def test_default_project_is_resolved_before_chdir(local, monkeypatch, tmp_path):
     layer = agent.client
     layer.connect.assert_not_called()
     with agent:
-        assert agent.session is layer.create_session.return_value
-        layer.create_session.assert_called_once_with(root=str(tmp_path.resolve()))
+        assert agent.session is layer.sessions.create.return_value
+        layer.sessions.create.assert_called_once_with(root=str(tmp_path.resolve()))
     layer.close.assert_called_once_with()
 
 
@@ -62,14 +63,14 @@ def test_followups_and_options_use_one_conversation(local, tmp_path):
             "Follow up", idempotency_key="same-request"
         )
     agent.client.connect.assert_called_once_with()
-    agent.client.create_session.assert_called_once()
+    agent.client.sessions.create.assert_called_once()
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "suspended"])
 def test_run_preserves_the_canonical_turn_record(local, tmp_path, status):
     result = {"status": status, "content": [], "turn_id": "turn"}
     agent = engine.Agent(tmp_path)
-    agent.client.create_session.return_value.send.return_value.wait.return_value = (
+    agent.client.sessions.create.return_value.send.return_value.wait.return_value = (
         result
     )
     with agent:
@@ -88,13 +89,13 @@ def test_final_answer_is_the_last_prose_block():
     assert engine.final_answer({"status": "failed"}) is None
 
 
-@pytest.mark.parametrize("operation", ["connect", "create_session"])
+@pytest.mark.parametrize("operation", ["connect", "sessions.create"])
 def test_startup_failure_closes_owned_engine_and_prevents_reuse(
     local, tmp_path, operation
 ):
     agent = engine.Agent(tmp_path)
     layer = agent.client
-    getattr(layer, operation).side_effect = engine.TransportError("startup")
+    operator.attrgetter(operation)(layer).side_effect = engine.TransportError("startup")
     with pytest.raises(engine.TransportError, match="startup"):
         with agent:
             pytest.fail("startup should not succeed")
@@ -161,7 +162,7 @@ def test_remote_agent_needs_no_local_project_or_engine(local, remote):
     remote.connect.assert_not_called()
     with agent:
         conversation = agent.session
-        remote.create_session.assert_called_once_with(
+        remote.sessions.create.assert_called_once_with(
             root="/srv/vis-project", channel="app"
         )
         result = agent.run("First", timeout=42, provider="provider", model="model")
@@ -173,7 +174,7 @@ def test_remote_agent_needs_no_local_project_or_engine(local, remote):
         assert agent.send("Follow up") is conversation.send.return_value
         conversation.send.assert_called_with("Follow up")
     remote.connect.assert_called_once_with()
-    remote.create_session.assert_called_once()
+    remote.sessions.create.assert_called_once()
     remote.close.assert_not_called()
     conversation.delete.assert_not_called()
     conversation.send.return_value.cancel.assert_not_called()
@@ -183,9 +184,11 @@ def test_remote_agent_needs_no_local_project_or_engine(local, remote):
         agent.send("Retry")
 
 
-@pytest.mark.parametrize("operation", ["connect", "create_session"])
+@pytest.mark.parametrize("operation", ["connect", "sessions.create"])
 def test_remote_startup_failure_does_not_close_borrowed_client(remote, operation):
-    getattr(remote, operation).side_effect = engine.TransportError("startup")
+    operator.attrgetter(operation)(remote).side_effect = engine.TransportError(
+        "startup"
+    )
     agent = engine.Agent("/srv/vis-project", client=remote)
     with pytest.raises(engine.TransportError, match="startup"):
         with agent:
@@ -203,7 +206,7 @@ def test_remote_wait_timeout_and_context_error_leave_borrowed_client_open(remote
             agent.run("Request", timeout=0.1)
     turn.cancel.assert_not_called()
     remote.close.assert_not_called()
-    remote.create_session.return_value.delete.assert_not_called()
+    remote.sessions.create.return_value.delete.assert_not_called()
 
 
 def test_remote_close_before_connect_leaves_borrowed_client_open(remote):
@@ -240,7 +243,7 @@ def test_transport_options_are_not_agent_options(local, tmp_path, options):
 
 def test_shared_layer_keeps_distinct_agents_alive(remote):
     first_session, second_session = Mock(), Mock()
-    remote.create_session.side_effect = [first_session, second_session]
+    remote.sessions.create.side_effect = [first_session, second_session]
     first = engine.Agent("/srv/vis-project", client=remote)
     second = engine.Agent("/srv/vis-project", client=remote)
     assert first.session is first_session
@@ -263,7 +266,7 @@ def test_local_layer_is_borrowed_too(tmp_path, monkeypatch):
 
 def test_agent_accepts_transport_independent_layer(local):
     class InMemory(engine.EngineClient):
-        def session_options(self, project):
+        def _session_options(self, project):
             return {"root": "memory:" + project, "channel": "test"}
 
         def connect(self):
@@ -275,11 +278,12 @@ def test_agent_accepts_transport_independent_layer(local):
         def _open(self, *args, **kwargs):
             raise AssertionError("no transport needed by this test")
 
-        def create_session(self, **options):
-            assert options == {"root": "memory:project-name", "channel": "test"}
-            return Mock()
+    def create(**options):
+        assert options == {"root": "memory:project-name", "channel": "test"}
+        return Mock()
 
     layer = InMemory()
+    layer.sessions.create = create
     with engine.Agent("project-name", client=layer) as agent:
         assert agent.project == "memory:project-name"
         agent.run("A transport-neutral request")
@@ -294,8 +298,8 @@ def test_invalid_client_is_rejected_before_default_engine(local):
 
 def test_tools_reach_the_new_conversation(local, tmp_path):
     with engine.Agent(tmp_path, tools=("-py.lint_code", "py.repl_*")) as agent:
-        assert agent.session is agent.client.create_session.return_value
-        agent.client.create_session.assert_called_once_with(
+        assert agent.session is agent.client.sessions.create.return_value
+        agent.client.sessions.create.assert_called_once_with(
             root=str(tmp_path.resolve()), tools=["-py.lint_code", "py.repl_*"]
         )
 

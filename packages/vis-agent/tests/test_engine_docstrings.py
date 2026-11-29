@@ -21,11 +21,11 @@ def test_engine_docstring_examples_use_public_api(document, monkeypatch, capsys)
     layer._streams = set()
     layer._client_extensions = {}
     layer._closed = False
-    layer.session_options.return_value = {"root": "/workspace/project"}
+    layer.sessions.options.return_value = {"root": "/workspace/project"}
     layer.__enter__.return_value = layer
     layer.__exit__.side_effect = lambda *_: layer.close()
     layer.close.return_value = None
-    conversation = layer.create_session.return_value
+    conversation = layer.sessions.create.return_value
     conversation.id = "doc-session"
     conversation.send.return_value.wait.return_value = {
         "turn_id": "doc-turn",

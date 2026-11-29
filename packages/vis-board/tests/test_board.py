@@ -20,7 +20,7 @@ def saved(tmp_path, monkeypatch):
     workspace = tmp_path / "ab-12-Project"
     workspace.mkdir()
     monkeypatch.setenv("VIS_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(vis, "workspace_root", lambda: workspace)
+    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: workspace)
     return Store(workspace)
 
 
@@ -44,7 +44,7 @@ def test_board_entrypoint_calls_namespaced_tools_and_reopens(saved, monkeypatch)
         board_app, "BoardApp", lambda: BoardApp(projects=lambda: [saved.workspace])
     )
     declarations = []
-    monkeypatch.setattr(vis, "register_extension", declarations.append)
+    monkeypatch.setattr(vis.extension, "register", declarations.append)
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
     (declaration,) = declarations
     (namespace,) = declaration.symbols

@@ -139,12 +139,12 @@ def test_register_extension_before_and_after_the_first_request(gateway, inside_c
     try:
         if inside_context:
             agent.__enter__()
-        agent.register_extension(declaration(remember))
+        agent.extensions.register(declaration(remember))
         sid = agent.session.id
         assert len(state["manifests"][sid]) == 1
         agent.send("Start")
         # #488: an idle session takes a new extension after its first request.
-        agent.register_extension(declaration(another, "another"))
+        agent.extensions.register(declaration(another, "another"))
         assert [item["name"] for item in state["manifests"][sid]] == [
             "application",
             "another",
@@ -170,11 +170,11 @@ def test_registration_retries_once_when_the_session_is_busy(gateway):
     with Agent("/work", client=client) as agent:
         sid = agent.session.id
         state["busy"] = 1
-        agent.register_extension(declaration(remember))
+        agent.extensions.register(declaration(remember))
         assert len(state["manifests"][sid]) == 1
         state["busy"] = 2
         with pytest.raises(GatewayError) as busy:
-            agent.register_extension(declaration(another, "another"))
+            agent.extensions.register(declaration(another, "another"))
         assert (busy.value.status, busy.value.code) == (409, "client_extension_busy")
         assert len(state["manifests"][sid]) == 1
         puts = [call for call in calls if call[0] == "PUT"]
@@ -192,13 +192,13 @@ def test_update_extension_prompt_keeps_symbols_and_callbacks(gateway):
         sid = agent.session.id
         before = state["manifests"][sid][0]
         agent.send("Start")
-        agent.update_extension_prompt("application", "Use fresh data.")
+        agent.extensions.set_prompt("application", "Use fresh data.")
         after = state["manifests"][sid][0]
         assert after == {**before, "prompt": "Use fresh data."}
-        agent.update_extension_prompt("application", None)
+        agent.extensions.set_prompt("application", None)
         assert state["manifests"][sid][0] == before
         with pytest.raises(ValueError, match="no client extension"):
-            agent.update_extension_prompt("missing", "Text")
+            agent.extensions.set_prompt("missing", "Text")
         queue(state, sid)
         agent.session.read()
         assert state["results"][sid] == [{"status": "success", "result": "Ada"}]
@@ -283,7 +283,7 @@ def test_failed_append_preserves_registered_callback(gateway):
         original = state["manifests"][sid]
         state["reject"] = True
         with pytest.raises(GatewayError, match="collision"):
-            agent.register_extension(declaration(additional, "additional"))
+            agent.extensions.register(declaration(additional, "additional"))
         assert state["manifests"][sid] == original
         queue(state, sid)
         agent.session.read()

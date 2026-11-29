@@ -1705,7 +1705,7 @@
    session. EVERY extension callback site enters through this macro (symbol
    calls, turn hooks, ctx / prompt / activation callbacks, Python adapters);
    nothing else binds those vars. Sites that bound only a subset used to hand
-   `vis.ask` / `vis.shell` a session-less environment.
+   `vis.views.ask` / `vis.shells.start` a session-less environment.
 
    Opts `{:ext ext :symbol sym :env environment}`: a nil or EMPTY `:env`, and a
    nil `:ext`, INHERIT the ambient one, so a nested callback stays in its

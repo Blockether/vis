@@ -303,7 +303,7 @@ def test_default_inspection_budget_and_nonliteral_values_use_placeholders():
 
 def test_nested_namespace_contract_uses_public_names_and_method_tags():
     class Items:
-        @vis.method(tag="mutation")
+        @vis.extension.method(tag="mutation")
         def put(self, *, value: str) -> bool:
             """Store a value. Replaces the previous value."""
             pytest.fail("method ran")
@@ -325,7 +325,7 @@ def test_method_tags_cover_checks_and_work_beyond_the_session(tag):
     from blockether.vis import _contracts
 
     class Tools:
-        @vis.method(tag=tag)
+        @vis.extension.method(tag=tag)
         def act(self) -> bool:
             """Run one tagged action."""
             return True
@@ -334,11 +334,11 @@ def test_method_tags_cover_checks_and_work_beyond_the_session(tag):
     assert contract["members"][0]["tag"] == tag
     assert _contracts.validate("symbol", "declaration", contract) == contract
     tags = _contracts.definition("symbol", "callable")["properties"]["tag"]["enum"]
-    assert list(get_args(get_type_hints(vis.method)["tag"])) == tags
+    assert list(get_args(get_type_hints(vis.extension.method)["tag"])) == tags
     with pytest.raises(
         ValueError, match="observation, mutation, verification, external"
     ):
-        vis.method(tag="write")
+        vis.extension.method(tag="write")
 
 
 def test_contract_matches_the_canonical_schema():
@@ -433,7 +433,7 @@ def test_cross_module_wraps_resolves_original_namespace(bound):
     models.Reading = Reading
     namespace = {"wrap": decorators.wrap, "models": models, "vis": vis}
     exec(
-        'from __future__ import annotations\nclass Tools:\n    @wrap\n    @vis.method(tag="mutation")\n    @wrap\n    def read(self, value: models.Reading) -> tuple[models.Reading, ...]:\n        "Read records."\n        return (value,)\n',
+        'from __future__ import annotations\nclass Tools:\n    @wrap\n    @vis.extension.method(tag="mutation")\n    @wrap\n    def read(self, value: models.Reading) -> tuple[models.Reading, ...]:\n        "Read records."\n        return (value,)\n',
         namespace,
     )
     tool = namespace["Tools"]().read if bound else namespace["Tools"].read
@@ -522,7 +522,7 @@ def test_postponed_pathlike_contract(annotation, bound):
         "from __future__ import annotations\nimport os\nfrom os import PathLike\n"
         "import blockether.vis.extension as vis\n"
         f'def describe(path: {annotation}) -> str:\n    """Describe a path."""\n    return str(path)\n'
-        "class Tools:\n    @vis.method()\n"
+        "class Tools:\n    @vis.extension.method()\n"
         f'    def describe(self, path: {annotation}) -> str:\n        """Describe a path."""\n        return str(path)\n',
         namespace,
     )

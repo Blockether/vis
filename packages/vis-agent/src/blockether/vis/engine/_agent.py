@@ -447,6 +447,47 @@ def _run(
         pending = session.send(contract.correction(problems), **follow_up)
 
 
+class AgentExtensions:
+    """The application-owned extensions of one `Agent`.
+
+    Get it from `Agent.extensions`.
+    """
+
+    __slots__ = ("_agent",)
+
+    def __init__(self, agent: "Agent"):
+        self._agent = agent
+
+    def register(self, extension):
+        """Add an application-owned Extension to this conversation.
+
+        Callables keep their Python objects and execute on the SDK calling thread
+        while you read, wait or iterate events. No code or closures are uploaded.
+        Host-only extension fields are refused before connecting. After the first
+        request, register only while no turn runs: the gateway refuses a change
+        during a turn with `GatewayError` 409 `client_extension_busy`. The new
+        tools are available from the next turn.
+        """
+        self._agent._replace_extensions(
+            self._agent._extensions.with_extension(extension)
+        )
+
+    def set_prompt(self, name: str, prompt: str | None):
+        """Replace the static prompt of a registered extension, or remove it with None.
+
+        The symbols of the extension stay the same. The new text is in the system
+        context from the next turn. Like `register`, this is refused with
+        `GatewayError` 409 `client_extension_busy` while a turn runs.
+
+        Raises:
+            ValueError: No registered extension has this `name`.
+            TypeError: `prompt` is not text or None.
+        """
+        self._agent._replace_extensions(
+            self._agent._extensions.with_prompt(name, prompt)
+        )
+
+
 class Agent:
     """Run one conversation, with optional application-owned tools.
 
@@ -470,7 +511,7 @@ class Agent:
             Names such as `"py.lint_code"` or `"py.repl_*"` keep only those tools of
             the extensions they name. Names such as `"-py.repl_stop"` turn tools off.
             Do not mix the two forms. The gateway refuses an unknown name.
-        provider: Optional provider ID from `models`. Give it with `model`.
+        provider: Optional provider ID from `Models.list`. Give it with `model`.
         model: Optional model name. The pair pins the model of the conversation.
             A `send` or `run` option `provider` and `model` changes it for one turn.
 
@@ -516,7 +557,7 @@ class Agent:
         self._owns_client = client is None
         self.client = StdioEngineClient(root=project) if client is None else client
         self._session_options: dict[str, Any] = dict(
-            self.client.session_options(project)
+            self.client.sessions.options(project)
         )
         if tools is not None:
             self._session_options["tools"] = tools
@@ -535,7 +576,7 @@ class Agent:
             try:
                 self.client.connect()
                 options: dict[str, Any] = self._session_options
-                self._session = self.client.create_session(**options)
+                self._session = self.client.sessions.create(**options)
                 self._mount_extensions(self._session, self._extensions)
             except BaseException:
                 try:
@@ -566,30 +607,10 @@ class Agent:
                 self._mount_extensions(self._session, candidate)
         self._extensions = candidate
 
-    def register_extension(self, extension):
-        """Add an application-owned Extension to this conversation.
-
-        Callables keep their Python objects and execute on the SDK calling thread
-        while you read, wait or iterate events. No code or closures are uploaded.
-        Host-only extension fields are refused before connecting. After the first
-        request, register only while no turn runs: the gateway refuses a change
-        during a turn with `GatewayError` 409 `client_extension_busy`. The new
-        tools are available from the next turn.
-        """
-        self._replace_extensions(self._extensions.with_extension(extension))
-
-    def update_extension_prompt(self, name: str, prompt: str | None):
-        """Replace the static prompt of a registered extension, or remove it with None.
-
-        The symbols of the extension stay the same. The new text is in the system
-        context from the next turn. Like `register_extension`, this is refused with
-        `GatewayError` 409 `client_extension_busy` while a turn runs.
-
-        Raises:
-            ValueError: No registered extension has this `name`.
-            TypeError: `prompt` is not text or None.
-        """
-        self._replace_extensions(self._extensions.with_prompt(name, prompt))
+    @property
+    def extensions(self) -> AgentExtensions:
+        """Return the `AgentExtensions` API: add an extension or change its prompt."""
+        return AgentExtensions(self)
 
     def send(self, request: str, **options) -> Turn:
         """Submit a request without waiting for the model to finish.

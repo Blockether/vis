@@ -31,7 +31,7 @@ def test_live_validator_rejects_async_function_before_open():
 
     for validator in (check, Validator()):
         with pytest.raises(TypeError, match="synchronous"):
-            vis.live(
+            vis.views.live(
                 "Validate",
                 [vis.ui.plaintext("answer", label="Answer", validate=validator)],
             )
@@ -40,7 +40,7 @@ def test_live_validator_rejects_async_function_before_open():
 def test_recorder_activation_settles_an_armed_watch_as_an_event(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    with vis.live("Watch", [vis.ui.button("go", "Go")]) as view:
+    with vis.views.live("Watch", [vis.ui.button("go", "Go")]) as view:
         watch = view.changed()
         assert not watch.done()
         recorder.activate("go")
@@ -194,7 +194,7 @@ def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(_outside.host, "live", counted)
             patch.setattr(vis, "_host", _outside.host)
-            view = vis.live("Idle", [vis.ui.status("now", "Ready")])
+            view = vis.views.live("Idle", [vis.ui.status("now", "Ready")])
             watches = [view.changed() for _ in range(size)]
             try:
                 assert observed.wait(1)
@@ -224,12 +224,12 @@ def test_changed_waits_without_cancelling_and_keeps_the_first_transition(live_ho
         assert await asyncio.wait_for(watch, timeout=1) == "changed"
         assert await view.changed() == "closed"
 
-    with vis.live("Idle", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with vis.views.live("Idle", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
         asyncio.run(exercise(view))
 
 
 def test_cancelling_unsubscribes_and_does_not_close(live_host):
-    with vis.live("Waiting", [vis.ui.status("now", "Ready")]) as view:
+    with vis.views.live("Waiting", [vis.ui.status("now", "Ready")]) as view:
         watch = view.changed()
         assert wait([watch], timeout=0.01).not_done == {watch}
         assert watch.cancel()
@@ -245,7 +245,7 @@ def test_cancelling_unsubscribes_and_does_not_close(live_host):
 def test_unread_patch_is_not_hidden_by_an_owner_patch(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    with vis.live("Changes", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with vis.views.live("Changes", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
         view["now"].set(text="Running")
         watch = view.changed()
         assert not watch.done()
@@ -270,7 +270,7 @@ def test_unread_patch_is_not_hidden_by_an_owner_patch(monkeypatch):
 
 
 def test_removed_live_wait_methods_name_the_async_replacement(live_host):
-    with vis.live("Wait", [vis.ui.status("now", "Ready")]) as view:
+    with vis.views.live("Wait", [vis.ui.status("now", "Ready")]) as view:
         with pytest.raises(AttributeError, match=r"asyncio\.wait\(\[view\.changed"):
             getattr(view, "sleep")  # noqa: B009
         with pytest.raises(TypeError, match=r"asyncio\.wait\(\[view\.changed"):
@@ -306,7 +306,7 @@ def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch):
         done, pending = await asyncio.wait([watch], timeout=0)
         assert (done, pending) == ({watch}, set())
 
-    with vis.live("Wait", [vis.ui.status("now", "Ready")]) as view:
+    with vis.views.live("Wait", [vis.ui.status("now", "Ready")]) as view:
         # A second wait timeout guards the test while the fake door is blocked.
         async def check():
             async with asyncio.timeout(1):
@@ -321,7 +321,9 @@ def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch):
 def test_closed_watch_updates_interrupted_before_the_next_read(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    with vis.live("Wait", [vis.ui.status("now", "Ready")], flush_ms=60_000) as view:
+    with vis.views.live(
+        "Wait", [vis.ui.status("now", "Ready")], flush_ms=60_000
+    ) as view:
         assert view.is_interrupted is False
         watch = view.changed()
         recorder.close(reason="interrupted")

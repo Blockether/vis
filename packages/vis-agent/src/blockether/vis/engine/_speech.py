@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ._client import GatewayError, ProtocolError, VisTimeout
+from ._client import _JOB_EVENTS, GatewayError, ProtocolError, VisTimeout
 
 if TYPE_CHECKING:
-    from ._client import EngineClient
+    from ._client import EngineClient, JobEvents
 
 CLONING_ENGINE = "pocket-tts-local"
 """The engine that learns a voice from a recording."""
@@ -270,15 +270,33 @@ class Speech:
             tuple(s for s in segments if isinstance(s, dict)),
         )
 
+    def events(self, job_id: str, **options) -> JobEvents:
+        """Synthesis snapshots over SSE (HTTP) or bounded polling (local)."""
+        client = self._client
+        return client._job_events(
+            client._job_route("speech", job_id),
+            job_id,
+            _JOB_EVENTS["synthesize"],
+            lambda: client.routes.get_speech_job(job_id),
+            **options,
+        )
+
+    def voice_events(self, job_id: str, **options) -> JobEvents:
+        """Transcription snapshots over SSE (HTTP) or bounded polling (local)."""
+        client = self._client
+        return client._job_events(
+            client._job_route("voice", job_id),
+            job_id,
+            _JOB_EVENTS["transcribe"],
+            lambda: client.routes.get_voice_job(job_id),
+            **options,
+        )
+
     def _wait(self, direction: str, job: Any, timeout: float) -> dict:
         if not isinstance(job, dict) or not isinstance(job.get("id"), str):
             raise ProtocolError(f"invalid {direction} job")
         if not job.get("is_done"):
-            follow = (
-                self._client.speech_events
-                if direction == "speech"
-                else self._client.voice_events
-            )
+            follow = self.events if direction == "speech" else self.voice_events
             # The job stream sends the current state first, then each change.
             events = follow(job["id"])
             events._deadline = time.monotonic() + timeout

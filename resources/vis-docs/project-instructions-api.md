@@ -26,7 +26,7 @@ To learn how project rules, prompt templates, skills, and goals work, read
 
 Connect a `GatewayClient` as in
 [Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
-examples use `client` and `session`, a `Session` from `client.session(session_id)`.
+examples use `client` and `session`, a `Session` from `client.sessions.get(session_id)`.
 
 </div>
 
@@ -169,7 +169,7 @@ if goal:
     print(goal["status"], goal["iterations_used"], goal["iteration_budget"])
 ```
 
-The session detail and each row of `client.list_sessions()` have `goal`, an object or `None`.
+The session detail and each row of `client.sessions.list()` have `goal`, an object or `None`.
 
 </div>
 

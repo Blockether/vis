@@ -17,7 +17,9 @@ def test_method_preserves_identity_and_metadata(descriptor, configured):
 
     original = descriptor(read) if descriptor else read
     decorated = (
-        vis.method(tag="mutation")(original) if configured else vis.method(original)
+        vis.extension.method(tag="mutation")(original)
+        if configured
+        else vis.extension.method(original)
     )
     assert decorated is original
     assert read.__vis_symbol_tag__ == ("mutation" if configured else "observation")
@@ -33,13 +35,13 @@ import blockether.vis.extension as vis
 
 
 def activity():
-    return vis.method(tag="observation", activity=vis.Activity(label="Read value"))
+    return vis.extension.method(tag="observation", activity=vis.Activity(label="Read value"))
 
 
 class Example:
 """
     names = []
-    for decorator in ("vis.method", "vis.method()", "activity()"):
+    for decorator in ("vis.extension.method", "vis.extension.method()", "activity()"):
         for descriptor in (None, "staticmethod", "classmethod"):
             for outer in (False, True) if descriptor else (False,):
                 name = f"read_{len(names)}"

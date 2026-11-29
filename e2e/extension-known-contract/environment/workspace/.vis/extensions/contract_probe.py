@@ -61,7 +61,7 @@ class ContractProbe:
             Path(__file__).resolve().parents[1] / "calls" / "contract-receipts.jsonl"
         )
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Record local copies", show_start=False, render=record_activity
@@ -95,7 +95,7 @@ class ContractProbe:
             ledger.write(json.dumps(asdict(receipt), sort_keys=True) + "\n")
         return receipt
 
-    @vis.method(
+    @vis.extension.method(
         activity=vis.Activity(
             label="Read local totals", show_start=False, render=status_activity
         )
@@ -106,7 +106,7 @@ class ContractProbe:
         return Status(self._records, self._total)
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="contract-probe",
         description="Record local copies and inspect their totals.",

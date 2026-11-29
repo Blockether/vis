@@ -15,13 +15,13 @@ def greeting_activity(*, phase, result, **_):
     )
 
 
-Greeter.hello = vis.method(
+Greeter.hello = vis.extension.method(
     activity=vis.Activity(
         label="Greet person", show_start=False, render=greeting_activity
     )
 )(Greeter.hello)
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-greeter",
         description="Typed greeting tools and an optional greeting procedure.",

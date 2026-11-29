@@ -7304,7 +7304,7 @@
                   (do (vis/refresh-session-model! session-id)
                       (refresh-slash-commands-after-reload! session-id (:reload-id chunk)))
 
-                  ;; An extension of this session called vis.notify.
+                  ;; An extension of this session called vis.notice.
                   :notification
                   (when-not (str/blank? (str (:text chunk)))
                     (apply vis/notify!

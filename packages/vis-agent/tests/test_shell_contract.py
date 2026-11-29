@@ -24,7 +24,7 @@ def test_the_outside_shell_gives_the_engine_answer(case, tmp_path, monkeypatch):
     # A named exception holds the answer of this host; each other case holds the
     # answer of the engine.
     expect = case.get("outside", case)["expect"]
-    assert RUNNER["drive"](vis.shell, case) == expect
+    assert RUNNER["drive"](vis._shell, case) == expect
 
 
 def test_each_exception_names_its_reason_and_is_a_real_difference():

@@ -258,7 +258,7 @@
             "    return next(i for i, p in enumerate(sys.path) if p.endswith(tail))\n"
             "assert at(os.sep + 'project' + os.sep + 'editable-code') < at(os.sep + 'shared'), sys.path\n"
             "import vis_cli_fixture\nassert vis_cli_fixture.VALUE == 42\n"
-            "vis.register_extension(vis.Extension(\n"
+            "vis.extension.register(vis.Extension(\n"
             "    name='native-project-isolated',\n"
             "    description='Verified project environment and bundled SDK'))\n"))
         (let [lock-before

@@ -45,7 +45,7 @@ def book_activity(*, phase, result, **_):
 
 
 class FrontDesk:
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(label="Book a guest", render=book_activity),
     )
@@ -73,7 +73,7 @@ class FrontDesk:
         )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="front-desk",
         description="Book guests; holds their seats through the seat_desk extension.",

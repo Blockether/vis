@@ -59,7 +59,7 @@
     "    def back(self) -> str:\n" "        \"Call the client back.\"\n"
     "        return vis.tools.client.probe()\n" "\n"
     "\n"
-    "vis.register_extension(vis.Extension(name=\"svc\", description=\"Service fixture\", alias=\"svc\", symbols=[vis.Symbol(Svc(), name=\"svc\")]))\n"))
+    "vis.extension.register(vis.Extension(name=\"svc\", description=\"Service fixture\", alias=\"svc\", symbols=[vis.Symbol(Svc(), name=\"svc\")]))\n"))
 
 (def ^:private client-source
   (str
@@ -140,21 +140,29 @@
     "    def shell_replay(self) -> dict:\n"
     "        \"Run a session shell twice through one Task observation.\"\n"
     "        from concurrent.futures import wait\n"
-    "        sh = vis.shell('sleep 0.5; echo replay', id='shell-replay')\n"
-    "        attached = vis.shell(id='shell-replay', op='attach')\n"
+    "        sh = vis.shells.start('sleep 0.5; echo replay', id='shell-replay')\n"
+    "        attached = vis.shells.attach('shell-replay')\n"
     "        assert wait([sh, attached], timeout=5).done == {sh, attached}\n"
     "        return {'first': sh.result()['out'], 'attached': attached.result()['out']}\n"
     "\n"
+    "    def sessions_page(self) -> dict:\n"
+    "        \"List and search the sessions through the session API.\"\n"
+    "        page = vis.sessions.list(include_empty='true')\n"
+    "        found = vis.sessions.list('Tools')\n"
+    "        return {'titles': [row['title'] for row in page['sessions']], 'has_more': page['has_more'],\n"
+    "                'found': [row['title'] for row in found['sessions']],\n"
+    "                'missed': vis.sessions.list('no-such-title-zzzz')['sessions']}\n"
+    "\n"
     "    def attach_probe(self) -> dict:\n" "        \"Store an artifact and read it back.\"\n"
-    "        row = vis.attach(b\"a,b\\n1,2\\n\", \"totals.csv\", label=\"Totals\")\n"
+    "        row = vis.attachments.create(b\"a,b\\n1,2\\n\", \"totals.csv\", label=\"Totals\")\n"
     "        return {\n"
     "            \"row\": [row[\"filename\"], row[\"version\"], row[\"media_type\"], row[\"kind\"]],\n"
-    "            \"bytes\": vis.read_attachment(\"totals.csv\").decode(),\n"
-    "            \"listed\": [r[\"id\"] for r in vis.list_attachments(\"totals.csv\")] == [row[\"id\"]],\n"
-    "            \"same\": vis.get_attachment(row)[\"id\"] == row[\"id\"],\n"
+    "            \"bytes\": vis.attachments.read(\"totals.csv\").decode(),\n"
+    "            \"listed\": [r[\"id\"] for r in vis.attachments.list(\"totals.csv\")] == [row[\"id\"]],\n"
+    "            \"same\": vis.attachments.get(row)[\"id\"] == row[\"id\"],\n"
     "        }\n" "\n"
     "\n"
-    "vis.register_extension(vis.Extension(name=\"client\", description=\"Client fixture\", alias=\"client\", symbols=[vis.Symbol(Client(), name=\"client\")]))\n"))
+    "vis.extension.register(vis.Extension(name=\"client\", description=\"Client fixture\", alias=\"client\", symbols=[vis.Symbol(Client(), name=\"client\")]))\n"))
 
 (defn- with-tools
   "Load both fixtures, run `f` with a map of their extensions by name while a bound
@@ -282,6 +290,18 @@
                          (dissoc (call (exts "client") 'client.shell_replay) "op")))
               (expect (seq @queries))
               (expect (every? #(re-find #"(?:^|&)tasks=true(?:&|$)" %) @queries)))
+            (finally (pyx/install-host-exchange! previous)))))))
+  (it "lists and searches sessions for an extension as the gateway pages them"
+    (with-tools
+      (fn [exts]
+        (let [store (:db-info extension/*current-environment*)
+              previous @@#'pyx/host-exchange]
+          (wiring/install!)
+          (pyx/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
+          (try
+            (with-redefs [loop/db-info (constantly store)]
+              (expect (= {"titles" ["Tools"] "has_more" false "found" ["Tools"] "missed" []}
+                         (dissoc (call (exts "client") 'client.sessions_page) "op"))))
             (finally (pyx/install-host-exchange! previous)))))))
   (it "shows each nested call as its own Activity under the calling tool"
       (with-tools (fn [exts]

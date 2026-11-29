@@ -267,7 +267,7 @@ def test_real_local_service(tmp_path, monkeypatch):
         with HttpLocalEngineClient(
             executable=argv, home=home, startup_timeout=180
         ) as layer:
-            session = layer.create_session(**layer.session_options(project))
+            session = layer.sessions.create(**layer.sessions.options(project))
             assert session.read()["id"] == session.id
             assert session.turns() == []
             pid = json.loads((home / "gateway.json").read_text())["pid"]
@@ -280,7 +280,7 @@ def test_real_local_service(tmp_path, monkeypatch):
         with HttpLocalEngineClient(
             executable=argv, home=home, startup_timeout=180
         ) as layer:
-            rows = layer.list_sessions(include_empty=True)["sessions"]
+            rows = layer.sessions.list(include_empty=True)["sessions"]
             assert any(row["id"] == session.id for row in rows)
         # Push state and logs stay out of the user's VIS_HOME.
         assert (home / "push" / "web-push").is_dir()

@@ -336,7 +336,7 @@
                      (expect (= [:db "audit-session" before after :gateway] @recorded))))))
 
 (defdescribe session-notification-broadcast-test
-             ;; vis.notify of an extension reaches the people of its session, or of every open session.
+             ;; vis.notice of an extension reaches the people of its session, or of every open session.
              ;; It is never replayed, so a reconnect never shows an old notice again.
              (let [deployed
                    {:session-id "sess-1"

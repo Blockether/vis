@@ -98,7 +98,7 @@ example.
 ## Registration
 
 The examples on this page use `import blockether.vis.extension as vis` in a trusted extension,
-not in `py3`. Call `vis.register_extension(vis.Extension(...))` one time in each
+not in `py3`. Call `vis.extension.register(vis.Extension(...))` one time in each
 entry file. The declaration constructors validate and copy values without IO. Registration
 applies them and resolves the declared environment.
 
@@ -156,7 +156,7 @@ def report() -> str:
     """Prepare a report with the selected level of detail."""
     return "Detailed report" if include_details.value() else "Summary"
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="reports",
     alias="reports",
     description="Prepare reports.",
@@ -255,7 +255,7 @@ To show a preference that another tool saves, give `read` and `write`. Vis then 
 the value:
 
 - `read(root)` returns the saved value for the project directory `root`, or `None` if the tool
-  has no saved choice. `root` is the project that holds your extension, as `vis.project_root()`
+  has no saved choice. `root` is the project that holds your extension, as `vis.ctx.project.root()`
   gives it.
 - `write(root, value)` saves a change from Settings. `None` removes the saved choice.
 
@@ -492,7 +492,7 @@ These rules apply:
 
 ### Field-backed sequences
 
-If your result wraps a collection, `@vis.sequence(field="results")` lets sandbox callers iterate
+If your result wraps a collection, `@vis.extension.sequence(field="results")` lets sandbox callers iterate
 it directly. Apply the decorator **outside** `@dataclass`:
 
 ```python
@@ -506,7 +506,7 @@ class Page:
     title: str
 
 
-@vis.sequence(field="results")
+@vis.extension.sequence(field="results")
 @dataclass(frozen=True, slots=True)
 class PageList:
     results: tuple[Page, ...]
@@ -542,7 +542,7 @@ example](extension-design.md#keep-the-entrypoint-small). Public methods become t
 attributes become nested namespaces. Vis leaves out names that begin with `_`. It rejects public
 scalars, modules, classes, cycles, and repeated object references, and names their path.
 
-`vis.method(tag="observation", is_hidden=False, activity=None)` overrides the metadata of one
+`vis.extension.method(tag="observation", is_hidden=False, activity=None)` overrides the metadata of one
 method. Metadata never changes the Python signature of the method. If you keep a tag in a
 variable or a helper parameter, annotate it with `vis.SymbolTag`.
 
@@ -551,7 +551,7 @@ variable or a helper parameter, annotate it with `vis.SymbolTag`.
 
 An Activity explains a tool call to the person who follows the session. Declare it at each tool
 binding: `vis.Symbol(fn, activity=vis.Activity(label="Run checks", render=render_checks))`. In
-an object namespace, put `@vis.method(activity=...)` on **each exported method**, nested methods
+an object namespace, put `@vis.extension.method(activity=...)` on **each exported method**, nested methods
 included. Vis rejects an Activity on the namespace.
 
 `vis.Activity(presenter="tests", label="Run checks", render=render_checks)` selects a presenter
@@ -620,7 +620,7 @@ an existing attachment. `ActivitySection(headline, summary, content=())` groups 
 and cannot hold another section. Each section has its own disclosure, below its headline and
 summary.
 
-`vis.publish_activity(presentation)` replaces the current snapshot while a tool runs. Empty
+`vis.activity.publish(presentation)` replaces the current snapshot while a tool runs. Empty
 content clears the body.
 
 ### Link receipts for one operation
@@ -634,7 +634,7 @@ import blockether.vis.extension as vis
 
 def check_visual_differences(handle: str, finding: str) -> str:
     """Report one finding for the named visual comparison."""
-    vis.publish_activity(
+    vis.activity.publish(
         vis.ActivityPresentation(
             "Checking visual differences",
             finding,
@@ -645,7 +645,7 @@ def check_visual_differences(handle: str, finding: str) -> str:
     return finding
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="visual-comparisons",
         description="Report visual comparison findings.",
@@ -1000,7 +1000,7 @@ vis.SlashCommand(name, run, doc=None, usage=None, saveable=False)
 
 `run(ctx)` receives
 `{"channel", "args", "raw", "session_id", "workspace_root", "project_root"}`. It returns
-`vis.ok(title, body=None, data=None)`, `vis.err(title, body=None, data=None)`, or a plain
+`vis.slash.ok(title, body=None, data=None)`, `vis.slash.err(title, body=None, data=None)`, or a plain
 string, which counts as an ok title. `body` is Markdown.
 
 `args` is the list of words after the command. Vis splits the text at spaces, and quotes do not
@@ -1008,7 +1008,7 @@ group words. `raw` is the full text of the command, with its `/`. For example,
 `/deploy staging now` gives the `args` `["staging", "now"]`.
 
 Vis runs `run` in the session that sent the command, as it does for a tool call. In `run`,
-[`vis.workspace_root()`](#workspace-root) returns the directory of that session.
+[`vis.ctx.workspace.root()`](#workspace-root) returns the directory of that session.
 
 Set `saveable=True` when the command text is real prompt content, such as a goal. The terminal then keeps the full command in its prompt
 history, so **↑** recalls it. The default is `False`. Vis does not save a control command, such
@@ -1066,14 +1066,14 @@ The arguments of `vis.Automation` have these rules:
 `run(ctx)` receives `{"automation", "run", "session_id", "workspace_root", "project_root"}`.
 `automation` has `id`, `name`, and `key`. `run` has `id`, `trigger_kind`, and `request`. Vis
 calls `run` in the session of the run, as it does for a slash command. So `vis.session`,
-`vis.tools`, `vis.sessions`, and `vis.run_session(...)` work. To ask a model, call `vis.run_session(...)`.
+`vis.tools`, and `vis.sessions` work. To ask a model, call `vis.sessions.create().run(...)`.
 
 The return value sets the result of the run:
 
 - `None` completes the run without an answer and without a notification, as `[SILENT]` does.
-- A text, or `vis.ok(title, body=None)`, completes the run. The text, or the body or the title,
+- A text, or `vis.slash.ok(title, body=None)`, completes the run. The text, or the body or the title,
   is the answer.
-- `vis.err(...)` or an exception fails the run with that text as its error.
+- `vis.slash.err(...)` or an exception fails the run with that text as its error.
 
 A run has these limits:
 
@@ -1142,7 +1142,7 @@ its name.
 
 The terminal refuses a binding whose key is reserved or taken in its group, and shows one
 notice. An [`Agent` extension](python-sdk.md) of your own program cannot declare key bindings.
-`session.keybindings()` returns the bindings of a session, as [Sessions
+`session.keybindings.list()` returns the bindings of a session, as [Sessions
 API](sessions-api.md#read-the-key-bindings) describes.
 
 ### Run a function on a key
@@ -1151,9 +1151,9 @@ Use `run` when a key must do work without a new turn in the transcript.
 
 ```python
 def deploy(ctx):
-    vis.notify("Deploy started", "info")
+    vis.notice.info("Deploy started")
     # ... do the work ...
-    return vis.ok("Deployed to staging")
+    return vis.slash.ok("Deployed to staging")
 
 
 vis.Extension(
@@ -1169,9 +1169,9 @@ follows these rules:
 - The function gets one dict with `key`, `group`, `channel`, `session_id`, `workspace_root`, and
   `project_root`.
 - Return `None` for no message, or a text for a short success message.
-- Return `vis.ok(title, body)` or `vis.err(title, body)` for a message with a level.
+- Return `vis.slash.ok(title, body)` or `vis.slash.err(title, body)` for a message with a level.
 - An exception shows as an error message with the extension name.
-- Call `vis.notify` for progress while the function runs. Each client of the session shows it.
+- Call `vis.notice` for progress while the function runs. Each client of the session shows it.
 
 ## Session apps
 
@@ -1189,14 +1189,14 @@ import blockether.vis.extension as vis
 
 
 def open_board(app):
-    vis.attach(
+    vis.attachments.create(
         vis.ui.app("Board", vis.ui.thread("general"), key="board", settings_name="board"),
         on_event=lambda event: None,
         on_reload=open_board,
     )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="board",
         description="A board for each session.",
@@ -1239,14 +1239,14 @@ import blockether.vis.extension as vis
 
 
 def open_board(app):
-    vis.attach(
+    vis.attachments.create(
         vis.ui.app("Board", vis.ui.thread("general"), key="board", scope="global"),
         on_event=lambda event: None,
         on_reload=open_board,
     )
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="board",
         description="One board for all projects.",
@@ -1382,8 +1382,8 @@ can be an MCP server that only a project or a session adds. For such a name, the
 and not a warning.
 
 With `phase="before"`, `fn(call)` receives `{"op", "args"}`. Return `None` to allow the call or
-`vis.block(reason)` to refuse it. The model sees the reason as a tool failure. Give
-`vis.block(reason, hint=...)` a `hint` to tell the model what to do next. Without a hint, the
+`vis.hook.block(reason)` to refuse it. The model sees the reason as a tool failure. Give
+`vis.hook.block(reason, hint=...)` a `hint` to tell the model what to do next. Without a hint, the
 failure tells the model to ask the user before a retry.
 
 With `phase="after"`, `fn` receives `{"op", "args", "result"}`, and Vis ignores its return
@@ -1423,15 +1423,15 @@ The preview holds the current file and the proposed result of all edits. Each sp
 validate a repair before Vis writes. `preview` is absent when Vis would refuse the patch, for
 example when the edited lines changed.
 
-To propose corrected source, return `vis.repair(source, notes=[...])`. A repair replaces the
+To propose corrected source, return `vis.hook.repair(source, notes=[...])`. A repair replaces the
 complete proposed source, not the edit list. Vis checks that the original file still matches,
 then writes the final source one time. Later guards see the repaired preview. The result has the
 correction notes, the actual diff, and the new file version. The hook must validate its
 candidate before it returns the repair.
 
-`vis.repair` needs string source and a nonempty list or tuple of nonblank notes. An invalid
+`vis.hook.repair` needs string source and a nonempty list or tuple of nonblank notes. An invalid
 repair marker fails, and the operation does not run. Only `"patch"` accepts a repair. Vis
-repairs `"py3"` blocks by itself, so a block hook that returns `vis.repair` fails
+repairs `"py3"` blocks by itself, so a block hook that returns `vis.hook.repair` fails
 the block.
 
 ### Observe a Python block
@@ -1458,16 +1458,13 @@ and takes no `phase`. Its callback receives
 refuses the operation. The check does not apply to `open()` in the sandbox, which follows the
 sandbox's filesystem policy.
 
-`vis.strings_of(value)` collects the strings of a nested structure, for example to check paths
-in tool arguments.
-
 ### Add environment variables to a tool call
 
-A before hook can also return `vis.with_env(variables)`, which allows the call and adds the
+A before hook can also return `vis.hook.env(variables)`, which allows the call and adds the
 variables to it. Map a name to `None` to unset that variable. The tool reads the variables with
-`vis.call_env()` and gives them to the processes that it starts. Other calls do not get them.
-In a session, `vis.call_env()` also returns the [scratch directory variables](sessions.md#keep-temporary-files-separate).
-Outside Vis, `vis.call_env()` returns an empty dict.
+`vis.ctx.env.call()` and gives them to the processes that it starts. Other calls do not get them.
+In a session, `vis.ctx.env.call()` also returns the [scratch directory variables](sessions.md#keep-temporary-files-separate).
+Outside Vis, `vis.ctx.env.call()` returns an empty dict.
 
 The Clojure and Python language tools pass these variables on. `clj.run_tests` and
 `py.run_tests` give them to the test process. `clj.repl_start` and `py.repl_start` give them to
@@ -1478,10 +1475,10 @@ import blockether.vis.extension as vis
 
 
 def dev_env(call):
-    return vis.with_env({"AWS_PROFILE": "dev", "HEADLESS": "true"})
+    return vis.hook.env({"AWS_PROFILE": "dev", "HEADLESS": "true"})
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="dev-env",
         description="Run tests and REPLs with the dev AWS profile.",
@@ -1502,7 +1499,7 @@ Do not set one variable in two hooks, because the order of the hooks is not fixe
 
 ### Check the provider of a tool call
 
-`vis.tool_call_provider()` returns the ID of the provider that sent the tool call that runs now.
+`vis.ctx.provider()` returns the ID of the provider that sent the tool call that runs now.
 It is the provider that actually served the model reply, after any provider fallback. The ID is
 the full provider ID, for example `external/prod`. It is not
 the selected model of the session. A nested tool call and a before hook get the provider of the
@@ -1511,22 +1508,22 @@ runs:
 
 ```python
 def before(call):
-    if vis.tool_call_provider() != "prod":
-        return vis.block("Only the prod provider can run this tool.")
+    if vis.ctx.provider() != "prod":
+        return vis.hook.block("Only the prod provider can run this tool.")
 ```
 
 The result is `None` when no model reply started the call, for example an SDK, manual, or
 background call. It is also `None` when the route is not known, and outside Vis. A thread that
-your extension starts gets `None`. A `vis.live` event or another callback that runs after the
+your extension starts gets `None`. A `vis.views.live` event or another callback that runs after the
 tool call also gets `None`. Do not use arguments, environment variables, or the transcript in
 place of this value.
 
 If a before hook raises an error, Vis runs the tool. To refuse a tool when the guard fails, catch
-the error in the hook and return `vis.block(...)`.
+the error in the hook and return `vis.hook.block(...)`.
 
 ### Ask the person in a hook
 
-A hook can ask the person before it decides. It can call `vis.ask`, open a `vis.live` view, or
+A hook can ask the person before it decides. It can call `vis.views.ask`, open a `vis.views.live` view, or
 call a tool through `vis.tools`, also a tool that asks. The operation waits until the hook
 returns. The dialog shows in the session of the operation.
 
@@ -1535,13 +1532,13 @@ import blockether.vis.extension as vis
 
 
 def before(call):
-    answer = vis.ask("Start the REPL?", [{"name": "go", "type": "checkbox"}])
+    answer = vis.views.ask("Start the REPL?", [{"name": "go", "type": "checkbox"}])
     if not answer or not answer.values.get("go"):
-        return vis.block("The person did not allow the REPL start.")
+        return vis.hook.block("The person did not allow the REPL start.")
     return None
 
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="repl-gate", description="Ask before a REPL start.",
     op_hooks=[vis.OpHook(["clj.repl_start"], before)]))
 ```
@@ -1551,7 +1548,7 @@ call. A session that cannot ask the person, for example the session of an extens
 run, gets `answer.reason == "undeliverable"` at once.
 
 If a hook raises an exception, the operation runs. When the operation must not run without an
-answer, catch the exception and return `vis.block`. A hook that calls a tool of its own
+answer, catch the exception and return `vis.hook.block`. A hook that calls a tool of its own
 extension through `vis.tools` turns off its own hooks for that inner call. Vis logs a warning,
 and the inner call runs without them.
 
@@ -1577,17 +1574,17 @@ strings, numbers, and booleans. A write of `None` removes the key.
 ## Logging and notifications
 
 ```python
-vis.log("info", "loaded 3 rules")        # trace, debug, info, warn, error
-vis.notify("Rules reloaded", "success")  # info, success, warn, error
-vis.notify("Uploading 3 of 10", title="Deploy", notice_id="deploy", duration_ms=10000)
-vis.notify("Deploy finished", "success", title="Deploy", notice_id="deploy")
-vis.notify("Index rebuilt", scope="global")  # every open session
+vis.log.info("loaded 3 rules")        # trace, debug, info, warn, error
+vis.notice.success("Rules reloaded")  # info, success, warn, error
+vis.notice.info("Uploading 3 of 10", title="Deploy", notice_id="deploy", duration_ms=10000)
+vis.notice.success("Deploy finished", title="Deploy", notice_id="deploy")
+vis.notice.info("Index rebuilt", scope="global")  # every open session
 ```
 
 `vis.log` writes to the gateway log in `~/.vis/logs/YYYY-MM-DD/`. For filenames, retention, and
 sharing, read [Logs and diagnostics](logging.md).
 
-`vis.notify` shows a toast card in the top-left corner of the session. The terminal and the
+`vis.notice` shows a toast card in the top-left corner of the session. The terminal and the
 Companion app show the same card. One card shows at a time:
 
 - The top border shows the title and the close mark `✕`.
@@ -1616,13 +1613,13 @@ Use these arguments to change the card:
 
 The transcript never keeps a card, and a reconnect never shows it again.
 
-To save a secret file, such as OAuth tokens, use `vis.write_private_file(path, text)`. [Provider
+To save a secret file, such as OAuth tokens, use `vis.secrets.write_file(path, text)`. [Provider
 extensions](provider-extensions.md#store-and-renew-tokens-safely) shows it with token renewal.
 
 ## Asking the human and showing live work
 
-`vis.ask(title, nodes)` pauses the extension and shows a typed form in the TUI or the Companion
-app. `vis.live(title, nodes)` opens a view that the extension updates while a job runs. Both
+`vis.views.ask(title, nodes)` pauses the extension and shows a typed form in the TUI or the Companion
+app. `vis.views.live(title, nodes)` opens a view that the extension updates while a job runs. Both
 take the same [components](components.md). Each has its own page: [Forms and user
 input](human-input.md) and [Live views](live-views.md). For concurrent read-only polling with
 fail-fast, Stop, and owned cleanup, use the [fixed-build monitoring
@@ -1630,14 +1627,14 @@ recipe](live-views.md#monitor-a-fixed-build-set).
 
 Live views has a section for each of these calls:
 
-- `vis.live(..., placement="panel", key=...)` opens a view in the side panel of a session.
+- `vis.views.live(..., placement="panel", key=...)` opens a view in the side panel of a session.
   [Choose a placement](live-views.md#choose-a-placement) explains its lifetime.
 - `on_event=callback` gets each `vis.LiveEvent` of a panel view as an extension callback.
-- `vis.attach(vis.ui.app(title, *nodes))` opens an app: a live view that stays in the session.
+- `vis.attachments.create(vis.ui.app(title, *nodes))` opens an app: a live view that stays in the session.
   People save drafts and send them. [Apps](live-views.md#apps) shows how you answer them.
 - `vis.ui.app(..., header=[search, create])` puts controls in the [compact app header](live-views.md#apps).
 - `vis.ui.app(..., shortcuts=[vis.ui.app.shortcut("n", "next")])` gives an app single-key shortcuts.
-  `vis.attach(app, on_event=callback)` handles its events. [Add shortcuts to an
+  `vis.attachments.create(app, on_event=callback)` handles its events. [Add shortcuts to an
   app](live-views.md#add-shortcuts-to-an-app) shows them.
 - `view.changed()` signals readiness. `view.values()` reads inputs, and `view.events()` drains
   events. [Collect input in a view](live-views.md#collect-input-in-a-view)
@@ -1646,13 +1643,13 @@ Live views has a section for each of these calls:
 ## Environment
 
 An extension does not get the full host environment. Declare the variables that it needs in
-`env`. `vis.register_extension()` resolves them and adds them to the extension's `os.environ`.
+`env`. `vis.extension.register()` resolves them and adds them to the extension's `os.environ`.
 Read them after registration.
 
 ```python
 import os
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="acme",
     description="Acme integration.",
     env=["ACME_API_KEY"],
@@ -1675,7 +1672,7 @@ A `ctx` callable adds data to the model's `session` dict each turn:
 def _ctx(env):
     return {"session_env": {"todo": {"open": len(vis.state.get("todos", []))}}}
 
-vis.register_extension(vis.Extension(name="todo", description="Todo list.", ctx=_ctx))
+vis.extension.register(vis.Extension(name="todo", description="Todo list.", ctx=_ctx))
 ```
 
 Return a dict with string keys, under a key that is unique to your extension. Vis puts custom
@@ -1687,14 +1684,14 @@ adds no context and does not block the turn.
 
 ## Workspace root
 
-In a session-bound extension, `vis.workspace_root()` returns a `pathlib.Path` for the directory
+In a session-bound extension, `vis.ctx.workspace.root()` returns a `pathlib.Path` for the directory
 where the session works. Start relative file and process paths there. The value follows the
 session when its directory changes, for example after `/cd`. Do not cache it across tool calls.
 
 ```python
 import blockether.vis.extension as vis
 
-source = vis.workspace_root() / "src" / "main.py"
+source = vis.ctx.workspace.root() / "src" / "main.py"
 ```
 
 The workspace root is not the project root of a language. When you need a narrower root, find
@@ -1707,25 +1704,25 @@ same root.
 
 ## Project root
 
-`vis.project_root()` returns a `pathlib.Path` for the project that holds your extension. The
+`vis.ctx.project.root()` returns a `pathlib.Path` for the project that holds your extension. The
 project is the nearest directory above the extension file that holds a `.vis` directory.
 
 ```python
 import blockether.vis.extension as vis
 
-config = vis.project_root() / "tools.toml"
+config = vis.ctx.project.root() / "tools.toml"
 ```
 
-For an extension in the workspace's own `.vis/extensions`, `vis.project_root()` and
-`vis.workspace_root()` return the same path. A [glob
+For an extension in the workspace's own `.vis/extensions`, `vis.ctx.project.root()` and
+`vis.ctx.workspace.root()` return the same path. A [glob
 declaration](extension-packages.md#load-extensions-from-nested-projects) can load an extension
-from `repositories/api/.vis/extensions`. `vis.project_root()` then returns the
+from `repositories/api/.vis/extensions`. `vis.ctx.project.root()` then returns the
 `repositories/api` directory of the session. Use it, not a path calculation from `__file__`.
 Outside a Vis process, it returns the process working directory.
 
 The project root also changes these values:
 
-- `vis.shell()` and `vis.jailed_shell()` start a relative or empty `cwd` at the project root.
+- `vis.shells.start()` and `vis.shells.jailed()` start a relative or empty `cwd` at the project root.
 - The env dict of activation, prompt, and context callbacks has `workspace_root` and
   `project_root`.
 - The `run(ctx)` of a slash command also receives `workspace_root` and `project_root`.
@@ -1740,14 +1737,14 @@ project does. Later entries in this list win:
 
 ## List workspace files
 
-`vis.workspace_files()` returns the files of the session workspace. The list holds the paths
-that Git sees under `vis.workspace_root()`: tracked files, and untracked files that Git does not
+`vis.ctx.workspace.files()` returns the files of the session workspace. The list holds the paths
+that Git sees under `vis.ctx.workspace.root()`: tracked files, and untracked files that Git does not
 ignore.
 
 ```python
 import blockether.vis.extension as vis
 
-files = vis.workspace_files() or []
+files = vis.ctx.workspace.files() or []
 sources = [path for path in files if path.suffix == ".py"]
 ```
 
@@ -1758,15 +1755,15 @@ lists the process working directory.
 
 ## Python environment
 
-Call `vis.python_environment()` before your extension starts project Python, such as a test
+Call `vis.python.environment()` before your extension starts project Python, such as a test
 runner or a REPL. It returns `project` or `shared`, from `python.environment` in the
 [configuration](configuration.md#python-extension-environment) of the session project.
 
 ```python
 import blockether.vis.extension as vis
 
-runtime = vis.python_runtime()
-if vis.python_environment() == "shared":
+runtime = vis.python.runtime()
+if vis.python.environment() == "shared":
     command = runtime.python("-m", "pytest", shared=True)
 else:
     command = runtime.uv("run", "python", "-m", "pytest")
@@ -1776,12 +1773,12 @@ With `shared`, start Python with `runtime.python(..., shared=True)`. That interp
 the Vis shared packages and does not use the project's `.venv`. With `project`, the default, use
 the project's own environment. Outside a Vis process, the function returns `project`.
 
-Call `vis.python_dependency_sync()` before your extension installs the dependencies of the
+Call `vis.python.dependency_sync()` before your extension installs the dependencies of the
 project. It returns `auto` or `never`, from `python.dependency_sync` in the
 [configuration](configuration.md#python-extension-environment). With `never`, install nothing and
 use the environment as it is. Outside a Vis process, the function returns `auto`.
 
-Call `vis.python_runtime()` to get the commands. Do not search `PATH` for `vis-agent`, and do
+Call `vis.python.runtime()` to get the commands. Do not search `PATH` for `vis-agent`, and do
 not compute the Vis home directory. Vis can run as a native binary in a container or from a
 second installation, and then these locations differ. The result has these fields and methods:
 
@@ -1801,27 +1798,27 @@ raise `RuntimeError`.
 
 ## Find and read sessions
 
-Use `vis.list_sessions(search=...)` to find a saved session. Use `vis.read_session(id, turn=N)`
+Use `vis.sessions.list(search=...)` to find a saved session. Use `vis.sessions.inspect(id, turn=N)`
 to read the final answer of turn `N`.
 
 ```python
 import blockether.vis.extension as vis
 
-rows = vis.list_sessions(search="release")
-if rows:
-    data = vis.read_session(rows[0]["id"], turn=2)
+page = vis.sessions.list(search="release")
+if page["sessions"]:
+    data = vis.sessions.inspect(page["sessions"][0]["id"], turn=2)
     print(data["turn"]["answer"])
 ```
 
-`vis.list_sessions()` returns a page of rows, newest first. With `search`, it uses the TUI and
-Companion app search order. Each row has `id`, `title`, `turn_count`, `created_at`, and
-`modified_at`. A match adds `rank`, the `is_in_*` flags, and optional snippets.
+`vis.sessions.list()` returns one page, the same page that `client.sessions.list()` of the
+[Sessions API](sessions-api.md) returns. The page has `sessions`, `has_more`, and `next_cursor`.
+Without `search`, the sessions are in the order of the session list of the apps. With `search`,
+the page has only the matches, best match first.
 
-Use `limit` to set the page size. A page with fewer than `limit` rows ends the search. To read the
-next page, pass the last row's `id` as `cursor` with the same search. An unknown cursor raises an
-error.
+Use `limit` to set the page size. When `has_more` is true, pass `next_cursor` as `cursor` with the
+same search to read the next page. A cursor that is not valid raises `GatewayError`.
 
-`vis.read_session()` reads the session that runs your extension. The target can be an ID, a unique
+`vis.sessions.inspect()` reads the session that runs your extension. The target can be an ID, a unique
 prefix, or a `vis_session_id#<uuid>` marker. The default view shows six turn previews. With `turn`, it
 returns the request, final `answer`, and iteration summaries in `turn`. To continue a long answer,
 use `answer_next_offset` as `offset`. It is `None` after the last slice.
@@ -1847,11 +1844,11 @@ its current `outcome`.
 
 The `introspection` setting controls only the model's session tools. It does not apply here,
 because an extension is trusted code. Outside a Vis process, both functions raise an error.
-There, use the SDK client.
+There, use `client.sessions.list()` and `client.sessions.inspect(session_id)` of the SDK client.
 
 ## Create and control sessions
 
-Use `vis.sessions`, `vis.run_session`, and `vis.session` when your extension must start work in other
+Use `vis.sessions` and `vis.session` when your extension must start work in other
 sessions. These calls return the `Session` handles of the [Sessions API](sessions-api.md).
 
 ```python
@@ -1860,7 +1857,7 @@ import blockether.vis.extension as vis
 
 def second_opinion(question: str) -> str:
     """Ask a new independent session and return its answer."""
-    turn = vis.run_session(question, timeout=300)
+    turn = vis.sessions.create().run(question, timeout=300)
     return turn["content"] if turn["status"] == "completed" else turn["status"]
 
 
@@ -1876,11 +1873,11 @@ def start_review(path: str) -> str:
   `RuntimeError`.
 - `vis.sessions.create(provider=..., model=..., **options)` creates a session.
   Without `root`, it starts in the root of the bound session. The options are those of
-  `create_session`.
+  `client.sessions.create`.
 - `vis.sessions.get(session_id)` returns a handle without a request.
-  `vis.sessions.list(search=None)` returns the sessions of the first page, or the matches of
-  `search`.
-- Each record of `vis.sessions.list()` has the `status`, the `current_turn_id`, and the
+  `vis.sessions.list()` returns one page of session records, as
+  [Find and read sessions](#find-and-read-sessions) shows.
+- Each record in the `sessions` of a page has the `status`, the `current_turn_id`, and the
   `workspace` of its session, with the folder in `workspace["root"]`. Vis reads these records
   from stored data. To check the state or the folder of other sessions, use these records. Do
   not read the [context](context-management-api.md) of each session for this check. A context
@@ -1888,16 +1885,16 @@ def start_review(path: str) -> str:
 - `vis.sessions.export(session_id=None)` returns a
   [snapshot](sessions-api.md#save-and-restore-a-session-snapshot) of the bound session or of
   `session_id`. `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores one.
-- `vis.run_session(request, ...)` creates a session and runs one turn in it. It takes the
-  arguments of `Agent.run`, also `response_model`. Without `response_model`, check the `status`
-  of the turn.
+- `Session.run(request, ...)` runs one turn and waits for its result. To ask a new session one
+  question, call `vis.sessions.create().run(request)`. It takes the arguments of `Agent.run`,
+  also `response_model`. Without `response_model`, check the `status` of the turn.
 - `vis.speech` speaks text, transcribes audio, and adds, changes, or removes voices. It has the
   methods of `client.speech` in the [Speech API](speech-api.md#use-speech-in-an-extension).
 
 Each turn of a new session costs model tokens. [Choose the model of a
 session](sessions-api.md#choose-the-model-of-a-session) shows the model list with prices and
 limits. The host records your extension as the origin of each session that it creates.
-Set `is_child=True` in `vis.sessions.create` or `vis.run_session` to create a child of the bound
+Set `is_child=True` in `vis.sessions.create` to create a child of the bound
 session instead of an independent session.
 
 ### Where each call works
@@ -1906,9 +1903,9 @@ Vis checks each call against the thread that makes it:
 
 | Call | Where it works |
 |---|---|
-| Reads: `get`, `list`, `export`, `models()`, transcripts, turns and Council reads | In a callback and in a thread that your extension created. |
+| Reads: `get`, `list`, `export`, `models.list()`, transcripts, turns and Council reads | In a callback and in a thread that your extension created. |
 | `Session.send()` and `Turn.cancel()` | In a callback. A thread of your extension can use them only in sessions that your extension created. |
-| Other changes: `create`, `restore`, `run`, `fork`, `set_model` and `publish` | Only in an active callback, such as a tool call or a command. |
+| Other changes: `create`, `restore`, `run`, `fork`, `model.set` and `publish` | Only in an active callback, such as a tool call or a command. |
 | `vis.state` and `vis.log` | In a callback and in a thread that your extension created. |
 | Patch, read and close a panel view that your extension opened | In a callback and in a thread that your extension created. Open the view in a callback. |
 
@@ -1982,7 +1979,7 @@ the other package directly.
 
 ## Attachments
 
-`vis.attach` stores a file that your tool makes, such as a chart, a CSV table, or a PDF report.
+`vis.attachments.create` stores a file that your tool makes, such as a chart, a CSV table, or a PDF report.
 The session keeps the file as a durable attachment of the `py3` block that called
 your tool. People see it in the transcript, and an image can also go to the model. The functions
 match the `attach` functions of `py3`:
@@ -1990,15 +1987,15 @@ match the `attach` functions of `py3`:
 ```python
 import blockether.vis.extension as vis
 
-row = vis.attach("out/totals.png", label="Totals by month")  # a path, bytes, a figure or a Pillow image
-vis.attach(csv_bytes, "totals.csv")                           # bytes need a filename
-versions = vis.list_attachments("totals.csv")                 # every version, oldest first
-latest = vis.get_attachment("totals.csv")                     # the descriptor, without bytes
-data = vis.read_attachment(latest)                            # the bytes
-vis.show_attachment(row)                                      # show the image to the model again
+row = vis.attachments.create("out/totals.png", label="Totals by month")  # a path, bytes, a figure or a Pillow image
+vis.attachments.create(csv_bytes, "totals.csv")                           # bytes need a filename
+versions = vis.attachments.list("totals.csv")                 # every version, oldest first
+latest = vis.attachments.get("totals.csv")                     # the descriptor, without bytes
+data = vis.attachments.read(latest)                            # the bytes
+vis.attachments.show(row)                                      # show the image to the model again
 ```
 
-`vis.attach` returns a descriptor dict with `id`, `filename`, `version`, `media_type`, `kind`,
+`vis.attachments.create` returns a descriptor dict with `id`, `filename`, `version`, `media_type`, `kind`,
 `size`, and `audience`. A second attach under the same filename stores the next version of that
 file. Use a new filename only for a different file. An app declaration from `vis.ui.app(...)`
 opens an app and returns a `vis.LiveAttachment` handle, as [Apps](live-views.md#apps) explains.
@@ -2019,12 +2016,12 @@ The sandbox `attach` uses the same rule.
 
 These limits and differences apply:
 
-- `vis.attach` accepts the near-miss keywords of the sandbox, such as `name=` for `filename` and
+- `vis.attachments.create` accepts the near-miss keywords of the sandbox, such as `name=` for `filename` and
   `title=` for `label`.
 - Vis does not copy a file larger than the attachment limit. It keeps a reference to the path. A
   reference is for people only, and `read_attachment` and `show_attachment` refuse it.
 - In `py3`, `attach` also prints a preview of the file in the block output.
-- Only `vis.attach` in an extension accepts `on_event` for an app.
+- Only `vis.attachments.create` in an extension accepts `on_event` for an app.
 
 The read functions take the same target: a filename, an `id`, or a descriptor. A filename means
 the latest version, unless you give `version`. A negative version counts back from the latest
@@ -2074,19 +2071,20 @@ the extension's permissions, not the model's jail.
 
 ### Start a process
 
-`subprocess`, `os.system`, and `vis.shell(...)` run without the jail. A child of `subprocess` or
+`subprocess`, `os.system`, and `vis.shells.start(...)` run without the jail. A child of `subprocess` or
 `os.system` gets pipes, not a terminal. Vis drains its output into a buffer of 8 MiB for each
 stream, also while the extension waits for the child to exit. Output that the extension does not
 read goes to the extension log.
 
-To confine a child, use `vis.jailed_shell(...)`. It applies the jail policy from the merged
+To confine a child, use `vis.shells.jailed(...)`. It applies the jail policy from the merged
 configuration on disk, read again at every spawn, with or without a session.
 
-`vis.shell` and `vis.jailed_shell` take one command string and the keyword options `cwd`, `id`,
+`vis.shells.start` and `vis.shells.jailed` take one command string and the keyword options `cwd`, `id`,
 `env`, and `stdin`. The child runs under a terminal, and Vis keeps its output in a log.
-To attach to a live process instead, pass only `op="attach"` and the process `id`.
+To attach to a live process instead, call `vis.shells.attach(id)`. For a process from
+`vis.shells.jailed`, add `is_jailed=True`.
 
-Both calls return a `ShellFuture`. Its fields give the start result until the Future settles.
+These calls return a `ShellFuture`. Its fields give the start result until the Future settles.
 Use `sh.snapshot()` to read the current process state without waiting for it to exit.
 
 In an `async def`, use `await asyncio.wait([sh], timeout=30)` to wait up to 30 seconds. In a
@@ -2113,7 +2111,7 @@ gives, use [`sh.logs()`](#read-the-shell-log).
 import asyncio
 
 async def run_tests():
-    sh = vis.shell("npm test", cwd="app")
+    sh = vis.shells.start("npm test", cwd="app")
     done, pending = await asyncio.wait([sh], timeout=30)
     snapshot = sh.snapshot()
     print(snapshot.status, snapshot.out)
@@ -2122,7 +2120,7 @@ async def run_tests():
 ```
 
 A jailed child sees the session's roots and the egress proxy. A language runtime may need more.
-Two options of `vis.jailed_shell` add exactly what you created for the child:
+Two options of `vis.shells.jailed` add exactly what you created for the child:
 
 | Option | Value | Use it for |
 | --- | --- | --- |
@@ -2130,7 +2128,7 @@ Two options of `vis.jailed_shell` add exactly what you created for the child:
 | `unix_connect` | one socket path or a list of them | a unix socket your extension is listening on |
 
 ```python
-sh = vis.jailed_shell(
+sh = vis.shells.jailed(
     "java -cp … my.runtime",
     cwd=project,
     env={"MY_RUNTIME_SOCKET": socket_path},
@@ -2172,14 +2170,14 @@ The Future holds a snapshot of the start. Use `sh.result()` for the final status
 
 ### The shell outside Vis
 
-Outside Vis, `vis.shell` starts a local process and returns a Future. `vis.tools` still needs
+Outside Vis, `vis.shells.start` starts a local process and returns a Future. `vis.tools` still needs
 a bound session. The local process has these differences:
 
 - The child has pipes and no terminal. In Vis, a terminal writes two bytes at the end of a line.
   Outside Vis, the log has one, so the byte offsets of the same output differ.
 - The log does not show the text that you type, and `sh.type()` needs `stdin="tty"`.
 - The command runs with `/bin/sh -c`, not with `bash -lc`.
-- `vis.jailed_shell` raises an error, because no jail exists there.
+- `vis.shells.jailed` raises an error, because no jail exists there.
 - No session holds the shell, so `attach` and `keys` are empty and `note` names a local process.
 - Without a terminal, `waiting_for_input` is always `False`, and `note` never says that a quiet
   process can wait for input.
@@ -2198,7 +2196,7 @@ place: a JDK under `~/.sdkman`, a package cache, or a launcher script. Declare t
 time with `vis.Grant` in `Extension.grants`.
 
 ```python
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="java-tools",
     description="Java build tools.",
     grants=[
@@ -2221,7 +2219,7 @@ Vis checks each grant when it loads the extension:
   path inside them is allowed.
 - A refused grant makes the extension a load failure. `vis-agent doctor` shows the reason.
 
-Vis adds the grants only to the `vis.jailed_shell` children of the extension that declared them.
+Vis adds the grants only to the `vis.shells.jailed` children of the extension that declared them.
 The model's shell and other extensions never get them. The deny rules of the jail configuration
 still win. A grant can name a symbolic link, such as `~/.sdkman/candidates/java/current`. The
 jail then also follows the link to its target.

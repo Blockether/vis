@@ -35,7 +35,7 @@ def session_opener(session, owner: str = OWNER) -> Callable[[dict, Callable], An
     """Open the app through the app door of an SDK `session`."""
 
     def open_one(declaration, on_event):
-        return session.attach(
+        return session.views.attach(
             dict(declaration, flush_ms=0), owner=owner, on_event=on_event
         )
 
@@ -46,7 +46,7 @@ def global_opener(client, owner: str = OWNER) -> Callable[[dict, Callable], Any]
     """Open the app as a global app through the global door of an SDK `client`."""
 
     def open_one(declaration, on_event):
-        return client.attach_app(
+        return client.apps.attach(
             dict(declaration, flush_ms=0, scope="global"),
             owner=owner,
             on_event=on_event,
@@ -88,12 +88,12 @@ def serve(client, root, *, session_id=None, every=2.0, seconds=None, ready=None)
     journal = recorder.journal(key, root)
 
     def ask(request, model):
-        return client.create_session(root=root).run(request, response_model=model)
+        return client.sessions.create(root=root).run(request, response_model=model)
 
     if session_id is None:
         opener = global_opener(client)
     else:
-        opener = session_opener(client.session(session_id))
+        opener = session_opener(client.sessions.get(session_id))
     app = ReviewApp(
         journal,
         opener,

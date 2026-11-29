@@ -1,4 +1,4 @@
-"""Apps: `vis.attach(vis.ui.app(...))` opens a live view that stays in the session.
+"""Apps: `vis.attachments.create(vis.ui.app(...))` opens a live view that stays in the session.
 
 #421: people save drafts and Send in the TUI and in the Companion app. The owner
 answers with `reply` and moves each Send receipt with `set_status`.
@@ -195,7 +195,7 @@ def test_app_header_nodes_lead_the_nodes_and_name_the_header():
 
 
 def test_attach_opens_one_app_and_answers_its_handle(host):
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app("Review", vis.ui.diff("change", PATCH), vis.ui.thread("general"))
     )
     (opened,) = host.ops("open")
@@ -209,7 +209,7 @@ def test_attach_opens_one_app_and_answers_its_handle(host):
 def test_a_diff_with_a_toolbar_keeps_its_handle(host):
     # The toolbar is in `children`, as the nodes of a group are. The diff takes ops.
     toolbar = [vis.ui.button("refresh", "Refresh")]
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app("Review", vis.ui.diff("change", PATCH, children=toolbar))
     )
     app.node("change").set(PATCH + "+z = 4\n")
@@ -222,7 +222,7 @@ def test_a_diff_with_a_toolbar_keeps_its_handle(host):
 
 
 def test_reply_sends_only_the_given_keys(host):
-    app = vis.attach(vis.ui.app("Review", vis.ui.diff("change", PATCH)))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.diff("change", PATCH)))
     answer = app.reply(
         "change", "Line 2 follows the spec.", anchor=LINE, submission_id="sub-1"
     )
@@ -241,7 +241,7 @@ def test_reply_sends_only_the_given_keys(host):
 
 def test_canvas_reply_sends_item_and_thread_references(host):
     canvas = vis.ui.canvas
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app("Review", canvas("board", [canvas.card("item", "Plan")]))
     )
     app["board"].reply("\u00a0", item_id="item")
@@ -256,7 +256,7 @@ def test_canvas_reply_sends_item_and_thread_references(host):
 @pytest.mark.parametrize("field", ["body", "thread_id", "item_id", "submission_id"])
 def test_canvas_reply_rejects_oversize_text_before_the_host(host, field):
     canvas = vis.ui.canvas
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app("Review", canvas("board", [canvas.card("item", "Plan")]))
     )
     _, shape = _contracts.component_variant("canvas")
@@ -295,7 +295,7 @@ def test_canvas_events_keep_the_draft_and_submitted_item():
 
 
 def test_reply_refuses_a_blank_or_non_text_body_before_the_host(host):
-    app = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
     sent = len(host.sent)
     with pytest.raises(ValueError, match="blank"):
         app.reply("general", "  \n")
@@ -305,7 +305,7 @@ def test_reply_refuses_a_blank_or_non_text_body_before_the_host(host):
 
 
 def test_set_status_moves_a_receipt_and_answers_it(host):
-    app = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
     receipt = app.set_status("sub-1", "processing", note="Reading the comments")
     assert host.ops("submission") == [
         {
@@ -323,7 +323,7 @@ def test_set_status_moves_a_receipt_and_answers_it(host):
 
 
 def test_submissions_read_the_receipts_from_the_app_state(host):
-    app = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
     host.view["submissions"].append(
         {
             "id": "sub-2",
@@ -347,7 +347,7 @@ def test_submissions_read_the_receipts_from_the_app_state(host):
 def test_a_receipt_takes_each_stage_of_the_schema(host, monkeypatch):
     stages = _contracts.definition("view", "submission_status")
     monkeypatch.setitem(stages, "enum", [*stages["enum"], "archived"])
-    app = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
     assert app.submissions(status="archived") == []
     assert app.set_status("sub-1", "archived")["status"] == "archived"
     with pytest.raises(ValueError, match="accepted, .*, archived, got 'sent'"):
@@ -356,7 +356,7 @@ def test_a_receipt_takes_each_stage_of_the_schema(host, monkeypatch):
 
 def test_a_send_event_names_its_receipt_and_its_comments(host):
     # #421: the owner answers the Send that the event names.
-    app = vis.attach(vis.ui.app("Review", vis.ui.diff("change", PATCH)))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.diff("change", PATCH)))
     pushed = []
     app.on_event(pushed.append)
     (event,) = app.events()
@@ -370,45 +370,45 @@ def test_a_send_event_names_its_receipt_and_its_comments(host):
 
 
 def test_archive_and_close_end_the_app(host):
-    app = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
+    app = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
     app.archive()
     assert host.ops("archive") == [{"op": "archive", "view_id": "app-1"}]
     assert repr(app) == "<vis app 'app-1' closed>"
-    other = vis.attach(vis.ui.app("Notes", vis.ui.thread("general")))
+    other = vis.attachments.create(vis.ui.app("Notes", vis.ui.thread("general")))
     other.close()
     assert host.ops("close")[-1]["view_id"] == "app-1"
 
 
 def test_attach_of_an_app_row_answers_the_same_app_again(host):
-    first = vis.attach(vis.ui.app("Review", vis.ui.thread("general")))
-    again = vis.attach(dict(APP_ROW, view_id=first.id))
+    first = vis.attachments.create(vis.ui.app("Review", vis.ui.thread("general")))
+    again = vis.attachments.create(dict(APP_ROW, view_id=first.id))
     assert again.id == first.id
     assert len(host.ops("open")) == 1
     assert host.ops("state")[-1] == {"op": "state", "view_id": "app-1"}
     with pytest.raises(ValueError, match="view_id"):
-        vis.attach(dict(APP_ROW, view_id=" "))
+        vis.attachments.create(dict(APP_ROW, view_id=" "))
 
 
 def test_an_app_takes_no_file_arguments(host):
     with pytest.raises(TypeError, match="an app takes no"):
-        vis.attach(vis.ui.app("Review"), filename="review.json")
+        vis.attachments.create(vis.ui.app("Review"), filename="review.json")
     with pytest.raises(TypeError, match="an app takes no"):
-        vis.attach(vis.ui.app("Review"), audience="user")
+        vis.attachments.create(vis.ui.app("Review"), audience="user")
     with pytest.raises(
         TypeError, match="source must be a path, bytes, an image or a figure"
     ):
-        vis.attach({"title": "Not an app", "nodes": []})
+        vis.attachments.create({"title": "Not an app", "nodes": []})
     assert host.sent == []
 
 
 def test_live_with_attachment_placement_answers_an_app_handle(host):
-    app = vis.live("Review", [vis.ui.thread("general")], placement="attachment")
+    app = vis.views.live("Review", [vis.ui.thread("general")], placement="attachment")
     assert isinstance(app, vis.LiveAttachment)
     assert host.ops("open")[0]["view"]["placement"] == "attachment"
 
 
 def test_diff_and_thread_node_handles_drive_their_app(host):
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app(
             "Review",
             vis.ui.diff("change", PATCH),
@@ -454,7 +454,7 @@ def test_a_failed_callback_at_the_extension_door_logs_an_error_and_goes_on(
         if len(seen) == 1:
             raise RuntimeError("first press breaks")
 
-    app = vis.attach(
+    app = vis.attachments.create(
         vis.ui.app("Board", vis.ui.button("go", "Go"), flush_ms=60_000),
         on_event=callback,
     )
@@ -476,7 +476,7 @@ def test_app_icon_survives_open_and_rejects_an_unknown_name(host):
     for icon in _contracts.definition("view", "app_icon")["enum"]:
         declaration = vis.ui.app("Tool", vis.ui.thread("notes"), icon=icon)
         validate("view", "app_icon", declaration["icon"])
-        app = vis.attach(declaration)
+        app = vis.attachments.create(declaration)
         assert app.state()["icon"] == icon
     with pytest.raises(ValueError, match="icon must be one of"):
         vis.ui.app("Tool", vis.ui.thread("notes"), icon="not-an-icon")

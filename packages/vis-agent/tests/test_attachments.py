@@ -1,4 +1,4 @@
-"""`vis.attach` and the attachment readers, against the outside host."""
+"""`vis.attachments.create` and the attachment readers, against the outside host."""
 
 import base64
 import json
@@ -21,28 +21,28 @@ def test_attach_stores_a_path_and_returns_its_descriptor(tmp_path):
     source = tmp_path / "report.csv"
     source.write_text("a,b\n1,2\n", encoding="utf-8")
 
-    row = vis.attach(source, label="Totals")
+    row = vis.attachments.create(source, label="Totals")
 
     assert row["filename"] == "report.csv"
     assert row["version"] == 1
     assert row["media_type"] == "text/csv"
     assert row["kind"] == "file"
     assert row["size"] == 8
-    assert vis.read_attachment(row) == b"a,b\n1,2\n"
+    assert vis.attachments.read(row) == b"a,b\n1,2\n"
 
 
 def test_same_filename_adds_a_version_and_targets_resolve_it():
-    first = vis.attach(PNG, "chart.png")
-    second = vis.attach(PNG + b"x", "chart.png", audience="user")
+    first = vis.attachments.create(PNG, "chart.png")
+    second = vis.attachments.create(PNG + b"x", "chart.png", audience="user")
 
     assert second["version"] == 2
     assert second["kind"] == "image"
-    assert [r["version"] for r in vis.list_attachments("chart.png")] == [1, 2]
-    assert vis.get_attachment("chart.png")["id"] == second["id"]
-    assert vis.get_attachment("chart.png", version=-2)["id"] == first["id"]
-    assert vis.get_attachment(first["id"])["version"] == 1
-    assert vis.read_attachment("chart.png", 1) == PNG
-    assert vis.show_attachment(second) == {
+    assert [r["version"] for r in vis.attachments.list("chart.png")] == [1, 2]
+    assert vis.attachments.get("chart.png")["id"] == second["id"]
+    assert vis.attachments.get("chart.png", version=-2)["id"] == first["id"]
+    assert vis.attachments.get(first["id"])["version"] == 1
+    assert vis.attachments.read("chart.png", 1) == PNG
+    assert vis.attachments.show(second) == {
         "id": second["id"],
         "filename": "chart.png",
         "media_type": "image/png",
@@ -63,7 +63,7 @@ def test_attach_sends_one_options_map_to_the_host(monkeypatch):
     monkeypatch.setattr(vis, "_host", Host())
 
     # `.txt` maps to text/plain on every Python version; `.md` does not before 3.13.
-    assert vis.attach(b"data", "notes.txt", media_type="text/markdown") == {
+    assert vis.attachments.create(b"data", "notes.txt", media_type="text/markdown") == {
         "id": "a1",
         "filename": "notes.txt",
         "media_type": "x/y",
@@ -81,26 +81,26 @@ def test_attach_sends_one_options_map_to_the_host(monkeypatch):
 
 def test_attach_refuses_wrong_sources_and_options(tmp_path):
     with pytest.raises(TypeError, match="source must be a path"):
-        vis.attach(object())
+        vis.attachments.create(object())
     with pytest.raises(IsADirectoryError):
-        vis.attach(tmp_path)
+        vis.attachments.create(tmp_path)
     with pytest.raises(FileNotFoundError, match="no such file"):
-        vis.attach(tmp_path / "missing.png")
+        vis.attachments.create(tmp_path / "missing.png")
     with pytest.raises(ValueError, match="audience"):
-        vis.attach(PNG, "a.png", audience="everyone")
+        vis.attachments.create(PNG, "a.png", audience="everyone")
     with pytest.raises(RuntimeError, match="empty payload"):
-        vis.attach(b"", "a.png")
+        vis.attachments.create(b"", "a.png")
 
 
 def test_readers_name_an_unknown_target_and_a_non_image():
-    vis.attach(b"text", "notes.txt")
+    vis.attachments.create(b"text", "notes.txt")
 
     with pytest.raises(RuntimeError, match="unknown id or filename"):
-        vis.get_attachment("other.txt")
+        vis.attachments.get("other.txt")
     with pytest.raises(RuntimeError, match="has no version 3"):
-        vis.read_attachment("notes.txt", 3)
+        vis.attachments.read("notes.txt", 3)
     with pytest.raises(RuntimeError, match="not an image"):
-        vis.show_attachment("notes.txt")
-    assert vis.get_attachment("notes.txt", "1")["version"] == 1
+        vis.attachments.show("notes.txt")
+    assert vis.attachments.get("notes.txt", "1")["version"] == 1
     with pytest.raises(ValueError, match="version must be an integer"):
-        vis.get_attachment("notes.txt", "first")
+        vis.attachments.get("notes.txt", "first")

@@ -1,6 +1,6 @@
 # Forms and user input
 
-A form asks the user for a choice, a password or token, or a confirmation. `vis.ask` shows the form
+A form asks the user for a choice, a password or token, or a confirmation. `vis.views.ask` shows the form
 in the terminal or the Companion app, waits, and returns the answer to your Python code.
 
 ## When to use
@@ -19,7 +19,7 @@ To show progress and ask no question, use a [live view](live-views.md). A live v
 
 ## Before you start
 
-Call `vis.ask` from a registered tool, a user command, or a session-bound hook. The call needs a
+Call `vis.views.ask` from a registered tool, a user command, or a session-bound hook. The call needs a
 calling session and an available TUI or Companion client. It cannot run during registration or
 from a passive provider callback. Outside Vis, the SDK uses terminal input, as
 [testing outside Vis](extension-design.md#test-the-python-implementation) shows.
@@ -31,7 +31,7 @@ fragment belongs in your tool. The module imports `blockether.vis.extension as v
 own `deploy` function.
 
 ```python
-answer = vis.ask("Deploy", [
+answer = vis.views.ask("Deploy", [
     {"name": "env", "label": "Target", "description": "Deployment environment.",
      "type": "select", "options": ["staging", "prod"], "is_required": True},
     {"name": "notes", "type": "multiline", "label": "Release notes"},
@@ -41,7 +41,7 @@ answer = vis.ask("Deploy", [
 if answer:                       # false when cancelled, timed out or undeliverable
     deploy(answer["env"], answer.reveal("token"))
 else:
-    vis.log("info", "deploy skipped: " + answer.reason)
+    vis.log.info("deploy skipped: " + answer.reason)
 ```
 
 The request opens this form in the Vis terminal, with the password masked.
@@ -62,7 +62,7 @@ A form from a tool call shows the name of that tool, so that the person knows wh
 
 ## The answer
 
-`vis.ask` never raises for a refusal. It returns an `Answer` that is truthy when the person
+`vis.views.ask` never raises for a refusal. It returns an `Answer` that is truthy when the person
 confirmed:
 
 | Attribute | Meaning |
@@ -72,8 +72,8 @@ confirmed:
 | `answer.reveal(name)` | Resolves a secret handle in process. |
 
 A `password` or `otp` field returns an opaque `vis-secret:` handle. The transcript, the logs, and
-the model get only the handle. To get the value, call `answer.reveal(name)` or `vis.reveal(handle)`.
-`vis.forget(handle)` removes the value. Do not print or log the revealed value.
+the model get only the handle. To get the value, call `answer.reveal(name)` or `vis.secrets.reveal(handle)`.
+`vis.secrets.forget(handle)` removes the value. Do not print or log the revealed value.
 
 If no client can show the form, the request logs an error and returns `undeliverable` at once.
 The session of an extension automation run cannot ask the person, so its request also returns
@@ -128,7 +128,7 @@ form = vis.ui.section(
     label="Target",
 )
 
-answer = vis.ask("Deploy", [form], submit_label="Deploy")
+answer = vis.views.ask("Deploy", [form], submit_label="Deploy")
 ```
 
 The layout does not change `answer.values`. It is a flat map keyed by field name. Names must
@@ -137,7 +137,7 @@ Fields do not take layout keys such as `children` or `direction`. Headings and p
 cannot receive focus and do not appear in the answer.
 
 A form has its own submit button. It can show other [components](components.md), such as a
-status, table, or card, above the inputs. `vis.ask` refuses a `dialog` or `menu` at any depth.
+status, table, or card, above the inputs. `vis.views.ask` refuses a `dialog` or `menu` at any depth.
 Use a [live view](live-views.md) for those components.
 
 ## Validation
@@ -155,7 +155,7 @@ def a_slug(text):
         return "lowercase, digits and dashes"
 
 
-answer = vis.ask("Sign up", [
+answer = vis.views.ask("Sign up", [
     vis.ui.plaintext("slug", label="Project", validate=[a_slug, is_free]),
     vis.ui.password("pass", label="Password",
                  validate=lambda text: "at least 12 characters" if len(text) < 12 else None),
@@ -174,6 +174,6 @@ answer = vis.ask("Sign up", [
 
 ## See also
 
-- To write the extension that calls `vis.ask`, read [Extending Vis](extending.md).
+- To write the extension that calls `vis.views.ask`, read [Extending Vis](extending.md).
 - To show progress while an extension runs, read [Live views](live-views.md).
 - To look up every component and its builder, read [Components](components.md).

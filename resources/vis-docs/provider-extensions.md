@@ -42,7 +42,7 @@ def status() -> vis.ProviderStatus:
                               source="env-var")
 
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="provider-example",
     description="An OpenAI-compatible provider.",
     env=["EXAMPLE_API_KEY"],
@@ -143,8 +143,8 @@ Each callback is optional and synchronous. Vis rejects an async function or an i
 at declaration. An error in a passive callback is logged and gives no result. An authentication
 error goes to the caller.
 
-Startup, status probes, and limits polling run without a session. `vis.shell` and
-`vis.jailed_shell` work there, and `vis.ask` does not.
+Startup, status probes, and limits polling run without a session. `vis.shells.start` and
+`vis.shells.jailed` work there, and `vis.views.ask` does not.
 
 Report usage with the limits contract:
 
@@ -214,7 +214,7 @@ browser opens on that machine.
 Many token endpoints issue a new refresh token on each renewal and reject the old one. If your
 extension loses the new token, the next renewal fails and the person must sign in again.
 
-Save each token file with `vis.write_private_file(path, text)`:
+Save each token file with `vis.secrets.write_file(path, text)`:
 
 - Only the owner of the file can read it.
 - The text replaces the old file in one atomic step.
@@ -235,10 +235,10 @@ def refresh(rejected=None):
     try:
         fresh = exchange(saved["refresh_token"])  # your token endpoint call
     except Exception as error:
-        vis.log("warn", f"example token refresh failed: {type(error).__name__}")
+        vis.log.warn(f"example token refresh failed: {type(error).__name__}")
         raise
-    vis.write_private_file(TOKENS, json.dumps(fresh))
-    vis.log("info", "example token refreshed")
+    vis.secrets.write_file(TOKENS, json.dumps(fresh))
+    vis.log.info("example token refreshed")
     return vis.ProviderCredential(fresh["access_token"])
 ```
 

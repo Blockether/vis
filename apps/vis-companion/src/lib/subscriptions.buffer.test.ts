@@ -89,7 +89,7 @@ describe('running-turn replay buffer', () => {
   });
 });
 
-// A `vis.notify` notice is live only: a screen that mounts during the turn must not show it again.
+// A `vis.notice` notice is live only: a screen that mounts during the turn must not show it again.
 describe('session notifications', () => {
   it('reach the live screen once and never the replay of a running turn', () => {
     const { client, streams } = streamClient();

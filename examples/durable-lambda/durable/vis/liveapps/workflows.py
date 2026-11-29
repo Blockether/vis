@@ -39,8 +39,10 @@ NO_GATE = ("No run waits", "idle", "A run that waits for the decision of a perso
 def tabs(tab: str) -> dict[str, Any]:
     """Return the segmented choice of the page to show."""
     return vis.ui.toggle(
-        "tabs", [vis.ui.toggle.option(name, label) for name, label in TABS],
-        label="Workflow page", value=tab,
+        "tabs",
+        [vis.ui.toggle.option(name, label) for name, label in TABS],
+        label="Workflow page",
+        value=tab,
     )
 
 
@@ -278,7 +280,7 @@ class Workflows(threading.Thread):
             is_persistent=False,
         )
         try:
-            app = self.client().attach_app(app, owner="durable")
+            app = self.client().apps.attach(app, owner="durable")
             watch = app.changed()
             try:
                 while True:

@@ -9,7 +9,7 @@
    vision model cross-turn.
 
    No parsing, no round-trip through the model-facing stdout: we control the whole
-   boundary. One Python front serves `attach` in a block and `vis.attach` in an
+   boundary. One Python front serves `attach` in a block and `vis.attachments.create` in an
    extension: `_attachment_verbs` of the SDK (`blockether/vis/extension.py`). It reads
    the file through the confined `open` of its process, so a path outside the roots
    raises the normal sandbox error. Then it calls the host bridge with one options
@@ -445,7 +445,7 @@
                                        (assoc :is-document true))))))
 
 (defn- attach-call
-  "Body of `attach` for each door: `py3` and `vis.attach` of a Python
+  "Body of `attach` for each door: `py3` and `vis.attachments.create` of a Python
    extension send the same options map. It holds `base64` and the optional
    `filename`, `media_type`, `media_type_hint`, `kind`, `audience` and `label`.
    `kind` and `media_type` are the explicit choices of the caller, and the hint is

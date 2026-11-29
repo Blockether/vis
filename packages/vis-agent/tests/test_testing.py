@@ -227,7 +227,7 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
         now[0] += timeout
         return set(), set(handles)
 
-    monkeypatch.setattr(vis, "shell", shell)
+    monkeypatch.setattr(vis.shells, "start", shell)
     monkeypatch.setattr(namespace["time"], "monotonic", lambda: now[0])
     monkeypatch.setattr(vis.LiveView, "changed", lambda view: _Watch("event"))
     monkeypatch.setitem(namespace, "wait", wait)

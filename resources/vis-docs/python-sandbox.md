@@ -116,8 +116,8 @@ print(symbol.contract)
 In the sandbox, you can inspect public types, validate declarations, and call your own Python
 functions. You cannot install a tool:
 
-- `sdk.register_extension(...)` and host operations such as `sdk.state`, `sdk.shell(...)`, and
-  `sdk.notify(...)` raise `RuntimeError`.
+- `sdk.extension.register(...)` and host operations such as `sdk.state`, `sdk.shells.start(...)`, and
+  `sdk.notice.info(...)` raise `RuntimeError`.
 - Native filesystem helpers such as `sdk.fs.read(...)` are for trusted extensions only. They raise
   `PermissionError` in the sandbox.
 - An import of the SDK does not relax the filesystem, process, or network restrictions.

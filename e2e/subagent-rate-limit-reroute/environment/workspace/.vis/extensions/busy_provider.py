@@ -63,7 +63,7 @@ def models(_provider, _router_opts):
     return [vis.ProviderModel(MODEL, context=200000, is_tool_calls_supported=True)]
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="busy-provider",
         description="A local provider that answers every model request with 429.",

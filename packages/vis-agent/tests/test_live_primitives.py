@@ -39,7 +39,7 @@ def test_builders_and_mutations(monkeypatch, host_kind):
     monkeypatch.setattr(vis, "_host", host)
     assert vis.ui.heading("Form title") == {"type": "heading", "text": "Form title"}
     assert vis.ui.paragraph("Form prose") == {"type": "paragraph", "text": "Form prose"}
-    with vis.live("Presentation", presentation(), flush_ms=0) as view:
+    with vis.views.live("Presentation", presentation(), flush_ms=0) as view:
         view["h1"].set("Updated", level=2)
         view["prose"].set("Changed paragraph")
         view["code"].set("")
@@ -63,7 +63,7 @@ def test_an_app_keeps_its_note_for_the_model(monkeypatch, host_kind):
         _outside.host if host_kind == "outside" else vis.testing.LiveRecorder(vis._host)
     )
     monkeypatch.setattr(vis, "_host", host)
-    app = vis.attach(vis.ui.app("Board", vis.ui.button("go", "Go")))
+    app = vis.attachments.create(vis.ui.app("Board", vis.ui.button("go", "Go")))
     app.set_agent_note(" Card 3 is done ")
     assert app.state()["agent_note"] == "Card 3 is done"
     app.set_agent_note(" ")
@@ -79,7 +79,7 @@ def test_an_app_log_keeps_its_newest_entries_in_order(monkeypatch, host_kind):
     )
     monkeypatch.setattr(vis, "_host", host)
     most = _contracts.definition("view", "live_view")["properties"]["log"]["maxItems"]
-    app = vis.attach(vis.ui.app("Board", vis.ui.button("go", "Go")))
+    app = vis.attachments.create(vis.ui.app("Board", vis.ui.button("go", "Go")))
     app.log("  Checks failed  ", level="error", detail="Traceback ...")
     for n in range(most):
         app.log(f"step {n}", level="debug")
@@ -108,13 +108,15 @@ def test_the_log_rule_cuts_long_text_and_takes_only_app_entries():
             app, {"level": "loud", "message": "m"}, at=1, source="app"
         )
     with pytest.raises(ValueError, match="log level"):
-        vis.attach(vis.ui.app("Board", vis.ui.button("go", "Go"))).log("m", "loud")
+        vis.attachments.create(vis.ui.app("Board", vis.ui.button("go", "Go"))).log(
+            "m", "loud"
+        )
 
 
 def test_operator_presses_wake_the_producer_and_are_counted(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    with vis.live("Actions", [vis.ui.button("go", "Go")], flush_ms=0) as view:
+    with vis.views.live("Actions", [vis.ui.button("go", "Go")], flush_ms=0) as view:
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda _: recorder.activate("go"), range(20)))
         watch = view.changed()
@@ -165,7 +167,7 @@ def test_documented_review_example_accepts_a_real_operator_press(monkeypatch):
     example = next(
         block
         for block in re.findall(r"```python\n(.*?)\n```", document.read_text(), re.S)
-        if 'vis.live("Review"' in block
+        if 'vis.views.live("Review"' in block
     )
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
@@ -208,7 +210,7 @@ def test_raw_declarations_receive_engine_defaults(
         _outside.host if host_kind == "outside" else vis.testing.LiveRecorder(vis._host)
     )
     monkeypatch.setattr(vis, "_host", host)
-    with vis.live("Defaults", [node], flush_ms=0) as view:
+    with vis.views.live("Defaults", [node], flush_ms=0) as view:
         actual = view.state()["nodes"][0]
         assert expected.items() <= actual.items()
 
@@ -227,7 +229,7 @@ def test_table_replace_keeps_selection_of_rows_that_remain(monkeypatch, host_kin
         rows=[vis.ui.table.row("a", ["A"]), vis.ui.table.row("b", ["B"])],
         is_selectable=True,
     )
-    with vis.live("Chats", [table], flush_ms=0) as view:
+    with vis.views.live("Chats", [table], flush_ms=0) as view:
         chats = view["chats"]
         chats.select("a", "b")
         chats.replace([vis.ui.table.row("c", ["C"]), vis.ui.table.row("b", ["B*"])])
@@ -259,7 +261,7 @@ def test_scene_changes_merge_onto_their_objects(monkeypatch, host_kind):
         9,
         objects=[vis.ui.scene.object("ship", "cone", x=8, y=4, color="#88c0d0")],
     )
-    with vis.live("Game", [scene], flush_ms=10000) as view:
+    with vis.views.live("Game", [scene], flush_ms=10000) as view:
         world = view["world"]
         with view.batch():
             world.put("ship", x=9)
@@ -325,7 +327,7 @@ def test_canvas_builds_and_updates_the_shared_board(monkeypatch, tmp_path, host_
         **{k: v for k, v in fixture.items() if k not in ("id", "type", "cards")},
     )
     assert node == fixture
-    with vis.live("Release", [node], flush_ms=0) as view:
+    with vis.views.live("Release", [node], flush_ms=0) as view:
         board = view["canvas"]
         expected_cards = {card["id"]: card for card in cards}
         assert board.cards == expected_cards
@@ -449,7 +451,7 @@ def test_canvas_threads_follow_item_updates(monkeypatch, host_kind):
     )
     monkeypatch.setattr(vis, "_host", host)
     fixture = _canvas_fixture()
-    with vis.live("Review", [fixture], flush_ms=0) as view:
+    with vis.views.live("Review", [fixture], flush_ms=0) as view:
         board = view["canvas"]
         by_id = {thread["id"]: thread for thread in board.threads}
         board.resolve("contract-first")
@@ -462,7 +464,7 @@ def test_canvas_threads_follow_item_updates(monkeypatch, host_kind):
         board.remove("two-machines")
         assert board.threads == []
         assert "tests" in board.cards
-    with vis.live("Review", [fixture], flush_ms=0) as view:
+    with vis.views.live("Review", [fixture], flush_ms=0) as view:
         board = view["canvas"]
         board.clear()
         assert board.cards == {} and board.threads == []
@@ -521,7 +523,7 @@ def test_canvas_draws_arrows_from_after_and_moves_its_camera(monkeypatch, host_k
         ],
         is_selectable=True,
     )
-    with vis.live("Flow", [canvas], flush_ms=10000) as view:
+    with vis.views.live("Flow", [canvas], flush_ms=10000) as view:
         flow = view["flow"]
         assert flow.cards["build"]["edges"] == [{"from": "plan"}]
         with view.batch():
@@ -566,7 +568,7 @@ def test_canvas_batch_clears_selection_when_it_disables_selection(
         is_selectable=True,
         selected_ids=["plan"],
     )
-    with vis.live("Board", [canvas], flush_ms=10000) as view:
+    with vis.views.live("Board", [canvas], flush_ms=10000) as view:
         board = view["board"]
         assert board.selected_ids == ["plan"]
         with view.batch():
@@ -587,7 +589,7 @@ def test_a_batch_keeps_a_set_after_its_container_comes_again(monkeypatch, host_k
     def box(text):
         return vis.ui.section("box", vis.ui.paragraph("note", text))
 
-    with vis.live("Notes", [box("zero")], flush_ms=10000) as view:
+    with vis.views.live("Notes", [box("zero")], flush_ms=10000) as view:
         with view.batch():
             view["note"].set("one")
             view.drop("box")
@@ -629,7 +631,7 @@ def test_recorder_refuses_a_live_layout_without_an_id(monkeypatch):
     # Vis raises VisToolError, a RuntimeError, so the recorder must raise one too.
     monkeypatch.setattr(vis, "_host", vis.testing.LiveRecorder(vis._host))
     with pytest.raises(RuntimeError, match="node needs an id"):
-        with vis.live(
+        with vis.views.live(
             "Chats",
             [
                 vis.ui.flex(
@@ -706,7 +708,7 @@ def test_outside_shows_invalid_primitive_declarations_as_error_cards(
     monkeypatch, invalid
 ):
     monkeypatch.setattr(vis, "_host", _outside.host)
-    with vis.live(
+    with vis.views.live(
         "Invalid", [vis.ui.collapsible("section", "Section", invalid)], flush_ms=0
     ) as view:
         card = view.state()["nodes"][0]["children"][0]
@@ -722,7 +724,7 @@ def test_styled_output_appends_preserve_plain_text_and_chunk_tones(
         _outside.host if host_kind == "outside" else vis.testing.LiveRecorder(vis._host)
     )
     monkeypatch.setattr(vis, "_host", host)
-    with vis.live(
+    with vis.views.live(
         "Styled output", [vis.ui.output("log", window_lines=3)], flush_ms=10000
     ) as view:
         view.write("first")
@@ -744,7 +746,7 @@ def test_styled_output_appends_preserve_plain_text_and_chunk_tones(
 
 def test_log_controls_are_visible_and_styles_are_closed(monkeypatch, capsys):
     monkeypatch.setattr(vis, "_host", _outside.host)
-    with vis.live("Safe output", [vis.ui.output("log")], flush_ms=0) as view:
+    with vis.views.live("Safe output", [vis.ui.output("log")], flush_ms=0) as view:
         view.write("error\x1b[2J\x1b]8;;javascript:alert(1)\x07", tone="error")
         line = view.state()["nodes"][0]["lines"][0]
         assert line == r"error\u001b[2J\u001b]8;;javascript:alert(1)\u0007"
@@ -766,7 +768,7 @@ def test_divider_is_static_and_retained(monkeypatch, host_kind):
     monkeypatch.setattr(vis, "_host", host)
     divider = vis.ui.divider("section-break")
     assert divider == {"id": "section-break", "type": "divider"}
-    with vis.live(
+    with vis.views.live(
         "Build sections", [vis.ui.paragraph("before", "Build finished")], flush_ms=0
     ) as view:
         view.add(divider, after="before")
@@ -857,7 +859,7 @@ def test_a_blank_detail_clears_the_status_line(monkeypatch, host_kind):
         _outside.host if host_kind == "outside" else vis.testing.LiveRecorder(vis._host)
     )
     monkeypatch.setattr(vis, "_host", host)
-    with vis.live(
+    with vis.views.live(
         "Poll", [vis.ui.status("state", "Polling", detail="attempt 1")], flush_ms=0
     ) as view:
         assert view.state()["nodes"][0]["detail"] == "attempt 1"
@@ -886,7 +888,7 @@ def test_a_patch_reaches_a_node_in_wrapped_flex_and_grid(monkeypatch, host_kind)
         min_width="sm",
         gap="lg",
     )
-    with vis.live("Layout", [layout], flush_ms=0) as view:
+    with vis.views.live("Layout", [layout], flush_ms=0) as view:
         view["run"].set(is_disabled=True)
         node = view.state()["nodes"][0]
         _contracts.validate("view", "component", node)
@@ -933,7 +935,7 @@ def test_stat_and_step_updates_carry_the_label_the_schema_requires(
         ),
         vis.ui.steps("plan", steps=[{"id": "build", "label": "Build"}]),
     ]
-    with vis.live("Counts", nodes, flush_ms=0) as view:
+    with vis.views.live("Counts", nodes, flush_ms=0) as view:
         with pytest.raises(RuntimeError, match="label"):
             view["counts"]._op("append", stats=[{"id": "ok", "value_text": "1"}])
         view["counts"].set("ok", "2", "Passed")
@@ -964,7 +966,7 @@ def test_a_toggle_in_a_diff_changes_values_and_rejects_unknown_options(
             )
         ],
     )
-    app = vis.attach(vis.ui.app("Review", diff, flush_ms=0))
+    app = vis.attachments.create(vis.ui.app("Review", diff, flush_ms=0))
     app["mode"].set_label("Diff mode")
     assert app.values() == {"mode": initial}
     assert recorder.change("mode", chosen)["is_accepted"]
@@ -989,7 +991,9 @@ def test_nested_menu_action_and_dialog_close_reach_owner(monkeypatch):
     dialog = vis.ui.dialog(
         "details", "Details", vis.ui.paragraph("about", "Information"), is_open=True
     )
-    app = vis.attach(vis.ui.app("Example", dialog, header=[menu], flush_ms=0))
+    app = vis.attachments.create(
+        vis.ui.app("Example", dialog, header=[menu], flush_ms=0)
+    )
     app["scope"].set(label="Choose scope")
     app["details"].set(description="More information")
     recorder.activate("run")
@@ -1023,7 +1027,9 @@ def test_a_full_form_runs_inside_a_live_view(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
     seen = []
-    with vis.live("Deploy", _form_nodes(), placement="panel", key="deploy") as view:
+    with vis.views.live(
+        "Deploy", _form_nodes(), placement="panel", key="deploy"
+    ) as view:
         view.on_event(seen.append)
         opened = recorder.said[0]["view"]
         assert (opened["placement"], opened["key"]) == ("panel", "deploy")
@@ -1063,7 +1069,7 @@ def test_a_live_form_outside_vis_has_values_and_no_events(monkeypatch):
         vis.ui.plaintext("target", label="Target", value="db-2"),
         vis.ui.button("apply", "Apply", action="submit"),
     ]
-    with vis.live("Deploy", nodes, placement="inline") as view:
+    with vis.views.live("Deploy", nodes, placement="inline") as view:
         assert view.values() == {"target": "db-2"}
         view["target"].set("db-3")
         assert view["target"].value == "db-3"
@@ -1101,7 +1107,7 @@ ASK_CASES = json.loads((_contracts._DATA / "fixtures" / "view.json").read_text()
 @pytest.mark.parametrize("case", ASK_CASES["form_refusals"], ids=lambda f: f["name"])
 def test_ask_rejects_live_view_controls_with_the_contract_diagnostic(case):
     with pytest.raises(ValueError, match="does not take") as exc:
-        vis.ask(ASK_CASES["input"]["title"], case["nodes"])
+        vis.views.ask(ASK_CASES["input"]["title"], case["nodes"])
     assert str(exc.value).endswith(case["error"])
 
 
@@ -1110,7 +1116,7 @@ def test_a_panel_view_pushes_events_to_its_open_callback(monkeypatch):
     monkeypatch.setattr(vis, "_host", recorder)
     seen = []
     nodes = [vis.ui.button("go", "Rerun")]
-    with vis.live(
+    with vis.views.live(
         "Build", nodes, placement="panel", key="build", on_event=seen.append
     ) as view:
         recorder.activate("go")
@@ -1161,7 +1167,7 @@ def test_timeline_ops_follow_the_steps_rules(monkeypatch, host_kind):
     )
     monkeypatch.setattr(vis, "_host", host)
     fixture = _fixture_timeline()
-    with vis.live("Jobs", [fixture], flush_ms=0) as view:
+    with vis.views.live("Jobs", [fixture], flush_ms=0) as view:
         jobs = view["timeline"]
         assert isinstance(jobs, vis.Timeline)
         assert view.state()["nodes"][0]["lanes"] == fixture["lanes"]
@@ -1204,7 +1210,9 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
     )
     limit = branch["properties"]["lanes"]["maxItems"]
     late = {"id": "a", "label": "A", "tone": "ok", "start": 9, "end": 3}
-    with vis.live("Jobs", [vis.ui.timeline("jobs", lanes=[])], flush_ms=0) as view:
+    with vis.views.live(
+        "Jobs", [vis.ui.timeline("jobs", lanes=[])], flush_ms=0
+    ) as view:
         jobs = view["jobs"]
         with pytest.raises(ValueError, match="ends before it starts"):
             jobs.set("a", "A", 9, end=3)
@@ -1222,9 +1230,9 @@ def test_timeline_hosts_refuse_what_the_engine_refuses(monkeypatch, host_kind):
     bad = [{"id": "j", "type": "timeline", "lanes": [late]}]
     if host_kind == "recorder":
         with pytest.raises(AssertionError, match="ends before it starts"):
-            vis.live("Jobs", bad, flush_ms=0)
+            vis.views.live("Jobs", bad, flush_ms=0)
     else:
-        with vis.live("Jobs", bad, flush_ms=0) as view:
+        with vis.views.live("Jobs", bad, flush_ms=0) as view:
             card = view.state()["nodes"][0]
         assert card["type"] == "status"
         assert "ends before it starts" in card["text"]
@@ -1245,7 +1253,7 @@ def test_badge_list_and_chart_ops_upsert_by_id(monkeypatch, host_kind):
             categories=["Mon", "Tue"],
         ),
     ]
-    with vis.live("New nodes", nodes, flush_ms=0) as view:
+    with vis.views.live("New nodes", nodes, flush_ms=0) as view:
         tags, todo, load = view["tags"], view["todo"], view["load"]
         assert isinstance(tags, vis.Badge)
         assert isinstance(todo, vis.ListNode)
@@ -1291,7 +1299,7 @@ def test_a_datetime_input_holds_a_value_to_its_mode_and_bounds(monkeypatch, host
     )
     monkeypatch.setattr(vis, "_host", host)
     node = vis.ui.datetime("due", "date", min="2026-01-01", max="2026-12-31")
-    with vis.live("When", [node], flush_ms=0) as view:
+    with vis.views.live("When", [node], flush_ms=0) as view:
         due = view["due"]
         assert view.state()["nodes"][0]["mode"] == "date"
         due.set("2026-03-14")
@@ -1355,7 +1363,7 @@ def test_canvas_resolve_keeps_a_message_posted_before_the_write(monkeypatch, hos
     )
     monkeypatch.setattr(vis, "_host", host)
     fixture = _canvas_fixture()
-    with vis.live("Review", [fixture], flush_ms=0) as view:
+    with vis.views.live("Review", [fixture], flush_ms=0) as view:
         board = view["canvas"]
         current = next(t for t in board.threads if t["id"] == "contract-first")
         message = {
@@ -1402,7 +1410,7 @@ def test_canvas_removes_a_card_by_its_normalized_id(monkeypatch, host_kind):
     )
     monkeypatch.setattr(vis, "_host", host)
     canvas = vis.ui.canvas("board", [vis.ui.canvas.card(" a ", "A")])
-    with vis.live("Board", [canvas], flush_ms=0) as view:
+    with vis.views.live("Board", [canvas], flush_ms=0) as view:
         board = view["board"]
         board.remove("a")
         assert board.cards == {}

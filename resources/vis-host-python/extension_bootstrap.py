@@ -180,7 +180,7 @@ def __vis_member__(op):
 
     A callable cannot cross to Clojure — JSON text crosses — so an argument
     that is one is kept here under an id and sent as its marker, exactly as a
-    registration's callables are. `vis.ask` hands the host a validator this
+    registration's callables are. `vis.views.ask` hands the host a validator this
     way, and the host calls it back by that id while the extension is parked
     inside the very call that passed it.
     """
@@ -236,7 +236,6 @@ def __vis_session_result__(call):
 
 
 _vis_host.read_session = __vis_session_result__(_vis_host.read_session)
-_vis_host.list_sessions = __vis_session_result__(_vis_host.list_sessions)
 __import__("vis_results").install(globals())
 _vis_mod = _vis_sdk.install(
     _vis_body,  # noqa: F821 — supplied by the host with the canonical SDK source.

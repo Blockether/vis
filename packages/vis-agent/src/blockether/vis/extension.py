@@ -235,10 +235,6 @@ class Host(Protocol):
         """Read one session view as the sandbox `read_session` does."""
         ...
 
-    def list_sessions(self, search: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
-        """List sessions as the sandbox `list_sessions` does."""
-        ...
-
     def attach(self, options: Mapping[str, Any]) -> str:
         """Store one artifact of the running block. Return its descriptor as JSON."""
         ...
@@ -317,34 +313,65 @@ class Sessions:
         root of the bound session. A callback of a global extension, such as a
         global app, has no bound session: it must give `root`, and it can then
         change only the sessions that it created. The other options are those of
-        `EngineClient.create_session`. This call needs a Vis extension callback.
+        `blockether.vis.engine.Sessions.create`. This call needs a Vis extension callback.
         """
         if is_child is not False:
             options["is_child"] = is_child
-        return _host_layer().create_session(provider=provider, model=model, **options)
+        return _host_layer().sessions.create(provider=provider, model=model, **options)
 
     def get(self, session_id: str) -> Any:
         """Return the `Session` handle of `session_id` without a request."""
-        return _host_layer().session(session_id)
+        return _host_layer().sessions.get(session_id)
 
-    def models(
-        self, *, provider: str | None = None, is_available: bool | None = None
-    ) -> tuple[Any, ...]:
-        """Return the `Model` records that the model pickers show, in picker order.
+    def list(self, search=None, *, limit=None, cursor=None, **query):
+        """Read one page of sessions and return the page of the gateway.
 
-        The filters are those of `EngineClient.models`. A thread of your extension
-        can also call it.
+        The page has `sessions`, `next_cursor` and `has_more`. Use `search` for
+        the TUI and app search order. Pass the `next_cursor` of a page as
+        `cursor` to read the next page. The other filters are those of
+        `blockether.vis.engine.Sessions.list`.
         """
-        return _host_layer().models(provider=provider, is_available=is_available)
+        return _host_layer().sessions.list(search, limit=limit, cursor=cursor, **query)
 
-    def list(self, search: str | None = None) -> list[dict[str, Any]]:
-        """Return the session records of the first page, or the matches of `search`."""
-        layer = _host_layer()
-        if search is None:
-            page = layer.list_sessions()
-        else:
-            page = layer.routes.get_sessions_search(query={"q": search})
-        return list(page.get("sessions") or [])
+    def inspect(
+        self,
+        target=None,
+        *,
+        view="index",
+        turn=None,
+        iteration=None,
+        block=None,
+        offset=None,
+        limit=None,
+        search=None,
+    ):
+        """Read one session view, as in the sandbox.
+
+        Pass a bare id, a unique prefix or a copied `vis_session_id#<uuid>` marker.
+        With no target, read the current session. Select `index`, `blocks`,
+        `diagnosis`, `usage`, `council`, `events` or `full`. Positions start at 1.
+        With the default view, pass `turn=N` to read one turn's request, final
+        answer, and iteration summaries. Use the `blocks` view to read its blocks.
+        For answers and stdout, `offset` and `limit` count Unicode characters.
+        Select one block with `turn`, `iteration`, and `block`. Set `limit` to its
+        `stdout_chars` to get the entire output. Filter the output before you print.
+        Continue with `answer_next_offset`, `stdout_next_offset`, or `next_offset`.
+        A continuation is None at the end. Unsupported selectors return an error.
+        With `search`, the views `index` and `blocks` answer `matches`: the lines
+        that hold the words, newest turn first.
+        """
+        return _host.read_session(
+            {
+                "target": None if target is None else str(target),
+                "view": view,
+                "turn": turn,
+                "iteration": iteration,
+                "block": block,
+                "offset": offset,
+                "limit": limit,
+                "search": search,
+            }
+        )
 
     def export(self, session_id: str | None = None) -> bytes:
         """Return a `.vissnap` snapshot of a session and its children as bytes.
@@ -356,7 +383,7 @@ class Sessions:
             raise RuntimeError(
                 "vis.sessions.export needs a session ID or a bound session"
             )
-        return _host_layer().session(sid).export()
+        return _host_layer().sessions.get(sid).export()
 
     def restore(
         self,
@@ -368,45 +395,15 @@ class Sessions:
     ) -> Any:
         """Restore snapshot `data` as a new session and return its `Session`.
 
-        The arguments are those of `EngineClient.restore_session`. Only an extension
+        The arguments are those of `blockether.vis.engine.Sessions.restore`. Only an extension
         callback can restore a session.
         """
-        return _host_layer().restore_session(
+        return _host_layer().sessions.restore(
             data, root=root, group_id=group_id, key=key
         )
 
 
 sessions = Sessions()
-
-
-def run_session(
-    request: str,
-    *,
-    provider: str | None = None,
-    model: str | None = None,
-    timeout: float = 300,
-    response_model: Any = None,
-    max_corrections: int = 2,
-    is_child: bool = False,
-    **options,
-) -> Any:
-    """Create a session, run one turn in it, and return the result.
-
-    Set `is_child=True` to create a child of the bound session. By default,
-    the new session is independent. `provider` and `model` pin its model.
-    The other arguments are those of `blockether.vis.engine.Agent.run`.
-    Without `response_model`, check the `status` in the returned turn record.
-    This call needs a Vis extension callback.
-    """
-    create_options = {"is_child": is_child} if is_child is not False else {}
-    session = sessions.create(provider=provider, model=model, **create_options)
-    return session.run(
-        request,
-        timeout=timeout,
-        response_model=response_model,
-        max_corrections=max_corrections,
-        **options,
-    )
 
 
 def __getattr__(name: str) -> Any:
@@ -426,7 +423,7 @@ def __getattr__(name: str) -> Any:
         sid = _host.bound_session()
         if not sid:
             raise RuntimeError(f"vis.{name} needs a bound Vis session")
-        handle = _host_layer().session(sid)
+        handle = _host_layer().sessions.get(sid)
         return handle if name == "session" else handle.council()
     if name == "_APP_MEDIA_TYPE":
         return _app_media_type()
@@ -1200,7 +1197,7 @@ def _activity_spec(activity):
 _activity_publisher = _ContextVar("vis_application_activity_publisher", default=None)
 
 
-def publish_activity(presentation: ActivityPresentation) -> bool:
+def _publish_activity(presentation: ActivityPresentation) -> bool:
     """Replace headline, summary, content and sections without authoring lifecycle.
 
     Headline and summary stay visible when collapsed. Content uses typed text,
@@ -1229,7 +1226,7 @@ def _activity_call(fn, activity):
                 phase=phase, args=args, kwargs=kwargs, result=result, error=error
             )
             if presentation is not None:
-                publish_activity(presentation)
+                _publish_activity(presentation)
         except Exception:
             pass  # Presentation must not alter the operation's result or error.
 
@@ -1290,7 +1287,7 @@ class Setting(Generic[_SettingValue]):
     `read(root)` and `write(root, value)` bind a project setting to storage that the
     extension owns, for example the settings file of another tool. Declare both, with
     `scopes=["project"]` and without `on_change` or `is_secret`. `root` is the project
-    that holds the extension, as `vis.project_root()` gives it. `read` returns the saved
+    that holds the extension, as `vis.ctx.project.root()` gives it. `read` returns the saved
     value, or None if that storage has no saved choice; then the default applies. `read`
     cannot be async. `write` saves the value, and None removes the saved choice. Vis
     saves no copy: the app, the TUI, `value()` and each turn read this storage, and a
@@ -1432,8 +1429,8 @@ class Extension:
 
     Collection inputs are copied into tuples. Constructing an Extension is pure: it does
     not run callbacks or register anything. In an application, pass it to
-    `blockether.vis.engine.Agent` or its `register_extension` method. In an installed
-    extension entrypoint, call this module's `register_extension` once instead. The
+    `blockether.vis.engine.Agent` or its `extensions.register` method. In an installed
+    extension entrypoint, call `vis.extension.register` once instead. The
     application callback bridge rejects host-only fields before connecting.
 
     Raises:
@@ -1569,17 +1566,17 @@ class Extension:
         }
 
 
-def register_extension(extension: Extension) -> None:
+def _register_extension(extension: Extension) -> None:
     """Register one typed declaration and resolve its declared environment in this context.
 
     Construction is pure, and registration is the only host boundary. A failure before
     completion leaves the context unregistered. No constructor registers itself.
     """
     if not isinstance(extension, Extension):
-        raise TypeError("vis.register_extension requires an Extension declaration")
+        raise TypeError("vis.extension.register requires an Extension declaration")
     if _registration["spec"] is not None:
         raise ValueError(
-            "vis.register_extension() may only be called once per file; "
+            "vis.extension.register() may only be called once per file; "
             f"extension {_registration['spec']['name']!r} is already registered. "
             "Keep a single registration in the entrypoint. "
             "If this happened during an import, the entrypoint may be shadowing "
@@ -1596,7 +1593,7 @@ def register_extension(extension: Extension) -> None:
     _registration["spec"] = spec
 
 
-def host_env(name, default=None):
+def _host_env(name, default=None):
     # Value of a host environment variable DECLARED in vis.Extension(env=[...]).
     # Undeclared names always return `default` -- declaring is the only way in.
     import os as _os
@@ -2634,7 +2631,7 @@ def _symbol_spec(fn, name, tag, is_hidden, activity=None, *, qualified_name=None
 _SequenceClass = TypeVar("_SequenceClass", bound=type)
 
 
-def sequence(*, field: str) -> Callable[[_SequenceClass], _SequenceClass]:
+def _sequence(*, field: str) -> Callable[[_SequenceClass], _SequenceClass]:
     """Declare a dataclass's public list or tuple field as its sandbox sequence.
 
     Apply this outside `@dataclass`. The returned class is unchanged except for
@@ -2679,7 +2676,7 @@ def _method_function(value: Any) -> Any:
 
 
 @overload
-def method(
+def _method(
     fn: _Method,
     *,
     tag: SymbolTag = "observation",
@@ -2689,7 +2686,7 @@ def method(
 
 
 @overload
-def method(
+def _method(
     fn: None = None,
     *,
     tag: SymbolTag = "observation",
@@ -2698,7 +2695,7 @@ def method(
 ) -> _MethodDecorator: ...
 
 
-def method(
+def _method(
     fn: Any = None,
     *,
     tag: SymbolTag = "observation",
@@ -2726,11 +2723,11 @@ def method(
         TypeError: The Activity declaration has the wrong type.
 
     ```python
-    from blockether.vis.extension import Activity, Symbol, method
+    from blockether.vis.extension import Activity, Symbol, extension
 
 
     class Greeter:
-        @method(activity=Activity(label="Greet person", show_start=False))
+        @extension.method(activity=Activity(label="Greet person", show_start=False))
         def hello(self, name: str) -> str:
             "Return a greeting for the named person."
             return f"Hello, {name}!"
@@ -2743,13 +2740,15 @@ def method(
     ```
     """
     if names := _symbol_tag_names(tag):
-        raise ValueError(f"vis.method tag must be one of {names}, got {tag!r}")
+        raise ValueError(
+            f"vis.extension.method tag must be one of {names}, got {tag!r}"
+        )
     _activity_spec(activity)
 
     def _mark(actual: _Method) -> _Method:
         declared = _method_function(actual)
         if not callable(declared):
-            raise ValueError("vis.method(...) requires a callable method")
+            raise ValueError("vis.extension.method(...) requires a callable method")
         # Pyright does not model attributes that code sets on a function.
         declared.__vis_symbol_tag__ = tag  # pyright: ignore[reportFunctionMemberAccess]
         declared.__vis_symbol_hidden__ = bool(is_hidden)  # pyright: ignore[reportFunctionMemberAccess]
@@ -2878,7 +2877,7 @@ class Symbol:
             raise TypeError("vis.Symbol detachable must be a boolean")
         if type(self.is_hidden) is not bool:
             raise TypeError("vis.Symbol is_hidden must be a boolean")
-        self._spec()  # Pure validation; register_extension() installs adapters.
+        self._spec()  # Pure validation; vis.extension.register() installs adapters.
 
     @property
     def contract(self) -> dict[str, Any]:
@@ -2908,7 +2907,7 @@ class Symbol:
             raise ValueError(f"vis.Symbol tag must be one of {names}")
         if self.activity is not None:
             raise ValueError(
-                "declare object Activity on each vis.method(), not its namespace"
+                "declare object Activity on each vis.extension.method(), not its namespace"
             )
         if (
             not self.name
@@ -3115,7 +3114,7 @@ class Catalog:
             entries[name] for name in sorted(entries) if "." not in name
         )
 
-    @method(activity=_sdk_activity("Inspect tool catalog", _catalog_presentation))
+    @_method(activity=_sdk_activity("Inspect tool catalog", _catalog_presentation))
     def spec(
         self,
         name: Annotated[
@@ -3131,7 +3130,7 @@ class Catalog:
             raise ValueError(f"Unknown catalog name: {name!r}")
         return self._entries[name]
 
-    @method(activity=_sdk_activity("Read tool reference", _catalog_presentation))
+    @_method(activity=_sdk_activity("Read tool reference", _catalog_presentation))
     def help(
         self, name: Annotated[str, "Full public tool or namespace name."]
     ) -> HelpDocument:
@@ -3221,7 +3220,7 @@ class Automation:
         run: The function that a run calls. It receives a dict with `automation`
             (`id`, `name`, `key`), `run` (`id`, `trigger_kind`, `request`),
             `session_id`, `workspace_root` and `project_root`. It returns None for
-            a silent run, a text, `vis.ok(...)` or `vis.err(...)`. An exception
+            a silent run, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`. An exception
             fails the run.
         triggers: One to eight `cron`, `every` or `once` triggers, as the
             automations contract gives them.
@@ -3341,8 +3340,8 @@ class Keybinding:
         run: A function that the gateway calls when the person presses the key.
             It adds no turn to the transcript. It receives a dict with `key`,
             `group`, `channel`, `session_id`, `workspace_root` and `project_root`.
-            It returns None, a text, `vis.ok(...)` or `vis.err(...)`, and the TUI
-            shows the title. Call `vis.notify(...)` in it to tell every client of
+            It returns None, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`, and the TUI
+            shows the title. Call `vis.notice.info(...)` in it to tell every client of
             the session.
 
     Give exactly one of `command`, `action` and `run`.
@@ -3427,7 +3426,7 @@ class SessionApp:
 
     The session shows the title and the icon at once. When the person opens the
     app, Vis starts the Python of the session and calls `open`. `open` then opens
-    the real app with `vis.attach_app(...)`, and that app takes the place of the
+    the real app with `vis.attachments.create(...)`, and that app takes the place of the
     listed one.
 
     Args:
@@ -3435,8 +3434,8 @@ class SessionApp:
         title: The title that the session shows.
         open: A function at module level. It receives a dict with `key`,
             `view_id`, `session_id`, `workspace_root` and `project_root`.
-        icon: An app icon name, as for `vis.attach_app(...)`.
-        surfaces: Where the app shows, as for `vis.attach_app(...)`. Give the
+        icon: An app icon name, as for `vis.attachments.create(...)`.
+        surfaces: Where the app shows, as for `vis.attachments.create(...)`. Give the
             same value to the real app. The `key` names the settings of the
             person: give the real app `settings_name=key` to share them.
         roles: The agent roles of the sessions that list the app, for example
@@ -3504,7 +3503,7 @@ class GlobalApp:
     The Companion header shows its icon, and the TUI lists it under `C-x b o`.
     Both show the title and the icon at once. When the person opens the
     app, Vis calls `open` in the extension, outside each session. `open` then
-    opens the real app with `vis.attach(vis.ui.app(..., scope="global",
+    opens the real app with `vis.attachments.create(vis.ui.app(..., scope="global",
     key=key))`, and that app takes the place of the listed one. Give the real app
     an `on_reload` hook, so the app connects again after a reload or a restart.
 
@@ -3513,7 +3512,7 @@ class GlobalApp:
         title: The title that the button shows.
         open: A function at module level. It receives a dict with `key` and
             `view_id`.
-        icon: An app icon name, as for `vis.attach_app(...)`.
+        icon: An app icon name, as for `vis.attachments.create(...)`.
 
     Raises:
         ValueError: A text is blank or the icon is unknown.
@@ -4114,7 +4113,7 @@ def _provider_callback(name, fn):
 
 @dataclass(frozen=True, slots=True)
 class Provider:
-    """Pure provider declaration. register_extension adapts its callbacks to the host.
+    """Pure provider declaration. `vis.extension.register` adapts its callbacks to the host.
 
     Credential reads are passive, and only auth_fn may start a login. Callbacks are
     synchronous and may run without a session. Refresh accepts zero arguments or one
@@ -4170,7 +4169,7 @@ class Provider:
         }
 
 
-def ok(title, body=None, data=None):
+def _ok(title, body=None, data=None):
     return {
         "marker": "slash_result",
         "status": "ok",
@@ -4180,7 +4179,7 @@ def ok(title, body=None, data=None):
     }
 
 
-def err(title, body=None, data=None):
+def _err(title, body=None, data=None):
     return {
         "marker": "slash_result",
         "status": "error",
@@ -4190,7 +4189,7 @@ def err(title, body=None, data=None):
     }
 
 
-def block(reason, hint=None):
+def _block(reason, hint=None):
     """Refuse the call a `before` op hook is deciding.
 
     The model reads `reason` as the tool failure. `hint` tells it what to do next;
@@ -4202,7 +4201,7 @@ def block(reason, hint=None):
     return refusal
 
 
-def repair(source, *, notes):
+def _repair(source, *, notes):
     """Return repaired source from a before hook, without writing or running it.
 
     Only patch accepts this decision. Vis repairs py3 blocks
@@ -4221,7 +4220,7 @@ def repair(source, *, notes):
     return {"marker": "repair", "source": source, "notes": list(notes)}
 
 
-def with_env(variables):
+def _with_env(variables):
     """Allow the call a `before` op hook is deciding, with more environment variables.
 
     The tool reads them with `call_env()` and gives them to the processes that
@@ -4229,16 +4228,16 @@ def with_env(variables):
     is unset in that process.
     """
     if not isinstance(variables, Mapping) or not variables:
-        raise ValueError("vis.with_env requires a non-empty mapping")
+        raise ValueError("vis.hook.env requires a non-empty mapping")
     for name, value in variables.items():
         if not isinstance(name, str) or not name.strip() or "=" in name:
-            raise ValueError("vis.with_env names must be nonblank text without '='")
+            raise ValueError("vis.hook.env names must be nonblank text without '='")
         if value is not None and not isinstance(value, str):
-            raise ValueError(f"vis.with_env value of {name} must be text or None")
+            raise ValueError(f"vis.hook.env value of {name} must be text or None")
     return {"marker": "env", "env": dict(variables)}
 
 
-def call_env() -> dict[str, str | None]:
+def _call_env() -> dict[str, str | None]:
     """Return the environment for this extension call.
 
     In a session this includes `TMPDIR` and `VIS_SESSION_TMPDIR` for scratch files.
@@ -4248,12 +4247,12 @@ def call_env() -> dict[str, str | None]:
     return dict(_host.call_env() or {})
 
 
-def is_detached() -> bool:
+def _is_detached() -> bool:
     """Return True if the host released a sandbox wait for this tool."""
     return bool(_host.is_detached())
 
 
-def tool_call_provider() -> str | None:
+def _tool_call_provider() -> str | None:
     """Return the ID of the provider that sent the tool call that runs now.
 
     It is the provider that actually served the model reply, after any provider
@@ -4263,24 +4262,6 @@ def tool_call_provider() -> str | None:
     background call, when the route is not known, and outside a Vis process.
     """
     return _host.tool_call_provider()
-
-
-def strings_of(value):
-    out = []
-
-    def walk(v):
-        if isinstance(v, str):
-            out.append(v)
-        elif isinstance(v, dict):
-            for k, x in v.items():
-                walk(k)
-                walk(x)
-        elif isinstance(v, (list, tuple, set)):
-            for x in v:
-                walk(x)
-
-    walk(value)
-    return out
 
 
 class _State(_MutableMapping):
@@ -4336,7 +4317,7 @@ class _State(_MutableMapping):
 state = _State()
 
 
-def workspace_root() -> Path:
+def _workspace_root() -> Path:
     """Return the active session workspace as a path.
 
     This is the primary working copy, not a language-specific project marker.
@@ -4346,7 +4327,7 @@ def workspace_root() -> Path:
     return Path(_host.workspace_root())
 
 
-def project_root() -> Path:
+def _project_root() -> Path:
     """Return this extension's project root in the active session workspace.
 
     The project root is the nearest directory above the extension entry that
@@ -4358,7 +4339,7 @@ def project_root() -> Path:
     return Path(_host.project_root())
 
 
-def workspace_files() -> list[Path] | None:
+def _workspace_files() -> list[Path] | None:
     """Return the files under `workspace_root()` that Git sees.
 
     The list holds tracked files and untracked files that Git does not ignore.
@@ -4371,7 +4352,7 @@ def workspace_files() -> list[Path] | None:
     return None if files is None else [Path(name) for name in files]
 
 
-def python_environment() -> Literal["project", "shared"]:
+def _python_environment() -> Literal["project", "shared"]:
     """Return the Python environment that the session's project selects.
 
     The value comes from `python.environment` in the merged configuration.
@@ -4384,7 +4365,7 @@ def python_environment() -> Literal["project", "shared"]:
     return "shared" if value == "shared" else "project"
 
 
-def python_dependency_sync() -> Literal["auto", "never"]:
+def _python_dependency_sync() -> Literal["auto", "never"]:
     """Return whether a tool may install the dependencies of the project.
 
     The value comes from `python.dependency_sync` in the merged configuration.
@@ -4424,7 +4405,7 @@ class PythonRuntime:
         """
         if not self.launcher:
             raise RuntimeError(
-                "vis.python_runtime found no Vis in this process; install vis-agent "
+                "vis.python.runtime found no Vis in this process; install vis-agent "
                 "or put it on PATH."
             )
         mode = ("--shared",) if shared else ()
@@ -4435,7 +4416,7 @@ class PythonRuntime:
         return self.python("uv", *args, shared=shared)
 
 
-def python_runtime() -> PythonRuntime:
+def _python_runtime() -> PythonRuntime:
     """Return where the Vis that hosts this call keeps its Python.
 
     Use it to start project Python or uv. Do not search `PATH` for `vis-agent`
@@ -4452,7 +4433,7 @@ def python_runtime() -> PythonRuntime:
 
     packages = path("shared_packages")
     if packages is None:
-        raise RuntimeError("vis.python_runtime: the host named no shared packages.")
+        raise RuntimeError("vis.python.runtime: the host named no shared packages.")
     return PythonRuntime(
         launcher=tuple(str(part) for part in found.get("launcher") or ()),
         python_executable=path("python_executable"),
@@ -4461,11 +4442,7 @@ def python_runtime() -> PythonRuntime:
     )
 
 
-def log(level, msg):
-    _host.log(str(level), str(msg))
-
-
-def notify(
+def _notify(
     text,
     level="info",
     *,
@@ -4698,7 +4675,7 @@ class Bus:
 bus = Bus()
 
 
-def write_private_file(path: str | PathLike[str], text: str) -> None:
+def _write_private_file(path: str | PathLike[str], text: str) -> None:
     """Replace `path` with `text` in one atomic step, readable only by its owner.
 
     A failure keeps the previous file. A symbolic link writes the file it names.
@@ -5014,7 +4991,7 @@ class ShellFuture(_HostFuture[ShellResult]):
                     self._observe_outcome(self._op("await", timeout_ms=0))
                     return [self]
 
-                _admit(_host_layer().session(session_id), admit)
+                _admit(_host_layer().sessions.get(session_id), admit)
             else:
                 _observe_door(
                     call, self._batch, self, (self._vis_token, {"read": True})
@@ -5138,7 +5115,7 @@ def _shell_answer(raw, *, is_tool=False):
     return ShellFuture(descriptor, _host.shell_task, is_tool=is_tool)
 
 
-def shell(command=_SHELL_UNSET, **options):
+def _shell(command=_SHELL_UNSET, **options):
     """Start a command and return a ShellFuture, or attach by live id.
 
     Use `shell("ls", cwd="src")` or `shell(op="attach", id="build")`.
@@ -5150,7 +5127,7 @@ def shell(command=_SHELL_UNSET, **options):
     return _shell_answer(_host.shell(_shell_options(command, options)))
 
 
-def jailed_shell(command=_SHELL_UNSET, **options):
+def _jailed_shell(command=_SHELL_UNSET, **options):
     """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
     return _shell_answer(
         _host.jailed_shell(_shell_options(command, options, jailed=True))
@@ -5226,7 +5203,7 @@ fs = _Fs()
 
 
 class Answer:
-    # The outcome of `vis.ask(...)`. Truthy only when the human submitted.
+    # The outcome of `vis.views.ask(...)`. Truthy only when the human submitted.
     # `values` is keyed by each field's `name` and always carries every field; a
     # `password` field holds an opaque `vis-secret:` handle, never plaintext.
     def __init__(self, raw):
@@ -5251,7 +5228,7 @@ class Answer:
 
     def reveal(self, name):
         # Plaintext behind a password field's handle — trusted side only.
-        return reveal(self.values.get(str(name)))
+        return _reveal(self.values.get(str(name)))
 
     def __repr__(self):
         return (
@@ -5263,7 +5240,7 @@ class Answer:
 def _validator_arity(fn):
     # How a validator wants to be CALLED: 2 for (value, every value), 1 for the
     # value alone, and None when it can take neither. The shape is judged here,
-    # at `vis.ask`, instead of blowing up in front of the human on submit - a
+    # at `vis.views.ask`, instead of blowing up in front of the human on submit - a
     # `lambda: None` is a bug in the extension, not a bad answer.
     import inspect
 
@@ -5395,7 +5372,7 @@ def _field_specs(nodes, validators):
         spec = {str(k): v for k, v in f.items()}
         kind = spec.get("type")
         if complaint := _contracts.form_kind_error(kind, f"{path}/type"):
-            raise ValueError(f"vis.ask() does not take {kind} nodes: {complaint}")
+            raise ValueError(f"vis.views.ask() does not take {kind} nodes: {complaint}")
         checks = spec.pop("validate", None)
         if checks is not None:
             name = str(spec.get("name") or spec.get("id") or "").strip()
@@ -5421,10 +5398,10 @@ def _request_spec(title, nodes, options, validators):
     return request
 
 
-def ask(title, nodes, **options):
+def _ask(title, nodes, **options):
     # Pause and ask the human for typed values, then BLOCK until they answer.
     #
-    #   answer = vis.ask('Deploy', [
+    #   answer = vis.views.ask('Deploy', [
     #       {'name': 'env', 'label': 'Target', 'type': 'select',
     #        'description': 'Where this deploy lands.',
     #        'options': ['staging', 'prod'], 'is_required': True},
@@ -5516,7 +5493,7 @@ def ask(title, nodes, **options):
 # refused request, and every other key stays the snake_case spelling `ask`
 # documents.
 #
-#   answer = vis.ask('Deploy', [
+#   answer = vis.views.ask('Deploy', [
 #       vis.ui.heading('Target'),
 #       vis.ui.paragraph('Staging pages nobody.'),
 #       vis.ui.flex(vis.ui.select('env', ['staging', 'prod'], label='Where',
@@ -5527,7 +5504,7 @@ def ask(title, nodes, **options):
 #   ])
 #
 # A builder is a plain dict, so a form stays printable and can be assembled in a
-# loop. Nothing here talks to the host: a builder shapes a dict, and `vis.ask`
+# loop. Nothing here talks to the host: a builder shapes a dict, and `vis.views.ask`
 # is what carries it to the engine that judges it.
 
 
@@ -5747,7 +5724,7 @@ def _ui_paragraph(text, live_text=None, *, is_growing=None, **spec):
     return {"type": "paragraph", "text": str(text), **growth}
 
 
-def reveal(handle):
+def _reveal(handle):
     # Resolve an opaque `vis-secret:` handle to its plaintext, or None when the
     # handle is unknown or already forgotten. Never log or return the result.
     if not handle:
@@ -5755,7 +5732,7 @@ def reveal(handle):
     return _host.reveal_secret(str(handle))
 
 
-def forget(handle):
+def _forget(handle):
     # Drop the plaintext behind a handle as soon as it is no longer needed.
     if not handle:
         return False
@@ -5763,7 +5740,7 @@ def forget(handle):
 
 
 # -- Attachments ----------------------------------------------------------------
-# ONE implementation of the five attachment verbs. It serves `vis.attach` of an
+# ONE implementation of the five attachment verbs. It serves `vis.attachments.create` of an
 # extension, the `attach` of `py3` and the host outside Vis. Only
 # the host door differs. The engine owns each rule that needs the bytes: the media
 # type, the kind, the size limit and the audience of a document.
@@ -5967,7 +5944,7 @@ def _attachment_verbs(host, *, present=None, app_door=None):
         `LiveAttachment` handle. The app row from `list_attachments()` answers a handle
         for that app again. An app takes the hooks `on_event` and `on_reload`.
         `on_event(event)` runs for each human change, submit, activate or shortcut,
-        as with `vis.live`. `on_reload(app)` runs after a reload of the extension
+        as with `vis.views.live`. `on_reload(app)` runs after a reload of the extension
         disconnected the app: it opens the app with its key again. It is a function at
         module level, because Vis finds it by its name in the new code. `app` has
         `key`, `view_id`, `session_id`, `workspace_root` and `project_root`.
@@ -6089,61 +6066,9 @@ def _attachment_verbs(host, *, present=None, app_door=None):
     return attach, list_attachments, get_attachment, read_attachment, show_attachment
 
 
-attach, list_attachments, get_attachment, read_attachment, show_attachment = (
+_attach, _list_attachments, _get_attachment, _read_attachment, _show_attachment = (
     _attachment_verbs(lambda: _host)
 )
-
-
-def read_session(
-    target=None,
-    *,
-    view="index",
-    turn=None,
-    iteration=None,
-    block=None,
-    offset=None,
-    limit=None,
-):
-    """Read one session view, as in the sandbox.
-
-    Pass a bare id, a unique prefix or a copied `vis_session_id#<uuid>` marker.
-    With no target, read the current session. Select `index`, `blocks`,
-    `diagnosis`, `usage`, `council`, `events` or `full`. Positions start at 1.
-    With the default view, pass `turn=N` to read one turn's request, final
-    answer, and iteration summaries. Use the `blocks` view to read its blocks.
-    For answers and stdout, `offset` and `limit` count Unicode characters.
-    Select one block with `turn`, `iteration`, and `block`. Set `limit` to its
-    `stdout_chars` to get the entire output. Filter the output before you print.
-    Continue with `answer_next_offset`, `stdout_next_offset`, or `next_offset`.
-    A continuation is None at the end. Unsupported selectors return an error.
-    """
-    return _host.read_session(
-        {
-            "target": None if target is None else str(target),
-            "view": view,
-            "turn": turn,
-            "iteration": iteration,
-            "block": block,
-            "offset": offset,
-            "limit": limit,
-        }
-    )
-
-
-def list_sessions(search=None, *, limit=50, cursor=None):
-    """Read one page of sessions, as in the sandbox.
-
-    Use `search` for the TUI and app search order. Pass the last row's `id`
-    as `cursor` to continue with the same search. A page shorter than `limit`
-    is the last page. An unknown cursor raises an error.
-    """
-    return _host.list_sessions(
-        {
-            "search": None if search is None else str(search),
-            "limit": limit,
-            "cursor": None if cursor is None else str(cursor),
-        }
-    )
 
 
 # -- Live views ---------------------------------------------------------------
@@ -6152,7 +6077,7 @@ def list_sessions(search=None, *, limit=50, cursor=None):
 # surface repaints, and the extension carries straight on. The human watches it
 # move and may stop it; the model reads the finished picture as DATA.
 #
-#   with vis.live('CI', [vis.ui.status('now', 'Polling'),
+#   with vis.views.live('CI', [vis.ui.status('now', 'Polling'),
 #                        vis.ui.table('jobs', columns=[vis.ui.table.column('job', 'Job'),
 #                                                   vis.ui.table.column('state', 'State')])]) as view:
 #       for job in poll():
@@ -7197,7 +7122,7 @@ class _ChangeFuture(_HostFuture[str]):
 class LiveView:
     """A live view the human WATCHES, driven by the extension that opened it.
 
-    `vis.live(...)` mounts one and answers this handle. Nodes are addressed by id, as
+    `vis.views.live(...)` mounts one and answers this handle. Nodes are addressed by id, as
     `view['jobs']` or `view.node('jobs')`, and each answers the typed handle its own
     type declares. The view-level shortcuts (`view.status(...)`, `view.log(...)`,
     `view.row(...)`) resolve to the one node of that type. When the view holds several
@@ -7640,7 +7565,7 @@ class LiveView:
     def on_event(self, callback):
         """Call `callback(event)` for each event that `events()` reads.
 
-        A panel view opened with `vis.live(..., on_event=...)` gets its
+        A panel view opened with `vis.views.live(..., on_event=...)` gets its
         events from the host instead. Each one runs as an extension callback with
         the view session bound, also when no extension code waits on the view.
         Returns the callback, so you can use this method as a decorator.
@@ -8136,13 +8061,13 @@ def _app_hook_function(ref, scope):
 class LiveAttachment(LiveView):
     """An app: a live view that is attached to the session and keeps its state.
 
-    `vis.attach(vis.ui.app(title, *nodes))` opens one and answers this handle. The app
+    `vis.attachments.create(vis.ui.app(title, *nodes))` opens one and answers this handle. The app
     stays in the session after the call returns, also across gateway restarts. People
     use it in the TUI and in the Companion app with the same `vis.ui` components. They
     save drafts, and each Send gives a receipt in `submissions()`. The owner answers
     with `reply(...)` and moves a receipt with `set_status(...)`.
 
-    `id` is the app identity. `vis.attach(row)` with the app row from
+    `id` is the app identity. `vis.attachments.create(row)` with the app row from
     `list_attachments()` answers a new handle for the same app, also after a restart.
 
     An app has two hooks. `on_event(event)` gets each event of a person. In an
@@ -8492,12 +8417,12 @@ def _merge_append(earlier, op):
     return True
 
 
-def live(title, nodes, placement=None, key=None, on_event=None, **options):
+def _live(title, nodes, placement=None, key=None, on_event=None, **options):
     """Open a live view and answer the handle that drives it.
 
     View options: description, source, session_id, channel_ids, plus `flush_ms`
     for the batching window. EVERY key is a snake_case string, exactly as
-    `vis.ask` documents. There is no cancellable flag: a human can always stop
+    `vis.views.ask` documents. There is no cancellable flag: a human can always stop
     watching, and the verdict says they did (`is_from_human`) and why (`note`).
 
     `placement` is `inline` (the default), `attachment` (an app, which answers a
@@ -8510,7 +8435,7 @@ def live(title, nodes, placement=None, key=None, on_event=None, **options):
     The view is mounted at once and nothing blocks — use it as a context
     manager so it closes itself:
 
-        with vis.live('Deploy', [vis.ui.steps('plan', steps=[...])]) as view:
+        with vis.views.live('Deploy', [vis.ui.steps('plan', steps=[...])]) as view:
             view['plan'].set('build', tone='running')
 
     Closing answers the verdict: `is_completed`, `reason`, the finished picture
@@ -9386,7 +9311,7 @@ testing = _Testing()
 # -- Live view builders -------------------------------------------------------
 # One helper per node type, and the ID IS POSITIONAL because every op an
 # extension writes later addresses that id. A builder is a plain dict: nothing
-# here talks to the host, and `vis.live` is what carries it to the engine that
+# here talks to the host, and `vis.views.live` is what carries it to the engine that
 # judges it.
 #
 # Forms and live views use the same layout builders. A live view uses the
@@ -10111,9 +10036,9 @@ def _ui_app(
     is_persistent=None,
     **options,
 ):
-    """An app declaration for `vis.attach`: a live view that stays in the session.
+    """An app declaration for `vis.attachments.create`: a live view that stays in the session.
 
-    The nodes are the same components as in `vis.live`, plus `diff` and `thread`.
+    The nodes are the same components as in `vis.views.live`, plus `diff` and `thread`.
     `key` makes the app adoptable: its owner can open the same key again later.
     `shortcuts` is a list of `vis.ui.app.shortcut(...)` values, at most 32.
     `header` is a list of at most 8 nodes with ids that the app header shows, in
@@ -10129,7 +10054,7 @@ def _ui_app(
     that have different keys and are one app for the person: they then share one
     pair of settings. The default is the `key`.
     `scope="global"` makes an app of no session, which people open from its
-    icon in the Companion header or from `C-x b o` in the TUI. An SDK program opens one with `client.attach_app(...)`,
+    icon in the Companion header or from `C-x b o` in the TUI. An SDK program opens one with `client.apps.attach(...)`,
     and an extension opens one from the `open` function of its `vis.GlobalApp`.
     It needs a `key`. `is_persistent=False` lets a
     global app end at a gateway restart; by default it comes back.
@@ -10505,7 +10430,7 @@ class _CanvasUI:
 class _UI:
     """Components for live views and forms.
 
-    `vis.live` and `vis.ask` take the same components, so one input or layout
+    `vis.views.live` and `vis.views.ask` take the same components, so one input or layout
     works in both. Each builder returns plain data and talks to no host.
     """
 
@@ -10566,3 +10491,261 @@ class _UI:
 
 
 ui = _UI()
+
+
+# -- Namespaces ---------------------------------------------------------------
+# The top level of this module holds namespaces and types, and no function.
+# A plural namespace is a set of records that have ids: `sessions`, `models`,
+# `tools`, `views`, `attachments`, `shells`, `secrets`. A singular namespace is the one thing of
+# its owner, or a channel that only sends: `extension`, `ctx`, `hook`, `slash`,
+# `log`, `notice`, `activity`.
+
+
+class _ExtensionNamespace:
+    """Declare this extension: its registration, its methods and its sequences."""
+
+    register = staticmethod(_register_extension)
+    sequence = staticmethod(_sequence)
+
+    def __init__(self) -> None:
+        # An instance attribute keeps the overloads of `_method` for a type checker.
+        self.method = _method
+
+
+extension = _ExtensionNamespace()
+
+
+class _ActivityNamespace:
+    """The activity row of the current call."""
+
+    publish = staticmethod(_publish_activity)
+
+
+activity = _ActivityNamespace()
+
+
+class _AttachmentsNamespace:
+    """The attachments of the session: store one, list them, and read or show one."""
+
+    create = staticmethod(_attach)
+    list = staticmethod(_list_attachments)
+    get = staticmethod(_get_attachment)
+    read = staticmethod(_read_attachment)
+    show = staticmethod(_show_attachment)
+
+
+attachments = _AttachmentsNamespace()
+
+
+class _ViewsNamespace:
+    """Views for the person: `ask` shows a form and waits, `live` shows a live view."""
+
+    ask = staticmethod(_ask)
+    live = staticmethod(_live)
+
+
+views = _ViewsNamespace()
+
+
+def _notice_level(level: str) -> Any:
+    def show(
+        text,
+        *,
+        title: str | None = None,
+        duration_ms: int | None = None,
+        notice_id: str | None = None,
+        scope: str | None = None,
+    ) -> None:
+        _notify(
+            text,
+            level,
+            title=title,
+            duration_ms=duration_ms,
+            notice_id=notice_id,
+            scope=scope,
+        )
+
+    show.__name__ = show.__qualname__ = level
+    show.__doc__ = f"Show one `{level}` toast. `vis.notice` gives the options."
+    return staticmethod(show)
+
+
+class _NoticeNamespace:
+    """Show one toast in the terminal and the Companion app.
+
+    The method is the level: `info`, `success`, `warn` or `error`. `title` adds one
+    bold line of at most 120 characters. `duration_ms`, from 1000 to 60000, sets how
+    long the toast shows on screen; without it, the client chooses by level. A later
+    call with the same `notice_id` replaces the toast, for example "Deploying" with
+    "Deployed". `scope="session"` shows the toast only in the session of the call.
+    When no client shows that session, the toast waits until a client opens it.
+    `scope="global"` shows it now in every open session. Without a scope, a call for
+    a session is a session toast, else a global toast. A value outside these bounds
+    raises an error.
+    """
+
+    info = _notice_level("info")
+    success = _notice_level("success")
+    warn = _notice_level("warn")
+    error = _notice_level("error")
+
+
+notice = _NoticeNamespace()
+
+
+def _log_level(level: str) -> Any:
+    def write(msg) -> None:
+        _host.log(level, str(msg))
+
+    write.__name__ = write.__qualname__ = level
+    write.__doc__ = f"Write `msg` to the Vis log at the `{level}` level."
+    return staticmethod(write)
+
+
+class _LogNamespace:
+    """Write one line to the Vis log. The method is the level."""
+
+    trace = _log_level("trace")
+    debug = _log_level("debug")
+    info = _log_level("info")
+    warn = _log_level("warn")
+    error = _log_level("error")
+
+
+log = _LogNamespace()
+
+
+def _refuse_shell_op(name: str, options: dict[str, Any]) -> None:
+    if "op" in options:
+        raise TypeError(f"vis.shells.{name} takes no `op`; use vis.shells.attach(id).")
+
+
+def _shells_start(command, **options):
+    """Start a command and return a ShellFuture.
+
+    Use `vis.shells.start("ls", cwd="src")`. Use `snapshot()` for current process
+    state, `logs()` to read output, and `type()` to send input. The Future's fields
+    give the start or final result. Use `await sh` for the final ShellResult. Use
+    `asyncio.wait` or `concurrent.futures.wait` to wait for a limit without
+    cancelling the process.
+    """
+    _refuse_shell_op("start", options)
+    return _shell(command, **options)
+
+
+def _shells_jailed(command, **options):
+    """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
+    _refuse_shell_op("jailed", options)
+    return _jailed_shell(command, **options)
+
+
+def _shells_attach(id, *, is_jailed=False):
+    """Return the ShellFuture of the live shell `id`.
+
+    A shell answers only to the door that started it. Pass `is_jailed=True` for
+    a shell from `vis.shells.jailed`.
+    """
+    return (_jailed_shell if is_jailed else _shell)(op="attach", id=id)
+
+
+class _ShellsNamespace:
+    """Processes that this extension starts, each with an id."""
+
+    start = staticmethod(_shells_start)
+    jailed = staticmethod(_shells_jailed)
+    attach = staticmethod(_shells_attach)
+
+
+shells = _ShellsNamespace()
+
+
+class _SlashNamespace:
+    """The answer that a slash command returns."""
+
+    ok = staticmethod(_ok)
+    err = staticmethod(_err)
+
+
+slash = _SlashNamespace()
+
+
+class _HookNamespace:
+    """The decision that a hook returns. None allows the call."""
+
+    block = staticmethod(_block)
+    repair = staticmethod(_repair)
+    env = staticmethod(_with_env)
+
+
+hook = _HookNamespace()
+
+
+class _WorkspaceNamespace:
+    """The workspace of the current call."""
+
+    root = staticmethod(_workspace_root)
+    files = staticmethod(_workspace_files)
+
+
+class _ProjectNamespace:
+    """The project of the current call."""
+
+    root = staticmethod(_project_root)
+
+
+class _EnvNamespace:
+    """Environment variables: `host` reads a declared one, `call` those of this call."""
+
+    host = staticmethod(_host_env)
+    call = staticmethod(_call_env)
+
+
+class _CtxNamespace:
+    """Facts about the current call."""
+
+    workspace = _WorkspaceNamespace()
+    project = _ProjectNamespace()
+    env = _EnvNamespace()
+    provider = staticmethod(_tool_call_provider)
+    is_detached = staticmethod(_is_detached)
+
+
+ctx = _CtxNamespace()
+
+
+class _PythonNamespace:
+    """The Python of the project that this extension serves."""
+
+    environment = staticmethod(_python_environment)
+    dependency_sync = staticmethod(_python_dependency_sync)
+    runtime = staticmethod(_python_runtime)
+
+
+python = _PythonNamespace()
+
+
+class _SecretsNamespace:
+    """Secrets behind `vis-secret:` handles, and private files."""
+
+    reveal = staticmethod(_reveal)
+    forget = staticmethod(_forget)
+    write_file = staticmethod(_write_private_file)
+
+
+secrets = _SecretsNamespace()
+
+
+class _ModelsNamespace:
+    """The models that Vis can run."""
+
+    @staticmethod
+    def list(*, provider: str | None = None, is_available: bool | None = None):
+        """Return the `Model` records that the model pickers show, in picker order.
+
+        The filters are those of `blockether.vis.engine.Models.list`. A thread of your extension
+        can also call it.
+        """
+        return _host_layer().models.list(provider=provider, is_available=is_available)
+
+
+models = _ModelsNamespace()

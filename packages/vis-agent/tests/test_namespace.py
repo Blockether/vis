@@ -63,7 +63,7 @@ def test_extension_is_the_api_module_not_a_facade():
     extension = importlib.import_module("blockether.vis.extension")
     assert isinstance(extension, types.ModuleType)
     assert extension.Extension.__module__ == extension.__name__
-    assert extension.register_extension.__module__ == extension.__name__
+    assert extension.extension.register.__module__ == extension.__name__
 
 
 @pytest.mark.parametrize(

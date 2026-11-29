@@ -62,7 +62,7 @@ def after_step(call):
     key = _journal_key(session_id) if session_id else None
     if not key:
         return
-    root = vis.workspace_root()
+    root = vis.ctx.workspace.root()
     args = call.get("args")
     RECORDER.record(
         key,
@@ -89,7 +89,7 @@ def _call(tool, verb, **arguments):
 
 
 def _ask(request, model):
-    return vis.run_session(request, response_model=model, is_child=True)
+    return vis.sessions.create(is_child=True).run(request, response_model=model)
 
 
 def _key(journal):
@@ -124,7 +124,7 @@ def reopen(app):
     session_id = str(app.get("session_id") or "")
     if not session_id or _journal_key(session_id) != session_id:
         return
-    journal = RECORDER.journal(session_id, vis.workspace_root())
+    journal = RECORDER.journal(session_id, vis.ctx.workspace.root())
     # Another root of this session has another key, and its own app.
     if app.get("key") == _key(journal):
         _app(session_id, journal).open()
@@ -137,11 +137,11 @@ def open_review(app):
     """
     session_id = str(app.get("session_id") or "")
     if session_id and _journal_key(session_id) == session_id:
-        journal = RECORDER.journal(session_id, vis.workspace_root())
+        journal = RECORDER.journal(session_id, vis.ctx.workspace.root())
         _app(session_id, journal).open()
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-review",
         description="Review what a session changed: a journal of every block, diffs, checks, an AI review and undo.",

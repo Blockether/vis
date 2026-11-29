@@ -166,7 +166,7 @@ class StdioEngineClient(EngineClient):
     after the first download or an SDK update. The engine then prepares the installed
     Python extensions for its embedded Python: it installs their dependencies and
     compiles them. A project with its own extensions can need this once too. So
-    `create_session` waits up to `startup_timeout`.
+    `sessions.create` waits up to `startup_timeout`.
 
     ```python
     from blockether.vis.engine import Agent, StdioEngineClient
@@ -205,7 +205,7 @@ class StdioEngineClient(EngineClient):
             isinstance(arg, str) and arg for arg in self._command
         ):
             raise ValueError("executable must be a nonempty argv sequence")
-        self._root = self.session_options(os.fspath(root))["root"]
+        self._root = self._session_options(os.fspath(root))["root"]
         self._startup_timeout = _duration(startup_timeout)
         self._process = None
         self._home = None
@@ -217,7 +217,7 @@ class StdioEngineClient(EngineClient):
         # The stdio frames carry no request ids, so only one exchange can be in flight.
         self._exchange = threading.RLock()
 
-    def session_options(self, project=".") -> SessionOptions:
+    def _session_options(self, project=".") -> SessionOptions:
         """Resolve an existing local directory before the caller changes directory."""
         path = Path(project).resolve(strict=True)
         if not path.is_dir():
@@ -373,7 +373,7 @@ class StdioEngineClient(EngineClient):
         """Wait for the first session up to the startup deadline of the client."""
         return max(self.timeout, self._startup_timeout) if timeout is None else timeout
 
-    def session(self, sid):
+    def _session(self, sid):
         return _LocalSession(self, sid)
 
     def _job_events(self, route, job_id, event_name, snapshot, **options):

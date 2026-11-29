@@ -1175,7 +1175,7 @@
                                                                    :tool-event tool-event}))))
                                     r (let [activity-env (assoc environment
                                                            ;; #507: the provider that sent this tool call, for
-                                                           ;; `vis.tool_call_provider()`. Only the served route
+                                                           ;; `vis.ctx.provider()`. Only the served route
                                                            ;; counts: no fallback to the selected model.
                                                            :tool-call/provider
                                                            (when-some [id (:routed/provider-id ask-result)]

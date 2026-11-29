@@ -277,7 +277,9 @@ def vis_projects():
 class BoardApp:
     """Show one person's view of the boards of all projects."""
 
-    def __init__(self, *, home=None, opener=vis.attach, projects=vis_projects):
+    def __init__(
+        self, *, home=None, opener=vis.attachments.create, projects=vis_projects
+    ):
         self.home = home
         self.opener = opener
         self.projects = projects

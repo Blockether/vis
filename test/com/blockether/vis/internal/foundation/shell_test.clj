@@ -3430,7 +3430,7 @@
 
 (defdescribe
   jailed-shell-grants-test
-  ;; A language pack spawns its runtime through `vis.jailed_shell` and then has to talk
+  ;; A language pack spawns its runtime through `vis.shells.jailed` and then has to talk
   ;; to it. The pty a shell child runs under cannot carry the pack's JSON protocol, so
   ;; the pack creates a rendezvous endpoint of its own and hands the child that ONE
   ;; path — `allow_read_write` for a FIFO, `unix_connect` for a socket — instead of

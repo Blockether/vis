@@ -37,9 +37,9 @@ examples use it.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the brand | `client.web_brand()` | `client.routes.get_web_brand()` |
-| Set the brand | `client.set_web_brand(...)` | `client.routes.put_web_brand(body=...)` |
-| Remove the brand | `client.clear_web_brand()` | `client.routes.delete_web_brand()` |
+| Read the brand | `client.brand.get()` | `client.routes.get_web_brand()` |
+| Set the brand | `client.brand.set(...)` | `client.routes.put_web_brand(body=...)` |
+| Remove the brand | `client.brand.clear()` | `client.routes.delete_web_brand()` |
 
 </div>
 
@@ -60,7 +60,7 @@ A set replaces the whole brand. A key that you omit goes back to the Vis default
 <div data-variant="python">
 
 ```python
-brand = client.set_web_brand(
+brand = client.brand.set(
     name="Acme",
     logo="https://acme.example/logo.svg",
     href="https://acme.example",
@@ -107,9 +107,9 @@ theme does not have.
 <div data-variant="python">
 
 ```python
-brand = client.web_brand()
+brand = client.brand.get()
 links = [*brand.get("links", []), {"icon": "globe", "label": "Status", "href": "https://status.acme.example"}]
-client.set_web_brand(**{**brand, "links": links})
+client.brand.set(**{**brand, "links": links})
 ```
 
 `web_brand()` returns a dictionary with only the keys that are set. An empty dictionary means the
@@ -132,7 +132,7 @@ The answer has only the keys that are set. `{}` means the Vis look. This request
 <div data-variant="python">
 
 ```python
-client.clear_web_brand()
+client.brand.clear()
 ```
 
 </div>

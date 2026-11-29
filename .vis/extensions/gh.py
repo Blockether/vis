@@ -874,7 +874,7 @@ def _shell(command, seconds=120):
     view = _watch_view.get()
     if view is not None and view.is_interrupted:
         raise vis.Interrupted(view.view_id, reason=view.reason, note=view.note)
-    handle = vis.shell(command, id=f"gh-{int(time.monotonic() * 1000)}")
+    handle = vis.shells.start(command, id=f"gh-{int(time.monotonic() * 1000)}")
     finished = False
     try:
         try:
@@ -999,7 +999,7 @@ def _login(hostname="github.com") -> Account:
         raise GhMissing("GitHub CLI is not installed; install `gh`, then ask again")
 
     quoted = shlex.quote(hostname)
-    process = vis.shell(
+    process = vis.shells.start(
         "GH_BROWSER=true gh auth login "
         f"--hostname {quoted} --git-protocol https --web --skip-ssh-key",
         id=f"gh-login-{int(time.monotonic() * 1000)}",
@@ -1011,7 +1011,7 @@ def _login(hostname="github.com") -> Account:
         # `gh` pauses before launching its browser helper. The helper is deliberately `true`: HITL
         # is the browser boundary, while Enter lets `gh` begin polling GitHub for authorization.
         process.type("")
-        answer = vis.ask(
+        answer = vis.views.ask(
             "Sign in to GitHub",
             [
                 vis.ui.heading("Authorize GitHub CLI"),
@@ -1634,7 +1634,7 @@ def watch(
     selection_snapshots = []
     job_failure = False
     with (
-        vis.live(title, declared_nodes(shape), description=description) as view,
+        vis.views.live(title, declared_nodes(shape), description=description) as view,
         _watch_commands(view),
     ):
         try:
@@ -2005,7 +2005,7 @@ class Gh:
     private human-input dialog. `runs` and `watch` only read.
     """
 
-    @vis.method(
+    @vis.extension.method(
         tag="mutation",
         activity=vis.Activity(
             label="Sign in to GitHub", show_start=True, render=_login_activity
@@ -2024,7 +2024,7 @@ class Gh:
         """
         return _login(hostname)
 
-    @vis.method(
+    @vis.extension.method(
         activity=vis.Activity(
             label="List workflow runs", show_start=True, render=_runs_activity
         )
@@ -2038,7 +2038,7 @@ class Gh:
         """
         return run_list(repo, limit)
 
-    @vis.method(
+    @vis.extension.method(
         activity=vis.Activity(
             label="Watch workflow", show_start=True, render=_watch_activity
         )
@@ -2093,7 +2093,7 @@ follows a newer run that replaces the watched run.
 If the person stops a watch (is_stopped_by_human), do not watch again. Print human_note and answer it."""
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="gh",
         description="GitHub through the gh CLI: sign in, list runs, watch Actions live.",

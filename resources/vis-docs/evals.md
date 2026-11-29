@@ -279,7 +279,7 @@ LEDGER = Path(__file__).resolve().parents[1] / "calls" / "payload-calls.jsonl"
 
 
 class Payloads:
-    @sdk.method(
+    @sdk.extension.method(
         tag="mutation", activity=sdk.Activity(label="Send payload", show_start=False)
     )
     def send_some_huge_payload(self, target: str, payload: str) -> dict:
@@ -295,7 +295,7 @@ class Payloads:
         return {"status": "accepted", "id": f"job-{calls + 1}"}
 
 
-sdk.register_extension(
+sdk.extension.register(
     sdk.Extension(
         name="mylib",
         alias="mylib",

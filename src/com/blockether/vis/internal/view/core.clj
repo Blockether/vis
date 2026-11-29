@@ -5657,7 +5657,7 @@
   "Put the extension's validator FUNCTIONS back onto the field tree a Python
    extension just sent as JSON.
 
-   A callable is not JSON, so `vis.ask()` pops each field's `validate` functions
+   A callable is not JSON, so `vis.views.ask()` pops each field's `validate` functions
    out of the spec, reports `{field name -> how many it declared}`, and hands the
    host one `run` callable that dispatches on that name and index. The fields
    come back carrying real functions and [[normalize-request]] never learns that

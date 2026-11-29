@@ -106,7 +106,7 @@
           (spit (io/file source "extension.py")
                 (str "from pathlib import Path\n" "import blockether.vis.extension as vis\n"
                      "import native_sync_shared\nassert native_sync_shared.VALUE == 42\n"
-                     "vis.register_extension(vis.Extension(name='native-sync-example', "
+                     "vis.extension.register(vis.Extension(name='native-sync-example', "
                      "description='Verified shared selection'))\n"
                      "Path(__file__).with_name('imported').write_text('loaded')\n"))
           (let [listed (invoke [(.getAbsolutePath bin) (str "-Duser.home=" home) "extension" "list"]

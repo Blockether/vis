@@ -152,7 +152,10 @@ def split(request: Request) -> tuple[list[tuple[str, Request, bool]], tuple[Requ
     request = dataclasses.replace(request, headers={name: value for name, value in request.headers.items() if name != "accept-encoding"})
     if scope == "fleet" or not groups:
         return [(MAIN, request, False)], ((request, False) if scope == "fleet" else None)
-    calls = [(shard, dataclasses.replace(request, query=urllib.parse.urlencode([(name, ",".join(tokens) if name == "sids" else value) for name, value in fields])), False) for shard, tokens in groups.items()]
+    calls = [
+        (shard, dataclasses.replace(request, query=urllib.parse.urlencode([(name, ",".join(tokens) if name == "sids" else value) for name, value in fields])), False)
+        for shard, tokens in groups.items()
+    ]
     if scope != "both":
         return calls, None
     feed = dataclasses.replace(request, query=urllib.parse.urlencode([(name, "fleet" if name == "scope" else value) for name, value in fields if name != "sids"]))

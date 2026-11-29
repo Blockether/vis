@@ -13,7 +13,7 @@ import pytest
 from blockether.vis import activity, engine, extension, extension_package, views
 
 
-@pytest.mark.parametrize("owner", [extension.method])
+@pytest.mark.parametrize("owner", [extension.extension.method])
 def test_reference_examples_execute_without_host_or_network(owner, monkeypatch):
     source = inspect.getdoc(owner)
     examples = re.findall(r"```python\n(.*?)\n```", source, re.S)

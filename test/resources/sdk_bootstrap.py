@@ -55,7 +55,7 @@ def test_explicit_extension_host_is_not_reused_by_sandbox(source):
         declare_env=lambda _: "{}", state_get=lambda key: "trusted " + key
     )
     extension = bootstrap(source, host)
-    extension.register_extension(
+    extension.extension.register(
         extension.Extension(name="trusted", description="Explicit host")
     )
     assert extension._registration["spec"]["name"] == "trusted"

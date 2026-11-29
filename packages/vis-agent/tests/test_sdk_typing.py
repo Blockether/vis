@@ -17,7 +17,7 @@ import blockether.vis.extension as vis
 
 def _knows(tag: vis.SymbolTag) -> bool:
     try:
-        vis.method(tag=tag)
+        vis.extension.method(tag=tag)
     except ValueError:
         return False
     return True
@@ -27,7 +27,7 @@ CHECK: vis.SymbolTag = "verification" if _knows("verification") else "observatio
 
 
 def bind(fn, *, tag: vis.SymbolTag = "observation"):
-    return vis.method(tag=tag)(fn)
+    return vis.extension.method(tag=tag)(fn)
 
 
 bind(print, tag=CHECK)
@@ -62,11 +62,11 @@ from blockether.vis.engine._types import TurnRecord
 
 
 def start(client: GatewayClient, project: str, group: str) -> Session:
-    options = client.session_options(project)
+    options = client.sessions.options(project)
     assert_type(options["root"], str)
-    session = client.create_session(**options)
+    session = client.sessions.create(**options)
     session.update(title="Run")
-    return client.create_session(group=group, timeout=30.0, **options)
+    return client.sessions.create(group=group, timeout=30.0, **options)
 
 
 def answer(session: Session) -> str | None:
@@ -192,7 +192,7 @@ def test_setting_value_has_the_type_of_its_default(tmp_path):
 
 
 def test_session_calls_have_known_types_under_pyright_strict(tmp_path):
-    # `create_session(**layer.session_options(project))` is the documented call.
+    # `sessions.create(**layer.sessions.options(project))` is the documented call.
     # It and the turn calls of a session must have no unknown type for a strict
     # caller. Only the wrong argument of the last line is a finding.
     fixture = tmp_path / "session_calls.py"
@@ -231,7 +231,7 @@ def test_event_streams_have_known_types_under_pyright_strict(tmp_path):
 # A raw decoder and a local file manifest have no route schema to name.
 _UNTYPED_RETURNS = {
     ("Response", "json"): "It decodes any JSON body; the route methods name its type.",
-    ("EngineClient", "snapshot_info"): "It reads the manifest of a local file.",
+    ("Sessions", "snapshot"): "It reads the manifest of a local file.",
 }
 
 

@@ -97,7 +97,7 @@ class WatchdogProbe:
         return Observation(self._count, timed_out=True)
 
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="watchdog-probe",
         description="Local extension-lifetime regression probe.",

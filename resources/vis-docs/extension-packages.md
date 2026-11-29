@@ -244,7 +244,7 @@ an error that names both files.
 
 Each extension also gets its own project root, the nearest directory above its file that holds a
 `.vis` directory. In the example, that directory is `repositories/<name>`. Extension code reads it
-with [`vis.project_root()`](extension-api.md#project-root). So the same file works in the workspace
+with [`vis.ctx.project.root()`](extension-api.md#project-root). So the same file works in the workspace
 and in a session that opens the repository directly.
 
 When a nested extension is active, the project rules of the session list the `AGENTS.md` or
@@ -705,7 +705,7 @@ def status_activity(*, phase, result, **_):
     return vis.ActivityPresentation("Check integration status", f"Status: {result[:160]}")
 
 
-vis.register_extension(vis.Extension(
+vis.extension.register(vis.Extension(
     name="einmal",
     description="Company tools.",
     alias="einmal",

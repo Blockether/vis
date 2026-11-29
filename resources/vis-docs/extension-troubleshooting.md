@@ -58,7 +58,7 @@ check the Vis version before you suspect your extension.
 
 ## Already registered
 
-The error `vis.register_extension() may only be called once per file` names the extension that
+The error `vis.extension.register() may only be called once per file` names the extension that
 registered first. Keep one registration, in the entrypoint. If the import of a tool causes the
 error, look for a filename collision. For example, an entry named `demo.py` can shadow an
 imported `demo` package. Rename the entry to `demo_tools.py`.
