@@ -737,10 +737,21 @@ export function MachineRows({
                   aria-expanded={isOnline && renderPanel && isFleet ? isOpen : undefined}
                   aria-controls={isOpen && isFleet ? panelId : undefined}
                 >
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    <Text variant="label" className="truncate">
+                  {/* A machine that does not answer says so in its own name: the name takes
+                      the state ink, and the state follows it in brackets, as a rank does. */}
+                  <span
+                    className={`flex min-w-0 flex-1 items-center gap-2 ${isOnline || isChecking ? '' : hv.textClass}`}
+                  >
+                    <Text variant="label" tone={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
                       {name}
                     </Text>
+                    {!isOnline && (
+                      <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                        <Text variant="meta" tone="inherit">
+                          ({hv.label.toLowerCase()})
+                        </Text>
+                      </span>
+                    )}
                     {isPrimaryMark && (
                       <Text variant="meta" className="shrink-0">
                         (primary)
@@ -753,11 +764,13 @@ export function MachineRows({
                       </Text>
                     )}
                   </span>
-                  <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
-                    <Text variant="meta" tone="inherit">
-                      {hv.state === 'online' ? (hv.ms != null ? `${hv.ms}ms` : '') : hv.label}
-                    </Text>
-                  </span>
+                  {isOnline && hv.ms != null && (
+                    <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                      <Text variant="meta" tone="inherit">
+                        {`${hv.ms}ms`}
+                      </Text>
+                    </span>
+                  )}
                   {isOnline && actionLabel && (
                     <Text variant="meta" className="shrink-0" aria-hidden="true">
                       {actionLabel}

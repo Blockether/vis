@@ -27,10 +27,10 @@ function Fleet({
   return <MachineRows conns={conns} health={health} onPick={() => {}} onRetry={retry} />;
 }
 
-/** What the row says about a machine right now: its latency when online, else the state word. */
+/** What the row says about a machine right now: its latency when online, else the state in brackets. */
 function verdict(container: HTMLElement): string {
   const words = Array.from(container.querySelectorAll('span')).map((s) => s.textContent ?? '');
-  return words.find((t) => /^(\d+ms|Offline|Unauthorized|Checking\u2026)$/.test(t)) ?? '';
+  return words.find((t) => /^(\d+ms|\((offline|unauthorized|checking\u2026)\))$/.test(t)) ?? '';
 }
 
 /** The latency printed beside the address, or '' when the row prints none. */
@@ -103,10 +103,10 @@ describe('a machine that stopped answering while nobody was looking', () => {
     const again = render(<Fleet conns={[conn]} />);
 
     // Before any probe has answered, the honest verdict is that nobody knows.
-    expect(verdict(again.container)).toBe('Checking\u2026');
+    expect(verdict(again.container)).toBe('(checking\u2026)');
     expect(latency(again.container)).toBe('');
     await settle(12_000);
-    expect(verdict(again.container)).toBe('Offline');
+    expect(verdict(again.container)).toBe('(offline)');
   });
 
   it('keeps sweeping while a resumed webview still reports itself hidden', async () => {
@@ -120,7 +120,7 @@ describe('a machine that stopped answering while nobody was looking', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     isAwake = false;
     await settle(30_000);
-    expect(verdict(container)).toBe('Offline');
+    expect(verdict(container)).toBe('(offline)');
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   });
 
