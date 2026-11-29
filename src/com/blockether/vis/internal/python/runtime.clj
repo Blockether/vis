@@ -223,6 +223,25 @@
         (.put environment "UV_DEFAULT_INDEX" index))))
   builder)
 
+(defn- on-path?
+  "Whether the PATH of `environment` holds an executable named `program`."
+  [^java.util.Map environment ^String program]
+  (boolean (some #(.canExecute (io/file % program))
+                 (str/split (str (.get environment "PATH")) (re-pattern File/pathSeparator)))))
+
+(defn- c-compiler!
+  "Give a source build the system C compiler when PATH has no clang. The embedded Python
+   comes from python-build-standalone, which records clang as its compiler; `uv python
+   install` changes that to cc, but the embedded copy keeps it. Without this, a package
+   with C code fails to build on a Linux host that has only gcc. An explicit CC stays."
+  [^ProcessBuilder builder]
+  (let [environment (.environment builder)]
+    (when-not (or (.containsKey environment "CC") (on-path? environment "clang"))
+      (when (on-path? environment "cc") (.put environment "CC" "cc"))
+      (when (and (not (.containsKey environment "CXX")) (on-path? environment "c++"))
+        (.put environment "CXX" "c++"))))
+  builder)
+
 (defn- pycache-prefix
   "The bytecode cache of the embedded Python: `VIS_PYTHON_PYCACHE_PREFIX` or the Vis state."
   []
@@ -780,6 +799,7 @@
          (try (let [builder (doto (ProcessBuilder. ^java.util.List command)
                               (.directory project)
                               uv-index!
+                              c-compiler!
                               bytecode-cache!
                               automatic-environment!
                               (.redirectErrorStream true))]
@@ -1532,6 +1552,7 @@
   (let [builder (doto (ProcessBuilder. ^java.util.List args)
                   (.directory cwd)
                   uv-index!
+                  c-compiler!
                   bytecode-cache!
                   (.inheritIO))]
     (when discard-stdout? (.redirectOutput builder ProcessBuilder$Redirect/DISCARD))
@@ -1547,6 +1568,7 @@
         (.start (doto (ProcessBuilder. ^java.util.List (vec (remove #{"--quiet"} args)))
                   (.directory cwd)
                   uv-index!
+                  c-compiler!
                   bytecode-cache!
                   (.redirectErrorStream true)))
 
@@ -2376,6 +2398,7 @@ else:
    (let [exit (.waitFor (.start (doto (ProcessBuilder. ^java.util.List (into [(bundled-uv!)] args))
                                   (.directory (io/file (System/getProperty "user.dir")))
                                   uv-index!
+                                  c-compiler!
                                   bytecode-cache!
                                   (.inheritIO))))]
      (when (and (zero? exit) (= "sync" (first args))) (stamp-synced-project! args))

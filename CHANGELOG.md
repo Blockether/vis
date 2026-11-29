@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Python extensions: a package with C code now builds on a host that has gcc but no clang, for example Ubuntu. Before, `vis-graphify` failed to install on such a host, because the embedded Python asked for `clang`. When `clang` is not on `PATH` and `CC` is not set, Vis gives uv `CC=cc` and `CXX=c++`.
+
 ## [v0.7.1] - 2026-11-29
 
 ### Changed

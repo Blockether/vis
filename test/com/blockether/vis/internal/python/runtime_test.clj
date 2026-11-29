@@ -1667,3 +1667,25 @@
                           (catch clojure.lang.ExceptionInfo e
                             (when (= ::python-runtime/invalid-dependency-sync (:type (ex-data e)))
                               ::invalid)))))))))
+
+(defn- compiler-environment
+  "The CC and CXX that `c-compiler!` gives a uv process whose PATH holds only `programs`."
+  [programs extra]
+  (let [bin (temp-dir "vis-cc-path")
+        builder (ProcessBuilder. ^java.util.List ["uv"])
+        environment (.environment builder)]
+    (doseq [program programs]
+      (doto (io/file bin program) (spit "#!/bin/sh\n") (.setExecutable true)))
+    (.clear environment)
+    (.put environment "PATH" (str bin))
+    (doseq [[k v] extra] (.put environment k v))
+    (#'python-runtime/c-compiler! builder)
+    (select-keys (into {} environment) ["CC" "CXX"])))
+
+(defdescribe
+  c-compiler-test
+  (it "builds C code with cc on a host without clang, as uv-installed Pythons do"
+    (expect (= {"CC" "cc" "CXX" "c++"} (compiler-environment ["cc" "c++"] {}))))
+  (it "keeps the recorded clang when PATH has it, and keeps an explicit CC"
+    (expect (= {} (compiler-environment ["clang" "cc" "c++"] {})))
+    (expect (= {"CC" "gcc-14"} (compiler-environment ["cc" "c++"] {"CC" "gcc-14"})))))
