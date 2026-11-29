@@ -135,6 +135,11 @@ def test_attached_shell_wait_for_does_not_request_cancellation(timeout):
     asyncio.run(check())
 
 
+# The observer waits 20 ms to 250 ms between ticks, so a 205 ms window holds 1 to 4 ticks.
+# One door call for each task gives 32 calls or more.
+_TICK_SPREAD = 4
+
+
 def test_idle_shell_door_calls_do_not_grow_with_task_count():
     import time
 
@@ -174,7 +179,7 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
         return count
 
     counts = [measure(size) for size in (1, 8, 32)]
-    assert min(counts) > 0 and max(counts) - min(counts) <= 1, counts
+    assert min(counts) > 0 and max(counts) - min(counts) <= _TICK_SPREAD, counts
 
 
 def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
@@ -209,7 +214,7 @@ def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
         return count
 
     counts = [measure(size) for size in (1, 8, 32)]
-    assert min(counts) > 0 and max(counts) - min(counts) <= 1, counts
+    assert min(counts) > 0 and max(counts) - min(counts) <= _TICK_SPREAD, counts
 
 
 def test_changed_waits_without_cancelling_and_keeps_the_first_transition(live_host):
