@@ -2656,7 +2656,7 @@ class Turn:
 class Attachment:
     """One file that the agent attached in a turn.
 
-    Returned by `SessionAttachments.list` and `Turn.attachments`. The record holds
+    Returned by `SessionAttachments.list`. The record holds
     metadata only: `read` downloads the bytes and `text` decodes them. `index`
     is the position of the file in the iteration `iteration_id`, the address
     that `SessionAttachments.read` takes. `version` counts from 1 and grows

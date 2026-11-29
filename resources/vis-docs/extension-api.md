@@ -1898,7 +1898,7 @@ def start_review(path: str) -> str:
   also `response_model`. Without `response_model`, check the `status` of the turn.
 - `vis.speech` speaks text, transcribes audio, and adds, changes, or removes voices. It has the
   methods of `client.speech` in the [Speech API](speech-api.md#use-speech-in-an-extension).
-  A call that changes a voice, speaks or transcribes needs a bound session.
+  A call that changes a voice, speaks, transcribes, or prepares a model needs a bound session.
 
 Each turn of a new session costs model tokens. [Choose the model of a
 session](sessions-api.md#choose-the-model-of-a-session) shows the model list with prices and

@@ -243,6 +243,8 @@ class Narrator:
 
 `vis.speech` has the same methods as `client.speech`. Add, change, or remove voices only while a
 tool call runs. Background work of an extension can list voices, speak, and transcribe.
+A call that speaks, transcribes, prepares a model, or changes a voice needs a bound session.
+Without one, the host refuses it.
 
 </div>
 
