@@ -2446,15 +2446,6 @@ export function SessionsScreen({
             <span>Reading sessions...</span>
           </footer>
         )}
-        {/* THE DESK'S OWN FOOTER shows one key: `C-x p` opens the palette, and the palette
-            finds every command, search included. The header glass also shows the search key.
-            The list shows the session counts, so the footer does not show them again. */}
-        {isDesk && (
-          <footer className="flex items-center justify-center gap-1.5 border-t border-edge-strong bg-panel-2 px-4 py-1.5 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint">
-            <kbd className="border border-field-edge px-1 font-mono text-chip normal-case">C-x p</kbd>
-            Commands
-          </footer>
-        )}
       </div>
 
       {projectFolder && folderMachine && (
