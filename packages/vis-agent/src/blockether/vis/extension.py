@@ -74,7 +74,13 @@ from typing import (
 )
 
 from blockether.vis._task_future import _HostFuture
-from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+from blockether.vis._wire import (
+    JSONInput,
+    JSONValue,
+    _DoorRequest,
+    _LazyModule,
+    _SignalWire,
+)
 
 __all__ = [
     "Activity",
@@ -116,6 +122,8 @@ __all__ = [
     "ImageNode",
     "Input",
     "Interrupted",
+    "JSONInput",
+    "JSONValue",
     "Keybinding",
     "Link",
     "ListNode",
@@ -135,7 +143,6 @@ __all__ = [
     "ProviderAPIStyle",
     "ProviderCredential",
     "ProviderError",
-    "ProviderJSON",
     "ProviderLimit",
     "ProviderLimitKind",
     "ProviderLimitPrecision",
@@ -582,14 +589,7 @@ class _KeybindingRules(TypedDict):
     group: _LabelKeyRule
 
 
-class _SignalWire(TypedDict):
-    topic: str
-    data_json: str
-    scope: str
-    published_at_ms: int
-
-
-_ShellBatch = Sequence[tuple[object, Mapping[str, JSONValue]]]
+_ShellBatch = Sequence[_DoorRequest]
 
 
 class _LocalShellDescriptor(TypedDict):
@@ -4160,15 +4160,6 @@ class Grant:
 
 
 # Provider vocabularies are pinned to the canonical provider/config JSON in tests.
-ProviderJSON: TypeAlias = (
-    str
-    | int
-    | float
-    | bool
-    | None
-    | Mapping[str, "ProviderJSON"]
-    | Sequence["ProviderJSON"]
-)
 ProviderAPIStyle: TypeAlias = Literal[
     "anthropic",
     "anthropic-messages",
@@ -4272,8 +4263,8 @@ def _provider_number(
 
 
 def _provider_mapping(
-    value: Mapping[str, ProviderJSON] | None, name: str, headers: bool = False
-) -> Mapping[str, ProviderJSON] | None:
+    value: Mapping[str, JSONInput] | None, name: str, headers: bool = False
+) -> Mapping[str, JSONInput] | None:
     if value is None:
         return None
     if not isinstance(value, Mapping):
@@ -4304,7 +4295,7 @@ def _provider_rows(
     return tuple(value)
 
 
-def _provider_wire(value: object) -> ProviderJSON:
+def _provider_wire(value: object) -> JSONInput:
     if isinstance(value, _ProviderValue):
         return value.to_wire()
     if isinstance(value, (tuple, list)):
@@ -4316,9 +4307,9 @@ class _ProviderValue:
     __slots__ = ()
     __dataclass_fields__: ClassVar[dict[str, Any]]  # Each subclass is a dataclass.
 
-    def to_wire(self) -> dict[str, ProviderJSON]:
+    def to_wire(self) -> dict[str, JSONInput]:
         """Return fresh host data. Declared optional fields are omitted, not null."""
-        value: dict[str, ProviderJSON] = {
+        value: dict[str, JSONInput] = {
             f.name: _provider_wire(getattr(self, f.name))
             for f in fields(self)
             if f.name != "extra" and getattr(self, f.name) is not None
@@ -4340,9 +4331,9 @@ class ProviderPreset(_ProviderValue):
     default_models: Sequence[str] = ()
     responses_path: str | None = None
     llm_headers: Mapping[str, str] | None = field(default=None, repr=False)
-    extra_body: Mapping[str, ProviderJSON] | None = None
+    extra_body: Mapping[str, JSONInput] | None = None
     is_hidden: bool | None = None
-    extra: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
+    extra: Mapping[str, JSONInput] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _provider_text(self.base_url, "base_url")
@@ -4403,7 +4394,7 @@ class ProviderStatus(_ProviderValue):
     base_url: str | None = None
     label: str | None = None
     config_path: str | None = None
-    extra: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
+    extra: Mapping[str, JSONInput] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _provider_bool(self.is_authenticated, "is_authenticated")
@@ -4432,7 +4423,7 @@ class ProviderModel(_ProviderValue):
     context: int | None = None
     is_tool_calls_supported: bool | None = None
     is_vision_supported: bool | None = None
-    extra: Mapping[str, ProviderJSON] | None = None
+    extra: Mapping[str, JSONInput] | None = None
     is_tool_call: bool | None = field(default=None, repr=False, compare=False)
     is_image_input: bool | None = field(default=None, repr=False, compare=False)
 
@@ -4487,7 +4478,7 @@ class ProviderLimit(_ProviderValue):
     limit: int | float | None = None
     remaining: int | float | None = None
     window: ProviderLimitWindow | None = None
-    subject: Mapping[str, ProviderJSON] | None = None
+    subject: Mapping[str, JSONInput] | None = None
     note: str | None = None
 
     def __post_init__(self) -> None:
@@ -4510,7 +4501,7 @@ class ProviderError(_ProviderValue):
 
     type: str
     message: str
-    data: Mapping[str, ProviderJSON] | None = field(default=None, repr=False)
+    data: Mapping[str, JSONInput] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _provider_text(self.type, "error type", required=True)
@@ -4546,7 +4537,7 @@ class ProviderLimits(_ProviderValue):
         if self.error is not None and not isinstance(self.error, ProviderError):
             raise TypeError("error must be a ProviderError")
 
-    def to_wire(self) -> dict[str, ProviderJSON]:
+    def to_wire(self) -> dict[str, JSONInput]:
         """Return the wire dict of these provider limits."""
         value = _ProviderValue.to_wire(self)
         value["dynamic"] = {"limits": value.pop("limits")}
@@ -4660,12 +4651,12 @@ class Provider:
     auth_prompt_fn: Callable[[], Sequence[str] | str | None] | None = None
     enrich_models_fn: (
         Callable[
-            [Mapping[str, ProviderJSON], Mapping[str, ProviderJSON]],
+            [Mapping[str, JSONInput], Mapping[str, JSONInput]],
             Sequence[ProviderModel] | None,
         ]
         | None
     ) = None
-    on_selected_fn: Callable[[Mapping[str, ProviderJSON]], None] | None = None
+    on_selected_fn: Callable[[Mapping[str, JSONInput]], None] | None = None
 
     def __post_init__(self) -> None:
         _provider_text(self.id, "provider id", required=True)
@@ -5033,8 +5024,8 @@ class Subscription:
     __slots__ = ("id", "pattern")
 
     def __init__(self, subscription_id: str, pattern: str) -> None:
-        self.id = subscription_id
-        self.pattern = pattern
+        self.id: str = subscription_id
+        self.pattern: str = pattern
 
     def close(self) -> bool:
         """End the subscription. Return False when it was already closed.
@@ -5842,6 +5833,9 @@ class _Fs:
 fs: Final = _Fs()
 
 
+_AnswerDefault = TypeVar("_AnswerDefault")
+
+
 class Answer:
     """The result of `vis.views.ask(...)`. Test it for truth to see if the form was submitted.
 
@@ -5852,10 +5846,10 @@ class Answer:
 
     def __init__(self, raw: _AnswerWire | None) -> None:
         raw = raw or {}
-        self.is_submitted = bool(raw.get("is_submitted"))
-        self.reason = str(raw.get("reason") or "cancelled")
-        self.request_id = raw.get("request_id")
-        self.values = dict(raw.get("values") or {})
+        self.is_submitted: bool = bool(raw.get("is_submitted"))
+        self.reason: str = str(raw.get("reason") or "cancelled")
+        self.request_id: str | None = raw.get("request_id")
+        self.values: dict[str, JSONValue] = dict(raw.get("values") or {})
 
     def __bool__(self) -> bool:
         """Return True when the form was submitted."""
@@ -5865,11 +5859,13 @@ class Answer:
         """Return True when the answer has a field with this name."""
         return str(name) in self.values
 
-    def __getitem__(self, name: str) -> Any:
+    def __getitem__(self, name: str) -> JSONValue:
         """Return the value of one field. Raise KeyError for an unknown name."""
         return self.values[str(name)]
 
-    def get(self, name: str, default: object = None) -> Any:
+    def get(
+        self, name: str, default: _AnswerDefault | None = None
+    ) -> JSONValue | _AnswerDefault:
         """Return the value of one field, or `default` when the value is None or absent."""
         v = self.values.get(str(name))
         return default if v is None else v
@@ -6965,8 +6961,8 @@ class _Node:
 
     def __init__(self, view: LiveView, node_id: str, type_name: str) -> None:
         self._view = view
-        self.node_id = str(node_id)
-        self.type = str(type_name)
+        self.node_id: str = str(node_id)
+        self.type: str = str(type_name)
 
     def __repr__(self) -> str:
         return f"<vis {self.type} {self.node_id!r}>"
@@ -9615,6 +9611,18 @@ class _LiveOptions(TypedDict, total=False):
     header: Sequence[str] | None
 
 
+@overload
+def _live(
+    title: object,
+    nodes: Iterable[Mapping[str, object]],
+    placement: Literal["attachment"],
+    key: object = None,
+    on_event: Callable[[LiveEvent], object] | None = None,
+    **options: Unpack[_LiveOptions],
+) -> LiveAttachment: ...
+
+
+@overload
 def _live(
     title: object,
     nodes: Iterable[Mapping[str, object]],
@@ -9622,7 +9630,17 @@ def _live(
     key: object = None,
     on_event: Callable[[LiveEvent], object] | None = None,
     **options: Unpack[_LiveOptions],
-) -> LiveView | LiveAttachment:
+) -> LiveView: ...
+
+
+def _live(
+    title: object,
+    nodes: Iterable[Mapping[str, object]],
+    placement: object = None,
+    key: object = None,
+    on_event: Callable[[LiveEvent], object] | None = None,
+    **options: Unpack[_LiveOptions],
+) -> LiveView:
     """Open a live view and answer the handle that drives it.
 
     View options: description, source, session_id, channel_ids, plus `flush_ms`
@@ -9726,6 +9744,15 @@ class _DeliveringLock:
 _CopiedJSON = TypeVar("_CopiedJSON", bound="JSONValue")
 
 
+class _RecordedPatch(TypedDict, total=False):
+    ops: list[dict[str, JSONValue]]
+
+
+class _RecordedEnvelope(TypedDict, total=False):
+    op: str
+    patch: _RecordedPatch
+
+
 class _LiveRecorder:
     """An isolated in-memory live host for testing any extension live view.
 
@@ -9765,8 +9792,8 @@ class _LiveRecorder:
         self._inner = inner
         # Vis writes the owner extension, or the agent, on each message of the owner.
         self._author = _contracts.owner_author(extension)
-        self.said = []
-        self.view_id = str(view_id)
+        self.said: list[_RecordedEnvelope] = []
+        self.view_id: str = str(view_id)
         self._view = None
         self._result = None
         self._seq = 0
@@ -10538,9 +10565,9 @@ class _Testing:
     """Reusable helpers for extension tests. No fixture reaches the real live host."""
 
     LiveRecorder = _LiveRecorder
-    assert_tree = staticmethod(_assert_tree)
-    assert_catalog = staticmethod(_assert_catalog)
-    bounds = staticmethod(_testing_bounds)
+    assert_tree: Final = staticmethod(_assert_tree)
+    assert_catalog: Final = staticmethod(_assert_catalog)
+    bounds: Final = staticmethod(_testing_bounds)
 
 
 testing: Final = _Testing()
@@ -11769,83 +11796,83 @@ def _ui_board_issue(
 class _AppUI:
     """Build an app and the single-key shortcuts that it takes."""
 
-    __call__ = staticmethod(_ui_app)
-    shortcut = staticmethod(_ui_shortcut)
+    __call__: Final = staticmethod(_ui_app)
+    shortcut: Final = staticmethod(_ui_shortcut)
 
 
 class _SelectUI:
     """Build a select of one option, a select of many options, and their options."""
 
-    __call__ = staticmethod(_ui_select)
-    option = staticmethod(_ui_option)
+    __call__: Final = staticmethod(_ui_select)
+    option: Final = staticmethod(_ui_option)
 
 
 class _ToggleUI:
     """Build a segmented choice and its options."""
 
-    __call__ = staticmethod(_ui_toggle)
-    option = staticmethod(_toggle_option)
+    __call__: Final = staticmethod(_ui_toggle)
+    option: Final = staticmethod(_toggle_option)
 
 
 class _LimitUI:
     """Read the limits of node fields from the view schema."""
 
-    bound = staticmethod(_ui_bound)
-    fit = staticmethod(_ui_fit)
+    bound: Final = staticmethod(_ui_bound)
+    fit: Final = staticmethod(_ui_fit)
 
 
 class _DiffUI:
     """Build a diff and the previews of its changed files."""
 
-    __call__ = staticmethod(_ui_diff)
-    preview = staticmethod(_ui_diff_preview)
+    __call__: Final = staticmethod(_ui_diff)
+    preview: Final = staticmethod(_ui_diff_preview)
 
 
 class _TableUI:
     """Build a table and its columns, rows, and groups."""
 
-    __call__ = staticmethod(_ui_table)
-    column = staticmethod(_ui_table_column)
-    row = staticmethod(_ui_table_row)
-    group = staticmethod(_ui_table_group)
+    __call__: Final = staticmethod(_ui_table)
+    column: Final = staticmethod(_ui_table_column)
+    row: Final = staticmethod(_ui_table_row)
+    group: Final = staticmethod(_ui_table_group)
 
 
 class _PictureUI:
     """Build a picture, and read the media type of picture bytes."""
 
-    __call__ = staticmethod(_ui_picture)
-    type = staticmethod(_ui_picture_type)
+    __call__: Final = staticmethod(_ui_picture)
+    type: Final = staticmethod(_ui_picture_type)
 
 
 class _SceneUI:
     """Build a 3D scene and its objects and meshes."""
 
-    __call__ = staticmethod(_ui_scene)
-    object = staticmethod(_ui_scene_object)
-    mesh = staticmethod(_ui_scene_mesh)
+    __call__: Final = staticmethod(_ui_scene)
+    object: Final = staticmethod(_ui_scene_object)
+    mesh: Final = staticmethod(_ui_scene_mesh)
 
 
 class _BoardUI:
     """Build a board and its columns, people, epics and issues."""
 
-    __call__ = staticmethod(_ui_board)
-    column = staticmethod(_ui_board_column)
-    person = staticmethod(_ui_board_person)
-    epic = staticmethod(_ui_board_epic)
-    issue = staticmethod(_ui_board_issue)
+    __call__: Final = staticmethod(_ui_board)
+    column: Final = staticmethod(_ui_board_column)
+    person: Final = staticmethod(_ui_board_person)
+    epic: Final = staticmethod(_ui_board_epic)
+    issue: Final = staticmethod(_ui_board_issue)
 
 
 class _CanvasUI:
     """Build a canvas and its items, arrows, and pictures."""
 
-    __call__ = staticmethod(_ui_canvas)
-    card = staticmethod(_ui_canvas_card)
-    shape = staticmethod(_ui_canvas_shape)
-    note = staticmethod(_ui_canvas_note)
-    frame = staticmethod(_ui_canvas_frame)
-    text = staticmethod(_ui_canvas_text)
-    picture = staticmethod(_ui_canvas_picture)
-    edge = staticmethod(_ui_canvas_edge)
+    __call__: Final = staticmethod(_ui_canvas)
+    card: Final = staticmethod(_ui_canvas_card)
+    shape: Final = staticmethod(_ui_canvas_shape)
+    note: Final = staticmethod(_ui_canvas_note)
+    frame: Final = staticmethod(_ui_canvas_frame)
+    text: Final = staticmethod(_ui_canvas_text)
+    picture: Final = staticmethod(_ui_canvas_picture)
+    edge: Final = staticmethod(_ui_canvas_edge)
 
 
 class _UI:
@@ -11856,59 +11883,59 @@ class _UI:
     """
 
     # Inputs
-    plaintext = staticmethod(_ui_plaintext)
-    password = staticmethod(_ui_password)
-    multiline = staticmethod(_ui_multiline)
-    select = _SelectUI()
-    toggle = _ToggleUI()
-    checkbox = staticmethod(_ui_checkbox)
-    slider = staticmethod(_ui_slider)
-    datetime = staticmethod(_ui_datetime)
-    otp = staticmethod(_ui_otp)
+    plaintext: Final = staticmethod(_ui_plaintext)
+    password: Final = staticmethod(_ui_password)
+    multiline: Final = staticmethod(_ui_multiline)
+    select: Final[_SelectUI] = _SelectUI()
+    toggle: Final[_ToggleUI] = _ToggleUI()
+    checkbox: Final = staticmethod(_ui_checkbox)
+    slider: Final = staticmethod(_ui_slider)
+    datetime: Final = staticmethod(_ui_datetime)
+    otp: Final = staticmethod(_ui_otp)
 
     # Layout
-    flex = staticmethod(_ui_flex)
-    grid = staticmethod(_ui_grid)
-    section = staticmethod(_ui_section)
-    collapsible = staticmethod(_ui_collapsible)
-    dialog = staticmethod(_ui_dialog)
-    menu = staticmethod(_ui_menu)
-    card = staticmethod(_ui_card)
+    flex: Final = staticmethod(_ui_flex)
+    grid: Final = staticmethod(_ui_grid)
+    section: Final = staticmethod(_ui_section)
+    collapsible: Final = staticmethod(_ui_collapsible)
+    dialog: Final = staticmethod(_ui_dialog)
+    menu: Final = staticmethod(_ui_menu)
+    card: Final = staticmethod(_ui_card)
 
     # Text and links
-    heading = staticmethod(_ui_heading)
-    paragraph = staticmethod(_ui_paragraph)
-    divider = staticmethod(_ui_divider)
-    code = staticmethod(_ui_code)
-    link = staticmethod(_ui_link)
+    heading: Final = staticmethod(_ui_heading)
+    paragraph: Final = staticmethod(_ui_paragraph)
+    divider: Final = staticmethod(_ui_divider)
+    code: Final = staticmethod(_ui_code)
+    link: Final = staticmethod(_ui_link)
 
     # Live state
-    spinner = staticmethod(_ui_spinner)
-    button = staticmethod(_ui_button)
-    status = staticmethod(_ui_status)
-    progress = staticmethod(_ui_progress)
-    stat = staticmethod(_ui_stat)
-    steps = staticmethod(_ui_steps)
-    timeline = staticmethod(_ui_timeline)
-    badge = staticmethod(_ui_badge)
-    listing = staticmethod(_ui_listing)
-    chart = staticmethod(_ui_chart)
-    output = staticmethod(_ui_output)
-    table = _TableUI()
+    spinner: Final = staticmethod(_ui_spinner)
+    button: Final = staticmethod(_ui_button)
+    status: Final = staticmethod(_ui_status)
+    progress: Final = staticmethod(_ui_progress)
+    stat: Final = staticmethod(_ui_stat)
+    steps: Final = staticmethod(_ui_steps)
+    timeline: Final = staticmethod(_ui_timeline)
+    badge: Final = staticmethod(_ui_badge)
+    listing: Final = staticmethod(_ui_listing)
+    chart: Final = staticmethod(_ui_chart)
+    output: Final = staticmethod(_ui_output)
+    table: Final[_TableUI] = _TableUI()
 
     # Apps
-    app = _AppUI()
-    diff = _DiffUI()
-    image = staticmethod(_ui_image)
-    media = staticmethod(_ui_media)
-    picture = _PictureUI()
-    thread = staticmethod(_ui_thread)
-    scene = _SceneUI()
-    canvas = _CanvasUI()
-    board = _BoardUI()
+    app: Final[_AppUI] = _AppUI()
+    diff: Final[_DiffUI] = _DiffUI()
+    image: Final = staticmethod(_ui_image)
+    media: Final = staticmethod(_ui_media)
+    picture: Final[_PictureUI] = _PictureUI()
+    thread: Final = staticmethod(_ui_thread)
+    scene: Final[_SceneUI] = _SceneUI()
+    canvas: Final[_CanvasUI] = _CanvasUI()
+    board: Final[_BoardUI] = _BoardUI()
 
     # Limits
-    limit = _LimitUI()
+    limit: Final[_LimitUI] = _LimitUI()
 
 
 ui: Final = _UI()
@@ -11925,12 +11952,12 @@ ui: Final = _UI()
 class _ExtensionNamespace:
     """Declare this extension: its registration, its methods and its sequences."""
 
-    register = staticmethod(_register_extension)
-    sequence = staticmethod(_sequence)
+    register: Final = staticmethod(_register_extension)
+    sequence: Final = staticmethod(_sequence)
 
     def __init__(self) -> None:
         # An instance attribute keeps the overloads of `_method` for a type checker.
-        self.method = _method
+        self.method: Final = _method
 
 
 extension: Final = _ExtensionNamespace()
@@ -11939,7 +11966,7 @@ extension: Final = _ExtensionNamespace()
 class _ActivityNamespace:
     """The activity row of the current call."""
 
-    publish = staticmethod(_publish_activity)
+    publish: Final = staticmethod(_publish_activity)
 
 
 activity: Final = _ActivityNamespace()
@@ -11948,11 +11975,11 @@ activity: Final = _ActivityNamespace()
 class _AttachmentsNamespace:
     """The attachments of the session: store one, list them, and read or show one."""
 
-    create = staticmethod(_attach)
-    list = staticmethod(_list_attachments)
-    get = staticmethod(_get_attachment)
-    read = staticmethod(_read_attachment)
-    show = staticmethod(_show_attachment)
+    create: Final = staticmethod(_attach)
+    list: Final = staticmethod(_list_attachments)
+    get: Final = staticmethod(_get_attachment)
+    read: Final = staticmethod(_read_attachment)
+    show: Final = staticmethod(_show_attachment)
 
 
 attachments: Final = _AttachmentsNamespace()
@@ -11961,14 +11988,29 @@ attachments: Final = _AttachmentsNamespace()
 class _ViewsNamespace:
     """Views for the person: `ask` shows a form and waits, `open` shows a live view."""
 
-    ask = staticmethod(_ask)
-    open = staticmethod(_live)
+    ask: Final = staticmethod(_ask)
+
+    def __init__(self) -> None:
+        # Binding on the instance keeps both placement overloads.
+        self.open: Final = _live
 
 
 views: Final = _ViewsNamespace()
 
 
-def _notice_level(level: str) -> staticmethod:
+class _NoticeWriter(Protocol):
+    def __call__(
+        self,
+        text: object,
+        *,
+        title: str | None = None,
+        duration_ms: int | None = None,
+        notice_id: str | None = None,
+        scope: str | None = None,
+    ) -> None: ...
+
+
+def _notice_level(level: str) -> _NoticeWriter:
     def show(
         text: object,
         *,
@@ -11988,7 +12030,7 @@ def _notice_level(level: str) -> staticmethod:
 
     show.__name__ = show.__qualname__ = level
     show.__doc__ = f"Show one `{level}` toast. `vis.notice` gives the options."
-    return staticmethod(show)
+    return show
 
 
 class _NoticeNamespace:
@@ -12005,32 +12047,36 @@ class _NoticeNamespace:
     raises an error.
     """
 
-    info = _notice_level("info")
-    success = _notice_level("success")
-    warn = _notice_level("warn")
-    error = _notice_level("error")
+    info: Final = staticmethod(_notice_level("info"))
+    success: Final = staticmethod(_notice_level("success"))
+    warn: Final = staticmethod(_notice_level("warn"))
+    error: Final = staticmethod(_notice_level("error"))
 
 
 notice: Final = _NoticeNamespace()
 
 
-def _log_level(level: str) -> staticmethod:
+class _LogWriter(Protocol):
+    def __call__(self, msg: object) -> None: ...
+
+
+def _log_level(level: str) -> _LogWriter:
     def write(msg: object) -> None:
         _host.log(level, str(msg))
 
     write.__name__ = write.__qualname__ = level
     write.__doc__ = f"Write `msg` to the Vis log at the `{level}` level."
-    return staticmethod(write)
+    return write
 
 
 class _LogNamespace:
     """Write one line to the Vis log. The method is the level."""
 
-    trace = _log_level("trace")
-    debug = _log_level("debug")
-    info = _log_level("info")
-    warn = _log_level("warn")
-    error = _log_level("error")
+    trace: Final = staticmethod(_log_level("trace"))
+    debug: Final = staticmethod(_log_level("debug"))
+    info: Final = staticmethod(_log_level("info"))
+    warn: Final = staticmethod(_log_level("warn"))
+    error: Final = staticmethod(_log_level("error"))
 
 
 log: Final = _LogNamespace()
@@ -12086,9 +12132,9 @@ def _shells_attach(id: str, *, is_jailed: bool = False) -> ShellFuture:
 class _ShellsNamespace:
     """Processes that this extension starts, each with an id."""
 
-    start = staticmethod(_shells_start)
-    start_jailed = staticmethod(_shells_jailed)
-    attach = staticmethod(_shells_attach)
+    start: Final = staticmethod(_shells_start)
+    start_jailed: Final = staticmethod(_shells_jailed)
+    attach: Final = staticmethod(_shells_attach)
 
 
 shells: Final = _ShellsNamespace()
@@ -12097,8 +12143,8 @@ shells: Final = _ShellsNamespace()
 class _SlashNamespace:
     """The answer that a slash command returns."""
 
-    ok = staticmethod(_ok)
-    error = staticmethod(_err)
+    ok: Final = staticmethod(_ok)
+    error: Final = staticmethod(_err)
 
 
 slash: Final = _SlashNamespace()
@@ -12107,9 +12153,9 @@ slash: Final = _SlashNamespace()
 class _HookNamespace:
     """The decision that a hook returns. None allows the call."""
 
-    block = staticmethod(_block)
-    repair = staticmethod(_repair)
-    env = staticmethod(_with_env)
+    block: Final = staticmethod(_block)
+    repair: Final = staticmethod(_repair)
+    env: Final = staticmethod(_with_env)
 
 
 hook: Final = _HookNamespace()
@@ -12118,31 +12164,31 @@ hook: Final = _HookNamespace()
 class _WorkspaceNamespace:
     """The workspace of the current call."""
 
-    root = staticmethod(_workspace_root)
-    files = staticmethod(_workspace_files)
+    root: Final = staticmethod(_workspace_root)
+    files: Final = staticmethod(_workspace_files)
 
 
 class _ProjectNamespace:
     """The project of the current call."""
 
-    root = staticmethod(_project_root)
+    root: Final = staticmethod(_project_root)
 
 
 class _EnvNamespace:
     """Environment variables: `host` reads a declared one, `call` those of this call."""
 
-    host = staticmethod(_host_env)
-    call = staticmethod(_call_env)
+    host: Final = staticmethod(_host_env)
+    call: Final = staticmethod(_call_env)
 
 
 class _CtxNamespace:
     """Facts about the current call."""
 
-    workspace = _WorkspaceNamespace()
-    project = _ProjectNamespace()
-    env = _EnvNamespace()
-    provider = staticmethod(_tool_call_provider)
-    is_detached = staticmethod(_is_detached)
+    workspace: Final[_WorkspaceNamespace] = _WorkspaceNamespace()
+    project: Final[_ProjectNamespace] = _ProjectNamespace()
+    env: Final[_EnvNamespace] = _EnvNamespace()
+    provider: Final = staticmethod(_tool_call_provider)
+    is_detached: Final = staticmethod(_is_detached)
 
 
 ctx: Final = _CtxNamespace()
@@ -12151,9 +12197,9 @@ ctx: Final = _CtxNamespace()
 class _PythonNamespace:
     """The Python of the project that this extension serves."""
 
-    environment = staticmethod(_python_environment)
-    dependency_sync = staticmethod(_python_dependency_sync)
-    runtime = staticmethod(_python_runtime)
+    environment: Final = staticmethod(_python_environment)
+    dependency_sync: Final = staticmethod(_python_dependency_sync)
+    runtime: Final = staticmethod(_python_runtime)
 
 
 python: Final = _PythonNamespace()
@@ -12162,9 +12208,9 @@ python: Final = _PythonNamespace()
 class _SecretsNamespace:
     """Secrets behind `vis-secret:` handles, and private files."""
 
-    reveal = staticmethod(_reveal)
-    forget = staticmethod(_forget)
-    write_file = staticmethod(_write_private_file)
+    reveal: Final = staticmethod(_reveal)
+    forget: Final = staticmethod(_forget)
+    write_file: Final = staticmethod(_write_private_file)
 
 
 secrets: Final = _SecretsNamespace()

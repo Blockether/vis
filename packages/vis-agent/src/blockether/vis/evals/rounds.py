@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import TypedDict
 
 from .bench import agent_limits, attempt_outcome
 from .harbor import read_tasks
@@ -254,7 +255,16 @@ def _total(values: Iterable[object]) -> float:
     )
 
 
-def _usage_totals(trials: list[dict]) -> dict:
+class _UsageTotals(TypedDict):
+    model_attempts: int
+    input_tokens: float
+    cached_input_tokens: float
+    output_tokens: float
+    estimated_metered_api_cost_usd: float
+    agent_hours: float
+
+
+def _usage_totals(trials: list[dict]) -> _UsageTotals:
     attempts = [trial for trial in trials if trial["model_attempt"]]
     return {
         "model_attempts": len(attempts),
@@ -281,13 +291,33 @@ def _dataset(trials: list[dict], dataset_dir: Path | str | None) -> str:
     return Path(dataset_dir).name if dataset_dir is not None else "unknown"
 
 
+class _RoundSummary(TypedDict):
+    dataset: str
+    total_dataset_tasks: int
+    gpu_required_tasks: list[str]
+    unattempted_tasks: list[str]
+    agent_limits: dict[str, float]
+    attempts: int
+    verified_attempts: int
+    exception_attempts: int
+    mean_verified_reward: float | None
+    scored_tasks: int
+    solved_tasks: list[str]
+    task_pass_rate: float | None
+    task_outcomes: dict[str, list[str]]
+    unscored_model_tasks: list[str]
+    usage_totals: _UsageTotals
+    repeated_final_errors: list[dict[str, object]]
+    trials: list[dict[str, object]]
+
+
 def round_summary(
     jobs_dir: Path | str,
     dataset_dir: Path | str | None = None,
     *,
     model: str | None = None,
     dataset: str | None = None,
-) -> dict:
+) -> _RoundSummary:
     """Summarize every trial under `jobs_dir`, as `bench_report` and `diagnose` read it.
 
     `jobs_dir` is one Harbor job folder or a folder of jobs. `dataset_dir` holds one

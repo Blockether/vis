@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, Self, TypeVar, Unpack, cast, overload
+from typing import Any, Generic, Literal, Self, TypeVar, Unpack, overload
 from uuid import uuid4
 
 from blockether.vis._contracts import validate
@@ -15,8 +15,8 @@ from ._client import ExtensionSession, _SessionRequestOptions
 from ._task_observer import _CouncilWatch
 from ._types import JSONValue
 
-_Row = TypeVar("_Row", _types.CouncilEntryRecord, _types.CouncilThreadRecord)
-_Page = TypeVar("_Page", _types.CouncilEntryPage, _types.CouncilThreadPage)
+_Row = TypeVar("_Row")
+_Item = TypeVar("_Item", bound="CouncilEntry | CouncilThread", covariant=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,10 +117,10 @@ class CouncilThread:
 
 
 @dataclass(frozen=True, slots=True)
-class CouncilPage:
+class CouncilPage(Generic[_Item]):
     """One page of Council entries or threads, and the cursor for the next page."""
 
-    entries: tuple[CouncilEntry | CouncilThread, ...]
+    entries: tuple[_Item, ...]
     after: int
     has_more: bool
 
@@ -131,7 +131,7 @@ class CouncilPage:
         data: _types.CouncilEntryPage,
         row: Callable[[_types.CouncilEntryRecord], CouncilEntry],
         definition: Literal["entry_page"],
-    ) -> Self: ...
+    ) -> CouncilPage[CouncilEntry]: ...
 
     @overload
     @classmethod
@@ -140,15 +140,15 @@ class CouncilPage:
         data: _types.CouncilThreadPage,
         row: Callable[[_types.CouncilThreadRecord], CouncilThread],
         definition: Literal["thread_page"],
-    ) -> Self: ...
+    ) -> CouncilPage[CouncilThread]: ...
 
     @classmethod
     def from_wire(
-        cls,
-        data: _Page,
+        cls: type[CouncilPage[CouncilEntry | CouncilThread]],
+        data: _types._CursorPage[_Row],
         row: Callable[[_Row], CouncilEntry | CouncilThread],
         definition: str,
-    ) -> Self:
+    ) -> CouncilPage[CouncilEntry | CouncilThread]:
         """Make a page from its wire form. Raise ValueError when the data does not match the contract schema.
 
         Use `row` to convert each item. Use `definition` to select the Council
@@ -156,7 +156,7 @@ class CouncilPage:
         """
         validate("council", definition, data)
         return cls(
-            tuple(row(cast(_Row, item)) for item in data["entries"]),
+            tuple(row(item) for item in data["entries"]),
             data["after"],
             data["has_more"],
         )
@@ -507,7 +507,7 @@ class Council:
         validate("council", "wake", body)
         return CouncilEntry.from_wire(self._call("POST", "/wake", body=body))
 
-    def threads(self, *, after: int = 0, limit: int = 50) -> CouncilPage:
+    def threads(self, *, after: int = 0, limit: int = 50) -> CouncilPage[CouncilThread]:
         """List roots in entry-ID order. Replies do not reorder roots."""
         query = {"after": after, "limit": limit}
         validate("council", "page_request", query)
@@ -519,7 +519,7 @@ class Council:
 
     def read(
         self, *, thread_id: int | None = None, after: int = 0, limit: int = 50
-    ) -> CouncilPage:
+    ) -> CouncilPage[CouncilEntry]:
         """Read a bounded page. This never consumes or acknowledges a ping."""
         query = {"after": after, "limit": limit}
         if thread_id is not None:

@@ -378,6 +378,7 @@ class _Renderer:
         self.order = []
         self.document = None
         self.classes = _sdk_classes()
+        self.has_cursor_page = False
 
     def written(self, title):
         """The name that the source gives `title`. An SDK class name gets `Record`."""
@@ -507,6 +508,14 @@ class _Renderer:
         return self.written(title)
 
     def typed_dict(self, title, node):
+        # Use the same record for a provider and model pair across the schemas.
+        agents = self.documents["agents.json"]["$defs"]
+        if title != "AgentsModelPair" and node == agents["model_pair"]:
+            return self.named("model_pair", "agents.json")
+        speech = self.gateway["$defs"]["speech_voices"]["properties"]
+        voice = speech["voices"]["items"]
+        if title in {"SpeechVoicesEngine", "SpeechVoicesVoicesItem"} and node == voice:
+            return self.typed_dict("_SpeechVoiceLabel", voice)
         name = self.written(title)
         if self.blocks.get(title):
             return name
@@ -524,6 +533,27 @@ class _Renderer:
         for key, value in properties.items():
             kind = self.type_of(value, title + _camel(key))
             rows.append((key, kind if key in required else f"NotRequired[{kind}]"))
+        field_types = dict(rows)
+        entries = field_types.get("entries", "")
+        if (
+            field_types.keys() == {"entries", "after", "has_more"}
+            and field_types["after"] == "CouncilCursor"
+            and field_types["has_more"] == "bool"
+            and entries.startswith("list[")
+        ):
+            if not self.has_cursor_page:
+                self.blocks["_CursorPage"] = (
+                    '_Row = TypeVar("_Row")\n\n\n'
+                    "class _CursorPage(TypedDict, Generic[_Row]):\n"
+                    "    entries: list[_Row]\n"
+                    "    after: CouncilCursor\n"
+                    "    has_more: bool\n"
+                )
+                self.order.append("_CursorPage")
+                self.has_cursor_page = True
+            self.blocks[title] = f"{name}: TypeAlias = _CursorPage[{entries[5:-1]}]\n"
+            self.order.append(title)
+            return name
         doc = node.get("description", "").strip()
         if any(not key.isidentifier() or keyword.iskeyword(key) for key, _ in rows):
             fields = "".join(
@@ -596,7 +626,15 @@ def render_types(gateway, documents):
         "one type here. Run `python tests/test_contracts.py` in `packages/vis-agent` to\n"
         'write this file again.\n"""\n\n'
         "from __future__ import annotations\n\n"
-        "from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict\n\n"
+        "from typing import (\n"
+        "    TYPE_CHECKING,\n"
+        "    Generic,\n"
+        "    Literal,\n"
+        "    NotRequired,\n"
+        "    TypeAlias,\n"
+        "    TypedDict,\n"
+        "    TypeVar,\n"
+        ")\n\n"
         "from blockether.vis._wire import JSONValue as JSONValue"
     )
     events = _EventRenderer(renderer).render()

@@ -157,6 +157,67 @@ def forbidden() -> None:
 """
 
 
+_POLYMORPHIC_FIXTURE = """from typing import assert_type
+
+import blockether.vis.extension as vis
+from blockether.vis.engine import Agent, Council, CouncilEntry, CouncilPage, CouncilThread, Session
+from blockether.vis.engine._types import TurnRecord
+from blockether.vis._wire import JSONValue
+from pydantic import BaseModel
+
+
+def pages(council: Council) -> None:
+    assert_type(council.read(), CouncilPage[CouncilEntry])
+    assert_type(council.threads().entries[0], CouncilThread)
+    wrong: CouncilEntry = council.threads().entries[0]  # error
+    print(wrong)
+
+
+def views(placement: object) -> None:
+    assert_type(vis.views.open("Title", []), vis.LiveView)
+    assert_type(vis.views.open("Title", [], "panel"), vis.LiveView)
+    assert_type(vis.views.open("Title", [], placement="attachment"), vis.LiveAttachment)
+    assert_type(vis.views.open("Title", [], placement=placement), vis.LiveView)
+    wrong: vis.LiveAttachment = vis.views.open("Title", [])  # error
+    print(wrong)
+
+
+class Result(BaseModel):
+    count: int
+
+
+def runs(agent: Agent, session: Session, model: type[Result] | None) -> None:
+    assert_type(agent.run("One", response_model=Result), Result)
+    assert_type(agent.run("Two", response_model=model), TurnRecord | Result)
+    assert_type(session.run("Three", response_model=model), TurnRecord | Result)
+    wrong: Result = session.run("Four", response_model=model)  # error
+    print(wrong)
+
+
+def answer(value: vis.Answer, default: Result) -> None:
+    assert_type(value["count"], JSONValue)
+    assert_type(value.get("count"), JSONValue)
+    assert_type(value.get("count", default), JSONValue | Result)
+    wrong: int = value.get("count")  # error
+    print(wrong)
+"""
+
+
+def test_polymorphic_returns_keep_the_requested_type(tmp_path):
+    fixture = tmp_path / "polymorphic_calls.py"
+    fixture.write_text(_POLYMORPHIC_FIXTURE)
+    result = _pyright(tmp_path, fixture, mode="strict")
+    diagnostics = json.loads(result.stdout)["generalDiagnostics"]
+    expected = [
+        (index, "reportAssignmentType")
+        for index, line in enumerate(_POLYMORPHIC_FIXTURE.splitlines())
+        if line.endswith("# error")
+    ]
+    assert [
+        (item["range"]["start"]["line"], item["rule"]) for item in diagnostics
+    ] == expected, result.stdout
+
+
 def _pyright(tmp_path, *targets, ignore=(), mode="standard"):
     config = tmp_path / "pyrightconfig.json"
     settings = {"typeCheckingMode": mode, "pythonVersion": "3.12"}

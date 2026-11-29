@@ -592,7 +592,7 @@ class EngineClient(ABC):
     """
 
     def __init__(self, *, timeout: float = 30) -> None:
-        self.timeout = _duration(timeout)
+        self.timeout: float = _duration(timeout)
         self._lease: str | None = None
         self._closed = False
         self._streams: set[_EventStream] = set()
@@ -2801,7 +2801,8 @@ class _EventStream(Generic[_T]):
         ):
             raise ValueError("invalid replay options")
         self.client = client
-        self.reconnects, self.retry_delay = reconnects, retry_delay
+        self.reconnects: int = reconnects
+        self.retry_delay: float = retry_delay
         self._idle_timeout = None if idle_timeout is None else _duration(idle_timeout)
         self._idle_end: float | None = None
         self._raw: _BinaryResponse | None = None
@@ -3129,7 +3130,8 @@ class Events(_EventStream["StreamEvent"]):
     ) -> None:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
-        self.session, self.cursor = session, cursor
+        self.session: ExtensionSession = session
+        self.cursor: int = cursor
         super().__init__(session._client, **options)
 
     def _endpoint(self) -> tuple[str, Query]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from abc import abstractmethod
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import Context, copy_context
 from typing import (
     TYPE_CHECKING,
@@ -20,11 +20,11 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from blockether.vis._contracts import validate
 from blockether.vis._task_future import _HostFuture
+from blockether.vis._wire import _DoorRequest
 
 from ._types import (
     CouncilReadiness,
     CouncilWatchTask,
-    JSONValue,
     SessionEvent,
     SubscriptionReady,
     Task,
@@ -49,7 +49,6 @@ _Settlement: TypeAlias = (
     | tuple[Literal["running", "cancelled"], None]
     | tuple[Literal["failed"], BaseException]
 )
-_DoorRequest: TypeAlias = tuple[object, Mapping[str, JSONValue]]
 
 
 class _TaskStream(Protocol):

@@ -63,7 +63,7 @@ class HostEnvironment(BaseEnvironment):
 
     def __init__(self, *args: Any, jail: bool | str = True, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.jail = _flag("jail", jail)
+        self.jail: bool = _flag("jail", jail)
 
     @staticmethod
     def type() -> str:

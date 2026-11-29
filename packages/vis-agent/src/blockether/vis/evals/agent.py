@@ -33,7 +33,7 @@ import tempfile
 import time
 from logging import Logger
 from pathlib import Path, PurePosixPath
-from typing import NotRequired, Unpack
+from typing import ClassVar, NotRequired, Unpack
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
@@ -226,7 +226,7 @@ class VisAgent(BaseAgent):
     prompt rule on the same tasks. A task that has that file already is an error.
     """
 
-    capabilities = AgentCapabilities(atif=True)
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(atif=True)
     include_handoff_evidence = False
     options_model = VisOptions
 
@@ -250,28 +250,31 @@ class VisAgent(BaseAgent):
             raise ValueError(
                 "VisAgent needs a provider and a model: use --model provider/model"
             )
-        self.provider, self.model = provider, model
-        self.reasoning_effort = options.reasoning_effort or self._setting(
+        self.provider: str = provider
+        self.model: str = model
+        self.reasoning_effort: str | None = options.reasoning_effort or self._setting(
             "VIS_REASONING_EFFORT"
         )
-        self.clojure = (
+        self.clojure: str = (
             options.clojure or self._setting("VIS_HARBOR_CLOJURE") or "clojure"
         )
         native_bin = options.native_bin or self._setting("VIS_HARBOR_NATIVE_BIN")
-        self.native_bin = os.path.abspath(native_bin) if native_bin else None
+        self.native_bin: str | None = (
+            os.path.abspath(native_bin) if native_bin else None
+        )
         source = options.source or self._setting("VIS_HARBOR_SOURCE")
-        self.source = Path(source).resolve() if source else None
-        self.engine_override = options.command
-        self.global_config = options.global_config
+        self.source: Path | None = Path(source).resolve() if source else None
+        self.engine_override: str | None = options.command
+        self.global_config: bool = options.global_config
         append_system = options.append_system or self._setting(
             "VIS_HARBOR_APPEND_SYSTEM"
         )
-        self.append_system = (
+        self.append_system: str | None = (
             Path(append_system).read_text(encoding="utf-8") if append_system else None
         )
         self.classpath: str | None = None
         self.installed_command: str | None = None
-        self.model_name = f"{self.provider}/{self.model}"
+        self.model_name: str | None = f"{self.provider}/{self.model}"
         self._init_model_info()
 
     @staticmethod

@@ -15,6 +15,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from .bench import _count, _model, _percent, _percent_interval, summary_attempts
 from .stats import cluster_interval
@@ -108,7 +109,8 @@ def _mode(values: list[int]) -> int:
     return max(counts, key=lambda value: (counts[value], value)) if counts else 0
 
 
-def _post_json(url: str, payload: dict) -> dict:
+# Harbor Hub can add fields and vary the representation of published values.
+def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
@@ -128,7 +130,7 @@ def _number(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
-def leaderboard_row(raw: Mapping) -> LeaderboardRow:
+def leaderboard_row(raw: Mapping[str, Any]) -> LeaderboardRow:
     """Read one row of a Harbor Hub leaderboard page."""
     meta = raw.get("metadata") or {}
     metrics = raw.get("metrics") or {}
@@ -179,7 +181,7 @@ def _rank_range(
 
 def standing(
     rows: tuple[LeaderboardRow, ...],
-    data: Mapping,
+    data: Mapping[str, Any],
     package: str,
     name: str,
     round_name: str | None = None,
@@ -269,9 +271,9 @@ def standing(
 def read_leaderboard(
     package: str,
     name: str,
-    summary: Mapping | None = None,
+    summary: Mapping[str, Any] | None = None,
     round_name: str | None = None,
-    post: Callable[[str, dict], dict] | None = None,
+    post: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> Leaderboard:
     """Read every page of one board, and place the round of `summary` on it.
 
@@ -284,7 +286,7 @@ def read_leaderboard(
     """
     post = post or _post_json
     rows: list[LeaderboardRow] = []
-    board: dict = {}
+    board: dict[str, Any] = {}
     page = pages = 1
     while page <= min(pages, _MAX_PAGES):
         data = post(

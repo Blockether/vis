@@ -7,7 +7,15 @@ write this file again.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict
+from typing import (
+    TYPE_CHECKING,
+    Generic,
+    Literal,
+    NotRequired,
+    TypeAlias,
+    TypedDict,
+    TypeVar,
+)
 
 from blockether.vis._wire import JSONValue as JSONValue
 
@@ -483,11 +491,6 @@ class SessionAgent(TypedDict):
     budget_notice: NotRequired[str]
 
 
-class SessionModelPref2(TypedDict):
-    provider: str
-    model: str
-
-
 class SessionWorkspace(TypedDict):
     root: str
     label: str | None
@@ -637,7 +640,7 @@ class SessionRecord(TypedDict):
     team: SessionTeam
     agent: SessionAgent
     server_time_ms: int
-    model_pref: NotRequired[None | SessionModelPref2]
+    model_pref: NotRequired[None | AgentsModelPair]
     workspace: NotRequired[SessionWorkspace]
     modified_at: NotRequired[int]
     running_request: NotRequired[str]
@@ -1367,10 +1370,16 @@ class CouncilEntryRecord(TypedDict):
 CouncilCursor: TypeAlias = int
 
 
-class CouncilEntryPage(TypedDict):
-    entries: list[CouncilEntryRecord]
+_Row = TypeVar("_Row")
+
+
+class _CursorPage(TypedDict, Generic[_Row]):
+    entries: list[_Row]
     after: CouncilCursor
     has_more: bool
+
+
+CouncilEntryPage: TypeAlias = _CursorPage[CouncilEntryRecord]
 
 
 class CouncilMemberRecord(TypedDict):
@@ -1389,10 +1398,7 @@ class CouncilThreadRecord(TypedDict):
     created_at: int
 
 
-class CouncilThreadPage(TypedDict):
-    entries: list[CouncilThreadRecord]
-    after: CouncilCursor
-    has_more: bool
+CouncilThreadPage: TypeAlias = _CursorPage[CouncilThreadRecord]
 
 
 class CouncilWatchTask(TypedDict):
@@ -1600,12 +1606,7 @@ class AgentNote(TypedDict):
     agent_note: str | None
 
 
-class SessionModelPairVariant2(TypedDict):
-    provider: str
-    model: str
-
-
-SessionModelPair: TypeAlias = None | SessionModelPairVariant2
+SessionModelPair: TypeAlias = None | AgentsModelPair
 
 
 class SessionModelRecord(TypedDict):
@@ -2145,19 +2146,14 @@ class VoiceModel(TypedDict):
     error: NotRequired[str | None]
 
 
-class SpeechVoicesEngine(TypedDict):
-    id: str
-    label: NotRequired[str]
-
-
-class SpeechVoicesVoicesItem(TypedDict):
+class _SpeechVoiceLabel(TypedDict):
     id: str
     label: NotRequired[str]
 
 
 class SpeechVoices(TypedDict):
-    engine: SpeechVoicesEngine
-    voices: list[SpeechVoicesVoicesItem]
+    engine: _SpeechVoiceLabel
+    voices: list[_SpeechVoiceLabel]
 
 
 class SpeechVoice(TypedDict):

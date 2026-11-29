@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from importlib import import_module
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, TypeAlias, TypeVar, overload
+from typing import TYPE_CHECKING, TypeAlias, TypedDict, TypeVar, overload
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
@@ -17,6 +17,16 @@ JSONValue: TypeAlias = (
 JSONInput: TypeAlias = (
     str | int | float | bool | None | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
 )
+
+
+class _SignalWire(TypedDict):
+    topic: str
+    data_json: str
+    scope: str
+    published_at_ms: int
+
+
+_DoorRequest: TypeAlias = tuple[object, Mapping[str, JSONValue]]
 
 
 class _LazyModule:

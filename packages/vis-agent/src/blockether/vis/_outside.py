@@ -44,6 +44,7 @@ from typing import (
 )
 
 from blockether.vis import _contracts
+from blockether.vis._wire import _SignalWire
 
 if TYPE_CHECKING:
     from blockether.vis.engine._types import JSONValue
@@ -300,15 +301,8 @@ def notify(
 # one. `vis.bus` checks the names, the scope and the size before it calls here.
 
 
-class _Signal(TypedDict):
-    topic: str
-    data_json: str
-    scope: str
-    published_at_ms: int
-
-
 _SUBSCRIBERS: dict[str, _Subscriber] = {}  # subscription ID -> _Subscriber
-_DELIVERIES: queue.SimpleQueue[tuple[str, _Subscriber, _Signal]] = (
+_DELIVERIES: queue.SimpleQueue[tuple[str, _Subscriber, _SignalWire]] = (
     queue.SimpleQueue()
 )  # (subscription ID, _Subscriber, signal)
 _BUS_LOCK = threading.Lock()  # guards the waiting counts and the thread of the bus
@@ -319,7 +313,7 @@ class _Subscriber:
     __slots__ = ("pattern", "listener", "scope", "waiting")
 
     def __init__(
-        self, pattern: str, listener: Callable[[_Signal], object], scope: str | None
+        self, pattern: str, listener: Callable[[_SignalWire], object], scope: str | None
     ) -> None:
         self.pattern = pattern
         self.listener = listener
@@ -356,7 +350,7 @@ def _bus_deliver() -> Never:
 
 
 def bus_publish(topic: str, data_json: str, scope: str) -> int:
-    signal: _Signal = {
+    signal: _SignalWire = {
         "topic": topic,
         "data_json": data_json,
         "scope": scope,
@@ -389,7 +383,7 @@ def bus_publish(topic: str, data_json: str, scope: str) -> int:
 
 
 def bus_subscribe(
-    pattern: str, listener: Callable[[_Signal], object], scope: str | None
+    pattern: str, listener: Callable[[_SignalWire], object], scope: str | None
 ) -> str:
     subscription_id = str(uuid.uuid4())
     _SUBSCRIBERS[subscription_id] = _Subscriber(pattern, listener, scope)

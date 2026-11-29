@@ -10,7 +10,16 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
 from itertools import islice
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Never, Self, TypeVar, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Never,
+    Self,
+    TypedDict,
+    TypeVar,
+    overload,
+)
 
 from blockether.vis._wire import _LazyModule
 from blockether.vis.engine import _types
@@ -53,15 +62,15 @@ def _shorten(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _is_scalar(value: Any) -> bool:
+def _is_scalar(value: object) -> bool:
     return value is None or isinstance(value, (bool, int, float, str))
 
 
-def _brief(value: Any) -> str:
+def _brief(value: object) -> str:
     return _shorten(json.dumps(value, ensure_ascii=False), 80)
 
 
-def _json_type(value: Any) -> str:
+def _json_type(value: object) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -87,11 +96,23 @@ def _path(parts: Iterable[object]) -> str:
     return text
 
 
-def _problem(source: str, parts: Iterable[object], message: str) -> dict[str, str]:
+class _OutputProblem(TypedDict):
+    path: str
+    message: str
+    source: str
+
+
+class _OutputAttempt(TypedDict):
+    turn: _types.TurnRecord
+    answer: str | None
+    errors: list[_OutputProblem]
+
+
+def _problem(source: str, parts: Iterable[object], message: str) -> _OutputProblem:
     return {"path": _path(parts), "message": _shorten(message), "source": source}
 
 
-def _problem_lines(problems: list[dict]) -> str:
+def _problem_lines(problems: list[_OutputProblem]) -> str:
     lines = [f"\n- {item['path']}: {item['message']}" for item in problems]
     hidden = len(lines) - _PROBLEMS_SHOWN
     if hidden > 0:
@@ -113,10 +134,10 @@ class StructuredOutputError(ValueError):
     `hide_input_in_errors`, messages include no answer values.
     """
 
-    def __init__(self, reason: str, attempts: list[dict]) -> None:
-        self.attempts = attempts
-        self.turn = attempts[-1]["turn"]
-        self.errors = attempts[-1]["errors"]
+    def __init__(self, reason: str, attempts: list[_OutputAttempt]) -> None:
+        self.attempts: list[_OutputAttempt] = attempts
+        self.turn: _types.TurnRecord = attempts[-1]["turn"]
+        self.errors: list[_OutputProblem] = attempts[-1]["errors"]
         super().__init__(
             f"{reason} (turn {self.turn.get('turn_id', 'unknown')}, "
             f"status {self.turn.get('status', 'unknown')})"
@@ -174,7 +195,7 @@ _AnswerSchema = validators.extend(
 )
 
 
-def _external_references(node: Any) -> Iterator[str]:
+def _external_references(node: object) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in {"$ref", "$dynamicRef"} and isinstance(value, str):
@@ -203,7 +224,7 @@ def _relevant_errors(error: ValidationError) -> Iterator[ValidationError]:
 
 def _schema_problems(
     error: ValidationError, show_input: bool
-) -> Iterator[dict[str, str]]:
+) -> Iterator[_OutputProblem]:
     """Describe a JSON Schema error without printing whole objects or arrays."""
     path = tuple(error.absolute_path)
     keyword, expected, value = error.validator, error.validator_value, error.instance
@@ -226,7 +247,7 @@ def _schema_problems(
     yield _problem("schema", path, message)
 
 
-def _unique(problems: Iterable[dict[str, str]]) -> list[dict[str, str]]:
+def _unique(problems: Iterable[_OutputProblem]) -> list[_OutputProblem]:
     seen, result = set(), []
     for item in problems:
         key = (item["path"], item["message"])
@@ -304,7 +325,7 @@ def final_answer(turn: Mapping[str, object]) -> str | None:
     return None
 
 
-def _turn_problem(turn: Mapping[str, Any]) -> dict:
+def _turn_problem(turn: Mapping[str, object]) -> _OutputProblem:
     content = turn.get("content")
     detail = next(
         (
@@ -320,10 +341,10 @@ def _turn_problem(turn: Mapping[str, Any]) -> dict:
     return _problem("turn", (), f"{message}: {detail}" if detail else message)
 
 
-class _ResponseContract:
+class _ResponseContract(Generic[ResponseModel]):
     """Prompts and validation for one `response_model`."""
 
-    def __init__(self, model: Any) -> None:
+    def __init__(self, model: type[ResponseModel]) -> None:
         if not isinstance(model, type) or not issubclass(model, BaseModel):
             raise TypeError("response_model must be a Pydantic BaseModel subclass")
         schema = model.model_json_schema(mode="validation")
@@ -346,7 +367,7 @@ class _ResponseContract:
             f"Match this JSON Schema:\n{self.schema_text}"
         )
 
-    def correction(self, problems: list[dict]) -> str:
+    def correction(self, problems: list[_OutputProblem]) -> str:
         return (
             "Your previous final answer is not a valid structured result "
             f"($ is the whole JSON value):{_problem_lines(problems)}\n\n"
@@ -363,7 +384,9 @@ class _ResponseContract:
             raise ValueError(f"{shown} is outside the finite JSON number range")
         return value
 
-    def validate(self, answer: str | None) -> tuple[Any, list[dict]]:
+    def validate(
+        self, answer: str | None
+    ) -> tuple[ResponseModel, None] | tuple[None, list[_OutputProblem]]:
         """Return the model instance, or no instance and the answer's problems."""
         if answer is None:
             return None, [_problem("answer", (), "the turn has no final text answer")]
@@ -399,7 +422,7 @@ class _ResponseContract:
         if problems:
             return None, problems
         try:
-            return self.model.model_validate_json(answer), []
+            return self.model.model_validate_json(answer), None
         except PydanticValidationError as error:
             details = islice(error.errors(include_url=False), _PROBLEM_LIMIT)
         return None, _unique(
@@ -421,6 +444,7 @@ def _run(
     timeout: float,
     response_model: type[ResponseModel] | None,
     max_corrections: int,
+    # Turn options are open gateway fields; the gateway checks their values.
     options: dict[str, Any],
 ) -> _types.TurnRecord | ResponseModel:
     """Submit one turn and wait; with a response model, validate and correct it.
@@ -440,7 +464,7 @@ def _run(
         name: value for name, value in options.items() if name not in _FIRST_TURN_ONLY
     }
     name = response_model.__name__
-    attempts: list[dict] = []
+    attempts: list[_OutputAttempt] = []
     session = connect()
     pending = session.send(contract.request(request), **options)
     deadline = time.monotonic() + wait
@@ -452,9 +476,10 @@ def _run(
             )
             raise StructuredOutputError(f"{name} turn did not complete", attempts)
         answer = final_answer(turn)
-        result, problems = contract.validate(answer)
-        if not problems:
-            return result
+        checked = contract.validate(answer)
+        if checked[1] is None:
+            return checked[0]
+        problems = checked[1]
         attempts.append({"turn": turn, "answer": answer, "errors": problems})
         if len(attempts) > max_corrections:
             count = len(attempts)
@@ -580,7 +605,9 @@ class Agent:
         if client is not None and not isinstance(client, EngineClient):
             raise TypeError("client must be an EngineClient")
         self._owns_client = client is None
-        self.client = StdioEngineClient(root=project) if client is None else client
+        self.client: EngineClient = (
+            StdioEngineClient(root=project) if client is None else client
+        )
         self._session_options: dict[str, Any] = dict(
             self.client.sessions.options(project)
         )
@@ -588,7 +615,7 @@ class Agent:
             self._session_options["tools"] = tools
         if provider is not None:
             self._session_options.update(provider=provider, model=model)
-        self.project = self._session_options["root"]
+        self.project: str = self._session_options["root"]
         self._session = None
         self._closed = False
 

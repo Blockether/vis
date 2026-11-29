@@ -144,9 +144,12 @@ class TaskFlow:
 
     def __init__(self) -> None:
         self.names: dict[str, _Symbol] = {}
-        self.folded = False
-        self.released = self.recovered_await = False
-        self.record_read = self.cancelled = self.caught_cancel = False
+        self.folded: bool = False
+        self.released: bool = False
+        self.recovered_await: bool = False
+        self.record_read: bool = False
+        self.cancelled: bool = False
+        self.caught_cancel: bool = False
 
     def feed(self, code: str) -> None:
         """Read one successful block, in source order."""

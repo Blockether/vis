@@ -108,7 +108,7 @@ def judge_errors(job_dir: Path | str) -> int:
     )
 
 
-def load_stage_labels(path: Path | str) -> dict[str, dict]:
+def load_stage_labels(path: Path | str) -> dict[str, dict[str, object]]:
     """Read a stage labels file: a map from trial name to its label.
 
     A file that is missing or is not a JSON object gives an empty map.
@@ -156,7 +156,7 @@ def save_stage_label(
 
 def stage_agreement(
     samples: Mapping[str, Sequence[str]],
-    labels: Mapping[str, Mapping],
+    labels: Mapping[str, Mapping[str, object]],
     errors: int = 0,
 ) -> StageAgreement:
     """Compare the judged stages with human stage labels of the same trials.
