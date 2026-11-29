@@ -362,7 +362,7 @@ def _sdk_classes():
     return {
         node.name
         for module in sorted(_ENGINE.glob("*.py"))
-        if module.name != "_types.py"
+        if module.name != "types.py"
         for node in ast.parse(module.read_text(encoding="utf-8")).body
         if isinstance(node, ast.ClassDef)
     }
@@ -515,7 +515,7 @@ class _Renderer:
         speech = self.gateway["$defs"]["speech_voices"]["properties"]
         voice = speech["voices"]["items"]
         if title in {"SpeechVoicesEngine", "SpeechVoicesVoicesItem"} and node == voice:
-            return self.typed_dict("_SpeechVoiceLabel", voice)
+            return self.typed_dict("SpeechVoiceLabel", voice)
         name = self.written(title)
         if self.blocks.get(title):
             return name
@@ -542,16 +542,16 @@ class _Renderer:
             and entries.startswith("list[")
         ):
             if not self.has_cursor_page:
-                self.blocks["_CursorPage"] = (
+                self.blocks["CursorPage"] = (
                     '_Row = TypeVar("_Row")\n\n\n'
-                    "class _CursorPage(TypedDict, Generic[_Row]):\n"
+                    "class CursorPage(TypedDict, Generic[_Row]):\n"
                     "    entries: list[_Row]\n"
                     "    after: CouncilCursor\n"
                     "    has_more: bool\n"
                 )
-                self.order.append("_CursorPage")
+                self.order.append("CursorPage")
                 self.has_cursor_page = True
-            self.blocks[title] = f"{name}: TypeAlias = _CursorPage[{entries[5:-1]}]\n"
+            self.blocks[title] = f"{name}: TypeAlias = CursorPage[{entries[5:-1]}]\n"
             self.order.append(title)
             return name
         doc = node.get("description", "").strip()
@@ -612,7 +612,7 @@ def _wrapped(prefix, kind, indent):
 
 
 def render_types(gateway, documents):
-    """The source of `engine/_types.py` for the gateway response schemas."""
+    """The source of `engine/types.py` for the gateway response schemas."""
     renderer = _Renderer(gateway, documents)
     routes = {}
     for route in gateway["x-vis-routes"]:
@@ -760,11 +760,11 @@ def required_of(node):
     return required or set()
 
 
-_TYPES = Path(__file__).parents[1] / "src/blockether/vis/engine/_types.py"
+_TYPES = Path(__file__).parents[1] / "src/blockether/vis/engine/types.py"
 
 
 def _rendered_types():
-    """The `engine/_types.py` source for the shipped gateway schema."""
+    """The `engine/types.py` source for the shipped gateway schema."""
     documents = {
         f"{name}.json": _contracts.schema(name) for name in _contracts._SCHEMA_NAMES
     }
@@ -779,7 +779,7 @@ def test_response_types_are_current_with_the_gateway_schema():
 
 
 def test_each_json_route_has_a_response_type():
-    from blockether.vis.engine import _types
+    from blockether.vis.engine import types as _types
 
     for route in _contracts.schema("gateway")["x-vis-routes"]:
         for method, operation in route["operations"].items():
@@ -793,7 +793,8 @@ if __name__ == "__main__":
 
 
 def test_sdk_route_answers_follow_the_wire_contract():
-    from blockether.vis.engine import _routes, _types
+    from blockether.vis.engine import _routes
+    from blockether.vis.engine import types as _types
 
     operations = {
         f"{method.upper()} {route['path']}": operation

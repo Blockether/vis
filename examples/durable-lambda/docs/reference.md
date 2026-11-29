@@ -326,7 +326,7 @@ with GatewayClient(url) as client:
 
     turn = session.send("Write the plan. Attach it as PLAN.md.")
     turn.wait(timeout=600)
-    for file in turn.attachments():
+    for file in session.attachments.list(turn):
         print(file.turn_id, file.filename, file.version, file.size)
         plan = file.text()  # `file.read()` gives the bytes
 ```

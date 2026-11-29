@@ -20,7 +20,7 @@ class _HostFutureCancelledError(_FutureCancelledError, _CancelledError):
 _FutureValue = TypeVar("_FutureValue")
 
 
-class _HostFuture(Future[_FutureValue]):
+class HostFuture(Future[_FutureValue]):
     """Host-owned work that both Python wait functions can observe."""
 
     _vis_cancel_on_await = False
@@ -37,7 +37,7 @@ class _HostFuture(Future[_FutureValue]):
         super().add_done_callback(self._notify_cancelled)
         self._vis_async_callbacks: list[
             tuple[
-                Callable[[_HostFuture[_FutureValue]], object],
+                Callable[[HostFuture[_FutureValue]], object],
                 asyncio.AbstractEventLoop,
                 Context,
             ]
@@ -79,7 +79,7 @@ class _HostFuture(Future[_FutureValue]):
         self._schedule_async_callback(fn, loop, context)
 
     def remove_done_callback(
-        self, fn: Callable[[_HostFuture[_FutureValue]], object]
+        self, fn: Callable[[HostFuture[_FutureValue]], object]
     ) -> int:
         """Remove the pending event-loop registrations of `fn` and return their count.
 
@@ -93,7 +93,7 @@ class _HostFuture(Future[_FutureValue]):
 
     def _schedule_async_callback(
         self,
-        fn: Callable[[_HostFuture[_FutureValue]], object],
+        fn: Callable[[HostFuture[_FutureValue]], object],
         loop: asyncio.AbstractEventLoop,
         context: Context,
     ) -> None:

@@ -58,7 +58,7 @@ def context(env):
 _SESSION_FIXTURE = """from typing import assert_type
 
 from blockether.vis.engine import GatewayClient, Session, final_answer
-from blockether.vis.engine._types import TurnRecord
+from blockether.vis.engine.types import TurnRecord
 
 
 def start(client: GatewayClient, project: str, group: str) -> Session:
@@ -161,7 +161,7 @@ _POLYMORPHIC_FIXTURE = """from typing import assert_type
 
 import blockether.vis.extension as vis
 from blockether.vis.engine import Agent, Council, CouncilEntry, CouncilPage, CouncilThread, Session
-from blockether.vis.engine._types import TurnRecord
+from blockether.vis.engine.types import TurnRecord
 from blockether.vis._wire import JSONValue
 from pydantic import BaseModel
 

@@ -44,7 +44,7 @@ except ImportError:  # The engine's Python can lack packaging; pip vendors a cop
     from pip._vendor.packaging.version import Version
 
 if TYPE_CHECKING:
-    from .engine._types import JSONValue
+    from .engine.types import JSONValue
 
 CATALOG = "https://vis.blockether.com"
 CATEGORIES = ("tools", "providers", "workflows")

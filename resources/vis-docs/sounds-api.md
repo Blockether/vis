@@ -40,11 +40,11 @@ examples use it.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the presets | `client.sounds.get()` | `client.routes.get_setting(id)` |
+| Read the presets | `client.sounds.get()` | `client.routes.get_setting(setting_id)` |
 | Turn on sounds or choose a preset | `client.sounds.set(...)` | `client.routes.post_settings(body=...)` |
 | Save your own preset | `client.sounds.presets.save(...)` | `client.routes.post_settings(body=...)` |
 | Delete your own preset | `client.sounds.presets.delete(name)` | `client.routes.post_settings(body=...)` |
-| Preview a sound | `client.sounds.preview(slot, value)` | `client.routes.post_setting_preview(id, body=...)` |
+| Preview a sound | `client.sounds.preview(slot, value)` | `client.routes.post_setting_preview(setting_id, body=...)` |
 
 </div>
 

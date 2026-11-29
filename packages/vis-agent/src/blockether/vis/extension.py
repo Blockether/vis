@@ -73,7 +73,7 @@ from typing import (
     runtime_checkable,
 )
 
-from blockether.vis._task_future import _HostFuture
+from blockether.vis._task_future import HostFuture
 from blockether.vis._wire import (
     JSONInput,
     JSONValue,
@@ -101,14 +101,23 @@ __all__ = [
     "ActivityText",
     "ActivityVideo",
     "Answer",
+    "AttachmentFigure",
+    "AttachmentImage",
     "Automation",
     "Badge",
     "Board",
+    "BoardIssueFields",
     "Bus",
     "Button",
     "Canvas",
+    "CanvasCardFields",
+    "CanvasCardOptions",
+    "CanvasItemFields",
+    "CanvasItemOptions",
+    "CanvasValue",
     "Card",
     "Catalog",
+    "ChangeFuture",
     "Chart",
     "Dialog",
     "DiffNode",
@@ -119,23 +128,28 @@ __all__ = [
     "Grant",
     "HelpDocument",
     "Host",
+    "HostFuture",
     "ImageNode",
     "Input",
     "Interrupted",
     "JSONInput",
     "JSONValue",
+    "JailedShellStartOptions",
     "Keybinding",
     "Link",
     "ListNode",
     "LiveAttachment",
     "LiveEvent",
+    "LiveOptions",
     "LiveView",
     "Log",
     "LogTone",
     "MediaNode",
     "Menu",
+    "MethodDecorator",
     "NamespaceSpec",
     "NetworkFilter",
+    "Node",
     "OpHook",
     "ParameterSpec",
     "Progress",
@@ -162,7 +176,9 @@ __all__ = [
     "SessionApp",
     "Setting",
     "ShellFuture",
+    "ShellLogs",
     "ShellResult",
+    "ShellStartOptions",
     "Signal",
     "SlashCommand",
     "Spinner",
@@ -178,6 +194,7 @@ __all__ = [
     "Timeline",
     "Toggle",
     "ToolSpec",
+    "Tools",
     "TypeSpec",
     "activity",
     "attachments",
@@ -682,7 +699,9 @@ class _LiveRequestWithNodes(TypedDict):
     nodes: Sequence[Mapping[str, object]]
 
 
-class _AttachmentImage(Protocol):
+class AttachmentImage(Protocol):
+    """An image that `vis.attachments.create` accepts, such as a Pillow image."""
+
     @property
     def mode(self) -> str: ...
     @property
@@ -691,7 +710,9 @@ class _AttachmentImage(Protocol):
     def save(self, fp: io.BytesIO, /, *, format: str) -> None: ...
 
 
-class _AttachmentFigure(Protocol):
+class AttachmentFigure(Protocol):
+    """A figure that `vis.attachments.create` accepts, such as a Matplotlib figure."""
+
     def savefig(self, fname: io.BytesIO, /, *, format: str) -> None: ...
 
 
@@ -701,8 +722,8 @@ _AttachmentSource = (
     | bytes
     | bytearray
     | memoryview
-    | _AttachmentImage
-    | _AttachmentFigure
+    | AttachmentImage
+    | AttachmentFigure
     | Mapping[str, object]
 )
 _AttachmentTarget = str | Mapping[str, object]
@@ -788,13 +809,13 @@ if TYPE_CHECKING:
     from blockether.vis.engine import _council as _engine_council
     from blockether.vis.engine import _host as _engine_host
     from blockether.vis.engine import _speech as _engine_speech
-    from blockether.vis.engine import _types as _gateway_types
+    from blockether.vis.engine import types as _gateway_types
 else:
     _engine_client = _LazyModule("blockether.vis.engine._client")
     _engine_council = _LazyModule("blockether.vis.engine._council")
     _engine_host = _LazyModule("blockether.vis.engine._host")
     _engine_speech = _LazyModule("blockether.vis.engine._speech")
-    _gateway_types = _LazyModule("blockether.vis.engine._types")
+    _gateway_types = _LazyModule("blockether.vis.engine.types")
 
 sessions: _engine_host.ExtensionSessions
 models: _engine_client.ExtensionModels
@@ -929,7 +950,7 @@ def _derived_text(value: object) -> str | None:
         return None
 
 
-class _Tools:
+class Tools:
     """Active session tools, called from extension code the way the model calls them.
 
     `vis.tools.spel.reserve("x-login", profile="x-com")` runs the tool the model calls
@@ -947,18 +968,18 @@ class _Tools:
     def __init__(self, name: str = "") -> None:
         self._name = name
 
-    def __getattr__(self, name: str) -> _Tools:
+    def __getattr__(self, name: str) -> Tools:
         if name.startswith("_"):
             raise AttributeError(name)
         return self[name]
 
-    def __getitem__(self, name: str) -> _Tools:
+    def __getitem__(self, name: str) -> Tools:
         """Return a handle for this tool name or namespace. The lookup does not check that the name exists."""
         if not isinstance(name, str) or not name:
             raise TypeError(
                 "vis.tools takes a tool name, such as vis.tools['spel.reserve']"
             )
-        return _Tools(f"{self._name}.{name}" if self._name else name)
+        return Tools(f"{self._name}.{name}" if self._name else name)
 
     def __call__(self, *args: object, **kwargs: object) -> Any:
         """Call this tool with the given arguments and return its result."""
@@ -977,7 +998,7 @@ class _Tools:
         return f"<vis tool {self._name}>" if self._name else "<vis tools>"
 
 
-tools: Final = _Tools()
+tools: Final = Tools()
 
 
 def _bounded_text(value: object, limit: int, name: str) -> None:
@@ -3151,7 +3172,9 @@ _Method = TypeVar("_Method", bound=_MethodValue)
 _MarkedMethod = TypeVar("_MarkedMethod", bound=_MethodValue)
 
 
-class _MethodDecorator(Protocol):
+class MethodDecorator(Protocol):
+    """The decorator that `vis.extension.method(...)` returns for one tool function."""
+
     def __call__(self, actual: _Method) -> _Method: ...
 
 
@@ -3177,7 +3200,7 @@ def _method(
     tag: SymbolTag = "observation",
     is_hidden: bool = False,
     activity: Activity | None = None,
-) -> _MethodDecorator: ...
+) -> MethodDecorator: ...
 
 
 def _method(
@@ -3186,7 +3209,7 @@ def _method(
     tag: SymbolTag = "observation",
     is_hidden: bool = False,
     activity: Activity | None = None,
-) -> _Method | _MethodDecorator:
+) -> _Method | MethodDecorator:
     """Describe a public method on an object exported through `Symbol`.
 
     Args:
@@ -5319,7 +5342,7 @@ def _shell_name_tip(names: Iterable[object], wanted: str) -> str:
     return " Did you mean " + " / ".join(repr(name) for name in near) + "?"
 
 
-class _ShellLogs:
+class ShellLogs:
     """The log reader of a shell handle.
 
     A call reads one page. A text method, a key or a slice reads the current log.
@@ -5440,13 +5463,13 @@ class ShellResult(dict[str, JSONValue]):
         return self._vis_log_text_concat(other, True)
 
     @property
-    def logs(self) -> _ShellLogs:
+    def logs(self) -> ShellLogs:
         """Return a callable that reads one page of the process log.
 
         Call it as `logs(offset=None, lines=None, limit=None)`;
-        `_ShellLogs.__call__` gives the rules.
+        `ShellLogs.__call__` gives the rules.
         """
-        return _ShellLogs(self)
+        return ShellLogs(self)
 
     def _vis_log_page(self, spec: Mapping[str, int]) -> ShellResult:
         page = ShellResult(self._vis_read_logs(spec), self._vis_read_logs)
@@ -5526,7 +5549,7 @@ class ShellResult(dict[str, JSONValue]):
             page = next(page, None)
 
 
-class ShellFuture(_HostFuture[ShellResult]):
+class ShellFuture(HostFuture[ShellResult]):
     """The Future for a shell process owned by the host."""
 
     _kind: Literal["shell"] = "shell"
@@ -5599,7 +5622,7 @@ class ShellFuture(_HostFuture[ShellResult]):
         return self._op("logs", **spec)
 
     @property
-    def logs(self) -> _ShellLogs:
+    def logs(self) -> ShellLogs:
         """Return the log reader of the process."""
         return self._vis_snapshot.logs
 
@@ -6582,7 +6605,7 @@ def _attachment_keywords(
     return given
 
 
-def _image_bytes(image: _AttachmentImage, name: str) -> bytes:
+def _image_bytes(image: AttachmentImage, name: str) -> bytes:
     # The filename chooses the encoder. JPEG has no alpha channel, so a mode that
     # its encoder refuses becomes RGB first.
     encoder = _PIL_FORMATS.get(os.path.splitext(name)[1].lower(), "PNG")
@@ -6606,12 +6629,12 @@ def _attachment_source(
         return data, name, None, len(data)
     if hasattr(source, "savefig"):
         buffer = io.BytesIO()
-        cast("_AttachmentFigure", source).savefig(buffer, format="png")
+        cast("AttachmentFigure", source).savefig(buffer, format="png")
         data, name = buffer.getvalue(), str(filename) if filename else "figure.png"
         return data, name, None, len(data)
     if hasattr(source, "save") and hasattr(source, "mode") and hasattr(source, "size"):
         name = str(filename) if filename else "image.png"
-        data = _image_bytes(cast("_AttachmentImage", source), name)
+        data = _image_bytes(cast("AttachmentImage", source), name)
         return data, name, None, len(data)
     # Each other source is a path. Refuse another object by its type: its repr is
     # not a missing file.
@@ -6956,7 +6979,7 @@ class LiveEvent:
         )
 
 
-class _Node:
+class Node:
     """One node of a live view, addressed by its id."""
 
     def __init__(self, view: LiveView, node_id: str, type_name: str) -> None:
@@ -6975,10 +6998,10 @@ class _Node:
         )
 
 
-class _KeyedNode(_Node):
+class _KeyedNode(Node):
     """A node holding items the extension addresses by id: it can drop them."""
 
-    def remove(self: _Node, *item_ids: str | Iterable[str]) -> LiveView:
+    def remove(self: Node, *item_ids: str | Iterable[str]) -> LiveView:
         """Remove items by id. Give the ids as arguments or as one iterable."""
         # Stat, Steps and Timeline borrow this method, so `self` can be any node.
         # Ids as arguments or as one iterable, because a caller with a list
@@ -6995,7 +7018,7 @@ class _KeyedNode(_Node):
         return self._op("clear")
 
 
-class TextNode(_Node):
+class TextNode(Node):
     """A paragraph, heading or code block, replaced in place."""
 
     def set(self, text: object, **spec: Any) -> LiveView:
@@ -7003,7 +7026,7 @@ class TextNode(_Node):
         return self._op("set", text=str(text), **spec)
 
 
-class Spinner(_Node):
+class Spinner(Node):
     """A spinner with a text, a variant and an active state."""
 
     def set(
@@ -7017,7 +7040,7 @@ class Spinner(_Node):
         return self._op("set", text=text, variant=variant, is_active=is_active)
 
 
-class Button(_Node):
+class Button(Node):
     """A button that the person can press. `clicks` counts the presses."""
 
     def set(
@@ -7032,7 +7055,7 @@ class Button(_Node):
         return int(self._view._node_state(self.node_id).get("clicks") or 0)
 
 
-class Card(_Node):
+class Card(Node):
     """A titled card. A selectable card counts activations like a button."""
 
     def set(
@@ -7060,7 +7083,7 @@ class Card(_Node):
         return int(self._view._node_state(self.node_id).get("clicks") or 0)
 
 
-class Input(_Node):
+class Input(Node):
     """One input component of a live view, read and set by id.
 
     A secret input never shows its value: `value` is None for it, and its value
@@ -7081,7 +7104,7 @@ class Input(_Node):
         return self._view._node_state(self.node_id).get("value")
 
 
-class Status(_Node):
+class Status(Node):
     """One line that tells what happens now."""
 
     def set(
@@ -7095,7 +7118,7 @@ class Status(_Node):
         return self._op("set", text=str(text), tone=tone, detail=detail, label=label)
 
 
-class Progress(_Node):
+class Progress(Node):
     """A progress bar that shows a fraction, or has no known total."""
 
     def set(
@@ -7113,7 +7136,7 @@ class Progress(_Node):
         return self._op("set", value=value, done=done, total=total, label=label)
 
 
-class Stat(_Node):
+class Stat(Node):
     """A node that shows counters. Each counter has an id."""
 
     def set(
@@ -7139,7 +7162,7 @@ class Stat(_Node):
         return _KeyedNode.remove(self, *item_ids)
 
 
-class Steps(_Node):
+class Steps(Node):
     """A node that shows steps and their status. Each step has an id."""
 
     def set(
@@ -7174,7 +7197,7 @@ class Steps(_Node):
         return _KeyedNode.remove(self, *item_ids)
 
 
-class Timeline(_Node):
+class Timeline(Node):
     """Bars of parallel work on one shared time scale."""
 
     def set(
@@ -7293,7 +7316,7 @@ def _log_text(text: object) -> str:
     return _contracts.log_text(text)
 
 
-class Log(_Node):
+class Log(Node):
     """Lines of output, with an optional tone for each write."""
 
     def write(
@@ -7431,7 +7454,7 @@ class Link(_KeyedNode):
         )
 
 
-class DiffNode(_Node):
+class DiffNode(Node):
     """A unified diff that people review line by line, with threads on lines."""
 
     def set(
@@ -7464,21 +7487,21 @@ class DiffNode(_Node):
         return self._view.reply(self.node_id, body, **where)
 
 
-class ImageNode(_Node):
+class ImageNode(Node):
     """A picture, or an old and a new picture to compare.
 
     It takes no op: drop it and add a new `vis.ui.image(...)` to change it.
     """
 
 
-class MediaNode(_Node):
+class MediaNode(Node):
     """A sound or a video, or an old and a new version to compare.
 
     It takes no op: drop it and add a new `vis.ui.media(...)` to change it.
     """
 
 
-class ThreadNode(_Node):
+class ThreadNode(Node):
     """One conversation between people and the owner of the app."""
 
     @property
@@ -7539,7 +7562,9 @@ _CanvasAfter: TypeAlias = (
 )
 
 
-class _CanvasItemFields(TypedDict, total=False):
+class CanvasItemFields(TypedDict, total=False):
+    """The fields that each canvas item accepts."""
+
     text: str | None
     meta: str | None
     tone: str | None
@@ -7561,19 +7586,27 @@ class _CanvasItemFields(TypedDict, total=False):
     edges: Sequence[Mapping[str, JSONValue]] | None
 
 
-class _CanvasCardFields(_CanvasItemFields, total=False):
+class CanvasCardFields(CanvasItemFields, total=False):
+    """The fields of a canvas card for `vis.ui.canvas.card`."""
+
     kind: str | None
 
 
-class _CanvasItemOptions(_CanvasItemFields, total=False):
+class CanvasItemOptions(CanvasItemFields, total=False):
+    """The fields of an item that a `Canvas` adds, with its position in the order."""
+
     after: _CanvasAfter
 
 
-class _CanvasCardOptions(_CanvasItemOptions, total=False):
+class CanvasCardOptions(CanvasItemOptions, total=False):
+    """The fields of a card that `Canvas.card` adds."""
+
     kind: str | None
 
 
-class _BoardIssueFields(TypedDict, total=False):
+class BoardIssueFields(TypedDict, total=False):
+    """The fields of a board issue for `vis.ui.board.issue` and `Board.issue`."""
+
     key: str | None
     rank: float | None
     kind: str | None
@@ -7635,31 +7668,31 @@ class Canvas(_KeyedNode):
         return self._op("append", cards=list(cards))
 
     def card(
-        self, card_id: object, title: object, **spec: Unpack[_CanvasCardOptions]
+        self, card_id: object, title: object, **spec: Unpack[CanvasCardOptions]
     ) -> LiveView:
         """Add or replace one card. See `vis.ui.canvas.card`."""
         return self.put(_ui_canvas_card(card_id, title, **spec))
 
     def shape(
-        self, item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
+        self, item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
     ) -> LiveView:
         """Add or replace a shape. See `vis.ui.canvas.shape`."""
         return self.put(_ui_canvas_shape(item_id, title, **spec))
 
     def note(
-        self, item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
+        self, item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
     ) -> LiveView:
         """Add or replace a note. See `vis.ui.canvas.note`."""
         return self.put(_ui_canvas_note(item_id, title, **spec))
 
     def frame(
-        self, item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
+        self, item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
     ) -> LiveView:
         """Add or replace a frame. See `vis.ui.canvas.frame`."""
         return self.put(_ui_canvas_frame(item_id, title, **spec))
 
     def text(
-        self, item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
+        self, item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
     ) -> LiveView:
         """Add or replace text. See `vis.ui.canvas.text`."""
         return self.put(_ui_canvas_text(item_id, title, **spec))
@@ -7727,7 +7760,7 @@ class Toggle(Input):
         return self._op("set", label=label)
 
 
-class Section(_Node):
+class Section(Node):
     """A section or collapsible part of a view."""
 
     def set(
@@ -7737,7 +7770,7 @@ class Section(_Node):
         return self._op("set", label=label, description=description)
 
 
-class Dialog(_Node):
+class Dialog(Node):
     """A dialog over the view while it is open."""
 
     def set(
@@ -7751,7 +7784,7 @@ class Dialog(_Node):
         return self._op("set", is_open=is_open, label=label, description=description)
 
 
-class Menu(_Node):
+class Menu(Node):
     """A list of commands that opens from a trigger."""
 
     def set(self, *, label: str) -> LiveView:
@@ -7802,7 +7835,7 @@ class Board(_KeyedNode):
         issue_id: object,
         title: object,
         column: object,
-        **spec: Unpack[_BoardIssueFields],
+        **spec: Unpack[BoardIssueFields],
     ) -> LiveView:
         """Add or replace one issue. See `vis.ui.board.issue`."""
         return self.put(_ui_board_issue(issue_id, title, column, **spec))
@@ -7921,7 +7954,7 @@ _LIVE_NODES = {
     "paragraph": TextNode,
     "heading": TextNode,
     "code": TextNode,
-    "divider": _Node,
+    "divider": Node,
     "spinner": Spinner,
     "button": Button,
     "status": Status,
@@ -8076,7 +8109,7 @@ _ViewReadiness = Literal["changed", "event", "closed"]
 _EventCallback = TypeVar("_EventCallback", bound=Callable[[LiveEvent], object])
 
 
-class _ChangeFuture(_HostFuture[_ViewReadiness]):
+class ChangeFuture(HostFuture[_ViewReadiness]):
     """A one-shot observation of a view, not ownership of the view itself."""
 
     def __init__(
@@ -8461,7 +8494,7 @@ class LiveView:
         self._last_read = time.monotonic()
         return answer.get("view")
 
-    def changed(self) -> _ChangeFuture:
+    def changed(self) -> ChangeFuture:
         """Return a handle for the next unread view change, event, or close.
 
         Use `concurrent.futures.wait([watch], timeout=seconds)` to wait without
@@ -8483,7 +8516,7 @@ class LiveView:
         start = getattr(self._door, "changed", None)
         if start is not None:
             return start(self, envelope)
-        watch = _ChangeFuture(
+        watch = ChangeFuture(
             self._call, envelope, self._change_ready, self._door or _host.live
         )
         if self._validators and not self._is_pushed and not watch.done():
@@ -9594,7 +9627,9 @@ def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
     return True
 
 
-class _LiveOptions(TypedDict, total=False):
+class LiveOptions(TypedDict, total=False):
+    """The options of `vis.views.open`."""
+
     description: str | None
     source: str | None
     session_id: str | None
@@ -9618,7 +9653,7 @@ def _live(
     placement: Literal["attachment"],
     key: object = None,
     on_event: Callable[[LiveEvent], object] | None = None,
-    **options: Unpack[_LiveOptions],
+    **options: Unpack[LiveOptions],
 ) -> LiveAttachment: ...
 
 
@@ -9629,7 +9664,7 @@ def _live(
     placement: object = None,
     key: object = None,
     on_event: Callable[[LiveEvent], object] | None = None,
-    **options: Unpack[_LiveOptions],
+    **options: Unpack[LiveOptions],
 ) -> LiveView: ...
 
 
@@ -9639,7 +9674,7 @@ def _live(
     placement: object = None,
     key: object = None,
     on_event: Callable[[LiveEvent], object] | None = None,
-    **options: Unpack[_LiveOptions],
+    **options: Unpack[LiveOptions],
 ) -> LiveView:
     """Open a live view and answer the handle that drives it.
 
@@ -11210,7 +11245,7 @@ def _ui_scene(
     )
 
 
-class _CanvasValue(dict[str, JSONInput]):
+class CanvasValue(dict[str, JSONInput]):
     """A builder value with a record of the wire data that passed its check."""
 
     def __init__(self, kind: str, value: Mapping[str, JSONInput]) -> None:
@@ -11221,7 +11256,7 @@ class _CanvasValue(dict[str, JSONInput]):
     @staticmethod
     def checked(value: object, kind: str) -> bool:
         return (
-            type(value) is _CanvasValue
+            type(value) is CanvasValue
             and value._kind == kind
             and json.dumps(value) == value._checked
         )
@@ -11272,7 +11307,7 @@ def _ui_canvas(
     # Keep the IDs for the checks that use more than one item.
     cards_for_check = [
         {"id": card["id"], "title": card["title"]}
-        if _CanvasValue.checked(card, "card")
+        if CanvasValue.checked(card, "card")
         else card
         for card in node["cards"]
     ]
@@ -11287,8 +11322,8 @@ def _ui_canvas_card(
     title: object,
     *,
     after: _CanvasAfter = None,
-    **spec: Unpack[_CanvasCardFields],
-) -> _CanvasValue:
+    **spec: Unpack[CanvasCardFields],
+) -> CanvasValue:
     """Build an item with a title and optional text, style, and arrows.
 
     Pass an item ID or a `ui.canvas.edge` value to `after`, or pass a list of
@@ -11323,7 +11358,7 @@ def _ui_canvas_card(
             )
         spec["edges"] = edges or None
     picture = spec.get("picture")
-    has_checked_picture = _CanvasValue.checked(picture, "picture")
+    has_checked_picture = CanvasValue.checked(picture, "picture")
     if isinstance(picture, Mapping):
         spec["picture"] = dict(picture)
     item: dict[str, Any] = _live_item(card_id, dict(spec, title=str(title)))
@@ -11333,37 +11368,37 @@ def _ui_canvas_card(
     edges = item.get("edges")
     if isinstance(edges, (list, tuple)):
         declaration["edges"] = [
-            {"from": edge["from"]} if _CanvasValue.checked(edge, "edge") else edge
+            {"from": edge["from"]} if CanvasValue.checked(edge, "edge") else edge
             for edge in edges
         ]
     _ui_canvas(card_id, [declaration])
-    return _CanvasValue("card", item)
+    return CanvasValue("card", item)
 
 
 def _ui_canvas_shape(
-    item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
-) -> _CanvasValue:
+    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
+) -> CanvasValue:
     """Build a shape. `shape` sets the outline. The default is `rectangle`."""
     return _ui_canvas_card(item_id, title, kind="shape", **spec)
 
 
 def _ui_canvas_note(
-    item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
-) -> _CanvasValue:
+    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
+) -> CanvasValue:
     """Build a note. Set its content with `text`."""
     return _ui_canvas_card(item_id, title, kind="note", **spec)
 
 
 def _ui_canvas_frame(
-    item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
-) -> _CanvasValue:
+    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
+) -> CanvasValue:
     """Build a frame. Its items use this ID as their `parent`."""
     return _ui_canvas_card(item_id, title, kind="frame", **spec)
 
 
 def _ui_canvas_text(
-    item_id: object, title: object, **spec: Unpack[_CanvasItemOptions]
-) -> _CanvasValue:
+    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
+) -> CanvasValue:
     """Build a text label. Add a second line with `text`."""
     return _ui_canvas_card(item_id, title, kind="text", **spec)
 
@@ -11374,7 +11409,7 @@ def _ui_canvas_picture(
     alt: str,
     media_type: str | None = None,
     fit: str | None = None,
-) -> _CanvasValue:
+) -> CanvasValue:
     """Build an item picture from bytes or a file path.
 
     `alt` says what the picture shows. The media type and size come from the
@@ -11386,12 +11421,12 @@ def _ui_canvas_picture(
     picture = dict(_ui_picture(data_or_path, media_type=media_type), alt=alt)
     if fit is not None:
         picture["fit"] = fit
-    return _CanvasValue(
+    return CanvasValue(
         "picture", _contracts.validate("view", "canvas_picture_declaration", picture)
     )
 
 
-def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> _CanvasValue:
+def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> CanvasValue:
     """Build an arrow from `source_id` to the item that holds it.
 
     Pass the arrow to the item's `after`. Set its appearance with `label`,
@@ -11404,7 +11439,7 @@ def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> _CanvasValue:
         raise ValueError("use source_id, not 'from', to set the arrow source")
     edge: dict[str, JSONInput] = {"from": str(source_id)}
     edge.update({k: v for k, v in spec.items() if v is not None})
-    return _CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
+    return CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
 
 
 def _ui_scene_object(
@@ -11779,7 +11814,7 @@ def _ui_board_epic(
 
 
 def _ui_board_issue(
-    issue_id: object, title: object, column: object, **spec: Unpack[_BoardIssueFields]
+    issue_id: object, title: object, column: object, **spec: Unpack[BoardIssueFields]
 ) -> dict[str, Any]:
     """One issue in `column`.
 
@@ -12082,14 +12117,18 @@ class _LogNamespace:
 log: Final = _LogNamespace()
 
 
-class _ShellStartOptions(TypedDict, total=False):
+class ShellStartOptions(TypedDict, total=False):
+    """The options of `vis.shells.start`."""
+
     cwd: str | None
     id: str | None
     env: dict[str, str | None] | None
     stdin: Literal["null", "tty"] | None
 
 
-class _JailedShellStartOptions(_ShellStartOptions, total=False):
+class JailedShellStartOptions(ShellStartOptions, total=False):
+    """The options of `vis.shells.start_jailed`: those of a shell, and the jail grants."""
+
     allow_read_write: str | Sequence[str] | None
     unix_connect: str | Sequence[str] | None
 
@@ -12099,7 +12138,7 @@ def _refuse_shell_op(name: str, options: Mapping[str, object]) -> None:
         raise TypeError(f"vis.shells.{name} takes no `op`; use vis.shells.attach(id).")
 
 
-def _shells_start(command: str, **options: Unpack[_ShellStartOptions]) -> ShellFuture:
+def _shells_start(command: str, **options: Unpack[ShellStartOptions]) -> ShellFuture:
     """Start a command and return a ShellFuture.
 
     Use `vis.shells.start("ls", cwd="src")`. Use `snapshot()` for current process
@@ -12113,7 +12152,7 @@ def _shells_start(command: str, **options: Unpack[_ShellStartOptions]) -> ShellF
 
 
 def _shells_jailed(
-    command: str, **options: Unpack[_JailedShellStartOptions]
+    command: str, **options: Unpack[JailedShellStartOptions]
 ) -> ShellFuture:
     """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
     _refuse_shell_op("start_jailed", options)

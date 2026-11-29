@@ -40,7 +40,7 @@ from .task_evidence import _TaskEvidence, tasks
 from .trajectory import Trajectory, load_trajectory
 
 if TYPE_CHECKING:
-    from ..engine._types import JSONValue
+    from ..engine.types import JSONValue
 
 
 _Resolved: TypeAlias = str | list["_Resolved"]

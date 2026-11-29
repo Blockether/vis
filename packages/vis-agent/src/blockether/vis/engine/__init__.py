@@ -4,7 +4,15 @@ For installation, workflows and lifecycle choices, use the
 [Python SDK guide](https://vis.blockether.com/python-sdk.html).
 """
 
-from ._agent import Agent, AgentExtensions, StructuredOutputError, final_answer
+from .._task_future import HostFuture
+from ._agent import (
+    Agent,
+    AgentExtensions,
+    OutputAttempt,
+    OutputProblem,
+    StructuredOutputError,
+    final_answer,
+)
 from ._agents import Subagent, SubagentRecord, SubagentTask
 from ._client import (
     AgentName,
@@ -33,9 +41,12 @@ from ._client import (
     SessionKeybindings,
     SessionModelChoice,
     SessionOptions,
+    SessionPollingEvents,
     Sessions,
     SessionSpeech,
+    SessionStreamOptions,
     SessionViews,
+    StreamOptions,
     TransportError,
     Turn,
     VisTimeout,
@@ -59,6 +70,7 @@ from ._routes import Query, Routes
 from ._service import HttpLocalEngineClient
 from ._sounds import SoundPreset, SoundPresets, Sounds, SoundSettings
 from ._speech import Speech, SpeechAudio, Transcript, Voice, Voices
+from ._task_observer import CouncilWatch
 from ._views import (
     InputResult,
     InputViewRecord,
@@ -83,6 +95,7 @@ __all__ = [
     "CouncilReply",
     "CouncilSource",
     "CouncilThread",
+    "CouncilWatch",
     "EngineClient",
     "Event",
     "Events",
@@ -94,6 +107,7 @@ __all__ = [
     "GatewayError",
     "GatewayProxy",
     "Groups",
+    "HostFuture",
     "HttpLocalEngineClient",
     "InputResult",
     "InputViewRecord",
@@ -107,6 +121,8 @@ __all__ = [
     "MachineName",
     "Model",
     "Models",
+    "OutputAttempt",
+    "OutputProblem",
     "ProtocolError",
     "Query",
     "Response",
@@ -119,7 +135,9 @@ __all__ = [
     "SessionModel",
     "SessionModelChoice",
     "SessionOptions",
+    "SessionPollingEvents",
     "SessionSpeech",
+    "SessionStreamOptions",
     "SessionViews",
     "Sessions",
     "SoundPreset",
@@ -129,6 +147,7 @@ __all__ = [
     "Speech",
     "SpeechAudio",
     "StdioEngineClient",
+    "StreamOptions",
     "StructuredOutputError",
     "Subagent",
     "SubagentRecord",

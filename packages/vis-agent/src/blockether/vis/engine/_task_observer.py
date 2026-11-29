@@ -19,10 +19,11 @@ from typing import (
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from blockether.vis._contracts import validate
-from blockether.vis._task_future import _HostFuture
+from blockether.vis._task_future import HostFuture
 from blockether.vis._wire import _DoorRequest
 
-from ._types import (
+from ._client import EngineClient, ExtensionSession
+from .types import (
     CouncilReadiness,
     CouncilWatchTask,
     SessionEvent,
@@ -33,8 +34,7 @@ from ._types import (
 )
 
 if TYPE_CHECKING:
-    from ._client import EngineClient, ExtensionSession
-    from ._types import StreamEvent
+    from .types import StreamEvent
 
 _observers: WeakKeyDictionary[EngineClient, WeakValueDictionary[str, _Observer]] = (
     WeakKeyDictionary()
@@ -65,7 +65,7 @@ class _DoorHandle(Protocol):
     def _observe_outcome(self, answer: Any) -> None: ...
 
 
-class _SessionTask(_HostFuture[_T], Generic[_T]):
+class _SessionTask(HostFuture[_T], Generic[_T]):
     _kind: TaskKind
 
     def __init__(self, session: ExtensionSession, task_id: str, kind: TaskKind) -> None:
@@ -140,7 +140,9 @@ class _SessionTask(_HostFuture[_T], Generic[_T]):
         pass
 
 
-class _CouncilWatch(_SessionTask[CouncilReadiness]):
+class CouncilWatch(_SessionTask[CouncilReadiness]):
+    """A wait for the next change of a Council, as a future that the host settles."""
+
     def _result_from(self, answer: TaskStatus | CouncilWatchTask) -> CouncilReadiness:
         return cast(
             CouncilReadiness,
@@ -307,7 +309,7 @@ class _Observer:
                 state, result = "failed", error
         if state == "running":
             return
-        if isinstance(handle, _CouncilWatch) and state in {"done", "cancelled"}:
+        if isinstance(handle, CouncilWatch) and state in {"done", "cancelled"}:
             handle._acknowledge()
         with self._lock:
             handles = self._pending[handle._task_id]
@@ -315,7 +317,7 @@ class _Observer:
             if not handles:
                 del self._pending[handle._task_id]
         if state == "done":
-            cast(_HostFuture[object], handle).set_result(result)
+            cast(HostFuture[object], handle).set_result(result)
         elif state == "cancelled":
             handle._settle_cancelled()
         else:
@@ -385,9 +387,9 @@ def _poll_door(
 
 
 def _task_events(session: ExtensionSession) -> _TaskStream:
-    from ._client import _SessionPollingEvents
+    from ._client import SessionPollingEvents
 
-    class PollingTasks(_SessionPollingEvents):
+    class PollingTasks(SessionPollingEvents):
         def __init__(self, session: ExtensionSession) -> None:
             super().__init__(session)
             self.cursor = -1

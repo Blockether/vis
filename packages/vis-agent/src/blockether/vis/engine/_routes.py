@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Literal, TypeAlias
 
-from blockether.vis.engine import _types
-from blockether.vis.engine._types import JSONValue
+from blockether.vis.engine import types as _types
+from blockether.vis.engine.types import JSONValue
 
 from . import _client
 
@@ -486,30 +486,42 @@ class Routes:
         return response.json()
 
     def delete_project(
-        self, pid: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+        self,
+        project_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
     ) -> None:
         """DELETE /v1/projects/:pid — empty response."""
         self._client._request(
             "DELETE",
             "/v1/projects/:pid",
-            path={"pid": pid},
+            path={"pid": project_id},
             query=query,
             timeout=timeout,
         )
         return None
 
     def get_project(
-        self, pid: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+        self,
+        project_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
     ) -> _types.Project:
         """GET /v1/projects/:pid — json response."""
         response = self._client._request(
-            "GET", "/v1/projects/:pid", path={"pid": pid}, query=query, timeout=timeout
+            "GET",
+            "/v1/projects/:pid",
+            path={"pid": project_id},
+            query=query,
+            timeout=timeout,
         )
         return response.json()
 
     def patch_project(
         self,
-        pid: str,
+        project_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -519,7 +531,7 @@ class Routes:
         response = self._client._request(
             "PATCH",
             "/v1/projects/:pid",
-            path={"pid": pid},
+            path={"pid": project_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -528,7 +540,7 @@ class Routes:
 
     def patch_project_sessions(
         self,
-        pid: str,
+        project_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -538,7 +550,7 @@ class Routes:
         response = self._client._request(
             "PATCH",
             "/v1/projects/:pid/sessions",
-            path={"pid": pid},
+            path={"pid": project_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -831,13 +843,17 @@ class Routes:
         return response.json()
 
     def delete_session_group(
-        self, gid: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+        self,
+        group_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
     ) -> _types.SessionGroupDeleted:
         """DELETE /v1/session-groups/:gid — drop a group and say what becomes of it."""
         response = self._client._request(
             "DELETE",
             "/v1/session-groups/:gid",
-            path={"gid": gid},
+            path={"gid": group_id},
             query=query,
             timeout=timeout,
         )
@@ -845,7 +861,7 @@ class Routes:
 
     def patch_session_group(
         self,
-        gid: str,
+        group_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -855,7 +871,7 @@ class Routes:
         response = self._client._request(
             "PATCH",
             "/v1/session-groups/:gid",
-            path={"gid": gid},
+            path={"gid": group_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -940,7 +956,7 @@ class Routes:
     def get_session_activity(
         self,
         session_id: str,
-        aid: str,
+        activity_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -953,7 +969,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/activity/:aid",
-            path={"sid": session_id, "aid": aid},
+            path={"sid": session_id, "aid": activity_id},
             query=query,
             timeout=timeout,
         )
@@ -962,7 +978,7 @@ class Routes:
     def get_session_activity_export(
         self,
         session_id: str,
-        aid: str,
+        activity_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -977,7 +993,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/activity/:aid/export",
-            path={"sid": session_id, "aid": aid},
+            path={"sid": session_id, "aid": activity_id},
             query=query,
             timeout=timeout,
         )
@@ -1280,8 +1296,8 @@ class Routes:
     def get_session_iteration_attachments(
         self,
         session_id: str,
-        iid: str,
-        idx: str,
+        iteration_id: str,
+        index: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1290,7 +1306,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/iterations/:iid/attachments/:idx",
-            path={"sid": session_id, "iid": iid, "idx": idx},
+            path={"sid": session_id, "iid": iteration_id, "idx": index},
             query=query,
             timeout=timeout,
         )
@@ -1299,8 +1315,8 @@ class Routes:
     def get_session_iteration_attachment_link(
         self,
         session_id: str,
-        iid: str,
-        idx: str,
+        iteration_id: str,
+        index: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1314,7 +1330,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/iterations/:iid/attachments/:idx/link",
-            path={"sid": session_id, "iid": iid, "idx": idx},
+            path={"sid": session_id, "iid": iteration_id, "idx": index},
             query=query,
             timeout=timeout,
         )
@@ -1323,8 +1339,8 @@ class Routes:
     def put_session_iteration_attachment_agent_note(
         self,
         session_id: str,
-        iid: str,
-        idx: str,
+        iteration_id: str,
+        index: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1334,7 +1350,7 @@ class Routes:
         response = self._client._request(
             "PUT",
             "/v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note",
-            path={"sid": session_id, "iid": iid, "idx": idx},
+            path={"sid": session_id, "iid": iteration_id, "idx": index},
             query=query,
             timeout=timeout,
             body=body,
@@ -1801,7 +1817,7 @@ class Routes:
     def delete_session_turn(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1810,7 +1826,7 @@ class Routes:
         response = self._client._request(
             "DELETE",
             "/v1/sessions/:sid/turns/:tid",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
         )
@@ -1819,7 +1835,7 @@ class Routes:
     def get_session_turn(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1828,7 +1844,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/turns/:tid",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
         )
@@ -1837,7 +1853,7 @@ class Routes:
     def patch_session_turn(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1847,7 +1863,7 @@ class Routes:
         response = self._client._request(
             "PATCH",
             "/v1/sessions/:sid/turns/:tid",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -1857,7 +1873,7 @@ class Routes:
     def get_session_turn_attachments(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1866,7 +1882,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/turns/:tid/attachments",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
         )
@@ -1875,8 +1891,8 @@ class Routes:
     def get_session_turn_attachment(
         self,
         session_id: str,
-        tid: str,
-        aid: str,
+        turn_id: str,
+        attachment_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1888,7 +1904,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/turns/:tid/attachments/:aid",
-            path={"sid": session_id, "tid": tid, "aid": aid},
+            path={"sid": session_id, "tid": turn_id, "aid": attachment_id},
             query=query,
             timeout=timeout,
         )
@@ -1897,7 +1913,7 @@ class Routes:
     def post_session_turn_cancel(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1906,7 +1922,7 @@ class Routes:
         response = self._client._request(
             "POST",
             "/v1/sessions/:sid/turns/:tid/cancel",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
         )
@@ -1915,7 +1931,7 @@ class Routes:
     def get_session_turn_trace(
         self,
         session_id: str,
-        tid: str,
+        turn_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -1924,7 +1940,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/turns/:tid/trace",
-            path={"sid": session_id, "tid": tid},
+            path={"sid": session_id, "tid": turn_id},
             query=query,
             timeout=timeout,
         )
@@ -2603,17 +2619,25 @@ class Routes:
         return response.json()
 
     def get_setting(
-        self, id: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+        self,
+        setting_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
     ) -> _types.Setting:
         """GET /v1/settings/:id — json response."""
         response = self._client._request(
-            "GET", "/v1/settings/:id", path={"id": id}, query=query, timeout=timeout
+            "GET",
+            "/v1/settings/:id",
+            path={"id": setting_id},
+            query=query,
+            timeout=timeout,
         )
         return response.json()
 
     def post_setting_preview(
         self,
-        id: str,
+        setting_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -2623,7 +2647,7 @@ class Routes:
         response = self._client._request(
             "POST",
             "/v1/settings/:id/preview",
-            path={"id": id},
+            path={"id": setting_id},
             query=query,
             timeout=timeout,
             body=body,
@@ -2942,7 +2966,7 @@ class Routes:
     def get_session_voice_live(
         self,
         session_id: str,
-        vid: str,
+        voice_session_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -2951,7 +2975,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/voice/live/:vid",
-            path={"sid": session_id, "vid": vid},
+            path={"sid": session_id, "vid": voice_session_id},
             query=query,
             timeout=timeout,
         )
@@ -2960,7 +2984,7 @@ class Routes:
     def delete_session_voice_live(
         self,
         session_id: str,
-        vid: str,
+        voice_session_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -2969,7 +2993,7 @@ class Routes:
         response = self._client._request(
             "DELETE",
             "/v1/sessions/:sid/voice/live/:vid",
-            path={"sid": session_id, "vid": vid},
+            path={"sid": session_id, "vid": voice_session_id},
             query=query,
             timeout=timeout,
         )
@@ -2978,7 +3002,7 @@ class Routes:
     def get_session_voice_live_media(
         self,
         session_id: str,
-        vid: str,
+        voice_session_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
@@ -2987,7 +3011,7 @@ class Routes:
         response = self._client._request(
             "GET",
             "/v1/sessions/:sid/voice/live/:vid/media",
-            path={"sid": session_id, "vid": vid},
+            path={"sid": session_id, "vid": voice_session_id},
             query=query,
             timeout=timeout,
         )

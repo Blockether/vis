@@ -21,7 +21,7 @@ from .bench import agent_limits, attempt_outcome
 from .harbor import read_tasks
 from .trajectory import Step, Trajectory, load_trajectory
 
-__all__ = ["round_summary"]
+__all__ = ["RoundSummary", "UsageTotals", "round_summary"]
 
 _TRAJECTORY = "agent/trajectory.json"
 _KIND = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
@@ -255,7 +255,9 @@ def _total(values: Iterable[object]) -> float:
     )
 
 
-class _UsageTotals(TypedDict):
+class UsageTotals(TypedDict):
+    """The token, cost and time totals of the model attempts of one round."""
+
     model_attempts: int
     input_tokens: float
     cached_input_tokens: float
@@ -264,7 +266,7 @@ class _UsageTotals(TypedDict):
     agent_hours: float
 
 
-def _usage_totals(trials: list[dict]) -> _UsageTotals:
+def _usage_totals(trials: list[dict]) -> UsageTotals:
     attempts = [trial for trial in trials if trial["model_attempt"]]
     return {
         "model_attempts": len(attempts),
@@ -291,7 +293,9 @@ def _dataset(trials: list[dict], dataset_dir: Path | str | None) -> str:
     return Path(dataset_dir).name if dataset_dir is not None else "unknown"
 
 
-class _RoundSummary(TypedDict):
+class RoundSummary(TypedDict):
+    """The result of one benchmark round, as `round_summary` returns it."""
+
     dataset: str
     total_dataset_tasks: int
     gpu_required_tasks: list[str]
@@ -306,7 +310,7 @@ class _RoundSummary(TypedDict):
     task_pass_rate: float | None
     task_outcomes: dict[str, list[str]]
     unscored_model_tasks: list[str]
-    usage_totals: _UsageTotals
+    usage_totals: UsageTotals
     repeated_final_errors: list[dict[str, object]]
     trials: list[dict[str, object]]
 
@@ -317,7 +321,7 @@ def round_summary(
     *,
     model: str | None = None,
     dataset: str | None = None,
-) -> _RoundSummary:
+) -> RoundSummary:
     """Summarize every trial under `jobs_dir`, as `bench_report` and `diagnose` read it.
 
     `jobs_dir` is one Harbor job folder or a folder of jobs. `dataset_dir` holds one

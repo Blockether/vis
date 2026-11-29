@@ -52,7 +52,7 @@ def test_recorder_activation_settles_an_armed_watch_as_an_event(monkeypatch):
 
 
 def test_pending_task_reads_do_not_wait():
-    task = vis._HostFuture()
+    task = vis.HostFuture()
     guard = threading.Timer(0.15, task.set_result, args=("too late",))
     guard.start()
     try:
@@ -68,7 +68,7 @@ def test_pending_task_reads_do_not_wait():
 def test_cancelling_direct_await_does_not_wait_for_owned_work_to_end():
     requested = threading.Event()
 
-    class OwnedTask(vis._HostFuture):
+    class OwnedTask(vis.HostFuture):
         _vis_cancel_on_await = True
 
         def cancel(self, msg=None):

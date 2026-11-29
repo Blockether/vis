@@ -1373,13 +1373,13 @@ CouncilCursor: TypeAlias = int
 _Row = TypeVar("_Row")
 
 
-class _CursorPage(TypedDict, Generic[_Row]):
+class CursorPage(TypedDict, Generic[_Row]):
     entries: list[_Row]
     after: CouncilCursor
     has_more: bool
 
 
-CouncilEntryPage: TypeAlias = _CursorPage[CouncilEntryRecord]
+CouncilEntryPage: TypeAlias = CursorPage[CouncilEntryRecord]
 
 
 class CouncilMemberRecord(TypedDict):
@@ -1398,7 +1398,7 @@ class CouncilThreadRecord(TypedDict):
     created_at: int
 
 
-CouncilThreadPage: TypeAlias = _CursorPage[CouncilThreadRecord]
+CouncilThreadPage: TypeAlias = CursorPage[CouncilThreadRecord]
 
 
 class CouncilWatchTask(TypedDict):
@@ -2146,14 +2146,14 @@ class VoiceModel(TypedDict):
     error: NotRequired[str | None]
 
 
-class _SpeechVoiceLabel(TypedDict):
+class SpeechVoiceLabel(TypedDict):
     id: str
     label: NotRequired[str]
 
 
 class SpeechVoices(TypedDict):
-    engine: _SpeechVoiceLabel
-    voices: list[_SpeechVoiceLabel]
+    engine: SpeechVoiceLabel
+    voices: list[SpeechVoiceLabel]
 
 
 class SpeechVoice(TypedDict):

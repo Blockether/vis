@@ -46,7 +46,7 @@ examples use it.
 | Task | Method |
 |---|---|
 | Read the settings of a target | `client.routes.get_settings(query=...)` |
-| Read one setting | `client.routes.get_setting(id, query=...)` |
+| Read one setting | `client.routes.get_setting(setting_id, query=...)` |
 | Change one setting | `client.routes.post_settings(body=...)` |
 | Change many settings at once | `client.routes.patch_settings(body=...)` |
 | Read or save the machine name | `client.machine.get()`, `client.machine.set(name)` |

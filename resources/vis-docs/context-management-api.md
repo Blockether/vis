@@ -42,9 +42,9 @@ A generated method returns the JSON answer of one request.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the context of a session | No typed call | `client.routes.get_session_context(sid)` |
-| Read usage and cache health | No typed call | `client.routes.get_session_usage(sid)` |
-| Fold settled work | `session.send(request)` | `client.routes.post_session_turns(sid, body=...)` |
+| Read the context of a session | No typed call | `client.routes.get_session_context(session_id)` |
+| Read usage and cache health | No typed call | `client.routes.get_session_usage(session_id)` |
+| Fold settled work | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 
 </div>
 

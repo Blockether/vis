@@ -21,7 +21,7 @@ from .labels import Agreement, agreement
 from .leaderboard import Leaderboard, read_leaderboard
 
 if TYPE_CHECKING:
-    from ..engine._types import JSONValue
+    from ..engine.types import JSONValue
 
 __all__ = ["OPERATIONS", "handle", "plain"]
 

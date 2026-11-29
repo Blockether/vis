@@ -93,7 +93,7 @@ from .reports import (
     round_report,
     write_report,
 )
-from .rounds import round_summary
+from .rounds import RoundSummary, UsageTotals, round_summary
 from .stages import (
     StageAgreement,
     StageLabel,
@@ -156,6 +156,7 @@ __all__ = [
     "RepeatRow",
     "RepeatStats",
     "RoundReport",
+    "RoundSummary",
     "RouteTest",
     "RunSummary",
     "StageAgreement",
@@ -167,6 +168,7 @@ __all__ = [
     "Trajectory",
     "TrajectoryMetrics",
     "TrialLabel",
+    "UsageTotals",
     "VisStanding",
     "agent_limits",
     "agreement",

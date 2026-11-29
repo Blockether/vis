@@ -18,7 +18,7 @@ import blockether.vis.extension as vis
 from blockether.vis import _contracts
 
 from ._client import EngineClient, GatewayError, ProtocolError, Session
-from ._types import ClientCallsCallsItem, JSONValue
+from .types import ClientCallsCallsItem, JSONValue
 
 _MAX_BYTES = 1024 * 1024
 _MAX_CALLS = 4096

@@ -47,7 +47,7 @@ from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
 if TYPE_CHECKING:
-    from blockether.vis.engine._types import JSONValue
+    from blockether.vis.engine.types import JSONValue
     from blockether.vis.extension import Host, _LocalLiveWatches, _ViewReadiness
 
 _T = TypeVar("_T")

@@ -9,7 +9,7 @@ from blockether.vis._contracts import validate
 
 from ._client import ExtensionSession
 from ._task_observer import _SessionTask, _Settlement
-from ._types import AgentsRecord, AgentsSubagentTask, TaskStatus
+from .types import AgentsRecord, AgentsSubagentTask, TaskStatus
 
 
 @dataclass(frozen=True, slots=True)

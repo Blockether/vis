@@ -1167,7 +1167,7 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
             ("SPEC.md", 1),
             ("SPEC.md", 2),
         ]
-        newest = Turn(session, "t3").attachments()[0]
+        newest = session.attachments.list(Turn(session, "t3"))[0]
         assert (newest.turn_id, newest.media_type, newest.size) == (
             "t3",
             "text/markdown",
@@ -2183,7 +2183,7 @@ def test_async_iteration_and_task_cancellation_close_the_stream():
 
 def test_close_from_another_thread_stops_a_polling_stream_at_once(monkeypatch):
     # #485: stdio and callback streams slept up to one second after close.
-    from blockether.vis.engine._client import _SessionPollingEvents
+    from blockether.vis.engine._client import SessionPollingEvents
 
     with endpoint(compatible) as (url, _), GatewayClient(url, timeout=30) as client:
         monkeypatch.setattr(
@@ -2191,7 +2191,7 @@ def test_close_from_another_thread_stops_a_polling_stream_at_once(monkeypatch):
             "get_session_events_since",
             lambda *a, **k: {"events": [], "cursor": k["query"]["cursor"]},
         )
-        events = _SessionPollingEvents(client.sessions.handle("s"))
+        events = SessionPollingEvents(client.sessions.handle("s"))
         closed = []
 
         def close():

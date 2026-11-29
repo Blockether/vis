@@ -15,7 +15,7 @@ from os import PathLike
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Self, Unpack, cast
 
-from . import _types
+from . import types as _types
 from ._client import (
     EngineClient,
     ExtensionModels,
@@ -24,11 +24,11 @@ from ._client import (
     JobEvents,
     ProtocolError,
     SessionOptions,
+    SessionPollingEvents,
+    SessionStreamOptions,
+    StreamOptions,
     TransportError,
-    _SessionPollingEvents,
     _Sessions,
-    _SessionStreamOptions,
-    _StreamOptions,
 )
 from ._local import (
     _envelope,
@@ -123,7 +123,7 @@ class HostLayer(EngineClient):
         job_id: str,
         event_name: str,
         snapshot: Callable[[], _types.VoiceJob] | None,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> JobEvents:
         return _LocalJobEvents(self, route, job_id, event_name, snapshot, **options)
 
@@ -162,9 +162,9 @@ class _HostSession(ExtensionSession):
 
     __slots__ = ()
 
-    def events(self, **options: Unpack[_SessionStreamOptions]) -> _SessionPollingEvents:
+    def events(self, **options: Unpack[SessionStreamOptions]) -> SessionPollingEvents:
         """Return a polling stream of this session's events."""
-        return _SessionPollingEvents(self, **options)
+        return SessionPollingEvents(self, **options)
 
 
 class ExtensionSessions(_Sessions[ExtensionSession]):

@@ -13,15 +13,15 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Unpack, cast
 
-from . import _types
+from . import types as _types
 from ._client import (
     _JOB_EVENTS,
     EngineClient,
     GatewayError,
     JobEvents,
     ProtocolError,
+    StreamOptions,
     VisTimeout,
-    _StreamOptions,
 )
 
 CLONING_ENGINE = "pocket-tts-local"
@@ -298,7 +298,7 @@ class Speech:
             tuple(s for s in segments if isinstance(s, dict)),
         )
 
-    def events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
+    def events(self, job_id: str, **options: Unpack[StreamOptions]) -> JobEvents:
         """Synthesis snapshots over SSE (HTTP) or bounded polling (local)."""
         client = self._client
         return client._job_events(
@@ -310,7 +310,7 @@ class Speech:
         )
 
     def transcription_events(
-        self, job_id: str, **options: Unpack[_StreamOptions]
+        self, job_id: str, **options: Unpack[StreamOptions]
     ) -> JobEvents:
         """Transcription snapshots over SSE (HTTP) or bounded polling (local)."""
         client = self._client

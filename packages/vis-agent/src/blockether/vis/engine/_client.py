@@ -52,18 +52,19 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from blockether.vis._contracts import definition, schema, validate
 from blockether.vis._wire import _LazyModule
 from blockether.vis.activity import ActivityProjection
-from blockether.vis.engine import _proxy, _types
+from blockether.vis.engine import _proxy
+from blockether.vis.engine import types as _types
 from blockether.vis.engine._groups import SessionGroup
 from blockether.vis.engine._models import Model, SessionModel
 from blockether.vis.engine._proxy import GatewayProxy
 from blockether.vis.engine._routes import Query, Routes
-from blockether.vis.engine._types import JSONValue as JSONValue
 from blockether.vis.engine._views import (
     EVENT_DEFINITIONS,
     InputViewRecord,
     LiveViewRecord,
     ViewEvent,
 )
+from blockether.vis.engine.types import JSONValue as JSONValue
 
 from . import _agent
 
@@ -73,7 +74,7 @@ if TYPE_CHECKING:
     from . import _council, _sounds, _speech
 
 if TYPE_CHECKING:
-    from ._types import StreamEvent
+    from .types import StreamEvent
 else:
     _extension = _LazyModule("blockether.vis.extension")
 
@@ -131,13 +132,17 @@ class _RequestOptions(_TransportOptions, _UploadOptions):
     pass
 
 
-class _StreamOptions(TypedDict, total=False):
+class StreamOptions(TypedDict, total=False):
+    """How an event stream reconnects and when it stops for silence."""
+
     reconnects: int
     retry_delay: float
     idle_timeout: float | None
 
 
-class _SessionStreamOptions(_StreamOptions, total=False):
+class SessionStreamOptions(StreamOptions, total=False):
+    """The options of a session event stream, with the cursor to start after."""
+
     cursor: int
 
 
@@ -835,7 +840,7 @@ class EngineClient(ABC):
         job_id: str,
         event_name: str,
         snapshot: Callable[[], _types.VoiceJob] | None,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> JobEvents:
         return JobEvents(self, route, job_id, event_name, snapshot=snapshot, **options)
 
@@ -2159,7 +2164,7 @@ class ExtensionSession:
         }
         extensions = self._client._client_extensions.get(self.id)
         if extensions is not None and extensions.manifest:
-            return _SessionPollingEvents(self, **options)
+            return SessionPollingEvents(self, **options)
         return Events(self, **options)
 
 
@@ -2493,7 +2498,7 @@ class SessionSpeech(_SessionNamespace):
 
     __slots__ = ()
 
-    def events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
+    def events(self, job_id: str, **options: Unpack[StreamOptions]) -> JobEvents:
         """Session-scoped synthesis snapshots. Close never cancels the job."""
         client, session_id = self._session._client, self._session.id
         return client._job_events(
@@ -2505,7 +2510,7 @@ class SessionSpeech(_SessionNamespace):
         )
 
     def transcription_events(
-        self, job_id: str, **options: Unpack[_StreamOptions]
+        self, job_id: str, **options: Unpack[StreamOptions]
     ) -> JobEvents:
         """Session-scoped transcription snapshots. Close never cancels the job."""
         client, session_id = self._session._client, self._session.id
@@ -2550,14 +2555,6 @@ class Turn:
         not revert file edits or other side effects that already happened.
         """
         return self.session._call("POST", "/turns/:tid/cancel", path={"tid": self.id})
-
-    def attachments(self) -> list[Attachment]:
-        """List the files that the agent attached in this turn.
-
-        The rules are those of `SessionAttachments.list`. Read a finished turn for a
-        complete list; a running turn can attach more files.
-        """
-        return self.session.attachments.list(self)
 
     def wait(self, *, timeout: float = 300) -> _types.TurnRecord:
         """Wait for this turn to finish, suspend or go into a running turn.
@@ -2605,7 +2602,7 @@ class Turn:
         while True:
             events = self.session.events(cursor=cursor)
             events._deadline = end
-            if isinstance(events, _SessionPollingEvents):
+            if isinstance(events, SessionPollingEvents):
                 events._repair_interval = _POLL_MAX_SECONDS
             is_progress = False
             try:
@@ -3126,7 +3123,7 @@ class Events(_EventStream["StreamEvent"]):
         session: ExtensionSession,
         *,
         cursor: int = 0,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> None:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
@@ -3163,9 +3160,10 @@ class Events(_EventStream["StreamEvent"]):
         return None
 
 
-class _SessionPollingEvents(_PollingEvents["StreamEvent"], Events):
+class SessionPollingEvents(_PollingEvents["StreamEvent"], Events):
     """Use the session journal for stdio and application-owned gateway callbacks."""
 
+    cursor: int
     _repair_interval: float | None = None
     _next_repair = 0.0
 
@@ -3231,7 +3229,7 @@ class JobEvents(_EventStream[JobEvent]):
         event_name: str,
         *,
         snapshot: Callable[[], _types.VoiceJob] | None = None,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> None:
         self._route, self._job_id, self._event_name = route, job_id, event_name
         self._snapshot = snapshot

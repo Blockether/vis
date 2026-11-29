@@ -22,7 +22,7 @@ from typing import (
 )
 
 from blockether.vis._wire import _LazyModule
-from blockether.vis.engine import _types
+from blockether.vis.engine import types as _types
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
 from pydantic import BaseModel
@@ -41,7 +41,7 @@ from ._client import (
     _duration,
 )
 from ._local import StdioEngineClient
-from ._types import JSONValue
+from .types import JSONValue
 
 if TYPE_CHECKING:
     from blockether.vis import extension as _extension
@@ -96,23 +96,27 @@ def _path(parts: Iterable[object]) -> str:
     return text
 
 
-class _OutputProblem(TypedDict):
+class OutputProblem(TypedDict):
+    """One problem of a structured answer: where it is and what is wrong."""
+
     path: str
     message: str
     source: str
 
 
-class _OutputAttempt(TypedDict):
+class OutputAttempt(TypedDict):
+    """One attempt at a structured answer: its turn, its text and its problems."""
+
     turn: _types.TurnRecord
     answer: str | None
-    errors: list[_OutputProblem]
+    errors: list[OutputProblem]
 
 
-def _problem(source: str, parts: Iterable[object], message: str) -> _OutputProblem:
+def _problem(source: str, parts: Iterable[object], message: str) -> OutputProblem:
     return {"path": _path(parts), "message": _shorten(message), "source": source}
 
 
-def _problem_lines(problems: list[_OutputProblem]) -> str:
+def _problem_lines(problems: list[OutputProblem]) -> str:
     lines = [f"\n- {item['path']}: {item['message']}" for item in problems]
     hidden = len(lines) - _PROBLEMS_SHOWN
     if hidden > 0:
@@ -134,10 +138,10 @@ class StructuredOutputError(ValueError):
     `hide_input_in_errors`, messages include no answer values.
     """
 
-    def __init__(self, reason: str, attempts: list[_OutputAttempt]) -> None:
-        self.attempts: list[_OutputAttempt] = attempts
+    def __init__(self, reason: str, attempts: list[OutputAttempt]) -> None:
+        self.attempts: list[OutputAttempt] = attempts
         self.turn: _types.TurnRecord = attempts[-1]["turn"]
-        self.errors: list[_OutputProblem] = attempts[-1]["errors"]
+        self.errors: list[OutputProblem] = attempts[-1]["errors"]
         super().__init__(
             f"{reason} (turn {self.turn.get('turn_id', 'unknown')}, "
             f"status {self.turn.get('status', 'unknown')})"
@@ -224,7 +228,7 @@ def _relevant_errors(error: ValidationError) -> Iterator[ValidationError]:
 
 def _schema_problems(
     error: ValidationError, show_input: bool
-) -> Iterator[_OutputProblem]:
+) -> Iterator[OutputProblem]:
     """Describe a JSON Schema error without printing whole objects or arrays."""
     path = tuple(error.absolute_path)
     keyword, expected, value = error.validator, error.validator_value, error.instance
@@ -247,7 +251,7 @@ def _schema_problems(
     yield _problem("schema", path, message)
 
 
-def _unique(problems: Iterable[_OutputProblem]) -> list[_OutputProblem]:
+def _unique(problems: Iterable[OutputProblem]) -> list[OutputProblem]:
     seen, result = set(), []
     for item in problems:
         key = (item["path"], item["message"])
@@ -325,7 +329,7 @@ def final_answer(turn: Mapping[str, object]) -> str | None:
     return None
 
 
-def _turn_problem(turn: Mapping[str, object]) -> _OutputProblem:
+def _turn_problem(turn: Mapping[str, object]) -> OutputProblem:
     content = turn.get("content")
     detail = next(
         (
@@ -367,7 +371,7 @@ class _ResponseContract(Generic[ResponseModel]):
             f"Match this JSON Schema:\n{self.schema_text}"
         )
 
-    def correction(self, problems: list[_OutputProblem]) -> str:
+    def correction(self, problems: list[OutputProblem]) -> str:
         return (
             "Your previous final answer is not a valid structured result "
             f"($ is the whole JSON value):{_problem_lines(problems)}\n\n"
@@ -386,7 +390,7 @@ class _ResponseContract(Generic[ResponseModel]):
 
     def validate(
         self, answer: str | None
-    ) -> tuple[ResponseModel, None] | tuple[None, list[_OutputProblem]]:
+    ) -> tuple[ResponseModel, None] | tuple[None, list[OutputProblem]]:
         """Return the model instance, or no instance and the answer's problems."""
         if answer is None:
             return None, [_problem("answer", (), "the turn has no final text answer")]
@@ -464,7 +468,7 @@ def _run(
         name: value for name, value in options.items() if name not in _FIRST_TURN_ONLY
     }
     name = response_model.__name__
-    attempts: list[_OutputAttempt] = []
+    attempts: list[OutputAttempt] = []
     session = connect()
     pending = session.send(contract.request(request), **options)
     deadline = time.monotonic() + wait

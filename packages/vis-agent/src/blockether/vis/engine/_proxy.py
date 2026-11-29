@@ -20,7 +20,7 @@ from urllib.request import (
 )
 from urllib.response import addinfourl
 
-from blockether.vis.engine import _types
+from blockether.vis.engine import types as _types
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 

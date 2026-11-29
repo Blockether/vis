@@ -34,18 +34,18 @@ from ._client import (
     ProtocolError,
     Session,
     SessionOptions,
+    SessionPollingEvents,
+    SessionStreamOptions,
+    StreamOptions,
     TransportError,
     VisTimeout,
     _duration,
     _gateway_error,
     _PollingEvents,
-    _SessionPollingEvents,
-    _SessionStreamOptions,
-    _StreamOptions,
 )
 from ._install import _COMMAND, InstallError, ensure_installed
 from ._routes import Query
-from ._types import JSONValue, VoiceJob
+from .types import JSONValue, VoiceJob
 
 # Errors quote at most this much of the engine's stderr, starting at a line.
 _STDERR_TAIL = 4096
@@ -413,7 +413,7 @@ class StdioEngineClient(EngineClient):
         job_id: str,
         event_name: str,
         snapshot: Callable[[], VoiceJob] | None,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> JobEvents:
         return _LocalJobEvents(self, route, job_id, event_name, snapshot, **options)
 
@@ -477,9 +477,9 @@ class _LocalSession(Session):
 
     __slots__ = ()
 
-    def events(self, **options: Unpack[_SessionStreamOptions]) -> _SessionPollingEvents:
+    def events(self, **options: Unpack[SessionStreamOptions]) -> SessionPollingEvents:
         """Return a polling stream of the events of this session."""
-        return _SessionPollingEvents(self, **options)
+        return SessionPollingEvents(self, **options)
 
 
 class _LocalJobEvents(_PollingEvents, JobEvents):
@@ -492,7 +492,7 @@ class _LocalJobEvents(_PollingEvents, JobEvents):
         job_id: str,
         event_name: str,
         snapshot: Callable[[], VoiceJob] | None,
-        **options: Unpack[_StreamOptions],
+        **options: Unpack[StreamOptions],
     ) -> None:
         super().__init__(
             client, route, job_id, event_name, snapshot=snapshot, **options

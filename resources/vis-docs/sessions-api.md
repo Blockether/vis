@@ -222,56 +222,56 @@ Neither cancellation nor this event undoes completed actions.
 | Create a session | `client.sessions.create(...)` | `client.routes.post_sessions(body=...)` |
 | List models with prices and limits | `client.models.list(...)` | `client.routes.get_models()` |
 | Read the limits of a provider | `client.models.limits(provider)` | `client.routes.get_provider_limits(provider_id)` |
-| Read the model of a session | `session.model.get()` | `client.routes.get_session_model(sid)` |
-| Pin or clear the model of a session | `session.model.set(provider, model)` | `client.routes.patch_session_model(sid, body=...)` |
-| Read the directory of a session | No typed call | `client.routes.get_session_workspace(sid)` |
-| Change the directory of a session | No typed call | `client.routes.patch_session_workspace_root(sid, body=...)` |
-| Read a session | `session.read()` | `client.routes.get_session(sid)` |
-| Send a message | `session.send(request)` | `client.routes.get_session_seq(sid)`, then `client.routes.post_session_turns(sid, body=...)` |
+| Read the model of a session | `session.model.get()` | `client.routes.get_session_model(session_id)` |
+| Pin or clear the model of a session | `session.model.set(provider, model)` | `client.routes.patch_session_model(session_id, body=...)` |
+| Read the directory of a session | No typed call | `client.routes.get_session_workspace(session_id)` |
+| Change the directory of a session | No typed call | `client.routes.patch_session_workspace_root(session_id, body=...)` |
+| Read a session | `session.read()` | `client.routes.get_session(session_id)` |
+| Send a message | `session.send(request)` | `client.routes.get_session_seq(session_id)`, then `client.routes.post_session_turns(session_id, body=...)` |
 | Send a message and wait for a checked answer | `session.run(request, ...)` | No generated method |
-| Read a turn | `turn.read()`, `turn.wait()` | `client.routes.get_session_turn(sid, tid)` |
-| Follow events | `session.events(cursor=...)` | `client.routes.get_session_events_since(sid, query=...)` |
-| List Tasks | No typed call | `client.routes.get_session_tasks(sid)` |
-| Read one Task | No typed call | `client.routes.get_session_task(sid, task_id)` |
-| Request Task cancellation | No typed call | `client.routes.post_session_task_cancel(sid, task_id)` |
-| List open forms | `session.views.list_inputs()` | `client.routes.get_session_views_input(sid)` |
-| Answer a form or interrupt a view | `session.views.reply(...)`, `session.views.action(...)` | `client.routes.post_session_view(sid, view_id, body=...)` |
-| List turns or queued messages | `session.turns(...)` | `client.routes.get_session_turns(sid, query=...)` |
-| Change a queued message | No typed call | `client.routes.patch_session_turn(sid, tid, body=...)` |
-| Run one sandbox block with no model, as `vis-agent mcp serve` does | No typed call | `client.routes.post_session_run(sid, body={"code": ...})` |
-| Remove a queued message | No typed call | `client.routes.delete_session_turn(sid, tid)` |
-| List the files that the agent attached | `session.attachments.list(...)`, `turn.attachments()` | `client.routes.get_session_artifacts(sid)` |
-| Download one file | `attachment.read()`, `session.attachments.read(iid, index)` | `client.routes.get_session_iteration_attachments(sid, iid, idx)` |
-| Cancel a turn | `turn.cancel()` | `client.routes.post_session_turn_cancel(sid, tid)` |
-| Cancel the running turn without its ID | No typed call | `client.routes.post_session_cancel_current(sid, body=...)` |
-| Start the oldest queued message | No typed call | `client.routes.post_session_drain_queue(sid)` |
-| Resume a paused queue | No typed call | `client.routes.post_session_resume_queue(sid)` |
+| Read a turn | `turn.read()`, `turn.wait()` | `client.routes.get_session_turn(session_id, turn_id)` |
+| Follow events | `session.events(cursor=...)` | `client.routes.get_session_events_since(session_id, query=...)` |
+| List Tasks | No typed call | `client.routes.get_session_tasks(session_id)` |
+| Read one Task | No typed call | `client.routes.get_session_task(session_id, task_id)` |
+| Request Task cancellation | No typed call | `client.routes.post_session_task_cancel(session_id, task_id)` |
+| List open forms | `session.views.list_inputs()` | `client.routes.get_session_views_input(session_id)` |
+| Answer a form or interrupt a view | `session.views.reply(...)`, `session.views.action(...)` | `client.routes.post_session_view(session_id, view_id, body=...)` |
+| List turns or queued messages | `session.turns(...)` | `client.routes.get_session_turns(session_id, query=...)` |
+| Change a queued message | No typed call | `client.routes.patch_session_turn(session_id, turn_id, body=...)` |
+| Run one sandbox block with no model, as `vis-agent mcp serve` does | No typed call | `client.routes.post_session_run(session_id, body={"code": ...})` |
+| Remove a queued message | No typed call | `client.routes.delete_session_turn(session_id, turn_id)` |
+| List the files that the agent attached | `session.attachments.list(...)` | `client.routes.get_session_artifacts(session_id)` |
+| Download one file | `attachment.read()`, `session.attachments.read(iteration_id, index)` | `client.routes.get_session_iteration_attachments(session_id, iteration_id, index)` |
+| Cancel a turn | `turn.cancel()` | `client.routes.post_session_turn_cancel(session_id, turn_id)` |
+| Cancel the running turn without its ID | No typed call | `client.routes.post_session_cancel_current(session_id, body=...)` |
+| Start the oldest queued message | No typed call | `client.routes.post_session_drain_queue(session_id)` |
+| Resume a paused queue | No typed call | `client.routes.post_session_resume_queue(session_id)` |
 | Search sessions | `client.sessions.list(search, ...)` | `client.routes.get_sessions_search(query=...)` |
 | List sessions | `client.sessions.list(...)` | `client.routes.get_sessions(query=...)` |
-| Inspect the record of a session | `client.sessions.inspect(sid, ...)` | `client.routes.get_session_inspect(sid, query=...)` |
-| List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(sid)` |
-| Fork a session | `session.fork(...)` | `client.routes.post_session_forks(sid, body=...)` |
+| Inspect the record of a session | `client.sessions.inspect(session_id, ...)` | `client.routes.get_session_inspect(session_id, query=...)` |
+| List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(session_id)` |
+| Fork a session | `session.fork(...)` | `client.routes.post_session_forks(session_id, body=...)` |
 | List groups | `client.groups.list(...)` | `client.routes.get_session_groups(query=...)` |
 | Create a group | `client.groups.ensure(...)`, `client.groups.create(...)` | `client.routes.post_session_groups(body=...)` |
-| Change or archive a group | `client.groups.update(...)` | `client.routes.patch_session_group(gid, body=...)` |
-| Delete a group | `client.groups.delete(...)` | `client.routes.delete_session_group(gid, query=...)` |
-| Move a session to a group | `session.group.set(...)`, `client.sessions.create(group=...)` | `client.routes.put_session_group(sid, body=...)` |
-| Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(sid, body=...)` |
+| Change or archive a group | `client.groups.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
+| Delete a group | `client.groups.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
+| Move a session to a group | `session.group.set(...)`, `client.sessions.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
+| Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(session_id, body=...)` |
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
-| Delete a session | `session.delete()` | `client.routes.delete_session(sid)` |
-| Export a transcript | `session.transcript(format=...)` | `client.routes.get_session_transcript(sid)`, `client.routes.get_session_transcript_md(sid)`, `client.routes.get_session_transcript_html(sid)` |
-| Save a snapshot | `session.export()` | `client.routes.get_session_snapshot(sid)` |
+| Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
+| Export a transcript | `session.transcript(format=...)` | `client.routes.get_session_transcript(session_id)`, `client.routes.get_session_transcript_md(session_id)`, `client.routes.get_session_transcript_html(session_id)` |
+| Save a snapshot | `session.export()` | `client.routes.get_session_snapshot(session_id)` |
 | Read the manifest of a snapshot | `client.sessions.snapshot_manifest(data)` | No generated method |
 | Restore a snapshot | `client.sessions.restore(data, ...)` | `client.routes.post_sessions_import(query=..., content=...)` |
-| List live views | `session.views.list()` | `client.routes.get_session_views_live(sid)` |
-| Read one live view or app | `session.views.get(view_id)` | `client.routes.get_session_views_live_view(sid, view_id)` |
-| Read a page of a log node | No typed call | `client.routes.get_session_views_live_log(sid, view_id, node_id, query=...)` |
+| List live views | `session.views.list()` | `client.routes.get_session_views_live(session_id)` |
+| Read one live view or app | `session.views.get(view_id)` | `client.routes.get_session_views_live_view(session_id, view_id)` |
+| Read a page of a log node | No typed call | `client.routes.get_session_views_live_log(session_id, view_id, node_id, query=...)` |
 | Open or adopt a global app | `client.apps.attach(app, owner=...)` | `client.routes.post_apps(body=...)` |
 | List the global apps | `client.apps.list(...)` | `client.routes.get_apps(query=...)` |
 | Read one global app | `client.apps.get(view_id)` | `client.routes.get_app(view_id)` |
 | Press a button in a global app | `client.apps.action(view_id, action, ...)` | `client.routes.post_app_actions(view_id, body=...)` |
-| Read one page of Activity history | No typed call | `client.routes.get_session_activity(sid, aid, query=...)` |
-| Export the full Activity history | No typed call | `client.routes.get_session_activity_export(sid, aid, query=...)` |
+| Read one page of Activity history | No typed call | `client.routes.get_session_activity(session_id, activity_id, query=...)` |
+| Export the full Activity history | No typed call | `client.routes.get_session_activity_export(session_id, activity_id, query=...)` |
 
 </div>
 
@@ -707,14 +707,14 @@ next message of the same session.
 turn = session.send("Write the specification and attach it as SPEC.md.")
 turn.wait(timeout=600)
 
-for item in turn.attachments():
+for item in session.attachments.list(turn):
     print(item.filename, item.version, item.size)
 
-spec = turn.attachments()[0].text()
+spec = session.attachments.list(turn)[0].text()
 ```
 
-`turn.attachments()` lists the files that the agent attached in that turn. `session.attachments.list()`
-lists the files oldest turn first. Give it turns to select a part:
+`session.attachments.list(turn)` lists the files that the agent attached in that turn.
+`session.attachments.list()` lists the files oldest turn first. Give it turns to select a part:
 
 | Call | Files |
 |---|---|
@@ -1112,15 +1112,15 @@ for queued in session.turns(status="queued")["turns"]:
 Without `status="queued"`, the answer contains every turn with its full content. These calls
 change the queue or stop work:
 
-- `client.routes.patch_session_turn(sid, tid, body={"request": "New text"})` changes a queued message.
-- `client.routes.delete_session_turn(sid, tid)` removes a queued message.
-- `turn.cancel()` or `client.routes.post_session_turn_cancel(sid, tid)` cancels a turn.
-- `client.routes.post_session_cancel_current(sid, body={"idempotency_key": key})` cancels the running turn when
+- `client.routes.patch_session_turn(session_id, turn_id, body={"request": "New text"})` changes a queued message.
+- `client.routes.delete_session_turn(session_id, turn_id)` removes a queued message.
+- `turn.cancel()` or `client.routes.post_session_turn_cancel(session_id, turn_id)` cancels a turn.
+- `client.routes.post_session_cancel_current(session_id, body={"idempotency_key": key})` cancels the running turn when
   your program lost its turn ID. The key must be the `idempotency_key` of the message that started
   the turn.
-- `client.routes.post_session_resume_queue(sid)` resumes a queue that a failed turn paused. It starts the next
+- `client.routes.post_session_resume_queue(session_id)` resumes a queue that a failed turn paused. It starts the next
   queued message.
-- `client.routes.post_session_drain_queue(sid)` starts the oldest queued message when no turn runs.
+- `client.routes.post_session_drain_queue(session_id)` starts the oldest queued message when no turn runs.
 
 </div>
 

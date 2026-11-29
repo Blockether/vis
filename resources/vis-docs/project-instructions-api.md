@@ -49,11 +49,11 @@ one request.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| List slash commands | No typed call | `client.routes.get_session_slashes(sid, query=...)` |
-| Run a prompt template or a skill | `session.send(request)` | `client.routes.post_session_turns(sid, body=...)` |
-| Set a goal | `session.goal(objective, ...)` | `client.routes.post_session_turns(sid, body=...)` |
-| Read the goal state | `session.read()` | `client.routes.get_session(sid)` |
-| Pause, resume or cancel a goal | `session.send(request)` | `client.routes.post_session_turns(sid, body=...)` |
+| List slash commands | No typed call | `client.routes.get_session_slashes(session_id, query=...)` |
+| Run a prompt template or a skill | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
+| Set a goal | `session.goal(objective, ...)` | `client.routes.post_session_turns(session_id, body=...)` |
+| Read the goal state | `session.read()` | `client.routes.get_session(session_id)` |
+| Pause, resume or cancel a goal | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 
 </div>
 

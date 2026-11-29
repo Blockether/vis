@@ -133,7 +133,7 @@
                       "engine/_council.py" "engine/_extensions.py" "engine/_groups.py"
                       "engine/_host.py" "engine/_install.py" "engine/_local.py" "engine/_models.py"
                       "engine/_proxy.py" "engine/_routes.py" "engine/_service.py"
-                      "engine/_sounds.py" "engine/_speech.py" "engine/_task_observer.py" "engine/_types.py"
+                      "engine/_sounds.py" "engine/_speech.py" "engine/_task_observer.py" "engine/types.py"
                       "engine/_views.py"])
                 (map (fn [schema]
                        [(str "vis_engine/blockether/vis/_data/schema/" schema ".json")

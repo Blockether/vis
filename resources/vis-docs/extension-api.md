@@ -1798,7 +1798,7 @@ raise `RuntimeError`.
 
 ## Find and read sessions
 
-Use `vis.sessions.list(search=...)` to find a saved session. Use `vis.sessions.inspect(sid, turn=N)`
+Use `vis.sessions.list(search=...)` to find a saved session. Use `vis.sessions.inspect(session_id, turn=N)`
 to read the final answer of turn `N`.
 
 ```python
@@ -1819,7 +1819,7 @@ Use `limit` to set the page size. When `has_more` is true, pass `next_cursor` as
 same search to read the next page. A cursor that is not valid raises `GatewayError`.
 
 `vis.sessions.inspect()` reads the session that runs your extension. To read another session, pass
-an ID, a unique prefix, or a `vis_session_id#<uuid>` marker as `sid`. The default view shows six
+an ID, a unique prefix, or a `vis_session_id#<uuid>` marker as `session_id`. The default view shows six
 turn previews.
 
 With `turn`, the response has the request, final `answer`, and iteration summaries
@@ -1891,12 +1891,14 @@ def start_review(path: str) -> str:
   read builds the context of the session and runs the context hooks of its extensions.
 - `vis.session.export()` returns a [snapshot](sessions-api.md#save-and-restore-a-session-snapshot)
   of the bound session. For another session, call `vis.sessions.handle(session_id).export()`.
-  `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores a snapshot.
+  `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores a snapshot. Call it
+  from a callback of a bound session: without a bound session, the host refuses it.
 - `Session.run(request, ...)` runs one turn and waits for its result. To ask a new session one
   question, call `vis.sessions.create().run(request)`. It takes the arguments of `Agent.run`,
   also `response_model`. Without `response_model`, check the `status` of the turn.
 - `vis.speech` speaks text, transcribes audio, and adds, changes, or removes voices. It has the
   methods of `client.speech` in the [Speech API](speech-api.md#use-speech-in-an-extension).
+  A call that changes a voice, speaks or transcribes needs a bound session.
 
 Each turn of a new session costs model tokens. [Choose the model of a
 session](sessions-api.md#choose-the-model-of-a-session) shows the model list with prices and

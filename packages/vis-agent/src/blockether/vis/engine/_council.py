@@ -9,11 +9,11 @@ from uuid import uuid4
 
 from blockether.vis._contracts import validate
 
-from . import _types
+from . import types as _types
 from ._agents import Subagent, SubagentRecord, SubagentTask
 from ._client import ExtensionSession, _SessionRequestOptions
-from ._task_observer import _CouncilWatch
-from ._types import JSONValue
+from ._task_observer import CouncilWatch
+from .types import JSONValue
 
 _Row = TypeVar("_Row")
 _Item = TypeVar("_Item", bound="CouncilEntry | CouncilThread", covariant=True)
@@ -145,7 +145,7 @@ class CouncilPage(Generic[_Item]):
     @classmethod
     def from_wire(
         cls: type[CouncilPage[CouncilEntry | CouncilThread]],
-        data: _types._CursorPage[_Row],
+        data: _types.CursorPage[_Row],
         row: Callable[[_Row], CouncilEntry | CouncilThread],
         definition: str,
     ) -> CouncilPage[CouncilEntry | CouncilThread]:
@@ -348,7 +348,7 @@ class Council:
             return child.session_id
         return child
 
-    def changed(self, *, after: str | None = None) -> _CouncilWatch:
+    def changed(self, *, after: str | None = None) -> CouncilWatch:
         """Return a Task for the next batch of open child requests.
 
         Omit `after` to include requests that are already open. Pass the result's
@@ -361,7 +361,7 @@ class Council:
 
         immediate = False
 
-        def submit() -> list[_CouncilWatch]:
+        def submit() -> list[CouncilWatch]:
             nonlocal immediate
             row = validate(
                 "gateway",
@@ -370,7 +370,7 @@ class Council:
                     self._session.id, body=body
                 ),
             )
-            watch = _CouncilWatch(self._session, row["id"], row["kind"])
+            watch = CouncilWatch(self._session, row["id"], row["kind"])
             if "value" in row:
                 watch.set_result(watch._result_from(row))
                 immediate = True
