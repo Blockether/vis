@@ -12,6 +12,7 @@ from itertools import islice
 from os import PathLike
 from typing import TYPE_CHECKING, Any, Never, Self, TypeVar, overload
 
+from blockether.vis._wire import _LazyModule
 from blockether.vis.engine import _types
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
@@ -23,6 +24,7 @@ from referencing.exceptions import Unresolvable
 
 from ._client import (
     EngineClient,
+    ExtensionSession,
     GatewayError,
     Session,
     TransportError,
@@ -33,9 +35,11 @@ from ._local import StdioEngineClient
 from ._types import JSONValue
 
 if TYPE_CHECKING:
-    from blockether.vis.extension import Extension
+    from blockether.vis import extension as _extension
 
     from ._extensions import ClientExtensions
+else:
+    _extension = _LazyModule("blockether.vis.extension")
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
@@ -411,7 +415,7 @@ class _ResponseContract:
 
 
 def _run(
-    connect: Callable[[], Session],
+    connect: Callable[[], ExtensionSession],
     request: str,
     *,
     timeout: float,
@@ -479,7 +483,7 @@ class AgentExtensions:
     def __init__(self, agent: Agent) -> None:
         self._agent = agent
 
-    def register(self, extension: Extension) -> None:
+    def register(self, extension: _extension.Extension) -> None:
         """Add an application-owned Extension to this conversation.
 
         Callables keep their Python objects and execute on the SDK calling thread
@@ -557,7 +561,7 @@ class Agent:
         project: str | PathLike[str] = ".",
         *,
         client: EngineClient | None = None,
-        extensions: Iterable[Extension] = (),
+        extensions: Iterable[_extension.Extension] = (),
         tools: Iterable[str] | None = None,
         provider: str | None = None,
         model: str | None = None,
@@ -659,7 +663,8 @@ class Agent:
         *,
         timeout: float = 300,
         response_model: None = None,
-        **options: Any,
+        max_corrections: int = 2,
+        **options: object,
     ) -> _types.TurnRecord: ...
 
     @overload

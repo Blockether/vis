@@ -9,10 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict
 
-JSONValue: TypeAlias = (
-    str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
-)
-
+from blockether.vis._wire import JSONValue as JSONValue
 
 EmptyObject: TypeAlias = dict[str, JSONValue]
 

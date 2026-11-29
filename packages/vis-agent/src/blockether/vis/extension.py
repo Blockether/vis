@@ -50,6 +50,7 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Final,
     Generic,
     Literal,
     Never,
@@ -73,6 +74,132 @@ from typing import (
 )
 
 from blockether.vis._task_future import _HostFuture
+from blockether.vis._wire import JSONInput, JSONValue, _LazyModule
+
+__all__ = [
+    "Activity",
+    "ActivityAudio",
+    "ActivityBlock",
+    "ActivityCode",
+    "ActivityDiff",
+    "ActivityFile",
+    "ActivityHeading",
+    "ActivityImage",
+    "ActivityMarkdown",
+    "ActivityPresentation",
+    "ActivityProgress",
+    "ActivitySection",
+    "ActivityTable",
+    "ActivityTerminal",
+    "ActivityTerminalLine",
+    "ActivityText",
+    "ActivityVideo",
+    "Answer",
+    "Automation",
+    "Badge",
+    "Board",
+    "Bus",
+    "Button",
+    "Canvas",
+    "Card",
+    "Catalog",
+    "Chart",
+    "Dialog",
+    "DiffNode",
+    "Extension",
+    "FieldSpec",
+    "GATE_OPS",
+    "GlobalApp",
+    "Grant",
+    "HelpDocument",
+    "Host",
+    "ImageNode",
+    "Input",
+    "Interrupted",
+    "Keybinding",
+    "Link",
+    "ListNode",
+    "LiveAttachment",
+    "LiveEvent",
+    "LiveView",
+    "Log",
+    "LogTone",
+    "MediaNode",
+    "Menu",
+    "NamespaceSpec",
+    "NetworkFilter",
+    "OpHook",
+    "ParameterSpec",
+    "Progress",
+    "Provider",
+    "ProviderAPIStyle",
+    "ProviderCredential",
+    "ProviderError",
+    "ProviderJSON",
+    "ProviderLimit",
+    "ProviderLimitKind",
+    "ProviderLimitPrecision",
+    "ProviderLimitScope",
+    "ProviderLimitSource",
+    "ProviderLimitStatus",
+    "ProviderLimitWindow",
+    "ProviderLimits",
+    "ProviderModel",
+    "ProviderPreset",
+    "ProviderStatus",
+    "ProviderWindowKind",
+    "ProviderWindowUnit",
+    "PythonRuntime",
+    "Scene",
+    "Section",
+    "SessionApp",
+    "Setting",
+    "ShellFuture",
+    "ShellResult",
+    "Signal",
+    "SlashCommand",
+    "Spinner",
+    "Stat",
+    "Status",
+    "Steps",
+    "Subscription",
+    "Symbol",
+    "SymbolTag",
+    "Table",
+    "TextNode",
+    "ThreadNode",
+    "Timeline",
+    "Toggle",
+    "ToolSpec",
+    "TypeSpec",
+    "activity",
+    "attachments",
+    "bus",
+    "ctx",
+    "extension",
+    "fs",
+    "hook",
+    "log",
+    "notice",
+    "python",
+    "secrets",
+    "shells",
+    "slash",
+    "state",
+    "testing",
+    "tools",
+    "ui",
+    "views",
+]
+
+
+_HOST_NAMES = ("council", "models", "session", "sessions", "speech")
+
+
+def __dir__() -> list[str]:
+    """List exports and the host services available to extensions."""
+    return sorted((*__all__, *_HOST_NAMES))
+
 
 # A setting value: `bool` for a boolean setting, `str` for a choice setting.
 _SettingValue = TypeVar("_SettingValue", bool, str)
@@ -289,10 +416,10 @@ if "_host" not in globals():  # Installed from PyPI: no host in the room, so bri
     _host = outside.host
 
 
-_LAYER: list[Any] = []
+_LAYER: list[_engine_host.HostLayer] = []
 
 
-def _host_layer() -> Any:
+def _host_layer() -> _engine_host.HostLayer:
     """Return this extension's session layer through the host, created on first use."""
     if not _LAYER:
         request = _host.request
@@ -313,362 +440,402 @@ def _host_layer() -> Any:
     return _LAYER[0]
 
 
-if TYPE_CHECKING:
-    from blockether.vis.engine import (
-        Council,
-        EngineClient,
-        Models,
-        Session,
-        Sessions,
-        Sounds,
-        Speech,
-    )
-    from blockether.vis.engine._types import (
-        JSONValue,
-        ViewWatchAwaitBatchReply,
-        ViewWatchAwaitBatchReplyVariantItem2Value,
-    )
+_ActivityPhase = Literal["start", "success", "failure"]
 
-    _ActivityPhase = Literal["start", "success", "failure"]
 
-    class _ActivityRenderer(Protocol):
-        def __call__(
-            self,
-            *,
-            phase: _ActivityPhase,
-            args: tuple[object, ...],
-            kwargs: Mapping[str, object],
-            result: object,
-            error: BaseException | None,
-        ) -> ActivityPresentation | None: ...
+class _ActivityRenderer(Protocol):
+    def __call__(
+        self,
+        *,
+        phase: _ActivityPhase,
+        args: tuple[object, ...],
+        kwargs: Mapping[str, object],
+        result: object,
+        error: BaseException | None,
+    ) -> ActivityPresentation | None: ...
 
-    class _ContractField(TypedDict):
-        name: str
-        type: _ContractType
-        required: bool
-        has_default: bool
-        default_is_none: bool
 
-    class _ContractType(TypedDict):
-        kind: Literal[
-            "any",
-            "null",
-            "scalar",
-            "opaque",
-            "unresolved",
-            "union",
-            "literal",
-            "generic",
-            "record",
-            "reference",
-        ]
-        name: str
-        description: NotRequired[str]
-        fields: NotRequired[list[_ContractField]]
-        arguments: NotRequired[list[_ContractType]]
-        values: NotRequired[list[str | int | bool | None]]
-        variadic: NotRequired[bool]
-        sequence_field: NotRequired[str]
+class _ContractField(TypedDict):
+    name: str
+    type: _ContractType
+    required: bool
+    has_default: bool
+    default_is_none: bool
 
-    _ParameterKind = Literal[
-        "positional_only",
-        "positional_or_keyword",
-        "var_positional",
-        "keyword_only",
-        "var_keyword",
+
+class _ContractType(TypedDict):
+    kind: Literal[
+        "any",
+        "null",
+        "scalar",
+        "opaque",
+        "unresolved",
+        "union",
+        "literal",
+        "generic",
+        "record",
+        "reference",
     ]
-
-    class _ContractParameter(_ContractField):
-        kind: str
-        default_source: str | None
-
-    class _CallableContract(TypedDict):
-        version: Literal[1]
-        name: str
-        tag: str
-        description: str
-        signature: str
-        parameters: list[_ContractParameter]
-        returns: _ContractType
-
-    class _SymbolSpec(TypedDict):
-        marker: Literal["symbol"]
-        fn: Callable[..., object]
-        name: str
-        tag: str
-        hidden: bool
-        doc: str
-        contract: _CallableContract
-        params: list[str]
-        varargs: bool
-        activity: NotRequired[dict[str, JSONValue] | None]
-        detachable: NotRequired[bool]
-
-    class _NamespaceSpec(TypedDict):
-        marker: Literal["namespace"]
-        name: str
-        methods: list[_SymbolSpec]
-
-    _SequenceContainer = (
-        type[list[object]]
-        | type[tuple[object, ...]]
-        | type[set[object]]
-        | type[frozenset[object]]
-    )
-    _ArgumentShape = (
-        tuple[Literal["any"]]
-        | tuple[Literal["plain"], type]
-        | tuple[Literal["literal"], tuple[object, ...]]
-        | tuple[Literal["record"], type, Mapping[str, object]]
-        | tuple[Literal["union"], tuple["_ArgumentShape", ...]]
-        | tuple[Literal["fixed"], tuple["_ArgumentShape", ...]]
-        | tuple[Literal["sequence"], _SequenceContainer, "_ArgumentShape"]
-        | tuple[Literal["mapping"], "_ArgumentShape"]
-    )
-
-    class _AutomationRules(TypedDict):
-        key: str
-        kinds: list[str]
-        sessions: list[str]
-        triggers: int
-        name: int
-        doc: int
-
-    class _KeyRule(TypedDict):
-        pattern: str
-
-    class _CommandKeyRule(_KeyRule):
-        minLength: int
-        maxLength: int
-
-    class _ActionKeyRule(_KeyRule):
-        maxLength: int
-
-    class _LabelKeyRule(TypedDict):
-        minLength: int
-        maxLength: int
-
-    class _KeybindingRules(TypedDict):
-        key: _KeyRule
-        command: _CommandKeyRule
-        action: _ActionKeyRule
-        label: _LabelKeyRule
-        group: _LabelKeyRule
-
-    class _SignalWire(TypedDict):
-        topic: str
-        data_json: str
-        scope: str
-        published_at_ms: int
-
-    _ShellBatch = Sequence[tuple[object, Mapping[str, JSONValue]]]
-
-    class _LocalShellDescriptor(TypedDict):
-        token: object
-        snapshot: Mapping[str, JSONValue]
-
-    class _SessionShellDescriptor(TypedDict):
-        token: object
-        snapshot: Mapping[str, JSONValue]
-        session_id: str
-        id: str
-
-    class _ShellDone(TypedDict):
-        state: Literal["done"]
-        value: Mapping[str, JSONValue]
-        snapshot: NotRequired[Mapping[str, JSONValue]]
-
-    class _ShellPending(TypedDict):
-        state: Literal["running", "cancelled", "failed", "missing", "abandoned"]
-        snapshot: NotRequired[Mapping[str, JSONValue]]
-        error: NotRequired[str | Exception]
-        message: NotRequired[str]
-
-    _ShellOutcome = _ShellDone | _ShellPending
-    _ShellSettlement = (
-        tuple[Literal["running", "cancelled"], None]
-        | tuple[Literal["done"], "ShellResult"]
-        | tuple[Literal["failed"], Exception]
-    )
-
-    class _ShellTaskCall(Protocol):
-        @overload
-        def __call__(
-            self, token: None, op: Literal["_task_await_batch"], options: _ShellBatch, /
-        ) -> list[_ShellOutcome]: ...
-        @overload
-        def __call__(
-            self,
-            token: object,
-            op: Literal["await"],
-            options: Mapping[str, JSONValue],
-            /,
-        ) -> _ShellOutcome: ...
-        @overload
-        def __call__(
-            self,
-            token: object,
-            op: Literal["cancel"],
-            options: Mapping[str, JSONValue],
-            /,
-        ) -> bool: ...
-        @overload
-        def __call__(
-            self,
-            token: object,
-            op: Literal["snapshot", "send", "logs"],
-            options: Mapping[str, JSONValue],
-            /,
-        ) -> Mapping[str, JSONValue]: ...
-
-    class _FsDoor(Protocol):
-        def read(self, path: str) -> bytes: ...
-        def write(self, path: str, data: str | bytes, append: bool) -> int: ...
-        def list(self, path: str) -> list[str]: ...
-        def copy(self, src: str, dst: str) -> int: ...
-        def move(self, src: str, dst: str) -> None: ...
-        def remove(self, path: str) -> bool: ...
-        def mkdir(self, path: str) -> bool: ...
-        def stat(self, path: str) -> dict[str, JSONValue] | None: ...
-
-    class _AnswerWire(TypedDict, total=False):
-        is_submitted: bool
-        reason: str
-        request_id: str | None
-        values: Mapping[str, JSONValue]
-
-    _Validator = Callable[..., object]
-    _LiveRequest = Mapping[str, object]
-
-    class _LiveRequestWithNodes(TypedDict):
-        nodes: Sequence[Mapping[str, object]]
-
-    class _AttachmentImage(Protocol):
-        @property
-        def mode(self) -> str: ...
-        @property
-        def size(self) -> tuple[int, int]: ...
-        def convert(self, mode: str, /) -> Self: ...
-        def save(self, fp: io.BytesIO, /, *, format: str) -> None: ...
-
-    class _AttachmentFigure(Protocol):
-        def savefig(self, fname: io.BytesIO, /, *, format: str) -> None: ...
-
-    _AttachmentSource = (
-        str
-        | PathLike[str]
-        | bytes
-        | bytearray
-        | memoryview
-        | _AttachmentImage
-        | _AttachmentFigure
-        | Mapping[str, object]
-    )
-    _AttachmentTarget = str | Mapping[str, object]
-    _AttachmentVersion = SupportsInt | SupportsIndex | float | str | bytes | bytearray
-
-    class _AttachmentPresenter(Protocol):
-        def __call__(
-            self,
-            row: dict[str, Any],
-            /,
-            *,
-            name: str,
-            data: bytes | None,
-            size: int,
-            label: str | None,
-            audience: str,
-            display: JSONValue,
-            is_document: JSONValue,
-            path: str | None,
-        ) -> object: ...
-
-    class _Attach(Protocol):
-        def __call__(
-            self,
-            source: _AttachmentSource | None = None,
-            filename: str | None = None,
-            kind: str | None = None,
-            media_type: str | None = None,
-            label: str | None = None,
-            audience: str = "both",
-            *,
-            on_event: Callable[[LiveEvent], object] | None = None,
-            on_reload: Callable[[LiveAttachment], object] | None = None,
-            **aliases: _AttachmentSource | None,
-        ) -> dict[str, Any] | LiveAttachment: ...
-
-    class _ListAttachments(Protocol):
-        def __call__(self, name: str | None = None) -> list[dict[str, Any]]: ...
-
-    class _GetAttachment(Protocol):
-        def __call__(
-            self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
-        ) -> dict[str, Any]: ...
-
-    class _ReadAttachment(Protocol):
-        def __call__(
-            self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
-        ) -> bytes: ...
-
-    class _ShowAttachment(Protocol):
-        def __call__(
-            self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
-        ) -> dict[str, str | int]: ...
-
-    class _LiveEventWire(TypedDict, total=False):
-        type: str
-        node_id: str
-        seq: int
-        value: JSONValue
-        values: Mapping[str, JSONValue]
-        is_set: bool
-        submission_id: str
-        comments: Sequence[Mapping[str, JSONValue]] | None
-        action: str
-        key: str
-        item_ids: Sequence[str] | None
-        thread_id: str
-        item_id: str
-        column: str
-        index: int
-        is_removed: bool
-
-    sessions: Sessions
-    models: Models
-    session: Session
-    council: Council
-    speech: Speech
-    sounds: Sounds
+    name: str
+    description: NotRequired[str]
+    fields: NotRequired[list[_ContractField]]
+    arguments: NotRequired[list[_ContractType]]
+    values: NotRequired[list[str | int | bool | None]]
+    variadic: NotRequired[bool]
+    sequence_field: NotRequired[str]
 
 
-def __getattr__(
-    name: str,
-) -> Sessions | Models | Session | Council | Speech | Sounds | str | tuple[str, ...]:
-    """Create the API of the bound session through the host on first use.
+_ParameterKind = Literal[
+    "positional_only",
+    "positional_or_keyword",
+    "var_positional",
+    "keyword_only",
+    "var_keyword",
+]
 
-    `sessions` and `models` are the same `blockether.vis.engine.Sessions` and
-    `blockether.vis.engine.Models` classes as `client.sessions` and `client.models`.
-    In an extension, `vis.sessions.inspect()` and `vis.sessions.export()` without an ID
-    read the bound session. `session` is the `Session` of the bound Vis session, and `council` is its
-    `Council`. Without a bound session, both raise `RuntimeError`. `speech` is the
-    `blockether.vis.engine.Speech` API of the gateway: voices, synthesis and
-    transcription. A voice change needs an extension callback. `sounds` is the
-    `blockether.vis.engine.Sounds` API: the sounds that the gateway machine plays.
-    """
-    if name in ("sessions", "models", "speech", "sounds"):
-        return getattr(_host_layer(), name)
-    if name in ("session", "council"):
-        sid = _host.bound_session()
-        if not sid:
-            raise RuntimeError(f"vis.{name} needs a bound Vis session")
-        handle = _host_layer().sessions.get(sid)
-        return handle if name == "session" else handle.council()
-    if name == "_APP_MEDIA_TYPE":
-        return _app_media_type()
-    if name == "_SYMBOL_TAGS":
-        return _symbol_tags()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+class _ContractParameter(_ContractField):
+    kind: str
+    default_source: str | None
+
+
+class _CallableContract(TypedDict):
+    version: Literal[1]
+    name: str
+    tag: str
+    description: str
+    signature: str
+    parameters: list[_ContractParameter]
+    returns: _ContractType
+
+
+class _SymbolSpec(TypedDict):
+    marker: Literal["symbol"]
+    fn: Callable[..., object]
+    name: str
+    tag: str
+    hidden: bool
+    doc: str
+    contract: _CallableContract
+    params: list[str]
+    varargs: bool
+    activity: NotRequired[dict[str, JSONValue] | None]
+    detachable: NotRequired[bool]
+
+
+class _NamespaceSpec(TypedDict):
+    marker: Literal["namespace"]
+    name: str
+    methods: list[_SymbolSpec]
+
+
+_SequenceContainer = (
+    type[list[object]]
+    | type[tuple[object, ...]]
+    | type[set[object]]
+    | type[frozenset[object]]
+)
+_ArgumentShape = (
+    tuple[Literal["any"]]
+    | tuple[Literal["plain"], type]
+    | tuple[Literal["literal"], tuple[object, ...]]
+    | tuple[Literal["record"], type, Mapping[str, object]]
+    | tuple[Literal["union"], tuple["_ArgumentShape", ...]]
+    | tuple[Literal["fixed"], tuple["_ArgumentShape", ...]]
+    | tuple[Literal["sequence"], _SequenceContainer, "_ArgumentShape"]
+    | tuple[Literal["mapping"], "_ArgumentShape"]
+)
+
+
+class _AutomationRules(TypedDict):
+    key: str
+    kinds: list[str]
+    sessions: list[str]
+    triggers: int
+    name: int
+    doc: int
+
+
+class _KeyRule(TypedDict):
+    pattern: str
+
+
+class _CommandKeyRule(_KeyRule):
+    minLength: int
+    maxLength: int
+
+
+class _ActionKeyRule(_KeyRule):
+    maxLength: int
+
+
+class _LabelKeyRule(TypedDict):
+    minLength: int
+    maxLength: int
+
+
+class _KeybindingRules(TypedDict):
+    key: _KeyRule
+    command: _CommandKeyRule
+    action: _ActionKeyRule
+    label: _LabelKeyRule
+    group: _LabelKeyRule
+
+
+class _SignalWire(TypedDict):
+    topic: str
+    data_json: str
+    scope: str
+    published_at_ms: int
+
+
+_ShellBatch = Sequence[tuple[object, Mapping[str, JSONValue]]]
+
+
+class _LocalShellDescriptor(TypedDict):
+    token: object
+    snapshot: Mapping[str, JSONValue]
+
+
+class _SessionShellDescriptor(TypedDict):
+    token: object
+    snapshot: Mapping[str, JSONValue]
+    session_id: str
+    id: str
+
+
+class _ShellDone(TypedDict):
+    state: Literal["done"]
+    value: Mapping[str, JSONValue]
+    snapshot: NotRequired[Mapping[str, JSONValue]]
+
+
+class _ShellPending(TypedDict):
+    state: Literal["running", "cancelled", "failed", "missing", "abandoned"]
+    snapshot: NotRequired[Mapping[str, JSONValue]]
+    error: NotRequired[str | Exception]
+    message: NotRequired[str]
+
+
+_ShellOutcome = _ShellDone | _ShellPending
+_ShellSettlement = (
+    tuple[Literal["running", "cancelled"], None]
+    | tuple[Literal["done"], "ShellResult"]
+    | tuple[Literal["failed"], Exception]
+)
+
+
+class _ShellTaskCall(Protocol):
+    @overload
+    def __call__(
+        self, token: None, op: Literal["_task_await_batch"], options: _ShellBatch, /
+    ) -> list[_ShellOutcome]: ...
+    @overload
+    def __call__(
+        self,
+        token: object,
+        op: Literal["await"],
+        options: Mapping[str, JSONValue],
+        /,
+    ) -> _ShellOutcome: ...
+    @overload
+    def __call__(
+        self,
+        token: object,
+        op: Literal["cancel"],
+        options: Mapping[str, JSONValue],
+        /,
+    ) -> bool: ...
+    @overload
+    def __call__(
+        self,
+        token: object,
+        op: Literal["snapshot", "send", "logs"],
+        options: Mapping[str, JSONValue],
+        /,
+    ) -> Mapping[str, JSONValue]: ...
+
+
+class _FsDoor(Protocol):
+    def read(self, path: str) -> bytes: ...
+    def write(self, path: str, data: str | bytes, append: bool) -> int: ...
+    def list(self, path: str) -> builtins.list[str]: ...
+    def copy(self, src: str, dst: str) -> int: ...
+    def move(self, src: str, dst: str) -> None: ...
+    def remove(self, path: str) -> bool: ...
+    def mkdir(self, path: str) -> bool: ...
+    def stat(self, path: str) -> dict[str, JSONValue] | None: ...
+
+
+class _AnswerWire(TypedDict, total=False):
+    is_submitted: bool
+    reason: str
+    request_id: str | None
+    values: Mapping[str, JSONValue]
+
+
+_Validator = Callable[..., object]
+_LiveRequest = Mapping[str, object]
+
+
+class _LiveRequestWithNodes(TypedDict):
+    nodes: Sequence[Mapping[str, object]]
+
+
+class _AttachmentImage(Protocol):
+    @property
+    def mode(self) -> str: ...
+    @property
+    def size(self) -> tuple[int, int]: ...
+    def convert(self, mode: str, /) -> Self: ...
+    def save(self, fp: io.BytesIO, /, *, format: str) -> None: ...
+
+
+class _AttachmentFigure(Protocol):
+    def savefig(self, fname: io.BytesIO, /, *, format: str) -> None: ...
+
+
+_AttachmentSource = (
+    str
+    | PathLike[str]
+    | bytes
+    | bytearray
+    | memoryview
+    | _AttachmentImage
+    | _AttachmentFigure
+    | Mapping[str, object]
+)
+_AttachmentTarget = str | Mapping[str, object]
+_AttachmentVersion = SupportsInt | SupportsIndex | float | str | bytes | bytearray
+
+
+class _AttachmentPresenter(Protocol):
+    def __call__(
+        self,
+        row: dict[str, Any],
+        /,
+        *,
+        name: str,
+        data: bytes | None,
+        size: int,
+        label: str | None,
+        audience: str,
+        display: JSONValue,
+        is_document: JSONValue,
+        path: str | None,
+    ) -> object: ...
+
+
+class _Attach(Protocol):
+    def __call__(
+        self,
+        source: _AttachmentSource | None = None,
+        filename: str | None = None,
+        kind: str | None = None,
+        media_type: str | None = None,
+        label: str | None = None,
+        audience: str = "both",
+        *,
+        on_event: Callable[[LiveEvent], object] | None = None,
+        on_reload: Callable[[LiveAttachment], object] | None = None,
+        **aliases: _AttachmentSource | None,
+    ) -> dict[str, Any] | LiveAttachment: ...
+
+
+class _ListAttachments(Protocol):
+    def __call__(self, name: str | None = None) -> list[dict[str, Any]]: ...
+
+
+class _GetAttachment(Protocol):
+    def __call__(
+        self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
+    ) -> dict[str, Any]: ...
+
+
+class _ReadAttachment(Protocol):
+    def __call__(
+        self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
+    ) -> bytes: ...
+
+
+class _ShowAttachment(Protocol):
+    def __call__(
+        self, target: _AttachmentTarget, version: _AttachmentVersion | None = None
+    ) -> dict[str, str | int]: ...
+
+
+class _LiveEventWire(TypedDict, total=False):
+    type: str
+    node_id: str
+    seq: int
+    value: JSONValue
+    values: Mapping[str, JSONValue]
+    is_set: bool
+    submission_id: str
+    comments: Sequence[Mapping[str, JSONValue]] | None
+    action: str
+    key: str
+    item_ids: Sequence[str] | None
+    thread_id: str
+    item_id: str
+    column: str
+    index: int
+    is_removed: bool
+
+
+if TYPE_CHECKING:
+    from blockether.vis.engine import _client as _engine_client
+    from blockether.vis.engine import _council as _engine_council
+    from blockether.vis.engine import _host as _engine_host
+    from blockether.vis.engine import _speech as _engine_speech
+    from blockether.vis.engine import _types as _gateway_types
+else:
+    _engine_client = _LazyModule("blockether.vis.engine._client")
+    _engine_council = _LazyModule("blockether.vis.engine._council")
+    _engine_host = _LazyModule("blockether.vis.engine._host")
+    _engine_speech = _LazyModule("blockether.vis.engine._speech")
+    _gateway_types = _LazyModule("blockether.vis.engine._types")
+
+sessions: _engine_host.ExtensionSessions
+models: _engine_client.ExtensionModels
+session: _engine_client.ExtensionSession
+council: _engine_council.Council
+speech: _engine_speech.Speech
+_APP_MEDIA_TYPE: str
+_SYMBOL_TAGS: tuple[str, ...]
+
+
+if not TYPE_CHECKING:
+
+    def __getattr__(
+        name: str,
+    ) -> (
+        _engine_host.ExtensionSessions
+        | _engine_client.ExtensionModels
+        | _engine_client.ExtensionSession
+        | _engine_council.Council
+        | _engine_speech.Speech
+        | str
+        | tuple[str, ...]
+    ):
+        """Get a host service or the handle of the bound session."""
+        if name == "sessions":
+            return _host_layer().extension_sessions
+        if name == "models":
+            return _host_layer().extension_models
+        if name == "speech":
+            return _host_layer().speech
+        if name in ("session", "council"):
+            session_id = _host.bound_session()
+            if not session_id:
+                raise RuntimeError(f"vis.{name} needs a bound Vis session")
+            handle = _host_layer().extension_sessions.handle(session_id)
+            return handle if name == "session" else handle.council()
+        if name == "_APP_MEDIA_TYPE":
+            return _app_media_type()
+        if name == "_SYMBOL_TAGS":
+            return _symbol_tags()
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _tool_data(value: object, path: tuple[object, ...] = ()) -> Any:
@@ -810,7 +977,7 @@ class _Tools:
         return f"<vis tool {self._name}>" if self._name else "<vis tools>"
 
 
-tools = _Tools()
+tools: Final = _Tools()
 
 
 def _bounded_text(value: object, limit: int, name: str) -> None:
@@ -1716,7 +1883,7 @@ class Extension:
     ctx: Callable[..., Any] | None = None
     providers: Sequence[Provider] = ()
     network_filters: Sequence[NetworkFilter] = ()
-    settings: Sequence[Setting] = ()
+    settings: Sequence[Setting[bool] | Setting[str]] = ()
     env: Sequence[str] = ()
     grants: Sequence[Grant] = ()
 
@@ -3561,7 +3728,7 @@ class Automation:
         run: The function that a run calls. It receives a dict with `automation`
             (`id`, `name`, `key`), `run` (`id`, `trigger_kind`, `request`),
             `session_id`, `workspace_root` and `project_root`. It returns None for
-            a silent run, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`. An exception
+            a silent run, a text, `vis.slash.ok(...)` or `vis.slash.error(...)`. An exception
             fails the run.
         triggers: One to eight `cron`, `every` or `once` triggers, as the
             automations contract gives them.
@@ -3681,7 +3848,7 @@ class Keybinding:
         run: A function that the gateway calls when the person presses the key.
             It adds no turn to the transcript. It receives a dict with `key`,
             `group`, `channel`, `session_id`, `workspace_root` and `project_root`.
-            It returns None, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`, and the TUI
+            It returns None, a text, `vis.slash.ok(...)` or `vis.slash.error(...)`, and the TUI
             shows the title. Call `vis.notice.info(...)` in it to tell every client of
             the session.
 
@@ -4623,7 +4790,7 @@ def _tool_call_provider() -> str | None:
     return _host.tool_call_provider()
 
 
-class _State(_MutableMapping):
+class _State(_MutableMapping[str, Any]):
     """The extension's durable store, as a mapping.
 
     A real `MutableMapping`. So `pop`, `setdefault`, `update`, `clear`, `keys`, `items`,
@@ -4680,7 +4847,7 @@ class _State(_MutableMapping):
         return len(self._keys())
 
 
-state = _State()
+state: Final = _State()
 
 
 def _workspace_root() -> Path:
@@ -5042,7 +5209,7 @@ class Bus:
         return Subscription(str(subscription_id), pattern)
 
 
-bus = Bus()
+bus: Final = Bus()
 
 
 def _write_private_file(path: str | PathLike[str], text: str) -> None:
@@ -5200,7 +5367,7 @@ class _ShellLogs:
         return self()[key]
 
 
-class ShellResult(dict):
+class ShellResult(dict[str, JSONValue]):
     """Shell fields and a log reader bound to the process that produced them."""
 
     _vis_logs_spec: dict[str, Any] | None = None
@@ -5282,13 +5449,6 @@ class ShellResult(dict):
         return self._vis_log_text_concat(other, True)
 
     @property
-    def stdout(self) -> str:
-        """Return the captured output in `out`. The `stdout` and `stderr` properties return the same field."""
-        return self["out"]
-
-    stderr = stdout
-
-    @property
     def logs(self) -> _ShellLogs:
         """Return a callable that reads one page of the process log.
 
@@ -5345,13 +5505,13 @@ class ShellResult(dict):
         spec = self._vis_log_spec()
         lines = spec.get("lines")
         if lines is not None and int(lines) < 0:
-            cursor = self.get("offset")
+            cursor = cast("int | None", self.get("offset"))
             if cursor is None or int(cursor) <= 0 or cursor == spec.get("offset"):
                 raise StopIteration
         else:
             if self.get("is_eof"):
                 raise StopIteration
-            cursor = self.get("next_offset")
+            cursor = cast("int | None", self.get("next_offset"))
             if cursor is None or cursor in (self.get("offset"), spec.get("offset")):
                 raise StopIteration
         return self._vis_log_page(dict(spec, offset=int(cursor)))
@@ -5377,6 +5537,8 @@ class ShellResult(dict):
 
 class ShellFuture(_HostFuture[ShellResult]):
     """The Future for a shell process owned by the host."""
+
+    _kind: Literal["shell"] = "shell"
 
     def __init__(
         self,
@@ -5412,7 +5574,7 @@ class ShellFuture(_HostFuture[ShellResult]):
                     self._observe_outcome(self._op("await", timeout_ms=0))
                     return [self]
 
-                _admit(_host_layer().sessions.get(session_id), admit)
+                _admit(_host_layer().extension_sessions.handle(session_id), admit)
             else:
                 _observe_door(
                     call, self._batch, self, (self._vis_token, {"read": True})
@@ -5638,7 +5800,7 @@ class _Fs:
         return _Fs._door().write(str(path), data, bool(append))
 
     @staticmethod
-    def list(path: str | PathLike[str]) -> list[str]:
+    def list(path: str | PathLike[str]) -> builtins.list[str]:
         """Return the names of the directory entries in no specified order."""
         return _Fs._door().list(str(path))
 
@@ -5677,7 +5839,7 @@ class _Fs:
         return _Fs._door().stat(str(path)) is not None
 
 
-fs = _Fs()
+fs: Final = _Fs()
 
 
 class Answer:
@@ -6250,7 +6412,7 @@ def _ui_section(
     )
 
 
-def _ui_card(node_id: str, title: str, **spec: JSONValue) -> dict[str, Any]:
+def _ui_card(node_id: str, title: str, **spec: JSONInput) -> dict[str, Any]:
     """A titled card with optional ``text``, ``tone`` and one ``meta`` line.
 
     With ``is_selectable=True`` the human can activate it like a button, and
@@ -6265,7 +6427,7 @@ def _ui_heading(
     live_text: str | None = None,
     *,
     is_growing: bool | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Form heading, or live ``heading(id, text, level=1..6)``."""
     growth = {} if is_growing is None else {"is_growing": is_growing}
@@ -6285,7 +6447,7 @@ def _ui_paragraph(
     live_text: str | None = None,
     *,
     is_growing: bool | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Form Markdown prose, or live ``paragraph(id, text)`` with inline Markdown."""
     growth = {} if is_growing is None else {"is_growing": is_growing}
@@ -6547,7 +6709,7 @@ def _attachment_verbs(
         `LiveAttachment` handle. The app row from `vis.attachments.list()` answers a handle
         for that app again. An app takes the hooks `on_event` and `on_reload`.
         `on_event(event)` runs for each human change, submit, activate or shortcut,
-        as with `vis.views.live`. `on_reload(app)` runs after a reload of the extension
+        as with `vis.views.open`. `on_reload(app)` runs after a reload of the extension
         disconnected the app: it opens the app with its key again. It is a function at
         module level, because Vis finds it by its name in the new code. `app` has
         `key`, `view_id`, `session_id`, `workspace_root` and `project_root`.
@@ -6689,7 +6851,7 @@ _attach, _list_attachments, _get_attachment, _read_attachment, _show_attachment 
 # surface repaints, and the extension carries straight on. The human watches it
 # move and may stop it; the model reads the finished picture as DATA.
 #
-#   with vis.views.live('CI', [vis.ui.status('now', 'Polling'),
+#   with vis.views.open('CI', [vis.ui.status('now', 'Polling'),
 #                        vis.ui.table('jobs', columns=[vis.ui.table.column('job', 'Job'),
 #                                                   vis.ui.table.column('state', 'State')])]) as view:
 #       for job in poll():
@@ -7468,7 +7630,7 @@ class Canvas(_KeyedNode):
             label=label,
         )
 
-    def put(self, *cards: Mapping[str, JSONValue]) -> LiveView:
+    def put(self, *cards: Mapping[str, JSONInput]) -> LiveView:
         """Add items, or replace each item that has the same ID.
 
         Build the items with `vis.ui.canvas.card`, `.shape`, `.note`, `.frame`,
@@ -7827,11 +7989,11 @@ _LIVE_WAIT_HINT = "Use await asyncio.wait([view.changed()], timeout=seconds)."
 
 def _view_watch_batch(
     envelope: dict[str, Any], read: Callable[[dict[str, JSONValue]], dict[str, Any]]
-) -> ViewWatchAwaitBatchReply:
+) -> _gateway_types.ViewWatchAwaitBatchReply:
     from blockether.vis._contracts import validate
 
     [requests] = validate("view", "watch_await_batch_request", envelope)["args"]
-    replies: ViewWatchAwaitBatchReply = []
+    replies: _gateway_types.ViewWatchAwaitBatchReply = []
     for watch_id, options in requests:
         try:
             answer = read(
@@ -7848,7 +8010,10 @@ def _view_watch_batch(
             replies.append(
                 {
                     "state": "done",
-                    "value": cast("ViewWatchAwaitBatchReplyVariantItem2Value", answer),
+                    "value": cast(
+                        "_gateway_types.ViewWatchAwaitBatchReplyVariantItem2Value",
+                        answer,
+                    ),
                 }
                 if answer
                 else {"state": "running"}
@@ -7963,7 +8128,7 @@ class _ChangeFuture(_HostFuture[_ViewReadiness]):
 
     def _batch(
         self, requests: Sequence[tuple[object, Mapping[str, JSONValue]]]
-    ) -> ViewWatchAwaitBatchReply:
+    ) -> _gateway_types.ViewWatchAwaitBatchReply:
         return self._call({"op": "_task_await_batch", "args": [requests]})
 
     def _observe_outcome(self, answer: dict[str, Any]) -> None:
@@ -8013,7 +8178,7 @@ class _ChangeFuture(_HostFuture[_ViewReadiness]):
 class LiveView:
     """A live view the human WATCHES, driven by the extension that opened it.
 
-    `vis.views.live(...)` mounts one and answers this handle. Nodes are addressed by id, as
+    `vis.views.open(...)` mounts one and answers this handle. Nodes are addressed by id, as
     `view['jobs']` or `view.node('jobs')`, and each answers the typed handle its own
     type declares. The view-level shortcuts (`view.status(...)`, `view.write(...)`,
     `view.row(...)`) resolve to the one node of that type. When the view holds several
@@ -8058,7 +8223,7 @@ class LiveView:
             self._is_pushed = placement not in (None, "inline")
         else:
             answer = self._call(envelope)
-        self.view_id = str(answer.get("view_id") or "")
+        self.view_id: str = str(answer.get("view_id") or "")
         self._cursor = int(answer.get("events_cursor") or 0)
         self._settle(answer)
 
@@ -8479,7 +8644,7 @@ class LiveView:
     def on_event(self, callback: _EventCallback) -> _EventCallback:
         """Call `callback(event)` for each event that `events()` reads.
 
-        A panel view opened with `vis.views.live(..., on_event=...)` gets its
+        A panel view opened with `vis.views.open(..., on_event=...)` gets its
         events from the host instead. Each one runs as an extension callback with
         the view session bound, also when no extension code waits on the view.
         Returns the callback, so you can use this method as a decorator.
@@ -8791,7 +8956,11 @@ class _AppDoor:
     the events of that app.
     """
 
-    def __init__(self, target: Session | EngineClient, owner: str) -> None:
+    def __init__(
+        self,
+        target: _engine_client.ExtensionSession | _engine_client.EngineClient,
+        owner: str,
+    ) -> None:
         import threading
 
         if not isinstance(owner, str) or not _OWNER_PATTERN.fullmatch(owner):
@@ -8802,7 +8971,11 @@ class _AppDoor:
         self._session = target
         self._client: Any = getattr(target, "client", target)
         # A session handle has a client; a layer is its own client.
-        self._sid = None if self._client is target else cast("Session", target).id
+        self._sid = (
+            None
+            if self._client is target
+            else cast("_engine_client.ExtensionSession", target).id
+        )
         self.owner = owner
         self._task_batch_key = (_AppDoor, id(self._client), self._sid, owner)
         self._stopped = set()
@@ -9467,7 +9640,7 @@ def _live(
     The view is mounted at once and nothing blocks — use it as a context
     manager so it closes itself:
 
-        with vis.views.live('Deploy', [vis.ui.steps('plan', steps=[...])]) as view:
+        with vis.views.open('Deploy', [vis.ui.steps('plan', steps=[...])]) as view:
             view['plan'].set('build', 'Build', tone='running')
 
     Closing answers the verdict: `is_completed`, `reason`, the finished picture
@@ -10370,13 +10543,13 @@ class _Testing:
     bounds = staticmethod(_testing_bounds)
 
 
-testing = _Testing()
+testing: Final = _Testing()
 
 
 # -- Live view builders -------------------------------------------------------
 # One helper per node type, and the ID IS POSITIONAL because every op an
 # extension writes later addresses that id. A builder is a plain dict: nothing
-# here talks to the host, and `vis.views.live` is what carries it to the engine that
+# here talks to the host, and `vis.views.open` is what carries it to the engine that
 # judges it.
 #
 # Forms and live views use the same layout builders. A live view uses the
@@ -10470,7 +10643,7 @@ def _ui_divider(node_id: object, *, is_growing: bool | None = None) -> dict[str,
 
 
 def _ui_code(
-    node_id: object, text: object, *, language: str | None = None, **spec: JSONValue
+    node_id: object, text: object, *, language: str | None = None, **spec: JSONInput
 ) -> dict[str, Any]:
     """Literal code. Whitespace is kept, and content is never executed."""
     return _live_node("code", node_id, dict(spec, text=str(text), language=language))
@@ -10482,7 +10655,7 @@ def _ui_spinner(
     *,
     variant: str = "braille",
     is_active: bool = True,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A braille, dots, line or pulse indicator. Receipts never animate."""
     return _live_node(
@@ -10498,7 +10671,7 @@ def _ui_button(
     *,
     is_disabled: bool = False,
     variant: str | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """An operator action. Accepted presses increment ``clicks`` in ``view.state()``.
 
@@ -10521,7 +10694,7 @@ def _ui_button(
 
 
 def _ui_status(
-    node_id: object, text: str | None = None, **spec: JSONValue
+    node_id: object, text: str | None = None, **spec: JSONInput
 ) -> dict[str, Any]:
     """Return a status node: one line that tells what happens now.
 
@@ -10530,7 +10703,7 @@ def _ui_status(
     return _live_node("status", node_id, dict(spec, text=text))
 
 
-def _ui_progress(node_id: object, **spec: JSONValue) -> dict[str, Any]:
+def _ui_progress(node_id: object, **spec: JSONInput) -> dict[str, Any]:
     """Return a progress bar node. Give `value` from 0 to 1, or `done` and `total`.
 
     Without them, the bar is indeterminate.
@@ -10541,7 +10714,7 @@ def _ui_progress(node_id: object, **spec: JSONValue) -> dict[str, Any]:
 def _ui_stat(
     node_id: object,
     stats: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."""
     return _live_node("stat", node_id, dict(spec, stats=stats))
@@ -10550,7 +10723,7 @@ def _ui_stat(
 def _ui_steps(
     node_id: object,
     steps: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a node that shows steps and their status. Give each step an `id` and a `label`.
 
@@ -10562,7 +10735,7 @@ def _ui_steps(
 def _ui_timeline(
     node_id: object,
     lanes: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Parallel work as bars on one shared time scale, like a Gantt chart.
 
@@ -10584,7 +10757,7 @@ def _ui_timeline(
 def _ui_badge(
     node_id: object,
     badges: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A row of short labels, each ``{'id': ..., 'label': ...}`` with an optional ``tone``.
 
@@ -10598,7 +10771,7 @@ def _ui_listing(
     items: Sequence[Mapping[str, JSONValue]] | None = None,
     *,
     is_ordered: bool = False,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A list of items, each ``{'id': ..., 'text': ...}`` with an optional ``detail`` and ``tone``.
 
@@ -10616,7 +10789,7 @@ def _ui_chart(
     *,
     kind: str | None = None,
     categories: Iterable[str] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Numbers as bars or lines. ``kind`` is ``"bar"`` (the default) or ``"line"``.
 
@@ -10636,7 +10809,7 @@ def _ui_chart(
     )
 
 
-def _ui_output(node_id: object, **spec: JSONValue) -> dict[str, Any]:
+def _ui_output(node_id: object, **spec: JSONInput) -> dict[str, Any]:
     """Durable output with an independent disclosure, collapsed by default.
 
     ``default_expanded=True`` opens an active log initially. Updates preserve the local
@@ -10653,7 +10826,7 @@ def _ui_output(node_id: object, **spec: JSONValue) -> dict[str, Any]:
 def _ui_table(
     node_id: object,
     columns: Sequence[dict[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a table node. Rows have ids, and cells follow the column order.
 
@@ -10676,21 +10849,21 @@ def _ui_table(
 
 
 def _ui_table_column(
-    column_id: object, label: str | None = None, **spec: JSONValue
+    column_id: object, label: str | None = None, **spec: JSONInput
 ) -> dict[str, Any]:
     """Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."""
     return _live_item(column_id, dict(spec, label=label))
 
 
 def _ui_table_row(
-    row_id: object, cells: Iterable[object], **spec: JSONValue
+    row_id: object, cells: Iterable[object], **spec: JSONInput
 ) -> dict[str, Any]:
     """Return one row of a table: the id that later updates use, and its cells."""
     return _live_item(row_id, dict(spec, cells=[_cell(c) for c in cells]))
 
 
 def _ui_table_group(
-    group_id: object, label: str | None = None, **spec: JSONValue
+    group_id: object, label: str | None = None, **spec: JSONInput
 ) -> dict[str, Any]:
     """Return a table group. Set the `parent` of a row to the group id to put the row in it.
 
@@ -10703,7 +10876,7 @@ def _ui_table_group(
 def _ui_link(
     node_id: object,
     links: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """Return a link node. Each link has an `id`, a `label` and a `target`.
 
@@ -10720,7 +10893,7 @@ def _ui_diff(
     new_revision: str | None = None,
     children: Iterable[Mapping[str, object]] | None = None,
     previews: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A unified diff that people review line by line in an app.
 
@@ -10973,7 +11146,7 @@ def _ui_thread(
     node_id: object,
     *,
     messages: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """One conversation in an app: people write and send, the owner replies."""
     return _live_node("thread", node_id, dict(spec, messages=list(messages or [])))
@@ -10986,7 +11159,7 @@ def _ui_scene(
     *,
     objects: Iterable[Mapping[str, JSONValue]] | None = None,
     meshes: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A 3D world in an app. Send shapes, places and colours, never code.
 
@@ -11010,10 +11183,10 @@ def _ui_scene(
     )
 
 
-class _CanvasValue(dict):
+class _CanvasValue(dict[str, JSONInput]):
     """A builder value with a record of the wire data that passed its check."""
 
-    def __init__(self, kind: str, value: Mapping[str, JSONValue]) -> None:
+    def __init__(self, kind: str, value: Mapping[str, JSONInput]) -> None:
         super().__init__(value)
         self._kind = kind
         self._checked = json.dumps(value)
@@ -11045,7 +11218,7 @@ def _ui_canvas(
     cards: Iterable[Mapping[str, JSONValue]] | None = None,
     *,
     threads: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A board of items with arrows that a person can pan and zoom.
 
@@ -11191,7 +11364,7 @@ def _ui_canvas_picture(
     )
 
 
-def _ui_canvas_edge(source_id: object, **spec: JSONValue) -> _CanvasValue:
+def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> _CanvasValue:
     """Build an arrow from `source_id` to the item that holds it.
 
     Pass the arrow to the item's `after`. Set its appearance with `label`,
@@ -11202,13 +11375,13 @@ def _ui_canvas_edge(source_id: object, **spec: JSONValue) -> _CanvasValue:
 
     if "from" in spec:
         raise ValueError("use source_id, not 'from', to set the arrow source")
-    edge: dict[str, JSONValue] = {"from": str(source_id)}
+    edge: dict[str, JSONInput] = {"from": str(source_id)}
     edge.update({k: v for k, v in spec.items() if v is not None})
     return _CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
 
 
 def _ui_scene_object(
-    object_id: object, mesh: object, **spec: JSONValue
+    object_id: object, mesh: object, **spec: JSONInput
 ) -> dict[str, Any]:
     """One object of a scene: a builtin or custom mesh, placed and coloured.
 
@@ -11249,7 +11422,7 @@ def _ui_app(
 ) -> dict[str, Any]:
     """An app declaration for `vis.attachments.create`: a live view that stays in the session.
 
-    The nodes are the same components as in `vis.views.live`, plus `diff` and `thread`.
+    The nodes are the same components as in `vis.views.open`, plus `diff` and `thread`.
     `key` makes the app adoptable: its owner can open the same key again later.
     `shortcuts` is a list of `vis.ui.app.shortcut(...)` values, at most 32.
     `header` is a list of at most 8 nodes with ids that the app header shows, in
@@ -11519,7 +11692,7 @@ def _ui_board(
     *,
     people: Iterable[Mapping[str, JSONValue]] | None = None,
     epics: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONValue,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
     """A board: columns of issues that people move, open and change.
 
@@ -11678,7 +11851,7 @@ class _CanvasUI:
 class _UI:
     """Components for live views and forms.
 
-    `vis.views.live` and `vis.views.ask` take the same components, so one input or layout
+    `vis.views.open` and `vis.views.ask` take the same components, so one input or layout
     works in both. Each builder returns plain data and talks to no host.
     """
 
@@ -11738,7 +11911,7 @@ class _UI:
     limit = _LimitUI()
 
 
-ui = _UI()
+ui: Final = _UI()
 
 
 # -- Namespaces ---------------------------------------------------------------
@@ -11760,7 +11933,7 @@ class _ExtensionNamespace:
         self.method = _method
 
 
-extension = _ExtensionNamespace()
+extension: Final = _ExtensionNamespace()
 
 
 class _ActivityNamespace:
@@ -11769,7 +11942,7 @@ class _ActivityNamespace:
     publish = staticmethod(_publish_activity)
 
 
-activity = _ActivityNamespace()
+activity: Final = _ActivityNamespace()
 
 
 class _AttachmentsNamespace:
@@ -11782,20 +11955,20 @@ class _AttachmentsNamespace:
     show = staticmethod(_show_attachment)
 
 
-attachments = _AttachmentsNamespace()
+attachments: Final = _AttachmentsNamespace()
 
 
 class _ViewsNamespace:
-    """Views for the person: `ask` shows a form and waits, `live` shows a live view."""
+    """Views for the person: `ask` shows a form and waits, `open` shows a live view."""
 
     ask = staticmethod(_ask)
-    live = staticmethod(_live)
+    open = staticmethod(_live)
 
 
-views = _ViewsNamespace()
+views: Final = _ViewsNamespace()
 
 
-def _notice_level(level: str) -> staticmethod[..., None]:
+def _notice_level(level: str) -> staticmethod:
     def show(
         text: object,
         *,
@@ -11838,10 +12011,10 @@ class _NoticeNamespace:
     error = _notice_level("error")
 
 
-notice = _NoticeNamespace()
+notice: Final = _NoticeNamespace()
 
 
-def _log_level(level: str) -> staticmethod[..., None]:
+def _log_level(level: str) -> staticmethod:
     def write(msg: object) -> None:
         _host.log(level, str(msg))
 
@@ -11860,7 +12033,7 @@ class _LogNamespace:
     error = _log_level("error")
 
 
-log = _LogNamespace()
+log: Final = _LogNamespace()
 
 
 class _ShellStartOptions(TypedDict, total=False):
@@ -11897,7 +12070,7 @@ def _shells_jailed(
     command: str, **options: Unpack[_JailedShellStartOptions]
 ) -> ShellFuture:
     """Start a jailed command. It also accepts `allow_read_write` and `unix_connect`."""
-    _refuse_shell_op("jailed", options)
+    _refuse_shell_op("start_jailed", options)
     return _jailed_shell(command, **options)
 
 
@@ -11905,7 +12078,7 @@ def _shells_attach(id: str, *, is_jailed: bool = False) -> ShellFuture:
     """Return the ShellFuture of the live shell `id`.
 
     A shell answers only to the door that started it. Pass `is_jailed=True` for
-    a shell from `vis.shells.jailed`.
+    a shell from `vis.shells.start_jailed`.
     """
     return (_jailed_shell if is_jailed else _shell)(op="attach", id=id)
 
@@ -11914,21 +12087,21 @@ class _ShellsNamespace:
     """Processes that this extension starts, each with an id."""
 
     start = staticmethod(_shells_start)
-    jailed = staticmethod(_shells_jailed)
+    start_jailed = staticmethod(_shells_jailed)
     attach = staticmethod(_shells_attach)
 
 
-shells = _ShellsNamespace()
+shells: Final = _ShellsNamespace()
 
 
 class _SlashNamespace:
     """The answer that a slash command returns."""
 
     ok = staticmethod(_ok)
-    err = staticmethod(_err)
+    error = staticmethod(_err)
 
 
-slash = _SlashNamespace()
+slash: Final = _SlashNamespace()
 
 
 class _HookNamespace:
@@ -11939,7 +12112,7 @@ class _HookNamespace:
     env = staticmethod(_with_env)
 
 
-hook = _HookNamespace()
+hook: Final = _HookNamespace()
 
 
 class _WorkspaceNamespace:
@@ -11972,7 +12145,7 @@ class _CtxNamespace:
     is_detached = staticmethod(_is_detached)
 
 
-ctx = _CtxNamespace()
+ctx: Final = _CtxNamespace()
 
 
 class _PythonNamespace:
@@ -11983,7 +12156,7 @@ class _PythonNamespace:
     runtime = staticmethod(_python_runtime)
 
 
-python = _PythonNamespace()
+python: Final = _PythonNamespace()
 
 
 class _SecretsNamespace:
@@ -11994,4 +12167,4 @@ class _SecretsNamespace:
     write_file = staticmethod(_write_private_file)
 
 
-secrets = _SecretsNamespace()
+secrets: Final = _SecretsNamespace()

@@ -1,7 +1,7 @@
 # Live views
 
 A live view shows a long operation, such as a build, in one place, with no new chat message for
-each update. Your extension opens the view with `vis.views.live(...)` and updates its progress, tables,
+each update. Your extension opens the view with `vis.views.open(...)` and updates its progress, tables,
 logs, and controls while the work runs. The view shows in the terminal and in the Companion app,
 and a person can stop it at any time.
 
@@ -88,7 +88,7 @@ def poll(run_id):
 def watch_run(run_id: int) -> dict:
     """Watch a GitHub Actions run; stopping the view does not cancel the run."""
     run = poll(run_id)
-    with vis.views.live(
+    with vis.views.open(
         f"CI · run {run_id} · {len(run['jobs'])} jobs",
         [
             vis.ui.status("run", "Watching", tone="running"),
@@ -190,7 +190,7 @@ def watch_builds(builds, read_once, *, timeout_s=600.0, poll_s=5.0):
     stop = Event()
     deadline = time.monotonic() + timeout_s
     outcome = "completed"
-    with vis.views.live("Watch builds", [
+    with vis.views.open("Watch builds", [
         vis.ui.status("status", "Watching pinned builds", tone="running"),
         vis.ui.table("builds", columns=[vis.ui.table.column("environment", "Environment"),
                                     vis.ui.table.column("build", "Build"),
@@ -425,7 +425,7 @@ To tell failures, warnings, and successful steps apart in a log, write with a to
 lines of one call, not to later calls.
 
 ```python
-with vis.views.live("Build output", [vis.ui.output("log", label="Build log")]) as view:
+with vis.views.open("Build output", [vis.ui.output("log", label="Build log")]) as view:
     view["log"].write("10:42:00 INFO $ npm test")
     view["log"].write("10:42:01 WARN cache unavailable", tone="warn")
     view["log"].write("10:42:02 ERROR compiler failed", tone="error")
@@ -474,7 +474,7 @@ before you repeat an action with consequences.
 ```python
 import concurrent.futures
 
-with vis.views.live("Review", [
+with vis.views.open("Review", [
     vis.ui.heading("title", "Build review", level=1),
     vis.ui.paragraph("intro", "Read the output before continuing."),
     vis.ui.code("example", "print('ready')", language="python"),
@@ -833,7 +833,7 @@ value, change the label, for example to `5 tokens left`.
   service. The CI example keeps its five-second deadline when a view event arrives earlier.
 - `with view.batch(): ...` sends several node changes as one patch.
 - Vis sends the first update immediately and batches later updates within `flush_ms`, which is 100
-  ms by default. Set the interval with `vis.views.live(..., flush_ms=…)`. A read and `view.close(...)`
+  ms by default. Set the interval with `vis.views.open(..., flush_ms=…)`. A read and `view.close(...)`
   flush the updates that wait.
 - An open live view suspends the normal wall-time limit of the block that called it. Set explicit
   deadlines for external requests and for the whole monitoring task, and close the view when the
@@ -885,7 +885,7 @@ keep the layout hierarchy and the current log window.
 | `attachment` | In the transcript and the attachments of the session, as an app | Until your code closes or archives it, also after a gateway restart |
 
 Only extension code can open a `panel` view, and the `py3` sandbox refuses it. A panel
-view needs a `key`. Your extension and the key own one view, so a second `vis.views.live` with the same
+view needs a `key`. Your extension and the key own one view, so a second `vis.views.open` with the same
 key replaces the first view.
 
 ```python
@@ -900,7 +900,7 @@ def handle(event):
 
 
 def open_board(session_id):
-    BOARD["view"] = vis.views.live(
+    BOARD["view"] = vis.views.open(
         "Release board",
         [vis.ui.status("state", "Idle", tone="idle"), vis.ui.button("refresh", "Refresh")],
         placement="panel",
@@ -932,7 +932,7 @@ import asyncio
 
 async def choose_target() -> str | None:
     """Show a deploy form in a live view and return the chosen target."""
-    with vis.views.live("Deploy", [
+    with vis.views.open("Deploy", [
         vis.ui.section("target",
                        vis.ui.select("env", ["staging", "prod"], label="Target", is_required=True),
                        vis.ui.multiline("notes", label="Notes"),
@@ -965,7 +965,7 @@ Each action of a person becomes a `vis.LiveEvent`:
   in [Updating](#updating).
 - `view.on_event(callback)` calls `callback(event)` in the thread that calls `view.events()`.
   Use a synchronous function. A callback that returns an awaitable gives an error.
-- In a panel view, `vis.views.live(..., on_event=callback)` gets each event from the host. The callback
+- In a panel view, `vis.views.open(..., on_event=callback)` gets each event from the host. The callback
   runs as an extension callback with the session of the view bound, so it can call `Session.send`
   or `vis.sessions.create`.
 - `view[id].value` reads one input, and `view[id].set(value)` changes it.
@@ -1204,7 +1204,7 @@ shortcut or more, the terminal adds no key.
 An app gets its events in one of three ways:
 
 - `vis.attachments.create(app_declaration, on_event=callback)` runs `callback(event)` for each change, submit,
-  activate, select, shortcut, move, or edit, as `vis.views.live(..., on_event=...)` does. In an extension, each call
+  activate, select, shortcut, move, or edit, as `vis.views.open(..., on_event=...)` does. In an extension, each call
   runs with the session of the app bound, also after your tool returns.
 - In an async extension, use `asyncio.wait` to wait for `app.changed()`. In a sandbox block,
   use `wait(app.changed())`. Then call `app.events()` to read the events.

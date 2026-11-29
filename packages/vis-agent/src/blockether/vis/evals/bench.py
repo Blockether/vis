@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from .labels import Agreement, agreement
 from .repeats import repeat_stats
@@ -213,7 +214,7 @@ def _points(change: float | None) -> float | None:
     return None if change is None else round(change * 100, 1)
 
 
-def _model(summary: Mapping) -> str:
+def _model(summary: Mapping[str, Any]) -> str:
     models = Counter(
         str(trial.get("model"))
         for trial in summary.get("trials") or ()
@@ -222,7 +223,7 @@ def _model(summary: Mapping) -> str:
     return models.most_common(1)[0][0] if models else ""
 
 
-def summary_attempts(summary: Mapping) -> dict[str, list[bool]]:
+def summary_attempts(summary: Mapping[str, Any]) -> dict[str, list[bool]]:
     """List the scored attempts of each task in finish order, True when solved."""
     attempts: dict[str, list[bool]] = defaultdict(list)
     trials = sorted(
@@ -234,9 +235,9 @@ def summary_attempts(summary: Mapping) -> dict[str, list[bool]]:
     return dict(attempts)
 
 
-def latest_trials(summary: Mapping) -> dict[str, dict]:
+def latest_trials(summary: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """Give the latest scored trial of each task, by its finish time."""
-    latest: dict[str, dict] = {}
+    latest: dict[str, dict[str, Any]] = {}
     for trial in summary.get("trials") or ():
         if not trial.get("scored"):
             continue
@@ -248,7 +249,9 @@ def latest_trials(summary: Mapping) -> dict[str, dict]:
     return latest
 
 
-def bench_report(summary: Mapping, round_name: str | None = None) -> BenchReport:
+def bench_report(
+    summary: Mapping[str, Any], round_name: str | None = None
+) -> BenchReport:
     """Score one round from its `round_summary` data."""
     usage = summary.get("usage_totals") or {}
     outcomes = sorted(
@@ -328,7 +331,7 @@ def agent_limits(dataset: Path | str) -> dict[str, float]:
     return limits
 
 
-def attempt_outcome(trial: Mapping) -> str:
+def attempt_outcome(trial: Mapping[str, Any]) -> str:
     """Name how one attempt ended, with the task outcome rules of the round summary.
 
     A Harbor exception or a failed trajectory gives `agent_error:<type>`.
@@ -349,14 +352,16 @@ def attempt_outcome(trial: Mapping) -> str:
     return "failed_tests"
 
 
-def _dead_trials(summary: Mapping) -> set[str]:
+def _dead_trials(summary: Mapping[str, Any]) -> set[str]:
     return {
         _short(error.get("trial"))
         for error in summary.get("repeated_final_errors") or ()
     }
 
 
-def attempt_cause(trial: Mapping, summary: Mapping, limits: Mapping[str, float]) -> str:
+def attempt_cause(
+    trial: Mapping[str, Any], summary: Mapping[str, Any], limits: Mapping[str, float]
+) -> str:
     """Give the `diagnose` cause of one attempt, or `solved`.
 
     The causes are `dead_tools`, `agent_errors`, `agent_timeouts`, `unscored`,
@@ -381,7 +386,9 @@ def attempt_cause(trial: Mapping, summary: Mapping, limits: Mapping[str, float])
 
 
 def cause_check(
-    summary: Mapping, labels: Mapping[str, Mapping], limits: Mapping[str, float]
+    summary: Mapping[str, Any],
+    labels: Mapping[str, Mapping[str, Any]],
+    limits: Mapping[str, float],
 ) -> Agreement:
     """Compare the `diagnose` causes with the human labels of the same attempts.
 
@@ -406,7 +413,9 @@ def cause_check(
     )
 
 
-def task_note(task: str, outcome: str, trial: Mapping, limit: float | None) -> TaskNote:
+def task_note(
+    task: str, outcome: str, trial: Mapping[str, Any], limit: float | None
+) -> TaskNote:
     """Describe one attempt of a task for a finding. `limit` is its agent time limit."""
     tests = trial.get("verifier_tests") or {}
     total = int(tests.get("tests") or 0) if isinstance(tests, dict) else 0
@@ -424,8 +433,8 @@ def task_note(task: str, outcome: str, trial: Mapping, limit: float | None) -> T
 
 
 def diagnose(
-    summary: Mapping,
-    labels: Mapping[str, Mapping] | None = None,
+    summary: Mapping[str, Any],
+    labels: Mapping[str, Mapping[str, Any]] | None = None,
     limits: Mapping[str, float] | None = None,
 ) -> Diagnosis:
     """Find where a round loses tasks, from its `round_summary` data.
@@ -442,11 +451,11 @@ def diagnose(
     scored = int(summary.get("scored_tasks") or 0)
     solved = len(outcomes.get("solved", ()))
     latest = latest_trials(summary)
-    limits = limits or summary.get("agent_limits") or {}
+    time_limits: Mapping[str, float] = limits or summary.get("agent_limits") or {}
 
     def notes(outcome: str) -> list[TaskNote]:
         return [
-            task_note(task, outcome, latest.get(task, {}), limits.get(task))
+            task_note(task, outcome, latest.get(task, {}), time_limits.get(task))
             for task in outcomes.get(outcome, ())
         ]
 
@@ -595,11 +604,11 @@ def diagnose(
         solved,
         tuple(findings),
         estimate,
-        cause_check(summary, labels or {}, limits),
+        cause_check(summary, labels or {}, time_limits),
     )
 
 
-def find_trial(summary: Mapping, task: str) -> dict:
+def find_trial(summary: Mapping[str, Any], task: str) -> Mapping[str, Any]:
     """Find an attempt by trial name, or the latest scored attempt of a task.
 
     A name with `__` is a trial name, such as `task__id`. Raises `LookupError` when the
@@ -621,7 +630,7 @@ def find_trial(summary: Mapping, task: str) -> dict:
     return max(scored, key=lambda trial: str(trial.get("finished_at") or ""))
 
 
-def load_labels(path: Path | str) -> dict[str, dict]:
+def load_labels(path: Path | str) -> dict[str, dict[str, Any]]:
     """Read the labels file of a round: a map from trial name to its label.
 
     A file that is missing or is not a JSON object gives an empty map.
@@ -635,7 +644,7 @@ def load_labels(path: Path | str) -> dict[str, dict]:
 
 def save_label(
     path: Path | str,
-    summary: Mapping,
+    summary: Mapping[str, Any],
     task: str,
     cause: str,
     note: str = "",

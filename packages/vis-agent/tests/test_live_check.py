@@ -53,7 +53,7 @@ def test_a_send_logs_a_node_fault_and_opens_the_rest(monkeypatch, capsys):
     # The warning goes through vis.log, the path that reaches the extension log.
     monkeypatch.setattr(vis, "_host", _outside.host)
     nodes = [vis.ui.status("now", "waiting"), {"id": "odd", "type": "sparkline"}]
-    with vis.views.live("Deploy", nodes, flush_ms=0) as view:
+    with vis.views.open("Deploy", nodes, flush_ms=0) as view:
         shown = view.state()["nodes"]
     assert shown[0]["text"] == "waiting"
     assert (shown[1]["id"], shown[1]["type"], shown[1]["tone"]) == (
@@ -80,20 +80,20 @@ def test_a_send_inside_vis_needs_no_jsonschema(monkeypatch):
             return json.dumps({"view_id": "v1", "is_open": True, "seq": 0})
 
     monkeypatch.setattr(vis, "_host", Engine())
-    vis.views.live("Deploy", [vis.ui.status("now", "waiting")], flush_ms=0)
+    vis.views.open("Deploy", [vis.ui.status("now", "waiting")], flush_ms=0)
     assert [envelope["op"] for envelope in sent] == ["open"]
 
 
 def test_a_send_raises_for_a_fault_of_the_whole_view(monkeypatch):
     monkeypatch.setattr(vis, "_host", _outside.host)
     with pytest.raises(RuntimeError, match='two nodes have the id "now"'):
-        vis.views.live("Deploy", [vis.ui.status("now", "a"), vis.ui.status("now", "b")])
+        vis.views.open("Deploy", [vis.ui.status("now", "a"), vis.ui.status("now", "b")])
 
 
 def test_the_recorder_refuses_a_patch_that_breaks_a_node(monkeypatch):
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    with vis.views.live("Doc", [vis.ui.heading("h", "Title")], flush_ms=0) as view:
+    with vis.views.open("Doc", [vis.ui.heading("h", "Title")], flush_ms=0) as view:
         with pytest.raises(
             RuntimeError,
             match=r"^Invalid live-view patch: /ops/0/level - .*\(maximum\)$",

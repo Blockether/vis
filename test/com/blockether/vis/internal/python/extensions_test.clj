@@ -1803,7 +1803,7 @@
     "runs the callback of a declared automation in the session and maps its result"
     (with-loaded
       {"autoext.py"
-       "import blockether.vis.extension as vis\ndef sync(ctx):\n    \"\"\"Upload the sessions.\"\"\"\n    if ctx['run']['trigger_kind'] == 'cron':\n        return vis.slash.err('The lake is down.')\n    return ctx['automation']['key'] + ' ' + ctx['session_id'] + ' ' + str(vis.ctx.workspace.root())\nvis.extension.register(vis.Extension(name='autoext', description='autoext', automations=[vis.Automation(key='sync', run=sync, triggers=[{'kind': 'every', 'seconds': 3600}], session='persistent')]))"}
+       "import blockether.vis.extension as vis\ndef sync(ctx):\n    \"\"\"Upload the sessions.\"\"\"\n    if ctx['run']['trigger_kind'] == 'cron':\n        return vis.slash.error('The lake is down.')\n    return ctx['automation']['key'] + ' ' + ctx['session_id'] + ' ' + str(vis.ctx.workspace.root())\nvis.extension.register(vis.Extension(name='autoext', description='autoext', automations=[vis.Automation(key='sync', run=sync, triggers=[{'kind': 'every', 'seconds': 3600}], session='persistent')]))"}
       (fn [_ {:keys [store]}]
         (let [root
               (.getCanonicalPath ^java.io.File (temp-dir))
@@ -3440,7 +3440,9 @@ def _calls():
     child = SubagentTask(council._session, {'task_id': 't1', 'id': 'a1', 'session_id': 'C'})
     return [
         ('sessions.create', lambda: vis.sessions.create()),
-        ('sessions.export', lambda: vis.sessions.export()),
+        ('session.export', lambda: vis.session.export()),
+        ('session.group.get', vis.session.group.get),
+        ('models.list', vis.models.list),
         ('sessions.restore', lambda: vis.sessions.restore(b'VISSNAP', key='k')),
         ('council.publish', lambda: council.publish('Done')),
         ('council.read', lambda: council.read()),
@@ -3473,6 +3475,13 @@ def _outcomes():
 
 def call_sync():
     \"\"\"Call each session and Council method from a synchronous callback.\"\"\"
+    assert 'sounds' not in dir(vis) and not hasattr(vis, 'sounds')
+    assert not hasattr(vis.models, 'limits')
+    for session in (vis.session, vis.sessions.handle(vis.session.id)):
+        for name in ('client', 'views', 'keybindings', 'speech'):
+            assert name not in dir(session) and not hasattr(session, name)
+        for name in ('set', 'clear'):
+            assert name not in dir(session.group) and not hasattr(session.group, name)
     return _outcomes()
 
 async def call_async():
@@ -3528,7 +3537,9 @@ vis.extension.register(vis.Extension(
                                route
                                (str "/v1/sessions/" sid route))]]))
                     {"sessions.create" ["POST" "/v1/sessions"]
-                     "sessions.export" ["GET" "/snapshot"]
+                     "session.export" ["GET" "/snapshot"]
+                     "session.group.get" ["GET" ""]
+                     "models.list" ["GET" "/v1/models"]
                      "sessions.restore" ["POST" "/v1/sessions/actions/import"]
                      "council.publish" ["POST" "/council/entries"]
                      "council.read" ["GET" "/council/entries"]
@@ -4605,7 +4616,7 @@ SEEN = []
 
 def watch() -> str:
     'Open a panel whose button records the provider of each press.'
-    view = vis.views.live('Watch', [vis.ui.button('go', 'Go')], placement='panel', key='watch',
+    view = vis.views.open('Watch', [vis.ui.button('go', 'Go')], placement='panel', key='watch',
                     on_event=lambda event: SEEN.append(vis.ctx.provider()))
     return view.view_id
 
@@ -6898,7 +6909,7 @@ vis.extension.register(vis.Extension(
     ;; policy snapshot bought nothing over the merged config read at every spawn.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef latest():\n    \"Use the jail.\"\n    from concurrent.futures import wait\n    sh = vis.shells.jailed('echo latest')\n    assert not wait([sh], timeout=5).not_done\n    return sh.result()['out']\ndef removed():\n    \"Report the removed session-snapshot API.\"\n    return [str(hasattr(vis, 'jailed_shell_session')), str(hasattr(vis._host, 'jailed_shell_session'))]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(latest), vis.Symbol(removed)]))"}
+       "import blockether.vis.extension as vis\ndef latest():\n    \"Use the jail.\"\n    from concurrent.futures import wait\n    sh = vis.shells.start_jailed('echo latest')\n    assert not wait([sh], timeout=5).not_done\n    return sh.result()['out']\ndef removed():\n    \"Report the removed session-snapshot API.\"\n    return [str(hasattr(vis, 'jailed_shell_session')), str(hasattr(vis._host, 'jailed_shell_session'))]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(latest), vis.Symbol(removed)]))"}
       (fn [_ _]
         (let [ext
               (registered "jail")
@@ -6932,7 +6943,7 @@ vis.extension.register(vis.Extension(
     ;; :result" — blaming the extension for the framework's own payload.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.jailed('echo hi')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [r['out'], sh['stage']]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.start_jailed('echo hi')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [r['out'], sh['stage']]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run
               (symbol-fn (registered "jail") 'run)
@@ -6955,7 +6966,7 @@ vis.extension.register(vis.Extension(
     ;; Regression: the SDK exposes the process Task as a Future.
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\nfrom concurrent.futures import Future\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.jailed('echo hi', id='h')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [isinstance(sh, Future), r['id'], sh.logs(offset=0)['stage'], r['stage'], r['exit'], sh.done(), sh.cancel()]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\nfrom concurrent.futures import Future\ndef run():\n    \"Shell out.\"\n    sh = vis.shells.start_jailed('echo hi', id='h')\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=5).not_done\n    r = sh.result()\n    return [isinstance(sh, Future), r['id'], sh.logs(offset=0)['stage'], r['stage'], r['exit'], sh.done(), sh.cancel()]\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run (symbol-fn (registered "jail") 'run)
               env {:session-id "session-1" :jail-policy-fn (constantly {:disabled? true})}]
@@ -6965,7 +6976,7 @@ vis.extension.register(vis.Extension(
     "raises a failing host tool envelope instead of handing Python the envelope"
     (with-loaded
       {"jail.py"
-       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    return vis.shells.jailed('nope')\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+       "import blockether.vis.extension as vis\ndef run():\n    \"Shell out.\"\n    return vis.shells.start_jailed('nope')\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
       (fn [_ _]
         (let [run
               (symbol-fn (registered "jail") 'run)
@@ -6989,7 +7000,7 @@ vis.extension.register(vis.Extension(
   "rejects a Python set so serial command ordering cannot be lost"
   (with-loaded
     {"jail.py"
-     "import blockether.vis.extension as vis\ndef run():\n    return vis.shells.jailed({'echo first', 'echo second'})\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
+     "import blockether.vis.extension as vis\ndef run():\n    return vis.shells.start_jailed({'echo first', 'echo second'})\nvis.extension.register(vis.Extension(name='jail', description='jail', alias='j', symbols=[vis.Symbol(run)]))"}
     (fn [_ _]
       (let [run
             (symbol-fn (registered "jail") 'run)
@@ -11553,7 +11564,7 @@ vis.extension.register(vis.Extension(
        "def task_watch() -> WatchOutcome:\n"
        "    \"\"\"Watch a fake run until the person stops it.\"\"\"\n"
        "    from concurrent.futures import wait\n"
-       "    with vis.views.live('Task watch', [vis.ui.status('count', '0')], flush_ms=0) as view:\n"
+       "    with vis.views.open('Task watch', [vis.ui.status('count', '0')], flush_ms=0) as view:\n"
        "        n = 0\n"
        "        late = None\n"
        "        while not view.is_interrupted:\n"
@@ -11566,7 +11577,7 @@ vis.extension.register(vis.Extension(
        "            try:\n"
        "                view['count'].set(str(n))\n"
        "                if late is None and vis.ctx.is_detached():\n"
-       "                    late = vis.views.live('Late task view', [vis.ui.status('late', 'Ready')])\n"
+       "                    late = vis.views.open('Late task view', [vis.ui.status('late', 'Ready')])\n"
        "            except vis.Interrupted:\n"
        "                break\n"
        "        return WatchOutcome(view.is_from_human)\n"

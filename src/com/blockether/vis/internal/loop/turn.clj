@@ -219,7 +219,7 @@
 (defn- automation-outcome
   "The answer or the error of the value that an extension automation callback
    returns: None and a blank text are silent, a text is the answer, `vis.slash.ok(...)`
-   answers its body or title and `vis.slash.err(...)` fails with its body or title."
+   answers its body or title and `vis.slash.error(...)` fails with its body or title."
   [res]
   (let [text (fn [v]
                (when (string? v) (not-empty (str/trim v))))]

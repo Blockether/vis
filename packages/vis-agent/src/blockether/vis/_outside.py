@@ -82,7 +82,7 @@ class Refused(RuntimeError):
 def jailed_shell(opts: Mapping[str, object]) -> Never:
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
-        "vis.shells.jailed needs the Vis host's jail; nothing outside a Vis process "
+        "vis.shells.start_jailed needs the Vis host's jail; nothing outside a Vis process "
         "can enforce it. Run the command with vis.shells.start when an unjailed process "
         "is what you meant, or run this extension under vis-agent."
     )
@@ -1912,7 +1912,7 @@ def _read_live_watch(request: Mapping[str, Any]) -> dict[str, Any]:
 def live(
     envelope_json: str, listener: Callable[[dict[str, JSONValue]], object] | None = None
 ) -> str:
-    """`vis.views.live` with no pane: stderr is the surface, and the record with it.
+    """`vis.views.open` with no pane: stderr is the surface, and the record with it.
 
     No human acts here, so a `listener` never gets an event.
     """

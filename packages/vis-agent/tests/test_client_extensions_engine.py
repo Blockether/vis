@@ -202,7 +202,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             assert len(calls) == 2 and counter._value == 4
 
         # Closing an Agent detaches only its callbacks, not the caller's layer.
-        retained = client.sessions.get(session_id)
+        retained = client.sessions.handle(session_id)
         assert (
             retained.send("Inspect callbacks after Agent closes.").wait(timeout=60)[
                 "status"

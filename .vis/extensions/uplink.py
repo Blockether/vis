@@ -726,10 +726,10 @@ def _slash_host(ctx: dict) -> dict:
         )
     target = args[0]
     if "@" not in target:
-        return vis.slash.err("host must be user@host, e.g. root@10.0.0.5")
+        return vis.slash.error("host must be user@host, e.g. root@10.0.0.5")
     port = args[1] if len(args) > 1 else vis.state.get("port") or 22
     if not str(port).isdigit():
-        return vis.slash.err(f"port must be numeric, got {port!r}")
+        return vis.slash.error(f"port must be numeric, got {port!r}")
     vis.state["host"] = target
     vis.state["port"] = int(port)
     return vis.slash.ok(f"remote server set: {target} port {port}")

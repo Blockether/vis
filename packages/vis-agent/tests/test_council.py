@@ -51,10 +51,10 @@ def test_council_session_handle_and_thread_workflow():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.sessions.get("A"), "council"), (
+        assert hasattr(client.sessions.handle("A"), "council"), (
             "Session.council is missing"
         )
-        council = client.sessions.get("A").council()
+        council = client.sessions.handle("A").council()
         root = council.publish("API change", title="API\n")
         assert root.entry_id == root.thread_id == 142
         assert council.threads().entries[0].thread_id == root.thread_id
@@ -116,7 +116,7 @@ def test_council_wakes_its_bound_session_between_turns(activation):
         }
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.sessions.get("A").council()
+        council = client.sessions.handle("A").council()
         entry = council.wake("Build finished", idempotency_key="build-1")
         assert entry.ping == ("A",)
         assert council.wake("Build finished", idempotency_key="build-1") == entry
@@ -145,10 +145,10 @@ def test_council_explicit_group_and_read_only_handle():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.sessions.get("A"), "council"), (
+        assert hasattr(client.sessions.handle("A"), "council"), (
             "Session.council is missing"
         )
-        council = client.sessions.get("A").council(group_id="G")
+        council = client.sessions.handle("A").council(group_id="G")
         assert not council.threads().has_more
         assert not council.read(after=4, limit=2).has_more
         assert all(
@@ -168,7 +168,7 @@ def test_bound_default_group_is_not_resolved_again(activation):
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.sessions.get("A").council()
+        council = client.sessions.handle("A").council()
         assert any("/council" in path for _, path, _, _ in calls)
         binding.update(activation_id="later-run", default_group_id="later-group")
         assert council._activation_id == activation
@@ -227,7 +227,7 @@ def test_required_reply_and_automatic_return_notification():
         return 200, entry
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        council = client.sessions.get("A").council()
+        council = client.sessions.handle("A").council()
         request = council.publish("Evidence?", ping=["B"], reply_required=True)
         assert request.reply_required
         assert request.replies[0].state == "pending"
@@ -379,7 +379,7 @@ def test_extension_host_refusal_raises_gateway_error(monkeypatch):
     monkeypatch.setattr(vis._host, "request", lambda frame: _host_reply(403, refusal))
     monkeypatch.setattr(vis, "_LAYER", [])
     with pytest.raises(GatewayError) as raised:
-        vis.sessions.get("B").send("Hello")
+        vis.sessions.handle("B").send("Hello")
     assert (raised.value.status, raised.value.code) == (403, "forbidden-session")
 
 
@@ -407,7 +407,7 @@ def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
     assert vis.sessions.create(is_child=False).id == "N"
     assert vis.sessions.create(is_child=True).id == "N"
     assert create_bodies == [{}, {"is_child": False}, {"is_child": True}]
-    assert vis.sessions.get("N").id == "N"
+    assert vis.sessions.handle("N").id == "N"
     assert vis.models.list(is_available=True) == ()
     assert frames == [
         ("POST", "/v1/sessions", None),

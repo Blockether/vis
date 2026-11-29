@@ -144,7 +144,7 @@ at declaration. An error in a passive callback is logged and gives no result. An
 error goes to the caller.
 
 Startup, status probes, and limits polling run without a session. `vis.shells.start` and
-`vis.shells.jailed` work there, and `vis.views.ask` does not.
+`vis.shells.start_jailed` work there, and `vis.views.ask` does not.
 
 Report usage with the limits contract:
 

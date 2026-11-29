@@ -49,8 +49,8 @@ examples use it.
 | Read one setting | `client.routes.get_setting(id, query=...)` |
 | Change one setting | `client.routes.post_settings(body=...)` |
 | Change many settings at once | `client.routes.patch_settings(body=...)` |
-| Read or save the machine name | `client.machine.name()`, `client.machine.rename(name)` |
-| Read, save, or lock the agent name | `client.agent.name()`, `client.agent.rename(name, locked=...)` |
+| Read or save the machine name | `client.machine.get()`, `client.machine.set(name)` |
+| Read, save, or lock the agent name | `client.agent.get()`, `client.agent.set(name, locked=...)` |
 | Reload extensions | `client.routes.post_extensions_reload(body=...)` |
 
 </div>
@@ -226,13 +226,13 @@ work as in a read. The answer is the full catalog with its new `revision`.
 <div data-variant="python">
 
 ```python
-client.machine.rename("Studio Mac")
-print(client.machine.name())
-client.machine.rename(None)
+client.machine.set("Studio Mac")
+print(client.machine.get())
+client.machine.set(None)
 ```
 
-`client.machine.name()` returns the name in effect, or `None` for a machine without a name.
-`client.machine.rename(None)` removes the saved name. Each call returns the name in effect after the
+`client.machine.get()` returns the name in effect, or `None` for a machine without a name.
+`client.machine.set(None)` removes the saved name. Each call returns the name in effect after the
 change. Both calls use `get_setting` and `post_settings` with the setting `machine_name`.
 
 </div>
@@ -261,9 +261,9 @@ When `VIS_MACHINE_NAME` is set on the gateway, that variable gives the name in e
 <div data-variant="python">
 
 ```python
-client.agent.rename("Acme", locked=True)
-print(client.agent.name())
-client.agent.rename("Acme", locked=False)
+client.agent.set("Acme", locked=True)
+print(client.agent.get())
+client.agent.set("Acme", locked=False)
 ```
 
 `locked=True` saves the name and locks it. `locked=False` saves the name and removes the lock.

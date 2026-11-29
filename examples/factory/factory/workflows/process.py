@@ -67,7 +67,7 @@ def main(run_id: str) -> int:
 
             known = run.get("session_id")
             if known:
-                session = client.sessions.get(known)
+                session = client.sessions.handle(known)
                 try:
                     turns = len(session.turns())
                 except GatewayError as failure:

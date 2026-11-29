@@ -6,16 +6,23 @@ Both send the same canonical gateway requests.
 
 from __future__ import annotations
 
+import builtins
 import time
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Unpack, cast
+from typing import Any, Unpack, cast
 
 from . import _types
-from ._client import _JOB_EVENTS, GatewayError, ProtocolError, VisTimeout
-
-if TYPE_CHECKING:
-    from ._client import EngineClient, JobEvents, _StreamOptions
+from ._client import (
+    _JOB_EVENTS,
+    EngineClient,
+    GatewayError,
+    JobEvents,
+    ProtocolError,
+    VisTimeout,
+    _StreamOptions,
+)
 
 CLONING_ENGINE = "pocket-tts-local"
 """The engine that learns a voice from a recording."""
@@ -101,18 +108,13 @@ def _engine_query(engine: str | None, **extra: str | None) -> dict[str, str]:
     return {k: v for k, v in {"engine": engine, **extra}.items() if v is not None}
 
 
-class Speech:
-    """Manage voices, speak text and transcribe audio with the gateway engines.
-
-    Without `engine`, a call uses the engine that the gateway selected. Voice changes
-    use the cloning engine `pocket-tts-local` by default. Long work runs as a gateway
-    job; these methods wait for it and return the result.
-    """
+class Voices:
+    """The voices of the gateway: list, import, change and delete them."""
 
     def __init__(self, client: EngineClient) -> None:
         self._client = client
 
-    def voices(self, engine: str | None = None) -> list[Voice]:
+    def list(self, engine: str | None = None) -> builtins.list[Voice]:
         """List the voices of `engine`, imported voices included."""
         reply = _object(
             self._client.routes.get_speech_voices(query=_engine_query(engine)), "voices"
@@ -120,7 +122,7 @@ class Speech:
         name = str((reply.get("engine") or {}).get("id") or engine or "")
         return [_voice(entry, name) for entry in reply.get("voices") or []]
 
-    def add_voice(
+    def create(
         self,
         recording: str | Path | bytes,
         name: str,
@@ -148,7 +150,7 @@ class Speech:
         )
         return _voice(reply.get("voice"), engine)
 
-    def update_voice(
+    def update(
         self,
         voice_id: str,
         *,
@@ -181,7 +183,7 @@ class Speech:
         )
         return _voice(reply.get("voice"), engine)
 
-    def remove_voice(self, voice_id: str, *, engine: str = CLONING_ENGINE) -> bool:
+    def delete(self, voice_id: str, *, engine: str = CLONING_ENGINE) -> bool:
         """Delete an imported voice. Return False when the engine has no such voice."""
         try:
             self._client.routes.delete_speech_voice(
@@ -193,11 +195,28 @@ class Speech:
             raise
         return True
 
-    def voice_sample(self, voice_id: str, *, engine: str | None = None) -> bytes:
+    def sample(self, voice_id: str, *, engine: str | None = None) -> bytes:
         """Return a short audio sample of a voice. Raises `GatewayError` 404 without one."""
         return self._client.routes.get_speech_voice_sample(
             voice_id, query=_engine_query(engine)
         ).content
+
+
+class Speech:
+    """Manage voices, speak text and transcribe audio with the gateway engines.
+
+    Without `engine`, a call uses the engine that the gateway selected. Voice changes
+    use the cloning engine `pocket-tts-local` by default. Long work runs as a gateway
+    job; these methods wait for it and return the result.
+    """
+
+    def __init__(self, client: EngineClient) -> None:
+        self._client = client
+
+    @cached_property
+    def voices(self) -> Voices:
+        """Return the `Voices` API: list, import, change and delete voices."""
+        return Voices(self._client)
 
     def model(
         self, engine: str | None = None, *, prepare: bool = False
@@ -290,7 +309,9 @@ class Speech:
             **options,
         )
 
-    def voice_events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
+    def transcription_events(
+        self, job_id: str, **options: Unpack[_StreamOptions]
+    ) -> JobEvents:
         """Transcription snapshots over SSE (HTTP) or bounded polling (local)."""
         client = self._client
         return client._job_events(
@@ -305,7 +326,7 @@ class Speech:
         if not isinstance(job, dict) or not isinstance(job.get("id"), str):
             raise ProtocolError(f"invalid {direction} job")
         if not job.get("is_done"):
-            follow = self.events if direction == "speech" else self.voice_events
+            follow = self.events if direction == "speech" else self.transcription_events
             # The job stream sends the current state first, then each change.
             events = follow(job["id"])
             events._deadline = time.monotonic() + timeout

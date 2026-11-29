@@ -402,7 +402,7 @@ def test_an_app_takes_no_file_arguments(host):
 
 
 def test_live_with_attachment_placement_answers_an_app_handle(host):
-    app = vis.views.live("Review", [vis.ui.thread("general")], placement="attachment")
+    app = vis.views.open("Review", [vis.ui.thread("general")], placement="attachment")
     assert isinstance(app, vis.LiveAttachment)
     assert host.ops("open")[0]["view"]["placement"] == "attachment"
 

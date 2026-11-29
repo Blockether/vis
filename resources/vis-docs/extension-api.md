@@ -1000,7 +1000,7 @@ vis.SlashCommand(name, run, doc=None, usage=None, saveable=False)
 
 `run(ctx)` receives
 `{"channel", "args", "raw", "session_id", "workspace_root", "project_root"}`. It returns
-`vis.slash.ok(title, body=None, data=None)`, `vis.slash.err(title, body=None, data=None)`, or a plain
+`vis.slash.ok(title, body=None, data=None)`, `vis.slash.error(title, body=None, data=None)`, or a plain
 string, which counts as an ok title. `body` is Markdown.
 
 `args` is the list of words after the command. Vis splits the text at spaces, and quotes do not
@@ -1017,7 +1017,7 @@ as `/reload`, unless its definition sets the flag. The built-in `/goal` command 
 ## Automations
 
 ```python
-vis.Automation(key, run, triggers, name=None, doc=None, session="temporary", push=True, enabled=True)
+vis.Automation(key=key, run=run, triggers=triggers, name=None, doc=None, session="temporary", push=True, enabled=True)
 ```
 
 An automation calls `run` on a schedule. A run calls no model, sends no provider request, and
@@ -1027,7 +1027,7 @@ the automations of the gateway when the extension loads.
 ```python
 def sync(ctx):
     """Send the new session exports to the Iceberg table."""
-    exported = upload(vis.sessions.export())
+    exported = upload(vis.session.export())
     return f"Sent {exported} sessions." if exported else None
 
 
@@ -1073,7 +1073,7 @@ The return value sets the result of the run:
 - `None` completes the run without an answer and without a notification, as `[SILENT]` does.
 - A text, or `vis.slash.ok(title, body=None)`, completes the run. The text, or the body or the title,
   is the answer.
-- `vis.slash.err(...)` or an exception fails the run with that text as its error.
+- `vis.slash.error(...)` or an exception fails the run with that text as its error.
 
 A run has these limits:
 
@@ -1169,7 +1169,7 @@ follows these rules:
 - The function gets one dict with `key`, `group`, `channel`, `session_id`, `workspace_root`, and
   `project_root`.
 - Return `None` for no message, or a text for a short success message.
-- Return `vis.slash.ok(title, body)` or `vis.slash.err(title, body)` for a message with a level.
+- Return `vis.slash.ok(title, body)` or `vis.slash.error(title, body)` for a message with a level.
 - An exception shows as an error message with the extension name.
 - Call `vis.notice` for progress while the function runs. Each client of the session shows it.
 
@@ -1514,7 +1514,7 @@ def before(call):
 
 The result is `None` when no model reply started the call, for example an SDK, manual, or
 background call. It is also `None` when the route is not known, and outside Vis. A thread that
-your extension starts gets `None`. A `vis.views.live` event or another callback that runs after the
+your extension starts gets `None`. A `vis.views.open` event or another callback that runs after the
 tool call also gets `None`. Do not use arguments, environment variables, or the transcript in
 place of this value.
 
@@ -1523,7 +1523,7 @@ the error in the hook and return `vis.hook.block(...)`.
 
 ### Ask the person in a hook
 
-A hook can ask the person before it decides. It can call `vis.views.ask`, open a `vis.views.live` view, or
+A hook can ask the person before it decides. It can call `vis.views.ask`, open a `vis.views.open` view, or
 call a tool through `vis.tools`, also a tool that asks. The operation waits until the hook
 returns. The dialog shows in the session of the operation.
 
@@ -1619,7 +1619,7 @@ extensions](provider-extensions.md#store-and-renew-tokens-safely) shows it with 
 ## Asking the human and showing live work
 
 `vis.views.ask(title, nodes)` pauses the extension and shows a typed form in the TUI or the Companion
-app. `vis.views.live(title, nodes)` opens a view that the extension updates while a job runs. Both
+app. `vis.views.open(title, nodes)` opens a view that the extension updates while a job runs. Both
 take the same [components](components.md). Each has its own page: [Forms and user
 input](human-input.md) and [Live views](live-views.md). For concurrent read-only polling with
 fail-fast, Stop, and owned cleanup, use the [fixed-build monitoring
@@ -1627,7 +1627,7 @@ recipe](live-views.md#monitor-a-fixed-build-set).
 
 Live views has a section for each of these calls:
 
-- `vis.views.live(..., placement="panel", key=...)` opens a view in the side panel of a session.
+- `vis.views.open(..., placement="panel", key=...)` opens a view in the side panel of a session.
   [Choose a placement](live-views.md#choose-a-placement) explains its lifetime.
 - `on_event=callback` gets each `vis.LiveEvent` of a panel view as an extension callback.
 - `vis.attachments.create(vis.ui.app(title, *nodes))` opens an app: a live view that stays in the session.
@@ -1722,7 +1722,7 @@ Outside a Vis process, it returns the process working directory.
 
 The project root also changes these values:
 
-- `vis.shells.start()` and `vis.shells.jailed()` start a relative or empty `cwd` at the project root.
+- `vis.shells.start()` and `vis.shells.start_jailed()` start a relative or empty `cwd` at the project root.
 - The env dict of activation, prompt, and context callbacks has `workspace_root` and
   `project_root`.
 - The `run(ctx)` of a slash command also receives `workspace_root` and `project_root`.
@@ -1875,13 +1875,13 @@ def start_review(path: str) -> str:
     return session.id
 ```
 
-- `vis.session` is the `Session` of the bound session, the session that called your extension.
+- `vis.session` is the `ExtensionSession` of the session that called your extension.
   `vis.council` is its [Council](council-api.md) handle. Without a bound session, both raise
   `RuntimeError`.
 - `vis.sessions.create(provider=..., model=..., **options)` creates a session.
   Without `root`, it starts in the root of the bound session. The options are those of
   `client.sessions.create`.
-- `vis.sessions.get(sid)` returns a `Session` handle without a request.
+- `vis.sessions.handle(session_id)` returns an `ExtensionSession` handle without a request.
   `vis.sessions.list()` returns one page of session records, as
   [Find and read sessions](#find-and-read-sessions) shows.
 - Each record in the `sessions` of a page has the `status`, the `current_turn_id`, and the
@@ -1889,10 +1889,9 @@ def start_review(path: str) -> str:
   from stored data. To check the state or the folder of other sessions, use these records. Do
   not read the [context](context-management-api.md) of each session for this check. A context
   read builds the context of the session and runs the context hooks of its extensions.
-- `vis.sessions.export(sid)` returns a
-  [snapshot](sessions-api.md#save-and-restore-a-session-snapshot) of that session. Omit `sid`
-  to export the bound session. `vis.sessions.restore(data, root=..., group_id=..., key=...)`
-  restores a snapshot.
+- `vis.session.export()` returns a [snapshot](sessions-api.md#save-and-restore-a-session-snapshot)
+  of the bound session. For another session, call `vis.sessions.handle(session_id).export()`.
+  `vis.sessions.restore(data, root=..., group_id=..., key=...)` restores a snapshot.
 - `Session.run(request, ...)` runs one turn and waits for its result. To ask a new session one
   question, call `vis.sessions.create().run(request)`. It takes the arguments of `Agent.run`,
   also `response_model`. Without `response_model`, check the `status` of the turn.
@@ -2084,13 +2083,13 @@ the extension's permissions, not the model's jail.
 stream, also while the extension waits for the child to exit. Output that the extension does not
 read goes to the extension log.
 
-To confine a child, use `vis.shells.jailed(...)`. It applies the jail policy from the merged
+To confine a child, use `vis.shells.start_jailed(...)`. It applies the jail policy from the merged
 configuration on disk, read again at every spawn, with or without a session.
 
-`vis.shells.start` and `vis.shells.jailed` take one command string and the keyword options `cwd`, `id`,
+`vis.shells.start` and `vis.shells.start_jailed` take one command string and the keyword options `cwd`, `id`,
 `env`, and `stdin`. The child runs under a terminal, and Vis keeps its output in a log.
 To attach to a live process instead, call `vis.shells.attach(id)`. For a process from
-`vis.shells.jailed`, add `is_jailed=True`.
+`vis.shells.start_jailed`, add `is_jailed=True`.
 
 These calls return a `ShellFuture`. Its fields give the start result until the Future settles.
 Use `sh.snapshot()` to read the current process state without waiting for it to exit.
@@ -2128,7 +2127,7 @@ async def run_tests():
 ```
 
 A jailed child sees the session's roots and the egress proxy. A language runtime may need more.
-Two options of `vis.shells.jailed` add exactly what you created for the child:
+Two options of `vis.shells.start_jailed` add exactly what you created for the child:
 
 | Option | Value | Use it for |
 | --- | --- | --- |
@@ -2136,7 +2135,7 @@ Two options of `vis.shells.jailed` add exactly what you created for the child:
 | `unix_connect` | one socket path or a list of them | a unix socket your extension is listening on |
 
 ```python
-sh = vis.shells.jailed(
+sh = vis.shells.start_jailed(
     "java -cp … my.runtime",
     cwd=project,
     env={"MY_RUNTIME_SOCKET": socket_path},
@@ -2185,7 +2184,7 @@ a bound session. The local process has these differences:
   Outside Vis, the log has one, so the byte offsets of the same output differ.
 - The log does not show the text that you type, and `sh.type()` needs `stdin="tty"`.
 - The command runs with `/bin/sh -c`, not with `bash -lc`.
-- `vis.shells.jailed` raises an error, because no jail exists there.
+- `vis.shells.start_jailed` raises an error, because no jail exists there.
 - No session holds the shell, so `attach` and `keys` are empty and `note` names a local process.
 - Without a terminal, `waiting_for_input` is always `False`, and `note` never says that a quiet
   process can wait for input.
@@ -2227,7 +2226,7 @@ Vis checks each grant when it loads the extension:
   path inside them is allowed.
 - A refused grant makes the extension a load failure. `vis-agent doctor` shows the reason.
 
-Vis adds the grants only to the `vis.shells.jailed` children of the extension that declared them.
+Vis adds the grants only to the `vis.shells.start_jailed` children of the extension that declared them.
 The model's shell and other extensions never get them. The deny rules of the jail configuration
 still win. A grant can name a symbolic link, such as `~/.sdkman/candidates/java/current`. The
 jail then also follows the link to its target.

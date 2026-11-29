@@ -96,7 +96,7 @@ class Gateway:
     def busy(self, session: str) -> bool:
         """Tell if a session already has a turn in progress."""
         with self.client() as client:
-            row = client.sessions.get(session).read()
+            row = client.sessions.handle(session).read()
             return row["status"] != "idle" or bool(row.get("current_turn_id"))
 
     def transcript(self, session: str) -> list[Document]:
@@ -119,7 +119,7 @@ class Gateway:
 
     def newest(self, client: GatewayClient, session: str) -> dict[str, Attachment]:
         """Return the latest version of each named attachment."""
-        files = client.sessions.get(session).attachments.list()
+        files = client.sessions.handle(session).attachments.list()
         return {file.filename: file for file in sorted(files, key=lambda file: file.version) if file.filename and FILE.fullmatch(file.filename)}
 
     def files(self, session: str) -> list[Document]:
@@ -160,7 +160,7 @@ class Gateway:
             # if the factory stopped before saving its session id.
             found = next((row for row in self.session_rows(client, group_id=group.id, archived="include") if row.get("title") == title), None)
             if found:
-                session = client.sessions.get(found["id"])
+                session = client.sessions.handle(found["id"])
             else:
                 session = client.sessions.create(group=group, idempotency_key=key, title=title, **client.sessions.options(settings.PROJECT))
             if not any(turn.get("request") == request for turn in [*session.turns(), *session.turns(status="queued")]):

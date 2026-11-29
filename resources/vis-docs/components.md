@@ -27,7 +27,7 @@ import blockether.vis.extension as vis
 
 answer = vis.views.ask("Deploy", [vis.ui.select("env", ["staging", "prod"], label="Target")])
 
-with vis.views.live("Deploy", [vis.ui.status("state", "Waiting", tone="idle"),
+with vis.views.open("Deploy", [vis.ui.status("state", "Waiting", tone="idle"),
                          vis.ui.select("env", ["staging", "prod"], label="Target")]) as view:
     view["state"].set("Deploying", tone="running")
 ```

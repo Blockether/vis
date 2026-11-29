@@ -3,6 +3,7 @@
 import json
 import threading
 from concurrent.futures import CancelledError, InvalidStateError, as_completed, wait
+from types import SimpleNamespace
 
 import pytest
 from blockether.vis.engine import (
@@ -88,7 +89,7 @@ def test_council_changed_reads_an_already_open_child_request():
         raise AssertionError(route)
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        watch = client.sessions.get("leader").council().changed(after="previous")
+        watch = client.sessions.handle("leader").council().changed(after="previous")
         assert watch.done() and watch.result() == request
         assert [path for method, path, _, _ in calls if method == "POST"][-1].endswith(
             "/tasks/t1/acknowledge"
@@ -117,7 +118,7 @@ def test_council_changed_observes_a_later_request():
         raise AssertionError(route)
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        watch = client.sessions.get("leader").council().changed()
+        watch = client.sessions.handle("leader").council().changed()
         assert wait([watch], timeout=2).done == {watch}
         assert watch.result() == request
         assert [path for method, path, _, _ in calls if method == "POST"][-1].endswith(
@@ -134,7 +135,7 @@ def test_managed_team_transport():
         return 200, [{"session_id": "child", "status": "cancelled"}]
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        team = client.sessions.get("leader").council()
+        team = client.sessions.handle("leader").council()
         assert isinstance(team, Council)
         child = team.spawn(
             "Check the contract",
@@ -250,7 +251,7 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
         raise AssertionError(route.path)
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        handles = client.sessions.get("leader").council().run(["Check"] * count)
+        handles = client.sessions.handle("leader").council().run(["Check"] * count)
         try:
             assert opened.wait(0.5)
             assert wait(handles, timeout=0.05).not_done == set(handles)
@@ -263,7 +264,10 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
         assert sum("/tasks/" in call for _, call, _, _ in calls) == count
 
 
-def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(monkeypatch):
+@pytest.mark.parametrize("worker_died", [False, True])
+def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(
+    monkeypatch, worker_died
+):
     from urllib.parse import parse_qs, urlsplit
 
     from blockether.vis import extension as vis
@@ -274,6 +278,8 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(monke
     shell_reply = {"state": "done", "value": {"id": "process", "status": "exited"}}
     child = task_status("t1", "done", {"session_id": "child", "status": "completed"})
     shell = {**task_status("t2", "done", {})["task"], "kind": "shell"}
+    if worker_died:
+        shell.update(state="cancelled", cancel_reason="worker_death")
 
     def respond(method, path, body):
         if result := council_compatible(method, path, body):
@@ -299,11 +305,19 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(monke
             token == "process-token" and op == "await" and options == {"timeout_ms": 0}
         )
         shell_reads.append(settle.is_set())
+        if settle.is_set() and worker_died:
+            from blockether.vis.engine import GatewayError
+
+            raise GatewayError(404, "task-not-found")
         return shell_reply if settle.is_set() else {"state": "running"}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        monkeypatch.setattr(vis, "_host_layer", lambda: client)
-        [agent] = client.sessions.get("leader").council().run(["Check"])
+        monkeypatch.setattr(
+            vis,
+            "_host_layer",
+            lambda: SimpleNamespace(extension_sessions=client.sessions),
+        )
+        [agent] = client.sessions.handle("leader").council().run(["Check"])
         assert opened.wait(1)
         descriptor = {
             "id": "t2",
@@ -321,7 +335,12 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(monke
             settle.set()
         assert wait(handles, timeout=3).done == handles
         assert agent.result().status == "completed"
-        assert first.result() == attached.result() == shell_reply["value"]
+        if worker_died:
+            for handle in (first, attached):
+                with pytest.raises(CancelledError):
+                    handle.result()
+        else:
+            assert first.result() == attached.result() == shell_reply["value"]
         assert shell_reads == [False, False, True, True]
         pages = [
             parse_qs(urlsplit(path).query)
@@ -380,7 +399,7 @@ def test_task_observer_worker_death_requires_cancellation_evidence(death):
         raise AssertionError(route.path)
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        (child,) = client.sessions.get("leader").council().run(["work"])
+        (child,) = client.sessions.handle("leader").council().run(["work"])
         if death == "unknown":
             from blockether.vis.engine import GatewayError
 
@@ -442,7 +461,7 @@ def test_child_controls_answer_records_without_settling_the_task():
         return 200, [asking]
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        team = client.sessions.get("leader").council()
+        team = client.sessions.handle("leader").council()
         (task,) = team.run(["Check"])
         assert isinstance(task, SubagentTask)
         assert (task.id, task.session_id, task.task_id) == ("a1", "child", "t1")
@@ -476,7 +495,7 @@ def test_child_controls_answer_records_without_settling_the_task():
         assert _result(dependent).status == "blocked"
         assert task.result().answer == task.record().answer == "Checked"
         with pytest.raises(ValueError, match="another session"):
-            client.sessions.get("unowned").council().run(
+            client.sessions.handle("unowned").council().run(
                 [{"task": "Continue", "child": task}]
             )
         launches = [
@@ -536,7 +555,7 @@ def test_cancel_observes_host_settlement_and_sends_one_mutation(accepted):
         )
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        (task,) = client.sessions.get("leader").council().run(["Check"])
+        (task,) = client.sessions.handle("leader").council().run(["Check"])
         assert task.cancel() is accepted
         assert cancelled.is_set() and not task.done()
         settled.set()
@@ -600,7 +619,7 @@ def test_extension_task_polls_on_the_background_host_door():
         )
 
     with HostLayer(exchange, timeout=0.08) as client:
-        (task,) = client.sessions.get("leader").council().run(["Check"])
+        (task,) = client.sessions.handle("leader").council().run(["Check"])
         assert polled.wait(3)
         assert not wait([task], timeout=0.16).done
         assert task.cancel()
@@ -651,7 +670,7 @@ def test_task_observer_shares_framed_stdio_with_the_caller(tmp_path):
     with StdioEngineClient(
         executable=[sys.executable, "-c", code], root=tmp_path
     ) as client:
-        (task,) = client.sessions.get("leader").council().run(["Check"])
+        (task,) = client.sessions.handle("leader").council().run(["Check"])
         assert task.record().status == "running"
         assert task.cancel()
         with pytest.raises(CancelledError):
@@ -681,7 +700,7 @@ def test_foreign_task_status_is_not_accepted_as_a_child_result():
         )
 
     with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        (task,) = client.sessions.get("leader").council().run(["Check"])
+        (task,) = client.sessions.handle("leader").council().run(["Check"])
         assert wait([task], timeout=3).done == {task}
         assert isinstance(task.exception(), ProtocolError)
         with pytest.raises(ProtocolError):
@@ -770,7 +789,7 @@ def test_unavailable_council_binding_does_not_block_team_controls(code):
         return 200, [{"session_id": "child", "status": "cancelled"}]
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        team = client.sessions.get("leader").council()
+        team = client.sessions.handle("leader").council()
         team.route("small", provider="p")
         team.spawn("Check the contract")
         for communicate in (
@@ -800,7 +819,7 @@ def test_group_members_are_not_the_managed_team():
         return 200, [CHILD]
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.sessions.get("leader").council(group_id="G")
+        council = client.sessions.handle("leader").council(group_id="G")
         assert [member.session_id for member in council.members()] == ["peer"]
         assert [
             (method, path)
@@ -825,7 +844,7 @@ def test_group_members_are_not_the_managed_team():
 def test_spawn_rejects_invalid_input_before_http(opts):
     with endpoint(council_compatible) as (url, calls), GatewayClient(url) as client:
         with pytest.raises(ValueError):
-            client.sessions.get("leader").council().spawn(**opts)
+            client.sessions.handle("leader").council().spawn(**opts)
         assert not any("/agents" in path for _, path, _, _ in calls)
 
 
@@ -882,7 +901,7 @@ def test_team_and_child_fields_are_frozen():
 def test_team_operations_validate_before_http(operation, kwargs):
     with endpoint(council_compatible) as (url, calls), GatewayClient(url) as client:
         with pytest.raises(ValueError):
-            getattr(client.sessions.get("leader").council(), operation)(**kwargs)
+            getattr(client.sessions.handle("leader").council(), operation)(**kwargs)
         assert not any("/agents" in path for _, path, _, _ in calls)
 
 
@@ -910,7 +929,7 @@ def test_host_refusals_remain_errors_without_retry(operation, kwargs, code):
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
         with pytest.raises(GatewayError) as error:
-            getattr(client.sessions.get("leader").council(), operation)(**kwargs)
+            getattr(client.sessions.handle("leader").council(), operation)(**kwargs)
         assert error.value.status == 409
         assert error.value.code == code
         assert sum("/agents" in path for _, path, _, _ in calls) == 1
@@ -930,7 +949,7 @@ def test_empty_team_and_default_spawn_and_self_route():
         return 200, CHILD
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        team = client.sessions.get("leader").council()
+        team = client.sessions.handle("leader").council()
         team.spawn("Check the contract")
         assert team.route("small", provider="p")["effective"] == "next_request"
         bodies = [
@@ -978,7 +997,7 @@ def test_managed_team_recipe(capsys):
         return 200, CHILD
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        team = client.sessions.get("leader").council()
+        team = client.sessions.handle("leader").council()
         child = team.spawn(
             "Check the SDK contract; report test evidence and remaining risks",
             iteration_budget=16,
@@ -1009,7 +1028,7 @@ def test_unrelated_binding_errors_are_not_deferred(status, code):
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
         with pytest.raises(GatewayError) as error:
-            client.sessions.get("leader").council()
+            client.sessions.handle("leader").council()
         assert error.value.status == status
         assert error.value.code == code
         assert not any("/agents" in path for _, path, _, _ in calls)

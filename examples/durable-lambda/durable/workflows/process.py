@@ -56,7 +56,7 @@ def main(run_id: str) -> int:
             A worker that stops before its first checkpoint takes a new session with it.
             The run then has no transcript: it starts again in a new session.
             """
-            session = client.sessions.get(known)
+            session = client.sessions.handle(known)
             try:
                 return session, len(session.turns())
             except GatewayError as failure:

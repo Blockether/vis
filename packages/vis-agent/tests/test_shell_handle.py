@@ -52,7 +52,7 @@ def test_invalid_options_do_not_start_a_process(options, option, tmp_path):
 
 def test_a_field_answers_by_attribute_and_a_miss_names_the_fields(four_lines):
     assert four_lines.exit == 0
-    assert four_lines.out == four_lines.stdout == four_lines.stderr
+    assert four_lines.out == four_lines["out"]
     assert list(four_lines.keys()) == list(dict(four_lines))
     assert json.loads(json.dumps(four_lines)) == dict(four_lines)
     with pytest.raises(AttributeError) as attribute:
@@ -400,10 +400,10 @@ def test_a_released_extension_still_waits_through_result_timeout():
         sh.cancel()
 
 
-@pytest.mark.parametrize("door", ["start", "jailed"])
+@pytest.mark.parametrize("door", ["start", "start_jailed"])
 def test_start_rejects_a_second_positional_argument(door):
     start = getattr(vis.shells, door)
-    if door == "jailed":
+    if door == "start_jailed":
         with pytest.raises(_outside.Refused, match="needs the Vis host's jail"):
             start("true")
     with pytest.raises(TypeError, match="positional argument"):

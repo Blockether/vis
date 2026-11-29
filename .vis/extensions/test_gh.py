@@ -370,7 +370,7 @@ def test_failed_job_ends_watch_on_the_poll_that_reports_it(recorder):
 def test_progress_keeps_known_counts_across_empty_polls(recorder):
     shape = gh.run_shape({"status": "pending", "jobs": []})
     progress = node({"nodes": gh.declared_nodes(shape)}, "progress")
-    with vis.views.live("Job progress", [progress], flush_ms=0) as view:
+    with vis.views.open("Job progress", [progress], flush_ms=0) as view:
         for done, total in [(0, 0), (0, 2), (1, 3), (0, 0), (3, 3)]:
             after = dict(shape, done=done, total=total)
             gh.push_changes(view, shape, after)
@@ -641,7 +641,7 @@ def test_selection_switches_are_complete_and_reuse_published_logs(recorder):
     manual = None
     cache = {}
     asked = []
-    view = vis.views.live(TITLE, gh.declared_nodes(shape), description=DESCRIPTION)
+    view = vis.views.open(TITLE, gh.declared_nodes(shape), description=DESCRIPTION)
 
     def switch(before, selected, current_manual, current_shown):
         recorder.select("jobs", [selected])
@@ -1390,7 +1390,7 @@ def test_cli_terminal_results_keep_the_exit_status(
     monkeypatch.setattr(gh, "wait", observed_wait)
     monkeypatch.setattr(vis.shells, "start", lambda *_args, **_options: process)
     if watching:
-        with vis.views.live("CLI test", [vis.ui.status("state", "Running")]) as view:
+        with vis.views.open("CLI test", [vis.ui.status("state", "Running")]) as view:
             with gh._watch_commands(view):
                 result = gh._shell("gh run view 42")
     else:
@@ -1414,7 +1414,7 @@ def test_cli_deadline_is_not_extended_by_view_events(recorder, monkeypatch):
     monkeypatch.setattr(gh.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(gh, "wait", wait_with_changes)
     monkeypatch.setattr(vis.shells, "start", lambda *_args, **_options: process)
-    with vis.views.live("CLI test", [vis.ui.button("go", "Go")]) as view:
+    with vis.views.open("CLI test", [vis.ui.button("go", "Go")]) as view:
         with gh._watch_commands(view):
             exit_code, text = gh._capture("gh run view 42", seconds=0.3)
     assert exit_code == 124

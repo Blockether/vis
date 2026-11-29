@@ -76,7 +76,7 @@ def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
     own = tmp_path / "done.wav"
     with endpoint(respond) as (url, _):
         sounds = GatewayClient(url).sounds
-        saved = sounds.save_preset(
+        saved = sounds.presets.save(
             "Mine", finish=own, input="glass", error=None, activate=True
         )
         assert saved.active == "Mine"
@@ -95,12 +95,12 @@ def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
             },
         }
         # The same name without regard to case replaces the preset and keeps it active.
-        replaced = sounds.save_preset(" mine ", finish="soft")
+        replaced = sounds.presets.save(" mine ", finish="soft")
         assert replaced.active == "mine"
         assert replaced.custom == (
             SoundPreset(name="mine", finish="soft", input="", error=""),
         )
-        sounds.save_preset("Other")
+        sounds.presets.save("Other")
         assert sounds.set(enabled=True, preset="GLASS").active == "glass"
         assert writes[-2] == {
             "scope": "global",
@@ -110,13 +110,13 @@ def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
         }
         assert [p.name for p in sounds.get().custom] == ["mine", "Other"]
         sounds.set(preset="Other")
-        after = sounds.delete_preset("other")
+        after = sounds.presets.delete("other")
         assert after.active == BUILTIN[0].name
         assert [p.name for p in after.custom] == ["mine"]
         # A repeated delete changes nothing.
         count = len(writes)
         with pytest.raises(ValueError):
-            sounds.delete_preset("other")
+            sounds.presets.delete("other")
         assert len(writes) == count
 
 
@@ -139,13 +139,13 @@ def test_bad_values_write_nothing():
         with pytest.raises(ValueError):
             sounds.set(enabled=True, preset="nope")
         with pytest.raises(ValueError):
-            sounds.save_preset("Glass")
+            sounds.presets.save("Glass")
         with pytest.raises(ValueError):
-            sounds.save_preset("  ")
+            sounds.presets.save("  ")
         with pytest.raises(ValueError):
-            sounds.save_preset("A", input="a.wav\nb.wav")
+            sounds.presets.save("A", input="a.wav\nb.wav")
         with pytest.raises(TypeError):
-            sounds.save_preset("A", finish=Path("a.wav"), error=b"x")
+            sounds.presets.save("A", finish=Path("a.wav"), error=b"x")
         with pytest.raises(ValueError):
             sounds.preview("volume", "glass")
     assert writes == []

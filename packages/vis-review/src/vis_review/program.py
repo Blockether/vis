@@ -93,7 +93,7 @@ def serve(client, root, *, session_id=None, every=2.0, seconds=None, ready=None)
     if session_id is None:
         opener = global_opener(client)
     else:
-        opener = session_opener(client.sessions.get(session_id))
+        opener = session_opener(client.sessions.handle(session_id))
     app = ReviewApp(
         journal,
         opener,

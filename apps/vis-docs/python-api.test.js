@@ -83,7 +83,7 @@ test('pdoc documents public modules, re-exports and typed methods from the SDK c
     const agent = document.getElementById('Agent').textContent;
     expect(agent).toContain('client:');
     expect(agent).toContain('EngineClient');
-    expect(agent).toContain('extensions=()');
+    expect(agent).toContain('extensions: Iterable[');
     expect(document.querySelector('.view-source-button')).toBeNull();
     expect(document.body.textContent).toContain('development API');
     expect(document.querySelector('meta[name="generator"]').content).toMatch(/^pdoc /);

@@ -88,7 +88,7 @@ def test_voices_are_listed_with_their_engine():
     with endpoint(respond) as (url, calls):
         speech = GatewayClient(url).speech
         assert isinstance(speech, Speech)
-        voices = speech.voices("pocket-tts-local")
+        voices = speech.voices.list("pocket-tts-local")
         assert voices[0] == Voice("alba", "Alba (English)", "pocket-tts-local", "en")
         assert voices[1].is_imported
         assert calls[-1][1] == "/v1/speech/voices?engine=pocket-tts-local"
@@ -99,7 +99,7 @@ def test_a_voice_is_added_updated_and_removed(tmp_path):
     clip.write_bytes(WAV)
     with endpoint(respond) as (url, calls):
         speech = GatewayClient(url).speech
-        voice = speech.add_voice(
+        voice = speech.voices.create(
             clip, "Anna", language="en", transcript="Hi, I am Anna."
         )
         assert (voice.id, voice.label, voice.clip_text) == (
@@ -109,16 +109,16 @@ def test_a_voice_is_added_updated_and_removed(tmp_path):
         )
         assert voice.engine == "pocket-tts-local"
         assert "engine=pocket-tts-local" in calls[-1][1]
-        assert speech.update_voice("anna", name="Anna B").label == "Anna B"
+        assert speech.voices.update("anna", name="Anna B").label == "Anna B"
         assert json.loads(calls[-1][3]) == {"name": "Anna B"}
-        speech.update_voice("anna", language=None)
+        speech.voices.update("anna", language=None)
         assert json.loads(calls[-1][3]) == {"language": None}
-        assert speech.remove_voice("anna") is True
-        assert speech.remove_voice("ghost") is False
+        assert speech.voices.delete("anna") is True
+        assert speech.voices.delete("ghost") is False
     with pytest.raises(ValueError):
-        speech.update_voice("anna")
+        speech.voices.update("anna")
     with pytest.raises(ValueError):
-        speech.add_voice(WAV, " ")
+        speech.voices.create(WAV, " ")
 
 
 def test_speak_returns_inline_audio_and_waits_for_a_job():
@@ -196,5 +196,5 @@ def test_gateway_refusals_keep_their_status():
 
     with endpoint(refuse) as (url, _):
         with pytest.raises(GatewayError) as caught:
-            GatewayClient(url).speech.add_voice(WAV, "Anna", engine="piper-local")
+            GatewayClient(url).speech.voices.create(WAV, "Anna", engine="piper-local")
     assert caught.value.status == 409

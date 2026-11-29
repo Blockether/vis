@@ -283,7 +283,7 @@
 (defn- envelope-with-settled-views
   "Fold the semantic live views a Python block ABANDONED onto its envelope.
 
-   These are user-authored `vis.views.live` views, whose close verdict is a documented
+   These are user-authored `vis.views.open` views, whose close verdict is a documented
    model result. Their records ride as `:attachments`, while the picture they ended
    on is appended to stdout because the interrupted block never returned that result
    itself."
@@ -778,7 +778,7 @@
           (-> (envelope-with-settled-views activity-envelope swept)
               (envelope-with-human-stops (view/take-human-stops! block-owner))))
         (let [;; A cancel unwinds the same way a wall does. An ordinary Python
-              ;; exception does NOT — `with vis.views.live` closes on its way out — so this
+              ;; exception does NOT — `with vis.views.open` closes on its way out — so this
               ;; finds nothing to sweep and says nothing.
               ;;
               ;; Cancellation may interrupt the host wait before the guest has returned

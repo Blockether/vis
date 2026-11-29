@@ -355,7 +355,9 @@ class ClientExtensions:
                     )
                     return True
 
-                result = self.dispatch(call, publish, client.sessions.get(session_id))
+                result = self.dispatch(
+                    call, publish, client.sessions.handle(session_id)
+                )
                 try:
                     client.routes.post_session_client_call_result(
                         session_id, call["id"], body=result

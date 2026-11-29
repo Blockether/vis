@@ -1634,7 +1634,7 @@ def watch(
     selection_snapshots = []
     job_failure = False
     with (
-        vis.views.live(title, declared_nodes(shape), description=description) as view,
+        vis.views.open(title, declared_nodes(shape), description=description) as view,
         _watch_commands(view),
     ):
         try:

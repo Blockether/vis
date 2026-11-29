@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from functools import cached_property
 from os import PathLike
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO, Self, Unpack, cast
@@ -17,11 +18,16 @@ from typing import Any, BinaryIO, Self, Unpack, cast
 from . import _types
 from ._client import (
     EngineClient,
+    ExtensionModels,
+    ExtensionSession,
     GatewayError,
     JobEvents,
     ProtocolError,
     SessionOptions,
     TransportError,
+    _SessionPollingEvents,
+    _Sessions,
+    _SessionStreamOptions,
     _StreamOptions,
 )
 from ._local import (
@@ -62,25 +68,18 @@ class HostLayer(EngineClient):
         self._read_session = read_session
         self._bound = bound_session
 
-    def _bound_session(self, call: str) -> str:
-        """The bound session of the extension, or a refusal without one."""
-        sid = self._bound() if self._bound else None
-        if not sid:
-            raise RuntimeError(
-                f"vis.sessions.{call} needs a session ID or a bound session"
-            )
-        return sid
-
-    def _inspect_session(self, sid: str | None, query: dict) -> _types.SessionInspect:
+    def _inspect_session(
+        self, session_id: str | None, query: dict
+    ) -> _types.SessionInspect:
         """Read a session view through the host, as the sandbox reads it.
 
         The host also takes a prefix or a `vis_session_id#<uuid>` marker, and without
-        `sid` it reads the bound session.
+        `session_id` it reads the bound session.
         """
         if self._read_session is None:
-            return super()._inspect_session(sid, query)
+            return super()._inspect_session(session_id, query)
         keys = ("view", "turn", "iteration", "block", "offset", "limit", "search")
-        options = {"target": None if sid is None else str(sid)}
+        options = {"target": None if session_id is None else str(session_id)}
         answer = self._read_session({**options, **{k: query.get(k) for k in keys}})
         # The gateway route refuses these two answers, so both paths raise the same error.
         if not isinstance(answer, dict) or answer.get("session") is None:
@@ -107,8 +106,16 @@ class HostLayer(EngineClient):
             raise ValueError("project must be an absolute path on the host machine")
         return {"root": str(path), "channel": "app"}
 
-    def _session(self, sid: str) -> _LocalSession:
-        return _LocalSession(self, sid)
+    def _session(self, session_id: str) -> _LocalSession:
+        return _LocalSession(self, session_id)
+
+    @cached_property
+    def extension_sessions(self) -> ExtensionSessions:
+        return ExtensionSessions(self)
+
+    @cached_property
+    def extension_models(self) -> ExtensionModels:
+        return ExtensionModels(self)
 
     def _job_events(
         self,
@@ -148,3 +155,20 @@ class HostLayer(EngineClient):
         except (ValueError, TypeError):
             raise ProtocolError("malformed host reply") from None
         return _reply(*_envelope(reply, "host reply"))
+
+
+class _HostSession(ExtensionSession):
+    """Read extension session events by polling the host."""
+
+    __slots__ = ()
+
+    def events(self, **options: Unpack[_SessionStreamOptions]) -> _SessionPollingEvents:
+        """Return a polling stream of this session's events."""
+        return _SessionPollingEvents(self, **options)
+
+
+class ExtensionSessions(_Sessions[ExtensionSession]):
+    """Sessions that the host gives to an extension."""
+
+    def _make_handle(self, session_id: str) -> ExtensionSession:
+        return _HostSession(self._client, session_id)

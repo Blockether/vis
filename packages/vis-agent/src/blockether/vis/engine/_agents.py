@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from blockether.vis._contracts import validate
 
+from ._client import ExtensionSession
 from ._task_observer import _SessionTask, _Settlement
 from ._types import AgentsRecord, AgentsSubagentTask, TaskStatus
-
-if TYPE_CHECKING:
-    from ._client import Session
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +146,9 @@ class SubagentTask(_SessionTask[SubagentRecord]):
 
     _vis_cancel_on_await = True
 
-    def __init__(self, session: Session, descriptor: AgentsSubagentTask) -> None:
+    def __init__(
+        self, session: ExtensionSession, descriptor: AgentsSubagentTask
+    ) -> None:
         validate("agents", "subagent_task", descriptor)
         super().__init__(session, descriptor["task_id"], "subagent")
         self._descriptor = descriptor.copy()

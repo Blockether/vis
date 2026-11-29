@@ -2621,7 +2621,7 @@
              (catch Throwable t (cleanup) (throw t)))))))
 
 (defn jailed-shell
-  "Run `vis.shells.jailed` through a strict policy read from the latest merged
+  "Run `vis.shells.start_jailed` through a strict policy read from the latest merged
    on-disk configuration at every process spawn. Works with or without a session;
    invalid current config refuses that spawn instead of using a snapshot.
 

@@ -22,6 +22,22 @@ from blockether.vis._contracts import (
 
 from ._wire import freeze, to_wire
 
+__all__ = [
+    "ActivityArgumentGroup",
+    "ActivityCounts",
+    "ActivityDiffLine",
+    "ActivityEvidence",
+    "ActivityGroup",
+    "ActivityProjection",
+    "ActivityResource",
+    "ActivityRow",
+]
+
+
+def __dir__() -> list[str]:
+    """List the Activity records available to readers."""
+    return sorted(__all__)
+
 
 @dataclass(frozen=True, slots=True)
 class ActivityResource:

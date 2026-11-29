@@ -23,7 +23,7 @@ def test_goal_uses_slash_turn(budget):
         return 404, {}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        session = client.sessions.get("s1")
+        session = client.sessions.handle("s1")
         turn = session.goal(
             '  --pause "quoted"\nsecond line  ',
             iteration_budget=budget,
@@ -53,7 +53,7 @@ def test_goal_validation_happens_before_network(objective, budget):
     client = GatewayClient("http://127.0.0.1:1")
     try:
         with pytest.raises(ValueError):
-            client.sessions.get("s1").goal(objective, iteration_budget=budget)
+            client.sessions.handle("s1").goal(objective, iteration_budget=budget)
     finally:
         client.close()
 
@@ -62,7 +62,7 @@ def test_removed_token_budget_is_not_silently_forwarded_as_a_turn_option():
     client = GatewayClient("http://127.0.0.1:1")
     try:
         with pytest.raises(TypeError, match="iteration_budget"):
-            client.sessions.get("s1").goal("work", token_budget=100000)
+            client.sessions.handle("s1").goal("work", token_budget=100000)
     finally:
         client.close()
 
@@ -97,6 +97,6 @@ def test_goal_is_part_of_session_data(goal):
         return 404, {}
 
     with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert client.sessions.get("s1").read()["goal"] == goal
+        assert client.sessions.handle("s1").read()["goal"] == goal
         assert client.sessions.list()["sessions"][0]["goal"] == goal
         assert not any("/goals" in call[1] for call in calls)

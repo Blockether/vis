@@ -2,13 +2,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, TypeVar, overload
+from importlib import import_module
+from types import MappingProxyType, ModuleType
+from typing import TYPE_CHECKING, TypeAlias, TypeVar, overload
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
+
+JSONValue: TypeAlias = (
+    str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
+)
+JSONInput: TypeAlias = (
+    str | int | float | bool | None | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
+)
+
+
+class _LazyModule:
+    """Resolve a module when a deferred type hint first needs it."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def __getattr__(self, name: str) -> object:
+        module: ModuleType = import_module(self._name)
+        return getattr(module, name)
+
 
 _K = TypeVar("_K")
 _V = TypeVar("_V")

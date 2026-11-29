@@ -362,7 +362,7 @@ def test_local_event_polling_uses_the_canonical_cursor_key(monkeypatch, tmp_path
         return {"events": [{"type": "turn.completed", "session_id": sid, "seq": 8}]}
 
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.sessions.get("s").events(cursor=7) as events:
+    with engine.sessions.handle("s").events(cursor=7) as events:
         assert next(events).seq == 8
     # The SDK follows every frame, including a turn that settled between polls.
     assert calls == [{"cursor": 7, "replay": "full"}]
@@ -389,7 +389,7 @@ def test_local_event_polling_has_a_bounded_idle_timeout(monkeypatch, tmp_path, k
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
     monkeypatch.setattr(engine.routes, "get_speech_job", page)
     with (
-        engine.sessions.get("s").events()
+        engine.sessions.handle("s").events()
         if kind == "session"
         else engine.speech.events("j") as events
     ):
@@ -412,7 +412,7 @@ def test_quiet_local_event_polling_backs_off(monkeypatch, tmp_path):
         return {"events": []}
 
     monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.sessions.get("s").events() as events:
+    with engine.sessions.handle("s").events() as events:
         with pytest.raises(VisTimeout):
             next(events)
     # Waits of 0.1, 0.2, 0.4, 0.8 and then 1 s; a fixed 0.1 s wait polls 16 times.
@@ -433,7 +433,7 @@ def test_invalid_local_event_does_not_advance_the_cursor(monkeypatch, tmp_path):
             ]
         },
     )
-    with engine.sessions.get("s").events(cursor=7) as events:
+    with engine.sessions.handle("s").events(cursor=7) as events:
         with pytest.raises(ProtocolError):
             next(events)
         assert events.cursor == 7
@@ -450,8 +450,11 @@ def test_local_job_events_poll_the_canonical_resource(
     engine = StdioEngineClient(executable="unused", root=tmp_path)
     calls = []
     args = ("s", "j") if scope else ("j",)
-    owner = engine.sessions.get("s") if scope else engine
-    events_of = owner.speech.events if kind == "speech" else owner.speech.voice_events
+    owner = engine.sessions.handle("s") if scope else engine
+    if kind == "speech":
+        events_of = owner.speech.events
+    else:
+        events_of = owner.speech.transcription_events
 
     def snapshot(*received, **kwargs):
         calls.append(received)
@@ -480,7 +483,7 @@ def test_stream_protocol_failure_closes_the_owned_process(tmp_path):
     with StdioEngineClient(
         executable=[sys.executable, "-c", code], root=tmp_path
     ) as engine:
-        with engine.sessions.get("s").events() as events:
+        with engine.sessions.handle("s").events() as events:
             with pytest.raises(ProtocolError):
                 next(events)
         assert engine._process.poll() is not None

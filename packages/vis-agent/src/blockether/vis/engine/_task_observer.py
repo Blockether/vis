@@ -33,7 +33,7 @@ from ._types import (
 )
 
 if TYPE_CHECKING:
-    from ._client import EngineClient, Session
+    from ._client import EngineClient, ExtensionSession
     from ._types import StreamEvent
 
 _observers: WeakKeyDictionary[EngineClient, WeakValueDictionary[str, _Observer]] = (
@@ -67,7 +67,9 @@ class _DoorHandle(Protocol):
 
 
 class _SessionTask(_HostFuture[_T], Generic[_T]):
-    def __init__(self, session: Session, task_id: str, kind: TaskKind) -> None:
+    _kind: TaskKind
+
+    def __init__(self, session: ExtensionSession, task_id: str, kind: TaskKind) -> None:
         super().__init__()
         self._session = session
         self._task_id = task_id
@@ -150,7 +152,7 @@ class _CouncilWatch(_SessionTask[CouncilReadiness]):
         from ._client import GatewayError, TransportError
 
         try:
-            self._session.client.routes.post_session_task_acknowledge(
+            self._session._client.routes.post_session_task_acknowledge(
                 self._session.id, self.task_id
             )
         except (GatewayError, TransportError):
@@ -160,7 +162,11 @@ class _CouncilWatch(_SessionTask[CouncilReadiness]):
 
 
 class _AdmittedHandle(Protocol):
-    _task_id: str
+    @property
+    def _task_id(self) -> str: ...
+
+    @property
+    def _kind(self) -> TaskKind: ...
 
     def _settlement(self) -> _Settlement[object]: ...
     def _settle_cancelled(self) -> None: ...
@@ -173,10 +179,10 @@ class _AdmittedHandle(Protocol):
 _Handles = TypeVar("_Handles", bound=Iterable[_AdmittedHandle])
 
 
-def _admit(session: Session, submit: Callable[[], _Handles]) -> _Handles:
+def _admit(session: ExtensionSession, submit: Callable[[], _Handles]) -> _Handles:
     # Do not open another observer for another Session wrapper of this owner.
     with _lock:
-        owners = _observers.setdefault(session.client, WeakValueDictionary())
+        owners = _observers.setdefault(session._client, WeakValueDictionary())
         observer = owners.get(session.id)
         if observer is None:
             observer = owners[session.id] = _Observer(session)
@@ -184,7 +190,7 @@ def _admit(session: Session, submit: Callable[[], _Handles]) -> _Handles:
 
 
 class _Observer:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: ExtensionSession) -> None:
         self._session = session
         self._lock = threading.Lock()
         self._pending: dict[str, list[_AdmittedHandle]] = {}
@@ -293,7 +299,7 @@ class _Observer:
                 and (row["state"], row["kind"], row["session_id"])
                 == (
                     "cancelled",
-                    cast(_SessionTask[object], handle)._kind,
+                    handle._kind,
                     self._session.id,
                 )
             ):
@@ -379,11 +385,11 @@ def _poll_door(
         delay.wait(interval)
 
 
-def _task_events(session: Session) -> _TaskStream:
+def _task_events(session: ExtensionSession) -> _TaskStream:
     from ._client import _SessionPollingEvents
 
     class PollingTasks(_SessionPollingEvents):
-        def __init__(self, session: Session) -> None:
+        def __init__(self, session: ExtensionSession) -> None:
             super().__init__(session)
             self.cursor = -1
 

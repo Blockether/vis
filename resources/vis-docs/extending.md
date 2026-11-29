@@ -30,7 +30,7 @@ If Vis needs only instructions and no code, write a [skill](skills.md) or add th
 | Describe a reusable procedure of many steps | A skill (`SKILL.md`), with no Python extension | [Skills](skills.md) |
 | Check calls before they run, or inspect results afterward | `vis.OpHook` | [Op hooks](extension-api.md#op-hooks) |
 | Start the processes of a tool with more environment variables | `vis.hook.env` in a before `vis.OpHook` | [Environment variables](extension-api.md#add-environment-variables-to-a-tool-call) |
-| Ask for input or show progress | `vis.views.ask` or `vis.views.live` inside a tool | [Forms](human-input.md) and [Live views](live-views.md) |
+| Ask for input or show progress | `vis.views.ask` or `vis.views.open` inside a tool | [Forms](human-input.md) and [Live views](live-views.md) |
 | Add an LLM service with custom authentication | `vis.Provider` | [Provider extensions](provider-extensions.md) |
 
 A tool does work. A prompt or a skill explains when and how to use the tool. Instructions do not

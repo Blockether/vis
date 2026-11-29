@@ -14,6 +14,9 @@ from ._client import (
     EngineClient,
     Event,
     Events,
+    ExtensionGroupChoice,
+    ExtensionModels,
+    ExtensionSession,
     GatewayClient,
     GatewayError,
     Groups,
@@ -47,14 +50,15 @@ from ._council import (
     CouncilThread,
 )
 from ._groups import SessionGroup
+from ._host import ExtensionSessions
 from ._install import InstallError, ensure_installed, install
 from ._local import StdioEngineClient
 from ._models import Model, SessionModel
 from ._proxy import GatewayProxy
 from ._routes import Query, Routes
 from ._service import HttpLocalEngineClient
-from ._sounds import SoundPreset, Sounds, SoundSettings
-from ._speech import Speech, SpeechAudio, Transcript, Voice
+from ._sounds import SoundPreset, SoundPresets, Sounds, SoundSettings
+from ._speech import Speech, SpeechAudio, Transcript, Voice, Voices
 from ._views import (
     InputResult,
     InputViewRecord,
@@ -82,6 +86,10 @@ __all__ = [
     "EngineClient",
     "Event",
     "Events",
+    "ExtensionGroupChoice",
+    "ExtensionModels",
+    "ExtensionSession",
+    "ExtensionSessions",
     "GatewayClient",
     "GatewayError",
     "GatewayProxy",
@@ -115,6 +123,7 @@ __all__ = [
     "SessionViews",
     "Sessions",
     "SoundPreset",
+    "SoundPresets",
     "SoundSettings",
     "Sounds",
     "Speech",
@@ -131,6 +140,7 @@ __all__ = [
     "ViewSnapshot",
     "VisTimeout",
     "Voice",
+    "Voices",
     "ensure_installed",
     "final_answer",
     "install",

@@ -100,7 +100,7 @@ test('inherited public methods link to one definition instead of repeating it', 
   const dom = page('blockether/vis/engine.html');
   try {
     const document = dom.window.document;
-    const description = 'create, get, list, inspect and restore sessions.';
+    const description = 'create, handle, list, inspect and restore sessions.';
     expect(document.getElementById('EngineClient.sessions').textContent).toContain(description);
     for (const name of ['GatewayClient', 'StdioEngineClient', 'HttpLocalEngineClient']) {
       const member = document.getElementById(name + '.sessions');

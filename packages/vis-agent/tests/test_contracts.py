@@ -597,9 +597,7 @@ def render_types(gateway, documents):
         'write this file again.\n"""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import TYPE_CHECKING, Literal, NotRequired, TypeAlias, TypedDict\n\n"
-        "JSONValue: TypeAlias = (\n"
-        '    str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]\n'
-        ")\n"
+        "from blockether.vis._wire import JSONValue as JSONValue"
     )
     events = _EventRenderer(renderer).render()
     blocks = "\n\n".join(renderer.blocks[title] for title in renderer.order)
@@ -778,7 +776,7 @@ def test_sdk_route_answers_follow_the_wire_contract():
         if any(
             "media" in variant for variant in declaration.get("statuses", {}).values()
         ):
-            expected = "Response | " + expected
+            expected = "_client.Response | " + expected
         assert annotation == expected, name
 
 

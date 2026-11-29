@@ -433,7 +433,7 @@ def test_a_goal_is_checked_by_the_bounds_of_the_schema_before_the_network(monkey
     monkeypatch.setitem(rules["iteration_budget"], "maximum", 7)
     client = GatewayClient("http://127.0.0.1:1")
     try:
-        session = client.sessions.get("s1")
+        session = client.sessions.handle("s1")
         with pytest.raises(ValueError, match="objective must contain 1–10 characters"):
             session.goal("x" * 11)
         with pytest.raises(ValueError, match="an integer from 1 to 7"):

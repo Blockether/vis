@@ -66,6 +66,6 @@ def register(engine: gateway.Gateway, api: Api) -> None:
     api.runs.group = engine.organize(root, PROJECT_NAME)
     api.sessions.people = engine.group(root, PEOPLE_GROUP)
     # `engine.client` gives each thread its own SDK client.
-    api.files.open = lambda session: engine.client().sessions.get(session)
+    api.files.open = lambda session: engine.client().sessions.handle(session)
     if api.shard == MAIN:
         Workflows(api, engine.client).start()

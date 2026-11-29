@@ -198,7 +198,7 @@ def test_progress_recipe_replays_from_submission_and_stops_for_its_turn(
 ):
     url, calls, _, _ = gateway
     with engine.GatewayClient(url) as client:
-        conversation = client.sessions.get("session-one")
+        conversation = client.sessions.handle("session-one")
         turn = conversation.send("Summarize")
         result = recipe("progress").watch_turn(conversation, turn)
         assert result["status"] == "completed"
@@ -245,7 +245,7 @@ def test_session_events_recipe_lists_empty_sessions_and_stops_when_quiet(
     with endpoint(respond) as (url, _), engine.GatewayClient(url) as client:
         assert module.recent_session_ids(client) == ["session-one"]
         started = time.monotonic()
-        module.print_events(client.sessions.get("session-one"), seconds=0.3)
+        module.print_events(client.sessions.handle("session-one"), seconds=0.3)
         assert time.monotonic() - started < 3
     assert queries == [{"limit": ["20"], "include_empty": ["true"]}]
     assert capsys.readouterr().out.splitlines() == ["subscription.ready"]
@@ -278,7 +278,7 @@ def test_async_recipe_returns_the_end_of_its_turn_or_none_when_quiet(recipe):
 
     follow = recipe("follow_async").follow
     with endpoint(respond) as (url, _), engine.GatewayClient(url) as client:
-        conversation = client.sessions.get("session-one")
+        conversation = client.sessions.handle("session-one")
         turn = engine.Turn(conversation, "turn-one", cursor=3)
         assert asyncio.run(follow(conversation, turn)) == "turn.failed"
         assert asyncio.run(follow(conversation, turn, seconds=0.3)) is None
@@ -320,7 +320,7 @@ def test_recipes_complete_against_real_engine(
         if transport == "http":
             # Closing Agent must leave the existing gateway and saved session usable.
             with engine.GatewayClient(client._url, token=client._token) as resumed:
-                saved = resumed.sessions.get(session_id)
+                saved = resumed.sessions.handle(session_id)
                 assert (
                     "SDK flow completed"
                     in saved.transcript(format="markdown").content.decode()

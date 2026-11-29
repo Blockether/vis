@@ -35,7 +35,7 @@ def _session_ids():
 
 def _child_count():
     """Read the number of children reported for the bound session."""
-    return vis.sessions.get(vis.session.id).read()["team"]["total"]
+    return vis.sessions.handle(vis.session.id).read()["team"]["total"]
 
 
 def _render(*, result, error, **_):
@@ -71,7 +71,7 @@ class Sessions:
         record = _settled(child)
         deadline = time.monotonic() + 30
         while True:
-            status = vis.sessions.get(first).read()["agent"]["status"]
+            status = vis.sessions.handle(first).read()["agent"]["status"]
             if status == "completed" or time.monotonic() >= deadline:
                 return {
                     "child_count": _child_count(),
@@ -119,7 +119,7 @@ class Sessions:
         before = _session_ids()
         turn = vis.sessions.create().run(request)
         created = sorted(_session_ids() - before)
-        info = vis.sessions.get(created[0]).read() if len(created) == 1 else {}
+        info = vis.sessions.handle(created[0]).read() if len(created) == 1 else {}
         return {
             "created": created,
             "status": turn.get("status"),
@@ -135,12 +135,12 @@ class Sessions:
     @vis.extension.method(activity=_activity("Change another session", slow=False))
     def mutate(self, session_id: str) -> dict:
         """Send a turn to a session that this extension did not create."""
-        return _refusal(lambda: vis.sessions.get(session_id).send("Say hello."))
+        return _refusal(lambda: vis.sessions.handle(session_id).send("Say hello."))
 
     @vis.extension.method(activity=_activity("Export a session"))
     def export(self, path: str, session_id: str | None = None) -> dict:
         """Write a snapshot of a session to `path` and return its summary."""
-        data = vis.sessions.export(session_id)
+        data = vis.sessions.handle(session_id).export()
         with open(path, "wb") as out:
             out.write(data)
         return {"bytes": len(data), "sha": hashlib.sha256(data).hexdigest()}
@@ -157,7 +157,7 @@ class Sessions:
         """Return the model catalog that extensions see."""
         return [
             {"provider": m.provider, "name": m.name, "is_available": m.is_available}
-            for m in vis.session.client.models.list()
+            for m in vis.models.list()
         ]
 
 

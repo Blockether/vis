@@ -108,7 +108,7 @@
     "\n" "\n"
     "class Parity:\n" "    def run(self, code: str, root: str) -> str:\n"
     "        \"Run one parity row with the verbs of the SDK.\"\n"
-    "        scope = {name: getattr(vis, name) for name in dir(vis) if not name.startswith('_')}\n"
+    "        scope = {name: getattr(vis, name) for name in vis.__all__}\n"
     "        scope.update("
     (str/join ", " (for [[verb path] sdk-twins] (str verb "=vis." path)))
     ")\n"

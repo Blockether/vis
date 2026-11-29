@@ -163,7 +163,7 @@ def test_python_runtime_names_a_missing_vis(tmp_path, monkeypatch):
 
 
 def test_session_bound_operations_refuse_without_the_host():
-    with pytest.raises(_outside.Refused, match="vis\\.shells\\.jailed"):
+    with pytest.raises(_outside.Refused, match="vis\\.shells\\.start_jailed"):
         vis._host.jailed_shell({"command": "true"})
 
 
@@ -727,7 +727,7 @@ def test_a_live_view_with_a_validator_has_no_questions_without_a_surface(
     port = vis.ui.plaintext(
         "port", validate=lambda value: None if value.isdigit() else "must be digits"
     )
-    with vis.views.live(
+    with vis.views.open(
         "Ports", [port, vis.ui.status("now", "Ready")], flush_ms=0
     ) as view:
         if read == "events":
@@ -858,7 +858,7 @@ def test_a_live_view_outside_is_a_transcript_and_a_readable_state(capsys):
     # Nobody is watching a pane out here, so stderr carries the story and the
     # host still holds the nodes: an extension polling its own view reads the
     # same truth it would read inside a session.
-    with vis.views.live(
+    with vis.views.open(
         "Deploy",
         [
             vis.ui.status("now", "Starting", tone="running"),
@@ -936,7 +936,7 @@ def test_a_live_table_declares_the_groups_its_rows_hang_under():
     # A group has an id of its own, so the label a surface paints over it can
     # change mid-run without moving the rows under it, and a head can carry a
     # tone the rows never had.
-    with vis.views.live(
+    with vis.views.open(
         "Checks",
         [
             vis.ui.table(
@@ -979,12 +979,12 @@ def test_a_live_table_declares_the_groups_its_rows_hang_under():
 )
 def test_a_live_view_names_what_is_wrong_with_it(view):
     with pytest.raises(RuntimeError, match="Invalid live view: .") as raised:
-        vis.views.live(*view)
+        vis.views.open(*view)
     assert "https://" not in str(raised.value)
 
 
 def test_a_node_of_an_unknown_type_opens_as_an_error_card():
-    with vis.views.live("Deploy", [{"id": "now", "type": "sparkline"}]) as view:
+    with vis.views.open("Deploy", [{"id": "now", "type": "sparkline"}]) as view:
         card = view.state()["nodes"][0]
     assert (card["id"], card["type"], card["tone"]) == ("now", "status", "error")
 
@@ -997,7 +997,7 @@ def test_a_live_handle_op_names_the_view_it_cannot_find(op):
 
 
 def test_a_push_at_a_node_the_view_never_declared_is_refused():
-    view = vis.views.live("Deploy", [vis.ui.status("now", "waiting")])
+    view = vis.views.open("Deploy", [vis.ui.status("now", "waiting")])
     envelope = {
         "op": "patch",
         "view_id": view.view_id,
@@ -1009,7 +1009,7 @@ def test_a_push_at_a_node_the_view_never_declared_is_refused():
 
 
 def test_a_view_may_answer_the_model_with_an_optimized_string():
-    view = vis.views.live("Scan", [vis.ui.status("now", "reading")])
+    view = vis.views.open("Scan", [vis.ui.status("now", "reading")])
     result = view.close(
         summary="the durable human-facing ending",
         model_result="Scan complete: 12 files checked, no findings.",
@@ -1020,7 +1020,7 @@ def test_a_view_may_answer_the_model_with_an_optimized_string():
 
 
 def test_a_view_that_ended_answers_its_verdict_rather_than_vanishing():
-    view = vis.views.live("Scan", [vis.ui.status("now", "reading")])
+    view = vis.views.open("Scan", [vis.ui.status("now", "reading")])
     verdict = view.close(reason="interrupted", summary="the human stopped watching")
 
     assert verdict["is_completed"] is False
@@ -1048,7 +1048,7 @@ def test_a_burst_of_pushes_crosses_the_boundary_once_per_window(monkeypatch):
         return serve(envelope_json)
 
     monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.live("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    view = vis.views.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
     view.write("starting")
     # Leading edge: the first sign of life does not wait for a window.
     assert crossed == ["open", "patch"]
@@ -1075,7 +1075,7 @@ def test_an_explicit_batch_crosses_as_one_complete_patch(monkeypatch):
         return serve(envelope_json)
 
     monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.live(
+    view = vis.views.open(
         "CI",
         [
             vis.ui.status("run", "Job A"),
@@ -1119,7 +1119,7 @@ def test_the_first_op_crosses_on_a_freshly_booted_machine(monkeypatch):
         return serve(envelope_json)
 
     monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.live("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    view = vis.views.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
     view.write("starting")
 
     assert crossed == ["open", "patch"]
@@ -1137,7 +1137,7 @@ def test_a_nap_answers_a_surface_the_moment_it_touches_the_view(monkeypatch):
     # for details the extension already had.
     recorder = vis.testing.LiveRecorder(vis._host)
     monkeypatch.setattr(vis, "_host", recorder)
-    view = vis.views.live(
+    view = vis.views.open(
         "CI",
         [
             vis.ui.table(

@@ -1,6 +1,6 @@
 """Sounds API: the sounds that the gateway machine plays for your turns.
 
-Use `EngineClient.sounds` from the SDK, or `vis.sounds` inside an extension. Both
+Use `EngineClient.sounds` from the SDK. The methods
 change the same machine settings that Settings > Sounds shows in the Companion app and
 the TUI, so a change from one place shows in all of them.
 
@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import cached_property
+from typing import Any
 
-from ._client import ProtocolError
-
-if TYPE_CHECKING:
-    from ._client import EngineClient
+from ._client import EngineClient, ProtocolError
 
 SLOTS = ("finish", "input", "error")
 """The slots of a preset, in the order that settings show them."""
@@ -113,6 +111,64 @@ def _custom_wire(preset: SoundPreset) -> dict[str, Any]:
     }
 
 
+class SoundPresets:
+    """Save or delete presets of the gateway."""
+
+    def __init__(self, sounds: Sounds) -> None:
+        self._sounds = sounds
+
+    def save(
+        self,
+        name: str,
+        *,
+        finish: str | os.PathLike[str] | None = SILENT,
+        input: str | os.PathLike[str] | None = SILENT,
+        error: str | os.PathLike[str] | None = SILENT,
+        activate: bool = False,
+    ) -> SoundSettings:
+        """Save your own preset, or replace the saved preset with this name.
+
+        Each slot takes a file path on the gateway machine, the name of a built-in
+        preset for its sound, or `""` or None for no sound. The gateway refuses a path
+        that names no file, and then saves nothing. With `activate`, the preset plays
+        from now on.
+        """
+        name = _name(name)
+        if type(activate) is not bool:
+            raise TypeError("activate must be a bool")
+        preset = SoundPreset(
+            name=name,
+            finish=_slot_value("finish", finish),
+            input=_slot_value("input", input),
+            error=_slot_value("error", error),
+        )
+        current = self._sounds.get()
+        existing = _find(current.presets, name)
+        if existing is not None and existing.is_builtin:
+            raise ValueError(f"a built-in preset is already called {existing.name}")
+        custom = tuple(preset if p is existing else p for p in current.custom) + (
+            () if existing else (preset,)
+        )
+        replaced = existing is not None and _folded(current.active) == _folded(name)
+        self._sounds._write(name if activate or replaced else current.active, custom)
+        return self._sounds.get()
+
+    def delete(self, name: str) -> SoundSettings:
+        """Delete your own preset. When it was active, the first built-in preset plays."""
+        current = self._sounds.get()
+        existing = _find(current.custom, _name(name))
+        if existing is None:
+            raise ValueError(f"no saved preset is called {name.strip()}")
+        builtin = [p for p in current.presets if p.is_builtin]
+        active = current.active
+        if _folded(active) == _folded(existing.name):
+            active = builtin[0].name if builtin else ""
+        self._sounds._write(
+            active, tuple(p for p in current.custom if p is not existing)
+        )
+        return self._sounds.get()
+
+
 class Sounds:
     """Read and change the sounds that the gateway machine plays."""
 
@@ -177,54 +233,10 @@ class Sounds:
             self._write(chosen.name, current.custom)
         return self.get()
 
-    def save_preset(
-        self,
-        name: str,
-        *,
-        finish: str | os.PathLike[str] | None = SILENT,
-        input: str | os.PathLike[str] | None = SILENT,
-        error: str | os.PathLike[str] | None = SILENT,
-        activate: bool = False,
-    ) -> SoundSettings:
-        """Save your own preset, or replace the saved preset with this name.
-
-        Each slot takes a file path on the gateway machine, the name of a built-in
-        preset for its sound, or `""` or None for no sound. The gateway refuses a path
-        that names no file, and then saves nothing. With `activate`, the preset plays
-        from now on.
-        """
-        name = _name(name)
-        if type(activate) is not bool:
-            raise TypeError("activate must be a bool")
-        preset = SoundPreset(
-            name=name,
-            finish=_slot_value("finish", finish),
-            input=_slot_value("input", input),
-            error=_slot_value("error", error),
-        )
-        current = self.get()
-        existing = _find(current.presets, name)
-        if existing is not None and existing.is_builtin:
-            raise ValueError(f"a built-in preset is already called {existing.name}")
-        custom = tuple(preset if p is existing else p for p in current.custom) + (
-            () if existing else (preset,)
-        )
-        replaced = existing is not None and _folded(current.active) == _folded(name)
-        self._write(name if activate or replaced else current.active, custom)
-        return self.get()
-
-    def delete_preset(self, name: str) -> SoundSettings:
-        """Delete your own preset. When it was active, the first built-in preset plays."""
-        current = self.get()
-        existing = _find(current.custom, _name(name))
-        if existing is None:
-            raise ValueError(f"no saved preset is called {name.strip()}")
-        builtin = [p for p in current.presets if p.is_builtin]
-        active = current.active
-        if _folded(active) == _folded(existing.name):
-            active = builtin[0].name if builtin else ""
-        self._write(active, tuple(p for p in current.custom if p is not existing))
-        return self.get()
+    @cached_property
+    def presets(self) -> SoundPresets:
+        """Get the saved sound presets."""
+        return SoundPresets(self)
 
     def preview(self, slot: str, value: str | os.PathLike[str] | None) -> bool:
         """Play one slot value on the gateway machine now, without a save.

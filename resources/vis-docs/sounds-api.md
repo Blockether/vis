@@ -10,8 +10,7 @@ requests, select **HTTP** at the top of the page.
 
 - **A setup script must turn on sounds.** [Turn on sounds and choose a
   preset](#turn-on-sounds-and-choose-a-preset) with one call.
-- **An extension must use its own sound files.** [Save your own preset](#save-your-own-preset)
-  with `vis.sounds` in the extension.
+- **The gateway has sound files that you want to use.** [Save your own preset](#save-your-own-preset).
 - **A tool must play a sound before a person saves it.** [Preview a sound](#preview-a-sound).
 - **A tool must show the current sounds.** [Read the presets](#read-the-presets).
 
@@ -22,8 +21,7 @@ To learn which events play a sound and where the sound plays, read [Sounds](soun
 <div data-variant="python">
 
 Connect a `GatewayClient` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. Inside an
-extension, `vis.sounds` is the same API.
+task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. Extensions cannot read or change gateway sound settings.
 
 </div>
 
@@ -44,8 +42,8 @@ examples use it.
 |---|---|---|
 | Read the presets | `client.sounds.get()` | `client.routes.get_setting(id)` |
 | Turn on sounds or choose a preset | `client.sounds.set(...)` | `client.routes.post_settings(body=...)` |
-| Save your own preset | `client.sounds.save_preset(...)` | `client.routes.post_settings(body=...)` |
-| Delete your own preset | `client.sounds.delete_preset(name)` | `client.routes.post_settings(body=...)` |
+| Save your own preset | `client.sounds.presets.save(...)` | `client.routes.post_settings(body=...)` |
+| Delete your own preset | `client.sounds.presets.delete(name)` | `client.routes.post_settings(body=...)` |
 | Preview a sound | `client.sounds.preview(slot, value)` | `client.routes.post_setting_preview(id, body=...)` |
 
 </div>
@@ -131,7 +129,7 @@ The value replaces all presets. Send your `custom` presets again with each chang
 ```python
 from pathlib import Path
 
-sounds = client.sounds.save_preset(
+sounds = client.sounds.presets.save(
     "My mix",
     finish="glass",
     input=Path("~/Sounds/question.wav"),
@@ -139,10 +137,10 @@ sounds = client.sounds.save_preset(
     activate=True,
 )
 print(sounds.preset)
-client.sounds.delete_preset("My mix")
+client.sounds.presets.delete("My mix")
 ```
 
-`save_preset()` replaces a preset that has the same name. `None` or an empty value plays no sound
+`presets.save()` replaces a preset that has the same name. `None` or an empty value plays no sound
 in that slot. After you delete the active preset, the first built-in preset plays.
 
 </div>

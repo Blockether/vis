@@ -132,6 +132,31 @@ def wrong(session: Session) -> None:
 _HARBOR_MODULES = ("agent.py", "check.py", "environment.py", "judge.py")
 
 
+_EXTENSION_FIXTURE = """from typing import assert_type
+
+import blockether.vis.extension as vis
+from blockether.vis.engine import ExtensionSession, Model
+
+
+def build(keys: list[str]) -> None:
+    vis.ui.canvas("items", selected_ids=keys)
+
+
+def bound(session_id: str) -> ExtensionSession:
+    assert_type(vis.session, ExtensionSession)
+    assert_type(vis.models.list(), tuple[Model, ...])
+    assert_type(vis.sessions.handle(session_id=session_id), ExtensionSession)
+    return vis.session
+
+
+def forbidden() -> None:
+    vis.sounds.get()
+    vis.models.limits("provider")
+    vis.session.views.list_inputs()
+    vis.session.group.clear()
+"""
+
+
 def _pyright(tmp_path, *targets, ignore=(), mode="standard"):
     config = tmp_path / "pyrightconfig.json"
     settings = {"typeCheckingMode": mode, "pythonVersion": "3.12"}
@@ -228,10 +253,28 @@ def test_event_streams_have_known_types_under_pyright_strict(tmp_path):
     ], result.stdout
 
 
+def test_extension_types_match_host_capabilities(tmp_path):
+    fixture = tmp_path / "extension_calls.py"
+    fixture.write_text(_EXTENSION_FIXTURE)
+    result = _pyright(tmp_path, fixture)
+    diagnostics = json.loads(result.stdout)["generalDiagnostics"]
+    lines = _EXTENSION_FIXTURE.splitlines()
+    assert [item["range"]["start"]["line"] for item in diagnostics] == [
+        lines.index(call)
+        for call in (
+            "    vis.sounds.get()",
+            '    vis.models.limits("provider")',
+            "    vis.session.views.list_inputs()",
+            "    vis.session.group.clear()",
+        )
+    ], result.stdout
+    assert all(item["rule"] == "reportAttributeAccessIssue" for item in diagnostics)
+
+
 # A raw decoder and a local file manifest have no route schema to name.
 _UNTYPED_RETURNS = {
     ("Response", "json"): "It decodes any JSON body; the route methods name its type.",
-    ("Sessions", "snapshot"): "It reads the manifest of a local file.",
+    ("_Sessions", "snapshot_manifest"): "It reads the manifest of a local file.",
 }
 
 
@@ -244,7 +287,8 @@ def test_public_client_methods_return_known_types():
         node
         for name in ("_client.py", "_routes.py")
         for node in ast.walk(ast.parse((engine / name).read_text(encoding="utf-8")))
-        if isinstance(node, ast.ClassDef) and not node.name.startswith("_")
+        if isinstance(node, ast.ClassDef)
+        and (not node.name.startswith("_") or node.name == "_Sessions")
     ]
     assert "Routes" in {node.name for node in classes}
     untyped = set()

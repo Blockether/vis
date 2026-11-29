@@ -9,6 +9,7 @@ means that a submitted mutation was rolled back.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import gzip
 import http.client
 import ipaddress
@@ -49,6 +50,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from blockether.vis._contracts import definition, schema, validate
+from blockether.vis._wire import _LazyModule
 from blockether.vis.activity import ActivityProjection
 from blockether.vis.engine import _proxy, _types
 from blockether.vis.engine._groups import SessionGroup
@@ -63,14 +65,17 @@ from blockether.vis.engine._views import (
     ViewEvent,
 )
 
-if TYPE_CHECKING:
-    from blockether.vis.extension import LiveAttachment, LiveEvent
+from . import _agent
 
-    from ._agent import ResponseModel
-    from ._council import Council
-    from ._sounds import Sounds
-    from ._speech import Speech
+if TYPE_CHECKING:
+    from blockether.vis import extension as _extension
+
+    from . import _council, _sounds, _speech
+
+if TYPE_CHECKING:
     from ._types import StreamEvent
+else:
+    _extension = _LazyModule("blockether.vis.extension")
 
 
 class _ResponseHeaders(Protocol):
@@ -564,7 +569,7 @@ class EngineClient(ABC):
     Applications normally choose `blockether.vis.engine.StdioEngineClient`,
     `blockether.vis.engine.HttpLocalEngineClient` or
     `blockether.vis.engine.GatewayClient`, then use `sessions.create` to start a
-    conversation or `sessions.get` to attach to an existing session ID. `Agent` wraps
+    conversation or `sessions.handle` to attach to an existing session ID. `Agent` wraps
     this API when you only need one conversation.
 
     `routes` gives one method for each lower-level gateway route. Their `body`
@@ -741,7 +746,7 @@ class EngineClient(ABC):
 
     @cached_property
     def sessions(self) -> Sessions:
-        """Return the `Sessions` API: create, get, list, inspect and restore sessions."""
+        """Return the `Sessions` API: create, handle, list, inspect and restore sessions."""
         return Sessions(self)
 
     @cached_property
@@ -775,14 +780,14 @@ class EngineClient(ABC):
         return MachineName(self)
 
     @property
-    def speech(self) -> Speech:
+    def speech(self) -> _speech.Speech:
         """Return the `Speech` API: voices, synthesis and transcription."""
         from ._speech import Speech
 
         return Speech(self)
 
     @property
-    def sounds(self) -> Sounds:
+    def sounds(self) -> _sounds.Sounds:
         """Return the `Sounds` API: the sounds that the gateway machine plays."""
         from ._sounds import Sounds
 
@@ -793,24 +798,22 @@ class EngineClient(ABC):
         """Return the `Routes` API: one method for each gateway route."""
         return Routes(self)
 
-    def _session(self, sid: str) -> Session:
+    def _session(self, session_id: str) -> Session:
         """Return a lightweight handle for an existing session ID.
 
         This does not fetch or validate the remote session. Use `Session.read`
         to get its state. That request reports a missing session. The handle
         borrows this client and does not own its lifetime.
         """
-        return Session(self, sid)
+        return Session(self, session_id)
 
-    def _bound_session(self, call: str) -> str:
-        """The bound session of an extension. A gateway client has none."""
-        raise ValueError(f"client.sessions.{call} needs a session ID")
-
-    def _inspect_session(self, sid: str | None, query: dict) -> _types.SessionInspect:
-        """Read the inspection record of session `sid` through the gateway route."""
-        if sid is None:
+    def _inspect_session(
+        self, session_id: str | None, query: dict
+    ) -> _types.SessionInspect:
+        """Read the inspection record of session `session_id` through the gateway route."""
+        if session_id is None:
             raise ValueError("client.sessions.inspect needs a session ID")
-        return self.routes.get_session_inspect(sid, query=query)
+        return self.routes.get_session_inspect(session_id, query=query)
 
     def _session_create_timeout(self, timeout: float | None) -> float | None:
         """Wait for the first extension load of a project, which a fast request outlives."""
@@ -837,8 +840,10 @@ class EngineClient(ABC):
         return JobEvents(self, route, job_id, event_name, snapshot=snapshot, **options)
 
     @staticmethod
-    def _job_route(kind: str, job_id: str, sid: str | None = None) -> str:
-        prefix = f"/v1/sessions/{_segment(sid)}" if sid is not None else "/v1"
+    def _job_route(kind: str, job_id: str, session_id: str | None = None) -> str:
+        prefix = (
+            f"/v1/sessions/{_segment(session_id)}" if session_id is not None else "/v1"
+        )
         return f"{prefix}/{kind}/jobs/{_segment(job_id)}/events"
 
 
@@ -849,25 +854,32 @@ class _ClientNamespace:
         self._client = client
 
 
-class Sessions(_ClientNamespace):
+_SessionT = TypeVar("_SessionT", bound="ExtensionSession")
+
+
+class _Sessions(_ClientNamespace, Generic[_SessionT]):
     """The sessions of the gateway that one client talks to.
 
     Get it from `EngineClient.sessions`. `create` starts a conversation and
-    `get` attaches to a session ID. Both return a `Session` handle. `list`
+    `handle` constructs a handle for a session ID. Both return a `Session` handle. `list`
     returns one page of session rows and `inspect` reads the record of one
-    session. `restore` loads a snapshot that `export` made.
+    session. `restore` loads a snapshot that `Session.export` made.
     """
 
-    def get(self, sid: str) -> Session:
+    def handle(self, session_id: str) -> _SessionT:
         """Return a lightweight handle for an existing session ID.
 
         This does not fetch or validate the remote session. Use `Session.read`
         to get its state. That request reports a missing session. The handle
         borrows the client and does not own its lifetime.
         """
-        return self._client._session(sid)
+        return self._make_handle(session_id)
 
-    def options(self, project: str | PathLike[str] = ".") -> SessionOptions:
+    @abstractmethod
+    def _make_handle(self, session_id: str) -> _SessionT:
+        """Construct a handle for this client."""
+
+    def options(self, project: str | PathLike[str]) -> SessionOptions:
         """Validate a project and return its wire-ready session creation options."""
         return self._client._session_options(project)
 
@@ -879,7 +891,7 @@ class Sessions(_ClientNamespace):
         group: SessionGroup | str | None = None,
         timeout: float | None = None,
         **options: object,
-    ) -> Session:
+    ) -> _SessionT:
         """Create a conversation and return a `Session` handle.
 
         Args:
@@ -897,7 +909,7 @@ class Sessions(_ClientNamespace):
                 applies local and gateway path rules and channel defaults
                 correctly.
 
-        This sends a creation request immediately. Unlike `get`, it creates
+        This sends a creation request immediately. Unlike `handle`, it creates
         a new record. To attach to it later, use the returned handle's `id`.
         """
         if (provider is None) != (model is None):
@@ -912,14 +924,7 @@ class Sessions(_ClientNamespace):
             body=options,
             timeout=self._client._session_create_timeout(timeout),
         ).json()
-        return self.get(_field(data, "id", str))
-
-    def export(self, sid: str | None = None) -> bytes:
-        """Export the session `sid` as one snapshot, as `Session.export` does.
-
-        Only an extension can omit `sid`: it then exports its bound session.
-        """
-        return self.get(sid or self._client._bound_session("export")).export()
+        return self.handle(_field(data, "id", str))
 
     def restore(
         self,
@@ -929,7 +934,7 @@ class Sessions(_ClientNamespace):
         group_id: str | None = None,
         key: str | None = None,
         timeout: float | None = None,
-    ) -> Session:
+    ) -> _SessionT:
         """Restore a session snapshot as a new session and return its handle.
 
         Args:
@@ -944,7 +949,7 @@ class Sessions(_ClientNamespace):
 
         Each restored session and child gets a new ID. Your own permissions apply,
         not the permissions in the snapshot. A child that was running fails, so you
-        can resume it. Read the manifest first with `snapshot`.
+        can resume it. Read the manifest first with `snapshot_manifest`.
         """
         query = {
             name: value
@@ -954,10 +959,10 @@ class Sessions(_ClientNamespace):
         reply = self._client.routes.post_sessions_import(
             query=query, timeout=timeout, content=data
         )
-        return self.get(_field(reply, "id", str))
+        return self.handle(_field(reply, "id", str))
 
     @staticmethod
-    def snapshot(data: bytes) -> dict[str, JSONValue]:
+    def snapshot_manifest(data: bytes) -> dict[str, JSONValue]:
         """Read the manifest of session snapshot `data` without a gateway request.
 
         The manifest gives `format_version`, `vis_version`, `created_at`,
@@ -983,7 +988,7 @@ class Sessions(_ClientNamespace):
 
     def inspect(
         self,
-        sid: str | None = None,
+        session_id: str | None = None,
         *,
         view: str = "index",
         turn: int | None = None,
@@ -996,7 +1001,7 @@ class Sessions(_ClientNamespace):
         """Read the stored record of one session for diagnostics.
 
         Args:
-            sid: The session ID. An extension can also give a unique prefix or a
+            session_id: The session ID. An extension can also give a unique prefix or a
                 copied `vis_session_id#<uuid>` marker, or omit it for its bound session.
             view: `index` (the default), `blocks`, `diagnosis`, `usage`,
                 `council`, `events` or `full`.
@@ -1024,7 +1029,7 @@ class Sessions(_ClientNamespace):
             )
             if value is not None
         }
-        return self._client._inspect_session(sid, query)
+        return self._client._inspect_session(session_id, query)
 
     def list(
         self,
@@ -1058,27 +1063,18 @@ class Sessions(_ClientNamespace):
         return self._client.routes.get_sessions_search(query={**query, "q": search})
 
 
-class Models(_ClientNamespace):
+class Sessions(_Sessions["Session"]):
+    """The sessions of a gateway or local client."""
+
+    def _make_handle(self, session_id: str) -> Session:
+        return self._client._session(session_id)
+
+
+class ExtensionModels(_ClientNamespace):
     """The models that the gateway serves.
 
     Get it from `EngineClient.models`.
     """
-
-    def limits(
-        self, provider: str, *, timeout: float | None = None
-    ) -> _types.ProviderReport | None:
-        """Return the current limits report of one provider.
-
-        Use it to refresh the `Model.limits` of that provider's models. The
-        report follows the provider limits schema. A failed read gives an
-        error report, not an exception.
-        """
-        answer = self._client.routes.get_provider_limits(provider, timeout=timeout)
-        report = answer.get("report") if isinstance(answer, dict) else None
-        if not isinstance(report, dict):
-            raise ProtocolError("provider limits must be an object")
-        validate("provider", "report", report)
-        return report
 
     def list(
         self,
@@ -1106,6 +1102,26 @@ class Models(_ClientNamespace):
             if (provider is None or model.provider == provider)
             and (is_available is None or model.is_available is is_available)
         )
+
+
+class Models(ExtensionModels):
+    """The gateway models and provider limits of a client."""
+
+    def limits(
+        self, provider: str, *, timeout: float | None = None
+    ) -> _types.ProviderReport:
+        """Return the current limits report of one provider.
+
+        Use it to refresh the `Model.limits` of that provider's models. The
+        report follows the provider limits schema. A failed read gives an
+        error report, not an exception.
+        """
+        answer = self._client.routes.get_provider_limits(provider, timeout=timeout)
+        report = answer.get("report") if isinstance(answer, dict) else None
+        if not isinstance(report, dict):
+            raise ProtocolError("provider limits must be an object")
+        validate("provider", "report", report)
+        return report
 
 
 class Groups(_ClientNamespace):
@@ -1212,7 +1228,7 @@ class Groups(_ClientNamespace):
         root: str | None = None,
         project_id: str | None = None,
         archived: str = "exclude",
-    ) -> list[SessionGroup]:
+    ) -> builtins.list[SessionGroup]:
         """List the session groups of one project, newest activity first.
 
         Name the project with `root`, its folder on the gateway machine, or with
@@ -1254,8 +1270,8 @@ class Apps(_ClientNamespace):
         app: Mapping[str, object],
         *,
         owner: str,
-        on_event: Callable[[LiveEvent], object] | None = None,
-    ) -> LiveAttachment:
+        on_event: Callable[[_extension.LiveEvent], object] | None = None,
+    ) -> _extension.LiveAttachment:
         """Open or adopt a global app as owner program `owner`.
 
         A global app belongs to no session; people open it from the global apps
@@ -1280,7 +1296,7 @@ class Apps(_ClientNamespace):
             app, door=_AppDoor(self._client, owner), on_event=on_event
         )
 
-    def list(self, archived: bool = False) -> list[LiveViewRecord]:
+    def list(self, archived: bool = False) -> builtins.list[LiveViewRecord]:
         """Read the global apps, oldest first, as typed `LiveViewRecord` records.
 
         A closed app stays listed. `archived=True` lists only the archived apps.
@@ -1366,7 +1382,7 @@ class AgentName(_ClientNamespace):
     Get it from `EngineClient.agent`.
     """
 
-    def name(self) -> str:
+    def get(self) -> str:
         """Return the name that the gateway gives to the agent.
 
         This is the name for a session without a project name. The environment
@@ -1377,7 +1393,7 @@ class AgentName(_ClientNamespace):
             self._client.routes.get_setting("agent_name", query={"scope": "global"})
         )
 
-    def rename(self, name: str, *, locked: bool | None = None) -> str:
+    def set(self, name: str, *, locked: bool | None = None) -> str:
         """Save the agent name of the gateway and return the name in effect.
 
         `locked=True` also locks the name: it is then the only name of the
@@ -1408,7 +1424,7 @@ class MachineName(_ClientNamespace):
     Get it from `EngineClient.machine`.
     """
 
-    def name(self) -> str | None:
+    def get(self) -> str | None:
         """Return the name of the gateway machine, or None when it has no name.
 
         Clients show this name for the machine in place of the host of its URL.
@@ -1419,7 +1435,7 @@ class MachineName(_ClientNamespace):
             self._client.routes.get_setting("machine_name", query={"scope": "global"})
         )
 
-    def rename(self, name: str | None) -> str | None:
+    def set(self, name: str) -> str | None:
         """Save the name of the gateway machine and return the name in effect.
 
         None or a blank name removes the saved name. The gateway refuses a name
@@ -1427,14 +1443,21 @@ class MachineName(_ClientNamespace):
         `VIS_MACHINE_NAME` is set on the gateway, the answer is still the name
         from that variable: the saved name applies when the variable is not set.
         """
-        if name is not None and not isinstance(name, str):
+        if not isinstance(name, str):
             raise TypeError("a machine name must be text or None")
         body: dict[str, JSONValue] = {"scope": "global", "id": "machine_name"}
-        if name is None or not name.strip():
-            body["action"] = "inherit"
-        else:
-            body.update(action="value", value=name.strip())
+        if not name.strip():
+            raise ValueError("machine name must not be blank; use clear()")
+        body.update(action="value", value=name.strip())
         return _machine_name(self._client.routes.post_settings(body=body))
+
+    def clear(self) -> str | None:
+        """Remove the saved machine name and return the name in effect."""
+        return _machine_name(
+            self._client.routes.post_settings(
+                body={"scope": "global", "id": "machine_name", "action": "inherit"}
+            )
+        )
 
 
 class _UploadStream:
@@ -1798,15 +1821,14 @@ class GatewayClient(EngineClient):
 
 
 @dataclass(frozen=True, slots=True)
-class Session:
+class ExtensionSession:
     """A conversation handle bound to one client and session ID.
 
-    Get it from `Agent.session`, `Sessions.create` or `Sessions.get`. Constructing a handle does not read the session.
+    Get it from `vis.session` or `vis.sessions`. Constructing a handle does not read the session.
     The handle borrows the client. Keep the client open while you use the handle.
 
     Use `send` for a new turn and `turns` for history. `read` fetches the
-    current session state. `events` follows progress. `views` lets your
-    application handle pending human input. `transcript`, `artifacts` and
+    current session state. `events` follows progress. `transcript`, `artifacts` and
     `attachments` cover content exchange. `council` binds
     messaging and managed-agent controls to this conversation.
 
@@ -1816,14 +1838,14 @@ class Session:
     mutations.
     """
 
-    client: EngineClient
+    _client: EngineClient
     id: str
 
     def _call(
         self, method: str, suffix: str = "", **kwargs: Unpack[_SessionRequestOptions]
     ) -> Any:
         path = {"sid": self.id, **kwargs.pop("path", {})}
-        response = self.client._request(
+        response = self._client._request(
             method,
             "/v1/sessions/:sid" + suffix,
             path=path,
@@ -1842,26 +1864,11 @@ class Session:
         return SessionModelChoice(self)
 
     @property
-    def views(self) -> SessionViews:
-        """Return the `SessionViews` API: the live Views and apps of this session."""
-        return SessionViews(self)
+    def group(self) -> ExtensionGroupChoice:
+        """Read the group of this session."""
+        return ExtensionGroupChoice(self)
 
-    @property
-    def keybindings(self) -> SessionKeybindings:
-        """Return the `SessionKeybindings` API: the key bindings of this session."""
-        return SessionKeybindings(self)
-
-    @property
-    def group(self) -> SessionGroupChoice:
-        """Return the `SessionGroupChoice` API: the session group of this session."""
-        return SessionGroupChoice(self)
-
-    @property
-    def speech(self) -> SessionSpeech:
-        """Return the `SessionSpeech` API: the speech job events of this session."""
-        return SessionSpeech(self)
-
-    def council(self, *, group_id: str | None = None) -> Council:
+    def council(self, *, group_id: str | None = None) -> _council.Council:
         """Bind communication to the current run without blocking session-only controls.
 
         Disabled or unavailable Council groups are reported when you use
@@ -1889,7 +1896,7 @@ class Session:
         Pending application-owned tool calls are serviced on the calling thread
         before fetching state. This is a fresh read, not a cached snapshot.
         """
-        self.client._pump_client_extensions(self.id)
+        self._client._pump_client_extensions(self.id)
         return self._call("GET")
 
     def update(self, **fields: object) -> _types.SessionRecord:
@@ -1901,13 +1908,13 @@ class Session:
         return self._call("PATCH", body=fields)
 
     def delete(self) -> None:
-        """Ask the engine to delete this conversation and return its response.
+        """Ask the engine to delete this conversation.
 
         This is a destructive session operation, not a connection close. It does
         not undo changes already made to project files. Do not use this handle
         for further conversation requests after successful deletion.
         """
-        return self._call("DELETE")
+        self._call("DELETE")
 
     def turns(
         self, **query: str | int | float | bool | None
@@ -1928,7 +1935,7 @@ class Session:
         suffixes = {"json": "", "markdown": ".md", "html": ".html"}
         if format not in suffixes:
             raise ValueError("transcript format must be json, markdown or html")
-        return self.client._request(
+        return self._client._request(
             "GET",
             "/v1/sessions/:sid/transcript" + suffixes[format],
             path={"sid": self.id},
@@ -1954,7 +1961,12 @@ class Session:
         return ids
 
     def goal(
-        self, objective: str, *, iteration_budget: int | None = None, **options: Any
+        self,
+        objective: str,
+        *,
+        iteration_budget: int | None = None,
+        idempotency_key: str | None = None,
+        **options: object,
     ) -> Turn:
         """Submit an explicit goal through /goal and return its execution Turn.
 
@@ -1991,7 +2003,11 @@ class Session:
                 "Use iteration_budget; goal budgets count iterations, not tokens"
             )
         budget = f"--budget {iteration_budget} " if iteration_budget is not None else ""
-        return self.send(f"/goal {budget}-- {objective.strip()}", **options)
+        return self.send(
+            f"/goal {budget}-- {objective.strip()}",
+            idempotency_key=idempotency_key,
+            **options,
+        )
 
     def send(
         self,
@@ -2035,7 +2051,8 @@ class Session:
         *,
         timeout: float = 300,
         response_model: None = None,
-        **options: Any,
+        max_corrections: int = 2,
+        **options: object,
     ) -> _types.TurnRecord: ...
 
     @overload
@@ -2043,21 +2060,21 @@ class Session:
         self,
         request: str,
         *,
-        response_model: type[ResponseModel],
+        response_model: type[_agent.ResponseModel],
         timeout: float = 300,
         max_corrections: int = 2,
         **options: object,
-    ) -> ResponseModel: ...
+    ) -> _agent.ResponseModel: ...
 
     def run(
         self,
         request: str,
         *,
         timeout: float = 300,
-        response_model: type[ResponseModel] | None = None,
+        response_model: type[_agent.ResponseModel] | None = None,
         max_corrections: int = 2,
         **options: object,
-    ) -> _types.TurnRecord | ResponseModel:
+    ) -> _types.TurnRecord | _agent.ResponseModel:
         """Submit a request and wait for its result, as `Agent.run` does.
 
         Without `response_model`, return the turn dictionary in contract form.
@@ -2076,7 +2093,7 @@ class Session:
             options=options,
         )
 
-    def fork(self, through_turn_id: str | None = None) -> Session:
+    def fork(self, through_turn_id: str | None = None) -> Self:
         """Copy this conversation into a new independent session and return it.
 
         The fork holds every turn through `through_turn_id`, or through the last
@@ -2084,8 +2101,8 @@ class Session:
         """
         body = {} if through_turn_id is None else {"through_turn_id": through_turn_id}
         data = self._call("POST", "/forks", body=body)
-        return self.client.sessions.get(
-            _field(_field(data, "session", dict), "id", str)
+        return type(self)(
+            self._client, _field(_field(data, "session", dict), "id", str)
         )
 
     def export(self) -> bytes:
@@ -2097,7 +2114,7 @@ class Session:
         provider credentials or workspace files. The `session_snapshot_limit`
         setting limits its size.
         """
-        return self.client.routes.get_session_snapshot(self.id).content
+        return self._client.routes.get_session_snapshot(self.id).content
 
     def events(
         self,
@@ -2140,10 +2157,48 @@ class Session:
             "retry_delay": retry_delay,
             "idle_timeout": idle_timeout,
         }
-        extensions = self.client._client_extensions.get(self.id)
+        extensions = self._client._client_extensions.get(self.id)
         if extensions is not None and extensions.manifest:
             return _SessionPollingEvents(self, **options)
         return Events(self, **options)
+
+
+class Session(ExtensionSession):
+    """A session of a gateway or local client.
+
+    Get it from `Agent.session`, `Sessions.create`, or `Sessions.handle`. Use
+    `views` for pending human input and `speech` for session speech events.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, client: EngineClient, id: str) -> None:
+        super().__init__(client, id)
+
+    @property
+    def client(self) -> EngineClient:
+        """Return the client that owns this handle."""
+        return self._client
+
+    @property
+    def views(self) -> SessionViews:
+        """Return the `SessionViews` API: the live Views and apps of this session."""
+        return SessionViews(self)
+
+    @property
+    def keybindings(self) -> SessionKeybindings:
+        """Return the `SessionKeybindings` API: the key bindings of this session."""
+        return SessionKeybindings(self)
+
+    @property
+    def group(self) -> SessionGroupChoice:
+        """Return the `SessionGroupChoice` API: the session group of this session."""
+        return SessionGroupChoice(self)
+
+    @property
+    def speech(self) -> SessionSpeech:
+        """Return the `SessionSpeech` API: the speech job events of this session."""
+        return SessionSpeech(self)
 
 
 class _SessionNamespace:
@@ -2151,7 +2206,7 @@ class _SessionNamespace:
 
     __slots__ = ("_session",)
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: ExtensionSession) -> None:
         self._session = session
 
 
@@ -2181,13 +2236,13 @@ class SessionAttachments(_SessionNamespace):
         """Download one persisted iteration attachment without decoding binary data."""
         if type(index) is not int or index < 0:
             raise ValueError("attachment index must be a nonnegative integer")
-        return self._session.client._request(
+        return self._session._client._request(
             "GET",
             "/v1/sessions/:sid/iterations/:iid/attachments/:idx",
             path={"sid": self._session.id, "iid": iteration_id, "idx": index},
         )
 
-    def list(self, turns: Any = None) -> list[Attachment]:
+    def list(self, turns: Any = None) -> builtins.list[Attachment]:
         """List the files that the agent attached, oldest turn first.
 
         Without `turns`, the list covers the whole conversation. `turns` is one
@@ -2222,15 +2277,24 @@ class SessionModelChoice(_SessionNamespace):
         """Read the model of the next turn: the pin, else the default pair."""
         return SessionModel.from_wire(self._session._call("GET", "/model"))
 
-    def set(self, provider: str | None, model: str | None) -> SessionModel:
-        """Pin the provider and model of the next turns, or clear the pin with None.
+    def set(self, provider: str, model: str) -> SessionModel:
+        """Pin the provider and model of the next turns.
 
         Get the names from `Models.list`. The gateway refuses a provider
         that it does not serve. A running or queued turn keeps its model. A model
         request can cost money; `Model.pricing` gives the rates.
         """
-        if (provider is None) != (model is None):
-            raise ValueError("provider and model must be given together")
+        if not isinstance(provider, str) or not isinstance(model, str):
+            raise TypeError(
+                "provider and model must be text; use clear() to remove the pin"
+            )
+        return self._set(provider, model)
+
+    def clear(self) -> SessionModel:
+        """Remove the model pin and return the default pair."""
+        return self._set(None, None)
+
+    def _set(self, provider: str | None, model: str | None) -> SessionModel:
         return SessionModel.from_wire(
             self._session._call(
                 "PATCH", "/model", body={"provider": provider, "model": model}
@@ -2241,16 +2305,16 @@ class SessionModelChoice(_SessionNamespace):
 class SessionViews(_SessionNamespace):
     """The live Views and apps of one session.
 
-    Get it from `Session.views`. `inputs` and `answer` handle pending human
+    Get it from `Session.views`. `list_inputs` and `reply` handle pending human
     input. `attach` opens an app that your program owns.
     """
 
     __slots__ = ()
 
-    def inputs(self) -> list[InputViewRecord]:
+    def list_inputs(self) -> builtins.list[InputViewRecord]:
         """Read pending input requests as typed `InputViewRecord` records.
 
-        Use their view IDs with `answer` to submit values. An empty list means no
+        Use their view IDs with `reply` to submit values. An empty list means no
         input requests were returned in this snapshot.
         """
         data = _field(self._session._call("GET", "/views/input"), "requests", list)
@@ -2281,7 +2345,7 @@ class SessionViews(_SessionNamespace):
 
         `values` supplies the action-specific fields of the operator action
         schema. The request is validated before submission. For the common case
-        of submitting input values, use `answer`. A refused action returns
+        of submitting input values, use `reply`. A refused action returns
         `is_accepted: false` and a `reason`, such as `stale_revision`. A conflict
         can also return the current `seq` or `revision` for a retry.
         """
@@ -2294,23 +2358,23 @@ class SessionViews(_SessionNamespace):
             body=body,
         )
 
-    def answer(
+    def reply(
         self, view_id: str, values: Mapping[str, JSONValue]
     ) -> _types.ViewOutcome:
         """Submit input values to a view, returning the engine's response.
 
-        Pass a view ID from `inputs` and values matching that input request.
+        Pass a view ID from `list_inputs` and values matching that input request.
         This is shorthand for `action(view_id, "submit", values=values)`.
         """
-        return self._session.views.action(view_id, "submit", values=values)
+        return self.action(view_id, "submit", values=values)
 
     def attach(
         self,
         app: Mapping[str, object],
         *,
         owner: str,
-        on_event: Callable[[LiveEvent], object] | None = None,
-    ) -> LiveAttachment:
+        on_event: Callable[[_extension.LiveEvent], object] | None = None,
+    ) -> _extension.LiveAttachment:
         """Open or adopt an app in this session as owner program `owner`.
 
         `app` is a `vis.ui.app(...)` declaration or an app attachment row. The
@@ -2331,7 +2395,7 @@ class SessionViews(_SessionNamespace):
 
     def list(
         self, placement: str | None = None, archived: bool = False
-    ) -> list[LiveViewRecord]:
+    ) -> builtins.list[LiveViewRecord]:
         """Read current live views as typed `LiveViewRecord` records.
 
         This fetches a snapshot and does not subscribe to future updates. Use
@@ -2376,7 +2440,7 @@ class SessionKeybindings(_SessionNamespace):
             raise ProtocolError("invalid key binding run result")
         return cast(_types.KeybindingRunResult, dict(answer))
 
-    def list(self) -> list[_types.Keybinding]:
+    def list(self) -> builtins.list[_types.Keybinding]:
         """Read the TUI key bindings that the extensions of this session declare.
 
         Each binding has `key`, `extension` and `command` with `label` and
@@ -2387,7 +2451,7 @@ class SessionKeybindings(_SessionNamespace):
         return list(_field(answer, "keybindings", list))
 
 
-class SessionGroupChoice(_SessionNamespace):
+class ExtensionGroupChoice(_SessionNamespace):
     """The session group of one session.
 
     Get it from `Session.group`. `EngineClient.groups` lists and changes the
@@ -2400,18 +2464,25 @@ class SessionGroupChoice(_SessionNamespace):
         """Return the ID of the group of this session, or None without a group."""
         return self._session.read().get("group_id")
 
-    def set(self, group: SessionGroup | str | None) -> _types.SessionRecord:
+
+class SessionGroupChoice(ExtensionGroupChoice):
+    """Read or change the group of a client session."""
+
+    __slots__ = ()
+
+    def set(self, group: SessionGroup | str) -> _types.SessionRecord:
         """Put this session in a group and return the session record.
 
-        The session moves to the project of the group. With None, the session
-        leaves its group and stays in its project.
+        The session moves to the project of the group.
         """
-        group_id = None if group is None else _group_id(group)
-        return self._session._call("PUT", "/group", body={"group_id": group_id})
+        return self._set(_group_id(group))
 
     def clear(self) -> _types.SessionRecord:
         """Take this session out of its group. It stays in its project."""
-        return self.set(None)
+        return self._set(None)
+
+    def _set(self, group_id: str | None) -> _types.SessionRecord:
+        return self._session._call("PUT", "/group", body={"group_id": group_id})
 
 
 class SessionSpeech(_SessionNamespace):
@@ -2424,23 +2495,25 @@ class SessionSpeech(_SessionNamespace):
 
     def events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
         """Session-scoped synthesis snapshots. Close never cancels the job."""
-        client, sid = self._session.client, self._session.id
+        client, session_id = self._session._client, self._session.id
         return client._job_events(
-            client._job_route("speech", job_id, sid),
+            client._job_route("speech", job_id, session_id),
             job_id,
             _JOB_EVENTS["synthesize"],
-            lambda: client.routes.get_session_speech_job(sid, job_id),
+            lambda: client.routes.get_session_speech_job(session_id, job_id),
             **options,
         )
 
-    def voice_events(self, job_id: str, **options: Unpack[_StreamOptions]) -> JobEvents:
+    def transcription_events(
+        self, job_id: str, **options: Unpack[_StreamOptions]
+    ) -> JobEvents:
         """Session-scoped transcription snapshots. Close never cancels the job."""
-        client, sid = self._session.client, self._session.id
+        client, session_id = self._session._client, self._session.id
         return client._job_events(
-            client._job_route("voice", job_id, sid),
+            client._job_route("voice", job_id, session_id),
             job_id,
             _JOB_EVENTS["transcribe"],
-            lambda: client.routes.get_session_voice_job(sid, job_id),
+            lambda: client.routes.get_session_voice_job(session_id, job_id),
             **options,
         )
 
@@ -2455,7 +2528,7 @@ class Turn:
     `read`, `wait` or `cancel`.
     """
 
-    session: Session
+    session: ExtensionSession
     id: str
     cursor: int = 0
 
@@ -2465,7 +2538,7 @@ class Turn:
         `timeout` optionally overrides this request's transport deadline in
         seconds. Application-owned callbacks are serviced before reading state.
         """
-        self.session.client._pump_client_extensions(self.session.id)
+        self.session._client._pump_client_extensions(self.session.id)
         return self.session._call(
             "GET", "/turns/:tid", path={"tid": self.id}, timeout=timeout
         )
@@ -2594,7 +2667,7 @@ class Attachment:
     its session and client. Keep that client open while you read.
     """
 
-    session: Session
+    session: ExtensionSession
     turn_id: str
     iteration_id: str
     index: int
@@ -2606,7 +2679,7 @@ class Attachment:
     id: str | None = None
 
     @classmethod
-    def _from(cls, session: Session, row: Any) -> Attachment:
+    def _from(cls, session: ExtensionSession, row: Any) -> Attachment:
         """Build the record from one row of the gateway artifact inventory."""
         filename = row.get("filename") if isinstance(row, dict) else None
         identity = row.get("attachment_id") if isinstance(row, dict) else None
@@ -3048,12 +3121,16 @@ class Events(_EventStream["StreamEvent"]):
     """
 
     def __init__(
-        self, session: Session, *, cursor: int = 0, **options: Unpack[_StreamOptions]
+        self,
+        session: ExtensionSession,
+        *,
+        cursor: int = 0,
+        **options: Unpack[_StreamOptions],
     ) -> None:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("invalid replay cursor")
         self.session, self.cursor = session, cursor
-        super().__init__(session.client, **options)
+        super().__init__(session._client, **options)
 
     def _endpoint(self) -> tuple[str, Query]:
         return "/v1/events", {
@@ -3188,3 +3265,7 @@ class JobEvents(_EventStream[JobEvent]):
 
     def _terminal(self, event: JobEvent) -> bool:
         return event.is_done
+
+
+if not TYPE_CHECKING:
+    from . import _council, _sounds, _speech  # noqa: E402

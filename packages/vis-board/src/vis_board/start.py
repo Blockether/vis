@@ -309,7 +309,7 @@ def start(store, issue_id, plan, *, sessions=None, log=LOG.warning):
     sessions = sessions or vis.sessions
     request = brief(issue, record)
     if record.get("session"):
-        session = sessions.get(record["session"])
+        session = sessions.handle(record["session"])
         request = "The issue is back in Implementing. Continue the work.\n\n" + request
     else:
         session = sessions.create(

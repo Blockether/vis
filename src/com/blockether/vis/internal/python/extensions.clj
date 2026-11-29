@@ -1617,7 +1617,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     sess
     {"__vis_host_live__"
      (fn [& _]
-       (throw (ex-info "vis.views.live is not available while running tests; use an in-memory test host"
+       (throw (ex-info "vis.views.open is not available while running tests; use an in-memory test host"
                        {:type :vis/test-live-refused})))}
     install-sync-tool-in!)
   sess)
@@ -2446,7 +2446,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 
 (defn- py-result->slash
   "The slash result of a Python callback's return: None, a text, a
-   `vis.slash.ok(...)`/`vis.slash.err(...)` map or any other value."
+   `vis.slash.ok(...)`/`vis.slash.error(...)` map or any other value."
   [ext-name res]
   (cond (nil? res) {:slash/status :ok :slash/title (str ext-name ": done")}
         (string? res) {:slash/status :ok :slash/title res}
@@ -2485,7 +2485,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- slash-adapter
   "`:slash/run-fn` for one `vis.SlashCommand(...)` entry. The Python callable
    receives `{'channel', 'args', 'raw', 'session_id', 'workspace_root',
-   'project_root'}` and returns `vis.slash.ok(...)` / `vis.slash.err(...)` (or a plain string / None)."
+   'project_root'}` and returns `vis.slash.ok(...)` / `vis.slash.error(...)` (or a plain string / None)."
   [ext-name ctx pyfn]
   (fn [sctx]
     ;; The payload crosses INTO Python (string keys); the response crossed
@@ -2515,7 +2515,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
   "The `:run` fn of one `vis.Automation(...)` entry. The runner calls it in the
    session of the run with `env` and the run payload. The Python callable receives
    that payload with `workspace_root` and `project_root`, and its raw return comes
-   back: None, a text, `vis.slash.ok(...)` or `vis.slash.err(...)`."
+   back: None, a text, `vis.slash.ok(...)` or `vis.slash.error(...)`."
   [ext-name ctx pyfn]
   (fn [env payload]
     (let [{:strs [workspace_root project_root]} (slim-env env ctx)]
@@ -2543,7 +2543,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    session's extension context with `{:key :group :channel}`. The Python callable
    receives `{'key', 'group', 'channel', 'session_id', 'workspace_root',
    'project_root'}`. Its return reads like a slash command's: None, a text,
-   `vis.slash.ok(...)` or `vis.slash.err(...)`; None gives no title. Returns the wire
+   `vis.slash.ok(...)` or `vis.slash.error(...)`; None gives no title. Returns the wire
    `keybinding_run_result`."
   [ext-name ctx pyfn]
   (fn [{:keys [key group channel]}]

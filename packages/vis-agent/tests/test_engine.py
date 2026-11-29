@@ -39,7 +39,7 @@ def sdk_activity(phase, **_):
 def sdk_flow(mode):
     "Run a deterministic tool, live View, form and state update."
     vis.activity.publish(vis.ActivityPresentation("SDK flow", "Awaiting answer", (vis.ActivityProgress("Waiting"),)))
-    with vis.views.live("SDK flow", [vis.ui.status("now", "Waiting", tone="running")], flush_ms=0) as view:
+    with vis.views.open("SDK flow", [vis.ui.status("now", "Waiting", tone="running")], flush_ms=0) as view:
         answer = vis.views.ask("SDK " + mode, [vis.ui.plaintext("name", label="Name", is_required=True)], timeout_ms=60000)
         if not answer:
             return {"reason": answer.reason}
@@ -482,14 +482,14 @@ def test_real_agent_tool_view_activity_and_cancellation(
                         else:
                             assert any(
                                 v.id == event.view.view_id
-                                for v in session.views.inputs()
+                                for v in session.views.list_inputs()
                             )
                             pending_input = event.view.view_id
                     # Activity frames coalesce. Keep the form pending until the
                     # intermediate presentation has crossed the transport.
                     if pending_input is not None and progress_seen:
                         if mode == "complete":
-                            assert session.views.answer(pending_input, {"name": "Ada"})[
+                            assert session.views.reply(pending_input, {"name": "Ada"})[
                                 "is_accepted"
                             ]
                         else:
@@ -538,7 +538,7 @@ def test_real_agent_tool_view_activity_and_cancellation(
             assert result["status"] == (
                 "completed" if mode == "complete" else "cancelled"
             ), result
-            assert session.views.inputs() == []
+            assert session.views.list_inputs() == []
             assert session.views.list() == []
             if mode == "complete":
                 assert any(e.type == "view.patch" for e in seen)
@@ -939,7 +939,7 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         snapshot = tmp_path / "talk.vissnap"
         snapshot.write_bytes(original.export())
         data = snapshot.read_bytes()
-        assert Sessions.snapshot(data)["counts"]["turns"] == 3
+        assert Sessions.snapshot_manifest(data)["counts"]["turns"] == 3
 
         restored = b.sessions.restore(data, root=str(b_work))
         listed = [row["id"] for row in b.sessions.list(limit=20)["sessions"]]
@@ -1339,7 +1339,7 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
             if line.startswith("Fixture child: ")
         ]
         assert len(children) == 1
-        child = client.sessions.get(children[0])
+        child = client.sessions.handle(children[0])
         settled_turns(child, 1)
         hold.set()
         active = parent.send("Collect another child report")

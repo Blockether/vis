@@ -758,7 +758,7 @@ def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch):
         with pytest.raises(ValueError, match=message):
             vis.ui.app("A", vis.ui.button("go", label="Go"), shortcuts=[bad])
         with pytest.raises(ValueError, match=message):
-            vis.views.live("A", [vis.ui.button("go", label="Go")], shortcuts=[bad])
+            vis.views.open("A", [vis.ui.button("go", label="Go")], shortcuts=[bad])
     gateway = Gateway()
     handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
     sent = len(gateway.calls)

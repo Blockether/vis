@@ -4,18 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, Unpack, cast, overload
+from typing import Any, Literal, Self, TypeVar, Unpack, cast, overload
 from uuid import uuid4
 
 from blockether.vis._contracts import validate
 
 from . import _types
 from ._agents import Subagent, SubagentRecord, SubagentTask
+from ._client import ExtensionSession, _SessionRequestOptions
 from ._task_observer import _CouncilWatch
 from ._types import JSONValue
-
-if TYPE_CHECKING:
-    from ._client import Session, _SessionRequestOptions
 
 _Row = TypeVar("_Row", _types.CouncilEntryRecord, _types.CouncilThreadRecord)
 _Page = TypeVar("_Page", _types.CouncilEntryPage, _types.CouncilThreadPage)
@@ -180,7 +178,7 @@ class Council:
     group is reported when a communication operation or `group_id` needs it.
     """
 
-    _session: Session
+    _session: ExtensionSession
     _group_id: str
     _activation_id: str | None
     _binding_error: Exception | None = field(default=None, repr=False, compare=False)
@@ -368,7 +366,7 @@ class Council:
             row = validate(
                 "gateway",
                 "council_watch_task",
-                self._session.client.routes.post_session_council_changed(
+                self._session._client.routes.post_session_council_changed(
                     self._session.id, body=body
                 ),
             )

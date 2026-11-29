@@ -127,11 +127,11 @@ def test_session_model_pin_and_fork():
                 "small",
                 True,
             )
-            assert session.model.set(None, None).is_pinned is False
+            assert session.model.clear().is_pinned is False
             assert session.fork().id == "s2"
             session.fork("t1")
             assert json.loads(calls[-1][3]) == {"through_turn_id": "t1"}
-            with pytest.raises(ValueError):
+            with pytest.raises(TypeError):
                 session.model.set("beta", None)
             with pytest.raises(ValueError):
                 client.sessions.create(model="small")
@@ -153,7 +153,7 @@ def test_session_run_waits_on_the_same_conversation(monkeypatch):
         return Done()
 
     monkeypatch.setattr(Session, "send", send)
-    session = GatewayClient("http://127.0.0.1:9").sessions.get("s1")
+    session = GatewayClient("http://127.0.0.1:9").sessions.handle("s1")
     assert session.run("Hello", model="small")["status"] == "completed"
     assert sent == [("s1", "Hello", {"model": "small"})]
     with pytest.raises(ValueError):

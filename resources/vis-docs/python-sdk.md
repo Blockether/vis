@@ -420,7 +420,7 @@ To use the same `Sessions` and `Models` classes in an extension, read
 
 The session uses the `app` channel, so the app on that gateway shows it. Each new `Agent` creates a
 new session. Keep the printed session ID. To resume the session
-later, open a `GatewayClient(url, token=...)` context and call `client.sessions.get(session_id)`.
+later, open a `GatewayClient(url, token=...)` context and call `client.sessions.handle(session_id)`.
 
 To follow the progress of a turn, read [Follow progress](sessions-api.md#follow-progress).
 

@@ -318,7 +318,7 @@ turn, of some turns or of the last turn.
 from blockether.vis.engine import GatewayClient
 
 with GatewayClient(url) as client:
-    session = client.sessions.get(session_id)
+    session = client.sessions.handle(session_id)
     session.attachments.list()  # the whole conversation, oldest turn first
     session.attachments.list(-1)  # the last turn; 0 is the first turn
     session.attachments.list(turn_id)  # one turn: a turn ID or a `Turn`

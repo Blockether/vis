@@ -404,8 +404,8 @@ class StdioEngineClient(EngineClient):
         """Wait for the first session up to the startup deadline of the client."""
         return max(self.timeout, self._startup_timeout) if timeout is None else timeout
 
-    def _session(self, sid: str) -> _LocalSession:
-        return _LocalSession(self, sid)
+    def _session(self, session_id: str) -> _LocalSession:
+        return _LocalSession(self, session_id)
 
     def _job_events(
         self,

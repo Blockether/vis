@@ -371,7 +371,7 @@ def start_workflow(ctx):
     if not words:
         return vis.slash.ok(f"{len(flows)} workflows", f"Open **Workflows** with the global apps button in the header of Vis, or start one with `/workflows <name> <input>`. Workflows: {names}.")
     if words[0] not in {flow["name"] for flow in flows}:
-        return vis.slash.err(f"No workflow {words[0]}", "Workflows: " + names)
+        return vis.slash.error(f"No workflow {words[0]}", "Workflows: " + names)
     run = _run(words[0], " ".join(words[1:]))
     return vis.slash.ok(f"Run {run['id'][:8]} of {run['title']} started", "Open **Workflows** with the global apps button in the header of Vis to follow it.", {"run_id": run["id"]})
 
