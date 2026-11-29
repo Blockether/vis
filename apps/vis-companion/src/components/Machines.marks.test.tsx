@@ -43,11 +43,11 @@ describe('what a machine row says about its rank', () => {
   it('says nothing about rank when there is one machine to rank', () => {
     rows({ conns: [{ ...tower, pinned: true }] });
 
-    expect(screen.queryByText('Primary')).toBeNull();
+    expect(screen.queryByText('(primary)')).toBeNull();
     expect(screen.queryByText('Current')).toBeNull();
     // The pin stays: it is the only mark here that can vary, and it is why this
     // device is on THIS address instead of the most durable one.
-    expect(screen.getByText('Pinned')).toBeVisible();
+    expect(screen.getByText('(pinned)')).toBeVisible();
     expect(lineOf('tower')).toContain('tower');
   });
 
@@ -57,8 +57,8 @@ describe('what a machine row says about its rank', () => {
     const other: GatewayConn = { url: 'http://192.168.0.7:7890', label: 'laptop' };
     rows({ conns: [{ ...tower, pinned: true }, { ...other, pinned: true }] });
 
-    expect(lineOf('tower')).toContain('Primary');
-    expect(lineOf('tower')).not.toContain('Pinned');
-    expect(lineOf('laptop')).toContain('Pinned');
+    expect(lineOf('tower')).toContain('(primary)');
+    expect(lineOf('tower')).not.toContain('(pinned)');
+    expect(lineOf('laptop')).toContain('(pinned)');
   });
 });

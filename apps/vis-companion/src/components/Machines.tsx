@@ -742,19 +742,15 @@ export function MachineRows({
                       {name}
                     </Text>
                     {isPrimaryMark && (
-                      <span className="shrink-0 text-accent-ink">
-                        <Text variant="meta" tone="inherit">
-                          Primary
-                        </Text>
-                      </span>
+                      <Text variant="meta" className="shrink-0">
+                        (primary)
+                      </Text>
                     )}
                     {/* `Primary` already says why this device stays on the row. */}
                     {conn.pinned && !isPrimaryMark && (
-                      <span className="shrink-0 text-accent-ink">
-                        <Text variant="meta" tone="inherit">
-                          Pinned
-                        </Text>
-                      </span>
+                      <Text variant="meta" className="shrink-0">
+                        (pinned)
+                      </Text>
                     )}
                   </span>
                   <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>

@@ -1648,15 +1648,13 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                         {provider.label}
                       </Text>
                       {provider.is_default && (
-                        <span className="shrink-0 text-accent-ink">
-                          <Text variant="meta" tone="inherit">
-                            Default
-                          </Text>
-                        </span>
+                        <Text variant="meta" className="shrink-0">
+                          (default)
+                        </Text>
                       )}
                       {provider.is_fallback && (
                         <Text variant="meta" className="shrink-0">
-                          Fallback
+                          (fallback)
                         </Text>
                       )}
                     </span>

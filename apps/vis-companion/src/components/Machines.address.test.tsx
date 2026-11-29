@@ -145,7 +145,7 @@ describe('binding a machine to one of its addresses', () => {
     // A pinned machine says so on its own row, beside `Primary` and `Current`, and
     // the last row of its menu is the way back to letting this device follow the
     // durability order.
-    expect(screen.getByText('Pinned')).toBeVisible();
+    expect(screen.getByText('(pinned)')).toBeVisible();
     const pinned = await openAddresses('tower');
     expect(rowsOf(pinned.menu).at(-1)).toBe(
       'AutomaticFollow the most durable address that answers',
