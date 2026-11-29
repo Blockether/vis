@@ -1307,6 +1307,12 @@
             m
             (sort-by key properties))))
 
+(defn url-target?
+  "True when link target `target` starts with a URL scheme, such as `https:` or
+   `mailto:`. Every host gives such a link without a `target_kind` the kind `url`."
+  [target]
+  (boolean (and (string? target) (re-find #"^[A-Za-z][A-Za-z0-9+.-]*:" target))))
+
 (defn- filled-item
   "Wire item `item` of collection `k` as every host keeps it: the defaults of `shape`,
    and a link with a target that has a scheme is a `url` link."
@@ -1318,8 +1324,7 @@
     (and (= "links" k)
          (map? item)
          (not (contains? item "target_kind"))
-         (string? (get item "target"))
-         (re-find #"^[A-Za-z][A-Za-z0-9+.-]*:" (get item "target")))
+         (url-target? (get item "target")))
     (assoc "target_kind" "url")))
 
 (defn fill-live-node

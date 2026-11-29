@@ -6658,8 +6658,8 @@ class Link(_KeyedNode):
         """Add or replace one link by id.
 
         Set `target_kind` to "path" for a file path or to "attachment" for an
-        attachment id. For a URL, set it to "url". You can omit it when the URL
-        starts with a scheme and `://`.
+        attachment id. For a URL, set it to "url". You can omit it when the target
+        starts with a scheme, such as `https:` or `mailto:`.
         """
         return self._op(
             "append",

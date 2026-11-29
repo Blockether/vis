@@ -6310,6 +6310,48 @@
       }
     },
     {
+      "name": "an appended mail link without slashes after the scheme is kept as a url link",
+      "view": {
+        "title": "Apply",
+        "nodes": [
+          {
+            "id": "l",
+            "type": "link",
+            "links": [
+              {
+                "id": "docs",
+                "label": "Docs",
+                "target": "https://gateway.example.com/docs"
+              }
+            ]
+          }
+        ]
+      },
+      "ops": [
+        {
+          "op": "append",
+          "node_id": "l",
+          "links": [
+            {
+              "id": "run",
+              "label": "This run",
+              "target": "mailto:team@example.com"
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "at": [
+          "nodes",
+          0,
+          "links",
+          1,
+          "target_kind"
+        ],
+        "value": "url"
+      }
+    },
+    {
       "name": "an append that changes a row in place keeps the table in its max_rows",
       "view": {
         "title": "Apply",

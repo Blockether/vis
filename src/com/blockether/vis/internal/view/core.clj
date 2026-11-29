@@ -831,11 +831,11 @@
 (defn- canvas-ids [values] (if (sequential? values) (mapv schema-text values) values))
 
 (defn- live-target-kind
-  "What a link points AT: named by the spec, or `:url` for a target with a URL scheme.
-   Without both it is absent, and the node check refuses the link."
+  "What a link points AT: named by the spec, or `:url` for a target with a URL scheme
+   (`view-spec/url-target?`). Without both it is absent, and the node check refuses the link."
   [declared target]
   (cond (some? declared) (schema-term view-spec/link-targets declared)
-        (and (string? target) (re-find #"^[a-zA-Z][a-zA-Z0-9+.-]*://" target)) :url))
+        (view-spec/url-target? target) :url))
 
 (defn- scene-number
   "`value` as a double when it is a finite number. Another value stays as it is, so
