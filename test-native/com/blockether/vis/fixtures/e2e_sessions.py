@@ -157,7 +157,7 @@ class Sessions:
         """Return the model catalog that extensions see."""
         return [
             {"provider": m.provider, "name": m.name, "is_available": m.is_available}
-            for m in vis.session.client.models()
+            for m in vis.session.client.models.list()
         ]
 
 

@@ -293,9 +293,9 @@ def _host_layer() -> Any:
 class Sessions:
     """Create, find and read Vis sessions from an extension, as `vis.sessions`.
 
-    Each method returns `blockether.vis.engine.Session` handles that use the host. The
-    host records this extension as the origin of each session that it creates. An
-    extension can change only its bound session, its child sessions and its own sessions.
+    `create`, `get` and `restore` return host `Session` handles, `list` one gateway page,
+    `inspect` one session view and `export` bytes. The host records this extension as the
+    origin of the sessions it creates. An extension changes only its bound, child and own sessions.
     """
 
     def create(
@@ -5941,7 +5941,7 @@ def _attachment_verbs(host, *, present=None, app_door=None):
         and audience. Every read function takes it as its target.
 
         An app declaration from `vis.ui.app(...)` opens an app and answers its
-        `LiveAttachment` handle. The app row from `list_attachments()` answers a handle
+        `LiveAttachment` handle. The app row from `vis.attachments.list()` answers a handle
         for that app again. An app takes the hooks `on_event` and `on_reload`.
         `on_event(event)` runs for each human change, submit, activate or shortcut,
         as with `vis.views.live`. `on_reload(app)` runs after a reload of the extension
@@ -7124,7 +7124,7 @@ class LiveView:
 
     `vis.views.live(...)` mounts one and answers this handle. Nodes are addressed by id, as
     `view['jobs']` or `view.node('jobs')`, and each answers the typed handle its own
-    type declares. The view-level shortcuts (`view.status(...)`, `view.log(...)`,
+    type declares. The view-level shortcuts (`view.status(...)`, `view.write(...)`,
     `view.row(...)`) resolve to the one node of that type. When the view holds several
     such nodes, they raise and name the candidate ids. So an ambiguous call fails where
     it was written, and does not quietly patch the wrong table.
@@ -8068,7 +8068,7 @@ class LiveAttachment(LiveView):
     with `reply(...)` and moves a receipt with `set_status(...)`.
 
     `id` is the app identity. `vis.attachments.create(row)` with the app row from
-    `list_attachments()` answers a new handle for the same app, also after a restart.
+    `vis.attachments.list()` answers a new handle for the same app, also after a restart.
 
     An app has two hooks. `on_event(event)` gets each event of a person. In an
     extension, `on_reload(app)` runs after a reload disconnected the app, and opens
