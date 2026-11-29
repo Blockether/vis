@@ -7,11 +7,14 @@
             [com.blockether.vis.contract.wire :as wire]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.server :as server]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gateway-view]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.loop :as lp]
+            [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
@@ -56,6 +59,60 @@
   (some-> (gateway-contract/operation method path)
           :response-schema
           name))
+
+(defdescribe session-inspect-response
+  (it "answers the same session view as the extension door"
+      (let [store (sqlite/db-open! :memory)]
+        (try
+          (let [sid (str (h/store-session! store {:channel :api}))
+                tid (persistance/db-store-session-turn! store {:parent-session-id sid :user-request "Probe"})
+                _ (h/store-iteration! store {:session-turn-id tid :code "print('ready')"
+                                             :forms [{:src "print('ready')" :stdout "ready"}]})
+                _ (persistance/db-update-session-turn!
+                    store tid {:status :success :duration-ms 42 :content [{"type" "prose" "markdown" "Ready"}]})
+                env {:session-id sid :db-info store :turn-state-atom (atom {:iteration 2})}
+                uri (str "/v1/sessions/" sid "/inspect")
+                handler (app)
+                read-session (get (python-extensions/host-doors nil "probe" nil) "__vis_host_read_session__")]
+            (with-redefs [lp/db-info (constantly store)
+                          lp/live-env-for (constantly env)]
+              (extension/with-context {:env (assoc env :config/toggles (atom {"introspection" false}))}
+                (expect (false? (toggles/enabled? "introspection")))
+                (doseq [[query opts] (into [["" {}]
+                                            ["?view=index&turn=1&offset=0&limit=3"
+                                             {"view" "index" "turn" 1 "offset" 0 "limit" 3}]
+                                            ["?view=blocks&turn=1&iteration=1&block=1&limit=3"
+                                             {"view" "blocks" "turn" 1 "iteration" 1 "block" 1 "limit" 3}]
+                                            ["?search=probe" {"search" "probe"}]
+                                            ["?view=blocks&search=ready&limit=1"
+                                             {"view" "blocks" "search" "ready" "limit" 1}]]
+                                          (map (fn [view] [(str "?view=" view) {"view" view}]))
+                                          ["blocks" "diagnosis" "usage" "council" "events" "full"])]
+                  (let [{:keys [status body]} (call handler :get (str uri query))]
+                    (expect (= 200 status))
+                    (expect (= (read-session (assoc opts "target" sid)) body))
+                    (expect (document/valid-json? "gateway" "session_inspect" body)))))))
+          (finally (sqlite/db-close! store)))))
+  (it "answers with the session error for a missing session"
+      (let [store (sqlite/db-open! :memory)
+            sid (str (random-uuid))]
+        (try
+          (with-redefs [lp/db-info (constantly store)]
+            (let [{:keys [status body]} (call (app) :get (str "/v1/sessions/" sid "/inspect"))]
+              (expect (= [404 "session-not-found" sid]
+                         [status (get-in body ["error" "type"]) (get-in body ["error" "session_id"])]))))
+          (finally (sqlite/db-close! store)))))
+  (it "rejects unsupported and malformed selectors"
+      (let [store (sqlite/db-open! :memory)]
+        (try
+          (let [sid (h/store-session! store {:channel :api})
+                uri (str "/v1/sessions/" sid "/inspect?")
+                handler (app)]
+            (with-redefs [lp/db-info (constantly store)]
+              (doseq [query ["view=unknown" "view=" "view=index&block=1" "turn=foo" "search=" "view=usage&search=probe"]]
+                (let [{:keys [status body]} (call handler :get (str uri query))]
+                  (expect (= [400 "invalid-request"] [status (get-in body ["error" "type"])]))))))
+          (finally (sqlite/db-close! store))))))
 
 (defdescribe task-polling-response
   (it "snapshots running Tasks, then replays their settlement once"
@@ -126,6 +183,15 @@
    "router_fleet.providers[]" "Each provider adds its own fields to its router entry."
    "session_artifacts.artifacts[]" "Each tool writes its own artifact fields."
    "session_context" "The session mirror that the model sees. Extensions add open keys."
+   "session_inspect.turn.council" "The inspection view keeps the saved Council request fields."
+   "session_inspect.current_turn|0.council" "The full view keeps the saved Council request fields."
+   "session_inspect.transcript.turns[]" "The inspection view keeps the saved model transcript fields."
+   "session_inspect.diagnosis" "The inspection view keeps the diagnostic report."
+   "session_inspect.usage" "The inspection view keeps the usage report."
+   "session_inspect.council.entries[]" "The inspection view keeps the saved and live Council entry fields."
+   "session_inspect.events[]" "The fields depend on the type of event."
+   "session_inspect.turn_retries.*[]" "The inspection view keeps the saved retry state fields."
+   "session_inspect.session_forks[]" "The inspection view keeps the saved fork state fields."
    "session_resources.resources[]" "Each extension declares its own resource fields."
    "session_suggestions[]" "Each extension declares its own suggestion fields."
    "session_workspace.workspace.git"
@@ -311,6 +377,7 @@
                      ["/v1/sessions/:sid/turns/:tid/attachments" (str "/turns/" tid "/attachments")]
                      ["/v1/sessions/:sid/turns/:tid/trace" (str "/turns/" tid "/trace")]
                      ["/v1/sessions/:sid/transcript" "/transcript"]
+                     ["/v1/sessions/:sid/inspect" "/inspect?view=index&limit=1"]
                      ["/v1/sessions/:sid/forks" "/forks"] ["/v1/sessions/:sid/usage" "/usage"]
                      ["/v1/sessions/:sid/seq" "/seq"]
                      ["/v1/sessions/:sid/events-since" "/events-since"]

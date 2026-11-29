@@ -1067,6 +1067,19 @@ class Routes:
         )
         return response.json()
 
+    def get_session_inspect(
+        self, sid: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+    ) -> _types.SessionInspect:
+        """GET /v1/sessions/:sid/inspect — json response."""
+        response = self._client._request(
+            "GET",
+            "/v1/sessions/:sid/inspect",
+            path={"sid": sid},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
     def post_session_drain_queue(
         self, sid: str, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _types.TurnQueueStep:

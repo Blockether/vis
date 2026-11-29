@@ -836,6 +836,10 @@ class SessionList(TypedDict):
     sessions: list[SessionRecord]
     session_groups: NotRequired[list[SessionGroupRecord]]
     session_group_page: NotRequired[SessionGroupPage]
+    total: NotRequired[int]
+    limit: NotRequired[int | None]
+    has_more: NotRequired[bool]
+    next_cursor: NotRequired[str | None]
 
 
 class SessionCreated(TypedDict):
@@ -891,6 +895,156 @@ TurnCancel: TypeAlias = TurnCancelSuccess | TurnCancelRefusal
 
 
 SessionContext: TypeAlias = dict[str, JSONValue]
+
+
+class SessionInspectSessionForkedFrom(TypedDict):
+    session_id: str
+    turn_id: str | None
+    outcome: NotRequired[str]
+
+
+class SessionInspectSession(TypedDict):
+    id: str
+    channel: str
+    title: str | None
+    goal_status: str | None
+    created_at: int | str | None
+    turn_count: int
+    model: str | None
+    provider: NotRequired[str]
+    forked_from: NotRequired[SessionInspectSessionForkedFrom]
+
+
+class SessionInspectChildrenItem(TypedDict):
+    id: str
+    session_id: NotRequired[str | None]
+    role: NotRequired[str | None]
+    title: NotRequired[str | None]
+    status: NotRequired[str | None]
+    outcome: NotRequired[str | None]
+    result_headline: NotRequired[str]
+
+
+class SessionInspectTurnsItem(TypedDict):
+    id: str
+    position: int
+    status: str
+    outcome: str
+    iteration_count: int
+    request_kind: NotRequired[str]
+    request_preview: NotRequired[str | None]
+    answer_preview: NotRequired[str]
+
+
+class SessionInspectTurnIterationsItem(TypedDict):
+    position: int
+    status: str
+    block_count: int
+    model: NotRequired[str]
+    selected_model: NotRequired[str]
+    error: NotRequired[str]
+
+
+class SessionInspectTurn(TypedDict):
+    id: str
+    position: int
+    status: str
+    request_kind: NotRequired[str]
+    user_request: NotRequired[str | None]
+    council: NotRequired[dict[str, JSONValue]]
+    outcome: str
+    answer: str | None
+    answer_chars: int
+    answer_next_offset: int | None
+    iterations: list[SessionInspectTurnIterationsItem]
+
+
+class SessionInspectCurrentTurn1Cost(TypedDict):
+    input_tokens: NotRequired[int]
+    input_regular_tokens: NotRequired[int]
+    input_cache_write_tokens: NotRequired[int]
+    input_cache_read_tokens: NotRequired[int]
+    output_tokens: NotRequired[int]
+    output_reasoning_tokens: NotRequired[int]
+    total_cost: NotRequired[float]
+    provider: NotRequired[str]
+    model: NotRequired[str]
+    provider_model: NotRequired[str]
+
+
+class SessionInspectCurrentTurn1Iteration(TypedDict):
+    current: int
+
+
+class SessionInspectCurrentTurn1(TypedDict):
+    id: str
+    position: int
+    status: str
+    request_kind: NotRequired[str]
+    user_request: NotRequired[str | None]
+    council: NotRequired[dict[str, JSONValue]]
+    cost: SessionInspectCurrentTurn1Cost
+    iteration: NotRequired[SessionInspectCurrentTurn1Iteration]
+    elapsed_ms: NotRequired[int]
+
+
+class SessionInspectSearch(TypedDict):
+    """With `search`: the words of the search and the number of them in each match."""
+
+    words: list[str]
+    matched_words: int
+    turns: int
+
+
+class SessionInspectMatchesItem(TypedDict):
+    turn: int
+    iteration: NotRequired[int]
+    block: NotRequired[int]
+    part: Literal["request", "answer", "code", "stdout", "error"]
+    text: str
+    offset: int
+
+
+class SessionInspectTranscript(TypedDict):
+    turns: list[dict[str, JSONValue]]
+
+
+class SessionInspectCouncil(TypedDict):
+    entries: list[dict[str, JSONValue]]
+
+
+class SessionInspectCoverage(TypedDict):
+    first_retained_seq: int | None
+    last_retained_seq: int | None
+    is_complete: bool
+
+
+class SessionInspect(TypedDict):
+    """The session view returned by the extension inspection call."""
+
+    op: Literal["read_session"]
+    schema_version: int
+    scope: Literal["session"]
+    view: Literal["index", "blocks", "diagnosis", "usage", "council", "events", "full"]
+    session_id: str
+    session: SessionInspectSession
+    selected_turn: NotRequired[int]
+    children: NotRequired[list[SessionInspectChildrenItem]]
+    turns: NotRequired[list[SessionInspectTurnsItem]]
+    turn: NotRequired[SessionInspectTurn]
+    current_turn: NotRequired[SessionInspectCurrentTurn1 | None]
+    next_offset: NotRequired[int | None]
+    search: NotRequired[SessionInspectSearch]
+    matches: NotRequired[list[SessionInspectMatchesItem]]
+    match_count: NotRequired[int]
+    transcript: NotRequired[SessionInspectTranscript]
+    diagnosis: NotRequired[dict[str, JSONValue]]
+    usage: NotRequired[dict[str, JSONValue]]
+    council: NotRequired[SessionInspectCouncil]
+    events: NotRequired[list[dict[str, JSONValue]]]
+    coverage: NotRequired[SessionInspectCoverage]
+    turn_retries: NotRequired[dict[str, JSONValue]]
+    session_forks: NotRequired[list[dict[str, JSONValue]]]
 
 
 class CouncilBinding(TypedDict):
@@ -3483,6 +3637,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/events-since": "SessionEvents",
     "GET /v1/sessions/:sid/forks": "SessionForkTurns",
     "GET /v1/sessions/:sid/fs/file": "FilePreview",
+    "GET /v1/sessions/:sid/inspect": "SessionInspect",
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
     "GET /v1/sessions/:sid/keybindings": "KeybindingList",
     "GET /v1/sessions/:sid/model": "SessionModelRecord",

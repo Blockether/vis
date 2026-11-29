@@ -1698,6 +1698,86 @@
           "request": "none",
           "response": "json",
           "extension": "background",
+          "response_schema": "session_inspect",
+          "parameters": [
+            {
+              "name": "view",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "index",
+                  "blocks",
+                  "diagnosis",
+                  "usage",
+                  "council",
+                  "events",
+                  "full"
+                ],
+                "default": "index"
+              }
+            },
+            {
+              "name": "turn",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            {
+              "name": "iteration",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            {
+              "name": "block",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            {
+              "name": "search",
+              "in": "query",
+              "description": "Words to find. The answer then has `matches` in place of the view rows.",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "tag": "observation"
+        }
+      },
+      "path": "/v1/sessions/:sid/inspect"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
           "response_schema": "council_binding",
           "tag": "observation"
         }
@@ -6391,6 +6471,26 @@
         "session_group_page": {
           "description": "Head of a grouped=aside list cut to one project: its page of groups in the same archive view and group window.",
           "$ref": "#/$defs/session_group_page"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The page size. It is null for a list with a scope and no `limit`.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_cursor": {
+          "description": "Pass it as `after` to read the next page.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6798,7 +6898,7 @@
     },
     "notification_event": {
       "type": "object",
-      "description": "A short notice that clients show as a toast. Extensions send it with vis.notify. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
+      "description": "A short notice that clients show as a toast. Extensions send it with vis.notice. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
       "properties": {
         "schema": {
           "type": "integer",
@@ -11024,6 +11124,548 @@
         "openapi",
         "paths"
       ]
+    },
+    "session_inspect": {
+      "description": "The session view returned by the extension inspection call.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "read_session"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 3
+        },
+        "scope": {
+          "const": "session"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "index",
+            "blocks",
+            "diagnosis",
+            "usage",
+            "council",
+            "events",
+            "full"
+          ]
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "goal_status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created_at": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ]
+            },
+            "turn_count": {
+              "type": "integer"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "forked_from": {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "type": "string"
+                },
+                "turn_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session_id",
+                "turn_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "channel",
+            "title",
+            "goal_status",
+            "created_at",
+            "turn_count",
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        "selected_turn": {
+          "type": "integer"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outcome": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "result_headline": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "turns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "position": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "iteration_count": {
+                "type": "integer"
+              },
+              "request_kind": {
+                "type": "string"
+              },
+              "request_preview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "answer_preview": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "position",
+              "status",
+              "outcome",
+              "iteration_count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "turn": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "position": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string"
+            },
+            "request_kind": {
+              "type": "string"
+            },
+            "user_request": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "council": {
+              "type": "object"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "answer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "answer_chars": {
+              "type": "integer"
+            },
+            "answer_next_offset": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "iterations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "position": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "block_count": {
+                    "type": "integer"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "selected_model": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "position",
+                  "status",
+                  "block_count"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "id",
+            "position",
+            "status",
+            "outcome",
+            "answer",
+            "answer_chars",
+            "answer_next_offset",
+            "iterations"
+          ],
+          "additionalProperties": false
+        },
+        "current_turn": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "request_kind": {
+                  "type": "string"
+                },
+                "user_request": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "council": {
+                  "type": "object"
+                },
+                "cost": {
+                  "type": "object",
+                  "properties": {
+                    "input_tokens": {
+                      "type": "integer"
+                    },
+                    "input_regular_tokens": {
+                      "type": "integer"
+                    },
+                    "input_cache_write_tokens": {
+                      "type": "integer"
+                    },
+                    "input_cache_read_tokens": {
+                      "type": "integer"
+                    },
+                    "output_tokens": {
+                      "type": "integer"
+                    },
+                    "output_reasoning_tokens": {
+                      "type": "integer"
+                    },
+                    "total_cost": {
+                      "type": "number"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "provider_model": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "iteration": {
+                  "type": "object",
+                  "properties": {
+                    "current": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "current"
+                  ],
+                  "additionalProperties": false
+                },
+                "elapsed_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "position",
+                "status",
+                "cost"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "search": {
+          "description": "With `search`: the words of the search and the number of them in each match.",
+          "type": "object",
+          "properties": {
+            "words": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "matched_words": {
+              "type": "integer"
+            },
+            "turns": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "words",
+            "matched_words",
+            "turns"
+          ],
+          "additionalProperties": false
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "turn": {
+                "type": "integer"
+              },
+              "iteration": {
+                "type": "integer"
+              },
+              "block": {
+                "type": "integer"
+              },
+              "part": {
+                "type": "string",
+                "enum": [
+                  "request",
+                  "answer",
+                  "code",
+                  "stdout",
+                  "error"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "turn",
+              "part",
+              "text",
+              "offset"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "match_count": {
+          "type": "integer"
+        },
+        "transcript": {
+          "type": "object",
+          "properties": {
+            "turns": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "required": [
+            "turns"
+          ],
+          "additionalProperties": false
+        },
+        "diagnosis": {
+          "type": "object"
+        },
+        "usage": {
+          "type": "object"
+        },
+        "council": {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "additionalProperties": false
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "first_retained_seq": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "last_retained_seq": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "is_complete": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "first_retained_seq",
+            "last_retained_seq",
+            "is_complete"
+          ],
+          "additionalProperties": false
+        },
+        "turn_retries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "session_forks": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "op",
+        "schema_version",
+        "scope",
+        "view",
+        "session_id",
+        "session"
+      ],
+      "additionalProperties": false
     },
     "session_context": {
       "type": "object"

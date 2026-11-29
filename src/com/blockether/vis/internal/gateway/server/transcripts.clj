@@ -3,6 +3,8 @@
    artifacts, and its activity pages and exports."
   (:require [com.blockether.vis.contract.activity :as activity-contract]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.transcript-export :as transcript-export]
@@ -51,6 +53,33 @@
                                          "offset" (:offset page)
                                          "has_more" (:has-more page)}))))
     (http/session-404 (get-in request [:path-params :sid]))))
+
+(def ^:private inspect-positions #{"turn" "iteration" "block" "offset" "limit"})
+
+(defn- inspect-session-handler
+  "Read one session view without starting its sandbox."
+  [request]
+  (let [sid-str (get-in request [:path-params :sid])]
+    (if-let [sid (http/path-sid request)]
+      (let [params (:query-params request)]
+        (if-let [key (first (sort (remove (conj inspect-positions "view" "search") (keys params))))]
+          (if (state/session-exists? sid)
+            (http/error-response 400 :invalid-request (str "Unknown session selector: " key))
+            (http/session-404 sid-str))
+          (let [opts (cond-> (into {} (keep (fn [key]
+                                             (when-let [raw (get params key)]
+                                               [key (or (http/query-long request key) raw)])))
+                                   inspect-positions)
+                       (contains? params "view") (assoc "view" (or (http/query-str request "view") ""))
+                       (contains? params "search") (assoc "search" (or (http/query-str request "search") "")))
+                env (assoc (lp/live-env-for sid) :session-id sid :db-info (lp/db-info))
+                answer (-> (introspection/read-session env sid opts)
+                           extension/stamp-public-result-op
+                           :result)]
+            (cond (nil? (get answer "session")) (http/session-404 sid-str)
+                  (get answer "error") (http/error-response 400 :invalid-request (get answer "error"))
+                  :else (http/json-response answer)))))
+      (http/session-404 sid-str))))
 
 (defn- session-artifacts-handler
   "GET /v1/sessions/:sid/artifacts — `{\"artifacts\": [descriptor, …]}` for the
@@ -186,6 +215,7 @@
 (def handlers
   "Handlers for this namespace's routes, keyed by the gateway contract's `[method path]`."
   {[:get "/v1/sessions/:sid/transcript"] transcript-handler
+   [:get "/v1/sessions/:sid/inspect"] inspect-session-handler
    [:get "/v1/sessions/:sid/artifacts"] session-artifacts-handler
    [:get "/v1/sessions/:sid/transcript.md"] transcript-md-handler
    [:get "/v1/sessions/:sid/transcript.html"] transcript-html-handler
