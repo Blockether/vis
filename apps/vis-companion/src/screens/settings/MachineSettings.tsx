@@ -10,7 +10,7 @@ import {
   INCOMPATIBLE_STATUS,
   onSettingsChanged,
 } from '../../lib/gateway';
-import { replaceSetting } from '../../lib/setting-tree';
+import { filterSettings, replaceSetting } from '../../lib/setting-tree';
 import type {
   GatewayConn,
   McpAuthFlow,
@@ -623,6 +623,7 @@ export function MachineSettings({
   contextSessionId,
   isProvidersOpen = false,
   focusProviderId,
+  search = '',
 }: {
   gateway: GatewayConn;
   speechPrefs: SpeechPrefs;
@@ -633,6 +634,8 @@ export function MachineSettings({
   isProvidersOpen?: boolean;
   /** Focuses this provider's row in the Providers band (#406). */
   focusProviderId?: string;
+  /** The dialog's search: only matching rows and panels stand. */
+  search?: string;
 }) {
   // ONE CLIENT PER MACHINE, and the transport pair is its whole identity. A fresh
   // `new GatewayClient(...)` per render re-fired every panel's `load` on every
@@ -780,8 +783,19 @@ export function MachineSettings({
       </div>
     );
   const settingRows = (group: ToggleGroup) => rowList(group.toggles);
+  // A search keeps the rows that match by name or description, and a whole group that matches by title.
+  const needle = search.toLowerCase().trim();
+  const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
+  const shown = groups
+    ?.map((group) => ({
+      ...group,
+      toggles: hit(group.title)
+        ? group.toggles
+        : filterSettings(group.toggles, (toggle) => hit(toggle.label, toggle.description ?? '')),
+    }))
+    .filter((group) => !needle || group.toggles.length > 0);
   // The gateway names the sections. This machine adds its own panels to the section with the same id.
-  const section = (id: string) => groups?.find((group) => group.id === id);
+  const section = (id: string) => shown?.find((group) => group.id === id);
   const general = section('general');
   const providers = section('providers');
   // Older gateways still send Voice as its own section; its rows stand in General.
@@ -792,6 +806,22 @@ export function MachineSettings({
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
   // with one banner made the sheet jump to full height and back.
   const isReady = failure === null && groups !== null;
+  // Panels without setting rows stand in a search only when their own name matches.
+  const extensions = shown?.filter(isExtensionGroup) ?? [];
+  const isNotificationsShown = hit('Notifications');
+  const isSpeechShown = hit('Speech engines', 'voice');
+  const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
+  const isMcpShown = hit('MCP servers');
+  const isExtensionsShown = hit('Extensions') || extensions.length > 0;
+  const isAutomationsShown = hit('Automations');
+  const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
+  const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
+  const isGeneralShown =
+    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown || isSpeechShown;
+  const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
+  const otherGroups = (shown ?? []).filter((group) => !isExtensionGroup(group) && !sectionIds.includes(group.id));
+  const isNoMatch =
+    Boolean(needle) && isReady && !isGeneralShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
 
   return (
     // Groups run FULL BLEED and are divided by one rule, so the dialog's own frame is
@@ -810,18 +840,26 @@ export function MachineSettings({
 
       {isReady && (
         <>
+          {isNoMatch && (
+            <Text as="p" role="status" variant="description" className="px-3 py-3 sm:px-4">
+              No settings on this machine match “{search.trim()}”.
+            </Text>
+          )}
+          {isGeneralShown && (
           <SettingsSection title={general?.title ?? 'General'}>
-            {rowList(general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [])}
+            {rowList(generalRows)}
             {voice && settingRows(voice)}
-            <NotificationsPanel client={client} gateway={gateway} />
-            <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
-            {general?.toggles.some((toggle) => toggle.is_experimental) && (
+            {isNotificationsShown && <NotificationsPanel client={client} gateway={gateway} />}
+            {isSpeechShown && <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />}
+            {experimentalRows.length > 0 && (
               <SettingsPanel title="Experimental" isFoldable>
-                {rowList(general.toggles.filter((toggle) => toggle.is_experimental))}
+                {rowList(experimentalRows)}
               </SettingsPanel>
             )}
           </SettingsSection>
+          )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
+          {isProvidersShown && (
           <ProvidersPanel
             title={providers?.title ?? 'Providers'}
             defaultOpen={isProvidersOpen || undefined}
@@ -834,6 +872,7 @@ export function MachineSettings({
               <SettingsPanel title="Options">{settingRows(providers)}</SettingsPanel>
             )}
           </ProvidersPanel>
+          )}
         </>
       )}
 
@@ -883,9 +922,7 @@ export function MachineSettings({
         // A band's meta says what the list itself CANNOT — `unauthorized`, `app
         // logs`, `this device`. A tally of the rows you are already looking at is
         // not that, and it said the same nothing over every group.
-        groups
-          .filter((group) => !isExtensionGroup(group) && !sectionIds.includes(group.id))
-          .map((group) => (
+        otherGroups.map((group) => (
             <SettingsPanel key={group.id} title={group.title} note={appliesNote(group.toggles)}>
               {settingRows(group)}
             </SettingsPanel>
@@ -894,13 +931,17 @@ export function MachineSettings({
 
       {isReady && (
         <>
+          {isToolsShown && (
           <SettingsSection title={tools?.title ?? 'Tools'}>
             {tools && settingRows(tools)}
-            <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />
-            <ExtensionsPanel client={client} groups={groups.filter(isExtensionGroup)} projectExtensions={projectExtensions}
-              onRefresh={load} renderSetting={settingRow} />
+            {isMcpShown && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
+            {isExtensionsShown && (
+              <ExtensionsPanel client={client} groups={hit('Extensions') ? (groups ?? []).filter(isExtensionGroup) : extensions}
+                projectExtensions={projectExtensions} hasActions={!needle} onRefresh={load} renderSetting={settingRow} />
+            )}
           </SettingsSection>
-          <AutomationsPanel client={client} gatewayUrl={gateway.url} />
+          )}
+          {isAutomationsShown && <AutomationsPanel client={client} gatewayUrl={gateway.url} />}
         </>
       )}
     </div>

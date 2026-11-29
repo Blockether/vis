@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -20,10 +20,10 @@ import {
   watchThemePref,
 } from '../lib/storage';
 import { speechOutput } from '../lib/speech';
-import { MinusIcon, PlusIcon } from '../components/icons';
+import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
 import { ZenPictureChoice } from '../components/ZenPictures';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
-import { Banner, ChoiceCell, DialogFrame, IconButton, Modal, Switch, Text } from '../components/ui';
+import { Banner, ChoiceCell, CloseButton, DialogFrame, IconButton, Input, Modal, Switch, Text } from '../components/ui';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {
@@ -34,7 +34,7 @@ import {
 } from '../lib/local-engine';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { MachineSettings } from './settings/MachineSettings';
-import { SettingsColumn, SettingsPanel } from './settings/SettingsLayout';
+import { SettingsBandsOpen, SettingsColumn, SettingsPanel } from './settings/SettingsLayout';
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 function machineId(conn: GatewayConn): string {
@@ -116,6 +116,16 @@ export function SettingsDialog({
   // see the panel under that column's heading, and the band's ＋ that is its only door.
   const [isAdding, setIsAdding] = useState(false);
   const addRef = useRef<HTMLDivElement | null>(null);
+  // One search for both columns: the application rows and each machine's own settings.
+  const [search, setSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const needle = search.toLowerCase().trim();
+  const bandsOpen = useContext(SettingsBandsOpen);
+  const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
+  const clearSearch = () => {
+    setSearch('');
+    searchInput.current?.focus();
+  };
 
   // The form opens at the TOP of a column that scrolls itself, so a fleet already
   // scrolled past its first rows would otherwise answer the ＋ off-screen.
@@ -193,8 +203,9 @@ export function SettingsDialog({
       return next;
     });
   }, []);
+  // A search opens every machine, so a closed row cannot hide a match.
   const openUrls = new Set(
-    gateways.filter((conn) => openIds.has(machineId(conn))).map((conn) => conn.url),
+    gateways.filter((conn) => needle || openIds.has(machineId(conn))).map((conn) => conn.url),
   );
 
   // On a phone the columns stack and the machines lead, so the application's own
@@ -238,12 +249,104 @@ export function SettingsDialog({
     }
   }
 
+  // The application rows, as data: the search reads the same name and description that a row shows.
+  const appRows: { label: string; description?: string; control: ReactNode; isStacked?: boolean }[] = [
+    {
+      label: 'Code mode',
+      description:
+        'Show Python code and raw results before Activity. Turn off to show only Activity.',
+      control: (
+        <Switch
+          label="Code mode"
+          isOn={showPythonCode}
+          onClick={() => setPythonCodeShown(!showPythonCode)}
+        />
+      ),
+    },
+    {
+      label: 'Compact mode',
+      description:
+        'Fold the steps between progress notes into one row with their state, live views and time. Open the row to see their thinking, code and Activity. Turn off to show Activity for each step.',
+      control: (
+        <Switch
+          label="Compact mode"
+          isOn={summarizeSteps}
+          onClick={() => setStepsSummarized(!summarizeSteps)}
+        />
+      ),
+    },
+    {
+      label: 'Zen mode',
+      description:
+        'Show only the transcript and the composer, in a centred column. Leave it with the mark at the top corner of the session.',
+      control: <Switch label="Zen mode" isOn={zen} onClick={() => setZenMode(!zen)} />,
+    },
+    {
+      label: 'Zen pictures',
+      description:
+        'Show a picture on each side of the transcript in Zen mode. A narrow window has no space for them.',
+      control: <ZenPictureChoice />,
+      isStacked: true,
+    },
+    ...(thinkingModes
+      ? [
+          {
+            label: thinkingModes.label,
+            description: thinkingModes.description,
+            control: (
+              <Switch
+                label={thinkingModes.label}
+                isOn={thinkingModes.enabled === true}
+                isBusy={thinkingBusy}
+                disabled={thinkingBusy}
+                onClick={() => void toggleThinkingModes()}
+              />
+            ),
+          },
+        ]
+      : []),
+  ].filter((row) => hit(row.label, row.description ?? ''));
+  const isEngineShown = hit('Vis on this computer', 'update');
+  const isAutoThemeShown = hit('Theme', 'Auto', 'Follows the system');
+  const themeChoices = THEMES.filter((choice) => hit('Theme', choice.label));
+  const isThemeShown = !hasBrandTheme && (isAutoThemeShown || themeChoices.length > 0);
+  const isDiagnosticsShown = hit('Diagnostics');
+  const isAppEmpty =
+    Boolean(needle) &&
+    !(local.engine && isEngineShown) &&
+    appRows.length === 0 &&
+    !isThemeShown &&
+    !isDiagnosticsShown;
+
   return (
     // The app's ONE dialog: `Modal` + `DialogFrame`, the same outer component
     // "Manage projects" and every ask already open in. `wide` is the one size that
     // holds two columns of settings side by side; the height is every dialog's.
     <Modal size="wide" onDismiss={onClose}>
       <DialogFrame title="Settings" onClose={onClose}>
+        <div className="sticky top-0 z-10 shrink-0 border-b border-dialog-edge bg-panel-2 px-3 py-3 sm:px-4">
+          <Input
+            ref={searchInput}
+            type="search"
+            icon={<SearchIcon className="size-4" />}
+            action={search && <CloseButton label="Clear settings search" onClick={clearSearch} />}
+            aria-label="Search settings"
+            placeholder="Search settings"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              // One Escape, one surface: the search clears before the dialog closes.
+              if (event.key === 'Escape' && search) {
+                event.preventDefault();
+                event.stopPropagation();
+                clearSearch();
+              }
+            }}
+          />
+        </div>
+        {/* A search opens every band, so a folded band cannot hide a match. The key
+            mounts the bands again, because a band reads this only when it mounts. */}
+        <SettingsBandsOpen.Provider key={needle ? 'search' : 'browse'} value={bandsOpen || Boolean(needle)}>
         {/* Each column scrolls ITSELF on desktop. One shared scroller made the short
             column a 1500px empty gutter: scrolling to a machine's Sandbox panel dragged
             Theme off the top of the screen for no reason. Below `sm:` the halves stack
@@ -317,6 +420,7 @@ export function SettingsDialog({
                     contextSessionId={contextSession?.url === conn.url ? contextSession.sid : undefined}
                     isProvidersOpen={conn.url === providerMachineUrl}
                     focusProviderId={conn.url === providerMachineUrl ? providerId : undefined}
+                    search={search}
                   />
                 )}
               />
@@ -334,7 +438,7 @@ export function SettingsDialog({
           <SettingsColumn
             title="Application"
             disclosure={{
-              isOpen: appOpen,
+              isOpen: appOpen || Boolean(needle),
               onToggle: () => setAppOpen((open) => !open),
               label: `${appOpen ? 'Hide' : 'Show'} application settings`,
             }}
@@ -345,9 +449,14 @@ export function SettingsDialog({
               </div>
             )}
 
-            <div className="min-w-0 divide-y divide-dialog-edge bg-panel">
+            {isAppEmpty && (
+              <Text as="p" role="status" variant="description" className="px-3 py-3 sm:px-4">
+                No application settings match “{search.trim()}”.
+              </Text>
+            )}
+            <div className="min-w-0 divide-y divide-dialog-edge bg-panel empty:hidden">
               {/* Only the desktop app has this state: Vis on this computer and its update. */}
-              {local.engine && (
+              {local.engine && isEngineShown && (
                 <div className="px-3 py-3 sm:px-4">
                   <ThisComputer
                     engine={local.engine}
@@ -362,101 +471,47 @@ export function SettingsDialog({
                   />
                 </div>
               )}
-              <div className="flex items-center justify-between gap-4 px-3 py-3 sm:px-4">
-                <div className="min-w-0 space-y-1">
-                  <Text as="p" variant="label">
-                    Code mode
-                  </Text>
-                  <Text as="p" variant="description">
-                    Show Python code and raw results before Activity. Turn off to show only
-                    Activity.
-                  </Text>
-                </div>
-                <Switch
-                  label="Code mode"
-                  isOn={showPythonCode}
-                  onClick={() => setPythonCodeShown(!showPythonCode)}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 px-3 py-3 sm:px-4">
-                <div className="min-w-0 space-y-1">
-                  <Text as="p" variant="label">
-                    Compact mode
-                  </Text>
-                  <Text as="p" variant="description">
-                    Fold the steps between progress notes into one row with their state, live
-                    views and time. Open the row to see their thinking, code and Activity. Turn
-                    off to show Activity for each step.
-                  </Text>
-                </div>
-                <Switch
-                  label="Compact mode"
-                  isOn={summarizeSteps}
-                  onClick={() => setStepsSummarized(!summarizeSteps)}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 px-3 py-3 sm:px-4">
-                <div className="min-w-0 space-y-1">
-                  <Text as="p" variant="label">
-                    Zen mode
-                  </Text>
-                  <Text as="p" variant="description">
-                    Show only the transcript and the composer, in a centred column. Leave it with
-                    the mark at the top corner of the session.
-                  </Text>
-                </div>
-                <Switch label="Zen mode" isOn={zen} onClick={() => setZenMode(!zen)} />
-              </div>
-              <div className="space-y-3 px-3 py-3 sm:px-4">
-                <div className="min-w-0 space-y-1">
-                  <Text as="p" variant="label">
-                    Zen pictures
-                  </Text>
-                  <Text as="p" variant="description">
-                    Show a picture on each side of the transcript in Zen mode. A narrow window has
-                    no space for them.
-                  </Text>
-                </div>
-                <ZenPictureChoice />
-              </div>
-              {thinkingModes && (
-                <div className="flex items-center justify-between gap-4 px-3 py-3 sm:px-4">
+              {appRows.map((row) => (
+                <div
+                  key={row.label}
+                  className={
+                    row.isStacked
+                      ? 'space-y-3 px-3 py-3 sm:px-4'
+                      : 'flex items-center justify-between gap-4 px-3 py-3 sm:px-4'
+                  }
+                >
                   <div className="min-w-0 space-y-1">
                     <Text as="p" variant="label">
-                      {thinkingModes.label}
+                      {row.label}
                     </Text>
-                    {thinkingModes.description && (
+                    {row.description && (
                       <Text as="p" variant="description">
-                        {thinkingModes.description}
+                        {row.description}
                       </Text>
                     )}
                   </div>
-                  <Switch
-                    label={thinkingModes.label}
-                    isOn={thinkingModes.enabled === true}
-                    isBusy={thinkingBusy}
-                    disabled={thinkingBusy}
-                    onClick={() => void toggleThinkingModes()}
-                  />
+                  {row.control}
                 </div>
-              )}
+              ))}
             </div>
-            {!hasBrandTheme && (
+            {isThemeShown && (
               <SettingsPanel title="Theme">
                 <div className="grid grid-cols-1 gap-px bg-dialog-edge">
                   {/* NO MODE COLUMN. Every theme is named `Blockether Light`, `Solarized
                       Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
                       of its own row six times down the list. The name is the whole answer. */}
-                  <ChoiceCell
-                    title="Auto"
-                    sub="Follows the system"
-                    variant="list"
-                    isSelected={pref === AUTO_THEME_PREF}
-                    isLeaf
-                    disabled={pending?.startsWith('theme:') ?? false}
-                    onClick={() => void chooseTheme(AUTO_THEME_PREF)}
-                  />
-                  {THEMES.map((choice) => (
+                  {isAutoThemeShown && (
+                    <ChoiceCell
+                      title="Auto"
+                      sub="Follows the system"
+                      variant="list"
+                      isSelected={pref === AUTO_THEME_PREF}
+                      isLeaf
+                      disabled={pending?.startsWith('theme:') ?? false}
+                      onClick={() => void chooseTheme(AUTO_THEME_PREF)}
+                    />
+                  )}
+                  {themeChoices.map((choice) => (
                     <ChoiceCell
                       key={choice.id}
                       title={choice.label}
@@ -470,9 +525,12 @@ export function SettingsDialog({
                 </div>
               </SettingsPanel>
             )}
-            <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+            {isDiagnosticsShown && (
+              <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+            )}
           </SettingsColumn>
         </div>
+        </SettingsBandsOpen.Provider>
       </DialogFrame>
     </Modal>
   );
