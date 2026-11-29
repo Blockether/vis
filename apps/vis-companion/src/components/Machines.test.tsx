@@ -27,10 +27,10 @@ function Fleet({
   return <MachineRows conns={conns} health={health} onPick={() => {}} onRetry={retry} />;
 }
 
-/** What the dot says about a machine right now: its `title` is the verdict. */
+/** What the row says about a machine right now: its latency when online, else the state word. */
 function verdict(container: HTMLElement): string {
-  const dot = container.querySelector('[title]');
-  return dot?.getAttribute('title') ?? '';
+  const words = Array.from(container.querySelectorAll('span')).map((s) => s.textContent ?? '');
+  return words.find((t) => /^(\d+ms|Offline|Unauthorized|Checking\u2026)$/.test(t)) ?? '';
 }
 
 /** The latency printed beside the address, or '' when the row prints none. */
@@ -91,7 +91,7 @@ describe('a machine that stopped answering while nobody was looking', () => {
     const conn: GatewayConn = { url: 'http://10.0.0.5:7890', label: 'Macbook' };
     const first = render(<Fleet conns={[conn]} />);
     await settle();
-    expect(verdict(first.container)).toBe('Online');
+    expect(verdict(first.container)).toMatch(/^\d+ms$/);
     expect(latency(first.container)).toMatch(/^\d+ms$/);
     first.unmount();
 
@@ -113,7 +113,7 @@ describe('a machine that stopped answering while nobody was looking', () => {
     const conn: GatewayConn = { url: 'http://10.0.0.6:7890', label: 'RBI' };
     const { container } = render(<Fleet conns={[conn]} />);
     await settle();
-    expect(verdict(container)).toBe('Online');
+    expect(verdict(container)).toMatch(/^\d+ms$/);
 
     // iOS hands back a foreground webview that still says `hidden`; the reader
     // is watching this row the whole time.

@@ -26,7 +26,6 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleXIcon,
-  MARK_NUDGE,
   MinusIcon,
   PlusIcon,
   RefreshIcon,
@@ -1643,14 +1642,6 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     if (!isOpen) void auth.recheck(provider.id);
                   }}
                 >
-                  {/* THE MARK BELONGS TO THE NAME, NOT TO THE ROW. Centred in a
-                      two-line row it floated 8px below the label it marks, between
-                      the name and its meta line, marking neither. `self-start` plus
-                      the two pixels every mark takes inside a line of type puts it
-                      on the name's first line. */}
-                  <span className="shrink-0 self-start" title={status.label}>
-                    <status.Mark className={`${MARK_NUDGE} ${status.tone}`} />
-                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-2">
                       <Text variant="label" className="truncate">

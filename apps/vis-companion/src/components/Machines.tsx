@@ -30,10 +30,6 @@ import { Banner, Button, ConfirmRow, CopyChip, Input, ListRow, Spinner, Text } f
 import {
   AddressIcon,
   ChevronIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleXIcon,
   PencilIcon,
   RefreshIcon,
   SortIcon,
@@ -261,12 +257,9 @@ export function useFleetHealth(
 
 interface GwHealthView {
   state: GwState;
-  /** The state AS A SHAPE — one ring, four interiors. The ink only agrees. */
-  Mark: typeof CircleCheckIcon;
   label: string;
   ms?: number;
   why?: string;
-  dotClass: string;
   textClass: string;
 }
 
@@ -286,41 +279,33 @@ function healthView(h?: GwHealth): GwHealthView {
     case 'online':
       return {
         state,
-        Mark: CircleCheckIcon,
         label: 'Online',
         ms,
         why,
-        dotClass: 'text-ok',
         textClass: 'text-dialog-hint',
       };
     case 'offline':
       return {
         state,
-        Mark: CircleXIcon,
         label: 'Offline',
         ms,
         why,
-        dotClass: 'text-err',
         textClass: 'text-err',
       };
     case 'auth':
       return {
         state,
-        Mark: CircleAlertIcon,
         label: 'Unauthorized',
         ms,
         why,
-        dotClass: 'text-warn-strong',
         textClass: 'text-warn-strong',
       };
     default:
       return {
         state,
-        Mark: CircleDashedIcon,
         label: 'Checking…',
         ms,
         why,
-        dotClass: 'text-dialog-hint',
         textClass: 'text-dialog-hint',
       };
   }
@@ -752,16 +737,6 @@ export function MachineRows({
                   aria-expanded={isOnline && renderPanel && isFleet ? isOpen : undefined}
                   aria-controls={isOpen && isFleet ? panelId : undefined}
                 >
-                  {/* One rule with the provider rows: the state is the RING's
-                      interior, never the ink alone, and this row is one line — so
-                      the row's own centring carries it and no nudge is needed.
-                      Measured on a 390px phone both centres land on 198. */}
-                  <span
-                    className={`shrink-0 ${hv.dotClass} ${hv.state === 'checking' ? 'animate-pulse' : ''}`}
-                    title={hv.label}
-                  >
-                    <hv.Mark />
-                  </span>
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     <Text variant="label" className="truncate">
                       {name}
