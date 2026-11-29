@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
-import type { GatewayConn, SpeechPrefs, ThemePref, Toggle } from '../lib/types';
+import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
 import { paintThemePref } from '../lib/theme';
@@ -33,7 +33,8 @@ import {
   useLocalEngine,
 } from '../lib/local-engine';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
-import { MachineSettings } from './settings/MachineSettings';
+import { MachineSettings, searchMachine } from './settings/MachineSettings';
+import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen, SettingsColumn, SettingsPanel } from './settings/SettingsLayout';
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
@@ -218,6 +219,40 @@ export function SettingsDialog({
 
   const { health, retry } = useFleetHealth(gateways);
 
+  // A search hides a machine whose catalog keeps nothing. The dialog reads each online
+  // machine's catalog once when a search starts. A machine that has not answered,
+  // refused or is offline stays, because nobody knows that it has no match.
+  const [catalogs, setCatalogs] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const isSearching = needle !== '';
+  const onlineConns = gateways.filter((conn) => health[conn.url]?.state === 'online');
+  // The parent gives a fresh array on each refresh, so the effect keys on the addresses.
+  const onlineRef = useRef(onlineConns);
+  onlineRef.current = onlineConns;
+  const onlineKey = onlineConns.map((conn) => conn.url).join('\n');
+  const contextUrl = contextSession?.url;
+  const contextSid = contextSession?.sid;
+  useEffect(() => {
+    if (!isSearching || onlineKey === '') return;
+    const ctrl = new AbortController();
+    for (const conn of onlineRef.current) {
+      new GatewayClient(conn)
+        .settings(ctrl.signal, undefined, conn.url === contextUrl ? contextSid : undefined)
+        .then((settings) => setCatalogs((known) => ({ ...known, [conn.url]: settings.groups ?? [] })))
+        // The machine stays shown, and its own panel reports the failure.
+        .catch((e: unknown) => {
+          if (!ctrl.signal.aborted) console.warn('settings search: catalog read failed', conn.url, e);
+        });
+    }
+    return () => ctrl.abort();
+  }, [isSearching, onlineKey, contextUrl, contextSid]);
+  const isWithoutMatch = (conn: GatewayConn) =>
+    isSearching &&
+    health[conn.url]?.state === 'online' &&
+    catalogs[conn.url] !== undefined &&
+    searchMachine(catalogs[conn.url], search).isEmpty;
+  const hiddenMachines = gateways.filter(isWithoutMatch);
+  const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
+
   // Simplified thinking modes belong to the primary machine. The row stays hidden
   // until that machine answers, because a guess would show the wrong state. An offline
   // machine gets no read, like its own settings.
@@ -400,7 +435,7 @@ export function SettingsDialog({
             )}
             {gateways.length > 0 ? (
               <MachineRows
-                conns={gateways}
+                conns={shownMachines}
                 alignMenuWithHeader
                 openUrls={openUrls}
                 primaryUrl={primaryUrl}
@@ -432,6 +467,11 @@ export function SettingsDialog({
                   </Text>
                 </div>
               </SettingsPanel>
+            )}
+            {hiddenMachines.length > 0 && (
+              <Text as="p" role="status" variant="meta" className="border-t border-dialog-edge px-3 py-3 sm:px-4">
+                Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
+              </Text>
             )}
           </SettingsColumn>
 

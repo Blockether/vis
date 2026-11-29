@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SettingsDialog } from './SettingsScreen';
 
 const URL_A = 'http://10.0.0.5:7890';
+const URL_B = 'http://10.0.0.6:7890';
 
 const catalog = {
   revision: 'search-1',
@@ -28,7 +29,15 @@ beforeEach(() => {
   previousFetch = globalThis.fetch;
   globalThis.fetch = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve(
-      Response.json(new URL(String(input), URL_A).pathname === '/v1/settings' ? catalog : {}),
+      Response.json(
+        new URL(String(input), URL_A).pathname !== '/v1/settings'
+          ? {}
+          : new URL(String(input), URL_A).origin === new URL(URL_B).origin
+            ? { revision: 'search-b', groups: [{ id: 'general', title: 'General', toggles: [
+                { id: 'council', label: 'Council', type: 'boolean', enabled: true },
+              ] }] }
+            : catalog,
+      ),
     ),
   ) as unknown as typeof fetch;
 });
@@ -56,9 +65,38 @@ it('finds application and machine settings with one search, and Escape clears it
   await user.type(search, 'zen');
   expect(screen.getByRole('switch', { name: /Zen mode/ })).toBeVisible();
   expect(screen.queryByRole('switch', { name: /Compact mode/ })).toBeNull();
-  expect(screen.getByText('No settings on this machine match “zen”.')).toBeVisible();
+  expect(await screen.findByText('Hidden without matches: tower')).toBeVisible();
 
   await user.keyboard('{Escape}');
   expect(search).toHaveValue('');
   expect(onClose).not.toHaveBeenCalled();
+});
+
+// With several machines, a search hides each machine whose settings have no match and names it.
+it('hides the machines without a match and names them', async () => {
+  const user = userEvent.setup();
+  render(
+    <SettingsDialog
+      gateways={[{ url: URL_A, token: 't', label: 'tower' }, { url: URL_B, token: 't', label: 'laptop' }]}
+      onAddMachine={async () => {}}
+      onClose={() => {}}
+    />,
+  );
+  const search = screen.getByRole('searchbox', { name: 'Search settings' });
+  await screen.findByText('laptop');
+
+  await user.type(search, 'compress');
+  expect(await screen.findByText('Hidden without matches: laptop')).toBeVisible();
+  expect(screen.queryByText('laptop')).toBeNull();
+  expect(await screen.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
+
+  await user.clear(search);
+  await user.type(search, 'council');
+  expect(await screen.findByText('Hidden without matches: tower')).toBeVisible();
+  expect(await screen.findByRole('switch', { name: 'Council: on' })).toBeVisible();
+
+  await user.clear(search);
+  expect(screen.getByText('tower')).toBeVisible();
+  expect(screen.getByText('laptop')).toBeVisible();
+  expect(screen.queryByText(/Hidden without matches/)).toBeNull();
 });

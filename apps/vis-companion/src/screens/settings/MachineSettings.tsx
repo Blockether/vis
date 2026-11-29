@@ -608,6 +608,53 @@ export function SettingRow({ toggle, busy, head, error, onToggle, onPick, onInhe
 }
 
 /**
+ * What a search keeps of one machine's catalog. The machine's panel draws from it, and the
+ * settings dialog hides a machine whose search keeps nothing.
+ */
+export function searchMachine(groups: readonly ToggleGroup[], search: string) {
+  const needle = search.toLowerCase().trim();
+  const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
+  // A search keeps the rows that match by name or description, and a whole group that matches by title.
+  const shown = groups
+    .map((group) => ({
+      ...group,
+      toggles: hit(group.title)
+        ? group.toggles
+        : filterSettings(group.toggles, (toggle) => hit(toggle.label, toggle.description ?? '')),
+    }))
+    .filter((group) => !needle || group.toggles.length > 0);
+  // The gateway names the sections. This machine adds its own panels to the section with the same id.
+  const section = (id: string) => shown.find((group) => group.id === id);
+  const general = section('general');
+  const providers = section('providers');
+  // Older gateways still send Voice as its own section; its rows stand in General.
+  const voice = section('voice');
+  const tools = section('tools');
+  const sectionIds = ['general', 'providers', 'voice', 'tools'];
+  // Panels without setting rows stand in a search only when their own name matches.
+  const extensions = shown.filter(isExtensionGroup);
+  const isNotificationsShown = hit('Notifications');
+  const isSpeechShown = hit('Speech engines', 'voice');
+  const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
+  const isMcpShown = hit('MCP servers');
+  const isExtensionsShown = hit('Extensions') || extensions.length > 0;
+  const isAutomationsShown = hit('Automations');
+  const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
+  const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
+  const isGeneralShown =
+    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown || isSpeechShown;
+  const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
+  const otherGroups = shown.filter((group) => !isExtensionGroup(group) && !sectionIds.includes(group.id));
+  const isEmpty =
+    Boolean(needle) && !isGeneralShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
+  return {
+    needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
+    isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    isGeneralShown, isToolsShown, isEmpty,
+  };
+}
+
+/**
  * ONE MACHINE'S OWN SETTINGS, standing under that machine's own row in `SettingsDialog`.
  *
  * These panels used to be a dialog of their own — `Machine settings`, opened from a
@@ -783,45 +830,16 @@ export function MachineSettings({
       </div>
     );
   const settingRows = (group: ToggleGroup) => rowList(group.toggles);
-  // A search keeps the rows that match by name or description, and a whole group that matches by title.
-  const needle = search.toLowerCase().trim();
-  const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
-  const shown = groups
-    ?.map((group) => ({
-      ...group,
-      toggles: hit(group.title)
-        ? group.toggles
-        : filterSettings(group.toggles, (toggle) => hit(toggle.label, toggle.description ?? '')),
-    }))
-    .filter((group) => !needle || group.toggles.length > 0);
-  // The gateway names the sections. This machine adds its own panels to the section with the same id.
-  const section = (id: string) => shown?.find((group) => group.id === id);
-  const general = section('general');
-  const providers = section('providers');
-  // Older gateways still send Voice as its own section; its rows stand in General.
-  const voice = section('voice');
-  const tools = section('tools');
-  const sectionIds = ['general', 'providers', 'voice', 'tools'];
+  const isReady = failure === null && groups !== null;
+  const {
+    needle, hit, general, providers, voice, tools, extensions, otherGroups, generalRows, experimentalRows,
+    isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown, isExtensionsShown, isAutomationsShown,
+    isGeneralShown, isToolsShown, isEmpty,
+  } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
   // with one banner made the sheet jump to full height and back.
-  const isReady = failure === null && groups !== null;
-  // Panels without setting rows stand in a search only when their own name matches.
-  const extensions = shown?.filter(isExtensionGroup) ?? [];
-  const isNotificationsShown = hit('Notifications');
-  const isSpeechShown = hit('Speech engines', 'voice');
-  const isProvidersShown = hit(providers?.title ?? 'Providers') || Boolean(providers?.toggles.length);
-  const isMcpShown = hit('MCP servers');
-  const isExtensionsShown = hit('Extensions') || extensions.length > 0;
-  const isAutomationsShown = hit('Automations');
-  const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
-  const experimentalRows = general?.toggles.filter((toggle) => toggle.is_experimental) ?? [];
-  const isGeneralShown =
-    generalRows.length > 0 || experimentalRows.length > 0 || Boolean(voice) || isNotificationsShown || isSpeechShown;
-  const isToolsShown = Boolean(tools) || isMcpShown || isExtensionsShown;
-  const otherGroups = (shown ?? []).filter((group) => !isExtensionGroup(group) && !sectionIds.includes(group.id));
-  const isNoMatch =
-    Boolean(needle) && isReady && !isGeneralShown && !isProvidersShown && otherGroups.length === 0 && !isToolsShown && !isAutomationsShown;
+  const isNoMatch = isReady && isEmpty;
 
   return (
     // Groups run FULL BLEED and are divided by one rule, so the dialog's own frame is
