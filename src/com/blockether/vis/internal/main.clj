@@ -750,11 +750,12 @@
       ;; persistent path already creates a `:cli` session). The prompt keys
       ;; off it to drop the candidate propose-and-STOP-for-approval gate —
       ;; there is no human here to approve, so a candidate plan would stall.
-      (let [env (loop-env/create-environment (router-for-run cfg local-router?)
-                                             {:db (or db :memory)
-                                              :channel :cli
-                                              :sources (workspace/normalize-config-sources sources)
-                                              :tools (loop-env/check-tool-selection! tools)})]
+      (let [env (assoc (loop-env/create-environment (router-for-run cfg local-router?)
+                                                    {:db (or db :memory)
+                                                     :channel :cli
+                                                     :sources (workspace/normalize-config-sources sources)
+                                                     :tools (loop-env/check-tool-selection! tools)})
+                  :host-exchange gateway-server/one-shot-host-exchange)]
         (try (loop-env/turn-off-extensions! env (loop-env/check-extension-selection! extensions))
              (let [submit! (fn [_request turn-messages]
                              (let [result (turn/turn! env turn-messages q-opts)]

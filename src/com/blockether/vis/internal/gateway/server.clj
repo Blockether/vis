@@ -2226,6 +2226,29 @@
   (fn [frame extra]
     (stdio/dispatch #(handler (merge % extra {:vis.host/exchange true})) frame)))
 
+(def ^:private local-host-exchange
+  (delay (host-exchange (app nil []))))
+
+(defn- one-shot-route? [method path]
+  ;; Other session routes can open the shared store. A one-shot run does not own it.
+  (or (contains? #{"/v1/notifications" "/v1/events/subscriptions"
+                   "/v1/events/subscriptions/:subscription-id" "/v1/sessions/:sid/shells"} path)
+      (and (= :post method) (= "/v1/events" path))
+      ;; Shell.wait reads the session journal to recognize cancellation.
+      (and (= :get method) (= "/v1/sessions/:sid/events-since" path))
+      (some #(str/starts-with? path %)
+            ["/v1/state/" "/v1/secrets/" "/v1/sessions/:sid/shells/" "/v1/sessions/:sid/fs/"])))
+
+(defn one-shot-host-exchange
+  "Serve an SDK request against the one-shot run, without opening a listener."
+  [env method path frame extra]
+  (if (one-shot-route? method path)
+    (binding [lp/*local-host-environment* env]
+      (@local-host-exchange frame extra))
+    (stdio/dispatch
+      (fn [_] (http/error-response 501 :not-supported "This route needs a running Vis gateway"))
+      frame)))
+
 (defn local-handler
   "Build the SDK handler for an owned stdio engine, without opening HTTP listeners.
    The caller owns process lifetime and must select an isolated database."

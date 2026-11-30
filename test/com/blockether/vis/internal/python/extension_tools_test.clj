@@ -127,6 +127,19 @@
     "        \"Call a tool with a list that holds itself.\"\n" "        held = [1]\n"
     "        held.append({\"again\": held})\n"
     "        return _refusal(lambda: vis.tools.svc.name(held))\n"
+    "\n" "    def one_shot_state(self) -> dict:\n"
+    "        \"Read and update the extension state of the one-shot run.\"\n"
+    "        prior = vis.state.get(\"calls\", 0)\n"
+    "        vis.state.set(\"calls\", prior + 1)\n"
+    "        return {\"prior\": prior, \"current\": vis.state.get(\"calls\")}\n"
+    "\n" "    def one_shot_files(self) -> dict:\n"
+    "        \"Write a workspace file but do not create a persisted session.\"\n"
+    "        count = vis.fs.write('one-shot.txt', 'hello')\n"
+    "        try:\n"
+    "            vis.Session.create(title='Not persisted')\n"
+    "        except vis.errors.NotSupported:\n"
+    "            return {'count': count, 'text': vis.fs.read_text('one-shot.txt')}\n"
+    "        raise AssertionError('a one-shot call created a persisted session')\n"
     "\n" "    def shell_handle(self) -> dict:\n"
     "        \"Run a command with the session shell tool and drive its handle.\"\n"
     "        sh = vis.Shell(\"echo handle\")\n"
@@ -298,6 +311,33 @@
               (expect (= {"status" "exited" "out" "handle\n" "logs" "handle\n" "stopped" true}
                          (dissoc (call (exts "client") 'client.shell_handle) "op"))))
             (finally (pyx/install-host-exchange! previous)))))))
+  (it "runs extension SDK calls in the one-shot session without a gateway"
+    (with-tools
+      (fn [exts]
+        (let [client (exts "client")
+              previous @@#'pyx/host-exchange
+              dir (.toFile (Files/createTempDirectory "vis-one-shot" (make-array FileAttribute 0)))
+              state! #(dissoc (call client 'client.one_shot_state) "op")]
+          (wiring/install!)
+          (pyx/install-host-exchange! nil)
+          (try (binding [extension/*current-environment*
+                         (assoc extension/*current-environment*
+                           :workspace/root (.getCanonicalPath dir)
+                           :host-exchange gateway/one-shot-host-exchange)]
+                 (expect (= {"count" 5 "text" "hello"}
+                            (dissoc (call client 'client.one_shot_files) "op")))
+                 (expect (= "hello" (slurp (io/file dir "one-shot.txt"))))
+                 (expect (= {"prior" 0 "current" 1} (state!)))
+                 (expect (= {"status" "exited" "out" "handle\n" "logs" "handle\n" "stopped" true}
+                            (dissoc (call client 'client.shell_handle) "op")))
+                 (let [store (:db-info extension/*current-environment*)]
+                   (expect (= 1 (:content (ps/db-get-extension-aggregate
+                                            store {:extension-id "client"
+                                                   :kind "py-state"
+                                                   :aggregate-key "calls"}))))))
+               (finally (pyx/install-host-exchange! previous)
+                        (doseq [file (reverse (file-seq dir))]
+                          (io/delete-file file true))))))))
   (it "settles both shell handles via the embedded session Task replay"
     (with-tools
       (fn [exts]

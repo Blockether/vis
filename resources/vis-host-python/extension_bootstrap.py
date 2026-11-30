@@ -225,9 +225,22 @@ def __vis_session_result__(call):
     return read
 
 
+class _VisEmbeddedHostBackend(_VisHostBackend):
+    """Report that the embedded engine cannot serve a gateway route."""
+
+    @staticmethod
+    def _response(text):
+        try:
+            return _VisHostBackend._response(text)
+        except _vis_errors.GatewayError as error:
+            if error.status == 501:
+                raise _vis_errors.NotSupported(str(error)) from None
+            raise
+
+
 _vis_host.read_session = __vis_session_result__(_vis_host.read_session)
 __import__("vis_results").install(globals())
-_vis_backend = _VisHostBackend(_vis_host)
+_vis_backend = _VisEmbeddedHostBackend(_vis_host)
 _vis_base = _vis_binding.Binding(
     _vis_backend, "host", owner=globals().get("__vis_extension_label__")
 )

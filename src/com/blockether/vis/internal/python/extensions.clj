@@ -1079,8 +1079,11 @@
          (and root (not (contains? frame "body")))
          (assoc "body" {"root" root})))
 
+     local-exchange
+     (:host-exchange env)
+
      exchange
-     @host-exchange
+     (if local-exchange (partial local-exchange env method (:path route)) @host-exchange)
 
      answer
      #(cond

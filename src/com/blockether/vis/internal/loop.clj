@@ -25,13 +25,16 @@
             [com.blockether.vis.internal.session.titling :as titling]
             [com.blockether.vis.internal.workspace.core :as workspace]))
 
+(def ^:dynamic *local-host-environment*
+  "Run environment bound only while serving an in-process one-shot host request."
+  nil)
+
 (defn db-info
-  "Return the process-wide shared DB connection bound to
-   `(config/resolve-db-spec)`. Thin wrapper over
-   `persistance.core/db-shared-connection!` that fills in the default db-spec
-   so frontend callers stay clear of config resolution."
+  "Return the DB of an in-process one-shot host request, or the shared DB
+   selected by `(config/resolve-db-spec)` for all other callers."
   []
-  (persistance/db-shared-connection! (config/resolve-db-spec)))
+  (or (:db-info *local-host-environment*)
+      (persistance/db-shared-connection! (config/resolve-db-spec))))
 
 (defn create!
   "Create a brand-new session.
@@ -370,13 +373,19 @@
 
 ;; Host title setter + public env accessor
 
-(defn env-for [id] (:environment (loop-env/ensure-env! id)))
+(defn- local-env-for [id]
+  (when (and id (= (str id) (some-> *local-host-environment* :session-id str)))
+    *local-host-environment*))
+
+(defn env-for [id]
+  (or (local-env-for id) (:environment (loop-env/ensure-env! id))))
 
 (defn live-env-for
-  "The session's cached environment, or nil. Never builds or resumes one, so a
-   read path does not start a sandbox for an idle session."
+  "The live one-shot or cached environment, or nil. Never builds or resumes
+   one, so a read does not start a sandbox for an idle session."
   [id]
-  (:environment (get @loop-env/cache (loop-env/cache-key id))))
+  (or (local-env-for id)
+      (:environment (get @loop-env/cache (loop-env/cache-key id)))))
 
 (defn register-client-extensions!
   "Install application-owned declarations under the session's one-turn lock."
