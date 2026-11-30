@@ -25,7 +25,7 @@ class Session:
         self._record = record
 
     def read(self):
-        return self._record
+        return vis.Session._from_wire({"id": self.id, **self._record}, None)
 
 
 @pytest.fixture

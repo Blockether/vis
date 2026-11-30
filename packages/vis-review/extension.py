@@ -51,8 +51,8 @@ def _journal_key(session_id):
     """
     if session_id not in _KEYS:
         record = vis.Session.current().read()
-        agent = record.get("agent") or {}
-        origin = record.get("origin") or {}
+        agent = record.agent or {}
+        origin = record.origin or {}
         if origin.get("extension") == "vis-review":
             _KEYS[session_id] = None
         elif agent.get("role") == "subagent" and agent.get("leader_id"):
