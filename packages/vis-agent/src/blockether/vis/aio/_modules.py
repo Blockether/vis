@@ -15,7 +15,9 @@ def load(name: str, target: ModuleType | None = None) -> ModuleType:
     value = mirror_module(module, f"{__package__}.{name}")
     namespace = vars(value)
     if name == "context":
-        namespace.update(routes=module._async_routes)
+        namespace.update(
+            routes=module._async_routes, run_in_thread=module._async_run_in_thread
+        )
     elif name == "machine":
         namespace.update(
             install=module._ainstall, ensure_installed=module._aensure_installed

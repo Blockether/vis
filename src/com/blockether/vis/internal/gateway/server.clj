@@ -205,6 +205,13 @@
        :duplicates (aget counts 1)
        :expired (aget counts 2)})))
 
+(defn- release-sdk-client!
+  [client-id]
+  (doseq [[_ stream] (:sse-clients @instance/server-state)
+          :when (= client-id (:client-id stream))]
+    ((:wake! stream)))
+  (sdk-api/release-client! client-id))
+
 (defn- reap-client-leases!
   "Compact the process-lease map without clobbering a concurrent register or
    release. A skipped CAS is harmless; the one-second reaper retries."
@@ -232,7 +239,7 @@
           (when @applied?
             (doseq [client-id (remove #(contains? clients %) (keys before))]
               (client-extensions/detach-owner! client-id)
-              (sdk-api/release-client! client-id))
+              (release-sdk-client! client-id))
             (log-client-lease-warning! :client-leases-compacted
                                        {:before (count before)
                                         :after (count clients)
@@ -957,6 +964,21 @@
 
     (if (and last-event-id (= 1 (count parsed))) [[(ffirst parsed) last-event-id]] parsed)))
 
+(defn- track-sse!
+  [sub-id owner-pid client-id close! ^ArrayBlockingQueue queue dead?]
+  (let [wake! (fn [] (vreset! dead? true) (.offer queue sse-wake))
+        state (swap! instance/server-state
+                     (fn [st]
+                       (when st
+                         (if (or (nil? client-id) (contains? (:clients st) client-id))
+                           (-> st
+                               (assoc :saw-client? true)
+                               (assoc-in [:sse-clients sub-id]
+                                         {:pid owner-pid :client-id client-id
+                                          :close! close! :wake! wake!}))
+                           st))))]
+    (when-not (contains? (:sse-clients state) sub-id) (wake!))))
+
 (defn- multi-sse-body
   "SSE body fanning MANY sessions down ONE connection — the multiplexed twin
    of [[sse-body]]. Every session registers the SAME non-blocking enqueue sink
@@ -968,7 +990,7 @@
    default `:settled`), then drains live and heartbeats; a
    dead client unsubscribes every feed. `app-frames` changes the app frames as the
    client asked (see [[app-frames]])."
-  [sid+cursors proxied? owner-pid & [include-fleet? replay gzip? app-frames]]
+  [sid+cursors proxied? owner-pid & [include-fleet? replay gzip? app-frames client-id]]
   (reify
     ring-protocols/StreamableResponseBody
       (write-body-to-stream [_ _ output-stream]
@@ -1015,11 +1037,7 @@
                       (write-sse! out (outbound event))
                       (swap! last-seqs assoc esid seq)))))]
 
-          (swap! instance/server-state (fn [st]
-                                         (-> st
-                                             (assoc :saw-client? true)
-                                             (assoc-in [:sse-clients sub-id]
-                                                       {:pid owner-pid :close! close!}))))
+          (track-sse! sub-id owner-pid client-id close! queue dead?)
           (try (when proxied? (sse-proxy-pad! out gzip?))
                (doseq [[sid requested-cursor] sid+cursors]
                  (let [{:keys [cursor ahead?]} (when (state/session-exists? sid)
@@ -1090,7 +1108,7 @@
    only resync: this stream has no replay and no cursor, so a gap heals with one
    ordinary read instead of a rewind. `app-frames` changes the frames of the
    global apps as the client asked (see [[app-frames]])."
-  [proxied? owner-pid gzip? & [app-frames]]
+  [proxied? owner-pid gzip? & [app-frames client-id]]
   (reify
     ring-protocols/StreamableResponseBody
       (write-body-to-stream [_ _ output-stream]
@@ -1122,11 +1140,7 @@
                         (:bytes (sse/encode-frame ((or app-frames identity) event))))
                 (.flush out))]
 
-          (swap! instance/server-state (fn [st]
-                                         (-> st
-                                             (assoc :saw-client? true)
-                                             (assoc-in [:sse-clients sub-id]
-                                                       {:pid owner-pid :close! close!}))))
+          (track-sse! sub-id owner-pid client-id close! queue dead?)
           (try
             (when proxied? (sse-proxy-pad! out gzip?))
             ;; Attach before ready: the client's resync must overlap an active
@@ -1197,14 +1211,17 @@
         (parse-multi-sids request)
 
         gzip?
-        (sse-gzip? request)]
+        (sse-gzip? request)
+
+        client-id
+        (get-in request [:headers "x-vis-client-id"])]
 
     (cond (contains? (:query-params request) "topic") (topic-events-handler request)
           (:vis.host/exchange request) (http/error-response 403 :permission-denied "The host needs a topic")
           fleet? {:status 200
                   :headers (sse-encoding-headers gzip?)
                   :body
-                  (fleet-sse-body proxied? (request-client-pid request) gzip? (app-frames request))}
+                  (fleet-sse-body proxied? (request-client-pid request) gzip? (app-frames request) client-id)}
           (seq sid+cursors) {:status 200
                              :headers (sse-encoding-headers gzip?)
                              :body (multi-sse-body sid+cursors
@@ -1213,7 +1230,8 @@
                                                    combined?
                                                    (sse-replay request)
                                                    gzip?
-                                                   (app-frames request))}
+                                                   (app-frames request)
+                                                   client-id)}
           :else (http/error-response 400 :bad-request "no valid sids"))))
 
 ;; /metrics (§6.5)
@@ -1365,7 +1383,7 @@
         stale (remove #(contains? (:clients after) %) (keys (:clients before)))
         replaced (count stale)
         replacement-total (:client-replacements-total after)]
-    (doseq [id stale] (sdk-api/release-client! id))
+    (doseq [id stale] (release-sdk-client! id))
     (when (and (pos? replaced)
                (or (= 1 replacement-total) (zero? (long (mod replacement-total 100)))))
       (log-client-lease-warning! :client-lease-replaced
@@ -1401,7 +1419,7 @@
                                          (update :client-releases-total (fnil inc 0)))
                                      st)))
     (client-extensions/detach-owner! client-id)
-    (sdk-api/release-client! client-id)
+    (release-sdk-client! client-id)
     ;; Re-arm the lifecycle before judging it: the reaper is what evaluates refcount
     ;; shutdown, and a daemon whose reaper died must not become immortal just
     ;; because the sweep that would have noticed is gone.
@@ -2719,6 +2737,8 @@
      (try (decision-cache/shutdown!)
           (catch Throwable t
             (tel/log! :warn ["gateway: decision session shutdown failed" (ex-message t)])))
+     (doseq [[_ {:keys [wake!]}] (:sse-clients @instance/server-state) :when wake!]
+       (wake!))
      (try (.stop server) (catch Throwable _ nil))
      (doseq [id (keys (:clients @instance/server-state))] (sdk-api/release-client! id))
      (proxy-api/stop!)

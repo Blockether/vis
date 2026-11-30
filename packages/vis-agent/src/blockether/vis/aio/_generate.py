@@ -75,6 +75,9 @@ class _Annotation(ast.NodeTransformer):
 
     def text(self, value: Any, *, stream: bool = False) -> str:
         text = value if isinstance(value, str) else inspect.formatannotation(value)
+        # A starred variadic parameter is valid in a signature, not an eval.
+        if text.startswith("*"):
+            return "*" + self.text(text[1:])
         node = ast.parse(text, mode="eval").body
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             node = ast.parse(node.value, mode="eval").body
@@ -174,7 +177,13 @@ def _format(signature: inspect.Signature) -> str:
             and isinstance(item.annotation, ast.Constant)
             and isinstance(item.annotation.value, str)
         ):
-            item.annotation = ast.parse(item.annotation.value, mode="eval").body
+            text = item.annotation.value
+            if text.startswith("*"):
+                item.annotation = ast.Starred(
+                    value=ast.parse(text[1:], mode="eval").body, ctx=ast.Load()
+                )
+            else:
+                item.annotation = ast.parse(text, mode="eval").body
         elif (
             isinstance(item, ast.FunctionDef)
             and isinstance(item.returns, ast.Constant)

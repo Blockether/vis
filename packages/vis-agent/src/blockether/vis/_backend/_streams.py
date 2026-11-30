@@ -317,7 +317,11 @@ class _AsyncStream:
             await self._finish()
             raise StopAsyncIteration
         self._replay.start()
-        self._reader = asyncio.create_task(anext(self._source))
+        # Start the source in this turn, as a direct await would. In particular,
+        # an in-process signal stream registers before it first waits for a signal.
+        self._reader = asyncio.Task(
+            anext(self._source), loop=asyncio.get_running_loop(), eager_start=True
+        )
         try:
             item = await self._reader
             if self._replay.closed.is_set():

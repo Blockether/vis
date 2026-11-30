@@ -8,17 +8,18 @@ import signal
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing
 from os import PathLike
-from typing import Any, Self, TypeVar
+from typing import Any, Never, Self, TypeVar
 
 from blockether.vis import errors
 from blockether.vis._backend import Args
-from blockether.vis._backend._process import _StdioProcess
+from blockether.vis._backend._process import _AsyncPipe, _StdioProcess
 from blockether.vis._backend._routes import RouteBackend, RouteRequest
 from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._backend._transport import (
     Response,
     SessionOptions,
     _decode_route,
+    _duration,
     _field,
 )
 from blockether.vis._backend.gateway import _OPERATIONS, check_status, resolve
@@ -29,7 +30,7 @@ _T = TypeVar("_T")
 
 
 class StdioBackend(RouteBackend):
-    """Use an owned process and its serial frame exchange."""
+    """Send SDK requests to an owned engine process."""
 
     def __init__(self, *, name: str, **options: Any) -> None:
         self._engine = _StdioProcess(**options)
@@ -38,6 +39,7 @@ class StdioBackend(RouteBackend):
         self._client_extensions = self._engine._client_extensions
         self._streams = self._engine._streams
         self._aserial = asyncio.Lock()
+        self._pipe: _AsyncPipe | None = None
 
     @property
     def _closed(self) -> bool:
@@ -80,8 +82,16 @@ class StdioBackend(RouteBackend):
                 raise
 
     async def aconnect(self) -> Self:
-        """Start the serial process without blocking the event loop."""
-        return await self._in_worker(self.connect)
+        """Start the process without blocking the event loop."""
+        if self._closed:
+            raise errors.TransportError("client is closed")
+        if self._engine._lease is None:
+            await self._in_worker(self.connect)
+        if self._engine._multiplex and self._pipe is None:
+            process = self._engine._process
+            assert process is not None
+            self._pipe = _AsyncPipe(process)
+        return self
 
     def _exchange_raw(
         self,
@@ -121,19 +131,54 @@ class StdioBackend(RouteBackend):
         try:
             return self._exchange_raw(method, route, **options)
         except errors.GatewayError as error:
-            if error.status == 501:
-                raise errors.NotSupported(str(error)) from None
-            if error.status == 403:
-                denied = errors.PermissionDenied(str(error))
-                denied.status, denied.code = error.status, error.code
-                raise denied from None
-            raise
+            self._raise_gateway_error(error)
+
+    @staticmethod
+    def _raise_gateway_error(error: errors.GatewayError) -> Never:
+        if error.status == 501:
+            raise errors.NotSupported(str(error)) from None
+        if error.status == 403:
+            denied = errors.PermissionDenied(str(error))
+            denied.status, denied.code = error.status, error.code
+            raise denied from None
+        raise error
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Exchange a request without making the caller wait on a pipe read."""
         for sid in self._callback_sessions(route, options.get("path") or {}):
             await self._apump(sid)
-        return await self._in_worker(self._exchange_request, method, route, **options)
+        await self.aconnect()
+        if self._pipe is None:
+            return await self._in_worker(
+                self._exchange_request, method, route, **options
+            )
+        if "upload_length" in options:
+            raise errors.NotSupported("streaming model uploads require HTTP")
+        query, body, content = (
+            options.get(key) for key in ("query", "body", "content")
+        )
+        if body is not None:
+            body = to_wire(body)
+        target, _ = resolve(method, route, options.get("path"), query, body, content)
+        frame = self._engine._frame(
+            method, target.partition("?")[0], query, body, content
+        )
+        timeout = options.get("timeout")
+        try:
+            reply = await self._pipe.exchange(
+                frame, _duration(self.timeout if timeout is None else timeout)
+            )
+        except errors.GatewayError as error:
+            self._raise_gateway_error(error)
+        except errors.VisTimeout:
+            raise
+        except errors.TransportError as error:
+            if not self._closed:
+                await self._aclose_process()
+                raise self._engine._explained(error) from None
+            raise
+        with reply:
+            return Response(reply.status, reply.read(), dict(reply.headers))
 
     def _request(
         self,
@@ -282,6 +327,11 @@ class StdioBackend(RouteBackend):
         for stream in tuple(self._streams):
             if isinstance(stream, _AsyncStream):
                 await stream.aclose()
+        await self._aclose_process()
+
+    async def _aclose_process(self) -> None:
+        if self._pipe is not None:
+            self._pipe.close()
         async with self._aserial:
             await asyncio.to_thread(self.close)
 

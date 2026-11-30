@@ -10,6 +10,7 @@ the one stdio pipe.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -21,8 +22,10 @@ import tempfile
 import threading
 import time
 import weakref
+from collections import deque
 from collections.abc import Mapping, Sequence
 from email.message import Message
+from itertools import count
 from pathlib import Path
 from typing import BinaryIO, Self, TypedDict, cast
 from urllib.parse import urlencode
@@ -151,6 +154,115 @@ def _reply(status: int, decoded: bytes, headers: Mapping[str, JSONValue]) -> _Re
     return _Reply(status, decoded, headers)
 
 
+def _frame_bytes(frame: Mapping[str, object]) -> bytes:
+    data = (json.dumps(frame, allow_nan=False) + "\n").encode()
+    if len(data) > 67108864:
+        raise ValueError("local request exceeds 64 MiB")
+    return data
+
+
+class _AsyncPipe:
+    """Exchange tagged frames on the owner event loop."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        assert process.stdout is not None and process.stdin is not None
+        self._loop = asyncio.get_running_loop()
+        self._read_fd = process.stdout.fileno()
+        self._write_fd = process.stdin.fileno()
+        self._ids = count(1)
+        self._pending: dict[int, asyncio.Future[JSONValue]] = {}
+        self._buffer = bytearray()
+        self._writes: deque[memoryview] = deque()
+        self._failure: TransportError | None = None
+        os.set_blocking(self._read_fd, False)
+        self._loop.add_reader(self._read_fd, self._read)
+
+    async def exchange(self, request: dict[str, object], timeout: float) -> _Reply:
+        if self._failure is not None:
+            raise self._failure
+        ident = next(self._ids)
+        data = _frame_bytes({**request, "id": ident})
+        promise = self._loop.create_future()
+        self._pending[ident] = promise
+        self._send(data)
+        try:
+            async with asyncio.timeout(timeout):
+                response = await promise
+        except (asyncio.CancelledError, TimeoutError) as error:
+            if self._pending.pop(ident, None) is not None and self._failure is None:
+                self._send(_frame_bytes({"cancel": ident}))
+            if isinstance(error, TimeoutError):
+                raise VisTimeout("local engine response timed out") from None
+            raise
+        status, decoded, headers = _envelope(response, "local response envelope")
+        return _reply(status, decoded, headers)
+
+    def _send(self, data: bytes) -> None:
+        if not self._writes:
+            self._loop.add_writer(self._write_fd, self._write)
+        self._writes.append(memoryview(data))
+
+    def _write(self) -> None:
+        try:
+            while self._writes:
+                data = self._writes[0]
+                sent = os.write(self._write_fd, data)
+                if sent != len(data):
+                    self._writes[0] = data[sent:]
+                    return
+                self._writes.popleft()
+        except BlockingIOError:
+            return
+        except OSError:
+            self.close(TransportError("could not write to local engine"))
+        else:
+            self._loop.remove_writer(self._write_fd)
+
+    def _read(self) -> None:
+        try:
+            chunk = os.read(self._read_fd, 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            self.close(TransportError("could not read from local engine"))
+            return
+        if not chunk:
+            self.close(TransportError("local engine closed its output"))
+            return
+        self._buffer.extend(chunk)
+        while (end := self._buffer.find(b"\n")) >= 0 and end <= 67108864:
+            line = self._buffer[:end]
+            del self._buffer[: end + 1]
+            try:
+                response = json.loads(line)
+                if (
+                    not isinstance(response, dict)
+                    or type(response.get("id")) is not int
+                ):
+                    raise ValueError("expected a response ID")
+            except (ValueError, UnicodeError):
+                self.close(ProtocolError("malformed local engine response"))
+                return
+            promise = self._pending.pop(response["id"], None)
+            if promise is not None and not promise.done():
+                promise.set_result(response)
+        if len(self._buffer) > 67108864:
+            self.close(ProtocolError("local engine frame exceeds 64 MiB"))
+
+    def close(self, error: TransportError | None = None) -> None:
+        if self._failure is not None:
+            return
+        self._failure = error or TransportError("client is closed")
+        self._loop.remove_reader(self._read_fd)
+        self._loop.remove_writer(self._write_fd)
+        self._writes.clear()
+        self._buffer.clear()
+        pending, self._pending = self._pending, {}
+        for promise in pending.values():
+            if not promise.done():
+                promise.set_exception(self._failure)
+
+
 class _StdioProcess:
     """Own the process, serial frame exchange, and temporary files."""
 
@@ -183,6 +295,7 @@ class _StdioProcess:
         self._process = None
         self._home = None
         self._buffer = b""
+        self._multiplex = False
         self._exit_status = None
         self._stderr_tail = ""
         self._cleanup_complete = False
@@ -275,6 +388,7 @@ class _StdioProcess:
                 or hello["protocol"] != _PROTOCOL
             ):
                 raise ProtocolError("incompatible local engine protocol")
+            self._multiplex = hello.get("multiplex") is True
             return self
         except BaseException as error:
             self.close()
@@ -299,6 +413,22 @@ class _StdioProcess:
         deadline = time.monotonic() + _duration(
             self.timeout if timeout is None else timeout
         )
+        data = _frame_bytes(self._frame(method, route, query, body, content))
+        if not self._exchange.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise VisTimeout("local engine request timed out")
+        try:
+            return self._exchange_frame(data, deadline)
+        finally:
+            self._exchange.release()
+
+    def _frame(
+        self,
+        method: str,
+        route: str,
+        query: Query | None,
+        body: object,
+        content: bytes | BinaryIO | None,
+    ) -> dict[str, object]:
         request = _request_frame(
             method,
             route,
@@ -309,15 +439,7 @@ class _StdioProcess:
         )
         if method == "POST" and route == "/v1/events" and "body" in request:
             request["body_json"] = json.dumps(request.pop("body"), allow_nan=False)
-        data = (json.dumps(request, allow_nan=False) + "\n").encode()
-        if len(data) > 67108864:
-            raise ValueError("local request exceeds 64 MiB")
-        if not self._exchange.acquire(timeout=max(0.0, deadline - time.monotonic())):
-            raise VisTimeout("local engine request timed out")
-        try:
-            return self._exchange_frame(data, deadline)
-        finally:
-            self._exchange.release()
+        return request
 
     def _exchange_frame(self, data: bytes, deadline: float) -> _Reply:
         """Write one request frame and read its reply. The caller holds `_exchange`."""

@@ -5,7 +5,7 @@
             [com.blockether.vis.internal.gateway.stdio :as stdio]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.gateway.view :as view])
-  (:import [java.io StringReader StringWriter]))
+  (:import [java.io PipedReader PipedWriter StringReader StringWriter]))
 
 (defdescribe framed-requests-use-the-handler-and-preserve-binary-data
              (it "framed requests use the handler and preserve binary data"
@@ -83,3 +83,44 @@
                      (expect (nil? (get @seen "authorization")))
                      (expect (nil? (get @seen "x-arbitrary")))
                      (expect (= ["sdk-owner"] @detached))))))
+
+(defdescribe tagged-requests-are-interruptible
+  (it "answers another request while a poll runs and interrupts only the cancelled request"
+      (with-open [input (PipedWriter.)
+                  reader (PipedReader. input)
+                  output (StringWriter.)]
+        (let [entered (promise)
+              interrupted (promise)
+              worker (future (stdio/serve! reader output
+                                           (fn [{:keys [uri]}]
+                                             (when (= "/v1/capabilities" uri)
+                                               (deliver entered true)
+                                               (try (Thread/sleep 10000)
+                                                    (catch InterruptedException e
+                                                      (deliver interrupted true)
+                                                      (throw e))))
+                                             {:status 200 :body "ok"})))
+              send! (fn [frame]
+                      (.write input ^String (str (wire/json-str frame) "\n"))
+                      (.flush input))
+              read! (fn [index]
+                      (loop [attempts 200]
+                        (if-let [line (get (clojure.string/split-lines (str output)) index)]
+                          (wire/parse-json line)
+                          (when (pos? attempts)
+                            (Thread/sleep 10)
+                            (recur (dec attempts))))))]
+          (try
+            (read! 0)
+            (send! {:id 1 :method "GET" :route "/v1/capabilities"})
+            (expect (true? (deref entered 2000 false)))
+            (send! {:id 2 :method "GET" :route "/v1/sessions"})
+            (expect (= 2 (get (read! 1) "id")))
+            (send! {:cancel 1})
+            (expect (true? (deref interrupted 2000 false)))
+            (send! {:id 3 :method "GET" :route "/v1/sessions"})
+            (expect (= 3 (get (read! 2) "id")))
+            (finally
+              (.close input)
+              (deref worker 2000 nil)
+              (future-cancel worker)))))))

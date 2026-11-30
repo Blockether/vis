@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.gateway.stdio
-  "Gateway-free, serial NDJSON transport for the Python SDK. Uses the same SDK
+  "Gateway-free NDJSON transport for the Python SDK. Uses the same SDK
    handlers and protocol as HTTP; never starts Jetty or performs discovery.
    The owning process must select its own database before entering this loop."
   (:require [clojure.string :as str]
@@ -11,7 +11,8 @@
             [com.blockether.vis.internal.gateway.view :as view]
             [taoensso.telemere :as tel])
   (:import [java.io Reader Writer ByteArrayInputStream ByteArrayOutputStream]
-           [java.util Base64]))
+           [java.util Base64]
+           [java.util.concurrent Callable ConcurrentHashMap ExecutorService Executors FutureTask TimeUnit]))
 
 (defn- sdk-operation
   [method uri]
@@ -31,8 +32,10 @@
 
 (defn- reply!
   [^Writer writer value]
-  (.write writer (str (wire/json-str value) "\n"))
-  (.flush writer))
+  (let [line (str (wire/json-str value) "\n")]
+    (locking writer
+      (.write writer line)
+      (.flush writer))))
 
 (defn dispatch
   "Answer one SDK `frame` through `handler` as `{:status :headers :content}`.
@@ -87,6 +90,8 @@
             {:status (:status response)
              :headers (:headers response)
              :content (.encodeToString (Base64/getEncoder) (.toByteArray out))}))))
+    (catch InterruptedException t
+      (throw t))
     (catch Throwable t
       (tel/log! {:level :error :id ::request-failed :data {:route (get frame "route")} :error t}
                 "gateway stdio: unhandled request error")
@@ -98,24 +103,45 @@
                                    (.getBytes ^String error-body
                                               java.nio.charset.StandardCharsets/UTF_8))}))))
 
+(defn- submit-frame!
+  [^ExecutorService executor ^ConcurrentHashMap requests writer handler id frame]
+  (let [work (bound-fn []
+               (try (let [response (dispatch handler frame)]
+                      (when (.remove requests id)
+                        (reply! writer (assoc response :id id))))
+                    (catch InterruptedException _ nil)))
+        task (FutureTask. ^Callable (reify Callable (call [_] (work))))]
+    (when (.putIfAbsent requests id task)
+      (throw (ex-info "duplicate stdio request ID" {})))
+    (.execute executor task)))
+
 (defn serve!
-  "Serve until stdin EOF. One response per request; results contain base64 bytes.
-   Own the same View-to-session bridge as HTTP, so input/live Views are delivered
-   to polling SDK clients. A timeout kills the owning process rather than reusing
-   an ambiguously aligned pipe. Leaving this loop flushes and removes the bridge."
+  "Serve until stdin EOF. Frames with an ID can finish in any order. A cancel
+   frame interrupts its request and suppresses its reply if it is still pending.
+   Frames without an ID run in order. Own the View bridge until requests stop."
   [^Reader reader ^Writer writer handler]
   (view/install!)
-  (let [owners (atom #{})]
-    (try (reply! writer {:protocol contract/protocol-version})
+  (let [owners (atom #{})
+        requests (ConcurrentHashMap.)
+        executor (Executors/newVirtualThreadPerTaskExecutor)]
+    (try (reply! writer {:protocol contract/protocol-version :multiplex true})
          (loop []
 
            (when-let [line (read-frame reader)]
              (let [frame (wire/parse-json line)
                    owner (get-in frame ["headers" "x-vis-client-id"])]
-
                (when (string? owner) (swap! owners conj owner))
-               (reply! writer (dispatch handler frame)))
+               (if-let [cancel (get frame "cancel")]
+                 (when-let [^FutureTask task (.remove requests cancel)]
+                   (.cancel task true))
+                 (if-let [id (get frame "id")]
+                   (submit-frame! executor requests writer handler id frame)
+                   (reply! writer (dispatch handler frame)))))
              (recur)))
-         (finally (doseq [owner @owners]
+         (finally (doseq [^FutureTask task (.values requests)]
+                    (.cancel task true))
+                  (.shutdownNow executor)
+                  (.awaitTermination executor 1 TimeUnit/SECONDS)
+                  (doseq [owner @owners]
                     (client-extensions/detach-owner! owner))
                   (view/uninstall!)))))

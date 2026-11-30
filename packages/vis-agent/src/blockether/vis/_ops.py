@@ -301,11 +301,13 @@ def _async_twin(sync: Callable[..., Any]) -> Callable[..., Any]:
             bound.apply_defaults()
             binding = _binding_for(op, bound, "async")
             args = _args(op, bound, binding)
-            if _has_replay(op.id):
+            has_replay = _has_replay(op.id)
+            if has_replay or op.id == "events.subscribe":
                 from blockether.vis._backend._streams import _AsyncStream, _Replay
 
                 replay = _Replay(op.id, args)
-                args["_replay"] = replay
+                if has_replay:
+                    args["_replay"] = replay
                 source: Any = _AsyncStream(
                     open_stream(args, binding),
                     replay,

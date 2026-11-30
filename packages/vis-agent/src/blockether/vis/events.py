@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Coroutine, Generator, Mapping
+from collections.abc import Coroutine, Generator, Mapping
 from dataclasses import dataclass
 from typing import Any, Self
 from uuid import uuid4
 
+from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._ops import Maker, operation
 from blockether.vis._wire import JSONInput
 
@@ -42,7 +43,7 @@ class Subscription:
 
     def __init__(
         self,
-        source: Generator[Signal, None, None] | AsyncGenerator[Signal, None],
+        source: Generator[Signal, None, None] | _AsyncStream,
         pattern: str,
     ) -> None:
         self.id = uuid4().hex
@@ -54,7 +55,7 @@ class Subscription:
         return self
 
     def __next__(self) -> Signal:
-        if isinstance(self._source, AsyncGenerator):
+        if isinstance(self._source, _AsyncStream):
             raise TypeError("use async for to read this subscription")
         if self._closed:
             raise StopIteration
@@ -68,7 +69,7 @@ class Subscription:
         return self
 
     async def __anext__(self) -> Signal:
-        if not isinstance(self._source, AsyncGenerator):
+        if not isinstance(self._source, _AsyncStream):
             raise TypeError("use for to read this subscription")
         if self._closed:
             raise StopAsyncIteration
@@ -80,7 +81,7 @@ class Subscription:
 
     def close(self) -> bool | Coroutine[Any, Any, bool]:
         """End delivery and return False if already closed. In aio, await this call."""
-        if isinstance(self._source, AsyncGenerator):
+        if isinstance(self._source, _AsyncStream):
             return self.aclose()
         if self._closed:
             return False
@@ -90,7 +91,7 @@ class Subscription:
 
     async def aclose(self) -> bool:
         """End delivery on an aio subscription."""
-        if not isinstance(self._source, AsyncGenerator):
+        if not isinstance(self._source, _AsyncStream):
             raise TypeError("use close() to close this subscription")
         if self._closed:
             return False
@@ -102,7 +103,7 @@ class Subscription:
         return self
 
     def __exit__(self, *_exc: object) -> None:
-        if isinstance(self._source, AsyncGenerator):
+        if isinstance(self._source, _AsyncStream):
             raise TypeError("use async with to close this subscription")
         self.close()
 

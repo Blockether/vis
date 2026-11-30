@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -66,6 +67,11 @@ def run_in_thread(fn: Callable[[*_Args], _R], *args: *_Args) -> _R:
     ctx = copy_context()
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(ctx.run, partial(fn, *args)).result()
+
+
+async def _async_run_in_thread(fn: Callable[[*_Args], _R], *args: *_Args) -> _R:
+    """Run the function in a thread with the current context and await its result."""
+    return await asyncio.to_thread(fn, *args)
 
 
 @operation("context.workspace_root", result=lambda raw, _: Path(raw))
