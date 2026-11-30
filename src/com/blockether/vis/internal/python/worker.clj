@@ -212,6 +212,8 @@
   #{"__vis_host_request__" "__vis_host_live__" "__vis_host_state_get__" "__vis_host_state_put__"
     "__vis_host_state_del__" "__vis_host_state_keys__" "__vis_host_log__"
     "__vis_host_stream_open__" "__vis_host_stream_poll__" "__vis_host_stream_close__"
+    ;; Task observers validate incoming records on a worker thread.
+    "__vis_host_contract_problems__"
     ;; #507: answers nil to a thread, so the thread never reads the provider of a call.
     "__vis_host_tool_call_provider__"
     ;; The shell door accepts only a process capability admitted by this binding.

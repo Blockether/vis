@@ -148,6 +148,18 @@
      "            'cwd': _refusal(lambda: vis.Shell('true', cwd='vis-sdk-missing-cwd-ff9a')),\n"
      "            'env': _refusal(lambda: vis.Shell('true', env={'LD_PRELOAD': 'do-not-echo'})),\n"
      "        }\n" "\n"
+     "    def thread_validation(self) -> dict:\n"
+     "        \"Validate a Task list from an extension thread.\"\n"
+     "        from blockether.vis import contracts\n"
+     "        from concurrent.futures import ThreadPoolExecutor\n"
+     "        from contextvars import copy_context\n"
+     "        def validate():\n"
+     "            valid = contracts.validate('gateway', {'tasks': []}, definition='task_list')\n"
+     "            error = _refusal(lambda: contracts.validate('gateway', {'tasks': False}, definition='task_list'))\n"
+     "            return {'valid': valid, 'invalid': error.startswith('ValueError:')}\n"
+     "        with ThreadPoolExecutor(max_workers=1) as executor:\n"
+     "            return executor.submit(copy_context().run, validate).result(timeout=5)\n"
+     "\n"
      "    def sessions_page(self) -> dict:\n"
     "        \"List and search the sessions through the session API.\"\n"
     "        page = vis.Session.list(include_empty=True)\n"
@@ -267,6 +279,11 @@
                                 {"__vis_object__" "Browser" "__vis_attrs__" {"engine" "b"}}]}
                        "__vis_sequence_field__" "rows"}}
             (dissoc (call (exts "client") 'client.records) "op"))))))
+  (it "validates Task data from an extension thread"
+      (with-tools
+        (fn [exts]
+          (expect (= {"valid" {"tasks" []} "invalid" true}
+                     (dissoc (call (exts "client") 'client.thread_validation) "op"))))))
   (it "drives the process of a shell answer through its handle"
     (with-tools
       (fn [exts]

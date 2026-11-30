@@ -5,9 +5,10 @@ import dataclasses
 import hashlib
 import threading
 import time
+from contextvars import copy_context
 
 from blockether import vis
-from blockether.vis.errors import GatewayError
+from blockether.vis.errors import GatewayError, PermissionDenied
 
 
 def _settled(child):
@@ -22,6 +23,8 @@ def _record(value):
 def _refusal(call):
     try:
         call()
+    except PermissionDenied as error:
+        return {"refused": True, "code": type(error).__name__, "message": str(error)}
     except GatewayError as error:
         return {"refused": True, "code": error.code, "status": error.status}
     except RuntimeError as error:
@@ -114,7 +117,7 @@ class Sessions:
         def work():
             out.update(_refusal(lambda: vis.Council().spawn(task)))
 
-        thread = threading.Thread(target=work)
+        thread = threading.Thread(target=copy_context().run, args=(work,))
         thread.start()
         thread.join(60)
         out["child_count"] = _child_count()
