@@ -593,7 +593,7 @@
                         :provider/preset {:default-models (svar/provider-default-models :anthropic)}
                         :provider/policy {:preset-rank 1}}
                        {:provider/id :anthropic-coding-plan
-                        :provider/label "Anthropic (Claude Subscription)"
+                        :provider/label "Anthropic (Subscription)"
                         :provider/preset {:base-url (svar/provider-base-url :anthropic-coding-plan)
                                           :api-style :anthropic
                                           :default-models (svar/provider-default-models
