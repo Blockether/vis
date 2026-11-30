@@ -159,6 +159,30 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The extension packages of this repository import the SDK from its source, so they
+  # run against packages/vis-agent and its lock, not against a released wheel. Each test
+  # file of .vis/extensions registers its own extension, so each file runs in its own process.
+  extensions:
+    name: extension packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: astral-sh/setup-uv@v7
+      - name: Test the extension packages against the SDK source
+        working-directory: packages/vis-agent
+        run: |
+          set -euo pipefail
+          status=0
+          for suite in ../vis-board ../../.vis/extensions/test_*.py; do
+            echo "::group::$suite"
+            uv run --locked --python 3.12 --with pytest python -m pytest "$suite" -q -p no:cacheprovider || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
   # Release recovery requires every job of the release run to pass, so this job runs
   # whenever the full matrix ran; only its steps depend on the missing marker.
   record:
