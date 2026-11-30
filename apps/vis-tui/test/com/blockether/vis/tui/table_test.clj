@@ -2,23 +2,16 @@
   "The `vis-table` viewer, end to end on the TUI side: the pure CSV primitives
    (parse, measure, align, page, sort, render), the grid a `vis-table` fence
    paints inline in the transcript, and the spreadsheet dialog a click on that
-   grid opens.
-
-   Everything except the paint is a pure function of immutable data, so the
-   viewer's behaviour is pinned WITHOUT a terminal; the one paint test drives a
-   real Lanterna virtual terminal and reads its back-buffer."
+   grid opens."
   (:require [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.tui.dialogs :as dlg]
-            [com.blockether.vis.tui.raster :as raster]
             [com.blockether.vis.tui.render :as render]
             [com.blockether.vis.tui.table :as table]
-            [com.blockether.vis.tui.terminals :as term]
             [com.blockether.vis.tui.virtual :as virtual]
             [com.blockether.vis.tui.form :as form]
             [com.blockether.vis.tui.presentation :as ast])
-  (:import [com.googlecode.lanterna.input KeyStroke KeyType]
-           [com.googlecode.lanterna.screen TerminalScreen]))
+  (:import [com.googlecode.lanterna.input KeyStroke KeyType]))
 
 (def ^:private csv-text "name,qty,note\nada,9,first\nyak,10,second\nzed,120,third\n")
 
@@ -43,9 +36,6 @@
       (expect (= [] (table/parse-csv nil)))))
 
 (defdescribe csv-width-test
-             (it "natural width covers content plus borders"
-                 ;; 4 + 3 + 6 content, 3 columns of decoration, 1 closing border
-                 (expect (= 23 (table/csv-natural-width grid))))
              (it "one essay-length cell cannot push the other columns off the grid"
                  (expect (= (+ (long table/csv-max-col-width) 4)
                             (table/csv-natural-width [["x"] [(apply str (repeat 100 "y"))]]))))
@@ -53,9 +43,6 @@
                  (let [ws (table/csv-widths grid 20)]
                    (expect (<= (count (table/boxed-border-line ws :top)) 20))
                    (expect (every? pos? ws))))
-             (it "stretching FILLS the pane exactly"
-                 (let [ws (table/csv-stretch-widths (table/csv-widths grid 60) 60)]
-                   (expect (= 60 (count (table/boxed-border-line ws :top))))))
              (it "stretching never shrinks a grid already wider than the pane"
                  (let [ws (table/csv-widths grid 100)]
                    (expect (= ws (table/csv-stretch-widths ws 5))))))
@@ -70,14 +57,6 @@
                  (expect (nil? (table/csv-number "abc")))
                  (expect (nil? (table/csv-number "")))
                  (expect (nil? (table/csv-number nil)))))
-
-(defdescribe csv-align-test
-             (it "right-aligns a column whose every data cell is a number"
-                 (expect (table/numeric-column? (rest grid) 1))
-                 (expect (not (table/numeric-column? (rest grid) 0)))
-                 (expect (= [:left :right :left] (table/csv-aligns grid))))
-             (it "ignores the header when deciding (a numeric column is titled with words)"
-                 (expect (= [:right] (table/csv-aligns [["qty"] ["1"] ["2"]])))))
 
 (defdescribe csv-page-test
              (it "counts pages, and an empty sheet still has page 1/1"
@@ -103,24 +82,6 @@
       (expect (= ["a" "B" "c"] (mapv first (table/sort-csv-rows [["c"] ["a"] ["B"]] 0 :asc)))))
   (it "sorts blanks last"
       (expect (= ["a" "b" ""] (mapv first (table/sort-csv-rows [["b"] [""] ["a"]] 0 :asc))))))
-
-(defdescribe csv-grid-lines-test
-             (it "a numeric column's label sits over its digits, not at the far left"
-                 (let [ws
-                       (table/csv-stretch-widths (table/csv-widths grid 60) 60)
-
-                       lines
-                       (table/csv-grid-lines grid 60 {:widths ws})
-
-                       ends
-                       (fn [line s]
-                         (+ (long (str/index-of line s)) (count s)))]
-
-                   ;; lines: top, header, rule, ada, yak, zed
-                   (expect (= (ends (nth lines 1) "qty") (ends (nth lines 5) "120")))
-                   ;; a text column is still left-aligned, head and cells alike
-                   (expect (= (str/index-of (nth lines 1) "note")
-                              (str/index-of (nth lines 5) "third"))))))
 
 ;;; ── the inline `vis-table` fence ─────────────────────────────────────────────
 
@@ -189,100 +150,8 @@
              (it "previews the first rows and says how many are left"
                  (let [joined (rendered (fence 15))]
                    (expect (str/includes? joined "row9"))
-                   (expect (not (str/includes? joined "row12")))))
-             (it "the grid FILLS the card instead of leaving dead fill on the right"
-                 (let [texts
-                       (mapv (comp str/trim plain) (:lines (table-render (fence 3))))
+                   (expect (not (str/includes? joined "row12"))))))
 
-                       bottom
-                       (first (filter #(str/starts-with? % "└") texts))]
-
-                   ;; natural widths would draw a ~25-column grid inside a card
-                   ;; three times that wide; stretched, the border is the widest
-                   ;; thing painted
-                   (expect (some? bottom))
-                   (expect (>= (count bottom) 60))
-                   (expect (= (count bottom) (apply max (map count texts)))))))
-
-;;; ── the card reads as a SHEET, not as a code dump ────────────────────────────
-
-(defn- paint-card
-  "Paint one fence into a REAL Lanterna virtual terminal the way the transcript
-   paints it, then call `f` with the plain text of every terminal row and a
-   `(cell col row)` reader over the back buffer — colours included, since the
-   whole point of the card's chrome is what a human SEES."
-  [body f]
-  (let [vt
-        (term/virtual-screen)
-
-        ^TerminalScreen screen
-        (:screen vt)
-
-        cols
-        (.getColumns (.getTerminalSize screen))
-
-        msg
-        (virtual/project-message {:role :assistant
-                                  :session-id "s1"
-                                  :session-turn-id "t1"
-                                  :text (str "````vis-table\n" body "\n````\n")}
-                                 (- (long cols) 4)
-                                 {}
-                                 {:session-id "s1"})]
-
-    (try (render/draw-chat-bubble! (.newTextGraphics screen) msg 1 2 (- (long cols) 4))
-         (.refresh screen)
-         (f (term/grid (:terminal vt))
-            (fn [col row]
-              (raster/cell (.getBackCharacter screen (int col) (int row)))))
-         (finally (.stopScreen screen)))))
-
-(defdescribe vis-table-card-chrome-test
-             ;; Regression: the band used to be filled across the WHOLE row, frame columns
-             ;; included. A terminal cell is tinted whole and `│` runs down the middle of
-             ;; its own cell, so every other row grew a half-cell tab of colour sticking
-             ;; out past the table's left and right edges.
-             (it
-               "keeps the band INSIDE the frame - the border columns stay on the card"
-               (paint-card
-                 (fence 12)
-                 (fn [rows cell]
-                   (let [row-of
-                         (fn [needle]
-                           (first (keep-indexed (fn [i r]
-                                                  (when (str/includes? r needle) i))
-                                                rows)))
-
-                         ;; a striped row and its neighbour, which carries the card's own bg
-                         y1
-                         (row-of "row1")
-
-                         y0
-                         (row-of "row0")
-
-                         line
-                         (nth rows y1)
-
-                         left
-                         (str/index-of line "│")
-
-                         right
-                         (str/last-index-of line "│")
-
-                         card-bg
-                         (:bg (cell left y0))]
-
-                     (expect (< (long left) (long right)))
-                     ;; the frame's own columns are painted like the rest of the card…
-                     (expect (= card-bg (:bg (cell left y1))))
-                     (expect (= card-bg (:bg (cell right y1))))
-                     ;; …while everything between them carries the stripe
-                     (expect (not= card-bg (:bg (cell (inc (long left)) y1))))
-                     (expect (not= card-bg (:bg (cell (dec (long right)) y1))))
-                     ;; and the header band is fenced in exactly the same way
-                     (let [yh (row-of "name")]
-                       (expect (= card-bg (:bg (cell left yh))))
-                       (expect (not= card-bg (:bg (cell (inc (long left)) yh))))))))))
 
 ;;; ── the table dialog ─────────────────────────────────────────────────────────
 

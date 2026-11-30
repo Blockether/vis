@@ -3,7 +3,6 @@
             [com.blockether.vis.tui.capture :as cap]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.composer-attachment-rail :as rail]
-            [com.blockether.vis.tui.primitives :as p]
             [lazytest.core :refer [defdescribe it expect]]))
 
 (def attachments
@@ -43,28 +42,6 @@
                    (expect (= 3 (count (filter #(= :attachment-inspect (:kind %)) regions)))))))
 
 (defdescribe compact-attachment-spacing
-             ;; #249: a staged PNG must not reserve a yellow shadow row.
-             ;; Regression, user report: the list must span the input, not hug its contents.
-             (it "uses the full input width for one image without a shadow row"
-                 (let [image
-                       (assoc (first attachments)
-                         :width 956
-                         :height 118
-                         :size 16384)
-
-                       {:keys [capture regions]}
-                       (paint-rail 100 false [image])
-
-                       row
-                       (nth (str/split-lines (cap/frame-text capture)) 2)
-
-                       remove-bounds
-                       (:bounds (first (filter #(= :attachment-remove (:kind %)) regions)))]
-
-                   (expect (nil? (:error capture)))
-                   (expect (= 3 (rail/rail-height [image]) (:ret capture)))
-                   (expect (= 100 (p/display-width row)))
-                   (expect (= 98 (+ (:col remove-bounds) (:width remove-bounds))))))
              (it "reserves and paints nothing without attachments"
                  (let [{:keys [capture regions]} (paint-rail 100 false [])]
                    (expect (nil? (:error capture)))

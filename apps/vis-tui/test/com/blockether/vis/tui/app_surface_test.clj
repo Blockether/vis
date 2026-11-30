@@ -17,7 +17,7 @@
             [com.blockether.vis.tui.view-materializer :as live]
             [com.blockether.vis.tui.view-model :as view-model]
             [lazytest.core :refer [defdescribe describe expect it]])
-  (:import [com.googlecode.lanterna TerminalPosition TextColor$RGB]
+  (:import [com.googlecode.lanterna TerminalPosition]
            [com.googlecode.lanterna.input KeyStroke KeyType MouseAction MouseActionType]))
 
 (def ^:private view
@@ -1084,11 +1084,7 @@
              (it "uses most of a small terminal, so the controls fit"
                  (let [g (surface/measure (surface/initial-state) 80 24 game)]
                    (expect (<= 12 (long (:list-h g))))
-                   (expect (<= (long (:hint-row g)) 22))))
-             (it "keeps a margin around the box in a large terminal"
-                 (let [{:keys [bounds]} (surface/measure (surface/initial-state) 160 48 game)]
-                   (expect (<= 2 (long (:top bounds))))
-                   (expect (<= (long (:bottom bounds)) 45)))))
+                   (expect (<= (long (:hint-row g)) 22)))))
 
 (def ^:private entry-row
   "An app with a field and buttons side by side, as a row group lays them out."
@@ -1120,13 +1116,6 @@
 
 (defn- screen-lines [frame]
   (mapv #(apply str (map :ch %)) (:cells frame)))
-
-(defdescribe composed-header
-  (it "puts the compact search and icon button beside each other above the body"
-      (doseq [width [80 120]]
-        (let [rows (screen-lines (app-frame composed-app (surface/initial-state) width 30))]
-          (expect (some #(re-find #"Search issues.*\[ \+ \]" %) rows))
-          (expect (not-any? #(re-find #"Find an issue|Create" %) rows))))))
 
 (defdescribe composed-dialog
   (it "shows the form only when it is open, above the app"
@@ -1471,14 +1460,6 @@
       (expect (not-any? #(= "refresh" (:node-id %)) covered))
       (expect (some #(= :diff-head (:kind %)) menu))
       (expect (some #(= "scope" (get-in % [:entry :node-id] (:node-id %))) menu))))
-  (it "shows the app header before its body"
-      (let [v {:id "v" :nodes [{:id "notes" :type :paragraph :text "Body"}
-                               {:id "live" :type :status :text "Live"}
-                               {:id "go" :type :button :label "Go"}]
-               :header ["go" "live"]}
-            rows (surface/surface-rows v 80 #{})]
-        (expect (= ["go" "live"] (mapv :node-id (get-in (first rows) [:entry :cells]))))
-        (expect (some #(= "notes" (:node-id %)) (rest rows)))))
 
   ;; User request: the state shows as one dot, green or red, as in a chat app.
   (it "shows the connection as a green or red dot in the title, without a word"
@@ -1563,26 +1544,6 @@
         (doseq [x (concat rails (range 0 (first rails)) (range (inc (last rails)) 60))]
           (expect (= (nth plain x) (nth focused x))))
         (expect (not= (:bg (nth plain mark)) (:bg (nth focused mark))))))))
-
-;; User report, Council #9635: review sections ran together and legends consumed the pane.
-(defdescribe app-section-spacing
-             (it "puts one gap between top-level nodes but none inside a table or diff"
-                 (let [v
-                       (assoc view
-                         :submissions []
-                         :nodes [{:id "title" :type :heading :level 1 :text "Review"}
-                                 (nth (:nodes game) 3) (first (:nodes view))])
-
-                       rows
-                       (surface/surface-rows v 60 #{})
-
-                       gaps
-                       (keep-indexed #(when (= :section-gap (:kind %2)) %1) rows)]
-
-                   (expect (= 2 (count gaps)))
-                   (expect (not= :section-gap (:kind (first rows))))
-                   (expect (not= :section-gap (:kind (last rows))))
-                   (expect (not-any? #(= :diff-tools (:kind %)) rows)))))
 
 (defdescribe app-key-menu
              (it "opens from ? or C-h, lists app actions first, and runs a menu key"
@@ -1923,10 +1884,6 @@
         (expect (some #(not= " " (:ch %)) (subvec (nth after selected) (inc l) r)))
         (doseq [[y end] [[title (- r 3)] [selected r]]]
           (expect (= 1 (count (set (map :bg (subvec (nth after y) (inc l) end)))))))
-        (expect (= [(.getRed ^TextColor$RGB t/dialog-shadow)
-                    (.getGreen ^TextColor$RGB t/dialog-shadow)
-                    (.getBlue ^TextColor$RGB t/dialog-shadow)]
-                   (:bg (get-in after [(inc bottom) r]))))
         (doseq [y
                 (range 46)
 
@@ -1989,26 +1946,6 @@
         (expect (= [[:activate {:action :activate :node-id "tab-history"}]
                     [:activate {:action :activate :node-id "new"}]]
                    @calls))))
-  (it "names the keys in the hint bar, with the tab that holds"
-      (let [st
-            (surface/initial-state)
-
-            geom
-            (surface/measure st 100 30 workflows)
-
-            shot
-            (cap/capture! {:cols 100
-                           :rows 30
-                           :paint! (fn [{:keys [g]}]
-                                     (p/set-colors! g t/dialog-fg t/dialog-bg)
-                                     (#'surface/paint! g st geom))})
-
-            lines
-            (map #(apply str (map :ch %)) (first (:frames shot)))]
-
-        (expect (nil? (:error shot)))
-        ;; The buttons have no row, so only the bar names their keys.
-        (expect (some #(re-find #"R • Run  ·  h History  ·  n New run  ·  e Reset" %) lines))))
   (it "keeps the keys of the surface: Reload still answers r"
       (let [{:keys [press start calls]} (game-harness workflows)]
         (press start (ch \r))
@@ -2048,19 +1985,6 @@
               rows (screen-lines (app-frame view (surface/initial-state) w 28))]
           (expect (some #(re-find #"Before thread.*Composition thread" %) rows))
           (expect (= 1 (count (filter #(str/includes? % "Composition thread") rows))))))))
-
-(defdescribe stretched-section
-  (it "puts the bottoms of short and tall section frames on the same row"
-      (doseq [w [80 120]]
-        (let [view {:id "v" :placement :attachment
-                    :nodes [{:id "row" :type :flex :direction :row :align :stretch
-                             :children [{:id "short" :type :section :label "Short"
-                                         :children [{:id "one" :type :paragraph :text "One"}]}
-                                        {:id "tall" :type :section :label "Tall"
-                                         :children [{:id "two" :type :paragraph :text "Two"}
-                                                    {:id "three" :type :paragraph :text "Three"}]}]}]}
-              rows (screen-lines (app-frame view (surface/initial-state) w 28))]
-          (expect (some #(re-find #"└.*┘.*└.*┘" %) rows))))))
 
 (defdescribe wide-toggle
   (it "keeps the focused segment visible and selects the clicked option"

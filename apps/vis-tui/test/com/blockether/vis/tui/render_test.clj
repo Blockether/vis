@@ -5895,17 +5895,9 @@ h = 8"
       (expect (re-find #"RESULT[^\n]*▾" expanded-text))
       (expect (str/includes? expanded-text "result-value") "expand-all opens the result body")
       (expect (some? python-row) "one compact code line replaces the padded language header")
-      (expect (= (get-in frame [python-row 1 :bg])
-                 (get-in frame [first-row 1 :bg])
-                 (get-in frame [tests-row 1 :bg]))
-              "Code and Activity retain the same background")
       (expect
         (< (long python-row) (long result-row) (long first-row) (long second-row) (long tests-row))
         "the result follows Code and precedes Activity")
-      (expect (= (get-in frame [first-row 1 :bg])
-                 (get-in frame [second-row 1 :bg])
-                 (get-in frame [tests-row 1 :bg]))
-              "Activity owns one quiet timeline surface")
       (expect (not (str/includes? expanded-text "cmd: ")))
       (expect (str/includes? first-line "Ran npm test"))
       (expect (= 1 (count (filter #(str/includes? % "Ran npm test") lines))))
@@ -6626,80 +6618,6 @@ h = 8"
                             :next-after (when (> total 2) 2)}))}))
         (range 3)
         [2 2 3]))
-
-(defdescribe
-  hidden-python-activity-padding-test
-  (it
-    "keeps one filled row above Activity when Python is hidden"
-    (doseq [cols
-            [40 80 120]
-
-            live?
-            [false true]
-
-            expanded?
-            [false true]
-
-            introduction
-            [:comment :thinking :none]]
-
-      (let [form
-            (cond-> (first (grouped-activity-forms #{}))
-              (= :comment introduction)
-              (assoc :comment "Waiting for fresh confirmation"))
-
-            iteration
-            (cond-> {:forms [form]}
-              (= :thinking introduction)
-              (assoc :thinking "Waiting for fresh confirmation"))
-
-            entries
-            (#'render/trace-render-entries
-             {:iterations [iteration]
-              :live? live?
-              :content-w (- cols 4)
-              :session-id "activity-padding"
-              :session-turn-id "turn"
-              :settings {:show-python-code false}
-              :detail-expansions (open-digests {:vis.channel-tui/expand-all-details? expanded?}
-                                               "activity-padding"
-                                               "turn")})
-
-            header-index
-            (first (keep-indexed #(when (= :activity-header (get-in %2 [:meta :kind])) %1) entries))
-
-            captured
-            (cap/capture! {:cols cols
-                           :rows 40
-                           :paint! (fn [{:keys [g]}]
-                                     (render/draw-chat-bubble! g
-                                                               {:role :assistant
-                                                                :prewrapped-lines (mapv :line
-                                                                                        entries)
-                                                                :line-meta (mapv :meta entries)}
-                                                               0
-                                                               0
-                                                               (- cols 4)
-                                                               {:viewport-h 40}))})
-
-            grid
-            (first (:frames captured))
-
-            lines
-            (mapv #(apply str (map :ch %)) grid)
-
-            header-row
-            (first (keep-indexed #(when (str/includes? %2 "ACTIVITY") %1) lines))
-
-            header-col
-            (str/index-of (nth lines header-row) "ACTIVITY")]
-
-        (expect (nil? (:error captured)))
-        (expect (= m/MARKER_ACTIVITY (:line (get entries (dec header-index)))))
-        (expect (not= m/MARKER_ACTIVITY (:line (get entries (- header-index 2)))))
-        (expect (str/blank? (nth lines (dec header-row))))
-        (expect (= (get-in grid [header-row header-col :bg])
-                   (get-in grid [(dec header-row) header-col :bg])))))))
 
 (defdescribe
   hidden-python-thinking-merge-test

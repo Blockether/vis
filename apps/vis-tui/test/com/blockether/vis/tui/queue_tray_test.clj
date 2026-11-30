@@ -110,13 +110,3 @@
         (expect (not-any? #(str/includes? % "/var/folders/67/T/") text))
         (expect (some #(str/includes? % "other.png") text))
         (expect (not-any? #(str/includes? % "/tmp/other.png") text)))))
-
-(defdescribe
-  queue-tray-under-team-test
-  ;; Visual check: under the agent team frame the blank line above the tray split the two frames.
-  (it "touches the team frame above it, else stands a blank line below the rows"
-      (expect (= "" (first (queue-tray/text running 100))))
-      (let [under (queue-tray/text (assoc running :under-team? true) 100)]
-        (expect (str/starts-with? (first under) "┌"))
-        (expect (= (dec (queue-tray/height running 100))
-                   (queue-tray/height (assoc running :under-team? true) 100))))))

@@ -871,12 +871,6 @@
                  (not-empty (str name))
                  (assoc :name (str name))))))
 
-(defn get-project
-  [pid]
-  (try (send-json! "GET" (str "/v1/projects/" (enc pid)))
-       (catch clojure.lang.ExceptionInfo e
-         (when-not (= 404 (:http-status (ex-data e))) (throw e)))))
-
 (defn update-project! [pid opts] (send-json! "PATCH" (str "/v1/projects/" (enc pid)) opts))
 
 (defn delete-project!
@@ -1077,8 +1071,6 @@
   (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid) "/trace"))
        "iterations"))
 
-(defn context-snapshot [sid] (send-json! "GET" (str "/v1/sessions/" (enc sid) "/context")))
-
 (defn- pref<-wire
   "Project the wire model pref `{\"provider\" \"model\"}` into the engine-shaped
    `{:provider :model}` map every channel's model UI consumes — the ONE exit
@@ -1152,21 +1144,6 @@
            str
            (get @session-model-cache)
            :default))
-
-;; Managed resources (backgrounds) — the daemon owns the registry, so a client in
-;; another process controls them over HTTP.
-
-(defn stop-resource!
-  "Run the resource's stop-fn in the daemon and unregister it. Returns the
-   daemon's stop result map (`{:result \"stopped\"|\"unknown\"|… :id …}`)."
-  [sid rid]
-  (send-json! "POST" (str "/v1/sessions/" (enc sid) "/resources/stop?rid=" (enc rid))))
-
-(defn resource-logs
-  "Captured output lines for a background via its daemon-side logs-fn, or nil."
-  [sid rid]
-  (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/resources/logs?rid=" (enc rid))) "lines"))
-
 (defn mcp-app-url
   "The address that opens MCP App attachment `idx` of iteration `iid` in session
    `sid` full screen in the web app. The fragment has a one-time launch code, so
@@ -1437,14 +1414,6 @@
   (decode-workspace (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/workspace"))
                          "workspace")))
 
-(defn change-root!
-  "Repoint `sid`'s PRIMARY filesystem root to `path` IN THE DAEMON, returning the
-   refreshed `session-workspace-info` (whose `:id` is the newly pinned workspace)."
-  [sid path]
-  (decode-workspace
-    (get (send-json! "PATCH" (str "/v1/sessions/" (enc sid) "/workspace/root") {:path path})
-         "workspace")))
-
 (defn fork-points
   "Lean, oldest-first turn rows at which `sid` can be forked. `:answer` is the start
    of the turn's answer as Markdown, cut by the gateway, or nil."
@@ -1475,10 +1444,6 @@
   [sid opts]
   (let [res (send-json! "POST" (str "/v1/sessions/" (enc sid) "/turns") opts)]
     (if (get res "turn_id") {:turn res} res)))
-
-(defn update-queued-turn!
-  [sid tid request]
-  (send-json! "PATCH" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid)) {:request request}))
 
 (defn mark-queued-turn!
   "Set the delivery mode of ONE queued turn: `next_iteration` sends it into the
@@ -1887,25 +1852,6 @@
      (ensure-client! entry)
      (get (send-json-with-entry! entry "GET" (with-context-session path)) "providers"))))
 
-(defn router-diagnostics
-  "The WHOLE provider dialog in ONE gateway call.
-
-   `GET /v1/router` already carries every provider's `status` and `limits`, so a
-   client that wants both for N providers reads it once instead of firing 2xN
-   per-provider probes. Keyed by provider-id keyword:
-   `{:openai {:status {\"is_authenticated\" …} :limits {…}}}` — `:status` stays
-   VERBATIM snake_case strings (same shape `provider-status` returns) and
-   `:limits` is restored to the engine shape `provider-limits` returns, so both
-   values drop straight into the callers those two functions already have."
-  []
-  (into {}
-        (keep (fn [entry]
-                (when-let [id (get entry "id")]
-                  [(keyword id)
-                   {:status (or (get entry "status") {})
-                    :limits (provider-limits<-wire (get entry "limits"))}])))
-        (router)))
-
 (defn- patch-router!
   "PATCH /v1/router with `body`, returning the raw snake_case answer (both tags)."
   [body]
@@ -1952,12 +1898,6 @@
   [sid]
   (first (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/events-since?snapshot=true"))
               "events")))
-
-(defn events-since
-  [sid cursor]
-  (get (send-json! "GET"
-                   (str "/v1/sessions/" (enc sid) "/events-since?cursor=" (long (or cursor 0))))
-       "events"))
 
 (defn- terminal-event->result
   "Resolve a terminal event against the turn row fetched over HTTP; the shared
@@ -2859,8 +2799,6 @@
 
 (def gateway-provider-limits provider-limits)
 
-(def gateway-consume-provider-reset-credit! consume-provider-reset-credit!)
-
 (def gateway-provider-model-options provider-models)
 
 (def gateway-provider-remove! provider-remove!)
@@ -3268,8 +3206,6 @@
 
 (defn save-toggles! [snapshot] (config/save-toggles! snapshot))
 
-(defn save-config! [value] (config/update! (constantly value)))
-
 (defn load-config
   "The router fleet and both tags. `opts` passes to [[router]]."
   ([] (load-config nil))
@@ -3340,11 +3276,6 @@
 (defn provider-default-model-names [provider] (mapv model-name (:models provider)))
 
 (defn provider-config-with-models [provider models] (assoc provider :models (vec models)))
-
-(defn provider-managed?
-  [provider-id]
-  (boolean (:is-managed (some #(when (= (keyword provider-id) (:id %)) %)
-                              (configured-providers-cached)))))
 
 (defn provider-command-minted? [provider] (some? (:api-key-command provider)))
 

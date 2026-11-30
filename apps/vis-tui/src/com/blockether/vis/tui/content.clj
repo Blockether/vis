@@ -5,9 +5,7 @@
    This namespace constructs those JSON-ready, snake_case values and converts final
    engine answers into them; Markdown exists only as the payload of a prose block."
   (:require [clojure.string :as str]
-            [com.blockether.vis.contract.content :as content-contract]
-            [com.blockether.vis.contract.wire :as wire]
-            [com.blockether.vis.tui.util :as util]))
+            [com.blockether.vis.contract.content :as content-contract]))
 
 (defn assert-block!
   [block]
@@ -15,13 +13,6 @@
     block
     (throw (ex-info "Invalid canonical content block"
                     {:block block :explain (content-contract/block-explain-data block)}))))
-
-(defn assert-message!
-  [message]
-  (if (content-contract/message-valid? message)
-    message
-    (throw (ex-info "Invalid canonical message"
-                    {:message message :explain (content-contract/message-explain-data message)}))))
 
 (defn block-id [] (str "block_" (java.util.UUID/randomUUID)))
 
@@ -39,32 +30,6 @@
    (assert-block! (cond-> {"id" (str id) "type" "code" "text" (str text)}
                     (some? language)
                     (assoc "language" (str language))))))
-
-(defn tool
-  [{:keys [id tool status input output error started-at completed-at] :or {id (block-id)}}]
-  (assert-block! (cond-> {"id" (str id) "type" "tool" "tool" (str tool) "status" (name status)}
-                   (some? input)
-                   (assoc "input" (wire/canonical input))
-
-                   (some? output)
-                   (assoc "output" (wire/canonical output))
-
-                   (some? error)
-                   (assoc "error" (wire/canonical error))
-
-                   started-at
-                   (assoc "started_at" started-at)
-
-                   completed-at
-                   (assoc "completed_at" completed-at))))
-
-(defn attachment
-  [{:keys [id attachment-id name media-type] :or {id (block-id)}}]
-  (assert-block! {"id" (str id)
-                  "type" "attachment"
-                  "attachment_id" (str attachment-id)
-                  "name" (str name)
-                  "media_type" (str media-type)}))
 
 (defn reasoning
   ([text] (reasoning (block-id) text "private"))
@@ -86,26 +51,6 @@
   ([code message] (notice (block-id) code message))
   ([id code message]
    (assert-block! {"id" (str id) "type" "notice" "code" (str code) "message" (str message)})))
-
-(defn message
-  [{:keys [id role status content created-at completed-at model provider author]
-    :or {status "streaming" content [] created-at (util/now-ms)}}]
-  (assert-message! (cond-> {"id" (str id)
-                            "role" (name role)
-                            "status" (name status)
-                            "content" (vec content)
-                            "created_at" created-at}
-                     completed-at
-                     (assoc "completed_at" completed-at)
-
-                     model
-                     (assoc "model" (str model))
-
-                     provider
-                     (assoc "provider" (name provider))
-
-                     author
-                     (assoc "author" (str author)))))
 
 (def ^:private speech-fence-pattern
   #"(?s)(?:^|\n)[ \t]*```vis-speech[ \t]*\n(.*?)(?:\n[ \t]*```)(?=\n|$)")

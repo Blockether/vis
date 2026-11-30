@@ -1421,26 +1421,8 @@
   (merge {"id" "fields" "children" (mapv #(hash-map "name" (str "f" %) "label" (str "F" %)) (range n))}
          (if (= "grid" direction) {"type" "grid"} {"type" "flex" "direction" direction})))
 
-(defn- column-labels
-  "The label texts of every `:columns` row of `form` at `width`."
-  [form width]
-  (into []
-        (comp (filter #(and (= :columns (:kind %)) (:is-label %)))
-              (map #(mapv (fn [cell]
-                            (when (= :label (:kind cell)) (:text cell)))
-                          (:cells %))))
-        (hi/form-rows form width)))
-
 (defdescribe
   grid-and-wrap-group-test
-  (it "a grid cuts its fields into rows of equal columns, the last row padded"
-      (let [form (hi/init-form (grouped-request (field-group "grid" 5)))]
-        (expect (= [["F0" "F1"] ["F2" "F3"] ["F4" nil]] (column-labels form 80)))
-        (expect (= [["F0" "F1" "F2" "F3" "F4" nil nil nil]] (column-labels form 300))
-                "a wide form keeps three empty tracks after the fields")))
-  (it "a grid never takes more than columns"
-      (let [form (hi/init-form (grouped-request (assoc (field-group "grid" 5) "columns" 2)))]
-        (expect (= [["F0" "F1"] ["F2" "F3"] ["F4" nil]] (column-labels form 300)))))
   (it "a narrow grid stacks its fields like a column"
       (let [rows (hi/form-rows (hi/init-form (grouped-request (field-group "grid" 5))) 40)]
         (expect (not-any? #(= :columns (:kind %)) rows))

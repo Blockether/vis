@@ -1,6 +1,6 @@
 (ns com.blockether.vis.tui.limits-fmt-test
   (:require [clojure.string :as str]
-            [com.blockether.vis.tui.limits-fmt :as lfmt]
+            [com.blockether.vis.tui.limits-format :as lfmt]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defdescribe format-limit-number-test

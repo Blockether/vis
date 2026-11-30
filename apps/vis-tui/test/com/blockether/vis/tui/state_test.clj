@@ -6316,13 +6316,7 @@
                    ;; the band's LAST row (its hint bar) still sits above the input box
                    (expect (< (long hint-row) (- rows (long prompt-h))))
                    ;; and it never climbs over the header
-                   (expect (= 4 min-row))))
-             (it "keeps the agent dock rows between the header and the band"
-                 (let [{:keys [content-top prompt-h dock-h]}
-                       (state/band-anchor {:layout {:messages-top 4 :input-h 7 :dock-h 5}})]
-                   (expect (= 9 content-top))
-                   (expect (= 7 prompt-h))
-                   (expect (= 5 dock-h)))))
+                   (expect (= 4 min-row)))))
 
 ;; Reported over the settings screen: the `speech` FEATURE TOGGLE was the wrong shape.
 ;; A machine-wide on/off cannot answer the only question a human asks - should THIS

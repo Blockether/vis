@@ -7532,7 +7532,7 @@
           ;; Re-paint the header's side `│` borders in the border color: the
           ;; header row was painted in dialog-hint-key, which would otherwise
           ;; leave the vertical edges a different color than the top/separator/
-          ;; bottom chrome (same fix as the body rows + boxed-table).
+          ;; bottom chrome.
           (p/set-colors! g t/dialog-border t/dialog-bg)
           (p/put-str! g table-x header-row "│")
           (p/put-str! g (+ table-x (dec body-w)) header-row "│")

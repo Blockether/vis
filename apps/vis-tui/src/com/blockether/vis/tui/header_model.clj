@@ -31,24 +31,6 @@
    session-id copy affordance)."
   3/10)
 
-(defn slot-widths
-  "Compute integer widths `[left center right]` for a header `cols` wide.
-   `center = cols - left - right` so rounding errors never bleed off-screen."
-  [cols]
-  (let [cols
-        (max 0 (long cols))
-
-        left
-        (long (* cols (double left-slot-ratio)))
-
-        right
-        (long (* cols (double right-slot-ratio)))
-
-        center
-        (max 0 (- cols left right))]
-
-    [left center right]))
-
 (def left-slot-cols
   "Static width (in display cells) of the LEFT header slot (notifications).
    A fixed column count instead of a fraction, so the left slot stays the
@@ -150,7 +132,7 @@
    prompt it could be any identifier at all. The marker says WHAT the id
    addresses, so whoever reads it next (a person or an agent) recognises a Vis
    session and can hand it straight to `read_session` / `get_session`, which
-   strip the marker again through `unmark-session-id`.
+   remove the marker.
 
    ONE source of truth for the Clojure side; the companion app mirrors it in
    `apps/vis-companion/src/lib/session-id.ts`."
@@ -164,18 +146,6 @@
                    str
                    str/trim)]
     (when (seq id) (str session-id-marker-prefix id))))
-
-(defn unmark-session-id
-  "Inverse of `marked-session-id`: the bare id inside a `vis_session_id#…`
-   marker (matched case-insensitively, since the marker travels through prose),
-   any other string trimmed, and any non-string value untouched."
-  [value]
-  (if (string? value)
-    (let [trimmed (str/trim value)]
-      (if (str/starts-with? (str/lower-case trimmed) session-id-marker-prefix)
-        (subs trimmed (count session-id-marker-prefix))
-        trimmed))
-    value))
 
 (defn tab-group-root
   "The PROJECT grouping key for a tab entry: the root of the workspace its

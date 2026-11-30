@@ -1,30 +1,5 @@
 (ns com.blockether.vis.tui.prompt-templates
-  "File-based prompt templates — pi-style slash-expandable markdown prompts.
-
-   A template is a `*.md` file whose body becomes the user message when
-   the user types `/<name> [args…]`. Discovery, project wins over global:
-
-     1. `<workspace>/.vis/prompts/*.md`   (project)
-     2. `~/.vis/prompts/*.md`             (user-global)
-
-   Frontmatter is the same minimal `---` fenced `key: value` block the
-   harness discovery reads: `name` (defaults to the filename stem) and
-   `description`. The body is the template.
-
-   Argument handling matches the common harness convention: when the
-   body contains `$ARGUMENTS` every occurrence is substituted with the
-   raw argument string (empty when none given); otherwise non-blank
-   args are appended after the body on their own paragraph.
-
-   Extensions can contribute DYNAMIC templates through
-   `register-provider!` — e.g. the harness extension exposes every
-   discovered skill as `/skill:<name>`. File templates win on a name
-   collision; among providers, registration order wins.
-
-   Dispatch: the engine consults `expand` ONLY for slash texts no
-   registered extension slash claimed (`slash/dispatch` returned
-   `:reason :unknown`), so real slash commands always win — same
-   precedence pi uses."
+  "Find file-based prompt templates for slash completion."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.tui.paths :as paths]
             [clojure.string :as str]
@@ -90,16 +65,6 @@
                                         (keep #(parse-template-file :global %)
                                               (when global-dir (md-files global-dir)))))))
 
-(defn discover-in
-  "Parse every `*.md` template under `project-dir` then `global-dir`
-   (project wins on a name collision). Pure I/O; exposed for testing
-   against fixture roots. Either dir may be nil/missing."
-  [^java.io.File project-dir ^java.io.File global-dir]
-  (discover-project-dirs (cond-> []
-                           project-dir
-                           (conj project-dir))
-                         global-dir))
-
 (defn- project-prompts-dirs
   []
   (mapv #(io/file % ".vis" "prompts") (workspace/ancestor-roots (workspace/cwd))))
@@ -146,83 +111,3 @@
       (let [fresh {:marker m :templates (discover-project-dirs project-dirs (global-prompts-dir))}]
         (swap! cache assoc root fresh)
         (:templates fresh)))))
-
-(defn reload!
-  "Drop every workspace's file-template cache and rescan the active workspace."
-  []
-  (reset! cache {})
-  (file-templates))
-
-;; Providers — dynamic templates contributed by extensions
-
-(defonce ^:private providers (atom {}))
-
-(defn register-provider!
-  "Register a dynamic template provider under `id` (idempotent —
-   re-registering replaces). `f` is a zero-arg fn returning a seq of
-   template maps `{:name :description …}` carrying either `:body`
-   (expanded like a file template) or `:expand-fn` `(fn [env args] ->
-   string)`. Providers are consulted after file templates."
-  [id f]
-  (swap! providers assoc id f)
-  id)
-
-(defn- provider-templates
-  []
-  (vec (mapcat (fn [[id f]]
-                 (try (f)
-                      (catch Throwable t
-                        (tel/log! {:level :warn
-                                   :id ::provider-failed
-                                   :data {:provider id :error (ex-message t)}})
-                        nil)))
-               @providers)))
-
-(defn templates
-  "All available templates: file templates first (they win name
-   collisions), then provider-contributed dynamic templates."
-  []
-  (discovery/dedup-by-name (into (file-templates) (provider-templates))))
-
-;; Expansion
-
-(defn parse-invocation
-  "Parse `/name args…` into `{:name \"name\" :args \"args…\"}` or nil.
-   Pure tokenisation; does not consult the template registry."
-  [text]
-  (when (string? text)
-    (when-let [[_ nm args] (re-matches #"(?s)/(\S+)(?:\s+(.*))?" (str/trim text))]
-      {:name nm :args (str/trim (or args ""))})))
-
-(defn- expand-body
-  [body args]
-  (let [body (str body)]
-    (if (str/includes? body "$ARGUMENTS")
-      (str/replace body "$ARGUMENTS" args)
-      (if (str/blank? args) body (str body "\n\n" args)))))
-
-(defn expand
-  "Expand a `/name args…` prompt-template invocation against the available
-   templates. Returns `{:name :text :path? :project-root?}` when a template
-   matched and produced non-blank text, else nil. `:project-root` is trusted
-   provider metadata used to execute a nested project's template from its owner.
-   Never throws — a failing `:expand-fn` logs and yields nil so the engine falls
-   back to normal slash error handling."
-  [env text]
-  (when-let [{:keys [name args]} (parse-invocation text)]
-    (when-let [t (first (filter #(= name (:name %)) (templates)))]
-      (let [body (try (if-let [f (:expand-fn t)]
-                        (f env args)
-                        (expand-body (:body t) args))
-                      (catch Throwable ex
-                        (tel/log! {:level :warn
-                                   :id ::expand-failed
-                                   :data {:template name :error (ex-message ex)}})
-                        nil))]
-        (when (util/non-blank-string? body)
-          (cond-> {:name name :text body}
-            (:path t)
-            (assoc :path (:path t))
-
-            (:project-root t)
-            (assoc :project-root (:project-root t))))))))

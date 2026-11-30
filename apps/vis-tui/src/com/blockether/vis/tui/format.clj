@@ -1,21 +1,7 @@
 (ns com.blockether.vis.tui.format
   "Format helpers - leaf module.
 
-   Small, dependency-light formatters used by the SDK facade, the
-   TUI footer and the CLI status output. Each one
-   is a pure transform over basic Clojure / Java values.
-
-     `format-date`      - `java.util.Date` to `dd/MM/yyyy, HH:mm:ss` (local TZ)
-     `format-clojure`   - pass-through (code is shown as written, not reformatted)
-     `format-duration`  - millisecond duration to `2.3s`, `1m 15s`, etc.
-     `format-bytes`     - byte count to `441B` / `1.2KB` / `150 KB`
-     `format-tokens`    - `:input`/`:output` token counts to 'tok 11461→35'
-     `format-cost`      - dollar cost to '~$0.006954'
-     `format-iterations`- iteration count to '1 iter' / '3 iters'
-     `format-meta-line` - canonical ' / '-joined turn-summary line
-                          (used identically by CLI / TUI)
-
-   No external pretty-printer: data renders through `clojure.pprint`
+   Format text for the TUI. No external pretty-printer: data renders through `clojure.pprint`
    (built-in) and source code is shown verbatim. The namespace is free of
    state - safe to require from any layer."
   (:require [clojure.pprint :as pprint]
@@ -61,12 +47,6 @@
   [v & _ignored]
   (str/trimr (with-out-str (pprint/pprint v))))
 
-(defn format-clojure
-  "Source is shown as written — no reformatting. Returns `code-str`
-   trimmed of trailing whitespace (or unchanged when not a string)."
-  [code-str _width]
-  (if (string? code-str) (str/trimr code-str) code-str))
-
 (defn format-bytes
   "Human byte count in KiB steps -- `441B`, `1.2KB`, `150KB`, `1.5MB`, `2.4GB`.
    One decimal only under ten units, so a label stays three digits wide. `sep`
@@ -110,115 +90,6 @@
                         s (quot (long (mod ms 60000)) 1000)]
 
                     (str m "m " s "s"))))))
-
-;; Turn-summary helpers (CLI / TUI share these)
-;;
-;; Three different surfaces used to format the same data three
-;;   different ways: "ctx-in: N, ctx-out: M" (CLI), "↑N / ↓M" (TUI).
-;;   Inconsistent, and every surface duplicated
-;; its own `String/format` for the cost. These helpers are the single
-;; source of truth for the canonical surface form:
-;;
-;;   tokens   ->  "tok 11461→35 (cached 4096)" (input, output, cached input)
-;;              or "tok 11461→35" when cached input is zero / unknown
-;;   cost     ->  "~$0.006954"             (six decimal places, US locale)
-;;   iters    ->  "1 iter" / "3 iters"    (unit auto-pluralized)
-;;   line     ->  "<iters> / <tokens> / ~$<cost> / <duration>"
-;;
-;; Surfaces compose around this output - the TUI prepends the model
-;; name; the CLI wraps in `[...]`. The
-;; INNER content is identical so screenshots / pastes / chat history
-;; all read the same way.
-
-(defn format-tokens
-  "Render token counts in the canonical compact grouped form:
-   'tok <input>→<output> (cached <cached-input>)' when cached input is
-   positive, otherwise 'tok <input>→<output>'.
-
-   The arrow reads 'prompt produced completion'. Cached is cached
-   input tokens, parenthesized because provider APIs report cache
-   hits inside prompt usage. Reads the canonical string-keyed usage
-   map (`\"input\"` / `\"output\"` / `\"cached\"` / `\"cache_created\"`).
-
-   Cache visibility: the `(cached N)` segment renders only when N is
-   positive. Zero / missing cache info stays hidden so meta lines do
-   not show noisy `(cached 0)` decorations.
-
-   Returns nil when no known field carries a number."
-  [{:strs [input output] :as tokens}]
-  (letfn [(first-number [ks]
-            (some (fn [k]
-                    (let [v (get tokens k)]
-                      (when (number? v) v)))
-                  ks))]
-    (let [cached-input
-          (or (first-number ["cached"]) 0)
-
-          cache-created
-          (or (first-number ["cache_created"]) 0)
-
-          in-n
-          (when (number? input) input)
-
-          out-n
-          (when (number? output) output)]
-
-      (when (or in-n out-n (pos? (long cached-input)) (pos? (long cache-created)))
-        (let [head
-              (str "tok " (or in-n 0) "→" (or out-n 0))
-
-              parts
-              (cond-> []
-                (pos? (long cached-input))
-                (conj (str "cached " cached-input))
-
-                (pos? (long cache-created))
-                (conj (str "cache-write " cache-created)))]
-
-          (if (seq parts) (str head " (" (str/join ", " parts) ")") head))))))
-
-(defn format-cost
-  "Render a dollar cost as '~$0.006954' (six decimal places, US
-   locale). Returns nil when `cost` is nil, zero, negative, or
-   non-numeric. Accepts either the bare number or a `\"total_cost\"`
-   map. Detailed cost maps render the total first and the breakdown
-   parenthesized, in order: in, cached, write, out — e.g.
-   '~$0.006954 (in ~$0.001200, cached ~$0.000400, out ~$0.005354)'.
-   The parenthesized breakdown renders only when at least two of
-   those slots carry a positive value; otherwise just the total."
-  [cost]
-  (letfn [(cost-number [k]
-            (let [v (get cost k)]
-              (when (number? v) v)))
-          (positive-cost-number [k]
-            (let [v (cost-number k)]
-              (when (and v (pos? (double v))) v)))
-          (format-cost-number [n]
-            (String/format Locale/US "~$%.6f" (into-array Object [(double n)])))
-          (detail [label k]
-            (when-let [v (positive-cost-number k)]
-              (str label " " (format-cost-number v))))]
-    (let [n (cond (number? cost) cost
-                  (and (map? cost) (number? (get cost "total_cost"))) (get cost "total_cost")
-                  :else nil)]
-      (when (and n (pos? (double n)))
-        (if (map? cost)
-          (let [details (cond-> []
-                          (positive-cost-number "input_uncached_cost")
-                          (conj (detail "in" "input_uncached_cost"))
-
-                          (positive-cost-number "input_cached_cost")
-                          (conj (detail "cached" "input_cached_cost"))
-
-                          (positive-cost-number "input_cache_write_cost")
-                          (conj (detail "write" "input_cache_write_cost"))
-
-                          (positive-cost-number "output_cost")
-                          (conj (detail "out" "output_cost")))
-                total (format-cost-number n)]
-
-            (if (> (count details) 1) (str total " (" (str/join ", " details) ")") total))
-          (format-cost-number n))))))
 
 (defn format-iterations
   "Render an iteration count as '1 iter' or '3 iters'. Returns nil
@@ -275,14 +146,6 @@
             (normalize-provider (get (:cost result) "provider")))]
 
     (when model (if provider (str provider "/" model) model))))
-
-;; ── Humanized turn-summary line (shared verbatim: CLI / TUI) ──────────
-;;
-;; `format-tokens`/`format-cost` above stay PRECISE — other surfaces (the trace
-;; run-report, transcript export) want exact counts. The turn-summary FOOTER, by
-;; contrast, is a glance: humanized counts, total cost, zero slots suppressed,
-;; and the routing fallback told as a short note. These helpers are the single
-;; source so every channel reads identically.
 
 (defn- model-pair-label
   "`provider/model` when both are known, bare model / bare provider when only one

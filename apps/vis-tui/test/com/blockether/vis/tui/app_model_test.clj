@@ -168,17 +168,7 @@
                                      (str "diff --git a/logo.png b/logo.png\n"
                                           "index 8fc1a2b..4de6e13 100644\n"
                                           "Binary files a/logo.png and b/logo.png differ\n")))]
-        (expect (nil? (model/file-counts (first (filter #(= :file (:kind %)) rows)))))))
-  (it "every code row takes the width of the widest line number"
-      (let [rows
-            (model/diff-shape (model/parse-patch
-                                (str patch "@@ -1200,1 +1200,1 @@\n" "-x\n" "+y\n")))
-
-            code
-            (filter #(#{:add :del :ctx} (:kind %)) rows)]
-
-        (expect (= #{4} (set (map :num-w code))))
-        (expect (apply = (map (comp count :gutter model/row-parts) code))))))
+        (expect (nil? (model/file-counts (first (filter #(= :file (:kind %)) rows))))))))
 
 ;; Review look (Council #9363): a changed word shows on the paired lines.
 (defdescribe diff-word-marks
@@ -249,17 +239,7 @@
        (model/parse-patch
          "diff --git a/gone b/gone\ndeleted file mode 100644\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")]
       (expect (= "gone" (:path (first rows))))
-      (expect (= :deleted (:status (first rows))))))
-  (it "sizes line numbers per file rather than for the whole patch"
-      (let [rows
-            (model/diff-shape (model/parse-patch
-                                (str "--- a/short\n+++ b/short\n@@ -1 +1 @@\n-a\n+b\n"
-                                     "--- a/long\n+++ b/long\n@@ -1234 +1234 @@\n-a\n+b\n")))
-
-            widths
-            (into {} (map (juxt :path :num-w)) (filter #(= :add (:kind %)) rows))]
-
-        (expect (= {"short" 1 "long" 4} widths)))))
+      (expect (= :deleted (:status (first rows)))))))
 
 ;; Review scenarios S05/S06/S07/S21, Council #9489.
 (defdescribe

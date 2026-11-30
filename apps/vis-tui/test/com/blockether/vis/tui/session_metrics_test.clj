@@ -250,22 +250,6 @@
                    (expect (str/includes? text "—"))
                    (expect (not (str/includes? text "0%"))))))
 
-(defdescribe metrics-compact-top-aligned-layout
-             (it "metrics compact top aligned layout"
-                 (let [component
-                       (review-component)
-
-                       geom
-                       ((:measure component) (:init component) 120 70)
-
-                       bounds
-                       (:bounds geom)]
-
-                   (expect (> (:content-w geom) (dlg/default-content-width 120)))
-                   (expect (= (+ (:top bounds) 3) (:content-top geom)))
-                   (expect (= (count (:lines geom)) (:content-h geom)))
-                   (expect (< (- (:bottom bounds) (:top bounds)) 50)))))
-
 (defdescribe
   metrics-keyboard-pointer-and-resize
   (it

@@ -1659,62 +1659,6 @@
          (str (subs output 0 cut) "…"))
        output))))
 
-;; Code & text extraction
-
-(defn extract-code
-  "Walk the AST and return a vector of strings, one per [:code ...] block,
-   in source order. Used by `vis-agent --code`."
-  [input]
-  (let [ast
-        (->ast input)
-
-        out
-        (volatile! [])]
-
-    (letfn [(walk [n]
-              (cond (and (vector? n) (= :code (first n))) (vswap! out conj (raw-body n))
-                    (vector? n) (doseq [c (node-children n)]
-                                  (walk c))
-                    :else nil))]
-      (walk ast) @out)))
-
-(defn search-text
-  "Universal plain-text projection for full-text search / clipboard /
-   logging. Accepts canonical IR, a markdown string, or anything
-   `->ast` can coerce; returns a single concatenated string suitable
-   for FT5 indexing or substring matching.
-
-   IR-side rendering: all prose/list/quote/table text collapses to spaces;
-   `:code`/`:c` bodies are included verbatim (often the highest-signal text
-   for search).
-   Strings are parsed via `markdown->ast` so search sees the rendered shape
-   regardless of upstream contract.
-
-   Idempotent on parsed input via the `markdown->ast` shortcut."
-  ^String [v]
-  (when (some? v)
-    (let [ast
-          (cond (canonical? v) v
-                (string? v) (markdown->ast v)
-                :else (->ast v))
-
-          out
-          (volatile! [])]
-
-      (letfn [(walk [n]
-                (cond (string? n) (vswap! out conj n)
-                      (not (vector? n)) nil
-                      (= :br (first n)) (vswap! out conj " ")
-                      (= :img (first n)) nil
-                      :else (doseq [c (drop 2 n)]
-                              (walk c))))]
-        (walk ast))
-      ;; collapse any whitespace runs introduced by joining spans /
-      ;; block boundaries; FT search wants stable, single-spaced text.
-      (-> (str/join " " @out)
-          (str/replace #"\s+" " ")
-          (str/trim)))))
-
 (defn extract-text
   "Walk the AST and return concatenated plain-text content of all [:p]
    blocks (inline content stripped). Used by voice TTS."

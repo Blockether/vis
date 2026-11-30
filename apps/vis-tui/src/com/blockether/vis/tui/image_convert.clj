@@ -2,8 +2,7 @@
   "Container conversion for attachment payloads -- NOT optimization.
 
    vis stores and replays the attachment PICTURE verbatim: whatever the user
-   dropped is what is stored and what the provider sees, pixel for pixel (the
-   stored ENCODING may be shrunk losslessly -- [[compact]]). The one thing that
+   dropped is what is stored and what the provider sees, pixel for pixel. The one thing that
    cannot be passed through is a container no vision wire accepts (`attachments/
    provider-image-media-types`): a BMP is a perfectly good image and an SVG is
    a perfectly good figure, and both are a hard 400 on every provider. Since an
@@ -35,12 +34,8 @@
    change in resvg or in the repair shows up as a vis test failure.
 
    Conversion is 1:1 and never re-compresses what the wire already takes: no
-   quality knob, no size heuristics on the way through. There are exactly two
-   exceptions, both narrow and both named: [[fit-within]], which the send gate
-   calls ONLY for a payload over the wire's byte cap that would otherwise be
-   DROPPED, and [[compact]], which the storage rail calls on the way into the
-   `session_attachment` BLOB and which is LOSSLESS -- same picture, fewer bytes,
-   verified by a re-probe. Nothing here ever throws: a
+   quality knob, no size heuristics on the way through. The send gate calls
+   [[fit-within]] only when the payload exceeds the wire limit. A
    failure comes back as `{:reason <why>}` -- no `:bytes`, so the caller still
    SKIPS the attachment, but it can TELL the user why instead of dropping a
    perfectly valid picture in silence.
@@ -445,54 +440,3 @@
                           :frames (min keep-n (quot (+ frames stride -1) stride))}
                          {:reason "the clip decoded to no frames"}))))
        (catch Throwable t {:reason (str "the clip could not be decoded: " (failure-reason t))})))))
-
-(defn- same-picture?
-  "True when `b` probes as the SAME container, frame count and pixel dimensions
-   as `a` -- the cheap guard that an \"optimiser\" stayed lossless. Colour type,
-   channel count and alpha may legitimately change (oxipng drops a fully opaque
-   alpha channel and palettes what it can); WIDTH x HEIGHT x FRAMES may not."
-  [^bytes a ^bytes b]
-  (boolean (try (let [pa
-                      (imaging/probe a)
-
-                      pb
-                      (imaging/probe b)]
-
-                  (and pa
-                       pb
-                       (= (:format pa) (:format pb))
-                       (= (:width pa) (:width pb))
-                       (= (:height pa) (:height pb))
-                       (= (:frames pa) (:frames pb))))
-                (catch Throwable _ false))))
-
-(defn compact
-  "Losslessly re-compress an image payload on its way INTO the store: oxipng's
-   filter/colour-type/palette search for PNG, jpegtran-style marker stripping
-   for JPEG, gifsicle's differencing re-encoder for GIF -- `imaging/optimize`
-   with NO options, which that library documents as pixel-preserving (only
-   `:lossy`/`:quality`/`:format`/`:max-*` license a re-encode).
-
-   The second exception to \"never re-compress\", and a narrower one than
-   [[fit-within]]: the PICTURE is untouched, only its encoding is. A rendered
-   or screenshot PNG comes out of a speed-tuned encoder and routinely costs
-   several times the bytes it needs -- bytes that are then paid in the
-   `session_attachment` BLOB, in every `/poll` + SSE replay of that row, and in
-   every later turn the attachment replays. What the model and the human see is
-   bit-identical, which is what the verbatim contract protects.
-
-   Belt and braces, because a silent quality drop here would be invisible: the
-   result is taken ONLY when it is strictly smaller AND still probes as the same
-   format at the same dimensions and frame count ([[same-picture?]]).
-
-   Never bigger than `data`, never nil, never throws."
-  ^bytes [^bytes data]
-  (if (or (not *enabled?*) (nil? data) (zero? (alength data)))
-    data
-    (let [out (try (imaging/optimize data) (catch Throwable _ nil))]
-      (if (and out
-               (pos? (alength ^bytes out))
-               (< (alength ^bytes out) (alength data))
-               (same-picture? data out))
-        out
-        data))))

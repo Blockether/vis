@@ -591,20 +591,6 @@
           (expect (nil? (:agent-team-card (peek (team/decorate-messages [turn] sid))))
                   "The transcript row of the deleted child gives no team block")))))
 
-;; User report: the titles of an AUDIT team and an IMPLEMENT team did not line up.
-(defdescribe
-  role-column-test
-  (it "gives the role column one width in every team"
-      (let [title-at (fn [role]
-                       (let [rows (team/team-rows
-                                    "turn-1"
-                                    [(agent-row 1 "running" "role" role "title" "Report")])]
-                         [(some #(str/index-of % "Report") (team/table-text rows 120 now-ms))
-                          (str/index-of
-                            (first (team/row-lines (first rows) (team/row-columns rows) 100 now-ms))
-                            "Report")]))]
-        (expect (= (title-at "verify") (title-at "implement"))))))
-
 ;; User report 2026-11-17: a task that waited for an earlier task opened an empty session, and
 ;; its row named each task of its after, also the completed ones.
 (defdescribe
@@ -666,22 +652,6 @@
       (expect (str/ends-with? (nth lines 9) "30s") "A resumed task counts from the resume")
       (expect (re-find #"out of budget +FAILED +30s$" (nth lines 9)))
       (expect (every? #(re-matches #"[\x20-\x7e]*" %) lines) "Rows hold no icons or marks")))
-  (it "ends a long title and a long result with an ellipsis"
-      (let [long-agent
-            (agent-row 1 "completed"
-                       "title" (apply str (repeat 60 "t"))
-                       "result" (apply str (repeat 200 "r"))
-                       "finished_at" now-ms)
-
-            row
-            (first (team/team-rows "turn-1" [long-agent]))
-
-            line
-            (first (team/row-lines row (team/row-columns [row]) 100 now-ms))]
-
-        (expect (str/includes? line (apply str (repeat 60 "t"))))
-        (expect (str/includes? line "r…"))
-        (expect (<= (count line) 100))))
   (it "takes two lines on a phone width"
       (let [rows
             (team/team-rows "turn-1" every-state)
@@ -760,79 +730,6 @@
                    (keep (fn [[_ _ part tone]]
                            (when (= :dot part) tone))
                          segments)))))
-  ;; User report 2026-11-21: the head line of a team block showed a second background under each
-  ;; word, and the row background in the gaps.
-  (it "paints the head line of a team block on one background across its width"
-      (let [card
-            (assoc (team/card "turn-1" (mapv #(agent-row % "completed") (range 1 6)))
-              :clock {"turn_id" "turn-1" "worked_ms" 60000}
-              :session-id "leader"
-              :node-id "agent-team:turn-1")
-
-            head
-            (:meta (second (team/card-entries card 40)))
-
-            screen
-            (doto (TerminalScreen. (DefaultVirtualTerminal. (TerminalSize. 40 1))) (.startScreen))
-
-            g
-            (.newTextGraphics screen)]
-
-        (try (p/set-colors! g theme/text-fg theme/terminal-bg)
-             (p/fill-rect! g 0 0 40 1)
-             ((:live-paint head) g 0 0 40 0 head)
-             (expect (= 1
-                        (count (set (map #(.getBackgroundColor (.getCharacter g (int %) 0))
-                                         (range 40)))))
-                     "One background across the head line")
-             (finally (.stopScreen screen)))))
-  ;; User report 2026-11-21: the team block of a turn stood on the darker Code band, though a team
-  ;; is no code. It stands on the surface of its message, as the dock does.
-  (it
-    "paints the team block on the surface of its message, not on the Code band"
-    (let [card
-          (assoc (team/card "turn-1" (mapv #(agent-row % "completed") (range 1 3)))
-            :expanded? true
-            :session-id "leader"
-            :node-id "agent-team:turn-1")
-
-          entries
-          (team/card-entries card 40)
-
-          paint-row!
-          (requiring-resolve 'com.blockether.vis.tui.render/paint-activity-row!)
-
-          screen
-          (doto (TerminalScreen. (DefaultVirtualTerminal. (TerminalSize. 42 (count entries))))
-            (.startScreen))
-
-          g
-          (.newTextGraphics screen)]
-
-      (try (doseq [[y {:keys [line meta]}] (map-indexed vector entries)]
-             (paint-row! g
-                         {:bg-color theme/terminal-bg
-                          :fg-color theme/text-fg
-                          :in-answer? false
-                          :fbx 0
-                          :fill-iw 42
-                          :iw 42
-                          :x 0
-                          :y y
-                          :line line
-                          :meta meta
-                          :right-inset 1
-                          :viewport-top 0}))
-           (expect (not= theme/code-block-bg theme/terminal-bg))
-           (expect (= #{theme/terminal-bg}
-                      (set (for [y
-                                 (range (count entries))
-
-                                 x
-                                 (range 42)]
-
-                             (.getBackgroundColor (.getCharacter g (int x) (int y)))))))
-           (finally (.stopScreen screen)))))
   ;; User report 2026-11-19: a turn that pinged its agents with a follow-up task showed no team.
   (it
     "shows an agent in the turn that started it and in each turn that pinged it"

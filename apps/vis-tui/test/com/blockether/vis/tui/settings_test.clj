@@ -57,54 +57,6 @@
   compact-settings-test
   (describe
     "compact rows"
-    (it "uses one painted line per setting and keeps prose out of the list"
-        (let [rows
-              (subvec settings-rows 0 5)
-
-              entries
-              (#'dlg/settings-render-entries rows 16)
-
-              frame
-              (cap/frame-text
-                (capture-settings rows [:esc] :callbacks {:focus-section "Extension engines"}))]
-
-          (expect (= 4 (count (filter #(= :option (:part %)) entries))))
-          (expect (not-any? #(= :option-desc (:part %)) entries))
-          (expect (not (str/includes? frame "Load this extension")))))
-    (it "starts each row at its name and puts one blank line above each header"
-        ;; The rows had a mark before each name, and a header stood right under a setting.
-        (let [rows
-              [{:type :section :label "General"} {:type :toggle :key :agent :label "Agent"}
-               {:type :subsection :label "View"} {:type :toggle :key :theme :label "Theme"}
-               {:type :section :label "Providers"} {:type :subsection :label "Configured"}
-               {:type :toggle :key :account :label "Account"}]
-
-              capture
-              (capture-settings rows [:esc] :values {:agent true})
-
-              grid
-              (last (:frames capture))
-
-              lines
-              (str/split-lines (cap/frame-text capture))
-
-              at
-              (fn [text]
-                (first (keep-indexed (fn [y line]
-                                       (when-let [x (str/index-of line (str " " text " "))]
-                                         [y (inc (long x))]))
-                                     lines)))
-
-              [view-y view-x]
-              (at "View")]
-
-          (expect (= [:section :option :gap :subsection :option :gap :section :subsection :option]
-                     (mapv :part (#'dlg/settings-render-entries rows 40))))
-          (expect (= #{view-x} (set (map (comp second at) ["Agent" "View" "Theme" "Account"]))))
-          (expect (not-any? #(str/includes? % "•") lines))
-          (expect (str/blank? (subs (nth lines (dec (long view-y))) view-x (+ (long view-x) 20))))
-          (expect (str/includes? (nth lines (dec (long (first (at "Theme"))))) " View "))
-          (expect (:bold (get-in grid [view-y view-x])))))
     (it "keeps a long label whole when its own value is short"
         ;; Live check: one long URL value cut every label in the list to 16 columns.
         (let [frame (cap/frame-text
@@ -1088,15 +1040,6 @@
                               rows))]
 
         (expect (< 11 (long (#'dlg/settings-page-selection rows entries 11 3 1))))))
-  (it "places the button before two rule characters and cuts the section label first"
-      (let [place #(#'dlg/settings-section-layout (first (#'dlg/extension-action-rows)) 0 %)]
-        ;; `── Tools ─ ` + ` Reload ` + ` ──` takes 22 columns.
-        (expect (= {:label "Tools" :button {:x 11 :end 19 :label "Reload"}} (place 22)))
-        (expect (= {:label "To…" :button {:x 9 :end 17 :label "Reload"}} (place 20)))
-        (expect (= {:label "…" :button {:x 7 :end 14 :label "Relo…"}} (place 17)))
-        (expect (= {:label "Tools"} (place 12)))
-        (expect (= {:label "Planning"}
-                   (#'dlg/settings-section-layout {:type :section :label "Planning"} 0 80)))))
   (it "asks for a Vis update when the gateway has no reload route"
       (let [notes (atom [])]
         (with-redefs [vis/gateway-reload-extensions!

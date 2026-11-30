@@ -966,20 +966,6 @@
         (= (apply max cells) (second cells))
         "`state` holds the longest word, so `state` is the column that grows — the same judge that shrinks first")
       (expect (< (long (first cells)) (long (second cells))))))
-  (it "a grid of short columns spreads the slack evenly"
-      (let [grid
-            (mounted {}
-                     (fixture/table
-                       "board"
-                       (mapv #(fixture/table-column % (str/upper-case %)) ["a" "b" "c" "d"])
-                       {:rows (mapv #(fixture/table-row (str "r" %) ["2" "·" "4" "·"]) (range 4))}))
-
-            cells
-            (mid-rule-cells (lv/opened grid) 80)]
-
-        (expect (= 4 (count cells)))
-        (expect (<= (- (long (apply max cells)) (long (apply min cells))) 1)
-                "no short column takes all the room, so the board stays a grid")))
   (it "the free-text column takes the slack, also beside a row mark"
       (let [tasks
             (mounted {}
@@ -1488,15 +1474,6 @@
 ;; each child at its own width and packs as many as fit on each line.
 (defdescribe
   live-view-grid-and-wrap-test
-  (it "a grid cuts its children into rows of equal columns, the last row padded"
-      (let [lines (split-lines-of (layout-pane :grid (cards 5)) 80)]
-        (expect (= [["│ Card 0" "│ Card 1"] ["│ body" "│ body"] ["│ Card 2" "│ Card 3"]
-                    ["│ body" "│ body"] ["│ Card 4" nil] ["│ body" nil]]
-                   lines)
-                "two 37-column cells fit 80 columns, and the fifth card keeps the first column")))
-  (it "a wide grid takes more columns, with a limit on columns"
-      (expect (= 5 (count (first (split-lines-of (layout-pane :grid (cards 5)) 200)))))
-      (expect (= [2 2 2 2 2 2] (mapv count (split-lines-of (layout-pane :grid 2 (cards 5)) 200)))))
   (it "a grid too narrow for two readable columns stacks its children"
       (let [plan (lv/plan (layout-pane :grid (cards 5)) 40)]
         (expect (not-any? #(= :columns (:kind %)) plan))

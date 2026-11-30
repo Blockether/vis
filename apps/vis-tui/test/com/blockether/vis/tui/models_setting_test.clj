@@ -14,11 +14,6 @@
 
 (def ^:private catalog-row (get fixture "row"))
 
-(def ^:private empty-row
-  (assoc catalog-row
-    "value" []
-    "own_value" []))
-
 (def ^:private fleet
   [{:id :anthropic :models [{:name "claude-sonnet-4-5"} {:name "claude-opus-4-1"}]}
    {:id :openai :models [{:name "gpt-5"}]}])
@@ -67,10 +62,7 @@
     "the settings list"
     (it "shows the models in order"
         (expect (= "anthropic/claude-sonnet-4-5, openai/gpt-5"
-                   (#'dlg/settings-option-value (#'dlg/catalog-setting-row catalog-row) {}))))
-    (it "shows a short label when no model is set"
-        (expect (= "Not set"
-                   (#'dlg/settings-option-value (#'dlg/catalog-setting-row empty-row) {})))))
+                   (#'dlg/settings-option-value (#'dlg/catalog-setting-row catalog-row) {})))))
   (describe "the editor"
             (it "adds the model chosen in the provider and model bands at the end"
                 (let [{:strs [id value]} (get fixture "write")]

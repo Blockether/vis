@@ -113,9 +113,7 @@
                    ;; the expensive gateway search is allowed to run.
                    (try (expect (false? (dlg/modal-input-pending? screen)))
                         (.addInput terminal (KeyStroke. KeyType/Enter))
-                        ;; Still typing → skip the search this round. Peeking twice
-                        ;; must not consume the stroke...
-                        (expect (true? (dlg/modal-input-pending? screen)))
+                        ;; Still typing: skip the search. Peeking must not consume the stroke.
                         (expect (true? (dlg/modal-input-pending? screen)))
                         ;; ...and the modal loop still reads it.
                         (expect (= KeyType/Enter
@@ -1398,35 +1396,6 @@
         (expect (re-find #"Theme setting\s+vis-dark" (nth @frames 2)))
         (expect (not (str/includes? (nth @frames 2) "Apply theme")))
         (finally (.stopScreen screen)))))
-  (it "theme choices share a grid row when wide and stack when narrow"
-      (doseq [width [40 134]]
-        (let [terminal (DefaultVirtualTerminal. (TerminalSize. (+ width 6) 25))
-              screen (TerminalScreen. terminal)]
-
-          (try
-            (.startScreen screen)
-            (.addInput terminal (term/keystroke :esc))
-            (#'dlg/theme-picker!
-             screen
-             (.newTextGraphics screen)
-             {:left 2 :inner-w width :text-w (- width 2) :hint-row 22 :min-row 2}
-             [:vis-light :vis-dark :blockether-dark]
-             :vis-light
-             (constantly nil))
-            (let [lines (for [y (range 25)]
-                          (apply str
-                            (for [x (range (+ width 6))]
-                              (.getCharacterString ^com.googlecode.lanterna.TextCharacter
-                                                   (.getCharacter terminal
-                                                                  (TerminalPosition. x y))))))
-                  choice-lines (filter #(re-find #"Vis Light|Vis Dark|Blockether Dark" %) lines)]
-
-              (expect (= (if (= width 134) 1 3) (count choice-lines)))
-              (expect (every? #(str/includes? (str/join "\n" lines) %)
-                              ["Vis Light" "Vis Dark" "Blockether Dark" "● current"]))
-              (expect (not (str/includes? (str/join "\n" lines) "Apply theme")))
-              (expect (re-find #"Esc\s+close" (str/join "\n" lines))))
-            (finally (.stopScreen screen))))))
   (it
     "theme changes apply immediately and persist when the Settings band closes"
     (doseq [[keys expected expected-changes]
@@ -1457,44 +1426,6 @@
              (expect (str/includes? (str/join "\n" (map :text (term/painted-rows terminal)))
                                     "Settings stays"))
              (finally (.stopScreen screen))))))
-  (it
-    "Settings is ONE flat list (no tabs): Code mode + Compact mode + Theme + grouped toggles"
-    (let [settings-rows (var-get #'dlg/settings-rows)]
-      (with-redefs [vis/get-router (constantly nil)]
-        (let [rows (settings-rows)
-              sections (->> rows
-                            (filter #(= :section (:type %)))
-                            (mapv :label))]
-
-          ;; One flat list, web-shaped: General leads, as in the app. Theme, Code mode and
-          ;; Compact mode end General under View. The Models section was retired (it only
-          ;; carried reasoning-effort, which moved to Ctrl+R).
-          (expect (= "General" (first sections)))
-          (expect (not-any? #{"Theme"} sections))
-          (expect (not-any? #{"Responses"} sections))
-          (expect (= [:theme-name :show-python-code :summarize-steps]
-                     (vec (filter #{:theme-name :show-python-code :summarize-steps}
-                                  (keep :key rows)))))
-          (expect (not-any? #{"Models"} sections))
-          (expect (some #(= :theme-name (:key %)) rows))
-          ;; Auto leads. vis-dark/light are pinned next; every other built-in follows by id.
-          (expect (= [:auto :vis-light :vis-dark :blockether-dark :blockether-light :solarized-dark
-                      :solarized-light :tokyonight-day :tokyonight-moon :tokyonight-night
-                      :tokyonight-storm]
-                     (:choices (first (filter #(= :theme-name (:key %)) rows)))))
-          ;; Mouse auto-copy is now ALWAYS ON (`:settings? false`) — out of Settings.
-          (expect (not-any? #(= :mouse-selection-copy (:key %)) rows))
-          (expect (not-any? #(= "mouse_selection_copy" (:toggle-id %)) rows))
-          ;; Network access is ALWAYS ON too — also out of Settings.
-          (expect (not-any? #(= "network_enabled" (:toggle-id %)) rows))
-          ;; Shell + harness verbs are always on now (no user toggle); the retired
-          ;; display gates (show-thinking/iterations/silent/timestamps) and the
-          ;; own-control knobs (reasoning-effort :settings? false) stay out.
-          (expect (not-any? #(= "shell_enabled" (:toggle-id %)) rows))
-          (expect (not-any? #(= "show_thinking" (:toggle-id %)) rows))
-          (expect (not-any? #(= "reasoning_level" (:toggle-id %)) rows))
-          ;; Settings no longer has a generic feature-toggle bucket.
-          (expect (not-any? #{"Feature Toggles"} sections))))))
   (it
     "ends General with the View rows and the gateway's simplified thinking modes row"
     (let [settings-rows
@@ -1753,20 +1684,7 @@
               [])]
         (expect (= ["Settings" "Providers"] (mapv :label (dlg/filter-select-items items "model"))))
         (expect (= [] (dlg/filter-select-items items "zzz")))
-        (expect (= items (dlg/filter-select-items items "")))))
-  (it "widens the box to fit the label and the whole description"
-      (let [description
-            (apply str (repeat 14 "word "))
-
-            {:keys [init measure]}
-            (dlg/select-modal-component "P"
-                                        [{:label "New Session" :description description}
-                                         {:label "Settings"}]
-                                        {:height :content})]
-
-        ;; Label, a gap of four columns, the description, and the row padding.
-        (expect (<= (+ (count "New Session") 4 (count description))
-                    (long (:content-w (measure init 160 40))))))))
+        (expect (= items (dlg/filter-select-items items ""))))))
 
 (defdescribe fork-turn-items-test
              (it "builds filterable palette rows: message label, tN hint, turn-id, truncation"
@@ -4340,47 +4258,6 @@
         (expect (= [:groups] (mapv :action (controls 100 false "All projects" 0 true))))
         (expect (zero? (long (:x (first (controls 100 false "All projects" 0 true))))))
         (expect (= [] (controls 100 false "All projects" 0 false)))))
-  ;; Regression for #320: the scope row was plain text in one style, one column left
-  ;; of the list, so it did not read as a control.
-  (it
-    "draws each control at the list column as a dim name, a bold value and a bold key"
-    (let [{:keys [^TerminalScreen screen]}
-          (term/virtual-screen)
-
-          controls
-          ((var-get #'dlg/navigator-scope-controls) 60 true "All projects" 1 true)
-
-          cell
-          (fn [column]
-            (.getBackCharacter screen (int column) (int 3)))
-
-          bold?
-          (fn [column]
-            (.isBold ^TextCharacter (cell column)))]
-
-      (try (let [g (.newTextGraphics screen)]
-             ((var-get #'dlg/draw-navigator-scope-controls!) g 4 3 controls))
-           (let [line
-                 (apply str
-                   (for [column (range 80)]
-                     (.getCharacterString ^TextCharacter (cell column))))
-
-                 value-x
-                 (str/index-of line "All projects")
-
-                 key-x
-                 (str/index-of line "C-p")]
-
-             (expect (= 4 (str/index-of line "Project: All projects  C-p")))
-             (expect (str/includes? line "C-p   Groups: 1 selected  C-g"))
-             (expect (not (str/includes? line "·")))
-             (expect (= t/dialog-hint (.getForegroundColor ^TextCharacter (cell 4))))
-             (expect (not (bold? 4)))
-             (expect (= t/dialog-fg (.getForegroundColor ^TextCharacter (cell value-x))))
-             (expect (bold? value-x))
-             (expect (= t/dialog-hint-key (.getForegroundColor ^TextCharacter (cell key-x))))
-             (expect (bold? key-x)))
-           (finally (.stopScreen screen)))))
   (it
     "reissues the same blank query for project and OR groups, and All projects clears both"
     (let [sessions

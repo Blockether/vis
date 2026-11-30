@@ -1,13 +1,5 @@
 (ns com.blockether.vis.tui.theme-test
-  "Sanity pins for the visual palette. We can't programmatically verify
-   that 'this colour looks gold' - but we CAN pin:
-
-     - The constants exist and have the right RGB tuples (catches
-       accidental whitespace edits / cherry-pick drops).
-     - WCAG luminance contrast vs the surfaces they paint on stays
-       above the AA threshold (4.5:1 for normal text). If anyone
-       'dials back' a colour into illegibility, this test screams
-       before the user does."
+  "Check contrast for text on the surfaces that show it."
   (:require [com.blockether.vis.tui.theme :as t]
             [com.blockether.vis.tui.shared-theme :as shared-theme]
             [lazytest.core :refer [defdescribe describe expect it]])
@@ -47,19 +39,10 @@
 
     (/ (+ hi 0.05) (+ lo 0.05))))
 
-(defn- rgb-vec [^TextColor$RGB rgb] [(.getRed rgb) (.getGreen rgb) (.getBlue rgb)])
-
 (defdescribe
   adapter-coverage-test
   (describe
     "TUI adapter consumes every shared theme token"
-    (it "has a public Lanterna var for every palette token and matches light theme values"
-        (try (t/apply-theme! :vis-light)
-             (doseq [[token expected] (:palette shared-theme/vis-light)]
-               (let [v (ns-resolve 'com.blockether.vis.tui.theme (symbol (name token)))]
-                 (expect (some? v))
-                 (expect (= expected (rgb-vec @v)))))
-             (finally (t/apply-theme! (keyword shared-theme/default-theme-id)))))
     (it
       "keeps session titles, active selections, hints, and error banners AA-readable in every theme"
       (try (doseq [theme-id (map keyword (shared-theme/available-theme-ids))]

@@ -1575,10 +1575,8 @@
 
 (defn- template-slash-commands
   "Prompt templates as typed-`/` palette entries: `.vis/prompts/*.md`,
-   `~/.vis/prompts/*.md`, and provider-contributed dynamic templates
-   (`/<name>`, …). NOT memoized — the template registries are
-   marker-cached internally (stat-only when unchanged) and templates can
-   appear mid-session (a file dropped in, a skill added). Selecting one
+   and `~/.vis/prompts/*.md`. The file cache checks for changes, so new
+   templates can appear during a session. Selecting one
    submits the plain `/name` text; the engine expands it (registered
    slashes always win over a same-named template, so shadowed names are
    filtered by the caller)."
@@ -1592,7 +1590,7 @@
                   :slash/path [name]
                   :slash/text (str "/" name)
                   :slash/usage (str "/" name " [args]")}))
-             (prompt-templates/templates))
+             (prompt-templates/file-templates))
        (catch Throwable _ [])))
 
 (defn- command-palette-extra-commands

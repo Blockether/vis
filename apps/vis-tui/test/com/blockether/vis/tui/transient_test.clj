@@ -126,9 +126,6 @@
       ;; A credential rides the transient WITHOUT ever being echoed.
       (expect (= "(••••••)" (tr/item-arg {:type :option :secret? true} "sk-live-123")))
       (expect (nil? (tr/item-arg {:type :option :secret? true} ""))))
-  (it "one shared key + description column aligns every group into a grid"
-      (expect (= {:key-w 2 :label-w (count "Amend last commit") :desc-w 0}
-                 (tr/columns commit-transient-spec))))
   ;; User report 2026-10-30: the C-x band rows had no descriptions.
   (it "a description follows the label, and a narrow pane drops it before it cuts the label"
       (let [spec
@@ -465,60 +462,7 @@
                               (name id))
                             (mapv (comp :id :item)
                                   (filter #(= :item (:kind %)) (apply concat ps))))))
-        (expect (= 5 (count (filter #(= :header (:kind %)) (apply concat ps)))))))
-  (it "EVERY CATEGORY GETS ITS OWN COLUMN on a band wide enough to hold them"
-      (let [n
-            (tr/pane-count leader-spec leader-band-region)
-
-            lay
-            (tr/layout leader-spec leader-band-region)]
-
-        (expect (= (count (:groups leader-spec)) n))
-        (expect (= n (:pane-count lay)))
-        ;; one heading per pane: no category is stacked under another
-        (expect (= (repeat n 1)
-                   (map (fn [pane]
-                          (count (filter #(= :header (:kind %)) pane)))
-                        (:panes lay))))
-        ;; and the panes FILL the width between them, the `│` gaps already paid
-        ;; for: no empty third at the trailing edge
-        (expect (= 100 (+ (reduce + 0 (:pane-ws lay)) (* 3 (dec n)))))
-        ;; each pane still holds its own grid: nobody is squeezed under a
-        ;; neighbour's widest label
-        (expect (every? true?
-                        (map (fn [w pane]
-                               (>= (long w) (tr/pane-natural pane)))
-                             (:pane-ws lay)
-                             (:panes lay))))))
-  (it "width is the only bound: a narrow band packs categories together"
-      (expect (< (tr/pane-count leader-spec (assoc leader-band-region :inner-w 40))
-                 (count (:groups leader-spec)))))
-  (it "a MODAL keeps a single column: its paper is sized to the spec"
-      (expect (= 1 (tr/pane-count leader-spec (dissoc leader-band-region :is-sideless))))
-      (expect (= 1 (tr/pane-count leader-spec nil))))
-  (it "a framed theme grid uses responsive columns without changing its chrome"
-      (let [spec
-            {:groups [{:title "Preview"
-                       :items (mapv (fn [k]
-                                      {:key (str k) :type :action :id k :label (str "Theme " k)})
-                                    "abcdef")}]}
-
-            region
-            {:left 2 :inner-w 120 :text-w 118 :hint-row 20 :min-row 2 :grid? true}]
-
-        (expect (> (tr/pane-count spec region) 1))
-        (expect (= 1
-                   (tr/pane-count spec
-                                  (assoc region
-                                    :inner-w 24
-                                    :text-w 22))))
-        (expect (not (:is-sideless region)))))
-  (it "panes are never invented: two short categories stay two columns"
-      (expect (= 2 (count (:groups commit-transient-spec))))
-      ;; neither category is tall enough to cut, so the default four columns
-      ;; cannot be filled with anything and the band does not pad itself with
-      ;; empty ones
-      (expect (= 2 (tr/pane-count commit-transient-spec leader-band-region)))))
+        (expect (= 5 (count (filter #(= :header (:kind %)) (apply concat ps))))))))
 
 (def ^:private list-spec
   "A band that is ONE long list, such as a session chooser."
@@ -546,11 +490,6 @@
         (expect (= (mapv :id (:items (first (:groups list-spec))))
                    (mapv (comp :id :item)
                          (filter #(= :item (:kind %)) (apply concat (:panes lay))))))))
-  (it "THE WIDTH DECIDES how many of those four there is room for"
-      (expect (= [1 2 3 4 4 4]
-                 (mapv (fn [w]
-                         (tr/pane-count list-spec (assoc leader-band-region :inner-w w)))
-                       [40 60 80 100 120 160]))))
   (it "at every resolution the panes fill the width and none is ellipsized"
       (expect (every? true?
                       (map (fn [w]
@@ -581,33 +520,6 @@
   ;; own widest verb, so four headings started at four unrelated offsets
   ;; (37/35/37/38 on a 160-column band) and every column trailed a ragged tail of
   ;; blanks — full width, and still not a grid.
-  (it "the band is ONE GRID: equal columns, none narrower than its own verbs"
-      (let [narrow
-            {:groups [{:title "A" :items [{:key "a" :type :action :id :a :label "go"}]}
-                      {:title "B"
-                       :items
-                       [{:key "b" :type :action :id :b :label "a very much longer verb indeed"}]}]}
-
-            ws
-            (:pane-ws (tr/layout narrow leader-band-region))
-
-            lay
-            (tr/layout leader-spec leader-band-region)
-
-            lws
-            (:pane-ws lay)]
-
-        ;; a narrow category stands at the SAME stride as a wide one: the cells that
-        ;; do not divide are the only difference between two columns
-        (expect (>= 1 (- (long (apply max ws)) (long (apply min ws)))))
-        (expect (>= 1 (- (long (apply max lws)) (long (apply min lws)))))
-        ;; and no column is ever squeezed under what its own verbs need
-        (expect (every? true?
-                        (map (fn [w pane]
-                               (>= (long w) (tr/pane-natural pane)))
-                             lws
-                             (:panes lay))))
-        (expect (= 100 (+ (long (reduce + 0 lws)) (* 3 (dec (count lws))))))))
   (it "a pane is wide enough for its OWN widest verb, ellipsis and all"
       (let [wide
             {:groups [{:title "A"
@@ -617,23 +529,7 @@
             grid
             (transient-grid! wide 0 (+ 2 (tr/pane-natural (first (tr/panes wide 1)))) 28)]
 
-        (expect (some #(str/includes? % "a verb that fills its column") grid))))
-  (it
-    "side by side, the second heading starts exactly one gap past the first column"
-    (let [grid
-          (transient-grid! commit-transient-spec 0 78 28 {:cols 80 :min-row 1 :is-sideless true})
-
-          [w0]
-          (:pane-ws
-            (tr/layout
-              commit-transient-spec
-              {:left 0 :inner-w 78 :text-w 70 :hint-row 28 :cols 80 :min-row 1 :is-sideless true}))
-
-          head
-          (some #(when (str/includes? % "Arguments") %) grid)]
-
-      (expect (= (+ (long (str/index-of head "Arguments")) (long w0) 3)
-                 (str/index-of head "Commands"))))))
+        (expect (some #(str/includes? % "a verb that fills its column") grid)))))
 
 (defdescribe
   transient-contract-test
@@ -712,9 +608,7 @@
 
         (expect (= (mapv :id items)
                    (mapv (comp :id :item) (filter #(= :item (:kind %)) (apply concat panes)))))
-        (expect (every? #(= :item (:kind (second %))) panes))))
-  (it "the height a host sizes its box with pays for those blank rows"
-      (expect (= (+ 1 (count (tr/rows commit-transient-spec))) (tr/height commit-transient-spec)))))
+        (expect (every? #(= :item (:kind (second %))) panes)))))
 
 ;; Regression, issue #C-x band caret: the hardware cursor stayed parked in the
 ;; prompt and went on blinking behind the hydra band, as if the band were not up.

@@ -38,7 +38,7 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.tui.client :as lp]
             [com.blockether.vis.tui.app-surfaces :as app-surfaces]
-            [com.blockether.vis.tui.limits-fmt :as lfmt]
+            [com.blockether.vis.tui.limits-format :as lfmt]
             [com.blockether.vis.tui.components :as components]
             [com.blockether.vis.tui.keymap :as keymap]
             [com.blockether.vis.tui.live-view :as lv]

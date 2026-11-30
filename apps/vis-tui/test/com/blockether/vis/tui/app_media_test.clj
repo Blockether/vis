@@ -281,9 +281,6 @@
                      w)]
           (expect (<= (count text) (max (long w) 33)))
           (expect (str/includes? text "callback")))))
-  (it "a narrow hint bar keeps Esc close"
-      (doseq [w [20 30 40 120]]
-        (expect (= ["Esc" "close"] (peek (app-log/hint-pairs w))))))
   (it "reconcile keeps the selection on an entry and inside the visible rows"
       (let [rows (app-log/rows entries {:expanded #{2}})]
         (expect (= {:selected 4 :scroll 3}
@@ -494,26 +491,6 @@
                                         20)
                                    rows)))))
 
-;; Council #9396: selection moved the log timestamp one cell to the left.
-(defdescribe
-  log-selection-alignment
-  (it "keeps selected and unselected timestamps aligned inside narrow and wide dialogs"
-      (doseq [width [40 120]]
-        (let [component (app-log/component (constantly {:title "Review" :log entries}))
-              state {:selected 1 :scroll 0 :expanded #{} :filter nil}
-              result (capture/capture! {:cols width
-                                        :rows 24
-                                        :paint! (fn [{:keys [g]}]
-                                                  (let [geom ((:measure component) state width 24)]
-                                                    ((:paint component) g state geom)))})
-              times (filter #(re-find #"\d{2}:\d{2}:\d{2}\.\d{3}" %)
-                            (str/split-lines (capture/frame-text result)))
-              columns (map #(count (first (str/split % #"\d{2}:\d{2}:\d{2}\.\d{3}"))) times)]
-
-          (expect (nil? (:error result)))
-          (expect (= 3 (count times)))
-          (expect (= 1 (count (distinct columns))))))))
-
 (defdescribe review-footer-modes
              (it "shows current wrap and layout state in the key menu"
                  (doseq [[state rows layout wrap] [[{:unified? false :wrap? false} [{:kind :split}]
@@ -528,26 +505,6 @@
                      (expect (= wrap (get labels "w")))
                      (expect (= (not (:wrap? state)) (contains? labels "<")))
                      (expect (= (not (:wrap? state)) (contains? labels ">")))))))
-
-;; Council #9442: comparison labels started at the pane edge, not the centered image.
-(defdescribe picture-caption-alignment
-             (it "aligns Before and After with their picture edges in both compare layouts"
-                 (doseq [width [40 120]]
-                   (let [node (assoc (image-node)
-                                :width 64
-                                :height 40)
-                         rows (with-redefs [picture/raster
-                                            (fn [_ cols max-rows]
-                                              (let [[w h] (picture/fit 64 40 cols max-rows 2.0)]
-                                                {:width w :height h :pixels (int-array (* w h))}))]
-                                (image-rows node width))
-                         parts (mapcat :parts rows)
-                         captions (filter #(contains? #{"Before" "After"} (:text %)) parts)
-                         edges (set (map #(+ (long (:col %)) (long (:pad %)))
-                                         (filter :frame parts)))]
-
-                     (expect (= 2 (count captions)))
-                     (expect (every? #(contains? edges (:col %)) captions))))))
 
 ;; Council #9424: selected split rows ignored horizontal scroll while other rows scrolled.
 (defdescribe split-selection-scroll

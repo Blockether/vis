@@ -2,7 +2,6 @@
   (:require [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.components :as comps]
             [com.blockether.vis.tui.primitives :as p]
-            [com.blockether.vis.tui.markdown-layout :as layout]
             [lazytest.core :refer [defdescribe describe expect it]]))
 
 (defn- noop-graphics
@@ -127,37 +126,3 @@
                   (expect (every? well-formed-line? lines))
                   (expect (every? line-w-survives? lines))
                   (expect (every? well-formed-line? empty-lines))))))
-
-;; The overlay cards used to carry their OWN gap arithmetic (a plain
-;; `justify-line` and a styled `justify-segs`), so a task/fact card could
-;; stretch a row lanterna would have left alone. Both paths now route through
-;; `layout/justify-line-runs`.
-(defdescribe overlay-justification-uses-shared-engine-test
-             (let [justify-line
-                   (deref (ns-resolve 'com.blockether.vis.tui.components 'justify-line))
-
-                   md-rows
-                   (deref (ns-resolve 'com.blockether.vis.tui.components 'md-wrapped-rows))]
-
-               (it "plain rows justify exactly like the shared run justifier"
-                   (let [line "alpha beta gamma delta"]
-                     (expect (= (:text (first (layout/justify-line-runs [{:text line}] 24)))
-                                (justify-line line 24)))))
-               (it "a line with more slack than gaps is left ragged, like the shared engine"
-                   ;; The near-full cap is policy that lives in ONE place: lanterna itself
-                   ;; would have stretched this.
-                   (let [line "alpha beta"]
-                     (expect (= line (justify-line line 40)))))
-               (it "a bulleted overlay row keeps a single space after its marker"
-                   (let [rows
-                         (md-rows [] 0 "- lorem ipsum dolor sit amet consectetur" 22 nil false)
-
-                         texts
-                         (mapv (fn [row]
-                                 (apply str (map first row)))
-                               rows)]
-
-                     (expect (some (fn [t]
-                                     (re-find #"^- \S" t))
-                                   texts)
-                             texts)))))

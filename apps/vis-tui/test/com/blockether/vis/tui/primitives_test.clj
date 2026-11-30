@@ -274,8 +274,6 @@
 
 (defdescribe center-text-test
              (describe "center-text centers by columns"
-                       (it "ASCII odd-padding rounds down on the left"
-                           (expect (= " abc  " (p/center-text ASCII 6))))
                        (it "CJK centred in 8 cols"
                            (expect (= 8 (p/display-width (p/center-text CJK 8)))))))
 

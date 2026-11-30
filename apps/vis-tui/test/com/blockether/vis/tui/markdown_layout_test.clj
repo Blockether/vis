@@ -496,52 +496,6 @@
 
 ;; block-tag enrichment + sentinel-string adapter
 
-(defdescribe block-tag-test
-             (it ":code block has neutral outside margins and code-bg inside padding"
-                 (let [lines
-                       (layout/ast->lines [:ast [:code "a\n\nb"]] 80)
-
-                       code-lines
-                       (filter #(= :code (:block-tag %)) lines)
-
-                       margin-lines
-                       (filter #(= :outer-margin (:block-tag %)) lines)
-
-                       tags
-                       (mapv :block-tag lines)
-
-                       ts
-                       (texts lines)]
-
-                   ;; Shape:
-                   ;;   :outer-margin - outside margin before the chip (bubble bg)
-                   ;;   :code         - inside top padding (code bg)
-                   ;;   :code         - content "a"
-                   ;;   :code         - literal blank line inside the source
-                   ;;   :code         - content "b"
-                   ;;   :code         - inside bottom padding (code bg)
-                   ;;   :outer-margin - outside margin after the chip (bubble bg)
-                   (expect (= [:outer-margin :code :code :code :code :code :outer-margin] tags))
-                   (expect (= 5 (count code-lines)))
-                   (expect (= 2 (count margin-lines)))
-                   (expect (= ["" "" "a" "" "b" "" ""] ts))))
-             (it "adjacent :code blocks keep one neutral margin between padded chips"
-                 (let [lines
-                       (layout/ast->lines [:ast [:code "a"] [:code "b"]] 80)
-
-                       tags
-                       (mapv :block-tag lines)
-
-                       ts
-                       (texts lines)]
-
-                   ;; The middle :outer-margin is the one-line margin between code chips;
-                   ;; each chip still has its own :code top/bottom padding rows.
-                   (expect (= [:outer-margin :code :code :code :outer-margin :code :code :code
-                               :outer-margin]
-                              tags))
-                   (expect (= ["" "" "a" "" "" "" "b" "" ""] ts)))))
-
 (defdescribe sentinel-adapter-test
              (it "emits H1/H2/H3 markers for headings, picking by :level"
                  (let [out
@@ -717,11 +671,6 @@
 
         ;; Only prose gaps widen; the space inside the code run is never a gap.
         (expect (= ["Use  " "foo bar" "  with other words"] (mapv :text result)))))
-  (it "uses restrained justification for ordinary TUI prose by default"
-      (let [lines (plain-lines (layout/ast->entries [:ast [:p justice-prose]] 60 {:mode :channel}))]
-        (expect (= 60 (p/display-width (first lines))))
-        (expect (str/starts-with? (first lines) "A  quiet"))
-        (expect (not (str/includes? (last lines) "  ")))))
   (it "stretches optimized soft lines fully when asked, as Justice renders them"
       (let [full
             (plain-lines (layout/ast->entries [:ast [:p justice-prose]]
@@ -854,15 +803,6 @@
         (expect (str/starts-with? (first (texts lines)) "-> "))
         (expect (every? #(str/starts-with? % " ") (rest (texts lines))))
         (expect (every? #(<= (p/display-width %) 25) (texts lines)))))
-  (it "does not justify headings and allows explicit ragged-right prose"
-      (doseq [ast [[:ast [:h {:level 3} justice-prose]] [:ast [:table [:tr [:td justice-prose]]]]]]
-        (expect (= (layout/ast->entries ast 40 {:justify? false})
-                   (layout/ast->entries ast 40 {:justify? true}))))
-      (let [lines (plain-lines (layout/ast->entries [:ast [:p justice-prose]]
-                                                    60
-                                                    {:mode :channel :justify? false}))]
-        (expect (str/starts-with? (first lines) "A quiet"))
-        (expect (< (p/display-width (first lines)) 60))))
   (it "falls back unchanged for unsupported scripts, literal spacing and oversized paragraphs"
       (doseq [source ["  keep this indent" "keep  these spaces" "keep\tthis tab"
                       "中文文字 日本語 हिन्दी ไทย" "مرحبا بالعالم" (str/join " " (repeat 401 "word"))

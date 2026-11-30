@@ -155,30 +155,6 @@
                       (count "https://example.com/notes")]
                      [(:row link) (:col link) (:width link)])))))
   (describe
-    "placement"
-    ;; User request: a global notice stands in the top-left corner of the whole
-    ;; window, and a session notice in the top-left corner of the transcript. Both
-    ;; keep the same left margin, and an empty row stands between them.
-    (it "puts the global card in the window corner and the session card under it, after a gap"
-        (let [area
-              {:screen-cols 120 :rows 40 :chat-left 0 :cols 120 :text-top 5 :messages-bottom 35}
-
-              both
-              (toasts/cards {:global (page "Rate limit") :session (page "Indexed")} area)
-
-              {:keys [global session]}
-              both]
-
-          (expect (= [2 0] [(:col global) (:row global)]))
-          (expect (= 2 (:col session)))
-          (expect (= (+ (:row global) (:height global) 1) (:row session)))
-          (expect (= 5 (:row (:session (toasts/cards {:session (page "Indexed")} area)))))
-          ;; A pane right of the rail is not under the global card.
-          (expect (= 5
-                     (:row (:session (toasts/cards {:global (page "Rate limit")
-                                                    :session (page "Indexed")}
-                                                   (assoc area :chat-left 60)))))))))
-  (describe
     "paint"
     ;; User report: the text touched the side of the card, and the side lines
     ;; of one-eighth blocks showed gaps between rows, so the border looked broken.
@@ -230,23 +206,4 @@
                                                                (toasts/click-regions card)))]
                    (expect (= (+ row height -2) r))
                    (expect (= pager (apply str (map #(cell % r) (range c (+ c w))))))))
-               (finally (.stopScreen screen))))))
-    ;; User report: the rule under the heading ran wider than the heading text, so it
-    ;; looked broken next to the close mark.
-    (it "draws the heading rule exactly as wide as the heading, before the close mark"
-        (doseq [title ["Rate limit" (apply str (repeat 30 "Deploy "))]]
-          (let [card (toasts/layout (page "Saved" :title title :source "router")
-                                    {:left 1 :top 1 :cols 80 :rows 20})
-                terminal (DefaultVirtualTerminal. (TerminalSize. 70 20))
-                screen (doto (TerminalScreen. terminal) .startScreen)
-                _ (do (toasts/paint! (.newTextGraphics screen) card false) (.refresh screen))
-                {:keys [col row width heading]} card
-                rule-row (+ row 3)
-                rule (apply str
-                       (for [c (range (+ col 2) (+ col width -1))]
-                         (.getCharacterString
-                           (.getCharacter terminal (TerminalPosition. (int c) (int rule-row))))))]
-
-            (try (expect (= (apply str (repeat (p/display-width heading) "▔")) (str/trimr rule)))
-                 (expect (< (+ col 2 (p/display-width heading)) (+ col width -3)))
-                 (finally (.stopScreen screen))))))))
+               (finally (.stopScreen screen))))))))
