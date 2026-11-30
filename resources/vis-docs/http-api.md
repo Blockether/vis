@@ -255,7 +255,7 @@ Do not log the value. The URL contains the gateway token.
 `types.SessionMatchHitsItem`, `types.SessionModelPair`, `types.SessionModelRecord`,
 `types.SessionModelUpdatedData`, `types.SessionOrigin`.
 
-`types.SessionOriginVariant2`, `types.SessionRead`, `types.SessionRecord`,
+`types.SessionOriginVariant2`, `types.SessionRead`,
 `types.SessionResourceLogs`, `types.SessionResourceStop`, `types.SessionResources`,
 `types.SessionSearch`, `types.SessionSeq`, `types.SessionSlashes`,
 `types.SessionSlashesCommandsItem`, `types.SessionStatusData`, `types.SessionSuggestions`,

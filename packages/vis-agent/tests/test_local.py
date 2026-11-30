@@ -118,10 +118,10 @@ def test_real_local_engine(owned_workers, tmp_path, monkeypatch):
                 body={"title": "SDK local test", "root": str(tmp_path)}
             )["id"]
         )
-        assert session.read()["id"] == session.id
+        assert session.read().id == session.id
         assert session.turns() == []
         session.update(title="SDK updated")
-        assert session.read()["title"] == "SDK updated"
+        assert session.read().title == "SDK updated"
         session.delete()
         with (
             closing(session.events()) as events,

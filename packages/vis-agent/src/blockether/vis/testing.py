@@ -348,7 +348,7 @@ class LocalBackend:
             except FileNotFoundError:
                 return False
             return True
-        raise errors.VisError(f"fs.{op} has no local implementation")
+        raise errors.NotSupported(f"fs.{op} has no local implementation")
 
     def _state_call(self, op: str, args: Args, binding: Binding) -> Any:
         store = self._state.setdefault(_binding.owner(binding), {})
@@ -370,7 +370,7 @@ class LocalBackend:
         elif op == "update":
             store.update(_json(args["values"]))
         else:
-            raise errors.VisError(f"state.{op} has no local implementation")
+            raise errors.NotSupported(f"state.{op} has no local implementation")
         return None
 
     def _shell(self, op: str, args: Args, binding: Binding) -> Any:
@@ -469,7 +469,7 @@ class LocalBackend:
 
             data = record.output.read_bytes()
             tail, offset, cursor = _read_log(
-                data, args["start"], args["limit"], args["lines"]
+                data, args["offset"], args["limit"], args["lines"]
             )
             return {
                 "id": shell_id,
@@ -587,7 +587,7 @@ class LocalBackend:
             return None
         if op == "turns":
             return []
-        raise errors.VisError(f"Session.{op} has no local implementation")
+        raise errors.NotSupported(f"Session.{op} has no local implementation")
 
     def live_view(self, view_id: str) -> LiveRecorder:
         """Return the recorder for simulating human actions on a local view."""
@@ -822,7 +822,7 @@ class LocalBackend:
                 k: v for k, v in args.items() if k != "self" and v is not None
             }
         else:
-            raise errors.VisError(f"View.{op} has no local implementation")
+            raise errors.NotSupported(f"View.{op} has no local implementation")
         return json.loads(recorder.live(_json_text(envelope)))
 
     @staticmethod
@@ -1104,8 +1104,6 @@ class LocalBackend:
             }
         if op == "tools.get":
             return args["name"]
-        if op == "sounds.presets":
-            return None
         if op == "secrets.write_file":
             from blockether.vis.secrets import _write_private_file
 
@@ -1120,7 +1118,7 @@ class LocalBackend:
             from blockether.vis.slash import _result
 
             return _result("ok" if op == "slash.ok" else "error", **args)
-        raise errors.VisError(f"{op} has no local implementation")
+        raise errors.NotSupported(f"{op} has no local implementation")
 
 
 def _event_session(args: Args, binding: Binding) -> str | None:

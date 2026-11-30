@@ -285,7 +285,6 @@ from blockether.vis._types_generated import (
     SessionOrigin,
     SessionOriginVariant2,
     SessionRead,
-    SessionRecord,
     SessionResourceLogs,
     SessionResources,
     SessionResourceStop,
@@ -316,6 +315,7 @@ from blockether.vis._types_generated import (
     SettingsProjectExtensions,
     SettingsTarget,
     SettingValue,
+    ShellLogPage,
     SpeechCommittedData,
     SpeechInvalidatedData,
     SpeechVoice,
@@ -774,9 +774,9 @@ if TYPE_CHECKING:
         LiveViewRecord,
         SoundPreset,
         SoundSettings,
+        ViewJournalEvent,
         ViewSnapshot,
     )
-    from blockether.vis._backend._transport_types import ViewEvent as ViewJournalEvent
     from blockether.vis._entities._council_tasks import (
         CouncilWatch,
         Subagent,
@@ -805,15 +805,9 @@ def __getattr__(name: str) -> object:
         from blockether.vis._backend import _transport
 
         return getattr(_transport, name)
-    if name == "ShellResult":
-        from blockether.vis._shell_result import ShellResult
-
-        return ShellResult
-    if name == "ViewJournalEvent":
-        from blockether.vis._backend._transport_types import ViewEvent
-
-        return ViewEvent
     modules = {
+        "ShellResult": "_shell_result",
+        "ViewJournalEvent": "_backend._transport_types",
         "CouncilWatch": "_entities._council_tasks",
         "InputResult": "_backend._transport_types",
         "InputViewRecord": "_backend._transport_types",
@@ -1159,7 +1153,6 @@ __all__ = [
     "SessionOrigin",
     "SessionOriginVariant2",
     "SessionRead",
-    "SessionRecord",
     "SessionResourceLogs",
     "SessionResourceStop",
     "SessionResources",
@@ -1190,6 +1183,7 @@ __all__ = [
     "SettingsGroupsItem",
     "SettingsProjectExtensions",
     "SettingsTarget",
+    "ShellLogPage",
     "ShellResult",
     "SpeechCommittedData",
     "SpeechInvalidatedData",

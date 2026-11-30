@@ -164,12 +164,12 @@ follow the work, read [Follow progress](sessions-api.md#follow-progress).
 <div data-variant="python">
 
 ```python
-goal = session.read()["goal"]
+goal = session.read().goal_state
 if goal:
     print(goal["status"], goal["iterations_used"], goal["iteration_budget"])
 ```
 
-The session record from `session.read()` has `goal`, an object or `None`.
+The `Session` from `session.read()` has `goal_state`. If the session has no goal, the value is `None`.
 
 </div>
 

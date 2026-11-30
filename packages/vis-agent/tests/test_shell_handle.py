@@ -435,6 +435,19 @@ def test_public_shell_pages_the_same_process_log(shell_backend):
     assert shell.logs(8, limit=5)["out"] == "three"
 
 
+def test_async_shell_result_reads_a_log_page(shell_backend):
+    from blockether.vis import aio
+
+    async def run():
+        shell = aio.Shell("printf 'one\\ntwo\\n'")
+        result = await shell.wait(timeout=5)
+        page = await result.logs(offset=4, lines=1)
+        assert (page["out"], page["offset"], page["is_eof"]) == ("two\n", 4, True)
+        assert await shell.logs(offset=4, lines=1) == page
+
+    asyncio.run(run())
+
+
 def test_a_log_page_walks_forward_by_lines(four_lines):
     page = four_lines.logs(0, 2)
     assert (page["out"], page["offset"], page["next_offset"]) == ("one\ntwo\n", 0, 8)

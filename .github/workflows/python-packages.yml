@@ -117,6 +117,9 @@ jobs:
           assert count == 1, 'pyproject.toml needs exactly one version line'
           pyproject.write_text(text)
           PY
+      - uses: astral-sh/setup-uv@v7
+      - name: Check the SDK operation contract
+        run: uv run --project packages/vis-agent --with jsonschema python bin/check-sdk
       - name: Build wheels from sdists
         env:
           # A beta SDK records the beta-<sha> tag of its engine; a release SDK uses vX.Y.Z.

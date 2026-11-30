@@ -1,6 +1,6 @@
 """One warm local Vis gateway that SDK processes share (#489).
 
-`HttpLocalEngineClient` finds or starts one `vis-agent gateway` in a private state
+`Client.local()` finds or starts one `vis-agent gateway` in a private state
 folder and connects to it. While a client holds a lease,
 the next `Agent` attaches in milliseconds instead of starting an engine. The
 gateway stops by itself when its last client leaves. Supports Linux and macOS.

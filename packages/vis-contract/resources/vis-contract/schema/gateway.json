@@ -528,7 +528,7 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "sdk_shell_io",
+          "response_schema": "shell_log_page",
           "extension": "background",
           "sdk_owner": true,
           "parameters": [
@@ -6491,6 +6491,48 @@
         "id"
       ]
     },
+      "shell_log_page": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "exit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "is_eof": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "out",
+          "offset",
+          "next_offset",
+          "is_eof"
+        ]
+      },
     "sdk_shell_input": {
       "type": "object",
       "properties": {

@@ -1330,9 +1330,9 @@ def _ui_app(
     is_persistent: bool | None = None,
     **options: JSONValue,
 ) -> dict[str, Any]:
-    """An app declaration for `vis.attachments.create`: a live view that stays in the session.
+    """An app declaration for `View.open`: a live view that stays in the session.
 
-    The nodes are the same components as in `vis.views.open`, plus `diff` and `thread`.
+    An app accepts the same nodes as a form, plus `diff` and `thread`.
     `key` makes the app adoptable: its owner can open the same key again later.
     `shortcuts` is a list of `vis.ui.app.shortcut(...)` values, at most 32.
     `header` is a list of at most 8 nodes with ids that the app header shows, in
@@ -1348,7 +1348,7 @@ def _ui_app(
     that have different keys and are one app for the person: they then share one
     pair of settings. The default is the `key`.
     `scope="global"` makes an app of no session, which people open from its
-    icon in the Companion header or from `C-x b o` in the TUI. An SDK program opens one with `client.apps.attach(...)`,
+    icon in the Companion header or from `C-x b o` in the TUI. An SDK program opens one with `View.attach(...)`,
     and an extension opens one from the `open` function of its `vis.GlobalApp`.
     It needs a `key`. `is_persistent=False` lets a
     global app end at a gateway restart; by default it comes back.
@@ -2544,7 +2544,7 @@ class Canvas(_KeyedNode):
         item_id: str | None = None,
         submission_id: str | None = None,
     ) -> dict[str, Any]:
-        """Answer a thread or start a thread on an item. See `LiveAttachment.reply`."""
+        """Answer a thread or start a thread on an item. See `View.reply`."""
         from blockether.vis import _contracts
 
         _contracts.check_canvas_reply(body, thread_id, item_id, submission_id)

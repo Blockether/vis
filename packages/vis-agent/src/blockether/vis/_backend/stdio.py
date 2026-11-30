@@ -121,6 +121,8 @@ class StdioBackend(RouteBackend):
         try:
             return self._exchange_raw(method, route, **options)
         except errors.GatewayError as error:
+            if error.status == 501:
+                raise errors.NotSupported(str(error)) from None
             if error.status == 403:
                 denied = errors.PermissionDenied(str(error))
                 denied.status, denied.code = error.status, error.code

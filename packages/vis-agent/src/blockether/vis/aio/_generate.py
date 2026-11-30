@@ -52,6 +52,11 @@ class _Annotation(ast.NodeTransformer):
 
     def visit_Name(self, node: ast.Name) -> ast.expr:
         name = node.id
+        if self.entity == "Shell" and name == "ShellResult":
+            self.imports.add(
+                "from blockether.vis._shell_result import AsyncShellResult"
+            )
+            return ast.Name(id="AsyncShellResult")
         if self.entity == "Council" and name in {"CouncilWatch", "SubagentTask"}:
             name = f"Async{name}"
             self.imports.add(
@@ -215,7 +220,13 @@ def _entity(sync: type, twin: type) -> str:
         if name.startswith("_") and name not in magic:
             continue
         decl = inspect.getattr_static(twin, name)
-        if isinstance(decl, property):
+        if isinstance(decl, property) and name in sync.__dict__.get(
+            "__annotations__", {}
+        ):
+            annotation = _Annotation(sync.__module__, sync.__name__, imports)
+            returns = annotation.text(sync.__annotations__[name])
+            body.extend(["    @property", f"    def {name}(self) -> {returns}: ..."])
+        elif isinstance(decl, property):
             body.extend(
                 "    " + line
                 for line in _function(

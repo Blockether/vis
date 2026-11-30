@@ -304,8 +304,7 @@ tabs:
 | Gates | The oldest run that waits at a gate: the text of the gate, its document, a field for the comment, and the buttons Approve and Reject. |
 | History | The number of runs in progress, completed and failed, and the last 30 runs with their status and their completed workflow activities. |
 
-The worker is an SDK program: it calls `GatewayClient.apps.attach` with
-`scope="global"`, and one thread reads the actions of a person and paints the app. A
+The worker calls `View.attach` with a global app declaration. One thread reads the actions and updates the app. A
 tab is a button with `is_selected`. The app has no Interrupt button, because an app
 has no turn to interrupt.
 
@@ -315,26 +314,26 @@ The Vis SDK gives the files that a session attached: of the whole conversation, 
 turn, of some turns or of the last turn.
 
 ```python
-from blockether.vis.engine import GatewayClient
+from blockether.vis import Attachment, Client, Session
 
-with GatewayClient(url) as client:
-    session = client.sessions.handle(session_id)
-    session.attachments.list()  # the whole conversation, oldest turn first
-    session.attachments.list(-1)  # the last turn; 0 is the first turn
-    session.attachments.list(turn_id)  # one turn: a turn ID or a `Turn`
-    session.attachments.list([0, -1])  # some turns
+with Client.gateway(url):
+    session = Session.get(session_id)
+    Attachment.list(session=session)  # the whole conversation
+    Attachment.list(turns=-1, session=session)  # the last turn
+    Attachment.list(turns=turn_id, session=session)  # one turn
+    Attachment.list(turns=[0, -1], session=session)  # first and last turns
 
     turn = session.send("Write the plan. Attach it as PLAN.md.")
     turn.wait(timeout=600)
-    for file in session.attachments.list(turn):
+    for file in Attachment.list(turns=turn, session=session):
         print(file.turn_id, file.filename, file.version, file.size)
-        plan = file.text()  # `file.read()` gives the bytes
+        plan = file.read().decode("utf-8")
 ```
 
-The list holds only metadata: `read()` and `text()` download the file. When a session
-attached a name more than one time, the list has each version. A file that a person
-sent with a request is not in the list. These calls need `vis-agent` 0.5.18 or later
-and a gateway of the same Vis version. `ctx.document` uses them.
+The list holds only metadata. `Attachment.read` downloads the file. If a session
+attaches a file with the same name again, the list includes each version. A file
+that a person sent with a request is not in the list. Use `vis-agent` 0.8.0 or
+later and a gateway of the same Vis version.
 
 ## Limits
 

@@ -32,7 +32,7 @@ class _AttachmentLimit(Protocol):
 
 
 class AttachmentImage(Protocol):
-    """An image that `vis.attachments.create` accepts, such as a Pillow image."""
+    """An image that `Attachment.publish` accepts, such as a Pillow image."""
 
     @property
     def mode(self) -> str: ...
@@ -43,7 +43,7 @@ class AttachmentImage(Protocol):
 
 
 class AttachmentFigure(Protocol):
-    """A figure that `vis.attachments.create` accepts, such as a Matplotlib figure."""
+    """A figure that `Attachment.publish` accepts, such as a Matplotlib figure."""
 
     def savefig(self, fname: io.BytesIO, /, *, format: str) -> None: ...
 

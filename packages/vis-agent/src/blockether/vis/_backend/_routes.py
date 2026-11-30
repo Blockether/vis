@@ -2044,8 +2044,6 @@ class RouteBackend:
                 from blockether.vis import hooks
 
                 return getattr(hooks, "_" + op_id.split(".", 1)[1])(**args)
-        if op_id == "sounds.presets":
-            return None
         if op_id == "Session.current":
             return {"id": _binding.session_id(binding)}
         if op_id == "Session.options":
@@ -2073,4 +2071,4 @@ class RouteBackend:
             return row
         if op_id == "tools.get":
             return args["name"]
-        raise errors.VisError(f"{op_id} is not supported by this backend")
+        raise errors.NotSupported(f"{op_id} is not supported by this backend")

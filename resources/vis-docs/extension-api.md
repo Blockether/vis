@@ -332,7 +332,7 @@ Read an environment variable with `context.env(name, default=None)`.
 `context.is_detached()` tells a callback if it has detached from its turn.
 
 Use `secrets.reveal(handle)` to read the secret that a form returned. Use `secrets.forget(handle)` to remove
-its cached value. To write secret text to a private file, use `secrets.write_file(path, text)`.
+its cached value. Use `secrets.write_file(path, text)` to write a private file on the machine that calls it.
 Do not copy secret values into logs, tool results, or notifications.
 
 `context.routes()` gives you the low-level `Routes` of the current client binding.
@@ -341,7 +341,7 @@ Use `aio.context.routes()` to get async routes in an async callback. Prefer a na
 ## Workspace root
 
 `context.workspace_root()` returns the current workspace as a `pathlib.Path`.
-`context.workspace_files()` returns the files that Git sees in that workspace, when available.
+`context.workspace_files()` returns the files that Git sees in that workspace. It returns `None` if the backend cannot read local Git data.
 Use `fs` for files in the workspace of an explicit session.
 
 ## Project root
@@ -399,7 +399,7 @@ The engine checks the session's access policy. Review the policy before you writ
 Use `Shell.wait(timeout=...)` to get a `types.ShellResult`, or `Shell.poll()` to check for one without waiting.
 A timeout on `Shell.wait` does not stop the process. Set the constructor's timeout to limit the command itself.
 
-Use `Shell.logs(start=...)` to read output and `Shell.type(text)` to send input.
+Use `Shell.logs(offset=...)` to read a `types.ShellLogPage`. Use `Shell.type(text)` to send input.
 Use `Shell.stop()` to stop the process. Use `Shell.list()` and `Shell.attach(id)` to find or reuse a handle.
 
 ```python

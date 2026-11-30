@@ -267,7 +267,7 @@ def test_real_local_service(tmp_path, monkeypatch):
         with Client.local(executable=argv, home=home, startup_timeout=180) as layer:
             session_id = layer.routes.post_sessions(body=Session.options(project))["id"]
             session = Session.get(session_id)
-            assert session.read()["id"] == session.id
+            assert session.read().id == session.id
             assert session.turns() == []
             pid = json.loads((home / "gateway.json").read_text())["pid"]
             started = time.monotonic()

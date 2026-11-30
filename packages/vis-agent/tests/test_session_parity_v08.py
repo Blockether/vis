@@ -242,7 +242,7 @@ def test_session_requests_deliver_agent_callbacks(
                     turn = agent.send("Remember the application state")
                     assert turn.wait(timeout=1)["status"] == "completed"
                 elif operation == "read":
-                    assert agent.session.read()["title"] == "Ready"
+                    assert agent.session.read().title == "Ready"
                 else:
                     assert Session.list()["sessions"][0].id == "ready"
             assert next(stream, None) is None
@@ -260,7 +260,7 @@ def test_session_requests_deliver_agent_callbacks(
                     turn = await agent.send("Remember the application state")
                     assert (await turn.wait(timeout=1))["status"] == "completed"
                 elif operation == "read":
-                    assert (await session.read())["title"] == "Ready"
+                    assert (await session.read()).title == "Ready"
                 else:
                     assert (await aio.Session.list())["sessions"][0].id == "ready"
             assert await anext(stream, None) is None
@@ -326,7 +326,7 @@ def test_async_stdio_refuses_callback_on_another_thread(tmp_path):
                 with pytest.raises(RuntimeError, match="calling thread"):
                     await asyncio.to_thread(read_elsewhere)
                 assert calls == []
-                assert (await session.read())["title"] == "Ready"
+                assert (await session.read()).title == "Ready"
                 assert calls == [threading.get_ident()]
 
     asyncio.run(exercise())

@@ -686,7 +686,7 @@ class _EventRenderer:
             if event_type == "block.activity":
                 rows.append("activity: ActivityProjection")
             if event_type.startswith("view."):
-                rows.append("view: ViewEvent")
+                rows.append("view: ViewJournalEvent")
             body = "".join(f"        {row}\n" for row in rows)
             classes.append(
                 f"    class {name}(Event):\n"
@@ -697,7 +697,7 @@ class _EventRenderer:
         return (
             "if TYPE_CHECKING:\n"
             "    from blockether.vis._backend._transport import Event\n"
-            "    from blockether.vis._backend._transport_types import ViewEvent\n"
+            "    from blockether.vis._backend._transport_types import ViewJournalEvent\n"
             "    from blockether.vis.activity import ActivityProjection\n\n"
             + "\n".join(classes)
             + "\n    StreamEvent: TypeAlias = (\n        "

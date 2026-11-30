@@ -61,7 +61,10 @@
         "route": null,
         "path": {},
         "query": [],
-        "body": null
+        "body": null,
+        "related_routes": [
+          "POST /v1/sessions/:sid/attachments"
+        ]
       },
       {
         "id": "Attachment.read",
@@ -666,6 +669,26 @@
         ]
       },
       {
+        "id": "InputRequest.cancel",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "ViewOutcome",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/:view-id/actions",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "action"
+        ],
+        "defaults": {
+          "action": "cancel"
+        }
+      },
+      {
         "id": "InputRequest.reply",
         "kind": "method",
         "scope": "session",
@@ -750,7 +773,7 @@
         "params": [
           "group"
         ],
-        "returns": "SessionRecord",
+        "returns": "Session",
         "stream": false,
         "route": "PUT /v1/sessions/:sid/group",
         "path": {
@@ -1064,7 +1087,7 @@
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "SessionRecord",
+        "returns": "Session",
         "stream": false,
         "route": "GET /v1/sessions/:sid",
         "path": {
@@ -1284,7 +1307,7 @@
         "params": [
           "fields"
         ],
-        "returns": "SessionRecord",
+        "returns": "Session",
         "stream": false,
         "route": "PATCH /v1/sessions/:sid",
         "path": {
@@ -1396,11 +1419,11 @@
         "kind": "method",
         "scope": "session",
         "params": [
-          "start",
+          "offset",
           "lines",
           "limit"
         ],
-        "returns": "ShellLogs",
+        "returns": "ShellLogPage",
         "stream": false,
         "route": "GET /v1/sessions/:sid/shells/:shell-id/log",
         "path": {
@@ -1408,12 +1431,15 @@
           "shell-id": "self.id"
         },
         "query": [
-          "start",
+          "offset",
           "lines",
           "limit"
         ],
         "body": null,
-        "host_mode": "background"
+        "host_mode": "background",
+        "rename": {
+          "offset": "start"
+        }
       },
       {
         "id": "Shell.poll",
@@ -2259,7 +2285,10 @@
         "route": null,
         "path": {},
         "query": [],
-        "body": null
+        "body": null,
+        "related_routes": [
+          "POST /v1/sessions/:sid/client-calls/:call_id/activity"
+        ]
       },
       {
         "id": "brand.clear",
@@ -2358,7 +2387,10 @@
         "route": null,
         "path": {},
         "query": [],
-        "body": null
+        "body": null,
+        "related_routes": [
+          "GET /v1/sessions/:sid/workspace"
+        ]
       },
       {
         "id": "context.provider",
@@ -2397,7 +2429,10 @@
         "route": null,
         "path": {},
         "query": [],
-        "body": null
+        "body": null,
+        "related_routes": [
+          "GET /v1/sessions/:sid/workspace"
+        ]
       },
       {
         "id": "context.workspace_root",
@@ -2409,7 +2444,10 @@
         "route": null,
         "path": {},
         "query": [],
-        "body": null
+        "body": null,
+        "related_routes": [
+          "GET /v1/sessions/:sid/workspace"
+        ]
       },
       {
         "id": "events.publish",
@@ -3234,18 +3272,6 @@
         }
       },
       {
-        "id": "sounds.presets",
-        "kind": "function",
-        "scope": "local",
-        "params": [],
-        "returns": "SoundPresets",
-        "stream": false,
-        "route": null,
-        "path": {},
-        "query": [],
-        "body": null
-      },
-      {
         "id": "sounds.preview",
         "kind": "function",
         "scope": "global",
@@ -3812,7 +3838,6 @@
       "GET /v1/sessions/:sid/voice/jobs/:job-id",
       "GET /v1/sessions/:sid/voice/live/:vid",
       "GET /v1/sessions/:sid/voice/live/:vid/media",
-      "GET /v1/sessions/:sid/workspace",
       "GET /v1/sessions/:sid/workspace/branches",
       "GET /v1/voice/live/capabilities",
       "GET /v1/voice/model",
@@ -3861,7 +3886,6 @@
       "POST /v1/providers/:provider-id/auth/start",
       "POST /v1/providers/:provider-id/logout",
       "POST /v1/providers/:provider-id/reset-credits/consume",
-      "POST /v1/sessions/:sid/client-calls/:call_id/activity",
       "POST /v1/sessions/:sid/client-calls/:call_id/result",
       "POST /v1/sessions/:sid/drain-queue",
       "POST /v1/sessions/:sid/fs/actions/open",
@@ -4032,7 +4056,7 @@
       "engine.SessionPollingEvents": {"to": "Session.events"},
       "engine.Sessions": {"to": "Session"},
       "engine.SessionViews": {"to": "View"},
-      "engine.SoundPresets": {"to": "sounds.presets"},
+      "engine.SoundPresets": {"to": "sounds.save_preset", "note": "Use the flat preset functions."},
       "engine.Sounds": {"to": "sounds"},
       "engine.Speech": {"to": "speech"},
       "engine.SpeechAudio": {"to": "types.SpeechAudio"},
@@ -4168,7 +4192,13 @@
       "ToolSpec": {"to": "types.ToolSpec"},
       "TypeSpec": {"to": "types.TypeSpec"},
       "ui": {"to": "ui"},
-      "views": {"to": "ui"}
+      "views": {"to": "ui"},
+      "views.ask": {"pre_release": true, "to": "hitl.ask"},
+      "views.open": {"pre_release": true, "to": "View.open"},
+      "Attachment.name": {"pre_release": true, "to": "Attachment.filename"},
+      "Shell.logs.start": {"pre_release": true, "to": "Shell.logs", "note": "Use the offset keyword."},
+      "sounds.presets": {"pre_release": true, "to": "sounds.save_preset", "note": "Use the flat save_preset, delete_preset, and activate_preset functions."},
+      "types.SessionRecord": {"pre_release": true, "to": "Session"}
     }
   },
   "$defs": {
@@ -4351,7 +4381,7 @@
           "uniqueItems": true
         },
         "legacy": {
-          "description": "Each public name of the v0.7 `blockether.vis.extension` and `blockether.vis.engine` modules, and each public member of `LiveView` and `LiveAttachment`. Engine names start with `engine.`. Each row gives its v0.8.0 home or the reason for its removal. A note explains how to apply a replacement.",
+          "description": "Pre-release renames and each public name of the v0.7 `blockether.vis.extension` and `blockether.vis.engine` modules, and each public member of `LiveView` and `LiveAttachment`. Engine names start with `engine.`. Each row gives its v0.8.0 home or the reason for its removal. A note explains how to apply a replacement.",
           "type": "object",
           "propertyNames": {
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*){0,2}$"
@@ -4372,6 +4402,9 @@
                   "note": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "pre_release": {
+                    "const": true
                   }
                 }
               },

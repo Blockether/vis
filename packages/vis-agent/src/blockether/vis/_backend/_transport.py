@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 from urllib.parse import quote
 
-from blockether.vis._backend._transport_types import ViewEvent
+from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
 from blockether.vis._wire import JSONValue
 from blockether.vis.activity import ActivityProjection
@@ -54,9 +54,9 @@ class SessionStreamOptions(StreamOptions, total=False):
 
 
 class SessionOptions(TypedDict):
-    """The session creation options of a project, from `Sessions.options`.
+    """The session creation options of a project, from `Session.options`.
 
-    Give them to `Sessions.create` with `**`. `root` is the folder that the
+    Give them to `Session.create` with `**`. `root` is the folder that the
     session works in. `channel` names the kind of client.
     """
 
@@ -199,7 +199,7 @@ class Event:
     turn_id: str | None = None
     data: Mapping[str, Any] = field(default_factory=dict)
     activity: ActivityProjection | None = None
-    view: ViewEvent | None = None
+    view: ViewJournalEvent | None = None
 
     @classmethod
     def from_wire(cls, value: Any) -> Event:
@@ -261,7 +261,7 @@ class Event:
         if event_type in EVENT_DEFINITIONS:
             view_fields = {"kind", "view_id", "view", "patch", "result", "first_seq"}
             try:
-                view = ViewEvent.from_wire(
+                view = ViewJournalEvent.from_wire(
                     event_type, {k: v for k, v in value.items() if k in view_fields}
                 )
             except ValueError:

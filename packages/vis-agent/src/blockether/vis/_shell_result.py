@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from types import NotImplementedType
 from typing import Any, Never, cast
 
+from ._types_generated import ShellLogPage
 from ._wire import JSONValue
 
 # The words of a log read that mean another word. The engine reads the same words.
@@ -261,3 +262,25 @@ class ShellResult(dict[str, JSONValue]):
             if seen >= cap:
                 break
             page = next(page, None)
+
+
+class AsyncShellResult(ShellResult):
+    """Shell fields with an async reader for the process log."""
+
+    def __init__(
+        self,
+        raw: Mapping[str, JSONValue],
+        read_logs: Callable[..., Awaitable[ShellLogPage]],
+    ) -> None:
+        dict.__init__(self, raw)
+        self._read_async_logs = read_logs
+
+    async def logs(  # type: ignore[override]
+        self,
+        offset: int | None = None,
+        *,
+        lines: int | None = None,
+        limit: int | None = None,
+    ) -> ShellLogPage:
+        """Read one page of the process log."""
+        return await self._read_async_logs(offset, lines=lines, limit=limit)

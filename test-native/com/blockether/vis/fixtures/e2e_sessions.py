@@ -38,11 +38,15 @@ def _session_ids():
 
 def _child_count():
     """Read the number of children reported for the bound session."""
-    return vis.Session.get(vis.Session.current().id).read()["team"]["total"]
+    team = vis.Session.get(vis.Session.current().id).read().team
+    assert team is not None
+    return team["total"]
 
 
 def _render(*, result, error, **_):
-    return vis.activity.ActivityPresentation("E2E sessions", str(error) if error else "Done")
+    return vis.activity.ActivityPresentation(
+        "E2E sessions", str(error) if error else "Done"
+    )
 
 
 def _activity(label, slow=True):
@@ -81,7 +85,9 @@ class Sessions:
         record = _settled(child)
         deadline = time.monotonic() + 30
         while True:
-            status = vis.Session.get(first).read()["agent"]["status"]
+            agent = vis.Session.get(first).read().agent
+            assert agent is not None
+            status = agent["status"]
             if status == "completed" or time.monotonic() >= deadline:
                 return {
                     "child_count": _child_count(),
@@ -89,9 +95,7 @@ class Sessions:
                 }
             time.sleep(0.1)
 
-    @ext.method(
-        tag="mutation", activity=_activity("Extend a child", slow=False)
-    )
+    @ext.method(tag="mutation", activity=_activity("Extend a child", slow=False))
     def extend(self, session_id: str, iterations: int) -> dict:
         """Give a child more iterations."""
         return _record(vis.Council().extend(session_id, iterations))
@@ -102,9 +106,7 @@ class Sessions:
         (child,) = vis.Council().run([{"child": session_id, "task": task}])
         return _record(_settled(child))
 
-    @ext.method(
-        tag="mutation", activity=_activity("Deny a request", slow=False)
-    )
+    @ext.method(tag="mutation", activity=_activity("Deny a request", slow=False))
     def deny(self, session_id: str, reason: str) -> dict:
         """Refuse the open request of a child."""
         return _record(vis.Council().deny(session_id, reason))
@@ -150,7 +152,9 @@ class Sessions:
     @ext.method(activity=_activity("Export a session"))
     def export(self, path: str, session_id: str | None = None) -> dict:
         """Write a snapshot of a session to `path` and return its summary."""
-        data = (vis.Session.current() if session_id is None else vis.Session.get(session_id)).export()
+        data = (
+            vis.Session.current() if session_id is None else vis.Session.get(session_id)
+        ).export()
         with open(path, "wb") as out:
             out.write(data)
         return {"bytes": len(data), "sha": hashlib.sha256(data).hexdigest()}
@@ -171,4 +175,4 @@ class Sessions:
         ]
 
 
-ext.expose(Sessions(), name='e2e')
+ext.expose(Sessions(), name="e2e")

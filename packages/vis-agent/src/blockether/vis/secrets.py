@@ -25,7 +25,7 @@ def forget(handle: str) -> bool:
 
 @operation("secrets.write_file")
 def write_file(path: str | PathLike[str], text: str) -> None:
-    """Replace a file atomically. Only its owner can read it."""
+    """Replace a file on the caller's machine. Only its owner can read it."""
     ...
 
 

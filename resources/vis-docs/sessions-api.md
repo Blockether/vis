@@ -1022,7 +1022,7 @@ for request in hitl.pending(session=session):
 ```
 
 `hitl.pending` returns `InputRequest` handles. `InputRequest.reply` submits values for one request.
-To close a form without values, use `View.get(request.id, session=session).action("cancel")`.
+`InputRequest.cancel` closes a form without submitting values.
 Do not reply automatically to credentials or permission requests.
 
 </div>
@@ -1794,7 +1794,7 @@ After an incomplete export, read the history again and retry.
 
 ## Session operation names
 
-- `Session.read` reads the session record. `Session.update` changes its fields.
+- `Session.read` returns a new `Session` handle with current fields. `Session.update` changes fields and returns the updated handle.
 - `Session.goal` starts a goal. `Session.cancel` cancels active work.
 - `Session.turns` lists turns. `Session.inspect` reads a view of the stored record.
 - `Session.fork` makes a new session from a saved turn. `Session.delete` deletes a session.

@@ -118,7 +118,7 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
         if pump == "wait":
             assert turn.wait(timeout=1)["status"] == "completed"
         else:
-            assert agent.session.read()["id"] == sid
+            assert agent.session.read().id == sid
         assert seen == [("Ada", owner)]
         assert state["results"][sid] == [{"status": "success", "result": "ADA"}]
         callback_calls = [call for call in calls if "client-" in call[1]]

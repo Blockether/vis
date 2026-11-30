@@ -37,7 +37,6 @@ class Attachment(Entity):
         "index", "The position of the file in the iteration.", None
     )
     filename: str | None = field("filename", "The name of the file.", None)
-    name: str | None = field("filename", "The name of the attachment.", None)
     media_type: str | None = field("media_type", "The media type of the file.", None)
     kind: str | None = field("kind", "The kind of attachment.", None)
     label: str | None = field("label", "The label shown to the user.", None)

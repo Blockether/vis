@@ -157,7 +157,7 @@ def test_entity_keeps_its_binding_but_cannot_cross_into_another_client():
     backend = Backend()
     with bind(Binding(backend, "sync", session_id="session")):
         session = vis.Session.list()["sessions"][0]
-    assert session.read()["title"] == "Saved"
+    assert session.read().title == "Saved"
 
     other = Backend()
     with bind(Binding(other, "sync", session_id="other")):

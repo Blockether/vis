@@ -17,6 +17,11 @@ class InputRequest(Entity):
     title: str = field("title", "The title of the request.")
     nodes: list[Any] = field("nodes", "The UI nodes shown by the request.")
 
+    @operation("InputRequest.cancel", kind="method")
+    def cancel(self) -> ViewOutcome:
+        """Close this request without submitting values."""
+        ...
+
     @operation("InputRequest.reply", kind="method")
     def reply(self, values: Mapping[str, JSONValue]) -> ViewOutcome:
         """Submit values for this request."""

@@ -86,17 +86,16 @@ class Refused(RuntimeError):
 def jailed_shell(opts: Mapping[str, object]) -> Never:
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
-        "vis.shells.start_jailed needs the Vis host's jail; nothing outside a Vis process "
-        "can enforce it. Run the command with vis.shells.start when an unjailed process "
-        "is what you meant, or run this extension under vis-agent."
+        "A jailed Shell needs the Vis host's jail. Use Shell without is_jailed "
+        "to start an unjailed process, or run the extension under vis-agent."
     )
 
 
 def request(frame: str) -> Never:
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
-        "vis.sessions, vis.session and vis.council need a Vis host. Outside an "
-        "extension, use Client.connect() or Client.local()."
+        "Session and Council need a Vis client. Outside an extension, use "
+        "Client.gateway(), Client.stdio(), or Client.local()."
     )
 
 
@@ -116,8 +115,7 @@ def call_tool(tool: str, args: Sequence[object], kwargs: Mapping[str, object]) -
 def read_session(options: Mapping[str, object]) -> Never:
     """Refuse a session read without a bound Vis session and its database."""
     raise Refused(
-        "vis.sessions.inspect needs a bound Vis session. Outside an extension, read the "
-        "session with `client.sessions.inspect(session_id)` of the SDK."
+        "Session.inspect needs a bound Vis client. Use Session.get(session_id).inspect()."
     )
 
 
@@ -1376,7 +1374,7 @@ def _validate(
 def request_input(
     request_json: str, counts_json: str, run: Callable[[str, int, str, str], str]
 ) -> str:
-    """`vis.views.ask` with no dialog surface: the terminal is the surface."""
+    """`hitl.ask` with no dialog surface: the terminal is the surface."""
     request = json.loads(request_json)
     counts = json.loads(counts_json) or {}
     invalid = _check_request(request)
@@ -1393,7 +1391,7 @@ def request_input(
         # extension branches on one vocabulary either side of the boundary.
         log(
             "error",
-            "vis.views.ask cannot reach a human here — no terminal and no primed answers",
+            "hitl.ask cannot reach a human here — no terminal and no primed answers",
         )
         return json.dumps(
             {
@@ -1825,7 +1823,7 @@ def _read_live_watch(request: Mapping[str, Any]) -> dict[str, Any]:
 def live(
     envelope_json: str, listener: Callable[[dict[str, JSONValue]], object] | None = None
 ) -> str:
-    """`vis.views.open` with no pane: stderr is the surface, and the record with it.
+    """`View.open` with no pane: stderr is the surface, and the record with it.
 
     No human acts here, so a `listener` never gets an event.
     """

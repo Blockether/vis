@@ -120,7 +120,7 @@ class ViewSnapshot(_ViewRecord):
 class LivePatch(_ViewRecord):
     """Ordered semantic updates for `view_id`, ending at sequence `seq`.
 
-    The containing `ViewEvent.first_seq` identifies the first sequence covered
+    The containing `ViewJournalEvent.first_seq` identifies the first sequence covered
     by a patch event. Operations remain immutable schema-validated mappings.
     """
 
@@ -183,7 +183,7 @@ EVENT_DEFINITIONS = {
 
 
 @dataclass(frozen=True, slots=True)
-class ViewEvent:
+class ViewJournalEvent:
     """Typed payload of view.open, view.patch or view.close, not its SSE envelope."""
 
     kind: str
@@ -194,7 +194,7 @@ class ViewEvent:
     first_seq: int | None = None
 
     @classmethod
-    def from_wire(cls, event_type: str, value: Any) -> ViewEvent:
+    def from_wire(cls, event_type: str, value: Any) -> ViewJournalEvent:
         """Decode a View event payload, separate from its stream envelope.
 
         Args:

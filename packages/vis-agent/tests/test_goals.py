@@ -110,6 +110,6 @@ def test_goal_is_part_of_session_data(goal):
         return 404, {}
 
     with endpoint(respond) as (url, calls), Client.gateway(url):
-        assert Session.get("s1").read()["goal"] == goal
-        assert Session.list()["sessions"][0].read()["goal"] == goal
+        assert Session.get("s1").read().goal_state == goal
+        assert Session.list()["sessions"][0].read().goal_state == goal
         assert not any("/goals" in call[1] for call in calls)

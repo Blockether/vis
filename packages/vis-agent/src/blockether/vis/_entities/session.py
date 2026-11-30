@@ -5,21 +5,30 @@ from __future__ import annotations
 import builtins
 from collections.abc import Iterator
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Generic, TypedDict, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypedDict, TypeVar, cast
 from weakref import WeakSet
 
 import blockether.vis as _vis
 from blockether.vis._backend._transport import SessionOptions, _field, snapshot_manifest
+from blockether.vis._entities._data import field
 from blockether.vis._ops import Entity, Maker, operation
 from blockether.vis._wire import _LazyModule
 from blockether.vis.types import (
+    AgentsModelPair,
     Event,
     JSONValue,
+    QueuePausedMarker,
     Response,
+    SessionAgent,
     SessionArtifacts,
+    SessionGoal,
     SessionInspect,
-    SessionRecord,
+    SessionMatch,
+    SessionOrigin,
+    SessionTeam,
+    SessionWorkspace,
     TurnCancel,
+    TurnCouncil,
     TurnRecord,
 )
 
@@ -81,7 +90,91 @@ def _event_stream(source: Any, args: dict[str, Any]) -> Any:
 
 
 class Session(Entity):
-    """A Vis session that belongs to one client."""
+    """A Vis session that belongs to one client.
+
+    Data fields describe the response that returned this handle. Fields absent
+    from that response are `None`. Use `read()` to get the current fields.
+    """
+
+    channel: str | None = field("channel", "The session channel.", None)
+    agent_name: str | None = field("agent_name", "The session agent name.", None)
+    title: str | None = field("title", "The session title.", None)
+    goal_state: SessionGoal | None = field(
+        "goal", "The state of the session goal.", None
+    )
+    model_name: str | None = field("model", "The name of the session model.", None)
+    created_at: int | None = field("created_at", "The session created at.", None)
+    project_id: str | None = field("project_id", "The session project id.", None)
+    project_name: str | None = field("project_name", "The session project name.", None)
+    project_position: int | None = field(
+        "project_position", "The session project position.", None
+    )
+    group_id: str | None = field("group_id", "The session group id.", None)
+    favorite_rank: float | None = field(
+        "favorite_rank", "The session favorite rank.", None
+    )
+    archived_at: int | None = field("archived_at", "The session archived at.", None)
+    origin: SessionOrigin | None = field("origin", "The session origin.", None)
+    status: Literal["idle", "running", "suspended"] | None = field(
+        "status", "The session status.", None
+    )
+    live: bool | None = field("live", "The session live.", None)
+    is_awaiting_input: bool | None = field(
+        "is_awaiting_input", "The session is awaiting input.", None
+    )
+    awaiting_input_count: int | None = field(
+        "awaiting_input_count", "The session awaiting input count.", None
+    )
+    current_turn_id: str | None = field(
+        "current_turn_id", "The session current turn id.", None
+    )
+    turn_count: int | None = field("turn_count", "The session turn count.", None)
+    answer_count: int | None = field("answer_count", "The session answer count.", None)
+    was_interrupted: bool | None = field(
+        "was_interrupted", "The session was interrupted.", None
+    )
+    was_failed: bool | None = field("was_failed", "The session was failed.", None)
+    team: SessionTeam | None = field("team", "The session team.", None)
+    agent: SessionAgent | None = field("agent", "The session agent.", None)
+    server_time_ms: int | None = field(
+        "server_time_ms", "The session server time ms.", None
+    )
+    model_pref: None | AgentsModelPair = field(
+        "model_pref", "The session model pref.", None
+    )
+    workspace: SessionWorkspace | None = field(
+        "workspace", "The session workspace.", None
+    )
+    modified_at: int | None = field("modified_at", "The session modified at.", None)
+    running_request: str | None = field(
+        "running_request", "The session running request.", None
+    )
+    running_request_kind: str | None = field(
+        "running_request_kind", "The session running request kind.", None
+    )
+    running_council: TurnCouncil | None = field(
+        "running_council", "The session running council.", None
+    )
+    running_started_at: int | None = field(
+        "running_started_at", "The session running started at.", None
+    )
+    running_position: int | None = field(
+        "running_position", "The session running position.", None
+    )
+    running_created_at: int | None = field(
+        "running_created_at", "The session running created at.", None
+    )
+    queued_turns: builtins.list[TurnRecord] | None = field(
+        "queued_turns", "The session queued turns.", None
+    )
+    queue_paused: None | QueuePausedMarker = field(
+        "queue_paused", "The session queue paused.", None
+    )
+    unread_answers: int | None = field(
+        "unread_answers", "The session unread answers.", None
+    )
+    is_unread: bool | None = field("is_unread", "The session is unread.", None)
+    match: SessionMatch | None = field("match", "The session match.", None)
 
     @classmethod
     @operation("Session.list", kind="classmethod", result=_page)
@@ -196,14 +289,14 @@ class Session(Entity):
         """Make a new session from this session's history."""
         ...
 
-    @operation("Session.read", kind="method")
-    def read(self) -> SessionRecord:
-        """Read the current session record."""
+    @operation("Session.read", kind="method", result=_session)
+    def read(self) -> Session:
+        """Return a handle with the current session fields."""
         ...
 
-    @operation("Session.update", kind="method")
-    def update(self, **fields: Any) -> SessionRecord:
-        """Change the specified fields and return the session record."""
+    @operation("Session.update", kind="method", result=_session)
+    def update(self, **fields: Any) -> Session:
+        """Change the specified fields and return a handle with the updated fields."""
         ...
 
     @operation("Session.delete", kind="method", result=lambda raw, maker: None)
@@ -303,7 +396,7 @@ class Session(Entity):
         """Read the group of this session."""
         ...
 
-    @operation("Session.assign_group", kind="method")
-    def assign_group(self, group: Group | str | None) -> SessionRecord:
+    @operation("Session.assign_group", kind="method", result=_session)
+    def assign_group(self, group: Group | str | None) -> Session:
         """Move this session to a group or remove it from its group."""
         ...

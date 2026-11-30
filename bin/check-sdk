@@ -38,7 +38,7 @@ REMOVED_ROOT = REMOVED_MODULES | {
 }
 REMOVED_DOC_NAMES = re.compile(
     # Skip file names (`sessions.md`, `vis.yml`) and the entry point group `vis.extensions`.
-    r"(?<![\w./-])(?:(?:vis(?!\.extensions\b)|sessions|notice|bus|ctx|views)\.(?=[a-zA-Z_])(?!(?:md|mdb|yml|yaml|json|toml|edn)\b)|"
+    r"(?<![\w./-])(?:(?:vis\.(?:shells|sessions|groups|models|attachments|views|notice|bus|log|ctx)\.|views\.(?:ask|open)\b|ctx\.workspace\.|blockether\.vis\.engine\b|LiveAttachment\.reply\b)|"
     r"(?:ShellFuture|GatewayClient|HttpLocalEngineClient|StdioEngineClient)\b)"
 )
 SIBLINGS = (
@@ -319,7 +319,8 @@ def legacy_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
     for name in sorted(names - rows.keys()):
         yield name, "v0.7 name has no row in the sdk.json legacy table"
     for name in sorted(rows.keys() - names):
-        yield name, "legacy row names no v0.7 name"
+        if not rows[name].get("pre_release"):
+            yield name, "legacy row names no v0.7 name"
     root, _ = import_surface()
     for name, row in sorted(rows.items()):
         if "to" in row:
@@ -445,19 +446,28 @@ def surface_checks(rule: int, table: dict[str, Any]) -> Iterator[tuple[str, str]
                     yield name, f"{flavor} parameters {actual} do not match {expected}"
 
 
+def old_prose_names(path: Path, text: str, start: int = 1) -> Iterator[tuple[str, str]]:
+    for line_number, line in enumerate(text.splitlines(), start):
+        for match in REMOVED_DOC_NAMES.finditer(line):
+            yield f"{path.relative_to(ROOT)}:{line_number}", f"old SDK name {match.group()!r}"
+
+
 def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
-    pages = sorted((ROOT / "resources/vis-docs").glob("*.md"))
-    docs = []
+    manual = ROOT / "resources/vis-docs"
+    pages = sorted(manual.glob("*.md"))
+    docs = [page.read_text(encoding="utf-8") for page in pages if page.name.endswith("-api.md")]
+    pages.extend([PACKAGE.parents[2] / "README.md", *sorted((ROOT / "examples").rglob("*.md"))])
     for page in pages:
-        text = page.read_text(encoding="utf-8")
-        if page.name.endswith("-api.md"):
-            docs.append(text)
-        for line_number, line in enumerate(text.splitlines(), 1):
-            for match in REMOVED_DOC_NAMES.finditer(line):
-                yield (
-                    f"{page.relative_to(ROOT)}:{line_number}",
-                    f"old SDK name {match.group()!r}",
-                )
+        yield from old_prose_names(page, page.read_text(encoding="utf-8"))
+    for path in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if getattr(node, "name", "").startswith("_"):
+                continue
+            if text := ast.get_docstring(node, clean=False):
+                yield from old_prose_names(path, text, node.body[0].lineno)
     document = "\n".join(docs)
     names = {op["id"] for op in table["operations"]}
     try:

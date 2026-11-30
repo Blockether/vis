@@ -188,7 +188,7 @@ The answer is `{"is_played": true}` when a sound starts.
 
 ## Change the active preset
 
-Use `sounds.activate_preset(name)` to select a saved preset. `sounds.presets()` gives the preset editor.
+Use `sounds.activate_preset(name)` to select a saved preset.
 `sounds.save_preset` stores a preset and `sounds.delete_preset` removes it.
 For async code, use `await aio.sounds.get()`.
 

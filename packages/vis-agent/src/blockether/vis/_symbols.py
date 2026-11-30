@@ -1828,7 +1828,7 @@ class SessionApp:
 
     The session shows the title and the icon at once. When the person opens the
     app, Vis starts the Python of the session and calls `open`. `open` then opens
-    the real app with `vis.attachments.create(...)`, and that app takes the place of the
+    the real app with `View.open(...)`, and that app takes the place of the
     listed one.
 
     Args:
@@ -1836,8 +1836,8 @@ class SessionApp:
         title: The title that the session shows.
         open: A function at module level. It receives a dict with `key`,
             `view_id`, `session_id`, `workspace_root` and `project_root`.
-        icon: An app icon name, as for `vis.attachments.create(...)`.
-        surfaces: Where the app shows, as for `vis.attachments.create(...)`. Give the
+        icon: An app icon name, as for `View.open(...)`.
+        surfaces: Where the app shows, as for `View.open(...)`. Give the
             same value to the real app. The `key` names the settings of the
             person: give the real app `settings_name=key` to share them.
         roles: The agent roles of the sessions that list the app, for example
@@ -1905,7 +1905,7 @@ class GlobalApp:
     The Companion header shows its icon, and the TUI lists it under `C-x b o`.
     Both show the title and the icon at once. When the person opens the
     app, Vis calls `open` in the extension, outside each session. `open` then
-    opens the real app with `vis.attachments.create(vis.ui.app(..., scope="global",
+    opens the real app with `View.open(ui.app(..., scope="global",
     key=key))`, and that app takes the place of the listed one. Give the real app
     an `on_reload` hook, so the app connects again after a reload or a restart.
 
@@ -1914,7 +1914,7 @@ class GlobalApp:
         title: The title that the button shows.
         open: A function at module level. It receives a dict with `key` and
             `view_id`.
-        icon: An app icon name, as for `vis.attachments.create(...)`.
+        icon: An app icon name, as for `View.open(...)`.
 
     Raises:
         ValueError: A text is blank or the icon is unknown.

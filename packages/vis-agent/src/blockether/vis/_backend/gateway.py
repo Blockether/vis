@@ -172,6 +172,8 @@ def check_status(status: int, content: bytes, token: str | None = None) -> None:
     """Raise safe typed errors, without including free-form server text."""
     if not 200 <= status < 300:
         error = _gateway_error(status, content[:65536], token)
+        if status == 501:
+            raise errors.NotSupported(str(error)) from None
         if status == 403:
             denied = errors.PermissionDenied(str(error))
             denied.status, denied.code = error.status, error.code

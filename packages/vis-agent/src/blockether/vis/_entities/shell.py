@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Generator, Mapping, Sequence
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 import blockether.vis as _vis
 from blockether.vis._contracts import validate
 from blockether.vis._ops import Entity, Maker, operation
-from blockether.vis.types import ShellResult
+from blockether.vis._shell_result import AsyncShellResult, ShellResult
+from blockether.vis._types_generated import ShellLogPage
 
 
 class ShellStatus(TypedDict, total=False):
@@ -24,13 +25,18 @@ def _shell_result(raw: Any, maker: Maker) -> ShellResult | None:
     if raw is None or isinstance(raw, ShellResult):
         return raw
 
-    def read_logs(options: Mapping[str, int]) -> dict:
-        if maker.flavor == "async":
-            raise TypeError("use await shell.logs() to read async shell logs")
-        return maker.make(Shell, raw).logs(
-            options.get("offset"),
-            lines=options.get("lines"),
-            limit=options.get("limit"),
+    shell = maker.make(Shell, raw)
+    if maker.flavor == "async":
+        return AsyncShellResult(raw, shell.logs)
+
+    def read_logs(options: Mapping[str, int]) -> Mapping[str, Any]:
+        return cast(
+            Mapping[str, Any],
+            shell.logs(
+                options.get("offset"),
+                lines=options.get("lines"),
+                limit=options.get("limit"),
+            ),
         )
 
     return ShellResult(raw, read_logs)
@@ -70,7 +76,7 @@ def _validate_start(args: dict[str, Any]) -> None:
 
 
 def _validate_logs(args: dict[str, Any]) -> None:
-    for name in ("start", "lines", "limit"):
+    for name in ("offset", "lines", "limit"):
         value = args[name]
         if value is not None and (
             type(value) is not int or not -(2**63) <= value < 2**63
@@ -149,11 +155,11 @@ class Shell(Entity):
     @operation("Shell.logs", kind="method", validate=_validate_logs)
     def logs(
         self,
-        start: int | None = None,
+        offset: int | None = None,
         *,
         lines: int | None = None,
         limit: int | None = None,
-    ) -> ShellStatus:
+    ) -> ShellLogPage:
         """Read a byte and line window. A negative offset reads from the end."""
         ...
 

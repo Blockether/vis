@@ -1455,6 +1455,17 @@ class SdkShells(TypedDict):
     shells: list[SdkShell]
 
 
+class ShellLogPage(TypedDict):
+    id: str
+    status: NotRequired[str]
+    out: str
+    stage: NotRequired[str]
+    exit: NotRequired[int | None]
+    offset: int
+    next_offset: int
+    is_eof: bool
+
+
 class SdkShellIo(TypedDict):
     id: str
     status: NotRequired[str]
@@ -5132,7 +5143,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/seq": "SessionSeq",
     "GET /v1/sessions/:sid/shells": "SdkShells",
     "GET /v1/sessions/:sid/shells/:shell-id": "SdkShell",
-    "GET /v1/sessions/:sid/shells/:shell-id/log": "SdkShellIo",
+    "GET /v1/sessions/:sid/shells/:shell-id/log": "ShellLogPage",
     "GET /v1/sessions/:sid/slashes": "SessionSlashes",
     "GET /v1/sessions/:sid/speech/jobs/:job-id": "VoiceJob",
     "GET /v1/sessions/:sid/speech/jobs/:job-id/events": "JobEventPayload",
@@ -5322,7 +5333,7 @@ RESPONSE_TYPES: dict[str, str] = {
 
 if TYPE_CHECKING:
     from blockether.vis._backend._transport import Event
-    from blockether.vis._backend._transport_types import ViewEvent
+    from blockether.vis._backend._transport_types import ViewJournalEvent
     from blockether.vis.activity import ActivityProjection
 
     class BlockActivityEvent(Event):
@@ -5656,7 +5667,7 @@ if TYPE_CHECKING:
         type: Literal["view.close"]
         seq: int
         data: ViewCloseData
-        view: ViewEvent
+        view: ViewJournalEvent
 
     class ViewOpenEvent(Event):
         """An event of type `view.open`."""
@@ -5664,7 +5675,7 @@ if TYPE_CHECKING:
         type: Literal["view.open"]
         seq: int
         data: ViewOpenData
-        view: ViewEvent
+        view: ViewJournalEvent
 
     class ViewPatchEvent(Event):
         """An event of type `view.patch`."""
@@ -5672,7 +5683,7 @@ if TYPE_CHECKING:
         type: Literal["view.patch"]
         seq: int
         data: ViewPatchData
-        view: ViewEvent
+        view: ViewJournalEvent
 
     class VoiceAdmissionEvent(Event):
         """An event of type `voice.admission`."""

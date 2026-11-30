@@ -252,7 +252,7 @@ def test_session_lifecycle_and_headers():
         with Client.gateway(url, token="test-credential") as client:
             session = _create(client, title="Example", root="/work")
             assert session.id == "session-one"
-            assert session.read()["title"] == "Example"
+            assert session.read().title == "Example"
             turn = session.send("Hello")
             assert turn.id == "turn-one"
             assert turn.wait(timeout=1)["status"] == "completed"
@@ -2198,9 +2198,9 @@ def test_group_is_get_or_create_and_sessions_join_it():
             "root": "/srv/run-1",
             "channel": "app",
         }
-        assert session.assign_group(None)["group_id"] is None
+        assert session.assign_group(None).group_id is None
         assert calls[-1][:2] == ("PUT", "/v1/sessions/S1/group")
-        assert _session(client, "S1").assign_group("G1")["group_id"] == "G1"
+        assert _session(client, "S1").assign_group("G1").group_id == "G1"
         with pytest.raises(ValueError, match="root or project_id"):
             Group.list()
 

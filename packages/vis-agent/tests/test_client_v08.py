@@ -1,5 +1,6 @@
 """The sync script API binds the client and owns each HTTP stream."""
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -7,10 +8,12 @@ from typing import Any
 
 import pytest
 from blockether.vis import (
+    AsyncClient,
     Attachment,
     Client,
     Session,
     View,
+    aio,
     context,
     errors,
     events,
@@ -232,11 +235,11 @@ def test_sound_presets_use_the_sound_settings_rows() -> None:
         return _respond(method, path, body)
 
     with endpoint(response) as (url, _), Client.gateway(url):
-        saved = sounds.presets().save("Alert", finish="Quiet", activate=True)
+        saved = sounds.save_preset("Alert", finish="Quiet", activate=True)
         assert saved.active == "Alert" and saved.preset.finish == "Quiet"
         assert sounds.set(enabled=False).is_enabled is False
         assert sounds.preview("finish", "Quiet") is True
-        assert sounds.presets().delete("Alert").active == "Quiet"
+        assert sounds.delete_preset("Alert").active == "Quiet"
 
 
 def test_low_level_archive_upload_supplies_its_digest() -> None:
@@ -257,3 +260,41 @@ def test_low_level_archive_upload_supplies_its_digest() -> None:
     )
     assert headers["X-Content-SHA256"] == hashlib.sha256(payload).hexdigest()
     assert headers["Content-Type"] == "application/zip"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_pending_input_can_be_cancelled(is_async):
+    request = {
+        "id": "input",
+        "title": "Input",
+        "nodes": [{"id": "note", "type": "paragraph", "text": "Name"}],
+        "submit_label": "Submit",
+        "cancel_label": "Cancel",
+        "is_cancellable": True,
+        "timeout_ms": 1000,
+        "created_at": 1,
+    }
+    outcome = {"is_accepted": True, "view_id": "input"}
+
+    def respond(method, path, body):
+        if answer := compatible(method, path, body):
+            return answer
+        if (method, path) == ("GET", "/v1/sessions/s1/views/input"):
+            return 200, {"requests": [request]}
+        if (method, path) == ("POST", "/v1/sessions/s1/views/input/actions"):
+            assert json.loads(body) == {"action": "cancel"}
+            return 200, outcome
+        return 404, {}
+
+    async def run(url):
+        async with AsyncClient.gateway(url) as client:
+            async with client.bind(session="s1"):
+                handle = (await aio.hitl.pending())[0]
+                assert await handle.cancel() == outcome
+
+    with endpoint(respond) as (url, _):
+        if is_async:
+            asyncio.run(run(url))
+        else:
+            with Client.gateway(url) as client, client.bind(session="s1"):
+                assert hitl.pending()[0].cancel() == outcome
