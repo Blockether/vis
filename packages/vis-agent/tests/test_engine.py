@@ -570,22 +570,22 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
         seen["now"] = a_requests
         with a.bind():
             original = Session.create(title="Durable talk", root=str(a_work))
-        assert _finish(original, "remember the word ORCA-4127") == "completed"
-        running = []
-        assert (
-            _finish(
-                original,
-                "slow-turn: wait",
-                cancel=True,
-                during=lambda: running.append(original.export()),
+            assert _finish(original, "remember the word ORCA-4127") == "completed"
+            running = []
+            assert (
+                _finish(
+                    original,
+                    "slow-turn: wait",
+                    cancel=True,
+                    during=lambda: running.append(original.export()),
+                )
+                == "cancelled"
             )
-            == "cancelled"
-        )
-        assert _finish(original, "broken-turn: fail") == "failed"
-        snapshot = tmp_path / "talk.vissnap"
-        snapshot.write_bytes(original.export())
-        data = snapshot.read_bytes()
-        assert Session.snapshot_manifest(data)["counts"]["turns"] == 3
+            assert _finish(original, "broken-turn: fail") == "failed"
+            snapshot = tmp_path / "talk.vissnap"
+            snapshot.write_bytes(original.export())
+            data = snapshot.read_bytes()
+            assert Session.snapshot_manifest(data)["counts"]["turns"] == 3
 
         with b.bind():
             restored = Session.restore(data, root=str(b_work))
@@ -593,21 +593,21 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
             listed = [row.id for row in Session.list(limit=20)["sessions"]]
         assert restored.id in listed
         assert restored.id != original.id
-        assert [t["status"] for t in restored.turns()] == [
-            "completed",
-            "cancelled",
-            "failed",
-        ]
-        assert restored.select_model("sdk-fixture", "sdk-test").model == "sdk-test"
-        assert _finish(restored, "follow-up-on-b: which word?") == "completed"
-        assert _asked_with(b_requests, "follow-up-on-b", "ORCA-4127")
-
-        # A snapshot taken while a turn ran restores that turn as stopped and continues.
         with b.bind():
+            assert [t["status"] for t in restored.turns()] == [
+                "completed",
+                "cancelled",
+                "failed",
+            ]
+            assert restored.select_model("sdk-fixture", "sdk-test").model == "sdk-test"
+            assert _finish(restored, "follow-up-on-b: which word?") == "completed"
+            assert _asked_with(b_requests, "follow-up-on-b", "ORCA-4127")
+
+            # A snapshot taken while a turn ran restores that turn as stopped and continues.
             paused = Session.restore(running[0], root=str(b_work))
-        assert [t["status"] for t in paused.turns()] == ["completed", "cancelled"]
-        assert _finish(paused, "follow-up-on-paused: which word?") == "completed"
-        assert _asked_with(b_requests, "follow-up-on-paused", "ORCA-4127")
+            assert [t["status"] for t in paused.turns()] == ["completed", "cancelled"]
+            assert _finish(paused, "follow-up-on-paused: which word?") == "completed"
+            assert _asked_with(b_requests, "follow-up-on-paused", "ORCA-4127")
 
         # The same file restores again as a second session; a key restores it once.
         with b.bind():
@@ -619,15 +619,22 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
             assert Session.restore(data, root=str(b_work), key="talk-1").id == keyed.id
 
         # Reimport: the session that B continued goes back to A and continues there.
+        with b.bind():
+            moved = restored.export()
         with a.bind():
-            back = Session.restore(restored.export(), root=str(a_work))
+            back = Session.restore(moved, root=str(a_work))
         seen["now"] = a_requests
-        assert len(back.turns()) == 4
-        assert _finish(back, "follow-up-on-a: which word?") == "completed"
-        assert _asked_with(a_requests, "follow-up-on-a", "ORCA-4127")
-        assert _asked_with(a_requests, "follow-up-on-a", "follow-up-on-b")
-        for session in (original, restored, paused, again, keyed, back):
-            session.delete()
+        with a.bind():
+            assert len(back.turns()) == 4
+            assert _finish(back, "follow-up-on-a: which word?") == "completed"
+            assert _asked_with(a_requests, "follow-up-on-a", "ORCA-4127")
+            assert _asked_with(a_requests, "follow-up-on-a", "follow-up-on-b")
+        with a.bind():
+            for session in (original, back):
+                session.delete()
+        with b.bind():
+            for session in (restored, paused, again, keyed):
+                session.delete()
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
@@ -657,7 +664,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
         project = client.routes.post_projects(body={"name": "Council SDK"})
         session.update(project_id=project["id"])
         readonly = Council(session=session)
-        assert readonly.members() == ()
+        assert readonly.members() == []
         assert readonly.threads().entries == ()
         bound, entry = None, None
         for generation in range(2):
@@ -755,7 +762,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
                 )
                 == entry
             )
-            assert bound.members() == ()
+            assert bound.members() == []
         assert (
             len(requests) == 4
         )  # No Council request started a turn or extra iteration.

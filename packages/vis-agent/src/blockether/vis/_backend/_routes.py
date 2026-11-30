@@ -1126,7 +1126,7 @@ class RouteBackend:
         if op != "Council":
             raise error
         status, code = getattr(error, "status", None), getattr(error, "code", None)
-        if status == 403 and code in {"disabled", "group-not-found"}:
+        if code in {"disabled", "group-not-found"}:
             return {"_binding_error": (status, code)}
         raise error
 

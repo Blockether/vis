@@ -115,7 +115,7 @@ python -m vis_review --global --root <folder>
 - `--url` is the gateway address (default: `$VIS_GATEWAY_URL`, else `http://127.0.0.1:8090`).
 - `--seconds` stops the program after that time.
 
-In your own code, call `vis_review.program.serve(client, root, session_id=...)`. The client can be a `GatewayClient`, a `StdioEngineClient`, or an `HttpLocalEngineClient`.
+In your own code, call `vis_review.program.serve(client, root, session_id=...)`. The client is a `Client` from `Client.gateway()`, `Client.local()` or `Client.stdio()`.
 
 ## Tests
 
