@@ -235,7 +235,7 @@
         credentials
         {"access_token" 123456
          "custom_tokens" 654321
-         :auth/input_tokens 789012
+         :auth/output_tokens 789012
          "input_tokens_secret" 890123
          "api_key" "fixture-credential"
          "input_tokens" "fixture-credential"}]

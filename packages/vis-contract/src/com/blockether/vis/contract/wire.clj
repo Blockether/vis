@@ -49,41 +49,57 @@
   [k]
   (keyword (str/replace (if (keyword? k) (name k) (str k)) "_" "-")))
 
+(defn- throw-key-collision!
+  [x key-fn]
+  (reduce (fn [seen k]
+            (let [key (key-fn k)]
+              (when (contains? seen key)
+                (throw (ex-info "Ambiguous wire key" {:type :wire/key-collision :key key})))
+              (conj seen key)))
+          #{}
+          (keys x)))
+
 (defn ->engine
-  "Recursively convert decoded wire data into the engine's keyword-keyed shape —
-   the mirror of [[->wire]]. Only KEYS are converted (via [[engine-key]]); values
-   are data and are never re-typed."
+  "Convert a typed wire value into the engine's keyword-keyed shape. Values
+   are never re-typed. Do not use this on dictionaries with user-defined keys;
+   keep their decoded JSON keys. Ambiguous key spellings throw."
   [x]
-  (cond (map? x) (into {}
-                       (map (fn [[k v]]
-                              [(engine-key k) (->engine v)]))
-                       x)
+  (cond (map? x) (let [result (persistent! (reduce-kv (fn [m k v]
+                                                         (assoc! m (engine-key k) (->engine v)))
+                                                       (transient {})
+                                                       x))]
+                   (when-not (= (count x) (count result)) (throw-key-collision! x engine-key))
+                   result)
         (sequential? x) (mapv ->engine x)
         :else x))
 
 (defn ->wire
-  "Recursively convert an engine value into JSON-encodable data."
+  "Convert an engine value into JSON-encodable data. String dictionary keys
+   keep their spelling. If two keys have the same JSON spelling, throw."
   [x]
-  (cond (map? x) (persistent! (reduce-kv (fn [m k v]
-                                           (assoc! m (wire-key k) (->wire v)))
-                                         (transient {})
-                                         x))
+  (cond (map? x) (let [result (persistent! (reduce-kv (fn [m k v]
+                                                         (assoc! m (wire-key k) (->wire v)))
+                                                       (transient {})
+                                                       x))]
+                   ;; A second walk is needed only when keys collapsed.
+                   (when-not (= (count x) (count result)) (throw-key-collision! x wire-key))
+                   result)
         (coll? x) (mapv ->wire x)
         (keyword? x) (if-let [kns (namespace x)]
                        (str kns "/" (name x))
                        (name x))
         (symbol? x) (str x)
         (uuid? x) (str x)
-        (ratio? x) (double x)
-        ;; JSON has no NaN/Infinity: a non-finite double makes the encoder
-        ;; THROW, and the throw happens per-frame at the transport, so one
-        ;; poisoned value takes down SSE and /poll for the whole session (and
-        ;; again on every replay, because the event is already in the ring).
-        ;; `null` is what JSON.stringify emits for the same value.
-        (and (float? x) (not (Double/isFinite (double x)))) nil
-        ;; A BigDecimal parses back as a double, so passing it through would
-        ;; break the `canonical` = parse-json ∘ json-str invariant.
-        (decimal? x) (double x)
+        ;; JSON has no NaN or infinity. Check the converted value too: a ratio
+        ;; or decimal can overflow to infinity. Emit null as JSON.stringify does.
+        (instance? Double x) (when (Double/isFinite (double x)) x)
+        (instance? Float x) (let [f (float x)]
+                              (when (Float/isFinite f)
+                                ;; Keep the decimal a JSON client read before conversion.
+                                (Double/parseDouble (Float/toString f))))
+        (or (ratio? x) (decimal? x))
+        (let [d (double x)]
+          (when (Double/isFinite d) d))
         (or (string? x) (number? x) (boolean? x) (nil? x)) x
         (instance? java.time.Instant x) (.toEpochMilli ^java.time.Instant x)
         (instance? java.util.Date x) (.getTime ^java.util.Date x)
@@ -104,6 +120,14 @@
     BiConsumer
       (accept [_ writer value] (json/default-object-writer writer value))))
 
+(defn write-canonical-json!
+  "Write data from [[canonical]] or [[parse-json]] without converting it again.
+   Flush the supplied writer but do not close it."
+  [^java.io.Writer out x]
+  (let [writer (JSONWriter. out true true true nil json-object-writer)]
+    (.writeObject writer x)
+    (.flush writer)))
+
 (defn canonical-json-str
   "Encode a value that is already in the canonical wire shape, without walking
    it again. Callers must supply data returned by [[canonical]] or [[parse-json]];
@@ -111,8 +135,7 @@
   ^String [x]
   ;; The sink is already in memory; Charred's convenience writer adds a redundant buffer.
   (let [out (StringWriter.)]
-    (with-open [writer (JSONWriter. out true true true nil json-object-writer)]
-      (.writeObject writer x))
+    (write-canonical-json! out x)
     (.toString out)))
 
 (defn json-str

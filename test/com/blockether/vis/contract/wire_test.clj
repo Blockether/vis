@@ -144,6 +144,35 @@
           (expect (= (wire/json-str canonical) (wire/canonical-json-str canonical)))))))
 
 (defdescribe
+  wire-normalization-property-test
+  (it "typed key conversion rejects ambiguity instead of overwriting a field"
+      (doseq [[convert expected input]
+              [[wire/->wire "1" {1 :numeric "1" :string}]
+               [wire/->wire "tool_name" {:tool-name :typed "tool_name" :string}]
+               [wire/->wire "id" {:left/id 1 :right/id 2}]
+               [wire/->engine :a-b {"a-b" 1 "a_b" 2}]]]
+        (let [error (try (convert [{:nested input}])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+          (expect (= {:type :wire/key-collision :key expected} error)))))
+  (it "canonical JSON retains opaque dictionary keys and round-trips numeric limits"
+      (let [huge (bigint 1E10000M)
+            infinite-ratio (/ (inc huge) 3)
+            limits [[1E10000M nil] [-1E10000M nil] [infinite-ratio nil]
+                    [(- infinite-ratio) nil] [Double/MAX_VALUE Double/MAX_VALUE]
+                    [(float 0.1) 0.1]
+                    [Float/MIN_VALUE 1.4E-45]
+                    [Long/MIN_VALUE Long/MIN_VALUE] [Long/MAX_VALUE Long/MAX_VALUE]
+                    [huge huge] [1/3 (double 1/3)]
+                    [Double/NaN nil] [Float/POSITIVE_INFINITY nil]]]
+        (doseq [[input value] limits
+                wrap [identity vector (fn [x] {"a-b" [x] "a_b" x})]]
+          (let [payload {:tool-result (wrap input)}
+                canonical {"tool_result" (wrap value)}]
+            (expect (= canonical (wire/canonical payload)))
+            (expect (= canonical (wire/parse-json (wire/json-str payload)))))))))
+
+(defdescribe
   json-writer-encoding-test
   (it "preserves Charred's default escaping for small and large gateway frames"
       (doseq [payload [nil rich-fixture {:text "Zażółć / \" \n \t \u2028 😀"}

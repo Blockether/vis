@@ -125,7 +125,9 @@
                        (session-metadata store session))
            children
            (mapv (fn [record]
-                   (merge record
+                   ;; The metadata `:started-at` replaces the `:started_at` of the agent row;
+                   ;; both have the wire key `started_at`.
+                   (merge (dissoc record :started_at)
                           (session-metadata store (db/db-get-session store (:session_id record)))))
                  (child-records store sid))]
 

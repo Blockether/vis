@@ -1427,9 +1427,24 @@
                                                  str)
                                         ids))))))
 
+(defn- check-shape
+  "The engine shape of wire value `x` for a check. The check reports a kebab-case
+   twin of a wire key as an unknown property, so the wire key wins and the check
+   gives faults, not an exception."
+  [x]
+  (cond (map? x) (reduce-kv (fn [m k v]
+                              (let [ek (wire/engine-key k)]
+                                (if (and (string? k) (str/includes? k "-") (contains? m ek))
+                                  m
+                                  (assoc m ek (check-shape v)))))
+                            {}
+                            x)
+        (sequential? x) (mapv check-shape x)
+        :else x))
+
 (defn- engine-field
   [node]
-  (-> (wire/->engine node)
+  (-> (check-shape node)
       (update :type keyword)))
 
 (defn- input-lines
@@ -1505,7 +1520,7 @@
                           (and decl? (contains? raw "bytes"))
                           [(document/named-line (str at "/bytes") "read_only")]
                           (or decl? (contains? raw "data"))
-                          (when-let [reason (:error (read-picture (wire/->engine raw)))]
+                          (when-let [reason (:error (read-picture (check-shape raw)))]
                             [(document/named-line at "picture" {"reason" reason})]))))))
             (range)
             cards)))
@@ -1722,7 +1737,7 @@
 
               :when (and (map? raw) (contains? raw "data"))
               :let [reason
-                    (:error (read-picture (wire/->engine raw)))]
+                    (:error (read-picture (check-shape raw)))]
               :when reason]
 
           (line path "picture" {"reason" reason}))
@@ -1733,7 +1748,7 @@
 
               :when (and (map? raw) (contains? raw "data"))
               :let [reason
-                    (:error (read-media (wire/->engine raw)))]
+                    (:error (read-media (check-shape raw)))]
               :when reason]
 
           (line path "media" {"reason" reason}))
@@ -1986,10 +2001,10 @@
           (long (:max-nodes view-defaults))
 
           picture-total
-          (long (view-picture-bytes (map wire/->engine tree)))
+          (long (view-picture-bytes (map check-shape tree)))
 
           media-total
-          (long (view-media-bytes (map wire/->engine tree)))
+          (long (view-media-bytes (map check-shape tree)))
 
           lines
           (vec
