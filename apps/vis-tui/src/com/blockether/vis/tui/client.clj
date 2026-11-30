@@ -3353,10 +3353,15 @@
   (some #(when (= (keyword provider-id) (:id %)) %) (configured-providers-cached)))
 
 (defn display-label
+  "The gateway `label` of `provider-id`: the catalog brand, else the id as its author wrote it."
   [provider-id]
-  (-> (name provider-id)
-      (str/replace #"[-_]" " ")
-      str/capitalize))
+  (or (some-> (provider-by-id provider-id)
+              :label
+              not-empty)
+      (some-> provider-id
+              name
+              not-empty)
+      "Provider"))
 
 (defn provider-reset-summary
   "Human-readable reset allowance. Missing or failed reads never mean zero."

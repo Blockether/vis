@@ -804,7 +804,7 @@
       ;; there is ONE title and TWO rules — the opening one and the one above the
       ;; hint bar. Without the picker's own wipe the taller page left a second
       ;; title and a third rule stranded above the band …
-      (expect (= 1 (count (filter #(str/includes? % "Alpha — models") grid))))
+      (expect (= 1 (count (filter #(str/includes? % "alpha — models") grid))))
       (expect (= 2 (count (filter #(str/includes? % "────") grid))))
       ;; … and its longest row bled THROUGH the shorter page's own header,
       ;; which used to read `Models  2/2el-2`.
@@ -996,7 +996,7 @@
                        (last frames)]
 
                    (expect (str/includes? final "── Providers"))
-                   (expect (str/includes? final "Acme llm"))
+                   (expect (str/includes? final "acme-llm"))
                    (expect (not (str/includes? final "— actions"))))))
 
 ;; ── Regression (user report): "there is still problem with the transients in
@@ -1010,7 +1010,7 @@
 (defn- settings-model-band
   "The frame where the model picker (`d` on the provider's own band) is up."
   [^long cols ^long rows]
-  (first (filter #(str/includes? % "Acme llm — models")
+  (first (filter #(str/includes? % "acme-llm — models")
                  (settings-provider-band-frames cols rows [:enter \d :esc :esc]))))
 
 (defdescribe settings-model-transient-keeps-settings-visible-test
@@ -1024,7 +1024,7 @@
 
                      band-top
                      (long (first (keep-indexed (fn [i s]
-                                                  (when (str/includes? s "Acme llm — models") i))
+                                                  (when (str/includes? s "acme-llm — models") i))
                                                 rows)))
 
                      ;; What the settings dialog itself owns: the rows between the
@@ -1196,9 +1196,9 @@
             ;; The dialog is on the terminal BEFORE the gateway is asked …
             (expect (<= 2 (count frames)))
             (expect (str/includes? (first frames) "Settings"))
-            (expect (not (str/includes? (first frames) "Acme llm")))
+            (expect (not (str/includes? (first frames) "acme-llm")))
             ;; … and the fleet arrives into that already-painted frame.
-            (expect (str/includes? (last frames) "Acme llm"))
+            (expect (str/includes? (last frames) "acme-llm"))
             (expect (pos? @gateway-calls))))
         (finally (reset! inventory original) (reset! mcp original-mcp))))))
 
