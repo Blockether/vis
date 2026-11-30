@@ -323,7 +323,7 @@
   native-contract-json-resources-test
   ;; A native tool call completed its file edit, then failed to validate the tool
   ;; result because its schema was absent from the linked image.
-  (it "ships only canonical schemas in the contract package's own metadata"
+  (it "ships only runtime resources, never fixtures, in the contract package's own metadata"
       (let [resource
             (io/resource
               "META-INF/native-image/com.blockether/vis-contract/reachability-metadata.json")]
@@ -331,7 +331,7 @@
         (let [metadata (charred/read-json (slurp resource))
               globs (set (map #(get % "glob") (get metadata "resources")))]
 
-          (expect (= #{"vis-contract/schema/*.json"} globs))))))
+          (expect (= #{"vis-contract/schema/*.json" "vis-contract/oauth/vis-logo.png"} globs))))))
 
 (defdescribe
   native-live-websocket-listener-test

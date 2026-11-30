@@ -41,7 +41,10 @@
             (atom 0)
 
             input
-            (str (get started "redirect_uri") "?code=test-code&state=test-state")]
+            (str (get started "redirect_uri") "?code=test-code&state=test-state")
+
+            page
+            (promise)]
 
         (with-redefs [opener/open! (fn [_]
                                      (expect (= 400
@@ -49,7 +52,7 @@
                                                                      (get started "redirect_uri")
                                                                      "?code=test-code&state=other")
                                                                    {:throw false}))))
-                                     (expect (= 200 (:status (http/get input)))))]
+                                     (deliver page (future (http/get input))))]
           (expect (= {"status" "ok"}
                      (oauth/login! {:wait! wait-until}
                                    "Provider"
@@ -58,6 +61,8 @@
                                    (constantly {"status" "pending"})
                                    #(swap! cancelled inc))))
           (expect (= [input] @seen))
+          (expect (= 200 (:status @@page)))
+          (expect (clojure.string/includes? (:body @@page) "Connected to Provider"))
           (expect (zero? @cancelled)))))
   (it "Escape cancels the gateway flow and closes the local port"
       (let [started

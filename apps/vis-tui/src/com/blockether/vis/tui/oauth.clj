@@ -4,6 +4,7 @@
    callback over the already-paired gateway client. PKCE and tokens stay there.
    Providers and MCP use the same waiting/cancellation interaction."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.oauth-page :as oauth-page]
             [com.blockether.vis.tui.external-opener :as opener])
   (:import [com.sun.net.httpserver HttpHandler HttpServer]
            [java.net BindException InetSocketAddress URI URLDecoder]
@@ -60,6 +61,12 @@
           result
           (promise)
 
+          outcome
+          (promise)
+
+          stopped?
+          (atom false)
+
           path
           (.getRawPath uri)]
 
@@ -83,39 +90,26 @@
                                    (= state (get q "state"))
                                    (not= (str/blank? (get q "code")) (str/blank? (get q "error"))))
 
-                              status
-                              (cond (not valid?) 400
-                                    (realized? result) 409
-                                    :else 200)
+                              claimed?
+                              (and valid?
+                                   (not (realized? result))
+                                   (deliver result (str redirect "?" (.getRawQuery request-uri))))]
 
-                              body
-                              (.getBytes
-                                (if (= 200 status)
-                                  "Callback received. Return to Vis to check the sign-in result."
-                                  "Callback does not match a pending Vis sign-in.")
-                                StandardCharsets/UTF_8)
-
-                              headers
-                              (.getResponseHeaders exchange)]
-
-                          (doseq [[k v] {"Content-Type" "text/plain; charset=utf-8"
-                                         "Cache-Control" "no-store"
-                                         "Referrer-Policy" "no-referrer"
-                                         "Content-Security-Policy"
-                                         "default-src 'none'; frame-ancestors 'none'"}]
-                            (.set headers k v))
-                          (try (.sendResponseHeaders exchange status (long (alength body)))
-                               (with-open [out (.getResponseBody exchange)]
-                                 (.write out body))
-                               (finally (when (= 200 status)
-                                          (deliver
-                                            result
-                                            (str redirect "?" (.getRawQuery request-uri)))))))
+                          (oauth-page/write! exchange
+                                             (cond (not valid?) :rejected
+                                                   (not claimed?) :duplicate
+                                                   :else (deref outcome
+                                                                oauth-page/outcome-wait-ms
+                                                                nil))))
                         (catch Exception _ nil)
                         (finally (.close exchange))))))
            (.setExecutor server nil)
            (.start server)
-           {:result result :stop! #(.stop server 0)}
+           ;; `(stop! verdict)` lets a waiting browser response show the verdict first.
+           {:result result
+            :stop! (fn [verdict]
+                     (deliver outcome verdict)
+                     (when (compare-and-set! stopped? false true) (.stop server 1)))}
            (catch Throwable t (.stop server 0) (throw t))))
     ;; On the gateway's own machine its receiver already owns the port; poll it.
     (catch BindException _ nil)))
@@ -170,7 +164,13 @@
                                 {"status" "error" "message" "Authorization timed out. Start again."}
                                 (if-let [input (some-> (:result receiver)
                                                        (deref 0 nil))]
-                                  (complete! input)
+                                  (let [v (complete! input)]
+                                    ((:stop! receiver)
+                                     (case (get v "status")
+                                       "ok" {:ok? true :label label}
+                                       "error" {:ok? false :message (get v "message")}
+                                       nil))
+                                    v)
                                   (let [v (poll!)]
                                     (when-let [lines (and (nil? url) (seq (get v "instructions")))]
                                       (reset! printed (vec lines)))
@@ -202,5 +202,5 @@
       (finally (when-let [f @worker]
                  (future-cancel f))
                (when-let [stop! (:stop! receiver)]
-                 (stop!))
+                 (stop! nil))
                (when-not @completed? (cancel!))))))

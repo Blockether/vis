@@ -18,22 +18,33 @@
                              "?code=test-code&error=access_denied&state=test-state"]]
                (expect (= 400 (:status (http/get (str redirect-uri suffix) {:throw false})))))
              (expect (not (realized? result)))
-             (let [response (http/get input)]
-               (expect (= 200 (:status response)))
-               (expect (= "no-store" (get-in response [:headers "cache-control"])))
-               (expect (not (.contains ^String (:body response) "test-code")))
-               (expect (= input (deref result 1000 :timeout))))
+             (let [response (future (http/get input))]
+               (expect (= input (deref result 1000 :timeout)))
+               (stop! {:ok? true :label "Example <Provider>"})
+               (expect (= 200 (:status @response)))
+               (expect (= "no-store" (get-in @response [:headers "cache-control"])))
+               (expect (.contains ^String (:body @response) "Connected to Example &lt;Provider&gt;"))
+               (expect (not (.contains ^String (:body @response) "test-code"))))
              (finally (stop!)))))
-  (it "accepts a matched denial, without claiming authorization succeeded"
-      (let [{:keys [redirect-uri result stop!]}
-            (callback/listen! "http://127.0.0.1:0/callback" "test-state" 2000)
+  (it "shows the failed verdict, and without a verdict claims no success"
+      (doseq [[verdict shown] [[{:ok? false :message "Authorization failed. Start sign-in again."}
+                                "Authorization failed. Start sign-in again."]
+                               [nil "Finishing sign-in"]]]
+        (let [{:keys [redirect-uri result stop!]}
+              (callback/listen! "http://127.0.0.1:0/callback" "test-state" 2000)
 
-            input
-            (str redirect-uri "?error=access_denied&state=test-state")]
+              input
+              (str redirect-uri "?error=access_denied&state=test-state")
 
-        (try (expect (= 200 (:status (http/get input))))
-             (expect (= input (deref result 1000 :timeout)))
-             (finally (stop!)))))
+              response
+              (future (http/get input))]
+
+          (try (expect (= input (deref result 1000 :timeout)))
+               (stop! verdict)
+               (expect (= 200 (:status @response)))
+               (expect (.contains ^String (:body @response) shown))
+               (expect (not (.contains ^String (:body @response) "Connected")))
+               (finally (stop!))))))
   (it "releases an expired or cancelled receiver without any later auth traffic"
       (doseq [cancel? [true false]]
         (let [{:keys [result stop!]}

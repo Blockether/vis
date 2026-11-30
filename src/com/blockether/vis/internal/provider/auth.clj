@@ -209,7 +209,8 @@
                                           (fn [_ value]
                                             (providers/save-provider-api-key! provider-id value)))
                               :await await
-                              :settle #(signed-in! provider-id)}))))
+                              :settle #(signed-in! provider-id)
+                              :label (:provider/label (provider-descriptor provider-id))}))))
                      (catch Throwable _
                        {:ok? false
                         :error :auth-start-failed

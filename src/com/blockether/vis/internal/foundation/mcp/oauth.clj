@@ -1203,7 +1203,8 @@
   (mcp-view!
     (auth-flow/start!
       [:mcp server-name]
-      {:start (fn []
+      {:label server-name
+       :start (fn []
                 (let [ctx
                       (auth-context server-name server-url www-auth auth-hint)
 

@@ -2,7 +2,8 @@
   "Gateway-owned authentication lifecycle shared by MCP and model adapters.
 
    `start!` takes an owner `[domain id]` and protocol legs `:start` (0-arg),
-   `:complete` (private flow, input), `:await` (private flow), `:settle` (0-arg).
+   `:complete` (private flow, input), `:await` (private flow), `:settle` (0-arg),
+   plus an optional display `:label` that the browser page names on success.
    Start returns `:kind`, private `:flow`, and allowlisted presentation fields.
    `:instructions` can be an atom of lines that grows while a background leg runs;
    each view reads its current value.
@@ -54,9 +55,11 @@
   (and (identical? entry (get @flows id)) (not (expired? entry))))
 
 (defn- stop-receiver!
-  [entry]
-  (when-let [stop! (get-in entry [:public :callback :stop!])]
-    (stop!)))
+  "Stop the loopback receiver. `verdict` is what its waiting browser shows."
+  ([entry] (stop-receiver! entry nil))
+  ([entry verdict]
+   (when-let [stop! (get-in entry [:public :callback :stop!])]
+     (stop! verdict))))
 
 (defn- dispose!
   [entry]
@@ -108,7 +111,7 @@
       (str "Authorization failed. " ending))))
 
 (defn- run-exchange!
-  [{:keys [result settle] :as entry} exchange retry?]
+  [{:keys [result settle label] :as entry} exchange retry?]
   (locking result
     (if-not (and (live? entry) (= :pending (:status @result)))
       unknown-flow
@@ -119,7 +122,9 @@
                  (do (when settle (settle))
                      (if-not (live? entry)
                        unknown-flow
-                       (do (reset! result {:status :ok}) (stop-receiver! entry) (verdict entry)))))
+                       (do (reset! result {:status :ok})
+                             (stop-receiver! entry {:ok? true :label label})
+                             (verdict entry)))))
                (catch Throwable t
                  (tel/log! {:level :warn
                             :id ::exchange-failed
@@ -131,7 +136,7 @@
                                     {:status :pending}
                                     {:status :error
                                      :message (failure-message t "Start sign-in again.")}))
-                   (when-not retry? (stop-receiver! entry)))
+                   (when-not retry? (stop-receiver! entry {:ok? false :message (:message @result)})))
                  {:ok? false
                   :error :auth-failed
                   :message (failure-message t "Check the input or start sign-in again.")}))))))
@@ -174,7 +179,7 @@
 (defn start!
   "Start one adapter through the common lifecycle. Returns only a public result.
    Domain scopes prevent one API's completion/cancel route from spending another's flow."
-  [owner {:keys [start complete await settle]}]
+  [owner {:keys [start complete await settle label]}]
   (drop-where! expired?)
   (let [id
         (str (java.util.UUID/randomUUID))
@@ -221,6 +226,7 @@
               :public public
               :complete complete
               :settle settle
+              :label label
               :expires-at (+ (util/now-ms) ttl))]
 
         ;; Preparation can do network IO. An older, slower request must not replace
