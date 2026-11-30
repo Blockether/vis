@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Python extensions: the gateway loads an extension that keeps its code below `blockether`, for example `vis-decisions` with `blockether.vis_decisions`. Before, the gateway failed with `ModuleNotFoundError`, because it prepared the SDK before the paths of the extension were known. Only the command line could load such an extension.
+
 ## [v0.7.2] - 2026-11-30
 
 ### Fixed

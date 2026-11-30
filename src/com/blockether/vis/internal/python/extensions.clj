@@ -1857,6 +1857,14 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                  "\nimport package_paths as __vis_package_paths__\n"
                  ;; The site and its .pth path lines follow the extension directory (#226).
                  "__vis_package_paths__.refresh(__vis_packages__, reload=True, at=1)\n"
+                 ;; An extension may own a module below `blockether`. The SDK loader fixed
+                 ;; `blockether.__path__` before these paths: add their portions after the SDK,
+                 ;; and drop the portions of older snapshots.
+                 "__vis_ns__ = __vis_pathsys__.modules.get('blockether')\n"
+                 "if __vis_ns__ is not None and hasattr(__vis_ns__, '__path__'):\n"
+                 "    __vis_ns__.__path__ = __import__('pkgutil').extend_path(\n"
+                 "        [__vis_p__ for __vis_p__ in __vis_ns__.__path__\n"
+                 "         if not __vis_p__.startswith(__vis_frozen_home__)], 'blockether')\n"
                  "__vis_pathsys__.path[:] = [__vis_p__ for __vis_p__ in __vis_pathsys__.path\n"
                  "                          if not __vis_p__.startswith(__vis_frozen_home__)\n"
                  "                          or __vis_pathos__.path.isdir(__vis_p__)]\n"

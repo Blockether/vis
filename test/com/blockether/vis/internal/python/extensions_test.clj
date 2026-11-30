@@ -5228,6 +5228,26 @@ vis.extension.register(vis.Extension(
           (expect (str/includes? (:error (first (pyx/load-failures))) "docstring"))))))
 
 (defdescribe
+  sdk-namespace-portion-test
+  ;; vis-decisions keeps its code in `blockether.vis_decisions`. The gateway warms its shared
+  ;; worker with the SDK before any extension path is on `sys.path`, and the SDK loader fixed
+  ;; `blockether.__path__` then. So the gateway could not import the extension.
+  (it "imports an extension module that shares the SDK namespace `blockether`"
+      (worker/stop-worker! worker/shared-key)
+      (worker/prestart-worker! worker/shared-key @#'pyx/spare-warmup-python)
+      (with-fresh-loaded
+        {"blockether/nsfix_portion/__init__.py" "ANSWER = 'ns-portion'\n"
+         "nsfix.py" (str "import blockether.vis.extension as vis\n"
+                         "from blockether.nsfix_portion import ANSWER\n"
+                         "vis.extension.register(vis.Extension(name=ANSWER, description='Portion'))\n")}
+        (fn [result {:keys [ext-dir]}]
+          (expect (= 0 (:failed result)) (pr-str (pyx/load-failures)))
+          (expect (some? (registered "ns-portion")))
+          (write-ext! ext-dir "blockether/nsfix_portion/__init__.py" "ANSWER = 'ns-portion-2'\n")
+          (expect (= 0 (:failed (pyx/reload-python-extensions! {:dirs [(str ext-dir)]}))))
+          (expect (some? (registered "ns-portion-2")))))))
+
+(defdescribe
   shared-root-load-failure-test
   (it
     "a failed first import leaves the shared snapshot available to later siblings"
