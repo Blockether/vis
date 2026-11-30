@@ -7,7 +7,7 @@ import inspect
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from importlib import metadata
 from os import PathLike
 from threading import RLock
@@ -928,9 +928,7 @@ def _validate_setting(setting: Any) -> Any:
         return spec
 
     # Copy before setting default scopes so repeated compilation has no side effects.
-    declaration = _SettingDeclaration(
-        **{field.name: getattr(setting, field.name) for field in fields(setting)}
-    )
+    declaration = replace(setting)
     declaration._validate(validate)
     return declaration
 

@@ -264,8 +264,9 @@ class ProviderCredential(_ProviderValue):
 
     def __post_init__(self) -> None:
         _provider_text(self.token, "token", required=True)
-        for name in ("api_url", "responses_path", "source"):
-            _provider_text(getattr(self, name), name)
+        _provider_text(self.api_url, "api_url")
+        _provider_text(self.responses_path, "responses_path")
+        _provider_text(self.source, "source")
         _provider_enum(self.api_style, "api_style")
         object.__setattr__(
             self,
@@ -290,16 +291,16 @@ class ProviderStatus(_ProviderValue):
 
     def __post_init__(self) -> None:
         _provider_bool(self.is_authenticated, "is_authenticated")
-        for name in (
-            "error",
-            "source",
-            "provider_id",
-            "status",
-            "base_url",
-            "label",
-            "config_path",
+        for value, name in (
+            (self.error, "error"),
+            (self.source, "source"),
+            (self.provider_id, "provider_id"),
+            (self.status, "status"),
+            (self.base_url, "base_url"),
+            (self.label, "label"),
+            (self.config_path, "config_path"),
         ):
-            _provider_text(getattr(self, name), name)
+            _provider_text(value, name)
         _provider_extra(self)
 
 
@@ -322,16 +323,21 @@ class ProviderModel(_ProviderValue):
     def __post_init__(self) -> None:
         _provider_text(self.name, "model name", required=True)
         _provider_number(self.context, "context", integer=True, minimum=1)
-        for new, old in (
-            ("is_tool_calls_supported", "is_tool_call"),
-            ("is_vision_supported", "is_image_input"),
+        for value, name in (
+            (self.is_tool_calls_supported, "is_tool_calls_supported"),
+            (self.is_tool_call, "is_tool_call"),
+            (self.is_vision_supported, "is_vision_supported"),
+            (self.is_image_input, "is_image_input"),
         ):
-            for name in (new, old):
-                if getattr(self, name) is not None:
-                    _provider_bool(getattr(self, name), name)
-            if getattr(self, new) is None:
-                object.__setattr__(self, new, getattr(self, old))
-            object.__setattr__(self, old, None)
+            if value is not None:
+                _provider_bool(value, name)
+        # A new name wins over its old name.
+        if self.is_tool_calls_supported is None:
+            object.__setattr__(self, "is_tool_calls_supported", self.is_tool_call)
+        if self.is_vision_supported is None:
+            object.__setattr__(self, "is_vision_supported", self.is_image_input)
+        object.__setattr__(self, "is_tool_call", None)
+        object.__setattr__(self, "is_image_input", None)
         _provider_extra(self)
 
 
@@ -374,13 +380,22 @@ class ProviderLimit(_ProviderValue):
     note: str | None = None
 
     def __post_init__(self) -> None:
-        for name in ("id", "label", "scope", "kind", "precision", "source"):
-            _provider_text(getattr(self, name), name, required=True)
-        for name in ("scope", "kind", "precision", "source"):
-            _provider_enum(getattr(self, name), name)
+        _provider_text(self.id, "id", required=True)
+        _provider_text(self.label, "label", required=True)
+        vocabularies = (
+            (self.scope, "scope"),
+            (self.kind, "kind"),
+            (self.precision, "precision"),
+            (self.source, "source"),
+        )
+        for value, name in vocabularies:
+            _provider_text(value, name, required=True)
+        for value, name in vocabularies:
+            _provider_enum(value, name)
         _provider_bool(self.is_unlimited, "is_unlimited")
-        for name in ("used", "limit", "remaining"):
-            _provider_number(getattr(self, name), name)
+        _provider_number(self.used, "used")
+        _provider_number(self.limit, "limit")
+        _provider_number(self.remaining, "remaining")
         if self.window is not None and not isinstance(self.window, ProviderLimitWindow):
             raise TypeError("window must be a ProviderLimitWindow")
         _provider_text(self.note, "note")
@@ -420,8 +435,8 @@ class ProviderLimits(_ProviderValue):
         object.__setattr__(
             self, "limits", _provider_rows(self.limits, ProviderLimit, "limits")
         )
-        for name in ("rpm", "tpm"):
-            _provider_number(getattr(self, name), name, integer=True, minimum=0)
+        _provider_number(self.rpm, "rpm", integer=True, minimum=0)
+        _provider_number(self.tpm, "tpm", integer=True, minimum=0)
         _provider_number(self.fetched_at_ms, "fetched_at_ms", integer=True)
         _provider_text(self.note, "note")
         if self.provider_id is not None:
@@ -557,17 +572,32 @@ class _Provider:
         _provider_bool(self.is_managed, "is_managed")
         if self.preset is not None and not isinstance(self.preset, ProviderPreset):
             raise TypeError("Provider preset must be a ProviderPreset")
-        for f in fields(self):
-            if f.name.endswith("_fn"):
-                _provider_callback(f.name, getattr(self, f.name))
+        for name, fn in self._callbacks().items():
+            _provider_callback(name, fn)
+
+    def _callbacks(self) -> dict[str, Callable[..., object] | None]:
+        return {
+            "get_token_fn": self.get_token_fn,
+            "detect_fn": self.detect_fn,
+            "status_fn": self.status_fn,
+            "logout_fn": self.logout_fn,
+            "limits_fn": self.limits_fn,
+            "refresh_token_fn": self.refresh_token_fn,
+            "auth_fn": self.auth_fn,
+            "auth_prompt_fn": self.auth_prompt_fn,
+            "enrich_models_fn": self.enrich_models_fn,
+            "on_selected_fn": self.on_selected_fn,
+        }
 
     def _spec(self) -> dict[str, object]:
         return {
             "marker": "provider",
+            "id": self.id,
+            "label": self.label,
+            "preset": _provider_wire(self.preset),
+            "is_managed": self.is_managed,
             **{
-                f.name: _provider_callback(f.name, getattr(self, f.name))
-                if f.name.endswith("_fn")
-                else _provider_wire(getattr(self, f.name))
-                for f in fields(self)
+                name: _provider_callback(name, fn)
+                for name, fn in self._callbacks().items()
             },
         }
