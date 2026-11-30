@@ -86,7 +86,7 @@ class LocalBackend:
 
     def __init__(self) -> None:
         self._temp = tempfile.TemporaryDirectory(prefix="vis-sdk-")
-        self.root = Path(self._temp.name).resolve()
+        self.root: Path = Path(self._temp.name).resolve()
         self._lock = threading.RLock()
         self._closed = False
         self._state: dict[str, dict[str, Any]] = {}

@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import (
     Annotated,
     Any,
+    Final,
     Generic,
     Literal,
     Protocol,
@@ -55,7 +56,7 @@ from blockether.vis.providers import (
 ToolTag = Literal["observation", "mutation", "verification", "external"]
 
 
-Items = object()
+Items: Final[object] = object()
 """Mark the list or tuple that supplies a result's sequence items."""
 
 
@@ -498,14 +499,14 @@ class Extension:
     ) -> None:
         self.name = name
         self.description = description
-        self.alias = (
+        self.alias: str | None = (
             name.removeprefix("vis-").replace("-", "_")
             if alias is None and isinstance(name, str)
             else alias
         )
         self.version = version
         self.prompt = prompt
-        self.env = _copy_declarations(env) if env is not None else ()
+        self.env: tuple[str, ...] = _copy_declarations(env) if env is not None else ()
         self.activation = activation
         self.kind = kind
         self.prompt_audience = prompt_audience

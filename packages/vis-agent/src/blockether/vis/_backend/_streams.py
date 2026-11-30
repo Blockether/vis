@@ -51,21 +51,21 @@ class _Replay:
         ):
             raise ValueError("invalid replay options")
         self.op = op
-        self.cursor = cursor
-        self.reconnects = reconnects
+        self.cursor: int = cursor
+        self.reconnects: int = reconnects
         self._budget = reconnects
         self.delay = delay
-        self.idle = None if idle is None else _duration(idle)
+        self.idle: float | None = None if idle is None else _duration(idle)
         self.idle_end: float | None = None
         self.deadline: float | None = args.get("_deadline")
-        self.closed = threading.Event()
+        self.closed: threading.Event = threading.Event()
         self._lock = threading.Lock()
         self._interrupt: Callable[[], None] | None = None
         self._timer: threading.Timer | None = None
-        self.progress = False
+        self.progress: bool = False
         self.previous: JobEvent | None = None
         self._next_repair = 0.0
-        self.poll_delay = 0.1
+        self.poll_delay: float = 0.1
 
     def start(self) -> None:
         if self.idle_end is None:

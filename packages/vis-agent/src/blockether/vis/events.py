@@ -46,8 +46,8 @@ class Subscription:
         source: Generator[Signal, None, None] | _AsyncStream,
         pattern: str,
     ) -> None:
-        self.id = uuid4().hex
-        self.pattern = pattern
+        self.id: str = uuid4().hex
+        self.pattern: str = pattern
         self._source = source
         self._closed = False
 

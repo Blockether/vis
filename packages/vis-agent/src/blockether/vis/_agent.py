@@ -322,7 +322,7 @@ class _Agent(Generic[_Client, _Session]):
             client if client is not None else self._client_class.stdio(root=project)
         )
         options = self.client._backend.session_options(project)
-        self.project = options["root"]
+        self.project: str = options["root"]
         self._options: dict[str, JSONValue] = {"root": self.project}
         if "channel" in options:
             self._options["channel"] = options["channel"]

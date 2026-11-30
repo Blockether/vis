@@ -286,7 +286,7 @@ class GatewayBackend(RouteBackend):
         self._is_remote = _is_remote(self._url)
         self._inflates = False
         self._token = token
-        self.timeout = _duration(timeout)
+        self.timeout: float = _duration(timeout)
         self.name = name
         pool = httpx.AsyncClient if asynchronous else httpx.Client
         self._pool = pool(timeout=self.timeout, follow_redirects=False, trust_env=False)

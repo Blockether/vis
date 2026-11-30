@@ -78,7 +78,7 @@ class _LocalService:
     ) -> None:
         self.executable = executable
         self.home = home
-        self.startup_timeout = _duration(startup_timeout)
+        self.startup_timeout: float = _duration(startup_timeout)
 
     def _targets(
         self, backend: GatewayBackend
@@ -509,7 +509,8 @@ class Client(_Client):
 
     def __init__(self, backend: GatewayBackend | StdioBackend) -> None:
         super().__init__(backend)
-        self.routes = backend._sdk_routes = Routes(self)
+        self.routes: Routes = Routes(self)
+        backend._sdk_routes = self.routes
         self._context: AbstractContextManager[Self] | None = None
         backend._pump = self._pump
 
@@ -580,7 +581,8 @@ class AsyncClient(_Client):
 
     def __init__(self, backend: GatewayBackend | StdioBackend) -> None:
         super().__init__(backend)
-        self.routes = backend._sdk_routes = AsyncRoutes(self)
+        self.routes: AsyncRoutes = AsyncRoutes(self)
+        backend._sdk_routes = self.routes
         self._context: AbstractAsyncContextManager[Self] | None = None
         backend._apump = self._apump
 

@@ -35,7 +35,7 @@ class StdioBackend(RouteBackend):
     def __init__(self, *, name: str, **options: Any) -> None:
         self._engine = _StdioProcess(**options)
         self.name = name
-        self.timeout = self._engine.timeout
+        self.timeout: float = self._engine.timeout
         self._client_extensions = self._engine._client_extensions
         self._streams = self._engine._streams
         self._aserial = asyncio.Lock()

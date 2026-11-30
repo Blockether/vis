@@ -247,6 +247,25 @@ def _pyright(tmp_path, *targets, ignore=(), mode="standard"):
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
+def test_public_symbols_have_no_ambiguous_type():
+    # A public attribute without an annotation can get a different type in each
+    # type checker. Pyright reports it as ambiguous or unknown.
+    command = [
+        sys.executable,
+        "-m",
+        "pyright",
+        "--pythonpath",
+        sys.executable,
+        "--outputjson",
+        "--ignoreexternal",
+        "--verifytypes",
+        "blockether.vis",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    counts = json.loads(result.stdout)["typeCompleteness"]["exportedSymbolCounts"]
+    assert counts["withAmbiguousType"] == 0, result.stdout
+
+
 def test_sdk_sources_pass_pyright_standard(tmp_path):
     # The SDK ships py.typed, so type checkers trust its annotations. Each
     # standard-mode finding needs a fix or an explicit suppression (#315).
