@@ -16,6 +16,7 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.activity.core :as activity]
+            [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.fixture-answers :as fixture]
             [com.blockether.vis.internal.gateway.client :as client]
@@ -1929,7 +1930,8 @@
               #(String. (.toByteArray ^java.io.ByteArrayOutputStream (:out %)) "UTF-8")]
 
           (with-redefs-fn {#'state/soul (constantly {"id" sid})
-                           #'state/session-exists? (constantly true)}
+                           #'state/session-exists? (constantly true)
+                           #'instance/server-state (atom {})}
             (fn []
               (let [asked
                     (stream {"app_patches" "elided"})
@@ -2034,7 +2036,8 @@
                 #(String. (.toByteArray ^java.io.ByteArrayOutputStream (:out %)) "UTF-8")]
 
             (with-redefs-fn {#'state/soul (constantly {"id" sid})
-                             #'state/session-exists? (constantly true)}
+                             #'state/session-exists? (constantly true)
+                             #'instance/server-state (atom {})}
               (fn []
                 (let [asked
                       (stream {"app_opens" "summary"})

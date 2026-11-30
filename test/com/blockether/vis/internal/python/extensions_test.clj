@@ -6893,7 +6893,7 @@ ext.provider('corp-byok', 'Corp BYOK',
     "gives an extension a live Shell handle, not a raw dict"
     (with-loaded
       {"jail.py"
-       "from blockether import vis\ndef run():\n    'Read the result and use the same handle again.'\n    sh = vis.Shell('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    attached = vis.Shell.attach(sh.id, is_jailed=True)\n    return [isinstance(sh, vis.Shell), attached.id == sh.id, sh.logs(start=0)['out'], r['stage'], r['exit'], sh.poll() == r]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
+       "from blockether import vis\ndef run():\n    'Read the result and use the same handle again.'\n    sh = vis.Shell('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    attached = vis.Shell.attach(sh.id, is_jailed=True)\n    return [isinstance(sh, vis.Shell), attached.id == sh.id, sh.logs(offset=0)['out'], r['stage'], r['exit'], sh.poll() == r]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
       (fn [_ {:keys [store]}]
         (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})}]
           (with-redefs [lp/env-for (constantly env)

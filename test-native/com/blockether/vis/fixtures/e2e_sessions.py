@@ -131,12 +131,13 @@ class Sessions:
         before = _session_ids()
         turn = vis.Session.create().run(request)
         created = sorted(_session_ids() - before)
-        info = vis.Session.get(created[0]).read() if len(created) == 1 else {}
+        info = vis.Session.get(created[0]).read() if len(created) == 1 else None
+        agent = info.agent if info is not None else None
         return {
             "created": created,
             "status": turn.get("status"),
-            "origin": info.get("origin"),
-            "parent_id": info.get("parent_id"),
+            "origin": info.origin if info is not None else None,
+            "parent_id": agent.get("parent_id") if agent is not None else None,
         }
 
     @ext.method(activity=_activity("Read settings", slow=False))
