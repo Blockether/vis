@@ -7,7 +7,9 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.client :as client-extensions]
             [ring.core.protocols :as body]
-            [com.blockether.vis.internal.gateway.view :as view])
+            [com.blockether.vis.internal.gateway.server.http :as http]
+            [com.blockether.vis.internal.gateway.view :as view]
+            [taoensso.telemere :as tel])
   (:import [java.io Reader Writer ByteArrayInputStream ByteArrayOutputStream]
            [java.util Base64]))
 
@@ -53,13 +55,15 @@
         {:status 400 :headers {} :content ""}
         (let [body-json (when (and (= :post method) (= "/v1/events" uri)) (get frame "body_json"))
               json? (or (contains? frame "body") (string? body-json))
-              bytes
+              ^String text
+              (cond (string? body-json) body-json
+                    json? (wire/json-str (get frame "body"))
+                    :else "")
+
+              ^bytes bytes
               (if-let [encoded (get frame "content")]
                 (.decode (Base64/getDecoder) ^String encoded)
-                (.getBytes ^String (cond (string? body-json) body-json
-                                         json? (wire/json-str (get frame "body"))
-                                         :else "")
-                           java.nio.charset.StandardCharsets/UTF_8))
+                (.getBytes text java.nio.charset.StandardCharsets/UTF_8))
 
               request
               {:request-method method
@@ -83,7 +87,16 @@
             {:status (:status response)
              :headers (:headers response)
              :content (.encodeToString (Base64/getEncoder) (.toByteArray out))}))))
-    (catch Exception _ {:status 500 :headers {} :content ""})))
+    (catch Throwable t
+      (tel/log! {:level :error :id ::request-failed :data {:route (get frame "route")} :error t}
+                "gateway stdio: unhandled request error")
+      (let [{:keys [status headers] error-body :body}
+            (http/error-response 500 :engine-error (or (ex-message t) (str (class t))))]
+        {:status status
+         :headers headers
+         :content (.encodeToString (Base64/getEncoder)
+                                   (.getBytes ^String error-body
+                                              java.nio.charset.StandardCharsets/UTF_8))}))))
 
 (defn serve!
   "Serve until stdin EOF. One response per request; results contain base64 bytes.

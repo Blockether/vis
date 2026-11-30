@@ -2849,7 +2849,7 @@
      [{:title "USE FROM PYTHON"
        :body (str/join
                "\n"
-               ["  Agent() and StdioEngineClient start this command for you, select a private"
+               ["  Agent() and Client.stdio() start this command for you, select a private"
                 "  session database, and stop the process when their context closes." ""
                 "  from blockether.vis import Agent" "  with Agent(project=\".\") as agent:"
                 "      print(agent.run(\"Summarize this project\")[\"status\"])" ""
@@ -2864,14 +2864,14 @@
                 "  It exits on stdin EOF and neither starts nor stops an HTTP gateway."
                 "  It is not an interactive shell or an MCP stdio server." ""])}
       {:title "DOCUMENTATION"
-       :body "  https://vis.blockether.com/python-sdk.html#use-stdio-from-the-python-sdk"}]
+       :body "  https://vis.blockether.com/python-sdk.html#let-your-program-own-a-private-agent"}]
      :cmd/run-fn
      (fn [_ _]
        (config/init-cli!)
        (when (str/blank? (System/getenv "VIS_DB_PATH"))
          (throw
            (ex-info
-             "stdio requires VIS_DB_PATH; use Agent() or StdioEngineClient() from the Python SDK"
+             "stdio requires VIS_DB_PATH; use Agent() or Client.stdio() from the Python SDK"
              {:vis/user-error true})))
        (try (gateway-stdio/serve!
               (java.io.BufferedReader.
