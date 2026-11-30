@@ -755,7 +755,7 @@
       (assoc :llm-routing-trace (:trace routing))
 
       (:cost result)
-      (update :cost merge (select-keys actual [:provider :model])))))
+      (update :cost merge (update-keys (select-keys actual [:provider :model]) name)))))
 
 (defn reasoning-effort-iteration-evidence
   [iteration requested selected-model iteration-result]

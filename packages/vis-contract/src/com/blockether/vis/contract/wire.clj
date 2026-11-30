@@ -54,7 +54,7 @@
   (reduce (fn [seen k]
             (let [key (key-fn k)]
               (when (contains? seen key)
-                (throw (ex-info "Ambiguous wire key" {:type :wire/key-collision :key key})))
+                (throw (ex-info (str "Ambiguous wire key " key) {:type :wire/key-collision :key key})))
               (conj seen key)))
           #{}
           (keys x)))

@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.loop.transcript-property-test
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -19,3 +20,14 @@
               tokens (vec (re-seq #"‹[^›]+›|(?:guest|host) error marker" body))]
           (expect (= (conj markers message) tokens)
                   (pr-str {:phase phase :fragments fragments :separator sep :observed tokens}))))))
+
+(defdescribe llm-routing-cost
+  (it "names the serving route once in the string-keyed cost map of a turn"
+      (doseq [[selected actual] [[[:alpha "a-1"] [:alpha "a-1"]] [[:alpha "a-1"] [:beta "b-2"]]]]
+        (let [cost {"total_cost" 0.5 "provider" (name (first selected)) "model" (second selected)}
+              result (transcript/attach-llm-routing-summary
+                      {:cost cost}
+                      {:provider (first selected) :name (second selected)}
+                      {:llm-provider (first actual) :llm-model (second actual)})]
+          (expect (= {"total_cost" 0.5 "provider" (name (first actual)) "model" (second actual)}
+                     (wire/canonical (:cost result))))))))
