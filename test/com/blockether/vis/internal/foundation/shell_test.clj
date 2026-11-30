@@ -5,6 +5,7 @@
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.task :as task]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.shell :as shell]
@@ -1527,30 +1528,28 @@
       (binding [workspace/*workspace-root* (workspace/trunk-root)]
         (let [sid "shell-stdin-quiet"
               env {:session-id sid}
-              samples (atom 0)
+              now (atom (System/currentTimeMillis))
               cpu-ms (atom 400)]
           (try (with-redefs-fn
                  {#'shell/quiet-note-ms 500
-                  ;; Linux `ps`: startup CPU gives a high lifetime share, and CPU time in seconds.
-                  #'shell/process-usage (fn [_]
-                                           (swap! samples inc)
-                                           {"cpu_percent" 25.0 "cpu_ms" @cpu-ms})}
+                  #'util/now-ms (fn ^long [] (long @now))
+                  ;; Linux ps reports the lifetime CPU share even when the process is idle now.
+                  #'shell/process-usage (fn [_] {"cpu_percent" 25.0 "cpu_ms" @cpu-ms})}
                  (fn []
-                   (shell* env {"command" "sleep 30" "id" "quiet"})
-                   (let [r (poll #(wait* env "quiet" 0) #(get % "note"))]
-                     (expect (= 25.0 (get r "cpu_percent")))
-                     (expect (str/includes? (get r "note") "No output")))
-                   ;; Work after a long quiet time ends the note.
-                   (swap! cpu-ms + 3000)
-                   (expect (nil? (get (poll #(wait* env "quiet" 0) #(nil? (get % "note"))) "note")))
-                   (shell* env {"command" "sleep 30" "id" "busy"})
-                   (let [start @samples
-                         results (doall (for [_ (range 40)]
-                                          (do (swap! cpu-ms + 3000)
-                                              (Thread/sleep 100)
-                                              (wait* env "busy" 0))))]
-                     (expect (> (- @samples start) 1))
-                     (expect (not-any? #(get % "note") results)))))
+                   (shell* env {"command" "sleep 30" "op" "background" "id" "quiet"})
+                   (let [entry (#'shell/bg-entry sid "quiet")
+                         usage (:usage entry)
+                         sample! (fn [ms cpu]
+                                   (swap! now + ms)
+                                   (reset! cpu-ms cpu)
+                                   (swap! usage dissoc :until)
+                                   (#'shell/cached-process-usage entry false)
+                                   (#'shell/live-process-snapshot "quiet" entry))
+                         quiet (sample! 500 400)]
+                     (expect (= 25.0 (get quiet "cpu_percent")))
+                     (expect (str/includes? (get quiet "note") "No output"))
+                     (expect (nil? (get (sample! 1 3400) "note")))
+                     (expect (nil? (get (sample! 500 6400) "note"))))))
                (finally (resources/stop-all! sid)))))))
 
 (defdescribe
@@ -2275,7 +2274,7 @@
             entered (promise)
             release (promise)]
         (with-shell-task-context
-          (fn [_ ctx]
+          (fn [sid ctx]
             (with-redefs-fn {#'shell/process-usage (fn [_]
                                                      (if (= 1 (swap! calls inc))
                                                        {"rss_bytes" 4096}
@@ -2285,7 +2284,9 @@
               (fn []
                 (py ctx "sh = await shell('sleep 30', id='sampled')\nTrue")
                 (expect (= 4096 (poll #(py ctx "sh.snapshot().rss_bytes") some? 100)))
-                (Thread/sleep 2100)
+                ;; The first sample is visible. Expire it without waiting for its TTL.
+                (swap! (:usage (#'shell/bg-entry sid "sampled"))
+                       dissoc :until)
                 (let [reader (future (py ctx "[sh.status, sh.id, sh.exit, sh.snapshot().rss_bytes, sh.snapshot().rss_bytes]"))]
                   (try
                     (expect (true? (deref entered 3000 nil)))

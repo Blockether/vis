@@ -93,42 +93,41 @@
 (defdescribe
   iteration-budget-allows-last-tools-but-no-next-request-test
   (it "iteration budget allows last tools but no next request"
-      ;; The shared slash boundary must enforce budgets after iOS substitutes a dash.
-      (doseq [dash ["--" "—" "–"]]
-        (let [env (environment)
-              requests (atom 0)
-              executions (atom [])
-              execute @#'python-exec/execute-code]
+      ;; goals-test covers all dash forms; drive the full turn once with a smart dash.
+      (let [env (environment)
+            requests (atom 0)
+            executions (atom [])
+            execute @#'python-exec/execute-code]
 
-          (try
-            (with-redefs [python-exec/execute-code (fn [& args]
-                                                     (swap! executions conj (second args))
-                                                     (apply execute args))
-                          svar/ask-code!
-                          (fn [_ _]
-                            (when (> (swap! requests inc) 1)
-                              (throw (AssertionError. "Exceeded trailing iteration budget")))
-                            {:stop-reason :tool-calls
-                             :api-usage {:input-tokens 100000 :output-tokens 5}
-                             :tool-calls [{:id "last-tools"
-                                           :name "py3"
-                                           :input {:code "print('last iteration ran')"}}
-                                          {:id "more-tools"
-                                           :name "py3"
-                                           :input {:code
-                                                   "print('second tool in same iteration')"}}]})]
+        (try
+          (with-redefs [python-exec/execute-code (fn [& args]
+                                                   (swap! executions conj (second args))
+                                                   (apply execute args))
+                        svar/ask-code!
+                        (fn [_ _]
+                          (when (> (swap! requests inc) 1)
+                            (throw (AssertionError. "Exceeded trailing iteration budget")))
+                          {:stop-reason :tool-calls
+                           :api-usage {:input-tokens 100000 :output-tokens 5}
+                           :tool-calls [{:id "last-tools"
+                                         :name "py3"
+                                         :input {:code "print('last iteration ran')"}}
+                                        {:id "more-tools"
+                                         :name "py3"
+                                         :input {:code
+                                                 "print('second tool in same iteration')"}}]})]
 
-              (let [result (turn/run-turn! env (str "/goal Bounded task " dash "budget 1") {})]
-                (expect (= :success (:status result)))
-                (expect (= 1 @requests))
-                (expect (= 2 (count @executions)))
-                (expect (= 1 (get (goals/check-goal env) "iterations_used")))
-                (expect (= "budget_limited" (get (goals/check-goal env) "status")))
-                (expect (str/includes? (str result) "last iteration ran"))
-                (expect (str/includes? (str result) "second tool in same iteration"))
-                (expect (not (str/includes? (str result) "Goal token budget")))
-                (expect (str/includes? (str (:answer result)) "iteration budget reached"))))
-            (finally (loop-env/dispose-environment! env)))))))
+            (let [result (turn/run-turn! env "/goal Bounded task —budget 1" {})]
+              (expect (= :success (:status result)))
+              (expect (= 1 @requests))
+              (expect (= 2 (count @executions)))
+              (expect (= 1 (get (goals/check-goal env) "iterations_used")))
+              (expect (= "budget_limited" (get (goals/check-goal env) "status")))
+              (expect (str/includes? (str result) "last iteration ran"))
+              (expect (str/includes? (str result) "second tool in same iteration"))
+              (expect (not (str/includes? (str result) "Goal token budget")))
+              (expect (str/includes? (str (:answer result)) "iteration budget reached"))))
+          (finally (loop-env/dispose-environment! env))))))
 
 (defdescribe
   terminal-goal-finishes-current-tools-without-next-request-test

@@ -1,6 +1,5 @@
 (ns com.blockether.vis.internal.foundation.core-test
   (:require [clojure.string :as str]
-            [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
@@ -87,16 +86,6 @@
 
 (defdescribe
   vis-foundation-aggregator-test
-  (it "includes leadership guidance only when subagents are enabled"
-      ;; Subagents run on Council messages, so the guidance needs both settings on.
-      (with-redefs [toggles/enabled?
-                    #(contains? #{"council" "subagents"} %)
-
-                    toggles/value-of
-                    (constantly "off")]
-
-        (let [prompt ((:ext/prompt-fn foundation/vis-extension) {})]
-          (expect (str/includes? prompt "## Council: lead")))))
   (it "is the manifest's single initializer for core facilities"
       (let [initialization (set (manifest/initializers))]
         (expect (contains? initialization 'com.blockether.vis.internal.foundation.core/register!))

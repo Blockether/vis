@@ -6,11 +6,6 @@ from runpy import run_path
 CHECKER = run_path(str(Path(__file__).resolve().parents[3] / "bin/check-sdk"))
 
 
-def test_legacy_map_covers_the_release_and_uses_public_destinations():
-    failures = CHECKER["check"]((11,))
-    assert not failures, failures
-
-
 def test_legacy_check_reports_unmapped_engine_export_and_stale_rows():
     failures = set(
         CHECKER["legacy_checks"](

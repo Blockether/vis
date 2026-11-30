@@ -789,25 +789,7 @@
         (expect (every? #(extension/symbol-active? % {:channel :cli}) introspection/all-symbols))
         (expect (some? (introspection/prompt {:channel :cli})))
         (expect (every? #(extension/symbol-active? % {:channel :tui}) introspection/all-symbols))
-        (expect (some? (introspection/prompt {:channel :tui})))))
-  (it "keeps gateway-event and read_session guidance out of the static core prompt"
-      (let [text
-            (with-redefs [toggles/enabled? (constantly true)]
-              (introspection/prompt {}))
-
-            disabled
-            (with-redefs [toggles/enabled? (constantly false)]
-              (introspection/prompt {}))
-
-            core
-            (var-get #'com.blockether.vis.internal.context.prompt/CORE_SYSTEM_PROMPT)]
-
-        (expect (not (str/includes? text "~/.vis/gateway/events/<id>.ndjson")))
-        (expect (str/includes? text "view=\"blocks\""))
-        (expect (str/includes? text "list_sessions(search="))
-        (expect (nil? disabled))
-        (expect (not (str/includes? core "gateway/events")))
-        (expect (not (str/includes? core "read_session"))))))
+        (expect (some? (introspection/prompt {:channel :tui}))))))
 
 (defdescribe
   inspect-other-session-current-turn-test

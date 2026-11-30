@@ -2595,7 +2595,7 @@
             (reset! seen ::unset)
             (with-redefs-fn {#'state/transcript-page
                              (fn [_sid opts]
-                               (reset! seen opts)
+                               (reset! seen (select-keys opts [:limit :offset :iteration-limit]))
                                {:turns [] :total 0 :offset 0 :has-more false})}
               #(let [r (#'transcripts-api/transcript-handler (q qs))] [(:status r) @seen])))]
 

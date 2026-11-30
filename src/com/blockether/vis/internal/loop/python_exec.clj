@@ -864,14 +864,7 @@
    invocation, and forms without side effects re-run cheaply enough
    that caching them is not worth the correctness footgun."
   [environment code & {:keys [timeout-ms tool-event-fn]}]
-  ;; A subagent file grant changed the OS policy of this session. A built worker keeps its
-  ;; launch policy, so it restarts here and restores the saved helpers.
-  (when (and (process-jail/take-stale-worker! (:session-id environment))
-             (:python-sandbox-factory environment)
-             (env/sandbox-if-built environment))
-    (some-> (:python-context-retired-atom environment)
-            (reset! true))
-    (env/renew-python-sandbox! environment))
+  (env/refresh-worker-grant! environment)
   ;; Running a block is exactly what a sandbox is FOR, so this is the ask that
   ;; builds one on a session whose first turn executes code.
   (let [python-context

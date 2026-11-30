@@ -329,6 +329,100 @@
                 (expect (= (repeat 6 "view.patch")
                            (mapv #(get % "type") (state/events-since sid 0)))))))))))
 
+(defdescribe journal-receipt-handoff-test
+  (it "allows same-session replay while the append waits for its journal receipt"
+      (with-replay
+        (fn [sid _]
+          (let [receipt (promise)
+                replayed (atom nil)]
+            (with-redefs [journal/publish! (fn [& _] receipt)
+                          journal/await-write! (fn [done]
+                                                 (expect (identical? receipt done))
+                                                 (expect (not (Thread/holdsLock (store/lock-for sid))))
+                                                 (reset! replayed (state/events-page sid 0 :full))
+                                                 true)]
+              (state/append-event! sid "block.output" {:output "stored"}))
+            (expect (= ["stored"] (mapv #(get % "output") (:events @replayed)))))))))
+
+(defdescribe replay-cursor-property-test
+  (it "returns complete pages or a repair marker for generated cursor histories"
+      (with-replay
+        (fn [sid _]
+          (doseq [cap [2 4]
+                  page-size [1 2]
+                  cursor [0 1 3 9]
+                  mode [:intact :failed-write :failed-read :reused-cursor]
+                  sparse? [false true]
+                  :when (or sparse? (not (#{1 3} cursor)))]
+            (#'state/drop-session! sid)
+            (with-redefs-fn {#'state/EVENT_RING_MAX (delay cap)
+                             #'journal/journal-high-water-seq (constantly 0)}
+              (fn []
+                (let [ids (if sparse? [1 3 5 7] [1 2 3 4])
+                      append! (fn [text]
+                                (state/append-event! sid "block.output" {:output text}))]
+                  (doseq [id (range 1 (inc (peek ids)))]
+                    (if (some #{id} ids)
+                      (append! "old")
+                      (state/append-event! sid "notification" {} {:store? false})))
+                  (let [lost (take (- (count ids) cap) ids)
+                        floor (or (last lost) 0)
+                        through (peek ids)
+                        retained (vec (drop (count lost) ids))
+                        load-ids (atom [])
+                        read-event store/read-event
+                        poll #(state/events-page sid % :full)]
+                    (case mode
+                      :failed-write
+                      (with-redefs [store/write-event! #(assoc % ::store/missing? true)]
+                        (append! "lost"))
+
+                      :reused-cursor
+                      (let [{:keys [descriptors through]}
+                            (with-redefs [journal/hydrate! (fn [& _] (append! "at registration"))]
+                              (state/subscribe-replay! sid "sink" (fn [_]) floor :full))]
+                        (expect (= (inc (peek ids)) through))
+                        (expect (= "at registration" (get (store/read-event (peek descriptors)) "output")))
+                        (#'state/drop-session! sid)
+                        (dotimes [_ through]
+                          (append! "new"))
+                        (expect (try (state/read-replay-page! sid descriptors)
+                                     false
+                                     (catch clojure.lang.ExceptionInfo e
+                                       (= ::state/replay-unavailable (:type (ex-data e)))))))
+
+                      nil)
+                    (when-not (= mode :reused-cursor)
+                      (binding [state/*replay-page-count* page-size]
+                        (with-redefs [store/read-event (fn [d]
+                                                         (swap! load-ids conj (get d "seq"))
+                                                         (if (= mode :failed-read)
+                                                           (throw (java.io.IOException. "unreadable"))
+                                                           (read-event d)))]
+                          (let [through (if (= mode :failed-write) (inc through) through)
+                                floor (if (= mode :failed-write) through floor)]
+                            (loop [at cursor]
+                              (let [wanted (filterv #(< at %) retained)
+                                    ahead? (> at through)
+                                    below? (< at floor)
+                                    page (vec (take page-size wanted))
+                                    corrupt? (and (not ahead?) (not below?)
+                                                  (= mode :failed-read) (seq page))
+                                    gap (cond ahead? through below? floor corrupt? through)
+                                    {:keys [events cursor]} (poll at)]
+                                (if gap
+                                  (do (expect (= [[gap "event.elided"]]
+                                                 (mapv (juxt #(get % "seq") #(get % "type")) events)))
+                                      (expect (= gap cursor))
+                                      (expect (= (if corrupt? [(first page)] []) @load-ids)))
+                                  (do (expect (= page (mapv #(get % "seq") events) @load-ids))
+                                      (expect (= (if (< (count page) (count wanted))
+                                                   (peek page) through)
+                                                 cursor))
+                                      (reset! load-ids [])
+                                      (when (< cursor through)
+                                        (recur cursor)))))))))))))))))))
+
 (defdescribe bounded-replay-page-test
   (it "pages Task settlements by bytes and count before loading bodies"
       (with-replay

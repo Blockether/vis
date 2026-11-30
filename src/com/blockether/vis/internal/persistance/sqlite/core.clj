@@ -4741,6 +4741,10 @@
                                :status (normalize-status (or status :running))
                                :created_at now}]})
           (store-turn-attachments! tx-info (str soul-id) attachments now)
+          (when session-turn-id
+            ;; A queued launch remains recoverable until this transaction commits.
+            (execute! tx-info {:delete-from :gateway_pending_turn
+                               :where [:and [:= :turn_id (str soul-id)] [:= :kind "queued"]]}))
           soul-id)))))
 
 (defn- row->attachment
@@ -4924,7 +4928,7 @@
    :sent-receipts [...] :owner {:owner_pid :owner_started_at}}`, with `:turns`
    in queue order. Store sent receipts in this transaction. Parked rows stay.
    Runtime objects in a payload become `{:vis/ref :expr}`."
-  [db-info session-id {:keys [turns hold owner sent-receipts]}]
+  [db-info session-id {:keys [turns hold owner sent-receipts claimed-turn-id]}]
   (when (and (ds db-info) session-id)
     (let [sid
           (->ref session-id)
@@ -4940,15 +4944,21 @@
           (execute! tx
                     {:delete-from :gateway_pending_turn
                      :where [:and [:= :session_id sid] [:= :kind "queued"]]})
-          (when (seq turns)
-            (execute! tx
+          ;; Skip a stale registry claim after the canonical admission commits.
+          (let [turns (if (and claimed-turn-id
+                               (query-one! tx {:select [:id] :from :session_turn_soul
+                                               :where [:= :id claimed-turn-id]}))
+                        (remove #(= claimed-turn-id (:turn-id %)) turns)
+                        turns)]
+            (when (seq turns)
+              (execute! tx
                       {:insert-into :gateway_pending_turn
                        :values (vec (map-indexed (fn [i turn]
                                                    (pending-turn-row sid "queued" i turn owner at))
                                                  turns))
                        :on-conflict [:turn_id]
                        :do-update-set [:session_id :kind :position :payload :owner_pid
-                                       :owner_started_at :updated_at]}))
+                                       :owner_started_at :updated_at]})))
           (if hold
             (execute! tx
                       {:insert-into :gateway_queue_hold
@@ -6100,6 +6110,34 @@
                                    (dissoc :left-join)))))
         []))
     []))
+
+(def ^:private session-turn-chain-sql
+  (str "WITH RECURSIVE chain(id, parent_state_id, depth) AS ("
+       "SELECT id, parent_state_id, 0 FROM session_state WHERE id = (" latest-state-id-sql ") "
+       "UNION ALL SELECT s.id, s.parent_state_id, c.depth + 1 "
+       "FROM chain c JOIN session_state s ON s.id = c.parent_state_id) "))
+
+(defn db-session-turn-window
+  "Select only the turn IDs in an oldest-first display window, with its total and offset."
+  [db-info session-id limit offset]
+  (if (and (ds db-info) session-id)
+    (let [sid (->ref session-id)
+          rows (query-sql!
+                 db-info
+                 [(str session-turn-chain-sql
+                       ", ordered AS (SELECT q.id, ROW_NUMBER() OVER "
+                       "(ORDER BY c.depth DESC, q.position, q.created_at) - 1 AS ordinal "
+                       "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
+                       "WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id = q.id)), "
+                       "total(n) AS (SELECT COUNT(*) FROM ordered), "
+                       "bounds(n, start, lim) AS (SELECT n, "
+                       "COALESCE(MIN(MAX(0, ?), n), MAX(0, n - MAX(0, ?))), MIN(n, MAX(0, ?)) FROM total) "
+                       "SELECT bounds.n, bounds.start, ordered.id FROM bounds LEFT JOIN ordered "
+                       "ON ordinal >= start AND ordinal < start + lim ORDER BY ordinal")
+                  sid sid offset limit limit])]
+      {:total (:n (first rows)) :offset (:start (first rows))
+       :turns (into [] (keep (fn [row] (when-let [id (:id row)] {:id (->uuid id)}))) rows)})
+    {:total 0 :offset 0 :turns []}))
 
 (defn db-read-session-turn
   "Read one latest canonical turn belonging to the session's state chain, or nil.
@@ -8067,6 +8105,28 @@
                     "AND i.input_tokens > 0 ORDER BY i.position DESC LIMIT 1") turn-id turn-id]))]
 
       (when row {:position (:position row) :input-tokens (long (:input_tokens row))}))))
+
+(defn db-previous-session-request-usage
+  "Find the newest positive input count in the latest turn states of the active chain."
+  [db-info session-id current-turn-id]
+  (when (and (ds db-info) session-id)
+    (let [sid (->ref session-id)]
+      (when-let [row
+                 (first (query-sql!
+                          db-info
+                          [(str session-turn-chain-sql
+                                "SELECT q.id, q.position, i.position AS iteration, i.input_tokens "
+                                "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
+                                "JOIN session_turn_state s ON s.session_turn_soul_id = q.id "
+                                "JOIN session_turn_iteration i ON i.session_turn_state_id = s.id "
+                                "WHERE q.id <> ? AND i.input_tokens > 0 AND s.version = "
+                                "(SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = q.id) "
+                                "ORDER BY c.depth ASC, q.position DESC, q.created_at DESC, i.position DESC LIMIT 1")
+                           sid sid (str current-turn-id)]))]
+        {:last-request-tokens (long (:input_tokens row))
+         :last-request-turn-id (->uuid (:id row))
+         :last-request-turn-position (:position row)
+         :last-request-iteration (:iteration row)}))))
 
 (defn db-latest-turn-prose
   "The newest nonblank assistant prose in the latest state of turn `session-turn-id`, or nil.

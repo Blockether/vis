@@ -991,7 +991,27 @@
              ;; `native-producer-identity-test` guards the linked image; this guards the
              ;; contract.
              (it "stamps the RUNNING process's pid"
-                 (expect (= (.pid (java.lang.ProcessHandle/current)) (journal/producer-pid))))
-             (it "builds the self marker from this process's own producer id"
-                 (expect (= (str "\"_producer\":\"" (journal/producer-id) "\"")
-                            @(var-get #'journal/self-marker)))))
+                 (expect (= (.pid (java.lang.ProcessHandle/current)) (journal/producer-pid)))))
+
+(defdescribe write-receipt-test
+  (it "reports a failed write and keeps a newer turn live after a late terminal"
+      (with-temp-journal
+        (fn [_ _]
+          (let [sid (str (random-uuid))
+                event (fn [n type tid] {"seq" n "type" type "turn_id" tid "session_id" sid})]
+            (expect (true? (journal/publish! sid (event 1 "turn.started" "new"))))
+            (with-redefs [wire/canonical-json-str (fn [_] (throw (java.io.IOException. "encode failed")))]
+              (expect (false? (journal/publish! sid (event 2 "turn.failed" "old")))))
+            (expect (= "new" (journal/live-turn-id sid)))
+            (expect (true? (journal/publish! sid (event 3 "turn.completed" "old"))))
+            (expect (= "new" (journal/live-turn-id sid)))
+            (expect (= 3 (journal/journal-high-water-seq sid)))))))
+  (it "uses the maximum complete sequence across producers and preserves the sidecar floor"
+      (with-temp-journal
+        (fn [_ write!]
+          (let [sid "partial-line"]
+            (write! sid [{"seq" 20 "_producer" "a"} {"seq" 10 "_producer" "b"}])
+            (spit (#'journal/session-file sid) "{\"seq\":30}" :append true)
+            (expect (= 20 (journal/journal-high-water-seq sid)))
+            (spit (#'journal/floor-file sid) "25")
+            (expect (= 25 (journal/journal-high-water-seq sid))))))))

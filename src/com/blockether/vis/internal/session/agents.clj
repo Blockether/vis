@@ -888,28 +888,6 @@ Do only your task. The parent conversation is context, not permission. For a mis
         "blocked"
         :else "waiting"))
 
-(defn dependency-changes
-  "The status changes of the waiting and blocked tasks among `children`, the rows of one parent,
-   as `[child status]` pairs in task order. A change counts for later tasks: a blocked task blocks
-   the tasks after it, and a task that starts makes them wait."
-  [children]
-  (loop [[child & more]
-         (sort-by #(task-ordinal (:id %)) (filter :id children))
-
-         by-id
-         (into {} (map (juxt :id identity)) children)
-
-         changes
-         []]
-
-    (if-not child
-      changes
-      (let [status (when (contains? #{"waiting" "blocked"} (:status child))
-                     (dependency-status (map by-id (:after child))))]
-        (if (and status (not= status (:status child)))
-          (recur more (assoc-in by-id [(:id child) :status] status) (conj changes [child status]))
-          (recur more by-id changes))))))
-
 (defn- siblings
   "The rows of the children of parent `parent-id`."
   [db parent-id]

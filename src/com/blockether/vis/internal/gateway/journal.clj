@@ -32,7 +32,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
-  (:import [java.io File RandomAccessFile]
+  (:import [java.io ByteArrayOutputStream File RandomAccessFile]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files LinkOption Path]
            [java.nio.file.attribute FileAttribute]
@@ -168,6 +168,26 @@
 
 (defn- live-file ^File [sid] (.toFile (.resolve (live-dir) (str sid ".json"))))
 
+(declare with-interrupt-restored)
+
+(defonce ^:private live-lock (Object.))
+
+(defn- update-live-file!
+  "Serialize liveness marker changes across processes. Use a stable lock file."
+  [f]
+  (with-interrupt-restored
+    (fn []
+      (locking live-lock
+        (let [dir (live-dir)]
+          (Files/createDirectories dir (make-array FileAttribute 0))
+          (with-open [file (RandomAccessFile. (.toFile (.resolve dir "markers.lock")) "rw")
+                      _lock (.lock (.getChannel file))]
+            (f)))))
+    (constantly nil)))
+
+(defn- live-marker [^File f]
+  (try (when (.isFile f) (wire/parse-json (slurp f))) (catch Exception _ nil)))
+
 (defonce ^:private live-cache (atom {}))
 
 (defn- invalidate-live-cache! [] (reset! live-cache {}) nil)
@@ -184,14 +204,14 @@
            {}
            (reduce (fn [acc ^File f]
                      (let [marker (when (str/ends-with? (.getName f) ".json")
-                                    (try (wire/parse-json (slurp f)) (catch Throwable _ nil)))
+                                    (live-marker f))
                            sid (get marker "session_id")
                            tid (get marker "turn_id")
                            pid (get marker "pid")]
 
                        (cond (nil? marker) acc
                              (and sid tid pid (producer-alive? pid)) (assoc acc (str sid) (str tid))
-                             :else (do (.delete f) acc))))
+                             :else (do (update-live-file! #(when (= marker (live-marker f)) (.delete f))) acc))))
                    {}
                    (or (.listFiles dir) (make-array File 0)))))
        (catch Throwable t (tel/log! :debug ["gateway-journal: live scan failed" (ex-message t)]) {})))
@@ -214,28 +234,35 @@
   (get (live-turns) (str sid)))
 
 (defn- mark-live!
-  "Announce that `turn-id` is in flight for `sid` in THIS process. Never throws."
-  [sid turn-id]
-  (try (let [dir (live-dir)]
-         (when-not (Files/exists dir (make-array LinkOption 0))
-           (Files/createDirectories dir (make-array FileAttribute 0)))
-         (spit (live-file sid)
-               (wire/json-str {"schema" 1
-                               "session_id" (str sid)
-                               "turn_id" (str turn-id)
-                               "pid" (producer-pid)
-                               "started_at" (util/now-ms)}))
-         (invalidate-live-cache!))
+  "Announce that `event` started a turn for `sid` in this process."
+  [sid event]
+  (try (update-live-file!
+         #(spit (live-file sid)
+                (wire/json-str {"schema" 1
+                                "session_id" (str sid)
+                                "turn_id" (str (get event "turn_id"))
+                                "seq" (get event "seq")
+                                "pid" (producer-pid)
+                                "started_at" (util/now-ms)})))
+       (invalidate-live-cache!)
        (catch Throwable t (tel/log! :debug ["gateway-journal: live mark failed" (ex-message t)])))
   nil)
 
 (defn- clear-live!
-  "Retract `sid`'s liveness marker: its turn reached a terminal. Never throws."
-  [sid]
-  (try (.delete (live-file sid))
-       (invalidate-live-cache!)
-       (catch Throwable t (tel/log! :debug ["gateway-journal: live clear failed" (ex-message t)])))
-  nil)
+  "Retract `sid`'s liveness marker. Return true if no newer owner blocks the retract."
+  ([sid] (clear-live! sid (constantly true)))
+  ([sid remove?]
+   (try (let [cleared? (update-live-file!
+                         #(let [file (live-file sid)
+                                marker (live-marker file)]
+                            (when (or (nil? marker) (remove? marker))
+                              (.delete file)
+                              true)))]
+          (when cleared? (invalidate-live-cache!))
+          cleared?)
+        (catch Throwable t
+          (tel/log! :debug ["gateway-journal: live clear failed" (ex-message t)])
+          false))))
 
 ;; Fleet human-input index
 
@@ -911,8 +938,19 @@
   (clear-raised-waiting! sid)
   nil)
 
+(defn- retract-terminal!
+  [sid event]
+  (when (clear-live! sid
+                     (fn [marker]
+                       (let [pid (get marker "pid")]
+                         (and (= (get event "turn_id") (get marker "turn_id"))
+                              (if (= pid (producer-pid))
+                                (<= (long (get marker "seq" 0)) (long (get event "seq" 0)))
+                                (not (producer-alive? pid)))))))
+    (clear-raised-waiting! sid)))
+
 (defn- write-event!
-  "Write one already-shaped (canonical string-keyed) event to the shared\n   journal. Runs ONLY on the single FIFO writer thread — that, not a lock, is\n   what serializes writes (`session-file` hands back a FRESH File per call, so\n   `locking` it would take a brand-new monitor every time and guard nothing).\n   Never throws."
+  "Write one already-shaped (canonical string-keyed) event to the shared\n   journal. Runs ONLY on the single FIFO writer thread — that, not a lock, is\n   what serializes writes (`session-file` hands back a FRESH File per call, so\n   `locking` it would take a brand-new monitor every time and guard nothing).\n   Returns true after append and close, or false on failure."
   [sid event {:keys [store? truncate?]}]
   (try (ensure-dir!)
        (let [f
@@ -963,10 +1001,7 @@
        ;; only one no terminal event will ever announce (see `waiting-dir`).
        (case (str (get event "type"))
          "turn.started"
-         (mark-live! sid (get event "turn_id"))
-
-         ("turn.completed" "turn.failed" "turn.cancelled")
-         (retract-live! sid)
+         (mark-live! sid event)
 
          "view.open"
          (when (= "input" (get event "kind")) (mark-waiting! sid (get event "view")))
@@ -975,12 +1010,14 @@
          (when (= "input" (get event "kind")) (clear-waiting! sid (get event "view_id")))
 
          nil)
+       true
        (catch Throwable t
          (tel/log! (if store? :warn :debug)
-                   ["gateway-journal: journal write failed" (str sid) (get event "type")
-                    (ex-message t)])
-         nil))
-  nil)
+                   ["gateway-journal: journal write failed" (str sid) (get event "type") (ex-message t)])
+         false)
+       (finally
+         (when (contains? terminal-event-types (get event "type"))
+           (retract-terminal! sid event)))))
 
 (defn- spawn-writer-thread!
   "Create, mark daemon and START the journal writer thread, returning it. Seam:
@@ -991,9 +1028,11 @@
                      (while (not (Thread/interrupted))
                        (try (let [{:keys [sid event opts done floor]} (.take ^ArrayBlockingQueue
                                                                              writer-queue)]
-                              (if floor (write-floor! sid floor) (write-event! sid event opts))
-                              (when done (deliver done true)))
-                            (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+                              (if floor
+                                 (write-floor! sid floor)
+                                 (let [written? (write-event! sid event opts)]
+                                   (when done (deliver done (true? written?))))))
+                             (catch InterruptedException _ (.interrupt (Thread/currentThread)))
                             (catch Throwable t
                               (tel/log! :debug ["gateway-journal: writer failed" (ex-message t)])))))
                    "gateway-journal-writer")]
@@ -1031,83 +1070,56 @@
    can lower the ceiling it is proving, instead of paying it twice per case."
   5000)
 
+(defn- with-interrupt-restored
+  "Let a cancelled producer hand off its terminal, then restore the cancellation."
+  [f on-interrupt]
+  (let [interrupted? (volatile! (Thread/interrupted))]
+    (try (f)
+         (catch InterruptedException _
+           (vreset! interrupted? true)
+           (on-interrupt))
+         (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+
 (defn- enqueue-write!
   [sid event {:keys [store?] :as opts}]
   (start-writer!)
-  (if store?
-    ;; Durable events are correctness boundaries (turn.started/completed/failed,
-    ;; queue mutations, titles). Put them behind any already-enqueued transient
-    ;; deltas and wait, so the file is ordered and tests/hydration see them.
-    ;; They are also the writes a CANCELLED turn lands from the very thread
-    ;; `cancel!` interrupted (`Future.cancel(true)`): a Responses WebSocket cancel
-    ;; reaches this hand-off with that flag still armed, and both the bounded
-    ;; offer and the acknowledgement wait are interruptible, so the hand-off threw
-    ;; at once and the terminal - the ONE write that retracts the liveness marker -
-    ;; was lost: every client kept re-adopting a turn that had already ended. Park
-    ;; the flag for the hand-off and hand it back afterwards: the cancellation
-    ;; belongs to the producer's next blocking call, never to the journal.
-    (let [done
-          (promise)
+  (let [done (when store? (promise))
+        item {:sid sid :event event :opts opts :done done}
+        offered? (if store?
+                   (with-interrupt-restored
+                     #(.offer ^ArrayBlockingQueue writer-queue item durable-write-timeout-ms TimeUnit/MILLISECONDS)
+                     #(.offer ^ArrayBlockingQueue writer-queue item))
+                   (.offer ^ArrayBlockingQueue writer-queue item))]
+    (when-not offered?
+      (tel/log! (if store? :warn :debug)
+                ["gateway-journal: writer queue full" (str sid) (get event "type")]))
+    (when (and offered? done) done)))
 
-          item
-          {:sid sid :event event :opts opts :done done}
-
-          enqueued?
-          (volatile! false)
-
-          interrupted?
-          (volatile! (Thread/interrupted))]
-
-      (try
-        ;; Bounded: never park a turn/provider thread forever on a wedged writer.
-        (if (.offer ^ArrayBlockingQueue writer-queue
-                    item
-                    durable-write-timeout-ms
-                    TimeUnit/MILLISECONDS)
-          (do (vreset! enqueued? true) (deref done durable-write-timeout-ms false))
-          (tel/log! :warn
-                    ["gateway-journal: dropped durable event; writer queue wedged" (str sid)
-                     (get event "type")]))
-        ;; An interrupt ARRIVING mid-wait gives up only the acknowledgement: a line
-        ;; the writer already owns still lands, and one not yet handed over gets a
-        ;; last non-blocking offer instead of vanishing.
-        (catch InterruptedException _
-          (vreset! interrupted? true)
-          (when-not @enqueued? (.offer ^ArrayBlockingQueue writer-queue item)))
-        (finally (when @interrupted? (.interrupt (Thread/currentThread)))))
-      nil)
-    ;; Transient deltas are live hints. Never block provider/input threads on disk;
-    ;; if the queue is saturated, sibling processes will catch the final canonical
-    ;; text from the durable completion event instead of making the active TUI stutter.
-    (when-not (.offer ^ArrayBlockingQueue writer-queue {:sid sid :event event :opts opts})
-      (tel/log! :debug ["gateway-journal: dropped transient event; writer queue full" (:type event)])))
-  nil)
+(defn await-write!
+  "Return true only when the writer confirms append and close. This is not an fsync."
+  [done]
+  (if done
+    (with-interrupt-restored #(deref done durable-write-timeout-ms false) (constantly false))
+    false))
 
 (defn publish!
-  "Append one locally-produced `event` to the shared journal for `sid`.
-   `truncate?` (true on `turn.started`) resets the file first, bounding it
-   to the current turn. Never throws. Transient (`store? false`) live deltas are
-   queued to a writer thread so ndjson I/O cannot stall the gateway hot path;
-   durable events are flushed before this fn returns."
+  "Queue an event for the single FIFO writer. Stored events return a write result,
+   or a receipt when `defer-receipt?` is set. Wait for that receipt outside the event lock."
   ([sid event] (publish! sid event {:store? true}))
-  ([sid event {:keys [store?] :as opts}]
-   (try
-     ;; Lazily start the tailer/writer on first publish so the native binary
-     ;; (whose ns-load ran at BUILD time, where started threads can't be baked
-     ;; into the image heap) still gets live runtime workers. Idempotent.
-     (start!)
-     (enqueue-write! sid event (assoc opts :store? store?))
-     (catch Throwable t
-       (tel/log! :warn
-                 ["gateway-journal: publish enqueue failed" (str sid) (get event "type")
-                  (ex-message t)])
-       nil))
-   ;; A terminal retracts the marker HERE, on the producer, not only from the
-   ;; writer thread once the line lands: a durable write that was dropped or
-   ;; failed (wedged queue, I/O error) used to leave the marker behind, and
-   ;; every session header then reported the ended turn as running forever.
-   (when (contains? terminal-event-types (str (get event "type"))) (retract-live! sid))
-   nil))
+  ([sid event {:keys [store? defer-receipt?] :as opts}]
+   (let [done (try (start!)
+                   (enqueue-write! sid event opts)
+                   (catch Throwable t
+                     (tel/log! :warn
+                               ["gateway-journal: publish enqueue failed" (str sid) (get event "type")
+                                (ex-message t)])
+                     nil))]
+     ;; Retract even when the write cannot land. A delayed terminal must not
+     ;; retract the live marker of a replacement turn.
+     (when (contains? terminal-event-types (get event "type"))
+       (retract-terminal! sid event))
+     (when store?
+       (if defer-receipt? (or done false) (await-write! done))))))
 
 (defn note-unjournaled!
   "Keep `sid`'s restart seq above `seq`, an event that is never journaled.
@@ -1330,6 +1342,33 @@
               (set-tail! sid (+ off (long consumed)) head')
               @foreign?)))))))
 
+(defn- complete-line-high-water
+  "Scan a fixed prefix of the journal. Ignore the last line unless it ends in LF."
+  [^File file floor]
+  (with-open [raf (RandomAccessFile. file "r")]
+    (let [buf (byte-array 8192)
+          line (ByteArrayOutputStream.)]
+      (loop [left (.length raf) high (long floor)]
+        (if (zero? left)
+          high
+          (let [n (.read raf buf 0 (int (min left (alength buf))))]
+            (if (neg? n)
+              high
+              (let [high (loop [i 0 start 0 high high]
+                           (cond
+                             (= i n)
+                             (do (.write line buf start (- i start)) high)
+
+                             (== 10 (aget buf i))
+                             (do (.write line buf start (- i start))
+                                 (let [row (wire/parse-json (.toString line StandardCharsets/UTF_8))
+                                       seq (get row "seq")]
+                                   (.reset line)
+                                   (recur (inc i) (inc i) (if (integer? seq) (max high (long seq)) high))))
+
+                             :else (recur (inc i) start high)))]
+                (recur (- left n) high)))))))))
+
 (defn journal-high-water-seq
   "Highest `\"seq\"` persisted in `sid`'s journal file, or 0 when there is none.
 
@@ -1342,17 +1381,12 @@
    client already saw. The seq floor covers the events that skip the journal.
    Never throws."
   [sid]
-  (try
-    (let [f (session-file sid)]
-      (max (long (read-floor sid))
-           (if (.exists f)
-             (->> (str/split-lines (slurp f))
-                  (remove str/blank?)
-                  (keep wire/parse-json)
-                  (map #(long (or (get % "seq") 0)))
-                  (reduce max 0))
-             0)))
-    (catch Throwable t (tel/log! :debug ["gateway-journal: high-water read failed" (ex-message t)]) 0)))
+  (let [floor (long (read-floor sid))]
+    (try (let [f (session-file sid)]
+           (if (.isFile f) (complete-line-high-water f floor) floor))
+         (catch Throwable t
+           (tel/log! :debug ["gateway-journal: high-water read failed" (ex-message t)])
+           floor))))
 
 (defn hydrate!
   "Replay a session's CURRENT journal into this process's registry NOW, so a

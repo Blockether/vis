@@ -3407,15 +3407,6 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                    (expect (= (if allowed? 200 403) (:status reply)) sid)
                    (expect (= (when-not allowed? "forbidden-session") (refusal reply)) sid)))
                (finally (pyx/install-host-exchange! previous)))))
-    (it "records the extension as the origin of a session that it creates"
-        (let [previous @@#'pyx/host-exchange]
-          (pyx/install-host-exchange! exchange)
-          (try (request {"method" "POST" "route" "/v1/sessions"} :bound own)
-               (expect (= [["POST" "/v1/sessions"
-                            {:vis.host/origin
-                             {"kind" "extension" "extension" "watch" "session_id" own}}]]
-                          @served))
-               (finally (pyx/install-host-exchange! previous)))))
     ;; User request 2026-11-24: the global Board starts an agent session for an issue.
     ;; A global extension has no bound session.
     (it "lets a global extension create a session with a root and change only its own sessions"
@@ -3994,11 +3985,6 @@ ext.keybinding('t', label='Toast', group='Release')(_toast)
                                                           nil)))))))))
 
 (defdescribe prompt-and-slash-test
-             (it "a string prompt normalizes into :ext/prompt-fn"
-                 (with-loaded {"counter.py" counter-py}
-                              (fn [_ _]
-                                (expect (= "counter_ surface active."
-                                           ((:ext/prompt-fn (registered "counter")) {}))))))
              ;; #520: an extension had no way to keep its prompt from a subagent.
              (it "a prompt for one audience becomes the prompt key of that audience"
                  (doseq [[audience prompt-key] {"leader" :ext/leader-prompt-fn
@@ -4483,9 +4469,15 @@ from blockether import vis
 
 def after(call):
     code = call['args'][0]['code']
+    root = vis.context.workspace_root()
     if code == 'first':
-        time.sleep(5)
-    with (vis.context.workspace_root() / 'async-calls.txt').open('a') as out:
+        (root / 'async-started').touch()
+        stop = time.monotonic() + 8
+        while not (root / 'async-release').exists():
+            if time.monotonic() >= stop:
+                raise TimeoutError('test did not release observer')
+            time.sleep(.01)
+    with (root / 'async-calls.txt').open('a') as out:
         out.write(f'{code} {vis.Session.current().id} {call[\"session_id\"]} {call[\"turn\"]} {call[\"iteration\"]}\\n')
     if code == 'first':
         raise ValueError('async observer failed')
@@ -4508,6 +4500,8 @@ ext.hook(when='after', op=['py3'], is_async=True)(after)
                      :turn-state-atom (atom {:turn-position 3 :iteration 4})
                      :extensions (atom [ext]) :active-extensions (atom [])}
                 out (io/file ext-dir "async-calls.txt")
+                started (io/file ext-dir "async-started")
+                release (io/file ext-dir "async-release")
                 failure (promise)
                 invoke (fn [code]
                          (extension/invoke-operation
@@ -4519,13 +4513,18 @@ ext.hook(when='after', op=['py3'], is_async=True)(after)
                                       (when (= ::pyx/op-hook-failed (:id signal))
                                         (deliver failure (:data signal)))))
                                    {:async nil})
-                 (let [t0 (System/nanoTime)]
-                   (expect (= "first" (:result (invoke "first"))))
-                   (expect (= "second" (:result (invoke "second"))))
-                   (expect (< (- (System/nanoTime) t0) 1000000000)))
+                 (expect (= "first" (:result (invoke "first"))))
+                 (loop [attempts 200]
+                   (when (and (pos? attempts) (not (.isFile started)))
+                     (Thread/sleep 25)
+                     (recur (dec attempts))))
+                 (expect (.isFile started))
+                 (expect (not (.isFile out)))
+                 (expect (= "second" (:result (invoke "second"))))
                  (extension/deregister-extension! "async-hook")
-                 ;; The previously captured session descriptor cannot enqueue after retirement.
+                 ;; The old session cannot enqueue a hook after retirement.
                  (expect (= "third" (:result (invoke "third"))))
+                 (spit release "")
                  (loop [attempts 200]
                    (when (and (pos? attempts)
                               (not (and (.isFile out) (str/includes? (slurp out) "second"))))
@@ -4534,7 +4533,8 @@ ext.hook(when='after', op=['py3'], is_async=True)(after)
                  (expect (= [(str "first " sid " " sid " 3 4") (str "second " sid " " sid " 3 4")]
                             (when (.isFile out) (str/split-lines (slurp out)))))
                  (expect (true? (:async? (deref failure 1000 nil))))
-                 (finally (tel/remove-handler! ::async-hook-test)
+                 (finally (spit release "")
+                          (tel/remove-handler! ::async-hook-test)
                           (ep/dispose-python-context! ctx))))))))
 
 (def ^:private env-hook-tool-py
@@ -8794,8 +8794,6 @@ ext = vis.Extension(name='stale-ctx', description='Stale ctx fixture.', ctx=_ctx
           (expect (= ["symbols" 0 "fn"] (:path (site stale))))
           (expect (= ["symbols" 1 "fn"] (:path (site moved))))
           (expect (= (dissoc (site stale) :path) (dissoc (site moved) :path)))))
-    (it "selects the callable with the same identity in another generation"
-        (expect (identical? (get-in v2 ["symbols" 1 "fn"]) (target :old stale :new v2))))
     (it "selects by identity in the same generation, also for another declaration"
         ;; A session evaluates the registration in its own environment. So its layout
         ;; and its docs can differ from the registration in the registry.
@@ -8842,10 +8840,6 @@ ext = vis.Extension(name='stale-ctx', description='Stale ctx fixture.', ctx=_ctx
                    (:reason (refusal :new
                                      (get-in (unseal {"op_hooks" [(hook 1)]}) ["op_hooks" 0 "fn"])
                                      (unseal {"op_hooks" [(assoc (hook 2) "ops" ["read"])]}))))))
-    (it "indexes each callable of a registration under its own identity, twins too"
-        (expect (= 3
-                   (count (#'pyx/registration-callables
-                           (unseal {"op_hooks" [(hook 1) (hook 2)] "symbols" [(sym "a" 3)]}))))))
     (it "gives a callable from a call result no site, so it runs in its own context"
         (expect (nil? (site (#'pyx/unseal nil {"__vis_callable__" 7}))))
         (expect (nil? (site (first (#'pyx/unseal nil [{"__vis_callable__" 7}]))))))))

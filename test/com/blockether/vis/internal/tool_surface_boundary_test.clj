@@ -17,7 +17,8 @@
    boundary does. A tool that legitimately FAILS here (no MCP server, no session
    DB) is not a boundary bug and is reported as such; only a boundary violation
    fails the test."
-  (:require [com.blockether.vis.internal.python.env :as env-python]
+  (:require [com.blockether.vis.internal.foundation.environment.core :as env-core]
+            [com.blockether.vis.internal.python.env :as env-python]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [lazytest.core :refer [defdescribe expect it]]))
@@ -92,6 +93,16 @@
                      (expect (not= :boundary-violation status) (str sym " -> " v))
                      (when (and (= :ok status) (map? v))
                        (expect (every? string? (keys v)) (str sym " top-level keys"))))))
+             (it "hands Python string-keyed payloads for every environment symbol"
+                 (expect (seq env-core/environment-symbols))
+                 (doseq [entry env-core/environment-symbols]
+                   (let [sym (:ext.symbol/symbol entry)
+                         envelope ((:ext.symbol/fn entry))
+                         [status view] (crossing (constantly (:result envelope)))]
+                     (expect (:success? envelope) (str sym " envelope must succeed"))
+                     (expect (= :ok status) (str sym " -> " view))
+                     (expect (map? view) (str sym " must return a dict"))
+                     (expect (every? string? (keys view)) (str sym " top-level keys")))))
              (it "hands Python a string-keyed `session` context from every extension"
                  (doseq [[id f] (ctx-fns)]
                    (let [[status v] (crossing #(f (probe-env)))]

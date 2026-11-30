@@ -87,6 +87,74 @@
              (finally (fs/delete-tree dir))))))
 
 (defdescribe
+  migration-semantic-verification-test
+  (it
+    "reports all row invariants that foreign keys do not check"
+    (let [dir (fs/create-temp-dir {:prefix "vis-migration-verification-"})
+          locations ["db/sqlite/migration"]
+          ds (doto (SQLiteDataSource.)
+               (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))]
+      (try (migration/migrate! ds locations {:verify? true})
+           (with-open [conn (jdbc/get-connection ds)]
+             (jdbc/execute! conn ["PRAGMA foreign_keys = ON"])
+             (doseq [sql ["INSERT INTO project (id, owner_id, name, created_at) VALUES ('p1', 'local', 'One', 0), ('p2', 'local', 'Two', 0)"
+                          "INSERT INTO session_group (id, project_id, name, color, created_at) VALUES ('g2', 'p2', 'Group', 'blue', 0)"
+                          "INSERT INTO session_soul (id, project_id, group_id, created_at, claimed_at) VALUES ('s', 'p1', 'g2', 0, 0)"
+                          "INSERT INTO workspace (id, repo_id, root, created_at) VALUES ('w', 'repo', '/', 0), ('w2', 'repo', '/tmp', 0)"
+                          "INSERT INTO session_state (id, session_soul_id, parent_state_id, workspace_id, version, created_at) VALUES ('st', 's', 'st', 'w', 0, 0)"
+                          "INSERT INTO session_state (id, session_soul_id, parent_state_id, workspace_id, version, created_at) VALUES ('head', 's', 'st', 'w2', 1, 0)"
+                          "INSERT INTO session_turn_soul (id, session_state_id, position, created_at) VALUES ('t1', 'st', 1, 0), ('t2', 'st', 2, 0), ('t3', 'st', 3, 0)"
+                          "INSERT INTO session_turn_state (id, session_turn_soul_id, version, status, input_tokens, input_cache_read_tokens, created_at) VALUES ('r1', 't1', 0, 'done', 2, 3, 0)"
+                          "DELETE FROM session_turn_soul WHERE id = 't2'"]]
+               (jdbc/execute! conn [sql]))
+             (expect (empty? (jdbc/execute! conn ["PRAGMA foreign_key_check"]))))
+           (let [error (try (migration/migrate! ds locations {:verify? true})
+                            nil
+                            (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+             (expect (= :persistance/invalid-store-data (:type error)))
+             (expect (= {:state-parent-cycle "st" :group-project-mismatch "s"
+                         :turn-position-gap "st" :turn-input-token-total "r1"}
+                        (:violations error))))
+           (finally (fs/delete-tree dir)))))
+  (it
+    "restores a unique index and leaves it intact on the next open"
+    (let [dir (fs/create-temp-dir {:prefix "vis-migration-unique-index-"})
+          locations ["db/sqlite/migration"]
+          ds (doto (SQLiteDataSource.)
+               (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+          index-unique?
+          (fn []
+            (= 1 (:unique (jdbc/execute-one! ds
+                                            ["SELECT [unique] FROM pragma_index_list('session_state') WHERE name = 'uq_session_state_workspace'"]
+                                            {:builder-fn rs/as-unqualified-lower-maps}))))]
+      (try (migration/migrate! ds locations)
+           (jdbc/execute! ds ["DROP INDEX uq_session_state_workspace"])
+           (jdbc/execute! ds ["CREATE INDEX uq_session_state_workspace ON session_state(workspace_id)"])
+           (expect (not (index-unique?)))
+           (doseq [opts [{:shared? true} {}]]
+             (migration/migrate! ds locations opts)
+             (expect (index-unique?)))
+           (jdbc/execute! ds ["DROP INDEX uq_session_state_workspace"])
+           (jdbc/execute! ds ["CREATE INDEX uq_session_state_workspace ON session_state(workspace_id)"])
+           (jdbc/execute! ds ["INSERT INTO session_soul (id, created_at, claimed_at) VALUES ('s', 0, 0)"])
+           (jdbc/execute! ds ["INSERT INTO workspace (id, repo_id, root, created_at) VALUES ('w', 'r', '/', 0)"])
+           (jdbc/execute! ds [(str "INSERT INTO session_state (id, session_soul_id, workspace_id, version, created_at) "
+                                   "VALUES ('s0', 's', 'w', 0, 0), ('s1', 's', 'w', 1, 0)")])
+           (let [error (try (migration/migrate! ds locations {:shared? true})
+                            nil
+                            (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+             (expect (= {:type :persistance/invalid-store-schema :index "uq_session_state_workspace"} error)))
+           (expect (= {:unique 0}
+                      (jdbc/execute-one! ds
+                                         ["SELECT [unique] FROM pragma_index_list('session_state') WHERE name = 'uq_session_state_workspace'"]
+                                         {:builder-fn rs/as-unqualified-lower-maps})))
+           (expect (= 2 (count (jdbc/execute! ds ["SELECT id FROM session_state WHERE workspace_id = 'w'"]))))
+           (jdbc/execute! ds ["DELETE FROM session_state WHERE id = 's1'"])
+           (migration/migrate! ds locations)
+           (expect (index-unique?))
+           (finally (fs/delete-tree dir))))))
+
+(defdescribe
   derived-session-turn-stats-migration-test
   (it
     "fills a shared old store once and repairs missing or changed triggers"

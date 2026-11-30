@@ -755,35 +755,45 @@
                (.executeUpdate transaction "COMMIT")
                (catch Throwable error (.executeUpdate transaction "ROLLBACK") (throw error))))))))
 
-(defn- existing-index-names
-  "Lower-cased names of every index a store already holds."
+(defn- existing-indexes
   [^java.sql.Connection conn]
-  (with-open [st
-              (.createStatement conn)
+  (with-open [st (.createStatement conn)
+              rs (.executeQuery st "SELECT name, sql FROM sqlite_master WHERE type = 'index'")]
+    (loop [acc {}]
+      (if (.next rs)
+        (recur (assoc acc (str/lower-case (.getString rs "name")) (.getString rs "sql")))
+        acc))))
 
-              rs
-              (.executeQuery st "SELECT name FROM sqlite_master WHERE type = 'index'")]
+(defn- ensure-unique-index!
+  [^java.sql.Connection conn {:keys [name sql]}]
+  (with-open [tx (.createStatement conn)]
+    (.executeUpdate tx "BEGIN IMMEDIATE")
+    (try (let [current (get (existing-indexes conn) (str/lower-case name))]
+           (when-not (and current (= (schema-sql-key sql) (schema-sql-key current)))
+             (execute-ddl! conn (str "DROP INDEX IF EXISTS " name))
+             (execute-ddl! conn sql)))
+         (.executeUpdate tx "COMMIT")
+         (catch Exception e
+           (.executeUpdate tx "ROLLBACK")
+           (throw (ex-info "Cannot restore a required unique store index"
+                           {:type :persistance/invalid-store-schema :index name}
+                           e))))))
 
-    (loop [acc #{}]
-      (if (.next rs) (recur (conj acc (str/lower-case (.getString rs "name")))) acc))))
-
-(defn- install-missing-canonical-indexes!
-  "Create the canonical indexes a store does not carry yet.
-
-   `install-missing-canonical-tables!` brings the indexes of a table it installed
-   itself, and nothing else installs one: an index ADDED to a table that already
-   exists would never appear, and the store would keep answering the query that
-   index was written for with a full scan. Runs after the column passes, because
-   a new index may name a newly added column. Per index and best effort - one
-   SQLite refuses leaves every other one installed."
+(defn- reconcile-canonical-indexes!
+  "Add missing query indexes and restore the definitions of required unique indexes."
   [^DataSource ds locations]
   (let [objects (canonical-objects (migration-sql-texts locations))]
     (with-open [conn (.getConnection ds)]
-      (let [held (existing-index-names conn)]
-        (doseq [{:keys [kind name sql]} objects
-                :when (and (= "index" kind) (not (contains? held (str/lower-case name))))]
-
-          (try (execute-ddl! conn sql) (catch Throwable _ nil)))))))
+      (let [held (existing-indexes conn)]
+        (doseq [{:keys [kind name sql] :as object} objects
+                :when (= "index" kind)]
+          (let [key (str/lower-case name)
+                current (get held key)]
+            (if (re-find #"(?i)^create\s+unique\s+index" sql)
+              (when-not (and current (= (schema-sql-key sql) (schema-sql-key current)))
+                (ensure-unique-index! conn object))
+              (when-not (contains? held key)
+                (try (execute-ddl! conn sql) (catch Throwable _ nil))))))))))
 
 (defn- restoring-dependents!
   "Run `alter!` between DROPPING every schema object whose DDL names `column`
@@ -1169,6 +1179,56 @@
                  (catch Throwable _ (try (.rollback conn) (catch Throwable _ nil)))
                  (finally (try (.setAutoCommit conn auto) (catch Throwable _ nil))))))))))
 
+(defn- parent-cycle
+  [parents]
+  (loop [[id & more] (keys parents)
+         checked #{}]
+    (when id
+      (let [[cycle trail]
+            (loop [node id
+                   trail #{}]
+              (cond (or (nil? node) (contains? checked node)) [nil trail]
+                    (contains? trail node) [node trail]
+                    :else (recur (get parents node) (conj trail node))))]
+        (or cycle (recur more (into checked trail)))))))
+
+(defn- state-parents
+  [^java.sql.Statement st]
+  (with-open [rs (.executeQuery st "SELECT id, parent_state_id FROM session_state")]
+    (loop [parents (transient {})]
+      (if (.next rs)
+        (recur (assoc! parents (.getString rs 1) (.getString rs 2)))
+        (persistent! parents)))))
+
+(defn- first-violation
+  [^java.sql.Statement st ^String sql]
+  (with-open [rs (.executeQuery st sql)]
+    (when (.next rs) (.getString rs 1))))
+
+(defn- verify-store-data!
+  [^DataSource ds]
+  (with-open [conn (.getConnection ds)
+              st (.createStatement conn)]
+    (.setAutoCommit conn false)
+    (try (let [violations
+               (into {}
+                     (filter val)
+                     {:state-parent-cycle (parent-cycle (state-parents st))
+                      :group-project-mismatch
+                      (first-violation st (str "SELECT s.id FROM session_soul s JOIN session_group g ON g.id = s.group_id "
+                                               "WHERE s.project_id IS NOT g.project_id ORDER BY s.id LIMIT 1"))
+                      :turn-position-gap
+                      (first-violation st (str "SELECT session_state_id FROM session_turn_soul GROUP BY session_state_id "
+                                               "HAVING min(position) <> 1 OR max(position) <> count(*) "
+                                               "ORDER BY session_state_id LIMIT 1"))
+                      :turn-input-token-total
+                      (first-violation st (str "SELECT id FROM session_turn_state WHERE input_tokens - input_regular_tokens "
+                                               "- input_cache_write_tokens <> input_cache_read_tokens ORDER BY id LIMIT 1"))})]
+           (when (seq violations)
+             (throw (ex-info "The store has inconsistent session data"
+                             {:type :persistance/invalid-store-data :violations violations}))))
+         (finally (.rollback conn)))))
+
 (defn migrate!
   "Install the single canonical V1 schema.
 
@@ -1177,7 +1237,7 @@
    changes only `flyway_schema_history`; persisted Vis rows and schema objects
    are preserved. Databases created by an older V1 are then topped up additively
    by `reconcile-canonical-columns!`, given every index the canonical file has
-   gained since (`install-missing-canonical-indexes!`), realigned by
+   gained since (`reconcile-canonical-indexes!`), realigned by
    `realign-drifted-columns!` wherever a column's own definition changed, and
    stripped of `retired-columns`, so one canonical migration keeps serving stores
    that already exist.
@@ -1186,9 +1246,12 @@
    nothing in it changes. With `:shared? true`, another process has the store open,
    maybe an older Vis that still uses the retired columns and values. The retired
    values, rows, copies and columns then stay, and so does the recorded generation: a
-   later open that has the store alone removes them (#455)."
+   later open that has the store alone removes them (#455).
+
+   With `:verify? true`, also check existing row semantics. This reads the
+   transcript and is not part of a routine open."
   ([ds locations] (migrate! ds locations {}))
-  ([^DataSource ds locations {:keys [shared?]}]
+  ([^DataSource ds locations {:keys [shared? verify?]}]
    (let [locs
          (cond (string? locations) [locations]
                (sequential? locations) (vec locations)
@@ -1224,7 +1287,7 @@
      (reconcile-canonical-columns! ds locs)
      (when-not shared? (rewrite-retired-values! ds))
      (realign-drifted-columns! ds locs)
-     (install-missing-canonical-indexes! ds locs)
+     (reconcile-canonical-indexes! ds locs)
      (when-not shared?
        (delete-retired-rows! ds)
        (copy-retired-values! ds)
@@ -1232,4 +1295,5 @@
        (record-generation! ds))
      (install-transcript-request-index! ds locs)
      (install-derived-tables! ds locs)
+     (when verify? (verify-store-data! ds))
      ds)))

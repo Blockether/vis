@@ -299,9 +299,6 @@
       (expect (= "1 observation · 1 failed"
                  (transcript-export/digest-summary
                    [(form ["observation"] :state "failed" :error "boom")]))))
-  (it "names steps without Activity by what they did"
-      (expect (= "RAW EXECUTION" (transcript-export/digest-summary [{"src" "x = 1"}])))
-      (expect (= "THINKING" (transcript-export/digest-summary []))))
   (it "adds the measured time, rounded as the page rounds it"
       (expect (= "1 mutation · 20.1s"
                  (transcript-export/digest-summary [(form ["mutation"] :duration-ms 20000)

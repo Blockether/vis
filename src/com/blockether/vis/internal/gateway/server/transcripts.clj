@@ -1,7 +1,8 @@
 (ns com.blockether.vis.internal.gateway.server.transcripts
   "Transcript routes: a session's transcript as JSON, Markdown or HTML, its
    artifacts, and its activity pages and exports."
-  (:require [com.blockether.vis.contract.activity :as activity-contract]
+  (:require [clojure.string :as str]
+            [com.blockether.vis.contract.activity :as activity-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
@@ -45,13 +46,16 @@
                              :invalid-window
                              "limit and offset must be integers; iteration_limit must be positive")
         (let [page (state/transcript-page sid
-                                          (cond-> {:limit limit :offset offset}
+                                          (cond-> {:limit limit :offset offset :retain-json? true}
                                             iteration-limit
-                                            (assoc :iteration-limit iteration-limit)))]
-          (http/canonical-json-response {"turns" (:turns page)
-                                         "total" (:total page)
-                                         "offset" (:offset page)
-                                         "has_more" (:has-more page)}))))
+                                            (assoc :iteration-limit iteration-limit)))
+              envelope {"total" (:total page) "offset" (:offset page) "has_more" (:has-more page)}]
+          (if-let [rows (:turns-json page)]
+            (let [meta-json (wire/canonical-json-str envelope)]
+              {:status 200
+               :headers {"Content-Type" "application/json"}
+               :body (str "{\"turns\":[" (str/join "," rows) "]," (subs meta-json 1))})
+            (http/canonical-json-response (assoc envelope "turns" (:turns page)))))))
     (http/session-404 (get-in request [:path-params :sid]))))
 
 (def ^:private inspect-positions #{"turn" "iteration" "block" "offset" "limit"})

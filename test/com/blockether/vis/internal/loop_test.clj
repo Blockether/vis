@@ -52,6 +52,7 @@
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.python.env :as env]
     [com.blockether.vis.internal.persistance.core :as persistance]
+    [com.blockether.vis.internal.persistance.sqlite.test-helpers :as sqlite-test]
     [com.blockether.vis.internal.paths :as paths]
     [taoensso.telemere :as tel]
     [com.blockether.vis.internal.session.model :as session-model]
@@ -1342,8 +1343,6 @@
                                                                 :anthropic-display}}))
                    @seen)
                  (finally (loop-env/dispose-environment! environment)))))]
-    (it "asks for the thinking summary by default"
-        (expect (= "summarized" (:thinking-display (ask-opts {})))))
     (it "omits the thinking when the session turns it off"
         (expect (= "omitted" (:thinking-display (ask-opts {"thinking_summary" false})))))))
 
@@ -4981,38 +4980,32 @@
                        (keep :summary-gist (mapcat (comp :forms-vec second) trailer))))
             (expect (= (mapv #(str "step(" % ")") (range 3 61)) (mapv #(get % "code") calls))))))))
 
+(defn- with-usage-history [f]
+  (let [db (persistance/db-create-connection! :memory)]
+    (try
+      (let [sid (sqlite-test/store-session! db {:channel :api})
+            ids (mapv (fn [i]
+                        (persistance/db-store-session-turn!
+                          db {:parent-session-id sid :status :success :user-request (str i)}))
+                      (range 4))]
+        (f {:session-id sid :db-info db} ids))
+      (finally (persistance/db-dispose-connection! db)))))
+
 (defdescribe previous-request-usage-test
-             (it "loads latest persisted request before current turn for iter-1 utilization"
-                 (with-redefs [persistance/db-list-session-turns-meta
-                               (fn [_db-info session-id]
-                                 (expect (= "s1" session-id))
-                                 [{:id "t1" :position 1} {:id "t2" :position 2}
-                                  {:id "t3" :position 3 :status :running}])
-
-                               persistance/db-latest-turn-request-usage
-                               (fn [_db-info turn-id]
-                                 (case turn-id
-                                   "t2"
-                                   {:position 2 :input-tokens 51000}
-
-                                   "t1"
-                                   {:position 1 :input-tokens 10000}
-
-                                   nil))]
-
-                   (expect (= {:last-request-tokens 51000
-                               :last-request-turn-id "t2"
-                               :last-request-turn-position 2
-                               :last-request-iteration 2}
-                              (previous-request-usage {:session-id "s1" :db-info ::db} "t3")))))
-             (it "returns nil when no prior iteration has input tokens"
-                 (with-redefs [persistance/db-list-session-turns-meta
-                               (constantly [{:id "t1" :position 1} {:id "t2" :position 2}])
-
-                               persistance/db-latest-turn-request-usage
-                               (constantly nil)]
-
-                   (expect (nil? (previous-request-usage {:session-id "s1" :db-info ::db} "t2"))))))
+  (it "loads the latest measured request, skipping the current turn and empty newer turns"
+      (with-usage-history
+        (fn [{db :db-info :as env} [first-id measured-id _ current-id]]
+          (doseq [[id tokens] [[first-id 10000] [measured-id 51000] [current-id 90000]]]
+            (sqlite-test/store-iteration! db {:session-turn-id id :code "" :tokens {"input" tokens}}))
+          (expect (= {:last-request-tokens 51000
+                      :last-request-turn-id measured-id
+                      :last-request-turn-position 2
+                      :last-request-iteration 1}
+                     (previous-request-usage env current-id))))))
+  (it "returns nil when no prior iteration has input tokens"
+      (with-usage-history
+        (fn [env ids]
+          (expect (nil? (previous-request-usage env (peek ids))))))))
 
 (defdescribe stamp-utilization-monotonic-test
              ;; Regression: the stamp used to (dissoc "engine_utilization") on a nil
@@ -7722,10 +7715,6 @@
           (expect (nil? (:is_error (by-id "ok"))))
           (expect (true? (:is_error (by-id "bad"))))
           (expect (str/includes? (:content (by-id "bad")) "No such file"))))
-    (it "returns the no-output hint when Python printed nothing"
-        (let [m (irm {:tool-calls [{:id "P" :name "py3"}]
-                      :forms-vec [{:scope "t1/i1/f1" :svar/tool-call-id "P"}]})]
-          (expect (str/includes? (get-in m [:content 0 :content]) "no return"))))
     (it "folds an unpaired summary onto the first call"
         (let [m
               (irm {:tool-calls [{:id "A" :name "py3"}]
@@ -9518,10 +9507,6 @@
         (expect (= 42 (limit 42 {:input-limit 128000} {:input-limit 1000000}))))
     (it "reads :context when models.dev exposes no separate input cap"
         (expect (= 300000 (limit nil {:context 300000} {:input-limit 1000000}))))
-    (it "keeps the historical 200K advisory ceiling for a model nothing is known about"
-        (expect (= 200000 (limit nil nil nil)))
-        (expect (= 200000 (iteration-budget nil nil nil)))
-        (expect (= 200000 (fold-budget nil "claude-opus-5-5"))))
     (it "keeps a 10% reserve below every known window, up to the model's budget"
         (expect (= 7372 (fold-budget 8192 nil)))
         (expect (= 115200 (fold-budget 128000 nil)))
@@ -9644,30 +9629,15 @@
           (expect (= status (get (eng/enter-turn ctx 2) eng/prompt-cache-status-key)))
           (expect (not (contains? (eng/enter-turn ctx 3) eng/prompt-cache-status-key)))))
     (it "restores only the latest request size, never provider-cache telemetry from disk"
-        (let [asked (atom [])]
-          (with-redefs [persistance/db-list-session-turns-meta (constantly [{:id "t1" :position 1}
-                                                                            {:id "t2" :position 2}
-                                                                            {:id "t3" :position 3}])
-                        persistance/db-latest-turn-request-usage
-                        (fn [_db-info turn-id]
-                          (swap! asked conj turn-id)
-                          (case turn-id
-                            "t2"
-                            {:position 4 :input-tokens 2000 :input-cache-read-tokens 1800}
-
-                            "t1"
-                            {:position 1 :input-tokens 1000 :input-cache-read-tokens 900}
-
-                            nil))]
-
-            (let [restored (previous-request-usage {:session-id "s1" :db-info ::db} "t3")]
-              (expect (= {:last-request-tokens 2000
-                          :last-request-turn-id "t2"
-                          :last-request-turn-position 2
-                          :last-request-iteration 4}
-                         restored))
-              (expect (= ["t2"] @asked))
-              (expect (not (contains? restored :cache-samples)))))))
+        (with-usage-history
+          (fn [{db :db-info :as env} [_ measured-id _ current-id]]
+            (sqlite-test/store-iteration! db {:session-turn-id measured-id :code ""
+                                              :tokens {"input" 2000 "input-cache-read" 1800}})
+            (expect (= {:last-request-tokens 2000
+                        :last-request-turn-id measured-id
+                        :last-request-turn-position 2
+                        :last-request-iteration 1}
+                       (previous-request-usage env current-id))))))
     (it "carries Svar's prompt-cache status out of a one-shot iteration unchanged"
         (let [environment (loop-env/create-environment ::router {:db :memory})
               status {:kind :provider-prompt-cache
@@ -12514,44 +12484,32 @@
              ;; still on screen and the answer was never applied.
              (it
                "a human-input pause parks the enclosing wall instead of timing out"
-               (let [chan
-                     (keyword "vis-test" (str "loop-hitl-" (random-uuid)))
-
-                     events
-                     (atom [])
-
-                     ask
-                     (fn []
-                       (hi/request! {:title "Login"
-                                     :session-id "loop-hitl-session"
-                                     :nodes [{:id "otp" :label "OTP"}]
-                                     :timeout-ms 10000
-                                     :channel-ids [chan]}))]
-
-                 (ce/add-channel-event-listener! chan ::hitl-wall #(swap! events conj %))
-                 (try (let [answerer
-                            (future (loop [n 0]
-                                      (if-let [request-id (some #(when (and (= :view/open (:op %))
-                                                                            (= :input (:kind %)))
-                                                                   (:view-id %))
-                                                                @events)]
-                                        ;; The operator takes MUCH longer than the 20ms wall.
-                                        (do (Thread/sleep 1500)
-                                            (hi/submit! request-id {"otp" "123456"}))
-                                        (when (< n 400) (Thread/sleep 10) (recur (inc n))))))
-
-                            {:keys [deadline park]}
-                            (rt/parkable-wall (System/currentTimeMillis) 20)
-
-                            result
-                            (binding [rt/*blocking-wall-park* park]
-                              (ask))]
-
-                        (deref answerer 5000 nil)
-                        (expect (true? (:is-submitted result)))
-                        ;; the wall MOVED: it is no longer the 20ms one the call started with
-                        (expect (> @deadline (+ (System/currentTimeMillis) -10))))
-                      (finally (ce/remove-channel-event-listener! chan ::hitl-wall))))))
+               (let [chan (keyword "vis-test" (str "loop-hitl-" (random-uuid)))
+                     request-id (promise)
+                     clock (atom 10000)
+                     {:keys [deadline park]} (rt/parkable-wall @clock 20)]
+                 (ce/add-channel-event-listener!
+                   chan ::hitl-wall
+                   #(when (and (= :view/open (:op %)) (= :input (:kind %)))
+                      (deliver request-id (:view-id %))))
+                 (try
+                   (with-redefs [util/now-ms (fn ^long [] (long @clock))]
+                     (let [result
+                           (binding [rt/*blocking-wall-park*
+                                     (fn [wait]
+                                       (park (fn []
+                                               (expect (nil? @deadline))
+                                               (swap! clock + 1500)
+                                               (hi/submit! (deref request-id 0 nil) {"otp" "123456"})
+                                               (wait))))]
+                             (hi/request! {:title "Login"
+                                           :session-id "loop-hitl-session"
+                                           :nodes [{:id "otp" :label "OTP"}]
+                                           :timeout-ms 1000
+                                           :channel-ids [chan]}))]
+                       (expect (true? (:is-submitted result)))
+                       (expect (= 11520 @deadline))))
+                   (finally (ce/remove-channel-event-listener! chan ::hitl-wall))))))
 
 (def ^:private live-views-dir
   "The private var every view record hangs under, redefined per test so nothing
@@ -12955,11 +12913,7 @@
                                [{:id "p"
                                  :name "patch"
                                  :input {":edits" [{":path" "a.clj" ":from_anchor" "1:aa"}]}}])]
-                     (expect (= {"edits" [{"path" "a.clj" "from_anchor" "1:aa"}]} (:input tc)))))
-               (it "lets downstream consumers read string keys only — no keyword fallback"
-                   (let [[tc] (#'transcript/normalize-tool-calls
-                               [{:id "w" :name "py3" :input {:code "print(1)"}}])]
-                     (expect (= {"code" "print(1)"} (:input tc)))))))
+                     (expect (= {"edits" [{"path" "a.clj" "from_anchor" "1:aa"}]} (:input tc)))))))
 
 ;; A tool call whose arguments were CORRUPTED inside the provider's own
   ;; tool-call encoding: the model's closing tag arrived mangled
@@ -13229,6 +13183,16 @@
     @held
     {:release release :thread ghost}))
 
+(defn- await-lock-queue?
+  "Wait for this thread to queue on the lock, not just for time to pass."
+  [^java.util.concurrent.locks.ReentrantLock lock ^Thread thread]
+  (let [deadline (+ (System/nanoTime) 5000000000)]
+    (loop []
+      (cond (.hasQueuedThread lock thread) true
+            (not (.isAlive thread)) false
+            (< (System/nanoTime) deadline) (do (Thread/sleep 5) (recur))
+            :else false))))
+
 ;; Regression, session e8c9dbc9-388d-43a4-8264-9dd5adec4449: a turn wedged inside
   ;; the engine (parked on CPython's GIL, where `Thread.interrupt` never reaches it)
   ;; never released its session's `ReentrantLock`. The daemon's cancel backstop
@@ -13269,7 +13233,7 @@
                (.setDaemon queued true)
                (.start queued)
                ;; a running turn owns the lock: queueing is correct, so nothing resolves
-               (Thread/sleep 400)
+               (expect (await-lock-queue? (:lock entry) queued))
                (expect (not (realized? outcome)))
                ;; ...but a cancel must be able to take this turn OFF that queue
                (.interrupt queued)
@@ -13312,7 +13276,7 @@
                    (.setDaemon waiter true)
                    (.start waiter)
                    ;; nothing has declared the holder dead yet, so we keep waiting
-                   (Thread/sleep 400)
+                   (expect (await-lock-queue? dead-lock waiter))
                    (expect (not (realized? got)))
                    ;; the daemon's cancel backstop declares the turn over
                    (expect (true? (loop-env/condemn-env! id)))

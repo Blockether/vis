@@ -645,26 +645,6 @@
 
 (defdescribe
   markdown-test
-  (it "renders the whole view, verdict first, in one markdown document"
-      (expect
-        (= (str/join "\n"
-                     ["# Watching a CI run" ""
-                      "> **interrupted** — this view did not finish · stopped after 18 jobs" ""
-                      "[error] **3 of 18 jobs failed**" "_workflow CI on main_" "" "### Jobs"
-                      "**100%** · 18/18 done" "" "### Score"
-                      "**passed** 15 [ok] · **failed** 3 [error]" "" "### Failing job"
-                      "- [ok] Set up job" "- [error] Run tests — 181 assertions, 2 failed"
-                      "- [idle] Upload artifacts" "" "### Jobs" "| ! | Job | Took |"
-                      "| --- | --- | ---: |" "| error | tests / ubuntu-latest | 13m0s |"
-                      "| ok | classpath / vis-channel-tui | 21s |" "" "### Failing step" "```"
-                      "FAIL in (live-view-test)" "expected: 2 rows" "```" "" "### Links"
-                      "- [Run on GitHub](https://github.com/Blockether/vis/actions/runs/1)"
-                      "- Saved log — `target/ci.log`"])
-           (live/->markdown ci-view
-                            {:result {:view-id "v"
-                                      :is-completed false
-                                      :reason :interrupted
-                                      :summary "stopped after 18 jobs"}}))))
   (it "gives the model the log's TAIL and says how many lines it left in the record"
       (let [v
             (patched (view (log-node 100000))
@@ -687,11 +667,6 @@
 
         (expect (str/includes? md "| row 1 | 1 |"))
         (expect (not (str/includes? md "| row 2 | 2 |")))))
-  (it "grows the leading tone column only when a row carries a tone"
-      (let [plain (patched (view (table-node :insertion))
-                           {:op :append :node-id "t" :rows [(row "a" "Alpha" "1")]})]
-        (expect (str/includes? (live/->markdown plain) "| Name | N |"))
-        (expect (not (str/includes? (live/->markdown plain) "| ! |")))))
   (it "keeps a cell that carries a pipe or a newline inside its own row"
       (let [v (patched (view (table-node :insertion))
                        {:op :append :node-id "t" :rows [(row "a" "a | b\nc" "1")]})]
@@ -700,10 +675,6 @@
       (let [v (patched (view (log-node 10))
                        {:op :append :node-id "log" :lines ["```" "still the log"]})]
         (expect (str/includes? (live/->markdown v) "````\n```\nstill the log\n````"))))
-  (it "renders an indeterminate progress as work, not as zero"
-      (expect (str/includes? (live/->markdown
-                               (view {:id "p" :type :progress :label "Scanning" :done 7}))
-                             "_working_ · 7 done")))
   (it "counts a progress that declared its parts, instead of calling it indeterminate"
       (let [md (live/->markdown (view {:id "p" :type :progress :label "Jobs" :done 15 :total 18}))]
         (expect (str/includes? md "**83%** · 15/18 done"))

@@ -4,7 +4,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str])
   (:import [com.blockether.vispython Interpreter]
-           [java.io File]
+           [java.io File RandomAccessFile]
            [java.nio.file Files]
            [java.util.concurrent TimeUnit]
            [java.util.zip ZipEntry ZipOutputStream]))
@@ -54,12 +54,41 @@
               (shared-uv-form '(vec (drop 2 args)))
               '(apply (resolve 'com.blockether.vis.core/-main) "python" args)))))))
 
+(defn- repeated-uv-program
+  [^File gate]
+  (let [prefix (.getPath gate)
+        parent (.pid (java.lang.ProcessHandle/current))]
+    (pr-str
+      `(do
+         (require 'com.blockether.vis.internal.python.runtime)
+         (loop [n# 0]
+           (let [request# (File. (str ~prefix n#))
+                 reply# (File. (str ~prefix n# ".reply"))]
+             (while (not (.isFile request#))
+               (when-not (.isPresent (java.lang.ProcessHandle/of ~parent)) (System/exit 1))
+               (Thread/sleep 5))
+             (when-let [args# (read-string (slurp request#))]
+               (let [exit# (try ((resolve 'com.blockether.vis.internal.python.runtime/uv-command!)
+                                  args# {:shared? true})
+                                (catch Throwable error#
+                                  (binding [*out* *err*] (println (.getMessage error#)))
+                                  1))]
+                 (.flush System/out)
+                 (.flush System/err)
+                 (let [draft# (File. (str reply# ".new"))]
+                   (spit draft# exit#)
+                   (Files/move (.toPath draft#) (.toPath reply#)
+                               (into-array java.nio.file.CopyOption
+                                           [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))))
+               (recur (inc n#)))))
+         (System/exit 0)))))
+
 (defn- start-cli!
   "Start `vis-agent python` from source like the launcher: the process runs in `dir`
    and an :invocation-dir travels in user.dir. :input is written to its stdin.
    :runtime-only? runs a `--shared uv` invocation without the engine load of `-main`.
    :gated? ignores `args`: the child loads its code and then waits for the :gate file."
-  [^File dir environment args {:keys [invocation-dir jvm-opts ^String input runtime-only? gated?]}]
+  [^File dir environment args {:keys [invocation-dir jvm-opts ^String input runtime-only? gated? repeat-uv?]}]
   (let [classpath
         (str/join File/pathSeparator
                   (map (fn [entry]
@@ -81,6 +110,9 @@
                 invocation-dir
                 (conj (str "-Duser.dir=" (.getCanonicalPath ^File invocation-dir)))
 
+                repeat-uv?
+                (into ["-cp" classpath "clojure.main" "-e" (repeated-uv-program gate)])
+
                 gated?
                 (into ["-cp" classpath "clojure.main" "-e" (gated-program gate runtime-only?)])
 
@@ -88,9 +120,9 @@
                 (into ["-cp" classpath "clojure.main" "-e"
                        (pr-str (shared-uv-form (vec (drop 2 args))))])
 
-                (not (or runtime-only? gated?))
+                (not (or runtime-only? gated? repeat-uv?))
                 (into ["-cp" classpath "clojure.main" "-m" "com.blockether.vis.core" "python"]))
-              (when-not (or runtime-only? gated?) args))
+              (when-not (or runtime-only? gated? repeat-uv?) args))
 
         output
         (io/file dir (str log ".log"))
@@ -225,6 +257,70 @@
                                       batch)]
                     (mapv #(await-cli! % 240) started))))
         (partition-all child-limit invocations)))
+
+(defn- publish-request!
+  [^File gate n args]
+  (let [request (io/file (str gate n))
+        draft (io/file (str request ".new"))]
+    (spit draft (pr-str args))
+    (Files/move (.toPath draft) (.toPath request)
+                (into-array java.nio.file.CopyOption [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))))
+
+(defn- output-since
+  [file offset]
+  (with-open [in (RandomAccessFile. ^File file "r")]
+    (let [end (.length in)
+          bytes (byte-array (- end (long offset)))]
+      (.seek in (long offset))
+      (.readFully in bytes)
+      [(String. bytes java.nio.charset.StandardCharsets/UTF_8) end])))
+
+(defn shared-uv-queue
+  "Run normal slots in a fresh process. Consecutive runtime-only slots with the same
+   directory and environment reuse one child. No two invocations run at once."
+  [slots]
+  (let [waiting (volatile! (seq slots))
+        running (volatile! nil)
+        stop! (fn []
+                (when-let [{:keys [^Process process gate n] :as child} @running]
+                  (vreset! running nil)
+                  (when (.isAlive process)
+                    (publish-request! gate n nil)
+                    (await-cli! child 10))))]
+    {:invoke! (fn [args]
+                (let [{:keys [dir environment options] :as slot} (first @waiting)]
+                  (when-not slot (throw (ex-info "No Python CLI slot is left" {})))
+                  (vswap! waiting next)
+                  (if-not (:runtime-only? options)
+                    (do (stop!)
+                        (await-cli! (start-cli! dir environment args
+                                               (assoc options :jvm-opts child-jvm-opts))
+                                    240))
+                    (do
+                      (when (not= slot (:slot @running))
+                        (stop!)
+                        (vreset! running (assoc (start-cli! dir environment nil
+                                                          {:jvm-opts child-jvm-opts :repeat-uv? true})
+                                               :slot slot :n 0 :out-at 0 :err-at 0)))
+                      (let [{:keys [^Process process gate n output errors out-at err-at]} @running
+                            reply (io/file (str gate n ".reply"))
+                            deadline (+ (System/nanoTime) 90000000000)]
+                        (publish-request! gate n (vec (drop 2 args)))
+                        (vswap! running update :n inc)
+                        (loop []
+                          (when-not (.isFile reply)
+                            (cond
+                              (not (.isAlive process))
+                              (throw (ex-info "Shared uv fixture exited" (await-cli! @running 0)))
+                              (> (System/nanoTime) deadline)
+                              (throw (ex-info "Shared uv fixture timed out" {:args args}))
+                              :else (do (Thread/sleep 5) (recur)))))
+                        (let [[stdout next-out] (output-since output out-at)
+                              [stderr next-err] (output-since errors err-at)]
+                          (vswap! running assoc :out-at next-out :err-at next-err)
+                          {:exit (parse-long (slurp reply)) :stdout stdout :stderr stderr
+                           :output (str stdout stderr)}))))))
+     :stop! stop!}))
 
 (defn shared-fixture-wheel!
   "Write a wheel of one module. With `script`, the wheel declares that console script, which

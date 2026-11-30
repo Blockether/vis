@@ -1964,37 +1964,36 @@ print(worker_value)"))))
                      (expect (= :vis/python-worker (:type result))))
                    (finally (future-cancel task))))))))
   (it "waits for the connection when the wall clock jumps during a host sleep"
-      ;; Issue #476: a host sleep moved the wall clock past the 60 s limit,
-      ;; so a worker that connected after the wake was refused.
-      (let [^java.util.List command
-            ["sh" "-c" "sleep 10"]
-
-            process
-            (.start (ProcessBuilder. command))
-
-            server
-            (doto (java.nio.channels.ServerSocketChannel/open)
-              (.bind (java.net.InetSocketAddress. "127.0.0.1" 0)))
-
-            offset
-            (atom 0)]
-
-        (try
+      ;; Issue #476: a wall-clock jump must not use up a worker's start limit.
+      (let [first-check (promise)
+            next-check (promise)
+            jumped (promise)
+            offset (atom 0)
+            process (proxy [Process] []
+                      (isAlive []
+                        (if (realized? first-check)
+                          (deliver next-check true)
+                          (do (deliver first-check true) (deref jumped 5000 nil)))
+                        true))]
+        (with-open [server (doto (java.nio.channels.ServerSocketChannel/open)
+                             (.bind (java.net.InetSocketAddress. "127.0.0.1" 0)))]
           (with-redefs [com.blockether.vis.internal.util/now-ms (fn ^long []
                                                                   (+ (System/currentTimeMillis)
                                                                      (long @offset)))]
             (let [task (future (#'com.blockether.vis.internal.python.worker/await-worker-connection
                                 server
                                 process))]
-              (Thread/sleep 200)
-              (reset! offset 7200000)
-              (Thread/sleep 300)
-              (with-open [_client (java.nio.channels.SocketChannel/open (.getLocalAddress server))]
-                (let [accepted (deref task 5000 ::timeout)]
-                  (expect (instance? java.nio.channels.SocketChannel accepted))
-                  (when (instance? java.nio.channels.SocketChannel accepted)
-                    (.close ^java.nio.channels.SocketChannel accepted))))))
-          (finally (.close server) (.destroyForcibly process))))))
+              (try
+                (expect (true? (deref first-check 5000 nil)))
+                (reset! offset 7200000)
+                (deliver jumped true)
+                (expect (true? (deref next-check 5000 nil)))
+                (with-open [_client (java.nio.channels.SocketChannel/open (.getLocalAddress server))]
+                  (let [accepted (deref task 5000 ::timeout)]
+                    (expect (instance? java.nio.channels.SocketChannel accepted))
+                    (when (instance? java.nio.channels.SocketChannel accepted)
+                      (.close ^java.nio.channels.SocketChannel accepted))))
+                (finally (deliver jumped true) (future-cancel task)))))))))
 
 ;; Report 2026-11-17: a spawn that did not return kept the lock of its worker,
 ;; and each turn of the session waited for that worker without a limit.

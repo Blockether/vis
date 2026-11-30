@@ -1650,6 +1650,31 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                      (reset! retired false)
                      true)))))))
 
+(defn- current-worker-grant
+  [sid owner]
+  (or (process-jail/worker-grant sid owner)
+      (throw (ex-info "Python environment no longer owns the session grant"
+                      {:type ::context-retired}))))
+
+(defn refresh-worker-grant!
+  "Build a worker from the current grant before a block can enter Python.
+   A failed build leaves the grant pending. A newer grant requires another build."
+  [{:keys [session-id grant-owner python-sandbox python-sandbox-factory] :as environment}]
+  (when (and grant-owner (:stale? (current-worker-grant session-id grant-owner)))
+    (locking python-sandbox
+      (loop []
+        (when-let [error (retired-context-error environment)]
+          (throw (ex-info (:message error) error)))
+        (let [grant (current-worker-grant session-id grant-owner)]
+          (when (:stale? grant)
+            (when-let [old (python-context-if-built environment)]
+              (when-not (python-context-disposed? old) (dispose-python-context! old)))
+            (let [replacement (python-sandbox-factory)]
+              @replacement
+              (reset! python-sandbox replacement)
+              (when-not (process-jail/worker-grant-current! session-id grant)
+                (recur)))))))))
+
 ;; =============================================================================
 ;; Session lifecycle the loop drives (dispose / probe / drain / interrupt)
 ;; =============================================================================

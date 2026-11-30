@@ -1,9 +1,11 @@
 (ns com.blockether.vis.internal.gateway.server.settings-edit-test
   (:require [charred.api :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.toggle :as contract]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
+            [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.gateway.server.settings-edit :as edit]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
@@ -14,6 +16,8 @@
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.sandbox.scoped-policy :as policy]
             [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.test-temp :as temp]
             [lazytest.core :refer [defdescribe describe it expect]]))
 
 (h/use-mem-store!)
@@ -94,21 +98,6 @@
                       (expect (boolean (re-matches #"[a-f0-9]{64}" (get body "revision"))))
                       (expect (contains? (first (get-in body ["groups" 0 "toggles"]))
                                          "inherited_value"))))))
-            (it "puts each jail setting under the process jail that it depends on"
-                (with-empty-config
-                  (with-redefs [lp/db-info h/store]
-                    (let [response ((get api/handlers [:get "/v1/settings"]) {:query-params {}})
-                          rows (->> (get (json/read-json (:body response)) "groups")
-                                    (filter #(= "permissions" (get % "id")))
-                                    first
-                                    (#(get % "toggles")))
-                          jail (first (filter #(= "jail_enabled" (get % "id")) rows))]
-
-                      (expect (= ["workspace_filesystem" "jail_enabled" "tools_allow" "tools_deny"]
-                                 (filterv #(re-find #"^(workspace|jail|tools)_" %)
-                                   (map #(get % "id") rows))))
-                      (expect (= ["jail_filesystem" "jail_network" "jail_deny_exec" "jail_keychain"]
-                                 (mapv #(get % "id") (get jail "children"))))))))
             (it "persists booleans, arrays and objects as JSON values at only the selected owner"
                 (with-empty-config
                   (let [{:keys [db target sid other id]}
@@ -469,6 +458,35 @@
               (expect (= 400 (:status response)))
               (expect (= {} (store/db-scoped-settings db "session" sid)))
               (expect (str/includes? (:body response) "field_errors"))))))))
+
+(defdescribe global-skill-settings
+  (it "shows a global skill even when a project skill has the same name"
+      (with-empty-config
+        (let [home (temp/temp-dir "vis-settings-home")
+              repo (temp/temp-dir "vis-settings-repo")
+              project (io/file repo "app")
+              local (io/file project ".vis/skills/settings-shared/SKILL.md")
+              global (io/file home ".agents/skills/settings-shared/SKILL.md")
+              skill-id (scoped/resource-id :skills "settings-shared")
+              visible? (fn []
+                         (let [response ((get api/handlers [:get "/v1/settings"]) {:query-params {}})
+                               rows (mapcat #(get % "toggles")
+                                            (get (json/read-json (:body response)) "groups"))]
+                           (boolean (some #(= skill-id (get % "id")) rows))))]
+          (.mkdir (io/file repo ".git"))
+          (doseq [f [local global]] (io/make-parents f))
+          (spit local "Project skill")
+          (with-redefs-fn {#'discovery/home (constantly (str home))
+                           #'discovery/skill-sources [[:vis :rel-walk ".vis" "skills"]
+                                                     [:agents :home ".agents" "skills"]]
+                           #'workspace/cwd (constantly project)
+                           #'lp/db-info h/store}
+            (fn []
+              (expect (not (visible?)))
+              (spit global "Global skill")
+              (expect (visible?))
+              (.delete global)
+              (expect (not (visible?)))))))))
 
 ;; Regression for #373: session settings hid the settings that an extension declares for a
 ;; wider scope. They show read-only and name the settings that decide them.

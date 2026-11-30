@@ -4,7 +4,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.python.cli-support :refer
-             [cli-queue delete-tree! run-uv-cli shared-fixture-wheel!]]
+             [cli-queue delete-tree! run-uv-cli shared-fixture-wheel! shared-uv-queue]]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
            [java.io File]
@@ -38,7 +38,7 @@
           ;; The first sync goes through the real `-main` dispatch; the seven later syncs
           ;; skip its engine load. The last child is the import probe, in the project.
           {:keys [invoke! stop!]}
-          (cli-queue (concat
+          (shared-uv-queue (concat
                        [{:dir dir :environment environment}]
                        (repeat 7 {:dir dir :environment environment :options {:runtime-only? true}})
                        [{:dir project :environment environment}]))
@@ -141,7 +141,7 @@
 
           ;; python-cli-shared-sync-test proves the `-main` dispatch; skip its engine load here.
           {:keys [invoke! stop!]}
-          (cli-queue (repeat 2 {:dir dir :environment environment :options {:runtime-only? true}}))
+          (shared-uv-queue (repeat 2 {:dir dir :environment environment :options {:runtime-only? true}}))
 
           sync!
           (fn [& options]
@@ -296,7 +296,7 @@
           ;; The first invocation goes through the real `-main` dispatch; the eight later
           ;; invocations skip its engine load.
           {:keys [invoke! stop!]}
-          (cli-queue
+          (shared-uv-queue
             (cons {:dir dir :environment environment}
                   (repeat 8 {:dir dir :environment environment :options {:runtime-only? true}})))
 

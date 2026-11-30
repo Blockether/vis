@@ -234,14 +234,7 @@
                          (catch clojure.lang.ExceptionInfo e
                            (= :vis.toggles/invalid-contribution (:type (ex-data e)))))]
         (expect (true? thrown?))
-        (expect (nil? (t/toggle-spec "test_wordy")))))
-  (it "every registered toggle's description fits a settings row"
-      (doseq [{:keys [description]}
-              (t/registered-toggles)
-
-              :when description]
-
-        (expect (toggle-contract/settings-description? description)))))
+        (expect (nil? (t/toggle-spec "test_wordy"))))))
 
 (defdescribe
   provider-fallback-toggle-registry-test

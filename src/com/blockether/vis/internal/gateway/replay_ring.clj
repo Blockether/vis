@@ -40,15 +40,17 @@
 
       (if (< i end) (recur (inc i) (conj! out (.nth v (int i)))) (persistent! out)))))
 
-(deftype Ring [^PersistentVector v ^long off ^IPersistentMap counts ^IFn key-fn]
+(deftype Ring [^PersistentVector v ^long off ^IPersistentMap counts ^IFn key-fn ^IPersistentMap by-seq]
   clojure.lang.Counted
     (count [_] (- (.count v) off))
   clojure.lang.Sequential
   clojure.lang.Seqable
     (seq [_] (when (< off (.count v)) (seq (subvec v off))))
   clojure.lang.IPersistentCollection
-    (cons [_ frame] (Ring. (.cons v frame) off (count-key counts (key-fn frame) 1) key-fn))
-    (empty [_] (Ring. [] 0 {} key-fn))
+    (cons [_ frame]
+      (Ring. (.cons v frame) off (count-key counts (key-fn frame) 1) key-fn
+             (.assoc by-seq (get frame "seq") frame)))
+    (empty [_] (Ring. [] 0 {} key-fn {}))
     (equiv [this other]
       (and (or (instance? clojure.lang.Sequential other) (instance? java.util.List other))
            (clojure.lang.Util/equiv (seq this) (seq other))))
@@ -64,12 +66,15 @@
               (count-key counts (key-fn oldest) -1)
 
               next-off
-              (inc off)]
+              (inc off)
+
+              by-seq
+              (.without by-seq (get oldest "seq"))]
 
           (if (>= next-off (long compact-at))
-            (Ring. (live-vector v next-off) 0 counts key-fn)
+            (Ring. (live-vector v next-off) 0 counts key-fn by-seq)
             ;; Clear the slot: an evicted frame must not stay reachable.
-            (Ring. (.assocN v (int off) nil) next-off counts key-fn)))))
+            (Ring. (.assocN v (int off) nil) next-off counts key-fn by-seq)))))
   Iterable
     (iterator [_]
       ;; A sub-vector of a PersistentVector iterates by chunk; `listIterator` calls `nth`.
@@ -97,7 +102,7 @@
   [frames key-fn]
   (if (and (instance? Ring frames) (identical? key-fn (.-key-fn ^Ring frames)))
     frames
-    (reduce conj (Ring. [] 0 {} key-fn) (or frames []))))
+    (reduce conj (Ring. [] 0 {} key-fn {}) (or frames []))))
 
 (defn- rebuild-from
   "`v` with the frames from index `start` on replaced by those that `keep?` accepts."
@@ -148,7 +153,8 @@
         [(Ring. (rebuild-from v start #(not= k (key-fn %)))
                 off
                 (.without ^IPersistentMap (.-counts ring) k)
-                key-fn) removed]))))
+                key-fn
+                (reduce (fn [index frame] (dissoc index (get frame "seq"))) (.-by-seq ring) removed)) removed]))))
 
 (defn remove-frame
   "`ring` without the frame identical to `frame`."
@@ -173,4 +179,11 @@
       (Ring. (rebuild-from v at #(not (identical? frame %)))
              off
              (count-key (.-counts ring) ((.-key-fn ring) frame) -1)
-             (.-key-fn ring)))))
+             (.-key-fn ring)
+              (.without ^IPersistentMap (.-by-seq ring) (get frame "seq"))))))
+
+(defn retains?
+  "True when the ring still owns this exact descriptor, not another use of its seq."
+  [ring descriptor]
+  (and (instance? Ring ring)
+       (identical? descriptor (.valAt ^IPersistentMap (.-by-seq ^Ring ring) (get descriptor "seq")))))

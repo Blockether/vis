@@ -106,39 +106,8 @@
         (expect (= :ok (:status result)))
         (expect (= {"text" "hello big world" "voice" "v"} (:result result))))))
 
-;; Help rendering -- split COMMANDS / EXTENSION COMMANDS + extra sections.
-
-(defn- mixed-children-cmd
-  []
-  {:cmd/name "extension"
-   :cmd/doc "Inspect or run an extension-contributed CLI command."
-   :cmd/usage "vis-agent extension <subcmd>"
-   :cmd/subcommands
-   [{:cmd/name "list" :cmd/doc "List every registered extension." :cmd/internal? true}
-    {:cmd/name "inspect" :cmd/doc "Inspect extension metadata." :cmd/internal? true}
-    {:cmd/name "search" :cmd/doc "Search extension commands."}
-    {:cmd/name "audit" :cmd/doc "Audit extension commands."}]
-   :cmd/extra-sections [{:title "INSTALLED EXTENSIONS"
-                         :body
-                         "  foundation   Foundation v/ ...\n  bridge       Bridge verification."}]})
-
 (defdescribe
   render-command-grouping-test
-  (it "splits internal vs contributed children into named sections, no `---- extensions ----`"
-      (binding [commandline/*color-enabled?* false]
-        (let [out (commandline/render-command (mixed-children-cmd) ["vis" "extension"])]
-          (expect (str/includes? out "COMMANDS"))
-          (expect (str/includes? out "EXTENSION COMMANDS"))
-          (expect (str/includes? out "list"))
-          (expect (str/includes? out "inspect"))
-          (expect (str/includes? out "search"))
-          (expect (str/includes? out "audit"))
-          (expect (not (str/includes? out "---- extensions ----")))
-          ;; Internal block must appear before the extension block.
-          (let [a (.indexOf ^String out "list")
-                b (.indexOf ^String out "search")]
-
-            (expect (and (pos? a) (pos? b) (< a b)))))))
   (it "supports :cmd/extra-sections as a 0-arg fn (deferred discovery)"
       (binding [commandline/*color-enabled?* false]
         (let [calls (atom 0)

@@ -3688,11 +3688,6 @@
         budget-var
         (resolve 'com.blockether.vis.internal.foundation.editing.core/rg-search-budget-ms)]
 
-    (it "the index budget and the grep-call budget are the SAME, and both clear fff's 10 MB default"
-        ;; Raising only ONE of the two still reads nothing: the index refuses to
-        ;; cache content past its own budget, so the native grep never sees it.
-        (expect (= (private-fn "rg-fff-grep-max-file-size") (fff-index-fn "max-content-file-size")))
-        (expect (> (long (fff-index-fn "max-content-file-size")) (* 10 1024 1024))))
     (it
       "a needle past fff's 10 MB content default is FOUND, not silently dropped"
       (let [_
@@ -3704,16 +3699,14 @@
             big
             (fs/file rel)
 
+            ;; A little past 10 MiB, with short lines so grep can return context.
             filler
-            (apply str (repeat 63 \x))
+            (apply str (repeat 1024 (str (apply str (repeat 63 \x)) "\n")))
 
-            ;; 16 MiB of filler, then the needle on the LAST line: past fff's
-            ;; MAX_FFFILE_SIZE and past the end of any prefix read.
             _
             (with-open [w (java.io.BufferedWriter. (java.io.FileWriter. ^java.io.File big))]
-              (dotimes [_ 262144]
-                (.write w ^String filler)
-                (.write w "\n"))
+              (dotimes [_ 160]
+                (.write w ^String filler))
               (.write w "before-the-needle\n")
               (.write w "ZZBIGNEEDLEZZ big\n"))
 
@@ -3737,7 +3730,7 @@
                (expect (contains? by-name "small.txt"))
                (expect (contains? by-name "big.txt"))
                ;; streamed, so the bounded ring still holds the preceding line for
-               ;; a hit that lands 16 MB into the file
+               ;; a hit past the native content limit
                (expect (= ["before-the-needle"] (mapv second (:before (get by-name "big.txt"))))))
              (finally (fs/delete-if-exists big)))))
     (it "a scan that runs out of WALL-CLOCK time says so instead of end-of-results"

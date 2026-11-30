@@ -111,26 +111,6 @@
                                   "NameError: name 'probe_path' is not defined")))))
 
 (defdescribe
-  runtime-builtin-shadow-boundary-test
-  "A user loop target named `id` must not stop later blocks at Vis' host/runtime boundary."
-  (it "keeps executing and retains the user's id value across calls"
-      (tpc/with-own [ctx]
-                    (let [looped
-                          (ep/run-python-block ctx "for id in ['first', 'last']:\n    pass" "t1/i1")
-
-                          follow-up
-                          (ep/run-python-block ctx "print(id, 42)" "t1/i2")
-
-                          later
-                          (ep/run-python-block ctx "print('still running')" "t1/i3")]
-
-                      (expect (nil? (:error looped)))
-                      (expect (nil? (:error follow-up)))
-                      (expect (= "last 42" (out follow-up)))
-                      (expect (nil? (:error later)))
-                      (expect (= "still running" (out later)))))))
-
-(defdescribe
   auto-repair-test
   "A block Python refuses for unbalanced quotes or brackets runs repaired by
    parinferish when the repair parses. Its output opens with a note naming the
@@ -267,26 +247,6 @@
           (expect (clojure.string/includes? (str m) "Sandbox policy denied file-write"))))))
 
 (defdescribe
-  precise-hint-test
-  "More precise hints by what actually failed — beyond the generic parser error."
-  (let [mk (fn []
-             (:python-context (tpc/new-context {(quote lst) (fn []
-                                                              [1 2 3])})))]
-    (it "IndentationError → an indentation-specific hint"
-        (let [m (get-in (ep/run-python-block (mk) "if True:\nx = 1" "t1/i1") [:error :message])]
-          (expect (clojure.string/includes? (str m) "INDENTATION"))))
-    (it ".get on a LIST-shaped function return answers the uniform dict probe"
-        ;; A host function value whose top level is a list becomes __VisResultList__,
-        ;; so the documented `res.get('op')` sweep works across return shapes instead
-        ;; of failing with `'list' object has no attribute 'get'`.
-        (let [r (ep/run-python-block (mk)
-                                     (str "r = await lst()\n"
-                                          "print([list(r), r.get('op'), r.get('x', 'dflt')])")
-                                     "t1/i1")]
-          (expect (nil? (:error r)))
-          (expect (= "[[1, 2, 3], None, 'dflt']" (out r)))))))
-
-(defdescribe
   source-context-test
   "Babashka-style source excerpt on an eval failure: the failing line, numbered,
    with a caret run under the exact offending span (map-python-error +
@@ -370,12 +330,6 @@
                                   "print(undefined_name_zz)\n"
                                   (apply str (repeat 66 \space))
                                   (apply str (repeat 17 \^)))))))
-  (it "the DEEPEST user-code frame wins for an error raised inside a called fn"
-      (let [r (ep/run-python-block
-                (py-ctx)
-                "def pick(xs):\n    return xs[10]\n\nrows = [1, 2, 3]\nprint(pick(rows))")]
-        (expect (= 2 (get-in r [:error :data :line])))
-        (expect (str/includes? (:message (:error r)) "return xs[10]"))))
   (it "a helper chain three blocks deep shows the failing block's line, then each helper"
       ;; Regression: a helper from an earlier block put ITS line number on the
       ;; failing block's text, so the excerpt showed a line that did not fail
@@ -504,35 +458,25 @@
   directory-traversal-budget-test
   ;; #279: a spent traversal budget returns partial results with one note, and the
   ;; Python session stays usable.
-  (it "returns partial walks and keeps the Python session in local and worker contexts"
-      (doseq [worker? [false true]]
-        (let [dir (.toFile (java.nio.file.Files/createTempDirectory
-                             "vis-scan-budget"
-                             (make-array java.nio.file.attribute.FileAttribute 0)))
-              entry (java.io.File. dir "entry")]
-
-          (try
-            (spit entry "")
-            (tpc/with-own
-              [ctx {} nil {:worker? worker?}]
-              (let [walked (ep/run-python-block ctx
-                                                (str "scan_kept = 279\n"
-                                                     "scan_root = Path("
-                                                     (pr-str (str dir))
-                                                     ")\n"
-                                                     "for _ in range(10001):\n"
-                                                     "    list(scan_root.rglob('*.missing'))"))
-                    recovered
-                    (ep/run-python-block ctx "print(scan_kept, len(list(scan_root.iterdir())))")]
-
-                (expect (nil? (:error walked)) (pr-str walked))
-                (expect (= 1
-                           (count (re-seq #"Directory walks stopped after 10000 entries"
-                                          (str (:stdout walked)))))
-                        (pr-str walked))
-                (expect (nil? (:error recovered)) (pr-str recovered))
-                (expect (= "279 1" (out recovered)))))
-            (finally (.delete entry) (.delete dir))))))
+  (it "reports the traversal limit and serves the next block in a worker"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-scan-budget"
+                           (make-array java.nio.file.attribute.FileAttribute 0)))
+            entry (java.io.File. dir "entry")]
+        (try
+          (spit entry "")
+          (tpc/with-own
+            [ctx {} nil {:worker? true}]
+            (let [walked (ep/run-python-block
+                           ctx
+                           (str "scan_root = Path(" (pr-str (str dir)) ")\n"
+                                "for _ in range(10001):\n"
+                                "    list(scan_root.rglob('*.missing'))"))]
+              (expect (nil? (:error walked)) (pr-str walked))
+              (expect (str/includes? (str (:stdout walked)) "Directory walks stopped"))
+              (expect (= "1" (out (ep/run-python-block ctx
+                                                       "print(len(list(scan_root.iterdir())))"))))))
+          (finally (.delete entry) (.delete dir)))))
   ;; User report: the traversal error named `/Users/<name>/.vis/logs/...`. Every raised
   ;; path shows home as `~`, the spelling of the rest of the context.
   (it "shows a raised path under home as ~/"

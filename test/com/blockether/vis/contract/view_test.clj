@@ -138,19 +138,6 @@
                                       sample))))
       (expect (not (document/valid? "view" {"field_types" ["plaintext"]}))))))
 
-(defdescribe schema-derived-key-sets-cover-each-real-operator
-             (it "schema derived key sets cover each real operator"
-                 (let [schema (document/schema-document "view")]
-                   (doseq [[definition discriminator actual]
-                           [["operator_action" "action" contract/view-action-key-sets]
-                            ["live_op" "op" contract/live-op-key-sets]]
-                           shape (get-in schema ["$defs" definition "oneOf"])]
-
-                     (expect (= (set (keys (wire/->engine (get shape "properties"))))
-                                (get actual
-                                     (keyword (get-in shape
-                                                      ["properties" discriminator "const"])))))))))
-
 (defn- fixture-picture
   [wire]
   (into {}

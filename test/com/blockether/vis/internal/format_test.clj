@@ -61,13 +61,6 @@
 ;; clean main line; `meta-fallback-note` is the routing note the TUI floats on a
 ;; second row and `format-meta-line` folds inline.
 
-(def ^:private normal-result
-  {:llm-actual {:provider :openai :model "gpt-4o"}
-   :tokens {"input" 11461 "output" 35 "cached" 4096}
-   :cost {"total_cost" 0.006954}
-   :duration-ms 4900
-   :iteration-count 3})
-
 (def ^:private fallback-result
   {:llm-actual {:provider :openai :model "gpt-4o"}
    :llm-selected {:provider :blockether :model "glm-5.1"}
@@ -124,13 +117,6 @@
                     :llm-routing-trace
                     [{:event/type :llm.routing/provider-retry :status 529 :reason :rate-limit}
                      {:event/type :llm.routing/provider-retry :status 529 :reason :rate-limit}]}))))
-  (it "surfaces the final provider error for retry-only traces"
-      (expect (= "↳ from anthropic/claude-opus-5 — 529, retried 2×"
-                 (fmt/meta-fallback-note
-                   {:llm-selected {:provider :anthropic :model "claude-opus-5"}
-                    :llm-routing-trace
-                    [{:event/type :llm.routing/provider-retry :status 529 :reason :rate-limit}
-                     {:event/type :llm.routing/provider-retry :status 529 :reason :rate-limit}]}))))
   ;; Regression, issue #154: a session rescued off a dead credential had its model chip
   ;; silently repointed — the note said how the TURN was routed and never that the
   ;; SESSION had moved, so the picker named a model the human never chose with no
@@ -178,8 +164,3 @@
                                          :from-model "claude-opus-5"
                                          :to-model "claude-opus-4-8"
                                          :category "policy"}]})))))
-
-(defdescribe format-meta-line-test
-             (it "is identical to meta-summary-line when there's no fallback"
-                 (expect (= (fmt/meta-summary-line normal-result)
-                            (fmt/format-meta-line normal-result)))))

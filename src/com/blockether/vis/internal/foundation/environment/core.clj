@@ -18,14 +18,12 @@
    working-directory. The cache is invalidated automatically when
    `cwd` changes between calls, and explicitly by the HOST-ONLY
    `refresh!` — which `/reload` runs and the sandbox cannot call."
-  (:require [com.blockether.vis.internal.python.extensions :as python-extensions]
-            [com.blockether.vis.internal.activity.presenter :as presenter]
+  (:require [com.blockether.vis.internal.activity.presenter :as presenter]
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.foundation.environment.git :as git]
             [com.blockether.vis.internal.foundation.environment.host :as host]
             [com.blockether.vis.internal.foundation.environment.languages :as languages]
             [com.blockether.vis.internal.foundation.environment.monorepo :as monorepo]
-            [com.blockether.vis.internal.foundation.environment.render :as render]
             [com.blockether.vis.internal.foundation.environment.repositories :as repositories]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.contract.wire :as wire]
@@ -130,12 +128,6 @@
 (defonce ^:private _environment-reload-hook
   (extension/register-reload-hook! ::environment-refresh refresh!))
 
-(defn git
-  "Git facts for the environment block (host helper, not a model tool).
-Returns {\"root\", \"branch\", \"is_detached\": bool, \"is_submodules\": bool, \"is_worktree\": bool, \"stash_count\", \"upstream\", \"ahead\", \"behind\", \"is_stale\", \"is_dirty\", \"is_clean\", \"modified\", \"untracked\", \"added\", \"changed\", \"removed\", \"missing\", \"conflicting\"}, or None outside a repo."
-  []
-  (:git (snapshot)))
-
 (defn- success-envelope
   "Envelope for a sandbox env symbol. The snapshot pieces are ENGINE data —
    kebab-case keyword keys, `foo?` booleans — but the Clojure->Python boundary
@@ -154,11 +146,6 @@ it was found.
 Returns {\"is_found\": True, \"source\", \"path\", \"bytes\": N, \"content\", \"files\"}, else {\"is_found\": False}. Check is_found first."
   []
   (agents/instructions))
-
-(defn- environment-warnings
-  []
-  ;; Surface project-local Python extension failures in project context.
-  (vec (python-extensions/load-failures)))
 
 (defn- main-agent-instructions-tool
   "The project's own guidance file — AGENTS.md or CLAUDE.md — whole, with where
@@ -183,15 +170,6 @@ Returns {\"is_found\": True, \"source\", \"path\", \"bytes\": N, \"content\", \"
 
 (def environment-symbols [main-agent-instructions-symbol])
 
-(defn environment-ctx
-  "Foundation-owned structured ctx contribution. Runtime facts, project
-   guidance, and Python extension warnings live under `(:project ctx)`."
-  [_environment]
-  (try (render/project-context (snapshot) (agents/instructions) (environment-warnings))
-       (catch Throwable t
-         (tel/log! {:level :error :id ::environment-ctx-failed :data {:error (ex-message t)}})
-         {})))
-
 ;; The extension that owns all `v/`-aliased symbols is built
 ;; and registered by `com.blockether.vis.internal.foundation.core`,
-;; not here — this namespace only exposes symbols and structured context.
+;; not here.

@@ -240,29 +240,7 @@
   [environment current-turn-id]
   (try
     (when-let [session-id (:session-id environment)]
-      (let [db (:db-info environment)
-            turns (or (persistance/db-list-session-turns-meta db session-id) [])
-            current-id (str current-turn-id)
-            prior (reverse (remove #(= (str (:id %)) current-id) turns))]
-
-        (loop [remaining prior]
-          (when-let [turn (first remaining)]
-            (let [measured
-                  (try (persistance/db-latest-turn-request-usage db (:id turn))
-                       (catch Throwable t
-                         (tel/log! {:level :warn
-                                    :id ::previous-request-iterations-failed
-                                    :data {:session-id session-id
-                                           :session-turn-id (:id turn)
-                                           :error (ex-message t)}}
-                                   "Could not load prior turn iterations while seeding utilization")
-                         nil))]
-              (if-let [it measured]
-                {:last-request-tokens (long (:input-tokens it))
-                 :last-request-turn-id (:id turn)
-                 :last-request-turn-position (:position turn)
-                 :last-request-iteration (:position it)}
-                (recur (rest remaining))))))))
+      (persistance/db-previous-session-request-usage (:db-info environment) session-id current-turn-id))
     (catch Throwable t
       (tel/log! {:level :warn
                  :id ::previous-request-usage-failed

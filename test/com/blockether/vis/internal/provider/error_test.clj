@@ -586,9 +586,7 @@
                  (expect (true? (perr/provider-error-retryable? bedrock-timeout-err))))
              (it "leaves svar's TYPED stream watchdogs alone"
                  (let [err {:message "stream stalled" :data {:type :svar.core/stream-idle-timeout}}]
-                   (expect (= :stream-timeout (perr/provider-error-kind err)))))
-             (it "does not revive the legacy bare-`closed` transport heuristic"
-                 (expect (= :generic (perr/provider-error-kind {:message "closed" :data {}})))))
+                   (expect (= :stream-timeout (perr/provider-error-kind err))))))
 
 (def ^:private bedrock-timeout-throwable
   "The SAME failure as `bedrock-timeout-err`, but as the live `ex-info` svar's

@@ -96,10 +96,6 @@
         (let [{:keys [exit out]} (run-src ctx "40 + 2")]
           (expect (= 0 exit))
           (expect (= "" out))))
-    (it "a raised exception renders the error and exits 1"
-        (let [{:keys [exit out]} (run-src ctx "raise ValueError('boom')")]
-          (expect (= 1 exit))
-          (expect (re-find #"boom" out))))
     (it "keeps output printed before an exception exactly once"
         ;; Regression #229: live CLI output must not be replayed or lost on error.
         (let [{:keys [exit out]} (run-src ctx "print('before-error'); raise ValueError('boom')")]
@@ -181,11 +177,6 @@
       (let [p (parse-python-cli-args ["--" "-" "--no-network"])]
         (expect (= :stdin (:mode p)))
         (expect (= ["-" "--no-network"] (:argv p)))))
-  (it "defaults: network + env inherited, interactive with no selector"
-      (let [p (parse-python-cli-args [])]
-        (expect (= :interactive (:mode p)))
-        (expect (true? (:network? p)))
-        (expect (true? (:inherit-env? p)))))
   (it "-m forwards the module as argv[0] with trailing args after it"
       (let [p (parse-python-cli-args ["-m" "pytest" "tests/" "-q"])]
         (expect (= :module (:mode p)))

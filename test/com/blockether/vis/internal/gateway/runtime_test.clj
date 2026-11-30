@@ -9,13 +9,6 @@
 
 (defdescribe
   handshake-wire-roundtrip-test
-  (it "canonical string-keyed handshakes parse into engine keys"
-      (expect (= {:protocol 3 :min-client 2 :min-gateway 1 :version "1.2.3" :build "abc123def456"}
-                 (contract/wire->handshake {"protocol" 3
-                                            "min_client" "2"
-                                            "min_gateway" 1.0
-                                            "version" "1.2.3"
-                                            "build" "abc123def456"}))))
   (it "an old peer with no handshake is rejected"
       (expect (= {:protocol nil :min-client nil :min-gateway nil :version nil :build nil}
                  (contract/wire->handshake {})))

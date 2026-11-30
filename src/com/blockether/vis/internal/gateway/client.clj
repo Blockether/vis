@@ -1761,21 +1761,6 @@
 
     (when (< (long (:status response)) 400) (:body response))))
 
-(defn transcript-html
-  "The standalone HTML export of `sid`: the web app's own transcript page with the
-   session in it, rendered by the gateway. Returns the string, or nil on a non-2xx."
-  [sid]
-  (let [entry
-        (ensure-gateway!)
-
-        _
-        (ensure-client! entry)
-
-        response
-        (gw-send! entry "GET" (str "/v1/sessions/" (enc sid) "/transcript.html") {:as :string})]
-
-    (when (< (long (:status response)) 400) (:body response))))
-
 (defn turn-trace
   "Canonical wire iterations of ONE persisted turn (nil when the id is
    unknown to the daemon)."

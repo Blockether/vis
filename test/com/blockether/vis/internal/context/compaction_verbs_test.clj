@@ -26,7 +26,8 @@
             [com.blockether.vis.internal.persistance.core :as persistance]
             [clojure.string :as str]
             [com.blockether.vis.test-python-context :as tpc]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [defdescribe expect it]]
+            [taoensso.nippy :as nippy]))
 
 (def ^:private compaction-verbs (var-get #'compaction/compaction-verbs))
 
@@ -60,6 +61,32 @@
           [pos {:forms-vec [{:scope (str scope "/f1") :stdout "x"}]}])
         (range 1 (inc (count iters)))
         iters))
+
+(defdescribe persisted-whole-turn-fold-test
+  (it "keeps the boundaries hidden after a fine fold replaces a whole-turn fold"
+      (doseq [n (range 1 4)
+              issued [1 2]]
+        (let [scopes (mapv #(str "t1/i" %) (range 1 (inc n)))
+              context (atom {"session_turn" issued "engine_iter_universe" scopes})
+              checkpoint (atom nil)
+              fold (get (#'compaction/fold-verbs context nil
+                                                 #(reset! checkpoint (nippy/freeze %)))
+                        'fold-session)
+              request {:turn/boundary :request :turn/position 1}
+              answer {:turn/boundary :answer :turn/position 1}
+              visible-boundaries (fn [iters]
+                                   (into [] (comp (map second) (remove :collapsed?) (keep :turn/boundary)) iters))]
+          (fold "t1" "whole")
+          (swap! context assoc "session_turn" 3)
+          (fold scopes "fine")
+          (let [saved (get (nippy/thaw @checkpoint) "session_summaries")
+                items (into [[0 request]]
+                            (concat (apply trailer scopes)
+                                    [[(inc n) answer]]
+                                    (map (fn [[_ item]] [(+ n 2) item]) (trailer "t2/i1"))))]
+            (expect (= (if (= issued 1) [:request :answer] [])
+                       (visible-boundaries (apply-summaries items saved)))
+                    (pr-str {:steps n :whole-fold-issued-in issued})))))))
 
 ;; ── layer 1: raw-Python integration ─────────────────────────────────────────
 

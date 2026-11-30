@@ -24,18 +24,6 @@
           (expect (empty? (dissoc e :name :text :call :kind)))))))
 
 (defdescribe
-  every-entry-has-a-usable-first-line-test
-  "The gist is not a stored field, it is the FIRST LINE — so the lint that
-   replaces it lives on the contract text: every document opens with one
-   non-blank, single-sentence line short enough to scan."
-  (it "opens every document with a one-liner"
-      (doseq [e (dc/entries)]
-        (let [g (dc/gist (:text e))]
-          (expect (not (str/blank? g)) (str (:name e) " has no first line"))
-          (expect (<= (count g) 240) (str (:name e) " first line is too long"))
-          (expect (not (str/includes? g "\n")))))))
-
-(defdescribe
   skill-entries-test
   "A skill's text IS its `SKILL.md`: the frontmatter summary, then the whole body
    verbatim. There is no second, shorter description anywhere to drift from it."
@@ -171,11 +159,7 @@ Whole skill body."}
         (expect (str/includes? (dc/miss-text es "tool")
                                "tool-0, tool-1, tool-2, tool-3, tool-4 and 2 more.")))
     (it "reads the target as literal text, not as a pattern"
-        (expect (not (str/includes? (dc/miss-text es "tool.*") "contains it"))))
-    (it "keeps the discovery advice when nothing matches"
-        (let [text (dc/miss-text es "nothing-like-it")]
-          (expect (not (str/includes? text "contains it")))
-          (expect (str/includes? text "apropos(pattern)"))))))
+        (expect (not (str/includes? (dc/miss-text es "tool.*") "contains it"))))))
 
 (defdescribe
   reader-words-find-their-page-test

@@ -480,13 +480,14 @@
 
 (defn- queue-slice
   "The durable part of a session record: its queued turns in queue order and its
-   hold marker, or nil when it has neither."
+   hold marker, or nil when it has neither. A launch claim keeps its queue row
+   until the canonical turn write removes it."
   [entry]
   (let [queued
         (into []
               (keep (fn [tid]
                       (let [turn (get-in entry [:turns tid])]
-                        (when (= "queued" (:status turn)) turn))))
+                        (if (= "queued" (:status turn)) turn (::queued-claim turn)))))
               (distinct (:turn-order entry)))
 
         hold
@@ -515,6 +516,9 @@
                                                                     {:turn-id (:turn_id turn)
                                                                      :payload (turn-payload turn)})
                                                                   (first slice))
+                                                     :claimed-turn-id (when (::queued-claim
+                                                                             (get-in entry [:turns (:current-turn entry)]))
+                                                                        (:current-turn entry))
                                                      :hold (durable-value (second slice))
                                                      :sent-receipts (mapv sent-turn-receipt (vals receipts))
                                                      :owner (journal/process-stamp)})
@@ -545,7 +549,7 @@
         fresh
         (delay (fresh-council))
 
-        [before after]
+        [before after :as change]
         (swap-vals! registry
                     update
                     sid
@@ -553,8 +557,8 @@
                       (council-transition old (f old) fresh)))]
 
     (retire-council-input! sid before after)
-    (sync-queue! sid before after))
-  nil)
+    (sync-queue! sid before after)
+    change))
 
 (defn- update-existing-session!
   "Apply f only to an existing registry record."
@@ -612,7 +616,7 @@
    with secret values, and `::run` holds the stall atom and the worker future of the live
    run, so no archive or wire view keeps these keys."
   [:cancel-token :messages :engine-opts :extra-body :turn-features :reasoning-default
-   ::cancel-disposer ::run])
+   ::cancel-disposer ::queued-claim ::run])
 
 (defonce ^:private deferred-parked
   ;; session id -> turn id -> parked row that waits for the running turn of its session.
@@ -885,7 +889,7 @@
    The byte total and the newest iteration ride the entry as `::ring-stats`
    (see [[ring-stats]]). Each append counted them over the whole ring: about 1 ms
    and 1.4 MB per stored event once a long session filled the ring."
-  [entry event]
+  [entry event retired]
   (let [events
         (:events entry)
 
@@ -916,7 +920,10 @@
            (+ (long (:bytes stats)) (frame-bytes event))
 
            floor
-           (long (:evicted-through entry 0))]
+           (long (:evicted-through entry 0))
+
+           retired
+           retired]
 
       (if (and (seq ring) (or (> (count ring) max-events) (> bytes (long event-store/*max-bytes*))))
         (let [oldest
@@ -927,11 +934,11 @@
 
           (recur (if (identical? victim oldest) (pop ring) (replay-ring/remove-frame ring victim))
                  (- bytes (frame-bytes victim))
-                 (max floor (long (or (get victim "seq") 0)))))
-        (assoc entry
-          :events ring
+                 (max floor (long (get victim "seq")))
+                 (conj retired victim)))
+        [{:events ring
           :evicted-through floor
-          ::ring-stats {:ring ring :tid tid :bytes bytes :newest (if (seq ring) newest 0)})))))
+          ::ring-stats {:ring ring :tid tid :bytes bytes :newest (if (seq ring) newest 0)}} retired]))))
 
 (defn- form-coordinate
   "The transport coordinate shared by one form's running and terminal frames."
@@ -964,7 +971,7 @@
         (replay-ring/remove-key ring (ring-key event))]
 
     (if (empty? removed)
-      (conj-ring entry event)
+      (conj-ring entry event [])
       (let [tid
             (some-> (:current-turn entry)
                     str)
@@ -991,27 +998,7 @@
                          :ring kept
                          :bytes (- (long (:bytes stats))
                                    (long (reduce + 0 (map frame-bytes removed)))))))
-                   event)))))
-
-(defn- materialize-form-activity
-  "Keep exactly the latest Activity snapshot per form in the replay ring. Running
-   revisions are transient but replace the materialized value; the settled revision
-   is durable and remains the same canonical snapshot after `block.output`."
-  [entry event]
-  (let [type
-        (get event "type")
-
-        coordinate
-        (form-coordinate event)]
-
-    (if (and coordinate (= "block.activity" type)) (replace-in-ring entry event) entry)))
-
-(defn- materialize-turn-progress
-  "Keep exactly the latest `turn.progress` ticker of the session in the replay ring.
-   The ticker is transient, but a client that attaches mid-wait must see the current
-   phase, not a generic fallback until the next notice."
-  [entry event]
-  (if (= "turn.progress" (get event "type")) (replace-in-ring entry event) entry))
+                   event removed)))))
 
 (defn- countdown-progress?
   "True for a progress notice with clocks: a silent provider attempt or a busy Python
@@ -1033,16 +1020,18 @@
     false))
 
 (defn- retain-event
-  [entry descriptor store?]
-  (cond (::event-store/missing? descriptor) (assoc entry
-                                              :events clojure.lang.PersistentQueue/EMPTY
-                                              :evicted-through (long (get descriptor "seq")))
-        descriptor (-> (cond-> entry
-                         store?
-                         (conj-ring descriptor))
-                       (materialize-form-activity descriptor)
-                       (materialize-turn-progress descriptor))
-        :else entry))
+  "Plan the replay fields and retired descriptors under the session's event lock."
+  [entry descriptor]
+  (cond (::event-store/missing? descriptor)
+        [{:events nil :evicted-through (long (get descriptor "seq")) ::ring-stats nil} (:events entry)]
+
+        (ring-key descriptor)
+        (replace-in-ring entry descriptor)
+
+        descriptor
+        (conj-ring entry descriptor [])
+
+        :else nil))
 
 (def ^:private unknown-chunk-type-prefix
   "Event type prefix of an iteration chunk whose phase has no dedicated wire event."
@@ -1073,6 +1062,7 @@
   [sid entry e]
   (update-session! sid #(assoc %
                           :events clojure.lang.PersistentQueue/EMPTY
+                          ::ring-stats nil
                           :evicted-through (:next-seq entry 0)))
   (event-store/discard-replaced! (:events entry) [] nil)
   (throw (ex-info "Replay history is unavailable; reset the cursor"
@@ -1134,8 +1124,8 @@
         lock (event-store/lock-for sid)]
     (locking lock
       (let [entry (session-entry sid)
-            current (into #{} (map #(get % "seq")) (:events entry))]
-        (when-not (every? #(contains? current (get % "seq")) page)
+            current (:events entry)]
+        (when-not (every? #(replay-ring/retains? current %) page)
           (throw (ex-info "Replay history is unavailable; reset the cursor"
                           {:type ::replay-unavailable})))
         {:events (load-page! sid entry page)
@@ -1288,7 +1278,7 @@
          lock
          (event-store/lock-for sid)
 
-         event
+         [event receipt]
          (locking lock
            (when (or (nil? when-current?) (when-current?))
              (let [before
@@ -1307,7 +1297,10 @@
                    descriptor
                    (when (or store? (materialized-transient? event))
                      (when (= type "voice.admission") (persist-voice-receipt! sid canonical-payload))
-                     (event-store/write-event! event))]
+                     (event-store/write-event! event))
+
+                   [replay retired]
+                   (retain-event before descriptor)]
 
                (update-session! sid
                                 (fn [entry]
@@ -1318,18 +1311,20 @@
                                         (and (= type "turn.started")
                                              (get-in entry [:turns (:turn_id payload)]))
                                         (assoc-in [:turns (:turn_id payload) :event_start_seq] n))
-                                      (retain-event descriptor store?))))
-               (event-store/discard-replaced! (:events before)
-                                              (:events (session-entry sid))
-                                              descriptor)
+                                      (merge replay))))
+               (run! event-store/delete-event! retired)
                (fan-out! sid event)
-               (if (or mirror? store?)
-                 (journal/publish! sid event {:store? store? :truncate? (= type "turn.started")})
-                 (journal/note-unjournaled! sid n))
-               event)))]
+               [event (if (or mirror? store?)
+                        (journal/publish! sid event {:store? store?
+                                                     :truncate? (= type "turn.started")
+                                                     :defer-receipt? true})
+                        (journal/note-unjournaled! sid n))])))]
 
-     ;; Observers can read other sessions; never call them under a replay lock.
-     (when event (run-event-taps! sid event))
+     ;; Wait for the journal and notify observers outside the replay lock.
+     (when event
+       (when (and store? (some? receipt) (not (journal/await-write! receipt)))
+         (tel/log! :warn ["gateway: local event has no confirmed journal write" (str sid) (get event "seq")]))
+       (run-event-taps! sid event))
      event)))
 
 (defn ingest-mirrored-event!
@@ -1366,7 +1361,9 @@
               ev (assoc event "seq" n)
               terminal? (contains? #{"turn.completed" "turn.failed" "turn.cancelled"} type)
               descriptor (when (or store? (materialized-transient? ev))
-                           (event-store/write-event! ev))]
+                           (event-store/write-event! ev))
+              [replay retired] (retain-event (cond-> before (= type "turn.started") (assoc :current-turn tid))
+                                             descriptor)]
 
           (update-session!
             sid
@@ -1388,7 +1385,7 @@
                         (update :turn-order
                                 (fn [order]
                                   (if (some #{tid} order) order ((fnil conj []) order tid))))))
-                  (retain-event descriptor store?))))
+                  (merge replay))))
           (when (and terminal? tid)
             (archive-terminal-turn! sid
                                     tid
@@ -1405,7 +1402,7 @@
                                                     "cancelled"
 
                                                     "completed")))))
-          (event-store/discard-replaced! (:events before) (:events (session-entry sid)) descriptor)
+          (run! event-store/delete-event! retired)
           (fan-out! sid ev)))))
   nil)
 
@@ -2579,10 +2576,7 @@
    source and pending headline - so the live bubble paints the same card it keeps
    once the block lands."
   [{:keys [position code] :as chunk}]
-  (merge (form/->display (form/with-display chunk))
-         (cond-> {:form-index position :code code}
-           (:svar/tool-call-id chunk)
-           (assoc :tool-call-id (:svar/tool-call-id chunk)))))
+  (assoc (form/->display (form/with-display chunk)) :form-index position :code code))
 
 (defn- form-result-payload
   "Canonical facts and authored metadata only. Presentation is derived by each
@@ -4137,7 +4131,7 @@
       tokens-per-second
       (assoc :tokens-per-second tokens-per-second))))
 
-(defn- with-turn-agents
+(defn- turn-agent-decorator
   "Put the team rows of each turn of `rows` (canonical transcript turns) into that turn as
    `agents`, in the row shape of the `subscription.ready` frame, and the stored clock of that team
    as `team_clock`. A child belongs to each turn in its `turn_ids`: the turn that started it and
@@ -4145,10 +4139,10 @@
    turn, and a client does not wait for a second read. A turn without subagents gets no key. One
    read lists the children of `sid` and one read its clocks; only the children of these turns are
    built. The same roster supplies the Council notes."
-  [db sid rows]
+  [db sid turn-ids]
   (let [team (delay (persistance/db-agent-list db sid))
         ids
-        (into #{} (map #(get % "turn_id")) rows)
+        (into #{} (map str) turn-ids)
 
         views
         (->> @team
@@ -4163,7 +4157,7 @@
         (when (seq views)
           (into {} (map (juxt :turn_id identity)) (clock-rows db sid (set (keys views)))))]
 
-    (mapv (fn [row]
+    (fn [row]
             (let [turn (get row "turn_id")
                   entry (some-> (get row "council") (update-keys keyword))
                   council (turn-council sid team (cond-> entry
@@ -4177,8 +4171,10 @@
                 (assoc "team_clock" (wire/canonical (get clocks turn)))
 
                 council
-                (assoc "council" (wire/canonical council)))))
-          rows)))
+                (assoc "council" (wire/canonical council)))))))
+
+(defn- with-turn-agents [db sid rows]
+  (mapv (turn-agent-decorator db sid (map #(get % "turn_id") rows)) rows))
 
 (defn transcript
   "Rich persisted transcript rows for `sid` in THE canonical wire shape
@@ -4246,8 +4242,8 @@
    empty. Hydration is where a page's cost lives, so a stopped page never pays
    for the rows it does not send. Returns `[rows dropped]` — `rows` still
    oldest-first, `dropped` the number of OLDEST window rows left out, which the
-   caller adds to `:offset`."
-  [hydrate window byte-limit]
+   caller adds to `:offset`. Each row carries its encoded JSON for the HTTP response."
+  [hydrate decorate window byte-limit]
   (loop [i
          (dec (count window))
 
@@ -4260,12 +4256,17 @@
     (if (neg? i)
       [(vec rows) 0]
       (let [row
-            (wire/canonical (hydrate (nth window i)))
+            (decorate (wire/canonical (hydrate (nth window i))))
+
+            json
+            (wire/canonical-json-str row)
 
             bytes'
             (+ (long bytes)
-               (long (alength (.getBytes (wire/canonical-json-str row)
-                                         java.nio.charset.StandardCharsets/UTF_8))))]
+               (alength (.getBytes json java.nio.charset.StandardCharsets/UTF_8)))
+
+            rows
+            (conj rows [row json])]
 
         ;; The busting row is KEPT, not deferred. Deferring it silently ate the
         ;; newest turn that carried a user image: one 3 MB inline upload two
@@ -4274,8 +4275,8 @@
         ;; happened to scroll back. Overshoot is bounded by that single row, and
         ;; the page still always advances (`dropped` counts the rows below it).
         (if (> bytes' (long byte-limit))
-          [(vec (conj rows row)) i]
-          (recur (dec i) (conj rows row) bytes'))))))
+          [(vec rows) i]
+          (recur (dec i) rows bytes'))))))
 
 (defn transcript-page
   "A WINDOW of `sid`'s transcript, hydrated LAZILY — the whole point is that only
@@ -4305,30 +4306,19 @@
 
   Returns `{:turns <oldest-first window> :total <turn count> :offset <window
   start> :has-more <older rows exist>}`."
-  [sid {:keys [limit offset iteration-limit full-attachments?]}]
+  [sid {:keys [limit offset iteration-limit full-attachments? retain-json?]}]
   (try
     (let [db
           (lp/db-info)
 
-          all
-          (vec (if limit
-                 (persistance/db-list-session-turns-meta db sid)
-                 (persistance/db-list-session-turns db sid)))
-
-          total
-          (long (count all))
-
-          lim
-          (long (if limit (max 0 (min (long limit) total)) total))
-
-          start
-          (long (if offset (max 0 (min (long offset) total)) (max 0 (- total lim))))
-
-          end
-          (long (min total (+ start lim)))
-
-          window
-          (if limit (window-turns db sid (subvec all start end)) (subvec all start end))
+          {:keys [total start window]}
+          (if limit
+            (let [{:keys [total offset turns]} (persistance/db-session-turn-window db sid limit offset)]
+              {:total total :start offset :window (window-turns db sid turns)})
+            (let [all (vec (persistance/db-list-session-turns db sid))
+                  total (count all)
+                  start (if offset (max 0 (min (long offset) total)) 0)]
+              {:total total :start start :window (subvec all start)}))
 
           att-by-soul
           (row-attachments db (map :id window) full-attachments?)
@@ -4338,9 +4328,10 @@
             #(transcript-turn db att-by-soul % iteration-limit)
             #(transcript-turn db att-by-soul %))
 
-          [rows dropped]
+          [page dropped]
           (if limit
             (budgeted-page-turns (prefetching-hydrate db window hydrate)
+                                 (turn-agent-decorator db sid (map :id window))
                                  window
                                  (if iteration-limit
                                    (min (long @TRANSCRIPT_PAGE_MAX_BYTES) (* 256 1024))
@@ -4350,7 +4341,9 @@
           from
           (long (+ start (long dropped)))]
 
-      {:turns (with-turn-agents db sid rows) :total total :offset from :has-more (pos? from)})
+      (cond-> {:turns (if limit (mapv first page) (with-turn-agents db sid page))
+               :total total :offset from :has-more (pos? from)}
+        (and limit retain-json?) (assoc :turns-json (mapv second page))))
     (catch Throwable t
       (tel/log! :warn ["gateway: transcript page hydration failed" (ex-message t)])
       {:turns [] :total 0 :offset 0 :has-more false})))
@@ -6636,66 +6629,39 @@
    explicit resume; background attach must not start its held head."
   ([sid] (drain-next-queued! sid nil))
   ([sid {:keys [force?]}]
-   (let [decision (volatile! nil)]
-     (update-session!
-       sid
-       (fn [entry]
-         (if (or (nil? entry) (:current-turn entry) (:queue-paused entry) (draining?))
-           entry
-           (if-let [[tid
-                     {:keys [request messages provider model reasoning-default cancel-token
-                             extra-body turn-features engine-opts attachments display_request]}]
-                    (next-drainable-turn entry force?)]
-             (let [token (or cancel-token (cancellation/cancellation-token))
-                   started-at (util/now-ms)]
-
-               (vreset! decision
-                        {:tid tid
-                         :request request
-                         :display-request display_request
-                         :messages messages
-                         :provider provider
-                         :model model
-                         :reasoning-default reasoning-default
-                         :cancel-token token
-                         :extra-body extra-body
-                         :turn-features turn-features
-                         :engine-opts engine-opts
-                         :attachments attachments})
-               (-> entry
-                   (assoc :current-turn tid
-                          :last-active started-at)
-                   (update-in [:turns tid]
-                              (fn [turn]
-                                ;; The mark meant \"as soon as possible\"; starting as a turn is that.
-                                (-> (dissoc turn :deliver)
-                                    (merge {:status "running"
-                                            :cancel-token token
-                                            :started_at started-at}))))))
-             entry))))
-     (when-let [{:keys [tid request display-request messages provider model reasoning-default
-                        cancel-token extra-body turn-features engine-opts attachments]}
-                @decision]
-       ;; Queue-mirror signal: the queue head is no longer QUEUED. Every
-       ;; attached channel drops its mirrored entry on this, and a replayed
-       ;; event log nets to zero (turn.queued … turn.queued.drained). The
-       ;; turn.started that follows carries :queued? true for attach flows.
-       (append-event! sid "turn.queued.drained" {:turn_id tid} {:store? false})
-       (launch-turn-worker! sid
-                            tid
-                            request
-                            {:messages messages
-                             :provider provider
-                             :model model
-                             :reasoning-default reasoning-default
-                             :cancel-token cancel-token
-                             :queued? true
-                             :extra-body extra-body
-                             :turn-features turn-features
-                             :engine-opts engine-opts
-                             :attachments attachments
-                             :display-request display-request})
-       (get-turn sid tid)))))
+   (let [started-at (util/now-ms)
+         fresh-token (delay (cancellation/cancellation-token))
+         [old-registry new-registry]
+         (update-session!
+           sid
+           (fn [entry]
+             (if (or (nil? entry) (:current-turn entry) (:queue-paused entry) (draining?))
+               entry
+               (if-let [[tid turn] (next-drainable-turn entry force?)]
+                 (-> entry
+                     (assoc :current-turn tid :last-active started-at)
+                     (assoc-in [:turns tid]
+                               (-> (dissoc turn :deliver)
+                                   (assoc :status "running"
+                                          ::queued-claim turn
+                                          :cancel-token (or (:cancel-token turn) @fresh-token)
+                                          :started_at started-at))))
+                 entry))))
+         sid-key (sid-key sid)
+         after (get new-registry sid-key)
+         tid (:current-turn after)]
+     (when (and tid (nil? (get-in old-registry [sid-key :current-turn])))
+       (let [{:keys [request display_request] :as turn} (get-in after [:turns tid])]
+         (append-event! sid "turn.queued.drained" {:turn_id tid} {:store? false})
+         (launch-turn-worker! sid
+                              tid
+                              request
+                              (assoc (select-keys turn [:messages :provider :model :reasoning-default
+                                                        :cancel-token :extra-body :turn-features
+                                                        :engine-opts :attachments])
+                                :queued? true
+                                :display-request display_request))
+         (get-turn sid tid))))))
 
 (defn drain-idle!
   "Start the oldest queued turn for `sid` IF the session is idle (no turn in
@@ -9715,7 +9681,7 @@
       (contains? dirty id)))
 
 (defn- session-ranking
-  "Sessions of `channel` a navigator paints, in ITS order, as
+  "Sessions of `channel` a navigator paints, as
    `[{:id :band :sort-key :recency-ms :project-id :group-id} ...]` - from CHEAP facts only: the
    persisted record, the one grouped turn-stats query, the cached live-turn scan and
    the `dirty` ids the asking device named.
@@ -9774,9 +9740,7 @@
                      :group-id (some-> (:group-id record)
                                        str)
                      ;; The ARCHIVE cut lands on the RANKING, like the ids above.
-                     :archived-at (:archived-at record)}))))))
-        (sort-by (juxt :band :sort-key :id))
-        vec)))
+                     :archived-at (:archived-at record)})))))))))
 
 (defn- recency-ranking
   "`session-ranking` rows keyed by RECENCY alone - the order of the recents and
@@ -9786,13 +9750,32 @@
    turns stay on their rows: a list a reader is searching must not move when a turn
    starts."
   [ranking]
-  (->> ranking
-       (mapv (fn [row]
-               (assoc row
-                 :band recent-band
-                 :sort-key (unchecked-negate (long (:recency-ms row))))))
-       (sort-by (juxt :band :sort-key :id))
-       vec))
+  (mapv (fn [row]
+          (assoc row :band recent-band :sort-key (unchecked-negate (long (:recency-ms row)))))
+        ranking))
+
+(defn- compare-session-rank [a b]
+  (let [band (Long/compare (long (:band a)) (long (:band b)))]
+    (if (zero? band)
+      (let [key-order (Long/compare (long (:sort-key a)) (long (:sort-key b)))]
+        (if (zero? key-order) (compare (:id a) (:id b)) key-order))
+      band)))
+
+(defn- ranked-window
+  "Select the first `limit` rows in cursor order without sorting the whole fleet."
+  [rows limit]
+  (let [n (count rows)
+        k (long (if (nil? limit) n (max 0 limit)))]
+    (cond (zero? k) []
+          (>= k n) (vec (sort compare-session-rank rows))
+          :else
+          (let [order (fn [a b] (compare-session-rank b a))
+                heap (java.util.PriorityQueue. (int k) ^java.util.Comparator order)]
+            (doseq [row rows]
+              (cond (< (.size heap) k) (.offer heap row)
+                    (neg? (long (compare-session-rank row (.peek heap))))
+                    (do (.poll heap) (.offer heap row))))
+            (vec (sort compare-session-rank heap))))))
 
 (def ^:private session-cursor-separator
   "Between a session cursor's band, its sort key and its id. Session ids are UUIDs,
@@ -10191,11 +10174,11 @@
 
          tail
          (if cursor
-           (into [] (drop-while (complement (partial after-session-cursor? cursor))) pageable)
+           (filterv (partial after-session-cursor? cursor) pageable)
            pageable)
 
          window
-         (if (some? limit) (into [] (take (max 0 (long limit))) tail) (vec tail))
+         (ranked-window tail limit)
 
          ;; Resolve each workspace only once, including rows repeated in awaiting.
          ;; This memo dies with the request, so edits/settings are visible next time.
@@ -10255,7 +10238,7 @@
          (when-not cursor
            (-> (into [] (comp (map :id) (keep page-soul)) filed)
                (session-summary-extras stats marks)
-               (order-by-ranking filed)))]
+               (order-by-ranking (ranked-window filed nil))))]
 
      ;; Every row this answer SHOWS is a row this reader has now met, so the NEXT
      ;; answer any of them produces reads as NEW - including the shelved ones the

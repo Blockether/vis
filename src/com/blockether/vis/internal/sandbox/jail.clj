@@ -158,6 +158,21 @@
   [sid built]
   (get-in @grants [(str sid) :jail] built))
 
+(defn worker-grant
+  "Read the current policy generation if `owner` still holds it."
+  [sid owner]
+  (let [grant (get @grants (str sid))]
+    (when (identical? owner (:owner grant)) grant)))
+
+(defn worker-grant-current!
+  "Acknowledge a worker build only if it built the policy that is still current."
+  [sid grant]
+  (let [k (str sid)
+        [before] (swap-vals! grants #(if (identical? grant (get % k))
+                                       (assoc-in % [k :stale?] false)
+                                       %))]
+    (identical? grant (get before k))))
+
 (defn take-stale-worker!
   "True once for session `sid` after a grant: its Python worker must restart."
   [sid]

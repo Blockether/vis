@@ -47,6 +47,31 @@
 
 (wiring/install!)
 
+(defdescribe sqlite-transcript-window-test
+  (it "stitches SQL windows in display order and returns the same Unicode wire rows"
+      (let [store (sqlite/db-open! :memory)]
+        (try
+          (let [sid (h/store-session! store {:channel :api})
+                ids (mapv (fn [i]
+                            (persistance/db-store-session-turn!
+                              store {:parent-session-id sid :status :success
+                                     :user-request (str "山 ☀ \" " i)}))
+                          (range 7))]
+            (with-redefs [lp/db-info (constantly store)]
+              (doseq [[limit offset wanted] [[2 nil [5 6]] [3 2 [2 3 4]] [4 -1 [0 1 2 3]] [0 8 []]]]
+                (let [page (state/transcript-page sid {:limit limit :offset offset :retain-json? true})]
+                  (expect (= 7 (:total page)))
+                  (expect (= (mapv (comp str ids) wanted) (mapv #(get % "turn_id") (:turns page))))
+                  (expect (= (:turns page) (mapv wire/parse-json (:turns-json page))))))))
+          (finally (sqlite/db-close! store))))))
+
+(defn- turn-window [rows]
+  (fn [_ _ limit offset]
+    (let [total (count rows)
+          limit (min total (max 0 limit))
+          start (if offset (min total (max 0 offset)) (max 0 (- total limit)))]
+      {:total total :offset start :turns (subvec (vec rows) start (min total (+ start limit)))})))
+
 (defn- rows-by-id
   "Stub `persistance/db-read-session-turns` over the stubbed turn `rows`."
   [rows]
@@ -967,7 +992,7 @@
         ;; The preview names no tool: there is exactly one, and a
         ;; card's identity is the printed result's own `op`.
         (expect (nil? (:tool_name payload)))
-        (expect (= "call_1" (:tool-call-id payload))))))
+        (expect (= "call_1" (get (wire/canonical payload) "tool_call_id"))))))
 
 (defdescribe iteration-attachment-descriptor-wire-test
              ;; Live `iteration.completed` carries metadata-ONLY attachment descriptors
@@ -1637,9 +1662,7 @@
                        #'persistance/db-list-session-turns
                        (fn [_ _]
                          [{:id tid :status "done" :content [{:type "prose" :markdown "Ready"}]}])
-                       #'persistance/db-list-session-turns-meta
-                       (fn [_ _]
-                         [{:id tid :status "done" :content [{:type "prose" :markdown "Ready"}]}])
+                       #'persistance/db-session-turn-window (turn-window [{:id tid :status "done" :content [{:type "prose" :markdown "Ready"}]}])
                        #'persistance/db-read-session-turns
                        (rows-by-id
                          [{:id tid :status "done" :content [{:type "prose" :markdown "Ready"}]}])
@@ -1686,8 +1709,7 @@
                            (range 10))]
             (with-redefs [persistance/db-list-session-turns (fn [_ _]
                                                               rows)
-                          persistance/db-list-session-turns-meta (fn [_ _]
-                                                                   rows)
+                          persistance/db-session-turn-window (turn-window rows)
                           persistance/db-read-session-turns (rows-by-id rows)]
 
               (let [page (state/transcript-page sid {:limit 24 :iteration-limit 8})]
@@ -1728,8 +1750,7 @@
       (with-redefs-fn {#'lp/db-info (constantly ::db)
                        #'persistance/db-list-session-turns (fn [_ _]
                                                              rows)
-                       #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                  rows)
+                       #'persistance/db-session-turn-window (turn-window rows)
                        #'persistance/db-read-session-turns (rows-by-id rows)
                        #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                  (zipmap ids (repeat [])))
@@ -1781,8 +1802,7 @@
         (with-redefs-fn {#'lp/db-info (constantly ::db)
                          #'persistance/db-list-session-turns (fn [_ _]
                                                                rows)
-                         #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                    rows)
+                         #'persistance/db-session-turn-window (turn-window rows)
                          #'persistance/db-read-session-turns (rows-by-id rows)
                          #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                    (zipmap ids (repeat [])))
@@ -1828,8 +1848,7 @@
       (with-redefs-fn {#'lp/db-info (constantly ::db)
                        #'persistance/db-list-session-turns (fn [_ _]
                                                              rows)
-                       #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                  rows)
+                       #'persistance/db-session-turn-window (turn-window rows)
                        #'persistance/db-read-session-turns (rows-by-id rows)
                        #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                  (zipmap ids (repeat [])))
@@ -1870,8 +1889,7 @@
               (with-redefs-fn {#'lp/db-info (constantly ::db)
                                #'persistance/db-list-session-turns (fn [_ _]
                                                                      rows)
-                               #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                          rows)
+                               #'persistance/db-session-turn-window (turn-window rows)
                                #'persistance/db-read-session-turns (rows-by-id rows)
                                #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                          (zipmap ids (repeat [])))
@@ -3503,8 +3521,7 @@
                      #'persistance/db-list-session-turns (fn [_ _]
                                                            (swap! full-lists inc)
                                                            rows)
-                     #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                rows)
+                     #'persistance/db-session-turn-window (turn-window rows)
                      #'persistance/db-read-session-turns (rows-by-id rows)
                      #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                (zipmap ids (repeat [])))
@@ -5486,10 +5503,13 @@
           (let [conj-ring
                 (deref #'state/conj-ring)
 
-                entry
-                (reduce conj-ring {} (mapv #(hash-map "seq" %) [1 2 3 4 5]))]
+                [entry retired]
+                (reduce (fn [[entry retired] event] (conj-ring entry event retired))
+                        [{} []]
+                        (map #(hash-map "seq" %) [1 2 3 4 5]))]
 
             (expect (= [3 4 5] (mapv #(get % "seq") (:events entry))))
+            (expect (= [1 2] (mapv #(get % "seq") retired)))
             (expect (instance? com.blockether.vis.internal.gateway.replay_ring.Ring
                                (:events entry)))
             ;; Seqs 1 and 2 left the ring: a resume at or below 2 cannot be
@@ -6618,8 +6638,7 @@
                  (with-redefs-fn {#'lp/db-info (constantly ::db)
                                   #'persistance/db-list-session-turns (fn [_ _]
                                                                         rows)
-                                  #'persistance/db-list-session-turns-meta (fn [_ _]
-                                                                             rows)
+                                  #'persistance/db-session-turn-window (turn-window rows)
                                   #'persistance/db-read-session-turns (rows-by-id rows)
                                   #'persistance/db-list-turns-attachments (fn [_ ids]
                                                                             (zipmap ids
@@ -9382,9 +9401,57 @@
                    #(expect (= {:resumed 0 :queued 1 :sessions 1} (state/restore-pending-turns!))))
                  (expect (= [[sid "q1"]] @launched))
                  (expect (= "q1" (get-in (#'state/session-entry sid) [:idempotency "key-1"])))
+                 (expect (= ["q1"] (mapv :turn-id (:turns (persistance/db-list-pending-turns store)))))
+                 (persistance/db-store-session-turn! store {:parent-session-id sid
+                                                            :session-turn-id "q1"
+                                                            :user-request "hello"})
                  (expect (empty? (:turns (persistance/db-list-pending-turns store))))
                  (forget-session! sid)))
              (finally (sqlite/db-close! store)))))
+  (it "does not launch a queued turn twice after a registry retry"
+      (let [sid (str (random-uuid))
+            registry @#'state/registry
+            swap-vals swap-vals!
+            injected? (atom false)
+            launches (atom [])
+            idle (dissoc (queued-entry sid) :current-turn)]
+        (try
+          (swap! registry assoc sid idle)
+          (with-redefs-fn
+            {#'state/launch-turn-worker! (fn [_ tid & _] (swap! launches conj tid))
+             #'state/persist-queue! (constantly nil)
+             #'state/append-event! (constantly nil)
+             #'clojure.core/swap-vals!
+             (fn [a f & args]
+               (when (and (identical? registry a) (compare-and-set! injected? false true))
+                 ;; Evaluate the losing candidate, then let a second drainer commit.
+                 (apply f @a args)
+                 (state/drain-idle! sid))
+               (apply swap-vals a f args))}
+            #(state/drain-idle! sid))
+          (expect (= ["q1"] @launches))
+          (finally (forget-session! sid)))))
+  (it "recovers a claimed prompt if the gateway stops before the worker stores it"
+      (let [store (sqlite/db-open! :memory)]
+        (try
+          (let [sid (str (h/store-session! store {:channel :api}))
+                launches (atom [])]
+            (try
+              (with-redefs-fn
+                {#'lp/db-info (constantly store)
+                 #'lp/by-id (constantly {:id sid})
+                 #'state/launch-turn-worker! (fn [_ tid request _]
+                                              (swap! launches conj [tid request]))}
+                (fn []
+                  (#'state/update-session! sid (constantly (queued-entry sid)))
+                  (#'state/update-session! sid #(dissoc % :current-turn))
+                  (state/drain-idle! sid)
+                  (forget-session! sid)
+                  (reset! launches [])
+                  (state/restore-pending-turns!)
+                  (expect (= [["q1" "hello"]] @launches))))
+              (finally (forget-session! sid))))
+          (finally (sqlite/db-close! store)))))
   (it "holds a restored queue when the restart interrupted the turn before it"
       (let [store
             (sqlite/db-open! :memory)
@@ -9772,7 +9839,7 @@
                    #(expect (= 0 (:resumed (state/restore-pending-turns!)))))
                  (expect (= [[sid "q"]] (mapv #(vec (take 2 %)) @launched)))
                  (expect (= "q" (:current-turn (#'state/session-entry sid))))
-                 (expect (empty? (:turns (persistance/db-list-pending-turns store))))
+                 (expect (= ["q"] (mapv :turn-id (:turns (persistance/db-list-pending-turns store)))))
                  (expect (= :interrupted (:status (persistance/db-read-session-turn store sid tid))))
                  (forget-session! sid)))
              (finally (sqlite/db-close! store)))))

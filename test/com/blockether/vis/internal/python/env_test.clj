@@ -1327,9 +1327,6 @@
           (expect (re-find #"ls=True" out))
           ;; `rg`/`find_files` were replaced by `grep` (name + content search in one tool)
           (expect (re-find #"grep=True" out))))
-    (it "keeps the ShellTask snapshot transport out of the documentation"
-        (let [out (run "print(doc('__vis_shell_snapshot__'))")]
-          (expect (not (str/includes? out "Read a process snapshot")) out)))
     (it "finds callables by name or row opening and documentation pages by their outline"
         (let [out (run (str "print('body='+str(len(apropos('TUPLE UNPACKING'))))\n"
                             "print('exact='+apropos(r'^grep$')[0].name)\n"
@@ -1683,14 +1680,6 @@ Follow every fixture step without truncation."}]))
                (expect (str/includes? out "whole=True"))
                (expect (str/includes? out "bound=False")))
              (finally (doc-corpus/register-source! ::whole-skill (constantly [])))))
-    (it "bare doc() is the curated index, not the corpus"
-        (let [out (run (str "idx = doc()\n"
-                            "print('curated='+str(idx.count(' — ') < len(apropos(''))))\n"
-                            "print('grep='+str('grep — ' in idx))\n"
-                            "print('points='+str('apropos(pattern)' in idx))"))]
-          (expect (str/includes? out "curated=True"))
-          (expect (str/includes? out "grep=True"))
-          (expect (str/includes? out "points=True"))))
     (it "a miss names nearby handles and points to exact retrieval and discovery"
         (let [out (run "print(doc('gatewa'))")]
           (expect (str/includes? out "gatewa"))

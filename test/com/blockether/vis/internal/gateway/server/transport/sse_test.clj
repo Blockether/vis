@@ -38,6 +38,20 @@
                                "session_id" "session-1" "turn_id" "turn-1"
                                "event_type" "block.output" "reason" "frame_size"}
                               payload))))
+             (it "keeps a frame at the byte limit and elides one byte more"
+                 (let [event {"seq" 7 "type" "block.output" "session_id" "sid"
+                              "text" "界😀\n\"\\"}
+                       expected (fn [event]
+                                  (.getBytes (str "id: 7\nevent: block.output\ndata: "
+                                                  (wire/canonical-json-str event) "\n\n")
+                                             java.nio.charset.StandardCharsets/UTF_8))
+                       room (- sse/max-frame-bytes (alength ^bytes (expected event)))
+                       event (update event "text" str (apply str (repeat room "a")))
+                       kept (sse/encode-frame event)
+                       elided (sse/encode-frame (update event "text" str "a"))]
+                   (expect (false? (:elided? kept)))
+                   (expect (java.util.Arrays/equals ^bytes (expected event) ^bytes (:bytes kept)))
+                   (expect (true? (:elided? elided)))))
              (it "keeps a bounded session repair marker when a view ID is too large"
                  (let [event {"seq" 7 "type" "view.patch" "session_id" "s"
                               "view_id" (apply str (repeat sse/max-frame-bytes "v"))}

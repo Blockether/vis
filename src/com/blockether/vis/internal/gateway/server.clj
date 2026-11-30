@@ -527,26 +527,6 @@
                  (catch Throwable t
                    (tel/log! :warn ["gateway: refcount shutdown failed" (ex-message t)]))))))
 
-(defn register-contributed-sse!
-  "Count a contributed SSE connection in the gateway's existing client lifecycle."
-  [stream-id close!]
-  (let [registered? (volatile! false)]
-    (swap! instance/server-state (fn [state]
-                                   (when state
-                                     (vreset! registered? true)
-                                     (-> state
-                                         (assoc :saw-client? true)
-                                         (assoc-in [:sse-clients stream-id]
-                                                   {:pid nil :close! close!})))))
-    @registered?))
-
-(defn unregister-contributed-sse!
-  "Remove a contributed SSE connection and re-run managed-idle shutdown policy."
-  [stream-id]
-  (swap! instance/server-state #(when % (update % :sse-clients dissoc stream-id)))
-  (maybe-stop-when-idle!)
-  nil)
-
 (defn- reap-sweep!
   "One reap sweep, with every step isolated. A step that throws loses ITS step for
    this second and nothing else - above all it must not cost the refcount-shutdown

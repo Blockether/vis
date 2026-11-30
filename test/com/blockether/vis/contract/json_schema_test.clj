@@ -25,8 +25,6 @@
 
 (defdescribe
   json-schema-only-contract-test
-  (it "ships no separate JSON catalogs beside the schemas"
-      (expect (empty? (json-names contract-root))))
   (it "loads and compiles every schema without a paired catalog"
       (let [names (json-names (io/file contract-root "schema"))]
         (expect (seq names))

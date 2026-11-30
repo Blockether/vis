@@ -10,6 +10,8 @@
             [lazytest.core :refer [defdescribe expect it throws-with-msg? throws?]]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.internal.config.core :as config]
+            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.sandbox.jail :as pj]
             [com.blockether.vis.internal.sandbox.policy :as security-policy])
   (:import (java.lang ProcessHandle)))
@@ -878,3 +880,43 @@
     (expect (= ["/ws" "/ws/src"]
                (:read-write (pj/runtime-policy {:roots-fn (constantly ["/ws"])
                                                 :allow-read-write ["/ws/src"]}))))))
+
+
+(defdescribe worker-grant-replacement-test
+  (it "does not enter Python until the worker with the new grant is ready"
+      (let [sid (str (random-uuid))
+            owner (Object.)
+            previous {:write-rules ["/workspace/old/**"]}
+            next-policy {:write-rules ["/workspace/new/**"]}
+            latest-policy {:write-rules ["/workspace/final/**"]}
+            old (delay {:python-context previous})
+            replacements (atom 0)
+            entries (atom [])
+            environment {:session-id sid
+                         :grant-owner owner
+                         :python-context-retired-atom (atom false)
+                         :python-sandbox (atom old)
+                         :python-sandbox-factory
+                         (fn []
+                           (delay
+                             (let [policy (pj/live-jail sid previous)]
+                               (case (swap! replacements inc)
+                                 1 (throw (ex-info "replacement interrupted" {:test :replacement}))
+                                 2 (pj/grant-jail! sid latest-policy)
+                                 nil)
+                               {:python-context policy})))}
+            run (fn []
+                  (try (python-exec/execute-code environment "pass")
+                       (catch clojure.lang.ExceptionInfo e (:test (ex-data e)))))]
+        @old
+        (try (pj/own-grants! sid owner)
+             (pj/grant-jail! sid next-policy)
+             (with-redefs [env/dispose-python-context! (constantly nil)
+                           env/sandbox-ns (fn [e]
+                                            (swap! entries conj (env/python-context e))
+                                            (throw (ex-info "entered Python" {:test :entered})))]
+               (expect (= :replacement (run)))
+               (expect (empty? @entries))
+               (expect (= :entered (run)))
+               (expect (= [latest-policy] @entries)))
+             (finally (pj/release-grants! sid owner))))))

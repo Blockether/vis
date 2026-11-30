@@ -1168,32 +1168,6 @@
                            {:type :extension/missing-doc :symbol sym-name}))
      (validate-symbol-entry! #:ext.symbol{:symbol sym-name :val val :doc doc}))))
 
-(defn- arglist->call-form
-  [alias-sym sym-name arglist]
-  (let [args
-        (->> arglist
-             (remove #{'&})
-             (map str)
-             (str/join " "))
-
-        target
-        (if alias-sym (str alias-sym "/" sym-name) (str sym-name))]
-
-    (str "(" target (when (seq args) (str " " args)) ")")))
-
-(defn- render-symbol-line
-  [alias-sym entry]
-  (let [{sym-name :ext.symbol/symbol doc :ext.symbol/doc arglists :ext.symbol/arglists}
-        entry
-
-        callable?
-        (or (:ext.symbol/fn entry) (and (fn? (:ext.symbol/val entry)) (seq arglists)))]
-
-    (if callable?
-      (str "- " (str/join " or " (map #(arglist->call-form alias-sym sym-name %) arglists))
-           " - " doc)
-      (str "- " (if alias-sym (str alias-sym "/" sym-name) (str sym-name)) " - " doc))))
-
 (defn- prompt-line-indent [line] (count (or (re-find #"^[ \t]*" line) "")))
 
 (defn- trim-prompt-edge
@@ -1241,55 +1215,6 @@
                   deindented)]
 
       (str/join "\n" collapsed))))
-
-(defn render-prompt
-  "Render canonical `:ext/prompt-fn` text for an extension's symbols.
-
-   A prompt fragment states ROUTING and POLICY only: when this extension is the
-   right approach, and what it refuses. It NEVER restates a signature, an
-   argument name, a return shape or an example call — that text is the symbol's
-   own `:ext.symbol/description`, reached on demand with `doc(name)`. A fragment
-   is pushed into EVERY request; a docstring is pulled once, so a signature
-   copied up here is paid for on every turn and drifts from the one that runs.
-
-   Accepts an extension map or any map with:
-   - :ext/description      or :heading
-   - :ext.engine/alias optional {:alias 'v}
-   - :ext.engine/symbols  vector of symbol + value entries
-   - :usage-note   optional extra note added to the heading
-   - :notes        optional string or seq of extra lines appended verbatim
-
-   Returns a prompt string suitable for :ext/prompt-fn."
-  [{:keys [heading usage-note notes] :as opts}]
-  (let [alias-sym
-        (ext-alias-symbol opts)
-
-        symbols
-        (or (:symbols opts) (ext-symbols opts))
-
-        heading
-        (or heading (:ext/description opts) "Extension tools")
-
-        header-notes
-        (vec (remove nil?
-               [(when alias-sym (str "use " alias-sym "/ prefix"))
-                (when (util/non-blank-string? usage-note) usage-note)]))
-
-        extra-lines
-        (cond (nil? notes) []
-              (string? notes) [notes]
-              (sequential? notes) (vec notes)
-              :else [(str notes)])
-
-        body-lines
-        (mapv #(render-symbol-line alias-sym %) symbols)]
-
-    (normalize-prompt-text (str/join "\n"
-                                     (concat [(str heading
-                                                   (when (seq header-notes)
-                                                     (str " (" (str/join "; " header-notes) ")")))]
-                                             body-lines
-                                             extra-lines)))))
 
 ;; Normalization + validation
 (defn- normalize-prompt

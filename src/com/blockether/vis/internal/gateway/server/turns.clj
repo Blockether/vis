@@ -262,10 +262,10 @@
         (= "queued" (get-in request [:query-params "status"]))]
 
     (if (and sid (state/soul sid))
-      (http/json-response
-        (cond-> {:turns (if queued-only? (state/list-queued-turns sid) (state/list-turns sid))}
-          queued-only?
-          (assoc :queue-paused (state/queue-paused-info sid))))
+      (if queued-only?
+        (http/json-response {:turns (state/list-queued-turns sid)
+                             :queue-paused (state/queue-paused-info sid)})
+        (http/canonical-json-response {"turns" (state/list-turns sid)}))
       (http/session-404 (get-in request [:path-params :sid])))))
 
 (defn- get-turn-handler

@@ -435,113 +435,10 @@
   [db-info workspace-id]
   (p/db-workspace-get db-info workspace-id))
 
-(defn list-active
-  "Active workspaces for `repo-id`, newest first."
-  [db-info repo-id]
-  (p/db-workspace-list-by-repo db-info repo-id #{:active}))
-
-(defn list-finished
-  "Discarded workspaces for `repo-id`, newest first."
-  [db-info repo-id]
-  (p/db-workspace-list-by-repo db-info repo-id #{:discarded}))
-
 (defn for-session
   "Workspace pinned to `session-state-id`, or nil."
   [db-info session-state-id]
   (p/db-workspace-for-session db-info session-state-id))
-
-;; Label + focus + hydration
-
-(defn set-label!
-  "Set the workspace's human-friendly `:label`. Empty/nil clears it."
-  [db-info {:keys [workspace-id label]}]
-  (let [trimmed (some-> label
-                        str
-                        str/trim
-                        not-empty)]
-    (p/db-workspace-update-label! db-info workspace-id trimmed)))
-
-(defn subdirs
-  "Child directory names (non-hidden) of `path`, case-insensitively sorted.
-   Empty vec when `path` is blank, not a directory, or unreadable."
-  [path]
-  (let [dir (some-> path
-                    normalize-root
-                    io/file)]
-    (->> (when (and dir (.isDirectory ^File dir)) (.listFiles ^File dir))
-         (filter (fn [^File f]
-                   (and (.isDirectory f) (not (.isHidden f)))))
-         (map (fn [^File f]
-                (.getName f)))
-         (sort String/CASE_INSENSITIVE_ORDER)
-         vec)))
-
-(defn create-dir!
-  "Create a single child directory `name` under existing directory `parent`.
-   Returns the canonical path of the (possibly already-existing) child. Throws
-   when `parent` is not a directory or `name` is not a single safe path segment.
-   `name` may not contain a separator, be blank, or be `.`/`..`."
-  [parent name]
-  (let [base
-        (some-> parent
-                normalize-root
-                io/file)
-
-        seg
-        (some-> name
-                str
-                str/trim)]
-
-    (cond (or (nil? base) (not (.isDirectory ^File base)))
-          (throw (ex-info (str "Not a directory: " parent)
-                          {:type :workspace/not-a-directory :path parent}))
-          (or (str/blank? seg)
-              (= seg ".")
-              (= seg "..")
-              (str/includes? seg "/")
-              (str/includes? seg "\\"))
-          (throw (ex-info (str "Invalid folder name: " name)
-                          {:type :workspace/invalid-name :name name}))
-          :else (let [child (io/file base seg)]
-                  (when (and (not (.exists child)) (not (.mkdir child)))
-                    (throw (ex-info (str "Could not create folder: " seg)
-                                    {:type :workspace/mkdir-failed :name name})))
-                  (.getCanonicalPath child)))))
-
-(defn focus!
-  "Stamp `last_focused_at_ms` and upsert the per-repo `repo_focus`
-   pointer. Returns the updated workspace record."
-  [db-info workspace-id]
-  (when-let [ws (p/db-workspace-touch-focus! db-info workspace-id)]
-    (when (:repo-id ws) (p/db-repo-focus-set! db-info (:repo-id ws) workspace-id))
-    ws))
-
-(defn last-focused
-  "Workspace id from `repo_focus` for `repo-id`, or nil."
-  [db-info repo-id]
-  (some-> (p/db-repo-focus-get db-info repo-id)
-          :workspace-id))
-
-(defn display-label
-  "Human-facing label for `workspace`. Order: explicit `:label` →
-   pinned session title → id prefix."
-  ([workspace] (display-label nil workspace nil))
-  ([db-info workspace session]
-   (let [hydrated (or session
-                      (when (and db-info (:id workspace))
-                        (some->> (:id workspace)
-                                 (p/db-session-state-list-for-workspace db-info)
-                                 first)))]
-     (or (some-> (:label workspace)
-                 str/trim
-                 not-empty)
-         (some-> hydrated
-                 :title
-                 str/trim
-                 not-empty)
-         (some-> (:id workspace)
-                 str
-                 (subs 0 (min 8 (count (str (:id workspace))))))))))
 
 (defn workspace-with-session
   "Hydrate `workspace-id` with its pinned `session_state`. Returns
@@ -552,33 +449,6 @@
      :session-state (some->> workspace-id
                              (p/db-session-state-list-for-workspace db-info)
                              first)}))
-
-(defn list-active-with-sessions
-  "Like `list-active` but each entry is the `{:workspace :session-state}`
-   pair, sorted by `last_focused_at_ms` DESC NULLS LAST, then
-   `created_at` DESC."
-  [db-info repo-id]
-  (let [rows
-        (list-active db-info repo-id)
-
-        cmp
-        (fn [a b]
-          (let [recency-of
-                #(or (:last-focused-at-ms %) Long/MIN_VALUE)
-
-                ra
-                (recency-of a)
-
-                rb
-                (recency-of b)]
-
-            (cond (not= ra rb) (compare rb ra)
-                  :else (compare (str (:created-at b)) (str (:created-at a))))))]
-
-    (mapv (fn [ws]
-            (let [pair (workspace-with-session db-info (:id ws))]
-              (assoc pair :workspace ws)))
-          (sort cmp rows))))
 
 ;; Mutations
 

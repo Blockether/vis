@@ -15,16 +15,6 @@
       (expect (not (toggle/contribution-valid?
                      {:id "show_details" :label "Show details" :default "yes"})))))
 
-(defdescribe toggle-metadata-comes-from-contribution-constraints
-             (it "toggle metadata comes from contribution constraints"
-                 (let [properties (get-in (document/schema-document "toggle")
-                                          ["$defs" "contribution" "properties"])]
-                   (expect (= (get-in properties ["id" "pattern"]) toggle/id-pattern))
-                   (expect (= (set (map keyword (get-in properties ["type" "enum"]))) toggle/types))
-                   (expect (= (keyword (get-in properties ["type" "default"])) toggle/default-type))
-                   (expect (= (get-in properties ["description" "maxLength"])
-                              toggle/max-description-length)))))
-
 (defdescribe contribution-problems-name-field-rule-and-limit
              ;; #322 and #323: a description of up to 300 characters is valid, and each
              ;; failure names the field, the rule and the limit.

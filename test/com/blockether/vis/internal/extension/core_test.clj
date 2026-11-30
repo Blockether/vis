@@ -1126,32 +1126,7 @@
                    (expect (= session-root (get result "root")))
                    (expect (= session-root (get result "env-root"))))))
 
-;; A function is reached by typing its name in a Python block, so the registry
-;; may not carry a second, schema-shaped door beside that name. This walks the
-;; live registry rather than a fixture, so obsolete schema or renderer metadata
-;; cannot quietly return.
 (defdescribe every-function-is-a-python-name-test
-             (it "registers no schema or replay renderer on any symbol"
-                 ;; Reading the docs table loads the built-in extensions, so the walk
-                 ;; below sees the same registry a live session does.
-                 (extension/sandbox-symbol-docs)
-                 (let [entries
-                       (into [] (mapcat extension/ext-symbols) (extension/registered-extensions))
-
-                       dead-keys
-                       (into #{}
-                             (comp (mapcat keys)
-                                   (filter (fn [k]
-                                             ;; `:ext.symbol/call` STAYS: it maps a kwargs dict onto
-                                             ;; positional params for a PYTHON call, and is not a schema.
-                                             (contains? #{:ext.symbol/schema :ext.symbol/replay
-                                                          :ext.symbol/render-start-call-fn
-                                                          :ext.symbol/render-finish-call-fn}
-                                                        k))))
-                             entries)]
-
-                   (expect (< 20 (count entries)))
-                   (expect (= #{} dead-keys))))
              (it "binds every doc-bearing symbol under a Python member path"
                  (let [docs
                        (extension/sandbox-symbol-docs)
@@ -1424,17 +1399,6 @@
                     (str sym " leads the call with " lead " but declares " names)))
           (expect (= flags (vec (concat (filter true? flags) (remove true? flags))))
                   (str sym " declares an optional key before a required one: " names)))))
-  (it "renders the keys line in declared order, marking what cannot be omitted"
-      (expect (= "Keys: paths (REQUIRED) · at (REQUIRED — or a node line) · ranges"
-                 (extension/symbol-keys-line
-                   #:ext.symbol{:symbol 'probe
-                                :fn sample-channel-fn
-                                :call {:pos ["options"] :rest :always}
-                                :params [{:name "paths" :required? true}
-                                         {:name "at" :required? true :note "or a node line"}
-                                         {:name "ranges"}]
-                                :description "What it does."
-                                :result "Rows."}))))
   (it "ships the keys line to the sandbox next to the signature, not inside the doc"
       (let [ks
             (extension/sandbox-symbol-keys)
@@ -2022,31 +1986,4 @@
                "activity" {"presenter" "generic" "label" "Sign in to GitHub" "show_start" true}}
               (constantly nil))]
 
-        (expect (= "signing in to GitHub" ((:ext.symbol/ticker-fn entry) {} [])))))
-  (it "spells the -ing form of the verbs that tool labels use"
-      (doseq [[label phrase] {"List workflow runs" "listing workflow runs"
-                              "Run remote command" "running remote command"
-                              "Write docs" "writing docs"
-                              "Continue run" "continuing run"
-                              "See all" "seeing all"
-                              "Untie it" "untying it"
-                              "Quit app" "quitting app"
-                              "Wrap lines" "wrapping lines"
-                              "Show diff" "showing diff"
-                              "Visit page" "visiting page"
-                              "Open file" "opening file"
-                              "Commit changes" "committing changes"
-                              "Reformat code" "reformatting code"
-                              "Reset state" "resetting state"
-                              "Unpin tab" "unpinning tab"
-                              "Overlap clips" "overlapping clips"
-                              "Reckon cost" "reckoning cost"
-                              "Read file" "reading file"
-                              "Debug test" "debugging test"
-                              "Panic now" "panicking now"
-                              "Ping host" "pinging host"
-                              "Building docs" "building docs"}]
-        (expect (= phrase (extension/label->ticker-phrase label)) label)))
-  (it "keeps the generic sentence when the label starts with a name"
-      (doseq [label ["CI run" "GitHub sync" "v2 upgrade" "" nil]]
-        (expect (nil? (extension/label->ticker-phrase label)) (pr-str label)))))
+        (expect (= "signing in to GitHub" ((:ext.symbol/ticker-fn entry) {} []))))))

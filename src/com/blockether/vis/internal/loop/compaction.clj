@@ -65,16 +65,19 @@
               (comp (mapcat #(get % "scopes")) (filter ctx-engine/scope-key))
               candidates)
 
-        tagged
-        (mapv #(assoc %2 "__record_idx" %1) (range) candidates)
+        resolved
+        (->> (ctx-engine/expand-through candidates universe (keys (get ctx "engine_turn_weights")))
+             (mapv (fn [i summary]
+                     (let [owner (get summary "at_turn")]
+                       (assoc summary
+                         "__record_idx" i
+                         "turns" (if (integer? owner)
+                                   (into #{} (filter #(< (long %) (long owner))) (get summary "turns"))
+                                   #{}))))
+                   (range)))
 
         winners
-        (-> tagged
-            (ctx-engine/expand-through universe (keys (get ctx "engine_turn_weights")))
-            ctx-engine/supersede-summaries)
-
-        kept
-        (into #{} (map #(get % "__record_idx")) winners)]
+        (ctx-engine/supersede-summaries resolved)]
 
     (assoc ctx
       "session_summaries_revision" (inc (long (get ctx "session_summaries_revision" 0)))
@@ -88,8 +91,15 @@
                                             "before_input_tokens" (when (= (get sample "turn")
                                                                            (get ctx "session_turn"))
                                                                     (get sample "input_tokens"))})))
-      ;; Preserve the original selector shape, not its expanded scope list.
-      "session_summaries" (into [] (keep-indexed #(when (contains? kept %1) %2)) candidates))))
+      ;; Keep the selector and save only the whole turns it inherited.
+      "session_summaries" (mapv (fn [winner]
+                                 (let [i (get winner "__record_idx")
+                                       raw (nth candidates i)
+                                       inherited (remove (get (nth resolved i) "turns")
+                                                         (get winner "turns"))]
+                                   (cond-> raw
+                                     (seq inherited) (update "turns" (fnil into #{}) inherited))))
+                               winners))))
 
 (defn- fold-verbs
   "Build the model-facing compaction verb bound into the sandbox as
