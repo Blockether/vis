@@ -62,12 +62,11 @@ import re
 import shlex
 import tempfile
 import time
-from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 # `gh run view --json <these>` is the whole payload the view is built from: one call per poll.
 RUN_FIELDS = "jobs,status,conclusion,workflowName,headBranch,url,displayTitle,number,event,databaseId"
@@ -853,28 +852,26 @@ def _closing_commands():
         _watch_view.reset(token)
 
 
-def _wait_for_view(view, seconds, process=None):
+def _wait_for_view(view, seconds):
     watch = view.changed()
     try:
-        handles = [watch] if process is None else [watch, process]
-        done, _ = wait(handles, timeout=seconds, return_when=FIRST_COMPLETED)
-        return watch.result() if watch in done else None
+        return watch.result(timeout=seconds)
+    except TimeoutError:
+        return None
     finally:
         watch.cancel()
 
 
 def _shell_result(handle, seconds):
-    if wait([handle], timeout=seconds).not_done:
-        raise TimeoutError()
-    return handle.result()
+    return handle.wait(timeout=seconds)
 
 
 def _shell(command, seconds=120):
-    """Wait for a terminal CLI result, stopping the owned process on timeout or Stop."""
+    """Wait for the CLI and stop it if the human closes the view or time runs out."""
     view = _watch_view.get()
     if view is not None and view.is_interrupted:
-        raise vis.Interrupted(view.view_id, reason=view.reason, note=view.note)
-    handle = vis.shells.start(command, id=f"gh-{int(time.monotonic() * 1000)}")
+        raise vis.errors.ViewClosed(view.id, reason=view.reason, note=view.note)
+    handle = vis.Shell(command)
     finished = False
     try:
         try:
@@ -884,26 +881,20 @@ def _shell(command, seconds=120):
                 deadline = time.monotonic() + seconds
                 while True:
                     if view.is_interrupted:
-                        raise vis.Interrupted(
-                            view.view_id, reason=view.reason, note=view.note
-                        )
-                    if handle.done():
+                        raise vis.errors.ViewClosed(view.id, reason=view.reason, note=view.note)
+                    done = handle.poll()
+                    if done is not None:
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        break
-                    ready = _wait_for_view(view, remaining, handle)
+                        raise TimeoutError()
+                    ready = _wait_for_view(view, min(remaining, 0.1))
                     if ready == "closed":
                         view.state()
-                        raise vis.Interrupted(
-                            view.view_id, reason=view.reason, note=view.note
-                        )
+                        raise vis.errors.ViewClosed(view.id, reason=view.reason, note=view.note)
                     if ready:
                         view.events()
                         view.state()
-                if not handle.done():
-                    raise TimeoutError()
-                done = handle.result()
         except TimeoutError as error:
             raise TimeoutError(
                 f"GitHub CLI command timed out after {seconds:g}s"
@@ -914,7 +905,7 @@ def _shell(command, seconds=120):
         return done
     finally:
         if not finished:
-            handle.cancel()
+            handle.stop()
 
 
 def _capture(command, seconds=120):
@@ -999,10 +990,9 @@ def _login(hostname="github.com") -> Account:
         raise GhMissing("GitHub CLI is not installed; install `gh`, then ask again")
 
     quoted = shlex.quote(hostname)
-    process = vis.shells.start(
+    process = vis.Shell(
         "GH_BROWSER=true gh auth login "
         f"--hostname {quoted} --git-protocol https --web --skip-ssh-key",
-        id=f"gh-login-{int(time.monotonic() * 1000)}",
         stdin="tty",
     )
     completed = False
@@ -1011,22 +1001,20 @@ def _login(hostname="github.com") -> Account:
         # `gh` pauses before launching its browser helper. The helper is deliberately `true`: HITL
         # is the browser boundary, while Enter lets `gh` begin polling GitHub for authorization.
         process.type("")
-        answer = vis.views.ask(
+        answer = vis.hitl.ask(
             "Sign in to GitHub",
-            [
-                vis.ui.heading("Authorize GitHub CLI"),
-                vis.ui.paragraph(f"Open this address in a browser: {url}"),
-                vis.ui.paragraph(f"Enter this one-time code: {code}"),
-                vis.ui.paragraph(
-                    "GitHub will show the requested CLI permissions. Approve them there, then "
-                    "return here. The code and resulting credential are never sent to the model."
-                ),
-                vis.ui.checkbox(
-                    "authorized",
-                    label="I completed authorization in GitHub",
-                    is_required=True,
-                ),
-            ],
+            vis.ui.heading("Authorize GitHub CLI"),
+            vis.ui.paragraph(f"Open this address in a browser: {url}"),
+            vis.ui.paragraph(f"Enter this one-time code: {code}"),
+            vis.ui.paragraph(
+                "GitHub will show the requested CLI permissions. Approve them there, then "
+                "return here. The code and resulting credential are never sent to the model."
+            ),
+            vis.ui.checkbox(
+                "authorized",
+                label="I completed authorization in GitHub",
+                is_required=True,
+            ),
             description="Authorize GitHub CLI without sharing credentials with the model.",
             submit_label="I authorized GitHub",
             cancel_label="Cancel sign-in",
@@ -1054,7 +1042,7 @@ def _login(hostname="github.com") -> Account:
         )
     finally:
         if not completed:
-            process.cancel()
+            process.stop()
 
 
 def require_gh():
@@ -1338,7 +1326,7 @@ def _harvest_failed_logs(payload, log_of, cache):
             taken += 1
             try:
                 _job_log_tail(job_id, FAILED_TAIL_LINES, log_of, cache)
-            except (vis.Interrupted, OSError, RuntimeError, TimeoutError):
+            except (vis.errors.ViewClosed, OSError, RuntimeError, TimeoutError):
                 # The CLI is in no state to answer any more. The verdict still goes out,
                 # carrying whatever was gathered before it stopped answering.
                 return
@@ -1524,7 +1512,7 @@ def _archive_selection_snapshots(view, payload, log_of, cache):
     snapshots = []
     for index, job in enumerate(jobs):
         if view.is_interrupted:
-            raise vis.Interrupted(view.view_id, reason=view.reason, note=view.note)
+            raise vis.errors.ViewClosed(view.view_id, reason=view.reason, note=view.note)
         job_id = _job_id(job, index)
         shape = run_shape(payload, selected_ids=[job_id], now=_wall_time())
         picture = json.loads(json.dumps(base))
@@ -1634,7 +1622,7 @@ def watch(
     selection_snapshots = []
     job_failure = False
     with (
-        vis.views.open(title, declared_nodes(shape), description=description) as view,
+        vis.View.open(title, *declared_nodes(shape), description=description) as view,
         _watch_commands(view),
     ):
         try:
@@ -1671,7 +1659,7 @@ def watch(
                         log_cache,
                         shown_selection,
                     )
-                except vis.Interrupted:
+                except vis.errors.ViewClosed:
                     break
                 if superseded_by:
                     superseded = superseded_by(payload)
@@ -1706,7 +1694,7 @@ def watch(
                     # Read AFTER the network poll: a tap made while `gh` was answering
                     # must win over the extension's next default-selection patch.
                     selected = _selected_ids_from_state(view.state())
-                except vis.Interrupted:
+                except vis.errors.ViewClosed:
                     break
                 if selected != shape["selected_ids"]:
                     manual_selection = selected
@@ -1750,7 +1738,7 @@ def watch(
                 selection_snapshots = _archive_selection_snapshots(
                     view, published, log_of, log_cache
                 )
-        except vis.Interrupted:
+        except vis.errors.ViewClosed:
             # The human stopped watching. The view already holds its verdict, `close` answers
             # it, and `shape` is the last poll that reached them.
             pass
@@ -1907,7 +1895,7 @@ def _login_activity(*, phase, result, **_):
     if phase != "success":
         return None
     status = "Signed in" if result.is_authenticated else "Not signed in"
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "Sign in to GitHub", f"{result.hostname[:80]} · {status}"
     )
 
@@ -1915,11 +1903,11 @@ def _login_activity(*, phase, result, **_):
 def _runs_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "List workflow runs",
         f"{len(result)} runs · showing {min(len(result), 20)}",
         (
-            vis.ActivityTable(
+            vis.activity.ActivityTable(
                 ("Workflow", "Branch", "Commit SHA", "Status"),
                 tuple(
                     (
@@ -1956,13 +1944,13 @@ def _watch_activity(*, phase, result, **_):
         earlier = ", ".join(str(run_id) for run_id in result.superseded_run_ids)
         noun = "run" if len(result.superseded_run_ids) == 1 else "runs"
         content.append(
-            vis.ActivityText(
+            vis.activity.ActivityText(
                 f"Followed run {result.run_id} after newer work replaced {noun} {earlier}."
             )
         )
     if result.jobs:
         content.append(
-            vis.ActivityTable(
+            vis.activity.ActivityTable(
                 ("Job", "Status"),
                 tuple(
                     (job.name[:80], job.conclusion.replace("_", " ")[:80])
@@ -1971,30 +1959,53 @@ def _watch_activity(*, phase, result, **_):
             )
         )
         if len(result.jobs) > 20:
-            content.append(vis.ActivityText(f"Showing 20 of {len(result.jobs)} jobs."))
+            content.append(vis.activity.ActivityText(f"Showing 20 of {len(result.jobs)} jobs."))
         content.append(
-            vis.ActivityText(
+            vis.activity.ActivityText(
                 "Full job details and failed logs remain in the watch result."
             )
         )
     else:
-        content.append(vis.ActivityText("No jobs reported."))
+        content.append(vis.activity.ActivityText("No jobs reported."))
     if result.error:
         content.extend(
             (
-                vis.ActivityHeading(
+                vis.activity.ActivityHeading(
                     "Watch error excerpt"
                     if len(result.error.encode()) > 2000
                     else "Watch error"
                 ),
-                vis.ActivityText(result.error.encode()[:2000].decode(errors="ignore")),
+                vis.activity.ActivityText(result.error.encode()[:2000].decode(errors="ignore")),
             )
         )
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "Watch workflow",
         f"{workflow} · {verdict} · {len(result.jobs)} jobs",
         tuple(content),
     )
+
+
+PROMPT = """gh surface active — GitHub through the gh CLI:
+  gh.login(hostname="github.com")          sign in through private human input
+  gh.runs(repo=None, limit=10)             recent Actions runs, newest first
+  gh.watch(run=None, repo=None, pr=None)   one run or PR checks, live, until failure or completion
+Each answer is a typed frozen object (Account, RunSummary, WatchOutcome). A watch opens a live view
+that the human can watch and stop. Its WatchOutcome holds every job, step and failed-log tail, once.
+For a long build or release, check the status once. If the run is still active and there is
+no other work to do, give the run link and end the turn. Do not wait in the shell.
+If the person asks you to wait, use gh.watch() once. It signs in when needed and
+follows a newer run that replaces the watched run.
+If the person stops a watch (is_stopped_by_human), do not watch again. Print human_note and answer it."""
+
+
+ext = vis.Extension(
+    "gh",
+    description="GitHub through the gh CLI: sign in, list runs, watch Actions live.",
+    version="0.3.0",
+    kind="integration",
+    alias="gh",
+    prompt=PROMPT,
+)
 
 
 class Gh:
@@ -2005,9 +2016,9 @@ class Gh:
     private human-input dialog. `runs` and `watch` only read.
     """
 
-    @vis.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Sign in to GitHub", show_start=True, render=_login_activity
         ),
     )
@@ -2024,8 +2035,8 @@ class Gh:
         """
         return _login(hostname)
 
-    @vis.extension.method(
-        activity=vis.Activity(
+    @ext.method(
+        activity=vis.activity.Activity(
             label="List workflow runs", show_start=True, render=_runs_activity
         )
     )
@@ -2038,8 +2049,8 @@ class Gh:
         """
         return run_list(repo, limit)
 
-    @vis.extension.method(
-        activity=vis.Activity(
+    @ext.method(
+        activity=vis.activity.Activity(
             label="Watch workflow", show_start=True, render=_watch_activity
         )
     )
@@ -2080,27 +2091,4 @@ class Gh:
 gh = Gh()
 
 
-PROMPT = """gh surface active — GitHub through the gh CLI:
-  gh.login(hostname="github.com")          sign in through private human input
-  gh.runs(repo=None, limit=10)             recent Actions runs, newest first
-  gh.watch(run=None, repo=None, pr=None)   one run or PR checks, live, until failure or completion
-Each answer is a typed frozen object (Account, RunSummary, WatchOutcome). A watch opens a live view
-that the human can watch and stop. Its WatchOutcome holds every job, step and failed-log tail, once.
-For a long build or release, check the status once. If the run is still active and there is
-no other work to do, give the run link and end the turn. Do not wait in the shell.
-If the person asks you to wait, use gh.watch() once. It signs in when needed and
-follows a newer run that replaces the watched run.
-If the person stops a watch (is_stopped_by_human), do not watch again. Print human_note and answer it."""
-
-
-vis.extension.register(
-    vis.Extension(
-        name="gh",
-        description="GitHub through the gh CLI: sign in, list runs, watch Actions live.",
-        version="0.3.0",
-        kind="integration",
-        alias="gh",
-        symbols=[vis.Symbol(gh, name="gh", tag="observation")],
-        prompt=PROMPT,
-    )
-)
+ext.expose(gh, name="gh")

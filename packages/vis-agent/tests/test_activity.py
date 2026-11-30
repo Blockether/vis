@@ -3,10 +3,22 @@
 import json
 from dataclasses import FrozenInstanceError
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
-from blockether.vis.engine import Event, ProtocolError
+from blockether.vis import Extension, _contracts, errors, testing
+from blockether.vis import activity as vis
+from blockether.vis.types import Event
+
+
+def tool_spec(fn, *, activity):
+    extension = Extension("checks", description="Check one component.")
+    extension.tool(fn, activity=activity)
+    return extension.to_declaration()["symbols"][0]
+
+
+@pytest.fixture
+def updates():
+    with testing.LocalBackend() as backend, backend.bind(call={}):
+        yield backend.activities
 
 
 def test_symbol_declares_activity_without_changing_execution():
@@ -15,7 +27,7 @@ def test_symbol_declares_activity_without_changing_execution():
         return 7
 
     activity = vis.Activity(presenter="tests", label="Check components")
-    spec = vis.Symbol(check, activity=activity)._spec()
+    spec = tool_spec(check, activity=activity)
     assert spec["activity"] == {
         "presenter": "tests",
         "label": "Check components",
@@ -27,7 +39,7 @@ def test_symbol_declares_activity_without_changing_execution():
     with pytest.raises(ValueError):
         vis.Activity(presenter="custom-html")
     with pytest.raises(TypeError):
-        vis.Symbol(check, activity={"presenter": "tests"})
+        tool_spec(check, activity={"presenter": "tests"})
 
 
 def test_activity_presentation_links_a_bounded_handle_without_changing_content():
@@ -55,13 +67,17 @@ def test_activity_presentation_reports_a_check_verdict():
 
 
 def test_method_activity_is_explicit_and_does_not_inherit_a_fake_state():
+    extension = Extension("checks", description="Check one component.")
+
     class Checks:
-        @vis.extension.method(activity=vis.Activity(presenter="tests"))
+        @extension.method(activity=vis.Activity(presenter="tests"))
         def check(self):
             """Check one component."""
             return True
 
-    assert vis.Symbol(Checks(), name="checks")._spec()["methods"][0]["activity"] == {
+    extension.expose(Checks(), name="checks")
+    spec = extension.to_declaration()["symbols"][0]
+    assert spec["methods"][0]["activity"] == {
         "presenter": "tests",
         "show_start": True,
     }
@@ -168,7 +184,7 @@ def test_activity_event_uses_the_shared_fixture_and_named_records():
     ]:
         with pytest.raises(ValueError):
             ActivityProjection.from_wire(malformed)
-        with pytest.raises(ProtocolError):
+        with pytest.raises(errors.ProtocolError):
             Event.from_wire(
                 {
                     "type": "block.activity",
@@ -217,16 +233,10 @@ def test_shared_activity_admission(sample):
 
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("fails", [False, True])
-def test_end_only_activity_skips_start_and_preserves_outcome(
-    monkeypatch, is_async, fails
-):
+def test_end_only_activity_skips_start_and_preserves_outcome(updates, is_async, fails):
     import asyncio
 
     phases = []
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda value: updates.append(value) or True
-    )
     failure = ValueError("Record unavailable")
 
     def read_record():
@@ -246,10 +256,10 @@ def test_end_only_activity_skips_start_and_preserves_outcome(
             "Read record", "Record unavailable" if fails else "One record"
         )
 
-    spec = vis.Symbol(
+    spec = tool_spec(
         read_async if is_async else read_record,
         activity=vis.Activity(label="Read record", show_start=False, render=render),
-    )._spec()
+    )
     assert spec["activity"]["show_start"] is False
 
     def invoke():
@@ -265,7 +275,7 @@ def test_end_only_activity_skips_start_and_preserves_outcome(
     assert len(updates) == 1
 
 
-def test_end_only_activity_preserves_cancellation_when_rendering_fails():
+def test_end_only_activity_preserves_cancellation_when_rendering_fails(updates):
     import asyncio
 
     cancellation = asyncio.CancelledError()
@@ -280,10 +290,10 @@ def test_end_only_activity_preserves_cancellation_when_rendering_fails():
         assert error is cancellation
         raise RuntimeError("Presentation unavailable")
 
-    tool = vis.Symbol(
+    tool = tool_spec(
         read_record,
         activity=vis.Activity(label="Read record", show_start=False, render=render),
-    )._spec()
+    )
     with pytest.raises(asyncio.CancelledError) as caught:
         asyncio.run(tool["fn"]())
     assert caught.value is cancellation
@@ -296,11 +306,7 @@ def test_activity_start_policy_requires_a_boolean(invalid):
         vis.Activity(label="Read record", show_start=invalid)
 
 
-def test_custom_activity_callbacks_preserve_results_and_errors(monkeypatch):
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda blocks: updates.append(blocks) or True
-    )
+def test_custom_activity_callbacks_preserve_results_and_errors(updates):
 
     def render(phase, result, **_):
         return vis.ActivityPresentation(
@@ -309,7 +315,7 @@ def test_custom_activity_callbacks_preserve_results_and_errors(monkeypatch):
 
     def check(value):
         """Check one value."""
-        vis.activity.publish(
+        vis.publish(
             vis.ActivityPresentation(
                 "Working", "In progress", (vis.ActivityProgress("Working"),)
             )
@@ -318,7 +324,7 @@ def test_custom_activity_callbacks_preserve_results_and_errors(monkeypatch):
             raise ValueError("negative")
         return value + 1
 
-    tool = vis.Symbol(check, activity=vis.Activity(render=render))._spec()
+    tool = tool_spec(check, activity=vis.Activity(render=render))
     assert tool["fn"](2) == 3
     assert [b["headline"] for b in updates] == [
         "start",
@@ -333,29 +339,24 @@ def test_custom_activity_callbacks_preserve_results_and_errors(monkeypatch):
     def broken(**_):
         raise RuntimeError("presentation error")
 
-    assert vis.Symbol(check, activity=vis.Activity(render=broken))._spec()["fn"](2) == 3
+    assert tool_spec(check, activity=vis.Activity(render=broken))["fn"](2) == 3
 
 
-def test_custom_activity_async_and_wire_roundtrip(monkeypatch):
+def test_custom_activity_async_and_wire_roundtrip(updates):
     import asyncio
 
     from blockether.vis.activity import ActivityProjection
-
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda blocks: updates.append(blocks) or True
-    )
 
     async def check():
         """Check asynchronously."""
         return 9
 
-    tool = vis.Symbol(
+    tool = tool_spec(
         check,
         activity=vis.Activity(
             render=lambda phase, **_: vis.ActivityPresentation(phase, "One result")
         ),
-    )._spec()
+    )
     assert asyncio.run(tool["fn"]()) == 9
     assert [b["headline"] for b in updates] == ["start", "success"]
     fixture = json.loads((_contracts._DATA / "fixtures/activity.json").read_text())
@@ -466,12 +467,8 @@ def test_complete_large_activity_content_roundtrips(content):
     assert ActivityProjection.from_wire(fixture).to_wire() == fixture
 
 
-def test_large_typed_presentation_publishes_all_content(monkeypatch):
+def test_large_typed_presentation_publishes_all_content(updates):
     # Regression #218: typed SDK values retain complete text, tables and sections.
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda value: updates.append(value) or True
-    )
     text = "界" * 20000
     table = vis.ActivityTable(["Column" * 50] * 17, [["Cell" * 100] * 17] * 201)
     blocks = [vis.ActivityCode(text)] * 40 + [table]
@@ -481,7 +478,7 @@ def test_large_typed_presentation_publishes_all_content(monkeypatch):
     view = vis.ActivityPresentation(
         "Complete results", "Nine sections", blocks, sections
     )
-    assert vis.activity.publish(view)
+    assert vis.publish(view)
     assert updates == [view.to_wire()]
     assert updates[0]["content"][0]["text"] == text
     assert updates[0]["sections"][-1]["content"][-1]["rows"][-1][-1] == "Cell" * 100

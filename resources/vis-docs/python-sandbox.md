@@ -88,66 +88,38 @@ variable from the snapshot and release its memory, run `del name`.
 
 ## Experiment with extension declarations
 
-Ask Vis to inspect an SDK type or to prototype a tool declaration in `py3`. The
-sandbox includes the bundled `blockether.vis.extension` module, so the import needs no installed
-`vis-agent`:
+Inspect SDK types or prototype a tool declaration in `py3`. The sandbox includes the shared
+`blockether.vis` package. You do not need to install `vis-agent` to inspect it.
 
 ```python
-from __future__ import annotations
-
 import inspect
 
-import blockether.vis.extension as sdk
+from blockether.vis import Extension, activity
 
-print(inspect.signature(sdk.ActivityProgress))
-progress = sdk.ActivityProgress("Inspect SDK", value=1, total=2)
-print(progress.to_wire())
+print(inspect.signature(activity.ActivityProgress))
+print(activity.ActivityProgress("Inspect SDK", value=1, total=2).to_wire())
+
+ext = Extension("greeting-example", description="Greet one person.", alias="greet")
 
 
+@ext.tool
 def greet(name: str) -> str:
     """Greet one person."""
     return "Hello, " + name
 
 
-symbol = sdk.Symbol(greet)
-print(symbol.contract)
+print(inspect.signature(greet))
 ```
-
-In the sandbox, you can inspect public types, validate declarations, and call your own Python
-functions. You cannot install a tool:
-
-- `sdk.extension.register(...)` and host operations such as `sdk.state`, `sdk.shells.start(...)`, and
-  `sdk.notice.info(...)` raise `RuntimeError`.
-- Native filesystem helpers such as `sdk.fs.read(...)` are for trusted extensions only. They raise
-  `PermissionError` in the sandbox.
-- An import of the SDK does not relax the filesystem, process, or network restrictions.
 
 ### What the sandbox does not provide
 
-The sandbox has one module under `blockether.vis`, which is `blockether.vis.extension`. An import
-that works against an installed `vis-agent` package fails here:
+A declaration in `py3` does not install an extension. Operations that need an extension host or
+client binding cannot use your current turn as that binding. Imports do not change filesystem,
+process, or network restrictions.
 
-```python
-import blockether.vis.extension as sdk   # the bundled module
-from blockether.vis.engine import Agent  # ModuleNotFoundError
-```
-
-`blockether.vis.engine` belongs to the [Python SDK](python-sdk.md). To use this SDK in your
-own program, install `vis-agent` and run your program in your own interpreter.
-
-A name in the bundled module that starts with `_` is internal. No extension registers in
-`py3`, also when you run an extension entry file yourself with `importlib`. The file
-stops at its first host operation while it declares itself:
-
-```text
-RuntimeError: Extension host operation 'declare_env' is unavailable in
-py3. You can inspect SDK types and construct declarations here;
-load an extension to use its host APIs.
-```
-
-To register tools and test their host operations, load an extension as the
-[extension tutorial](extending.md) shows. Trusted extension code runs in a separate process with
-its own host bindings. In both places, the bundled SDK wins over pip copies and editable copies.
+To register tools and test host operations, load the extension as the [extension
+tutorial](extending.md) shows. Trusted extension code runs in a separate process with its own
+host bindings. Use the [Python SDK](python-sdk.md) to connect a script in its own interpreter.
 
 ## Reading tool results
 
@@ -386,7 +358,7 @@ attach(report.encode("utf-8"), filename="IMPLEMENTATION-search.md", kind="doc",
 ```
 
 `attach(...)` also opens an app, a live view that people use after your block ends. Import the
-builders with `from blockether.vis.extension import ui`, then call `attach(ui.app(...))`.
+builders with `from blockether.vis import ui`, then call `attach(ui.app(...))`.
 To wait for input in a running block, use `wait(app.changed())`. Then call `app.events()`. [Apps](live-views.md#apps) shows the components and how you answer a Send.
 
 ## Runtime locations

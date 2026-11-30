@@ -1,8 +1,7 @@
 (ns com.blockether.vis.internal.python.shell-handle-contract-test
   "The shell handle of an extension gives the answers of the contract fixture
    `vis-contract/fixtures/shell-handle.json`. A real extension worker runs each case
-   through `vis.shells.start` (the SDK handle), and a second one through `vis.tools.shell` (the
-   runtime handle). The SDK test `test_shell_contract.py` runs the same cases outside Vis."
+   through the trusted process door, and a second one through `tools.call(\"shell\", ...)`. The SDK test `test_shell_contract.py` runs the same cases outside Vis."
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -22,20 +21,29 @@
   [text]
   (str
     "import json\n"
-    "import blockether.vis.extension as vis\n"
+    "from blockether import vis\n"
+    "from blockether.vis import _binding\n"
+    "from blockether.vis._shell_tool import shell_tool_result\n"
     "\n"
     "TABLE = json.loads("
     (pr-str text)
     ")\n"
     "exec(\"\\n\".join(TABLE[\"runner\"]), globals())\n" "\n"
-    "\n" "def sdk() -> str:\n"
-    "    \"Run each case through vis.shells.start.\"\n"
-    "    return json.dumps([drive(vis._shell, case, vis.tools.shell) for case in TABLE[\"cases\"]])\n"
-    "\n" "\n"
-    "def tools() -> str:\n" "    \"Run each case through vis.tools.shell.\"\n"
-    "    return json.dumps([drive(vis.tools.shell, case, vis._shell) for case in TABLE[\"cases\"]])\n" "\n"
+    "\n" "def trusted_shell(command=None, **opts):\n"
+    "    backend = _binding.get('sync').backend\n"
+    "    if command is not None:\n"
+    "        opts = {'command': command, **opts}\n"
+    "    return shell_tool_result(backend.door.shell(opts), backend.door.shell_task, is_tool=False)\n"
+    "def tool_shell(*args, **kwargs):\n"
+    "    return vis.tools.call('shell', args, kwargs)\n"
+    "def sdk() -> str:\n"
+    "    \"Run each case through the trusted shell door.\"\n"
+    "    return json.dumps([drive(trusted_shell, case, tool_shell) for case in TABLE[\"cases\"]])\n"
+    "def tools() -> str:\n"
+    "    \"Run each case through the shell tool.\"\n"
+    "    return json.dumps([drive(tool_shell, case, trusted_shell) for case in TABLE[\"cases\"]])\n"
     "\n"
-    "vis.extension.register(vis.Extension(name=\"shellcontract\", description=\"Shell contract fixture\", alias=\"shellcontract\", symbols=[vis.Symbol(sdk), vis.Symbol(tools)]))\n"))
+    "ext = vis.Extension(name='shellcontract', description='Shell contract fixture', alias='shellcontract')\next.tool(sdk)\next.tool(tools)\n"))
 
 (defn- answers
   "The answers of both doors, by door name, each from its own real extension worker."

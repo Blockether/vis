@@ -115,19 +115,17 @@
             entry
             (str
               "from dataclasses import dataclass\n"
-              "import blockether.vis.extension as vis\n"
-              "enabled = vis.Setting(id='native_feature', label='Native feature', default=False, scopes=['global', 'session'])\n"
+              "from blockether import vis\n"
+              "ext = vis.Extension(name='record-subscription', alias='records', description='Native record fixture')\nenabled = ext.setting('native_feature', label='Native feature', default=False, scopes=['global', 'session'])\n"
               "@dataclass(frozen=True)\nclass CreatedIssue:\n    url: str\n"
               "@dataclass(frozen=True)\nclass Results:\n    items: tuple[CreatedIssue, ...]\n"
               "def find() -> Results:\n" "    \"Return the fixture records.\"\n"
-              "    assert enabled.value() is False\n"
+              "    assert enabled.get() is False\n"
               "    return Results((CreatedIssue('https://gateway.example.com/240'),))\n"
               "def _render(*, result, error, **_):\n"
               "    summary = str(error) if error else f'{len(result.items)} records'\n"
-              "    return vis.ActivityPresentation('Read records', summary)\n"
-              "vis.extension.register(vis.Extension(name='record-subscription', alias='records', "
-              "description='Native record fixture', settings=[enabled], symbols=[vis.Symbol(find, name='records', "
-              "activity=vis.Activity(label='Read records', show_start=False, render=_render))]))\n")))
+              "    return vis.activity.ActivityPresentation('Read records', summary)\n"
+              "ext.tool(find, name='records', activity=vis.activity.Activity(label='Read records', show_start=False, render=_render))\n")))
         (with-redefs-fn {#'native/stream-body #(reply true %) #'native/whole-body #(reply false %)}
           (fn []
             (let [{:keys [server asked port]} (#'native/start-stub-provider!
@@ -192,7 +190,7 @@
                  "assert hashlib.sha256(Path(package_paths.__file__).read_bytes()).hexdigest() == "
                  (pr-str (util/sha256-hex (slurp (io/resource "vis-python/package_paths.py"))))
                  ", package_paths.__file__\n"
-                 "import blockether.vis.extension as vis\n" "assert VIS_VERSION != 'dev'\n"
+                 "from blockether import vis\n" "assert VIS_VERSION != 'dev'\n"
                  "# A release bundles VIS_VERSION; any other build bundles a dev release.\n"
                  "major, minor, patch = map(int, VIS_VERSION.split('.'))\n"
                  "dev = rf'{major}\\.{minor}\\.{patch + 1}\\.dev[0-9]+(\\+dirty)?'\n"
@@ -208,8 +206,8 @@
                  "package_paths._test_extension_contexts = contexts\n"
                  "assert all(sys.modules.get(ctx.__name__) is ctx for ctx in contexts)\n"
                  "assert all(ctx.VIS_VERSION == VIS_VERSION for ctx in contexts)\n"
-                 "vis.extension.register(vis.Extension(name=" (pr-str name)
-                 ", description='Native editable SDK fixture'))\n"
+                 "ext = vis.Extension(name=" (pr-str name)
+                 ", description='Native editable SDK fixture')\n"
                  "Path(__file__).with_suffix('.loaded').write_text('registered')\n")))
            (let [port
                  (with-open [socket (ServerSocket. 0)]

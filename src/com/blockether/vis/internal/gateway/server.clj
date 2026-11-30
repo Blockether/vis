@@ -23,6 +23,7 @@
     [com.blockether.vis.contract.voice :as voice-contract]
     [com.blockether.vis.contract.openapi :as openapi-contract]
     [com.blockether.vis.internal.config.core :as config]
+    [com.blockether.vis.internal.bus :as bus]
     [com.blockether.vis.internal.gateway.wiring :as wiring]
     [com.blockether.vis.internal.docs.core :as docs]
     [com.blockether.vis.internal.extension.core :as extension]
@@ -53,6 +54,8 @@
     [com.blockether.vis.internal.gateway.server.providers :as providers-api]
     [com.blockether.vis.internal.gateway.server.proxy :as proxy-api]
     [com.blockether.vis.internal.gateway.server.sessions :as sessions-api]
+    [com.blockether.vis.internal.gateway.server.sdk :as sdk-api]
+    [com.blockether.vis.internal.gateway.server.sdk-fs :as sdk-fs-api]
     [com.blockether.vis.internal.gateway.server.settings :as settings-api]
     [com.blockether.vis.internal.gateway.server.speech :as speech-api]
     [com.blockether.vis.internal.gateway.server.voice :as voice-api]
@@ -228,7 +231,8 @@
                 (do (vreset! applied? false) current))))
           (when @applied?
             (doseq [client-id (remove #(contains? clients %) (keys before))]
-              (client-extensions/detach-owner! client-id))
+              (client-extensions/detach-owner! client-id)
+              (sdk-api/release-client! client-id))
             (log-client-lease-warning! :client-leases-compacted
                                        {:before (count before)
                                         :after (count clients)
@@ -1138,6 +1142,35 @@
                      (maybe-stop-when-idle!)
                      (try (.close out) (catch Throwable _ nil))))))))
 
+(defn- topic-stream
+  [request caller _]
+  (let [pattern (http/query-str request "topic")
+        scope (http/query-str request "scope")
+        source (sdk-api/bus-caller caller (http/query-str request "session"))
+        {:keys [pattern-max-chars] pattern-re :pattern} gateway-contract/bus-limits
+        gzip? (sse-gzip? request)]
+    (when-not (and pattern (<= (count pattern) (long pattern-max-chars)) (re-matches pattern-re pattern)
+                   (or (nil? scope) (contains? gateway-contract/bus-scopes scope))
+                   (or (not= scope "session") (:session source)))
+      (sdk-api/refuse! 400 :invalid-request))
+    {:status 200
+     :headers (sse-encoding-headers gzip?)
+     :body (reify ring-protocols/StreamableResponseBody
+             (write-body-to-stream [_ _ output-stream]
+               (let [^OutputStream out (sse-stream output-stream gzip?)
+                     queue (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
+                     dead? (volatile! false)
+                     close! (sse-closer out queue dead? (constantly nil))
+                     sub (bus/subscribe! (assoc source :scope scope) pattern (sse-sink queue close!))]
+                 (try
+                   (.write out (.getBytes ": ready\n\n" StandardCharsets/UTF_8))
+                   (.flush out)
+                   (pump-sse! out queue dead? #(write-sse! out (sse/encode-signal-frame (sdk-api/signal-json %))))
+                   (catch IOException _ nil)
+                   (finally (bus/unsubscribe! (:owner source) sub) (close!))))))}))
+
+(def ^:private topic-events-handler (sdk-api/with-caller nil topic-stream))
+
 (defn- multi-events-handler
   "GET /v1/events?sids=a:10,b,c:3 carries every listed session on one SSE
    connection. Add scope=both to carry whole-machine status changes on that
@@ -1166,7 +1199,9 @@
         gzip?
         (sse-gzip? request)]
 
-    (cond fleet? {:status 200
+    (cond (contains? (:query-params request) "topic") (topic-events-handler request)
+          (:vis.host/exchange request) (http/error-response 403 :permission-denied "The host needs a topic")
+          fleet? {:status 200
                   :headers (sse-encoding-headers gzip?)
                   :body
                   (fleet-sse-body proxied? (request-client-pid request) gzip? (app-frames request))}
@@ -1309,51 +1344,52 @@
       {:clients (assoc (reduce dissoc clients stale-ids) client-id lease)
        :replaced (count stale-ids)})))
 
-(defn- client-register-handler
-  [request]
-  (let [{:strs [pid kind]}
-        (http/body-json request)
-
-        client-id
+(defn- register-client!
+  [pid kind owner]
+  (let [client-id
         (str (java.util.UUID/randomUUID))
 
         lease
         (let [now (util/now-ms)]
-          {:pid pid :kind kind :connected-at now :last-seen-at now})
+          (cond-> {:pid pid :kind kind :connected-at now :last-seen-at now}
+            owner (assoc :name owner)))
 
-        replacement-stats
-        (long-array 2)]
-
-    ; [this registration, cumulative]
-    (swap! instance/server-state (fn [st]
-                                   (let [{:keys [clients replaced]}
-                                         (register-client-lease (:clients st) client-id lease)
-
-                                         total
-                                         (+ (long (or (:client-replacements-total st) 0))
-                                            (long replaced))]
-
-                                     (aset-long replacement-stats 0 (long replaced))
-                                     (aset-long replacement-stats 1 (long total))
-                                     (-> st
-                                         (assoc :saw-client? true
-                                                :clients clients)
-                                         (update :client-registrations-total (fnil inc 0))
-                                         (assoc :client-replacements-total total)))))
-    (let [replaced
-          (aget replacement-stats 0)
-
-          replacement-total
-          (aget replacement-stats 1)]
-
-      (when (and (pos? replaced)
-                 (or (= 1 replacement-total) (zero? (long (mod replacement-total 100)))))
-        (log-client-lease-warning! :client-lease-replaced
-                                   {:replaced replaced
-                                    :replacements-total replacement-total
-                                    :leases (count (:clients @instance/server-state))})))
+        [before after]
+        (swap-vals! instance/server-state
+                    (fn [st]
+                      (let [{:keys [clients replaced]} (register-client-lease (:clients st) client-id lease)]
+                        (-> st
+                            (assoc :saw-client? true :clients clients)
+                            (update :client-registrations-total (fnil inc 0))
+                            (update :client-replacements-total (fnil + 0) replaced)))))
+        stale (remove #(contains? (:clients after) %) (keys (:clients before)))
+        replaced (count stale)
+        replacement-total (:client-replacements-total after)]
+    (doseq [id stale] (sdk-api/release-client! id))
+    (when (and (pos? replaced)
+               (or (= 1 replacement-total) (zero? (long (mod replacement-total 100)))))
+      (log-client-lease-warning! :client-lease-replaced
+                                 {:replaced replaced
+                                  :replacements-total replacement-total
+                                  :leases (count (:clients after))}))
     (http/json-response
       {:client_id client-id :status (status-map) :extensions (extension-startup-status)})))
+
+(defn- client-register-handler
+  [request]
+  (let [{:strs [pid kind name]} (http/body-json request)
+        token (:token @instance/server-state)]
+    (cond
+      (nil? name) (register-client! pid kind nil)
+      (not (and (string? name) (re-matches #"[A-Za-z0-9][A-Za-z0-9._-]{0,127}" name)))
+      (http/error-response 400 :invalid-request "Invalid SDK owner name")
+      (or (:vis.stdio/owned request)
+          (and (seq token)
+               (or (util/constant-time=? (str "Bearer " token)
+                                         (get-in request [:headers "authorization"]))
+                   (util/constant-time=? token (get-in request [:headers "x-vis-gateway-secret"])))))
+      (register-client! pid kind name)
+      :else (http/error-response 403 :permission-denied "A named SDK client needs the gateway token"))))
 
 (defn- client-release-handler
   [request]
@@ -1365,6 +1401,7 @@
                                          (update :client-releases-total (fnil inc 0)))
                                      st)))
     (client-extensions/detach-owner! client-id)
+    (sdk-api/release-client! client-id)
     ;; Re-arm the lifecycle before judging it: the reaper is what evaluates refcount
     ;; shutdown, and a daemon whose reaper died must not become immortal just
     ;; because the sweep that would have noticed is gone.
@@ -1900,7 +1937,7 @@
   [server-handlers council-api/handlers automations-api/handlers evals-api/handlers
    decisions-api/handlers devices-api/handlers fs-api/handlers mcp-api/handlers
    projects-api/handlers providers-api/handlers proxy-api/handlers sessions-api/handlers
-   settings-api/handlers speech-api/handlers voice-api/handlers tasks-api/handlers transcripts-api/handlers
+   sdk-api/handlers sdk-fs-api/handlers settings-api/handlers speech-api/handlers voice-api/handlers tasks-api/handlers transcripts-api/handlers
    turns-api/handlers views-api/handlers web/handlers])
 
 (defn- route-precedence
@@ -2178,7 +2215,7 @@
   (install-toggle-persistence!)
   (let [handler (app nil [])]
     (python-extensions/install-host-exchange! (host-exchange handler))
-    handler))
+    #(handler (assoc % :vis.stdio/owned true))))
 
 (defn- bind-failure?
   "True when `t`'s cause chain carries a port-already-bound `BindException` —
@@ -2683,6 +2720,7 @@
           (catch Throwable t
             (tel/log! :warn ["gateway: decision session shutdown failed" (ex-message t)])))
      (try (.stop server) (catch Throwable _ nil))
+     (doseq [id (keys (:clients @instance/server-state))] (sdk-api/release-client! id))
      (proxy-api/stop!)
      (stop-route-contributions! (:contribs @live-app))
      ;; The live-view bridge holds patches for up to one flush window. A gateway

@@ -7,18 +7,25 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.extension.client :as client-extensions]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.gateway.pairing :as pairing]
             [com.blockether.vis.internal.gateway.push :as push]
             [com.blockether.vis.internal.gateway.runtime :as protocol]
             [com.blockether.vis.internal.gateway.server.http :as http]
             [com.blockether.vis.internal.gateway.server.instance :as instance]
+            [com.blockether.vis.internal.gateway.server.sdk :as sdk]
+            [com.blockether.vis.internal.gateway.server.transport.sse :as sse]
             [com.blockether.vis.internal.gateway.server.speech :as speech-api]
+            [com.blockether.vis.internal.gateway.server.turns :as turns]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.speech.core :as speech]
             [com.blockether.vis.internal.util :as util]
-            [com.blockether.vis.internal.view.core :as live-view]))
+            [com.blockether.vis.internal.view.core :as live-view]
+            [ring.core.protocols :as ring-protocols])
+  (:import [java.io IOException OutputStream]
+           [java.nio.charset StandardCharsets]))
 
 (defn- client-extension-handler
   [operation]
@@ -51,7 +58,8 @@
                         (client-extensions/complete! sid
                                                      owner
                                                      (get-in request [:path-params :call_id])
-                                                     (http/body-json request))
+                                                     (http/body-json request)
+                                                     #(turns/call-attachment-rows sid %))
 
                         :activity
                         (client-extensions/activity! sid
@@ -161,11 +169,91 @@
       (http/session-404 (get-in request [:path-params :sid]))
       (app-door-response (str sid) body))))
 
+(defn- producer-owner [{:keys [owner identity]}]
+  (if (= :extension (first identity)) owner (str "sdk-lease/" (second identity))))
+
+(defn- producer-handler [op global?]
+  (sdk/with-caller (case op
+                     :open "sdk_view_open"
+                     :patch "sdk_view_update"
+                     :close-with-result "sdk_view_close"
+                     :reply "sdk_view_reply"
+                     :submission "sdk_view_submission"
+                     :validated "sdk_view_validation"
+                     :watch "sdk_view_watch"
+                     nil)
+    (fn [request caller body]
+      (let [sid (when-not global? (str (sdk/session (get-in request [:path-params :sid]))))
+            id (get-in request [:path-params :view-id])
+            owner (producer-owner caller)
+            dispatch (fn [envelope]
+                       (binding [extension/*current-environment* {:session-id sid}]
+                         (wire/parse-json (live-view/live-json! (wire/json-str envelope)
+                                                               {:extension owner :context owner}))))]
+        (when (and id (not (live-view/owned-live-in? sid owner id)))
+          (sdk/refuse! 404 :view-not-found))
+        (case op
+          :open (let [view (cond-> (dissoc body "session_id" "scope" "channel_ids" "channel_id" "validators")
+                             sid (assoc "session_id" sid)
+                             global? (assoc "placement" "attachment" "scope" "global")
+                             (and sid (contains? #{nil "session"} (get body "placement"))) (assoc "placement" "panel")
+                             (nil? (get body "key")) (assoc "key" (str (random-uuid))))]
+                  (http/json-response (if global? 201 200) (dispatch {"op" "open" "view" view "validators" (get body "validators")})))
+          :patch (http/json-response
+                   (select-keys (dispatch (merge {"op" "patch" "view_id" id "validators" (get body "validators")}
+                                               (if (contains? body "ops")
+                                                 {"patch" (dissoc body "validators")}
+                                                 {"nodes" (get body "nodes")})))
+                                ["view_id" "is_open" "seq" "result"]))
+          (:close :close-with-result)
+          (http/json-response (select-keys (dispatch {"op" "close" "view_id" id "ending" (or body {})})
+                                           ["view_id" "is_open" "result"]))
+          :state (http/json-response (dispatch {"op" "state" "view_id" id}))
+          :watch (http/json-response (dispatch (assoc body "op" "watch" "view_id" id)))
+          (:watch-result :unwatch)
+          (http/json-response (dispatch (cond-> {"op" (name op) "view_id" id
+                                                 "watch_id" (get-in request [:path-params :watch-id])}
+                                          (= op :watch-result) (assoc "timeout_ms" (sdk/wait-ms request)))))
+          (:reply :submission :archive :validated)
+          (http/json-response (dispatch (assoc (or body {}) "op" (name op) "view_id" id)))
+          :events (let [after (http/query-long request "after")
+                        stream? (some #(= "text/event-stream" (-> % (str/split #";" 2) first str/trim))
+                                      (str/split (get-in request [:headers "accept"] "") #","))
+                        public-only? (not= "true" (get-in request [:query-params "include_validations"]))
+                        read-events #(dispatch {"op" "events" "view_id" id "after" %1
+                                                "timeout_ms" %2 "public_only" public-only?})]
+                    (when (and (get-in request [:query-params "after"]) (not (and after (<= 0 after))))
+                      (sdk/refuse! 400 :invalid-request))
+                    (if stream?
+                      {:status 200 :headers sse/sse-headers
+                       :body (reify ring-protocols/StreamableResponseBody
+                               (write-body-to-stream [_ _ out]
+                                 (try
+                                   (loop [cursor (or after 0)]
+                                     (let [{:strs [events cursor is_open]} (read-events cursor sse/HEARTBEAT_MS)]
+                                       (if (seq events)
+                                         (doseq [event events]
+                                           (.write ^OutputStream out (sse/encode-job-frame "view.event" event)))
+                                         (.write ^OutputStream out (.getBytes ": ping\n\n" StandardCharsets/UTF_8)))
+                                       (.flush ^OutputStream out)
+                                       (when is_open (recur cursor))))
+                                   (catch IOException _ nil))))}
+                      (http/json-response (select-keys (read-events (or after 0) (sdk/wait-ms request))
+                                                       ["events" "cursor" "is_open" "seq" "result"])))))))))
+
+(def ^:private global-producer (producer-handler :open true))
+
 (defn- global-app-door-handler
   "POST /v1/apps — the global app door of an SDK program. The body is the body of
    the session door. The door opens and drives only the global apps of that owner."
   [request]
-  (app-door-response nil (http/body-json request)))
+  (let [body (http/body-json request)]
+    (if (contains? body "envelope")
+      (if (:vis.host/exchange request)
+        (http/error-response 403 :permission-denied "The host uses a live producer request")
+        (app-door-response nil body))
+      (global-producer (assoc request :body (java.io.ByteArrayInputStream.
+                                             (.getBytes ^String (wire/json-str body) StandardCharsets/UTF_8)))))))
 
 (defn- path-view-id
   "The live view id in a file-backed resource path, only when it could BE one."
@@ -440,6 +528,31 @@
    [:post "/v1/sessions/:sid/client-calls/:call_id/result"] (client-extension-handler :result)
    [:post "/v1/sessions/:sid/client-calls/:call_id/activity"] (client-extension-handler :activity)
    [:get "/v1/sessions/:sid/views/input"] list-input-views-handler
+   [:post "/v1/sessions/:sid/views/live"] (producer-handler :open false)
+   [:patch "/v1/sessions/:sid/views/live/:view-id"] (producer-handler :patch false)
+   [:delete "/v1/sessions/:sid/views/live/:view-id"] (producer-handler :close false)
+   [:get "/v1/sessions/:sid/views/live/:view-id/events"] (producer-handler :events false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/watch"] (producer-handler :watch false)
+   [:get "/v1/sessions/:sid/views/live/:view-id/watch/:watch-id"] (producer-handler :watch-result false)
+   [:delete "/v1/sessions/:sid/views/live/:view-id/watch/:watch-id"] (producer-handler :unwatch false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/validated"] (producer-handler :validated false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/close"] (producer-handler :close-with-result false)
+   [:get "/v1/sessions/:sid/views/live/:view-id/state"] (producer-handler :state false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/reply"] (producer-handler :reply false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/submission"] (producer-handler :submission false)
+   [:post "/v1/sessions/:sid/views/live/:view-id/archive"] (producer-handler :archive false)
+   [:patch "/v1/apps/:view-id"] (producer-handler :patch true)
+   [:delete "/v1/apps/:view-id"] (producer-handler :close true)
+   [:get "/v1/apps/:view-id/events"] (producer-handler :events true)
+   [:post "/v1/apps/:view-id/watch"] (producer-handler :watch true)
+   [:get "/v1/apps/:view-id/watch/:watch-id"] (producer-handler :watch-result true)
+   [:delete "/v1/apps/:view-id/watch/:watch-id"] (producer-handler :unwatch true)
+   [:post "/v1/apps/:view-id/validated"] (producer-handler :validated true)
+   [:post "/v1/apps/:view-id/close"] (producer-handler :close-with-result true)
+   [:get "/v1/apps/:view-id/state"] (producer-handler :state true)
+   [:post "/v1/apps/:view-id/reply"] (producer-handler :reply true)
+   [:post "/v1/apps/:view-id/submission"] (producer-handler :submission true)
+   [:post "/v1/apps/:view-id/archive"] (producer-handler :archive true)
    [:get "/v1/sessions/:sid/views/live"] list-live-views-handler
    [:get "/v1/sessions/:sid/views/live/:view-id"] live-view-handler
    [:get "/v1/sessions/:sid/views/live/:view-id/log"] live-view-log-handler

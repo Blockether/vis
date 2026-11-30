@@ -51,10 +51,14 @@
 
       (if (or (nil? operation) (= :sse (:response operation)))
         {:status 400 :headers {} :content ""}
-        (let [bytes
+        (let [body-json (when (and (= :post method) (= "/v1/events" uri)) (get frame "body_json"))
+              json? (or (contains? frame "body") (string? body-json))
+              bytes
               (if-let [encoded (get frame "content")]
                 (.decode (Base64/getDecoder) ^String encoded)
-                (.getBytes (if (contains? frame "body") (wire/json-str (get frame "body")) "")
+                (.getBytes ^String (cond (string? body-json) body-json
+                                         json? (wire/json-str (get frame "body"))
+                                         :else "")
                            java.nio.charset.StandardCharsets/UTF_8))
 
               request
@@ -65,7 +69,7 @@
                (cond-> {"x-vis-protocol" (str contract/protocol-version)
                         "x-vis-min-gateway-protocol" (str contract/minimum-gateway-protocol)
                         "content-type"
-                        (if (contains? frame "body") "application/json" "application/octet-stream")
+                        (if json? "application/json" "application/octet-stream")
                         "content-length" (str (alength bytes))}
                  (string? (get-in frame ["headers" "x-vis-client-id"]))
                  (assoc "x-vis-client-id" (get-in frame ["headers" "x-vis-client-id"])))

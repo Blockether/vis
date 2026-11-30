@@ -224,6 +224,14 @@
     (when guest?
       (merge (select-keys row [:id :name :kind]) guest-data))))
 
+(defn shell-capability
+  "The shell process generation registered by this exact origin, or nil."
+  [session task-id origin]
+  (let [{:keys [generation snapshot] owner :shell-origin}
+        (get-in @sessions (conj (key-for session task-id) :guest-data))]
+    (when (and generation (= origin owner))
+      {:session session :task-id task-id :id (get snapshot "id") :origin origin :token generation})))
+
 (defn owns-generation?
   "Whether this Task still names the given process generation."
   [session id generation]

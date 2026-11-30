@@ -57,6 +57,8 @@ for the desktop app.
 
 ## [Documentation](https://vis.blockether.com/)
 
+Use the [Python SDK guide](https://vis.blockether.com/python-sdk.html) to connect a script to Vis or embed an agent.
+
 ## [Benchmarks](https://blockether.github.io/curated-terminal-benchmark/)
 
 ## License

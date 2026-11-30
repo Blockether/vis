@@ -1,0 +1,4397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/sdk.json",
+  "title": "SDK operation table",
+  "description": "The public SDK operations and their gateway request fields.",
+  "$ref": "#/$defs/table",
+  "x-vis-sdk": {
+    "operations": [
+      {
+        "id": "Attachment.get",
+        "kind": "classmethod",
+        "scope": "session",
+        "params": [
+          "target",
+          "version",
+          "session"
+        ],
+        "returns": "Attachment",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/artifacts",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Attachment.list",
+        "kind": "classmethod",
+        "scope": "session",
+        "params": [
+          "name",
+          "turns",
+          "session"
+        ],
+        "returns": "list[Attachment]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/artifacts",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Attachment.publish",
+        "kind": "classmethod",
+        "scope": "call",
+        "params": [
+          "source",
+          "filename",
+          "kind",
+          "media_type",
+          "label",
+          "audience"
+        ],
+        "returns": "Attachment",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Attachment.read",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "bytes",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx",
+        "path": {
+          "sid": "self.session_id",
+          "iid": "self.iteration_id",
+          "idx": "self.index"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Attachment.show",
+        "kind": "method",
+        "scope": "local",
+        "params": [],
+        "returns": "Attachment",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Attachment.upload",
+        "kind": "classmethod",
+        "scope": "session",
+        "params": [
+          "content",
+          "filename",
+          "media_type",
+          "session"
+        ],
+        "returns": "Attachment",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/attachments",
+        "path": {
+          "sid": "session"
+        },
+        "query": [
+          "filename",
+          "media_type"
+        ],
+        "body": null,
+        "body_value": "content",
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council",
+        "kind": "constructor",
+        "scope": "session",
+        "params": [
+          "group",
+          "session"
+        ],
+        "returns": "Council",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council",
+        "path": {
+          "sid": "session"
+        },
+        "query": [
+          "group_id"
+        ],
+        "body": null,
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.answer",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_id",
+          "text"
+        ],
+        "returns": "SubagentRecord",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/answer",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "session_id",
+          "text"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.changed",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "after"
+        ],
+        "returns": "CouncilWatch",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/council/changed",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "after"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.deny",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_id",
+          "reason"
+        ],
+        "returns": "SubagentRecord",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/deny",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "session_id",
+          "reason"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.extend",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_id",
+          "iterations"
+        ],
+        "returns": "SubagentRecord",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/extend",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "session_id",
+          "iterations"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.get",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "entry_id"
+        ],
+        "returns": "CouncilEntry",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council/entries/:entry-id",
+        "path": {
+          "sid": "self.session_id",
+          "entry-id": "entry_id"
+        },
+        "query": [
+          "group_id"
+        ],
+        "body": null,
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.grant",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_id",
+          "files"
+        ],
+        "returns": "SubagentRecord",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/grant",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "session_id",
+          "files"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council.members",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "list[CouncilMember]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council/members",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [
+          "group_id"
+        ],
+        "body": null,
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.publish",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "content",
+          "thread_id",
+          "title",
+          "ping",
+          "idempotency_key",
+          "reply_required",
+          "reply_to",
+          "files"
+        ],
+        "returns": "CouncilEntry",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/council/entries",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "content",
+          "thread_id",
+          "title",
+          "ping",
+          "idempotency_key",
+          "reply_required",
+          "reply_to",
+          "files",
+          "group_id",
+          "activation_id"
+        ],
+        "keep_null": [
+          "activation_id"
+        ],
+        "derived": {
+          "group_id": [],
+          "activation_id": []
+        },
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council.read",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "thread_id",
+          "after",
+          "limit"
+        ],
+        "returns": "CouncilPage[CouncilEntry]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council/entries",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [
+          "thread_id",
+          "after",
+          "limit",
+          "group_id"
+        ],
+        "body": null,
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.route",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "model",
+          "provider",
+          "session_id"
+        ],
+        "returns": "AgentsRoute",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/route",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "model",
+          "provider",
+          "session_id"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council.run",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "tasks"
+        ],
+        "returns": "list[SubagentTask]",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents/run",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "tasks"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council.spawn",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "task",
+          "title",
+          "role",
+          "provider",
+          "model",
+          "iteration_budget",
+          "allowed_models",
+          "files",
+          "key"
+        ],
+        "returns": "Subagent",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/agents",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "task",
+          "title",
+          "role",
+          "provider",
+          "model",
+          "iteration_budget",
+          "allowed_models",
+          "files",
+          "key"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Council.threads",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "after",
+          "limit"
+        ],
+        "returns": "CouncilPage[CouncilThread]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council/threads",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [
+          "after",
+          "limit",
+          "group_id"
+        ],
+        "body": null,
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.timeline",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_id"
+        ],
+        "returns": "AgentsTimeline",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/agents/:child-id/timeline",
+        "path": {
+          "sid": "self.session_id",
+          "child-id": "session_id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.wake",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "content",
+          "thread_id",
+          "title",
+          "idempotency_key"
+        ],
+        "returns": "CouncilEntry",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/council/wake",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [
+          "content",
+          "thread_id",
+          "title",
+          "idempotency_key",
+          "group_id"
+        ],
+        "derived": {
+          "group_id": []
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Council.wait",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "session_ids",
+          "timeout"
+        ],
+        "returns": "CouncilEvent",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/council/changed",
+        "path": {
+          "sid": "self.session_id"
+        },
+        "query": [],
+        "body": [],
+        "related_routes": [
+          "GET /v1/sessions/:sid/tasks/:task-id"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Group.council",
+        "kind": "method",
+        "scope": "local",
+        "params": [],
+        "returns": "Council",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Group.create",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "name",
+          "root",
+          "project_id",
+          "color"
+        ],
+        "returns": "Group",
+        "stream": false,
+        "route": "POST /v1/session-groups",
+        "path": {},
+        "query": [],
+        "body": [
+          "name",
+          "root",
+          "project_id",
+          "color"
+        ]
+      },
+      {
+        "id": "Group.delete",
+        "kind": "method",
+        "scope": "global",
+        "params": [
+          "delete_sessions"
+        ],
+        "returns": "SessionGroupDeleted",
+        "stream": false,
+        "route": "DELETE /v1/session-groups/:gid",
+        "path": {
+          "gid": "self.id"
+        },
+        "query": [
+          "sessions"
+        ],
+        "body": null,
+        "derived": {
+          "sessions": [
+            "delete_sessions"
+          ]
+        }
+      },
+      {
+        "id": "Group.ensure",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "name",
+          "root",
+          "project_id",
+          "color"
+        ],
+        "returns": "Group",
+        "stream": false,
+        "route": "POST /v1/session-groups",
+        "path": {},
+        "query": [],
+        "body": [
+          "name",
+          "root",
+          "project_id",
+          "color"
+        ],
+        "related_routes": [
+          "GET /v1/session-groups"
+        ]
+      },
+      {
+        "id": "Group.get",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "id"
+        ],
+        "returns": "Group",
+        "stream": false,
+        "route": "GET /v1/session-groups",
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Group.list",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "root",
+          "project_id",
+          "archived"
+        ],
+        "returns": "list[Group]",
+        "stream": false,
+        "route": "GET /v1/session-groups",
+        "path": {},
+        "query": [
+          "root",
+          "project_id",
+          "archived"
+        ],
+        "body": null,
+        "rename": {
+          "project_id": "project"
+        }
+      },
+      {
+        "id": "Group.update",
+        "kind": "method",
+        "scope": "global",
+        "params": [
+          "name",
+          "color",
+          "archived"
+        ],
+        "returns": "Group",
+        "stream": false,
+        "route": "PATCH /v1/session-groups/:gid",
+        "path": {
+          "gid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "name",
+          "color",
+          "archived"
+        ]
+      },
+      {
+        "id": "InputRequest.reply",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "values"
+        ],
+        "returns": "ViewOutcome",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/:view-id/actions",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "action",
+          "values"
+        ],
+        "defaults": {
+          "action": "submit"
+        }
+      },
+      {
+        "id": "Model.limits",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "provider"
+        ],
+        "returns": "ProviderReport",
+        "stream": false,
+        "route": "GET /v1/providers/:provider-id/limits",
+        "path": {
+          "provider-id": "provider"
+        },
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Model.list",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "provider",
+          "is_available",
+          "timeout"
+        ],
+        "returns": "list[Model]",
+        "stream": false,
+        "route": "GET /v1/models",
+        "path": {},
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.artifacts",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "query"
+        ],
+        "returns": "SessionArtifacts",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/artifacts",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [
+          "query"
+        ],
+        "body": null,
+        "expand": [
+          "query"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.assign_group",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "group"
+        ],
+        "returns": "SessionRecord",
+        "stream": false,
+        "route": "PUT /v1/sessions/:sid/group",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "group"
+        ],
+        "keep_null": [
+          "group"
+        ],
+        "rename": {
+          "group": "group_id"
+        }
+      },
+      {
+        "id": "Session.cancel",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "idempotency_key"
+        ],
+        "returns": "TurnCancel",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/cancel-current",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "idempotency_key"
+        ]
+      },
+      {
+        "id": "Session.create",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "provider",
+          "model",
+          "group",
+          "root",
+          "channel",
+          "title",
+          "idempotency_key",
+          "is_child",
+          "timeout"
+        ],
+        "returns": "Session",
+        "stream": false,
+        "route": "POST /v1/sessions",
+        "path": {},
+        "query": [],
+        "body": [
+          "provider",
+          "model",
+          "group",
+          "root",
+          "channel",
+          "title",
+          "idempotency_key",
+          "is_child"
+        ],
+        "rename": {
+          "group": "group_id"
+        },
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.current",
+        "kind": "classmethod",
+        "scope": "local",
+        "params": [],
+        "returns": "Session",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Session.delete",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "None",
+        "stream": false,
+        "route": "DELETE /v1/sessions/:sid",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.events",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "cursor",
+          "reconnects",
+          "retry_delay",
+          "idle_timeout"
+        ],
+        "returns": "Iterator[Event]",
+        "stream": true,
+        "route": "GET /v1/sessions/:sid/events-since",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [
+          "cursor"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/events"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.export",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "bytes",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/snapshot",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.fork",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "through_turn_id"
+        ],
+        "returns": "Session",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/forks",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "through_turn_id"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.get",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "id"
+        ],
+        "returns": "Session",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid",
+        "path": {
+          "sid": "id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.goal",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "objective",
+          "iteration_budget",
+          "idempotency_key",
+          "options"
+        ],
+        "returns": "Turn",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/turns",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "request",
+          "idempotency_key",
+          "options"
+        ],
+        "expand": [
+          "options"
+        ],
+        "derived": {
+          "request": [
+            "objective",
+            "iteration_budget"
+          ]
+        },
+        "host_mode": "created"
+      },
+      {
+        "id": "Session.group",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "Group | None",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/council",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.inspect",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "view",
+          "turn",
+          "iteration",
+          "block",
+          "offset",
+          "limit",
+          "search"
+        ],
+        "returns": "SessionInspect",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/inspect",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [
+          "view",
+          "turn",
+          "iteration",
+          "block",
+          "offset",
+          "limit",
+          "search"
+        ],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.list",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "search",
+          "limit",
+          "cursor",
+          "include_empty"
+        ],
+        "returns": "Page[Session]",
+        "stream": false,
+        "route": "GET /v1/sessions",
+        "path": {},
+        "query": [
+          "limit",
+          "cursor",
+          "include_empty"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/sessions/actions/search"
+        ],
+        "rename": {
+          "cursor": "after"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.model",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "SessionModel",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/model",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.options",
+        "kind": "classmethod",
+        "scope": "local",
+        "params": [
+          "project"
+        ],
+        "returns": "SessionOptions",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Session.read",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "SessionRecord",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.reset_model",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "SessionModel",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/model",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "provider",
+          "model"
+        ],
+        "defaults": {
+          "provider": null,
+          "model": null
+        },
+        "keep_null": [
+          "provider",
+          "model"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.restore",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "data",
+          "root",
+          "group_id",
+          "key",
+          "timeout"
+        ],
+        "returns": "Session",
+        "stream": false,
+        "route": "POST /v1/sessions/actions/import",
+        "path": {},
+        "query": [
+          "root",
+          "group_id",
+          "key"
+        ],
+        "body": null,
+        "body_value": "data",
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.run",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "request",
+          "timeout",
+          "response_model",
+          "max_corrections",
+          "options"
+        ],
+        "returns": "TurnRecord | ResponseModel",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/turns",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "request",
+          "options"
+        ],
+        "expand": [
+          "options"
+        ],
+        "related_routes": [
+          "GET /v1/sessions/:sid/turns/:tid"
+        ],
+        "host_mode": "created"
+      },
+      {
+        "id": "Session.select_model",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "provider",
+          "model"
+        ],
+        "returns": "SessionModel",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/model",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "provider",
+          "model"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Session.send",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "request",
+          "idempotency_key",
+          "options"
+        ],
+        "returns": "Turn",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/turns",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "request",
+          "idempotency_key",
+          "options"
+        ],
+        "expand": [
+          "options"
+        ],
+        "host_mode": "created"
+      },
+      {
+        "id": "Session.snapshot_manifest",
+        "kind": "classmethod",
+        "scope": "local",
+        "params": [
+          "data"
+        ],
+        "returns": "dict[str, JSONValue]",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "Session.transcript",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "format",
+          "query"
+        ],
+        "returns": "Response",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/transcript",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [
+          "query"
+        ],
+        "body": null,
+        "expand": [
+          "query"
+        ],
+        "related_routes": [
+          "GET /v1/sessions/:sid/transcript.html",
+          "GET /v1/sessions/:sid/transcript.md"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.turn",
+        "kind": "method",
+        "scope": "session",
+        "params": ["turn_id"],
+        "returns": "TurnRecord",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/turns/:tid",
+        "path": {"sid": "self.id", "tid": "turn_id"},
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.turns",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "query"
+        ],
+        "returns": "list[TurnRecord]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/turns",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [
+          "query"
+        ],
+        "body": null,
+        "expand": [
+          "query"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.update",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "fields"
+        ],
+        "returns": "SessionRecord",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid",
+        "path": {
+          "sid": "self.id"
+        },
+        "query": [],
+        "body": [
+          "fields"
+        ],
+        "expand": [
+          "fields"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "Setting.get",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "Any",
+        "stream": false,
+        "route": "GET /v1/settings/:id",
+        "path": {
+          "id": "self.name"
+        },
+        "query": [
+          "scope",
+          "target_id"
+        ],
+        "body": null,
+        "derived": {
+          "scope": [],
+          "target_id": []
+        },
+        "host_mode": "door"
+      },
+      {
+        "id": "Shell",
+        "kind": "constructor",
+        "scope": "session",
+        "params": [
+          "command",
+          "is_jailed",
+          "cwd",
+          "env",
+          "stdin",
+          "timeout",
+          "id",
+          "allow_read_write",
+          "session"
+        ],
+        "returns": "Shell",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/shells",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "command",
+          "is_jailed",
+          "cwd",
+          "env",
+          "stdin",
+          "timeout",
+          "id",
+          "allow_read_write"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.attach",
+        "kind": "classmethod",
+        "scope": "session",
+        "params": [
+          "id",
+          "is_jailed"
+        ],
+        "returns": "Shell",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "path": {
+          "sid": "session",
+          "shell-id": "id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.list",
+        "kind": "classmethod",
+        "scope": "session",
+        "params": [
+          "session"
+        ],
+        "returns": "list[Shell]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/shells",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.logs",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "start",
+          "lines",
+          "limit"
+        ],
+        "returns": "ShellLogs",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/shells/:shell-id/log",
+        "path": {
+          "sid": "self.session_id",
+          "shell-id": "self.id"
+        },
+        "query": [
+          "start",
+          "lines",
+          "limit"
+        ],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.poll",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "ShellResult | None",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "path": {
+          "sid": "self.session_id",
+          "shell-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.stop",
+        "kind": "method",
+        "scope": "session",
+        "params": [],
+        "returns": "ShellStatus",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/shells/:shell-id/stop",
+        "path": {
+          "sid": "self.session_id",
+          "shell-id": "self.id"
+        },
+        "query": [],
+        "body": [],
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.type",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "text"
+        ],
+        "returns": "ShellStatus",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/shells/:shell-id/input",
+        "path": {
+          "sid": "self.session_id",
+          "shell-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "text"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Shell.wait",
+        "kind": "method",
+        "scope": "session",
+        "params": [
+          "timeout"
+        ],
+        "returns": "ShellResult",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "path": {
+          "sid": "self.session_id",
+          "shell-id": "self.id"
+        },
+        "query": [
+          "wait_ms"
+        ],
+        "body": null,
+        "derived": {
+          "wait_ms": [
+            "timeout"
+          ]
+        },
+        "defaults": {
+          "wait_ms": 0
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "View.action",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "action"
+        ],
+        "returns": "ViewOutcome",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/:view-id/actions",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "body_value": "action",
+        "related_routes": [
+          "POST /v1/apps/:view-id/actions"
+        ]
+      },
+      {
+        "id": "View.attach",
+        "kind": "classmethod",
+        "scope": "extension",
+        "params": [
+          "app",
+          "on_event",
+          "on_reload",
+          "session"
+        ],
+        "returns": "View",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "POST /v1/apps",
+          "GET /v1/sessions/:sid/views/live/:view-id",
+          "GET /v1/apps/:view-id"
+        ],
+        "body_value": "app",
+        "host_mode": "callback"
+      },
+      {
+        "id": "View.close",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "reason",
+          "summary",
+          "error",
+          "artifact_id",
+          "selection_snapshots",
+          "model_result"
+        ],
+        "returns": "dict | str | None",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live/:view-id/close",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "reason",
+          "summary",
+          "error",
+          "artifact_id",
+          "selection_snapshots",
+          "model_result"
+        ],
+        "related_routes": [
+          "POST /v1/apps/:view-id/close"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.archive",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "dict",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live/:view-id/archive",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "POST /v1/apps/:view-id/archive"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.reply",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "node_id",
+          "body",
+          "thread_id",
+          "anchor",
+          "item_id",
+          "submission_id"
+        ],
+        "returns": "dict",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live/:view-id/reply",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "node_id",
+          "body",
+          "thread_id",
+          "anchor",
+          "item_id",
+          "submission_id"
+        ],
+        "related_routes": [
+          "POST /v1/apps/:view-id/reply"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.set_status",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "submission_id",
+          "status",
+          "note"
+        ],
+        "returns": "dict | None",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live/:view-id/submission",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "submission_id",
+          "status",
+          "note"
+        ],
+        "related_routes": [
+          "POST /v1/apps/:view-id/submission"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.state",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "dict | None",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/state"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.values",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "dict",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/state"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.thread",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "node_id",
+          "thread_id"
+        ],
+        "returns": "dict",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/state"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.submissions",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "status"
+        ],
+        "returns": "list[dict]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/state"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.submission",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "submission_id"
+        ],
+        "returns": "dict",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/state",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/state"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "View.events",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "options"
+        ],
+        "returns": "list[ui.ViewEvent]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/events",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [
+          "after",
+          "wait_ms"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/events"
+        ],
+        "host_mode": "background",
+        "defaults": {
+          "after": 0,
+          "wait_ms": 0
+        }
+      },
+      {
+        "id": "View.changed",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "Awaitable[str]",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live/:view-id/watch",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "after",
+          "after_seq"
+        ],
+        "related_routes": [
+          "POST /v1/apps/:view-id/watch",
+          "GET /v1/sessions/:sid/views/live/:view-id/watch/:watch-id",
+          "DELETE /v1/sessions/:sid/views/live/:view-id/watch/:watch-id",
+          "GET /v1/apps/:view-id/watch/:watch-id",
+          "DELETE /v1/apps/:view-id/watch/:watch-id"
+        ],
+        "host_mode": "door",
+        "defaults": {
+          "after": 0,
+          "after_seq": 0
+        }
+      },
+      {
+        "id": "View.run",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "callback"
+        ],
+        "returns": "int",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id/events",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [
+          "after",
+          "wait_ms"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id/events"
+        ],
+        "host_mode": "background",
+        "defaults": {
+          "after": 0,
+          "wait_ms": 0
+        }
+      },
+      {
+        "id": "View.flush",
+        "kind": "method",
+        "scope": "extension",
+        "params": [],
+        "returns": "View",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": []
+        }
+      },
+      {
+        "id": "View.set_shortcuts",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "shortcuts"
+        ],
+        "returns": "dict",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": [
+            "shortcuts"
+          ]
+        }
+      },
+      {
+        "id": "View.set_agent_note",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "text"
+        ],
+        "returns": "dict",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": [
+            "text"
+          ]
+        }
+      },
+      {
+        "id": "View.log",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "message",
+          "level",
+          "detail"
+        ],
+        "returns": "View",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": [
+            "message",
+            "level",
+            "detail"
+          ]
+        }
+      },
+      {
+        "id": "View.add",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "node",
+          "after"
+        ],
+        "returns": "ui.Node | View",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": [
+            "node",
+            "after"
+          ]
+        }
+      },
+      {
+        "id": "View.drop",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "node_id"
+        ],
+        "returns": "View",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "ops"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background",
+        "derived": {
+          "ops": [
+            "node_id"
+          ]
+        }
+      },
+      {
+        "id": "View.get",
+        "kind": "classmethod",
+        "scope": "extension",
+        "params": [
+          "id",
+          "session"
+        ],
+        "returns": "View",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "session",
+          "view-id": "id"
+        },
+        "query": [],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps/:view-id"
+        ]
+      },
+      {
+        "id": "View.list",
+        "kind": "classmethod",
+        "scope": "extension",
+        "params": [
+          "scope",
+          "placement",
+          "archived",
+          "session"
+        ],
+        "returns": "list[View]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/live",
+        "path": {
+          "sid": "session"
+        },
+        "query": [
+          "placement",
+          "archived"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/apps"
+        ]
+      },
+      {
+        "id": "View.open",
+        "kind": "classmethod",
+        "scope": "extension",
+        "params": [
+          "title",
+          "nodes",
+          "placement",
+          "key",
+          "on_event",
+          "session",
+          "options"
+        ],
+        "returns": "View",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/live",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "title",
+          "nodes",
+          "placement",
+          "key",
+          "options"
+        ],
+        "expand": [
+          "options"
+        ],
+        "related_routes": [
+          "POST /v1/apps",
+          "GET /v1/sessions/:sid/views/live/:view-id/events",
+          "GET /v1/apps/:view-id/events"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "View.update",
+        "kind": "method",
+        "scope": "extension",
+        "params": [
+          "nodes"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "PATCH /v1/sessions/:sid/views/live/:view-id",
+        "path": {
+          "sid": "self.session_id",
+          "view-id": "self.id"
+        },
+        "query": [],
+        "body": [
+          "nodes"
+        ],
+        "related_routes": [
+          "PATCH /v1/apps/:view-id"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "Voice.create",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "recording",
+          "name",
+          "language",
+          "transcript",
+          "engine"
+        ],
+        "returns": "Voice",
+        "stream": false,
+        "route": "POST /v1/speech/voices",
+        "path": {},
+        "query": [
+          "name",
+          "language",
+          "transcript",
+          "engine"
+        ],
+        "body": null,
+        "rename": {
+          "language": "lang",
+          "transcript": "text"
+        },
+        "body_value": "recording",
+        "host_mode": "callback"
+      },
+      {
+        "id": "Voice.delete",
+        "kind": "method",
+        "scope": "global",
+        "params": [
+          "engine"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "DELETE /v1/speech/voices/:voice-id",
+        "path": {
+          "voice-id": "self.id"
+        },
+        "query": [
+          "engine"
+        ],
+        "body": null,
+        "host_mode": "callback"
+      },
+      {
+        "id": "Voice.get",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [
+          "id"
+        ],
+        "returns": "Voice",
+        "stream": false,
+        "route": "GET /v1/speech/voices",
+        "path": {},
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Voice.list",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [],
+        "returns": "list[Voice]",
+        "stream": false,
+        "route": "GET /v1/speech/voices",
+        "path": {},
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Voice.sample",
+        "kind": "method",
+        "scope": "global",
+        "params": [
+          "engine"
+        ],
+        "returns": "bytes",
+        "stream": false,
+        "route": "GET /v1/speech/voices/:voice-id/sample",
+        "path": {
+          "voice-id": "self.id"
+        },
+        "query": [
+          "engine"
+        ],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "Voice.update",
+        "kind": "method",
+        "scope": "global",
+        "params": [
+          "name",
+          "language",
+          "transcript",
+          "engine"
+        ],
+        "returns": "Voice",
+        "stream": false,
+        "route": "PATCH /v1/speech/voices/:voice-id",
+        "path": {
+          "voice-id": "self.id"
+        },
+        "query": [
+          "engine"
+        ],
+        "body": [
+          "name",
+          "language",
+          "transcript"
+        ],
+        "rename": {
+          "transcript": "text"
+        },
+        "keep_null": [
+          "name",
+          "language",
+          "transcript"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "activity.publish",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "activity"
+        ],
+        "returns": "ActivityReceipt",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "brand.clear",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "None",
+        "stream": false,
+        "route": "DELETE /v1/web/brand",
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "brand.get",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "WebBrand",
+        "stream": false,
+        "route": "GET /v1/web/brand",
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "brand.set",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name",
+          "logo",
+          "href",
+          "links",
+          "theme"
+        ],
+        "returns": "WebBrand",
+        "stream": false,
+        "route": "PUT /v1/web/brand",
+        "path": {},
+        "query": [],
+        "body": [
+          "name",
+          "logo",
+          "href",
+          "links",
+          "theme"
+        ]
+      },
+      {
+        "id": "context.call_env",
+        "kind": "function",
+        "scope": "call",
+        "params": [],
+        "returns": "dict[str, str | None]",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.env",
+        "kind": "function",
+        "scope": "local",
+        "params": [
+          "name",
+          "default"
+        ],
+        "returns": "str | None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.is_detached",
+        "kind": "function",
+        "scope": "call",
+        "params": [],
+        "returns": "bool",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.project_root",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "Path",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.provider",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "str | None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.run_in_thread",
+        "kind": "function",
+        "scope": "local",
+        "params": [
+          "fn",
+          "args"
+        ],
+        "returns": "Any",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.workspace_files",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "list[Path] | None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "context.workspace_root",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "Path",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "events.publish",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "topic",
+          "data",
+          "scope"
+        ],
+        "returns": "int",
+        "stream": false,
+        "route": "POST /v1/events",
+        "path": {},
+        "query": [],
+        "body": [
+          "topic",
+          "data",
+          "scope",
+          "session"
+        ],
+        "keep_null": [
+          "data"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "events.subscribe",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "pattern",
+          "scope"
+        ],
+        "returns": "Subscription",
+        "stream": true,
+        "route": "GET /v1/events",
+        "path": {},
+        "query": [
+          "pattern",
+          "scope",
+          "session"
+        ],
+        "body": null,
+        "rename": {
+          "pattern": "topic"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.copy",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "src",
+          "dst",
+          "session"
+        ],
+        "returns": "int",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/copy",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "src",
+          "dst"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.exists",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/exists",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.list",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "list[str]",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/list",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.mkdir",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/mkdir",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.move",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "src",
+          "dst",
+          "session"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/move",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "src",
+          "dst"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.read",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "bytes",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/read",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.read_text",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "encoding",
+          "session"
+        ],
+        "returns": "str",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/read_text",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path",
+          "encoding"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.remove",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/remove",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.stat",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "session"
+        ],
+        "returns": "dict[str, Any] | None",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/stat",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "fs.write",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "path",
+          "data",
+          "append",
+          "session"
+        ],
+        "returns": "int",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/fs/actions/write",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "path",
+          "data",
+          "append"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "hitl.ask",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "title",
+          "nodes",
+          "options"
+        ],
+        "returns": "Answer",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/views/input",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "title",
+          "nodes",
+          "options"
+        ],
+        "expand": [
+          "options"
+        ],
+        "related_routes": [
+          "GET /v1/sessions/:sid/views/input/:view-id",
+          "DELETE /v1/sessions/:sid/views/input/:view-id"
+        ],
+        "host_mode": "callback"
+      },
+      {
+        "id": "hitl.pending",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "session"
+        ],
+        "returns": "list[InputRequest]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/views/input",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "hooks.block",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "reason",
+          "hint"
+        ],
+        "returns": "dict[str, Any]",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "hooks.env",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "variables"
+        ],
+        "returns": "dict[str, Any]",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "hooks.repair",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "source",
+          "notes"
+        ],
+        "returns": "dict[str, Any]",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "keybindings.list",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "session"
+        ],
+        "returns": "list[Keybinding]",
+        "stream": false,
+        "route": "GET /v1/sessions/:sid/keybindings",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "keybindings.run",
+        "kind": "function",
+        "scope": "session",
+        "params": [
+          "extension",
+          "key",
+          "group",
+          "session"
+        ],
+        "returns": "KeybindingRunResult",
+        "stream": false,
+        "route": "POST /v1/sessions/:sid/keybindings/run",
+        "path": {
+          "sid": "session"
+        },
+        "query": [],
+        "body": [
+          "extension",
+          "key",
+          "group"
+        ]
+      },
+      {
+        "id": "machine.agent_name",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "str",
+        "stream": false,
+        "route": "GET /v1/settings/:id",
+        "path": {
+          "id": "setting_id"
+        },
+        "query": [
+          "scope"
+        ],
+        "body": null,
+        "defaults": {
+          "setting_id": "agent_name",
+          "scope": "global"
+        }
+      },
+      {
+        "id": "machine.clear_name",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "str | None",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "setting_id",
+          "action"
+        ],
+        "defaults": {
+          "scope": "global",
+          "setting_id": "machine_name",
+          "action": "inherit"
+        },
+        "rename": {
+          "setting_id": "id"
+        }
+      },
+      {
+        "id": "machine.name",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "str | None",
+        "stream": false,
+        "route": "GET /v1/settings/:id",
+        "path": {
+          "id": "setting_id"
+        },
+        "query": [
+          "scope"
+        ],
+        "body": null,
+        "defaults": {
+          "setting_id": "machine_name",
+          "scope": "global"
+        }
+      },
+      {
+        "id": "machine.set_agent_name",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name",
+          "locked"
+        ],
+        "returns": "str",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "setting_id",
+          "action",
+          "name",
+          "locked"
+        ],
+        "defaults": {
+          "scope": "global",
+          "setting_id": "agent_name",
+          "action": "value"
+        },
+        "rename": {
+          "setting_id": "id",
+          "name": "value",
+          "locked": "is_locked"
+        }
+      },
+      {
+        "id": "machine.set_name",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name"
+        ],
+        "returns": "str | None",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "setting_id",
+          "action",
+          "name"
+        ],
+        "defaults": {
+          "scope": "global",
+          "setting_id": "machine_name",
+          "action": "value"
+        },
+        "rename": {
+          "setting_id": "id",
+          "name": "value"
+        }
+      },
+      {
+        "id": "notify.error",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/notifications",
+        "path": {},
+        "query": [],
+        "body": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope",
+          "level",
+          "session"
+        ],
+        "defaults": {
+          "level": "error"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "notify.info",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/notifications",
+        "path": {},
+        "query": [],
+        "body": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope",
+          "level",
+          "session"
+        ],
+        "defaults": {
+          "level": "info"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "notify.success",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/notifications",
+        "path": {},
+        "query": [],
+        "body": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope",
+          "level",
+          "session"
+        ],
+        "defaults": {
+          "level": "success"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "notify.warn",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/notifications",
+        "path": {},
+        "query": [],
+        "body": [
+          "text",
+          "title",
+          "duration_ms",
+          "notice_id",
+          "scope",
+          "level",
+          "session"
+        ],
+        "defaults": {
+          "level": "warn"
+        },
+        "host_mode": "background"
+      },
+      {
+        "id": "python.dependency_sync",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "str",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "python.environment",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "str",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "python.runtime",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "PythonRuntime",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "secrets.forget",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "handle"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "DELETE /v1/secrets/:name/cache",
+        "path": {
+          "name": "handle"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "secrets.reveal",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "handle"
+        ],
+        "returns": "str | None",
+        "stream": false,
+        "route": "POST /v1/secrets/:name/reveal",
+        "path": {
+          "name": "handle"
+        },
+        "query": [],
+        "body": [],
+        "host_mode": "background"
+      },
+      {
+        "id": "secrets.write_file",
+        "kind": "function",
+        "scope": "local",
+        "params": [
+          "path",
+          "text"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "slash.error",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "text",
+          "body",
+          "data"
+        ],
+        "returns": "SlashResult",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "slash.ok",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "text",
+          "body",
+          "data"
+        ],
+        "returns": "SlashResult",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "sounds.activate_preset",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name"
+        ],
+        "returns": "SoundSettings",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "id",
+          "action",
+          "value"
+        ],
+        "defaults": {
+          "scope": "global",
+          "id": "sound_presets",
+          "action": "value"
+        },
+        "derived": {
+          "value": [
+            "name"
+          ]
+        }
+      },
+      {
+        "id": "sounds.delete_preset",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name"
+        ],
+        "returns": "SoundSettings",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "id",
+          "action",
+          "value"
+        ],
+        "defaults": {
+          "scope": "global",
+          "id": "sound_presets",
+          "action": "value"
+        },
+        "derived": {
+          "value": [
+            "name"
+          ]
+        }
+      },
+      {
+        "id": "sounds.get",
+        "kind": "function",
+        "scope": "global",
+        "params": [],
+        "returns": "SoundSettings",
+        "stream": false,
+        "route": "GET /v1/settings",
+        "path": {},
+        "query": [
+          "scope"
+        ],
+        "body": null,
+        "defaults": {
+          "scope": "global"
+        }
+      },
+      {
+        "id": "sounds.presets",
+        "kind": "function",
+        "scope": "local",
+        "params": [],
+        "returns": "SoundPresets",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "sounds.preview",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "slot",
+          "value"
+        ],
+        "returns": "bool",
+        "stream": false,
+        "route": "POST /v1/settings/:id/preview",
+        "path": {
+          "id": "setting_id"
+        },
+        "query": [],
+        "body": [
+          "slot",
+          "value"
+        ],
+        "defaults": {
+          "setting_id": "sound_presets"
+        }
+      },
+      {
+        "id": "sounds.save_preset",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "name",
+          "finish",
+          "input",
+          "error",
+          "activate"
+        ],
+        "returns": "SoundSettings",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "id",
+          "action",
+          "value"
+        ],
+        "defaults": {
+          "scope": "global",
+          "id": "sound_presets",
+          "action": "value"
+        },
+        "derived": {
+          "value": [
+            "name",
+            "finish",
+            "input",
+            "error",
+            "activate"
+          ]
+        }
+      },
+      {
+        "id": "sounds.set",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "enabled",
+          "preset"
+        ],
+        "returns": "SoundSettings",
+        "stream": false,
+        "route": "POST /v1/settings",
+        "path": {},
+        "query": [],
+        "body": [
+          "scope",
+          "id",
+          "action",
+          "value"
+        ],
+        "defaults": {
+          "scope": "global",
+          "action": "value"
+        },
+        "derived": {
+          "id": [
+            "enabled",
+            "preset"
+          ],
+          "value": [
+            "enabled",
+            "preset"
+          ]
+        }
+      },
+      {
+        "id": "speech.events",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "job_id",
+          "session",
+          "options"
+        ],
+        "returns": "Iterator[JobEvent]",
+        "stream": true,
+        "route": "GET /v1/speech/jobs/:job-id/events",
+        "script_session_route": "GET /v1/sessions/:sid/speech/jobs/:job-id/events",
+        "path": {
+          "job-id": "job_id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "speech.model",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "engine",
+          "prepare"
+        ],
+        "returns": "VoiceModel",
+        "stream": false,
+        "route": "GET /v1/speech/model",
+        "path": {},
+        "query": [
+          "engine"
+        ],
+        "body": null,
+        "related_routes": [
+          "POST /v1/speech/model"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "speech.speak",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "text",
+          "voice",
+          "engine",
+          "seed",
+          "timeout"
+        ],
+        "returns": "SpeechAudio",
+        "stream": false,
+        "route": "POST /v1/speech",
+        "path": {},
+        "query": [
+          "engine"
+        ],
+        "body": [
+          "text",
+          "voice",
+          "seed"
+        ],
+        "related_routes": [
+          "GET /v1/speech/jobs/:job-id",
+          "GET /v1/speech/jobs/:job-id/audio"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "speech.transcribe",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "audio",
+          "engine",
+          "timeout"
+        ],
+        "returns": "Transcript",
+        "stream": false,
+        "route": "POST /v1/voice",
+        "path": {},
+        "query": [
+          "engine"
+        ],
+        "body": null,
+        "related_routes": [
+          "GET /v1/voice/jobs/:job-id"
+        ],
+        "body_value": "audio",
+        "host_mode": "background"
+      },
+      {
+        "id": "speech.transcription_events",
+        "kind": "function",
+        "scope": "global",
+        "params": [
+          "job_id",
+          "session",
+          "options"
+        ],
+        "returns": "Iterator[JobEvent]",
+        "stream": true,
+        "route": "GET /v1/voice/jobs/:job-id/events",
+        "script_session_route": "GET /v1/sessions/:sid/voice/jobs/:job-id/events",
+        "path": {
+          "job-id": "job_id"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "state.clear",
+        "kind": "function",
+        "scope": "extension",
+        "params": [],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/state/:owner/actions/clear",
+        "path": {
+          "owner": "owner"
+        },
+        "query": [],
+        "body": [],
+        "host_mode": "background"
+      },
+      {
+        "id": "state.delete",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "key"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "DELETE /v1/state/:owner/:key",
+        "path": {
+          "owner": "owner",
+          "key": "key"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "state.get",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "key",
+          "default"
+        ],
+        "returns": "Any",
+        "stream": false,
+        "route": "GET /v1/state/:owner/:key",
+        "path": {
+          "owner": "owner",
+          "key": "key"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "state.items",
+        "kind": "function",
+        "scope": "extension",
+        "params": [],
+        "returns": "list[tuple[str, Any]]",
+        "stream": false,
+        "route": "GET /v1/state/:owner",
+        "path": {
+          "owner": "owner"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "state.keys",
+        "kind": "function",
+        "scope": "extension",
+        "params": [],
+        "returns": "list[str]",
+        "stream": false,
+        "route": "GET /v1/state/:owner",
+        "path": {
+          "owner": "owner"
+        },
+        "query": [],
+        "body": null,
+        "host_mode": "background"
+      },
+      {
+        "id": "state.pop",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "key",
+          "default"
+        ],
+        "returns": "Any",
+        "stream": false,
+        "route": "POST /v1/state/:owner/actions/pop",
+        "path": {
+          "owner": "owner"
+        },
+        "query": [],
+        "body": [
+          "key",
+          "default"
+        ],
+        "keep_null": [
+          "default"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "state.set",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "key",
+          "value"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "PUT /v1/state/:owner/:key",
+        "path": {
+          "owner": "owner",
+          "key": "key"
+        },
+        "query": [],
+        "body": [
+          "value"
+        ],
+        "keep_null": [
+          "value"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "state.update",
+        "kind": "function",
+        "scope": "extension",
+        "params": [
+          "values"
+        ],
+        "returns": "None",
+        "stream": false,
+        "route": "POST /v1/state/:owner/actions/update",
+        "path": {
+          "owner": "owner"
+        },
+        "query": [],
+        "body": [
+          "values"
+        ],
+        "host_mode": "background"
+      },
+      {
+        "id": "tools.call",
+        "kind": "function",
+        "scope": "call",
+        "params": [
+          "name",
+          "args",
+          "kwargs"
+        ],
+        "returns": "Any",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      },
+      {
+        "id": "tools.get",
+        "kind": "function",
+        "scope": "local",
+        "params": [
+          "name"
+        ],
+        "returns": "ToolNamespace",
+        "stream": false,
+        "route": null,
+        "path": {},
+        "query": [],
+        "body": null
+      }
+    ],
+    "local": [
+      "Agent*",
+      "AsyncAgent*",
+      "AsyncClient",
+      "AsyncClient.*",
+      "Attachment",
+      "Attachment.*_id",
+      "Attachment.audience",
+      "Attachment.filename",
+      "Attachment.id",
+      "Attachment.index",
+      "Attachment.kind",
+      "Attachment.label",
+      "Attachment.media_type",
+      "Attachment.name",
+      "Attachment.size",
+      "Attachment.version",
+      "Client",
+      "Client.*",
+      "Client.proxy",
+      "AsyncClient.proxy",
+      "Council.group_id",
+      "Council.id",
+      "Extension*",
+      "Group",
+      "Group.active_at",
+      "Group.archived_at",
+      "Group.color",
+      "Group.created_at",
+      "Group.id",
+      "Group.is_archived",
+      "Group.name",
+      "Group.project_id",
+      "Group.session_count",
+      "InputRequest",
+      "InputRequest.*_id",
+      "InputRequest.id",
+      "InputRequest.nodes",
+      "InputRequest.title",
+      "Model",
+      "Model.api",
+      "Model.context_window",
+      "Model.cost",
+      "Model.id",
+      "Model.input",
+      "Model.is_available",
+      "Model.max_tokens",
+      "Model.name",
+      "Model.output",
+      "Model.provider",
+      "Model.reasoning",
+      "Model.reasoning_efforts",
+      "Session",
+      "Session.id",
+      "Setting",
+      "Setting.choices",
+      "Setting.default",
+      "Setting.description",
+      "Setting.id",
+      "Setting.label",
+      "Setting.scopes",
+      "Setting.type",
+      "Shell.id",
+      "View",
+      "View.id",
+      "View.placement",
+      "View.title",
+      "Voice",
+      "Voice.engine",
+      "Voice.id",
+      "Voice.language",
+      "Voice.name",
+      "Voice.transcript",
+      "activity",
+      "activity.Activity*",
+      "activity.receipt*",
+      "aio",
+      "brand",
+      "context",
+      "context.routes",
+      "contracts",
+      "contracts.*",
+      "errors",
+      "errors.*",
+      "evals",
+      "evals.*",
+      "events",
+      "fs",
+      "hitl",
+      "hooks",
+      "keybindings",
+      "machine",
+      "machine.ensure_installed",
+      "machine.install",
+      "notify",
+      "providers",
+      "providers.*",
+      "python",
+      "secrets",
+      "slash",
+      "sounds",
+      "speech",
+      "state",
+      "testing",
+      "testing.*",
+      "tools",
+      "tools.*",
+      "types",
+      "types.*",
+      "ui",
+      "ui.*"
+    ],
+    "low_level_routes": [
+      "DELETE /v1/automations/:automation-id",
+      "DELETE /v1/clients/:cid",
+      "DELETE /v1/decisions/training/jobs/:job-id",
+      "DELETE /v1/devices/:token",
+      "DELETE /v1/events/subscriptions/:subscription-id",
+      "DELETE /v1/mcp/servers/:name",
+      "DELETE /v1/projects/:pid",
+      "DELETE /v1/providers/:provider-id",
+      "DELETE /v1/sessions/:sid/client-extensions",
+      "DELETE /v1/sessions/:sid/speech/jobs/:job-id",
+      "DELETE /v1/sessions/:sid/turns/:tid",
+      "DELETE /v1/sessions/:sid/voice/jobs/:job-id",
+      "DELETE /v1/sessions/:sid/voice/live/:vid",
+      "DELETE /v1/speech/jobs/:job-id",
+      "DELETE /v1/voice/jobs/:job-id",
+      "GET /v1/automations",
+      "GET /v1/automations/:automation-id",
+      "GET /v1/automations/runs",
+      "GET /v1/automations/runs/:run-id",
+      "GET /v1/capabilities",
+      "GET /v1/decisions/aliases/:alias",
+      "GET /v1/decisions/models",
+      "GET /v1/decisions/models/:model-ref",
+      "GET /v1/decisions/training/jobs/:job-id",
+      "GET /v1/devices",
+      "GET /v1/events/subscriptions/:subscription-id",
+      "GET /v1/fs",
+      "GET /v1/mcp/servers",
+      "GET /v1/projects",
+      "GET /v1/projects/:pid",
+      "GET /v1/projects/overview",
+      "GET /v1/provider-presets",
+      "GET /v1/providers/:provider-id/models",
+      "GET /v1/providers/:provider-id/status",
+      "GET /v1/proxy",
+      "GET /v1/router",
+      "GET /v1/sessions/:sid/activity/:aid",
+      "GET /v1/sessions/:sid/activity/:aid/export",
+      "GET /v1/sessions/:sid/alert",
+      "GET /v1/sessions/:sid/client-calls",
+      "GET /v1/sessions/:sid/context",
+      "GET /v1/sessions/:sid/forks",
+      "GET /v1/sessions/:sid/fs/file",
+      "GET /v1/sessions/:sid/fs/file/content",
+      "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link",
+      "GET /v1/sessions/:sid/resources",
+      "GET /v1/sessions/:sid/resources/logs",
+      "GET /v1/sessions/:sid/seq",
+      "GET /v1/sessions/:sid/slashes",
+      "GET /v1/sessions/:sid/speech/jobs/:job-id",
+      "GET /v1/sessions/:sid/speech/jobs/:job-id/audio",
+      "GET /v1/sessions/:sid/suggest",
+      "GET /v1/sessions/:sid/tasks",
+      "GET /v1/sessions/:sid/trajectory.json",
+      "GET /v1/sessions/:sid/turns/:tid/attachments",
+      "GET /v1/sessions/:sid/turns/:tid/attachments/:aid",
+      "GET /v1/sessions/:sid/turns/:tid/trace",
+      "GET /v1/sessions/:sid/usage",
+      "DELETE /v1/sessions/:sid/views/live/:view-id",
+      "DELETE /v1/apps/:view-id",
+      "POST /v1/sessions/:sid/apps",
+      "POST /v1/sessions/:sid/views/live/:view-id/validated",
+      "POST /v1/apps/:view-id/validated",
+      "GET /v1/sessions/:sid/views/live/:view-id/log",
+      "GET /v1/sessions/:sid/voice/jobs/:job-id",
+      "GET /v1/sessions/:sid/voice/live/:vid",
+      "GET /v1/sessions/:sid/voice/live/:vid/media",
+      "GET /v1/sessions/:sid/workspace",
+      "GET /v1/sessions/:sid/workspace/branches",
+      "GET /v1/voice/live/capabilities",
+      "GET /v1/voice/model",
+      "PATCH /v1/automations/:automation-id",
+      "PATCH /v1/projects/:pid",
+      "PATCH /v1/projects/:pid/sessions",
+      "PATCH /v1/router",
+      "PATCH /v1/sessions/:sid/turns/:tid",
+      "PATCH /v1/sessions/:sid/workspace/branch",
+      "PATCH /v1/sessions/:sid/workspace/root",
+      "PATCH /v1/settings",
+      "POST /v1/automations",
+      "POST /v1/automations/:automation-id/run",
+      "POST /v1/automations/:automation-id/secrets",
+      "POST /v1/clients",
+      "POST /v1/decisions/models",
+      "POST /v1/decisions/training/jobs",
+      "POST /v1/devices",
+      "POST /v1/devices/actions/test",
+      "POST /v1/evals/agreement",
+      "POST /v1/evals/compare",
+      "POST /v1/evals/diagnose",
+      "POST /v1/evals/labels",
+      "POST /v1/evals/leaderboard",
+      "POST /v1/evals/report",
+      "POST /v1/events/subscriptions",
+      "POST /v1/extensions/reload",
+      "POST /v1/fs/actions/mkdir",
+      "POST /v1/machines/order",
+      "POST /v1/mcp/servers",
+      "POST /v1/mcp/servers/:name/actions/enable",
+      "POST /v1/mcp/servers/:name/actions/kill",
+      "POST /v1/mcp/servers/:name/actions/start",
+      "POST /v1/mcp/servers/:name/auth/cancel",
+      "POST /v1/mcp/servers/:name/auth/complete",
+      "POST /v1/mcp/servers/:name/auth/logout",
+      "POST /v1/mcp/servers/:name/auth/poll",
+      "POST /v1/mcp/servers/:name/auth/start",
+      "POST /v1/mcp/servers/actions/test",
+      "POST /v1/projects",
+      "POST /v1/projects/actions/ensure",
+      "POST /v1/providers",
+      "POST /v1/providers/:provider-id/auth/cancel",
+      "POST /v1/providers/:provider-id/auth/complete",
+      "POST /v1/providers/:provider-id/auth/poll",
+      "POST /v1/providers/:provider-id/auth/start",
+      "POST /v1/providers/:provider-id/logout",
+      "POST /v1/providers/:provider-id/reset-credits/consume",
+      "POST /v1/sessions/:sid/client-calls/:call_id/activity",
+      "POST /v1/sessions/:sid/client-calls/:call_id/result",
+      "POST /v1/sessions/:sid/drain-queue",
+      "POST /v1/sessions/:sid/fs/actions/open",
+      "POST /v1/sessions/:sid/mcp-apps/rpc",
+      "POST /v1/sessions/:sid/queue/send-now",
+      "POST /v1/sessions/:sid/release",
+      "POST /v1/sessions/:sid/resources/stop",
+      "POST /v1/sessions/:sid/resume-queue",
+      "POST /v1/sessions/:sid/run",
+      "POST /v1/sessions/:sid/speech",
+      "POST /v1/sessions/:sid/tasks/:task-id/acknowledge",
+      "POST /v1/sessions/:sid/tasks/:task-id/cancel",
+      "POST /v1/sessions/:sid/turns/:tid/cancel",
+      "POST /v1/sessions/:sid/voice",
+      "POST /v1/sessions/:sid/voice/live",
+      "POST /v1/sessions/actions/archive",
+      "POST /v1/systemone",
+      "POST /v1/voice/model",
+      "PUT /v1/decisions/aliases/:alias",
+      "PUT /v1/mcp/servers/:name",
+      "PUT /v1/sessions/:sid/client-extensions",
+      "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note",
+      "PUT /v1/sessions/:sid/read"
+    ],
+    "host_denied": [
+      "Group.create",
+      "Group.delete",
+      "Group.ensure",
+      "Group.get",
+      "Group.list",
+      "Group.update",
+      "InputRequest.reply",
+      "Model.limits",
+      "Session.assign_group",
+      "Session.cancel",
+      "View.action",
+      "View.get",
+      "View.list",
+      "brand.clear",
+      "brand.get",
+      "brand.set",
+      "hitl.pending",
+      "keybindings.list",
+      "keybindings.run",
+      "machine.agent_name",
+      "machine.clear_name",
+      "machine.name",
+      "machine.set_agent_name",
+      "machine.set_name",
+      "sounds.activate_preset",
+      "sounds.delete_preset",
+      "sounds.get",
+      "sounds.preview",
+      "sounds.save_preset",
+      "sounds.set"
+    ],
+    "legacy": {
+      "Activity": {"to": "activity.Activity"},
+      "activity": {"to": "activity"},
+      "ActivityAudio": {"to": "activity.ActivityAudio"},
+      "ActivityBlock": {"to": "activity.ActivityBlock"},
+      "ActivityCode": {"to": "activity.ActivityCode"},
+      "ActivityDiff": {"to": "activity.ActivityDiff"},
+      "ActivityFile": {"to": "activity.ActivityFile"},
+      "ActivityHeading": {"to": "activity.ActivityHeading"},
+      "ActivityImage": {"to": "activity.ActivityImage"},
+      "ActivityMarkdown": {"to": "activity.ActivityMarkdown"},
+      "ActivityPresentation": {"to": "activity.ActivityPresentation"},
+      "ActivityProgress": {"to": "activity.ActivityProgress"},
+      "ActivitySection": {"to": "activity.ActivitySection"},
+      "ActivityTable": {"to": "activity.ActivityTable"},
+      "ActivityTerminal": {"to": "activity.ActivityTerminal"},
+      "ActivityTerminalLine": {"to": "activity.ActivityTerminalLine"},
+      "ActivityText": {"to": "activity.ActivityText"},
+      "ActivityVideo": {"to": "activity.ActivityVideo"},
+      "Answer": {"to": "types.Answer"},
+      "AttachmentFigure": {"to": "types.AttachmentFigure"},
+      "AttachmentImage": {"to": "types.AttachmentImage"},
+      "attachments": {"to": "Attachment"},
+      "Automation": {"to": "Extension.automation"},
+      "Badge": {"to": "ui.Badge"},
+      "Board": {"to": "ui.Board"},
+      "BoardIssueFields": {"to": "ui.BoardIssueFields"},
+      "Bus": {"to": "events"},
+      "bus": {"to": "events"},
+      "Button": {"to": "ui.Button"},
+      "Canvas": {"to": "ui.Canvas"},
+      "CanvasCardFields": {"to": "ui.CanvasCardFields"},
+      "CanvasCardOptions": {"to": "ui.CanvasCardOptions"},
+      "CanvasItemFields": {"to": "ui.CanvasItemFields"},
+      "CanvasItemOptions": {"to": "ui.CanvasItemOptions"},
+      "CanvasValue": {"to": "ui.CanvasValue"},
+      "Card": {"to": "ui.Card"},
+      "Catalog": {"to": "types.Catalog"},
+      "ChangeFuture": {"removed": "internal; `View.changed()` returns a future, aio an awaitable"},
+      "Chart": {"to": "ui.Chart"},
+      "ctx": {"to": "context"},
+      "Dialog": {"to": "ui.Dialog"},
+      "DiffNode": {"to": "ui.Diff"},
+      "engine.Agent": {"to": "Agent"},
+      "engine.AgentExtensions": {"removed": "Use Agent(extensions=[ext]) at construction. For late changes, use client.routes."},
+      "engine.AgentName": {"to": "machine.agent_name"},
+      "engine.Apps": {"to": "View"},
+      "engine.Attachment": {"to": "Attachment"},
+      "engine.Attachment.text": {"to": "Attachment.read"},
+      "engine.Attachment.text": {"to": "Attachment.read", "note": "Use attachment.read().decode(encoding)."},
+      "engine.Brand": {"to": "brand"},
+      "engine.Council": {"to": "Council"},
+      "engine.CouncilEntry": {"to": "types.CouncilEntry"},
+      "engine.CouncilMember": {"to": "types.CouncilMember"},
+      "engine.CouncilPage": {"to": "types.CouncilPage"},
+      "engine.CouncilReply": {"to": "types.CouncilReply"},
+      "engine.CouncilSource": {"to": "types.CouncilSource"},
+      "engine.CouncilThread": {"to": "types.CouncilThread"},
+      "engine.CouncilWatch": {"to": "types.CouncilWatch"},
+      "engine.EngineClient": {"to": "Client"},
+      "engine.ensure_installed": {"to": "machine.ensure_installed"},
+      "engine.Event": {"to": "types.Event"},
+      "engine.Events": {"to": "Session.events"},
+      "engine.ExtensionGroupChoice": {"to": "Session.group"},
+      "engine.ExtensionModels": {"to": "Model.list"},
+      "engine.ExtensionSession": {"to": "Session"},
+      "engine.ExtensionSessions": {"to": "Session"},
+      "engine.final_answer": {"to": "types.final_answer"},
+      "engine.GatewayClient": {"to": "Client.gateway"},
+      "engine.GatewayError": {"to": "errors.GatewayError"},
+      "engine.GatewayProxy": {"to": "types.GatewayProxy"},
+      "engine.Groups": {"to": "Group"},
+      "engine.HostFuture": {"removed": "The backend owns this internal type. Entity methods return results or awaitables."},
+      "engine.HttpLocalEngineClient": {"to": "Client.local"},
+      "engine.InputResult": {"to": "types.InputResult"},
+      "engine.InputViewRecord": {"to": "types.InputViewRecord"},
+      "engine.install": {"to": "machine.install"},
+      "engine.JobEvent": {"to": "types.JobEvent"},
+      "engine.LivePatch": {"to": "types.LivePatch"},
+      "engine.LiveResult": {"to": "types.LiveResult"},
+      "engine.LiveViewRecord": {"to": "types.LiveViewRecord"},
+      "engine.OutputAttempt": {"to": "types.OutputAttempt"},
+      "engine.OutputProblem": {"to": "types.OutputProblem"},
+      "engine.Query": {"to": "types.Query"},
+      "engine.SessionModel": {"to": "types.SessionModel"},
+      "engine.SessionOptions": {"to": "types.SessionOptions"},
+      "engine.SessionSpeech": {"to": "speech", "note": "Pass session= to speech.events or speech.transcription_events."},
+      "engine.SessionStreamOptions": {"to": "types.SessionStreamOptions"},
+      "engine.SoundPreset": {"to": "types.SoundPreset"},
+      "engine.SoundSettings": {"to": "types.SoundSettings"},
+      "engine.StreamOptions": {"to": "types.StreamOptions"},
+      "engine.Subagent": {"to": "types.Subagent"},
+      "engine.SubagentRecord": {"to": "types.SubagentRecord"},
+      "engine.SubagentTask": {"to": "types.SubagentTask"},
+      "engine.ViewEvent": {"to": "types.ViewJournalEvent", "note": "Use ui.ViewEvent for human actions, not journal events."},
+      "engine.ViewSnapshot": {"to": "types.ViewSnapshot"},
+      "engine.InstallError": {"to": "errors.InstallError"},
+      "engine.JobEvents": {"to": "speech.events"},
+      "engine.JSONValue": {"to": "types.JSONValue"},
+      "engine.MachineName": {"to": "machine.name"},
+      "engine.Model": {"to": "Model"},
+      "engine.Models": {"to": "Model"},
+      "engine.ProtocolError": {"to": "errors.ProtocolError"},
+      "engine.Response": {"to": "types.Response"},
+      "engine.Routes": {"to": "context.routes"},
+      "engine.Session": {"to": "Session"},
+      "engine.SessionAttachments": {"to": "Attachment"},
+      "engine.SessionGroup": {"to": "Group"},
+      "engine.SessionGroupChoice": {"to": "Session.assign_group"},
+      "engine.SessionKeybindings": {"to": "keybindings"},
+      "engine.SessionModelChoice": {"to": "Session.select_model"},
+      "engine.SessionPollingEvents": {"to": "Session.events"},
+      "engine.Sessions": {"to": "Session"},
+      "engine.SessionViews": {"to": "View"},
+      "engine.SoundPresets": {"to": "sounds.presets"},
+      "engine.Sounds": {"to": "sounds"},
+      "engine.Speech": {"to": "speech"},
+      "engine.SpeechAudio": {"to": "types.SpeechAudio"},
+      "engine.StdioEngineClient": {"to": "Client.stdio"},
+      "engine.StructuredOutputError": {"to": "errors.StructuredOutputError"},
+      "engine.Transcript": {"to": "types.Transcript"},
+      "engine.TransportError": {"to": "errors.TransportError"},
+      "engine.Turn": {"to": "types.Turn"},
+      "engine.VisTimeout": {"to": "errors.VisTimeout"},
+      "engine.Voice": {"to": "Voice"},
+      "engine.Voices": {"to": "Voice"},
+      "Extension": {"to": "Extension"},
+      "extension": {"to": "Extension"},
+      "FieldSpec": {"to": "types.FieldSpec"},
+      "fs": {"to": "fs"},
+      "GATE_OPS": {"removed": "`Extension.hook` checks gate ops and raises `ValueError`"},
+      "GlobalApp": {"to": "Extension.app"},
+      "Grant": {"to": "Extension.grant"},
+      "HelpDocument": {"to": "types.HelpDocument"},
+      "hook": {"to": "hooks"},
+      "Host": {"removed": "internal backend protocol `_backend.Backend`"},
+      "HostFuture": {"removed": "internal; entity methods return results or aio awaitables"},
+      "ImageNode": {"to": "ui.Image"},
+      "Input": {"to": "ui.Input"},
+      "Interrupted": {"to": "errors.ViewClosed"},
+      "JailedShellStartOptions": {"removed": "`Shell(..., is_jailed=True)` keyword arguments"},
+      "JSONInput": {"to": "types.JSONInput"},
+      "JSONValue": {"to": "types.JSONValue"},
+      "Keybinding": {"to": "types.Keybinding"},
+      "Link": {"to": "ui.Link"},
+      "ListNode": {"to": "ui.List"},
+      "LiveAttachment": {"to": "View"},
+      "LiveAttachment.archive": {"to": "View.archive"},
+      "LiveAttachment.flush": {"to": "View.flush"},
+      "LiveAttachment.id": {"to": "View.id"},
+      "LiveAttachment.log": {"to": "View.log"},
+      "LiveAttachment.reply": {"to": "View.reply"},
+      "LiveAttachment.run": {"to": "View.run"},
+      "LiveAttachment.set_agent_note": {"to": "View.set_agent_note"},
+      "LiveAttachment.set_shortcuts": {"to": "View.set_shortcuts"},
+      "LiveAttachment.set_status": {"to": "View.set_status"},
+      "LiveAttachment.submission": {"to": "View.submission"},
+      "LiveAttachment.submissions": {"to": "View.submissions"},
+      "LiveAttachment.thread": {"to": "View.thread"},
+      "LiveEvent": {"to": "ui.ViewEvent"},
+      "LiveOptions": {"to": "ui.ViewOptions"},
+      "LiveView": {"to": "View"},
+      "LiveView.add": {"to": "View.add"},
+      "LiveView.batch": {"to": "View.batch"},
+      "LiveView.changed": {"to": "View.changed"},
+      "LiveView.close": {"to": "View.close"},
+      "LiveView.drop": {"to": "View.drop"},
+      "LiveView.events": {"to": "View.events"},
+      "LiveView.flush": {"to": "View.flush"},
+      "LiveView.group": {"to": "View.group"},
+      "LiveView.is_from_human": {"to": "View.is_from_human"},
+      "LiveView.is_interrupted": {"to": "View.is_interrupted"},
+      "LiveView.link": {"to": "View.link"},
+      "LiveView.node": {"to": "View.node"},
+      "LiveView.note": {"to": "View.note"},
+      "LiveView.on_event": {"to": "View.on_event"},
+      "LiveView.progress": {"to": "View.progress"},
+      "LiveView.reason": {"to": "View.reason"},
+      "LiveView.result": {"to": "View.result"},
+      "LiveView.row": {"to": "View.row"},
+      "LiveView.stat": {"to": "View.stat"},
+      "LiveView.state": {"to": "View.state"},
+      "LiveView.status": {"to": "View.status"},
+      "LiveView.step": {"to": "View.step"},
+      "LiveView.values": {"to": "View.values"},
+      "LiveView.write": {"to": "View.write"},
+      "Log": {"to": "ui.Log"},
+      "log": {"removed": "use `logging.getLogger(__name__)`; the host collects standard logging"},
+      "LogTone": {"to": "ui.LogTone"},
+      "MediaNode": {"to": "ui.Media"},
+      "Menu": {"to": "ui.Menu"},
+      "MethodDecorator": {"to": "Extension.method"},
+      "NamespaceSpec": {"to": "types.NamespaceSpec"},
+      "NetworkFilter": {"to": "Extension.network_filter"},
+      "Node": {"to": "ui.Node"},
+      "notice": {"to": "notify"},
+      "OpHook": {"to": "Extension.hook"},
+      "ParameterSpec": {"to": "types.ParameterSpec"},
+      "Progress": {"to": "ui.Progress"},
+      "Provider": {"to": "Extension.provider"},
+      "ProviderAPIStyle": {"to": "providers.ProviderAPIStyle"},
+      "ProviderCredential": {"to": "providers.ProviderCredential"},
+      "ProviderError": {"to": "providers.ProviderError"},
+      "ProviderLimit": {"to": "providers.ProviderLimit"},
+      "ProviderLimitKind": {"to": "providers.ProviderLimitKind"},
+      "ProviderLimitPrecision": {"to": "providers.ProviderLimitPrecision"},
+      "ProviderLimits": {"to": "providers.ProviderLimits"},
+      "ProviderLimitScope": {"to": "providers.ProviderLimitScope"},
+      "ProviderLimitSource": {"to": "providers.ProviderLimitSource"},
+      "ProviderLimitStatus": {"to": "providers.ProviderLimitStatus"},
+      "ProviderLimitWindow": {"to": "providers.ProviderLimitWindow"},
+      "ProviderModel": {"to": "providers.ProviderModel"},
+      "ProviderPreset": {"to": "providers.ProviderPreset"},
+      "ProviderStatus": {"to": "providers.ProviderStatus"},
+      "ProviderWindowKind": {"to": "providers.ProviderWindowKind"},
+      "ProviderWindowUnit": {"to": "providers.ProviderWindowUnit"},
+      "python": {"to": "python"},
+      "PythonRuntime": {"to": "types.PythonRuntime"},
+      "Scene": {"to": "ui.Scene"},
+      "secrets": {"to": "secrets"},
+      "Section": {"to": "ui.Section"},
+      "SessionApp": {"to": "Extension.app"},
+      "Setting": {"to": "Setting"},
+      "ShellFuture": {"to": "Shell"},
+      "ShellLogs": {"to": "Shell.logs"},
+      "ShellResult": {"to": "types.ShellResult"},
+      "shells": {"to": "Shell"},
+      "ShellStartOptions": {"removed": "the keyword arguments of `Shell(...)`"},
+      "Signal": {"to": "types.Signal"},
+      "slash": {"to": "slash"},
+      "SlashCommand": {"to": "Extension.slash"},
+      "Spinner": {"to": "ui.Spinner"},
+      "Stat": {"to": "ui.Stat"},
+      "state": {"to": "state"},
+      "Status": {"to": "ui.Status"},
+      "Steps": {"to": "ui.Steps"},
+      "Subscription": {"to": "types.Subscription"},
+      "Symbol": {"to": "Extension.tool"},
+      "SymbolTag": {"to": "types.ToolTag"},
+      "Table": {"to": "ui.Table"},
+      "testing": {"to": "testing"},
+      "TextNode": {"to": "ui.Text"},
+      "ThreadNode": {"to": "ui.Thread"},
+      "Timeline": {"to": "ui.Timeline"},
+      "Toggle": {"to": "ui.Toggle"},
+      "Tools": {"to": "tools"},
+      "tools": {"to": "tools"},
+      "ToolSpec": {"to": "types.ToolSpec"},
+      "TypeSpec": {"to": "types.TypeSpec"},
+      "ui": {"to": "ui"},
+      "views": {"to": "ui"}
+    }
+  },
+  "$defs": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "uniqueItems": true
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "scope",
+        "params",
+        "returns",
+        "stream",
+        "route",
+        "path",
+        "query",
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"
+        },
+        "kind": {
+          "enum": [
+            "function",
+            "classmethod",
+            "method",
+            "constructor"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "session",
+            "extension",
+            "call",
+            "local"
+          ]
+        },
+        "params": {
+          "$ref": "#/$defs/names"
+        },
+        "returns": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stream": {
+          "type": "boolean"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /v1/[^?\\s]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^(self\\.)?[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "query": {
+          "$ref": "#/$defs/names"
+        },
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/names"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rename": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "script_session_route": {
+          "description": "Alternate script route when a session is explicit or bound. Uses the primary path mappings and adds sid from session. The host uses the primary route and rejects an explicit session.",
+          "type": "string",
+          "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /v1/sessions/:sid/[^?\\s]+$"
+        },
+        "related_routes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /v1/[^?\\s]+$"
+          },
+          "uniqueItems": true
+        },
+        "defaults": {
+          "type": "object"
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/names"
+          }
+        },
+        "expand": {
+          "$ref": "#/$defs/names"
+        },
+        "keep_null": {
+          "$ref": "#/$defs/names"
+        },
+        "body_value": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "host_mode": {
+          "description": "How an extension reaches the operation: through the route with background or callback access, only on a resource that it created, or through a dedicated host door (`door`) that does not open the route.",
+          "enum": [
+            "background",
+            "callback",
+            "created",
+            "door"
+          ]
+        }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operations",
+        "local",
+        "low_level_routes",
+        "host_denied",
+        "legacy"
+      ],
+      "properties": {
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/operation"
+          }
+        },
+        "local": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "low_level_routes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /v1/[^?\\s]+$"
+          },
+          "uniqueItems": true
+        },
+        "host_denied": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*$"
+          },
+          "uniqueItems": true
+        },
+        "legacy": {
+          "description": "Each public name of the v0.7 `blockether.vis.extension` and `blockether.vis.engine` modules, and each public member of `LiveView` and `LiveAttachment`. Engine names start with `engine.`. Each row gives its v0.8.0 home or the reason for its removal. A note explains how to apply a replacement.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*){0,2}$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "to"
+                ],
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "removed"
+                ],
+                "properties": {
+                  "removed": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

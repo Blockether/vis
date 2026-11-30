@@ -1,38 +1,31 @@
-"""`vis.attachments.create` takes the same call forms as `attach` in `py3`.
+"""Check SDK attachment publication against the shared engine payloads."""
 
-`vis-contract/fixtures/attachment-verbs.json` holds calls of the five verbs and the
-engine answers. The engine test `door-parity-test` runs the same cases at its doors.
-"""
-
-import base64
 import json
-import re
+from pathlib import Path
+from runpy import run_path
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts, _outside
+from blockether.vis import Attachment, View, ui
+from blockether.vis.testing import LocalBackend
+from test_attachments import attachment_gateway as attachment_gateway
+from test_attachments import invoke
 
 TABLE = json.loads(
-    (_contracts._DATA / "fixtures" / "attachment-verbs.json").read_text(
-        encoding="utf-8"
-    )
+    (
+        Path(__file__).parents[3]
+        / "packages/vis-contract/resources/vis-contract/fixtures/attachment-verbs.json"
+    ).read_text(encoding="utf-8")
 )
-# The sandbox verb of each case, and its name in `vis.attachments`.
-VERBS = {
-    "attach": "create",
-    "list_attachments": "list",
-    "get_attachment": "get",
-    "read_attachment": "read",
-    "show_attachment": "show",
-}
-_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_CASES = {case["name"]: case for case in TABLE["cases"]}
 
 
-@pytest.fixture(autouse=True)
-def _empty_store(monkeypatch):
-    monkeypatch.setattr(_outside, "_ARTIFACTS", [])
-    monkeypatch.setattr(_outside, "_ARTIFACT_BYTES", {})
-    monkeypatch.setattr(vis, "_host", _outside.host)
+def _file(gateway, source, **options):
+    rows = []
+    receipt = invoke(
+        gateway, lambda: rows.append(Attachment.publish(source, **options))
+    )
+    assert receipt["status"] == "success", receipt
+    return rows[0]
 
 
 class Picture:
@@ -52,93 +45,87 @@ class Picture:
         target.write(b"\xff\xd8\xff\xe0" + bytes(32))
 
 
-def _answer(code):
-    """Run the code of one case and return its whole answer, in the form of `expect`.
+@pytest.mark.parametrize(
+    "name",
+    [
+        "attach-bytes",
+        "attach-kind",
+        "attach-document-for-model",
+        "attach-document-bytes",
+        "attach-memoryview",
+        "attach-bytearray",
+        "attach-audience-none",
+        "attach-document-name",
+        "attach-document-type",
+        "attach-document-default",
+    ],
+)
+def test_attachment_publication_keeps_the_shared_receipt_fields(
+    name, attachment_gateway
+):
+    case = _CASES[name]
+    expected = case["expect"].get("value")
+    supplied = {}
 
-    `value` is the whole JSON value of `out`, with each attachment id as `<id>`. A
-    refusal is its class name and its text.
-    """
-    scope = {verb: getattr(vis.attachments, name) for verb, name in VERBS.items()}
-    try:
-        exec("\n".join(code), scope)
-    except Exception as error:
-        return {"error": type(error).__name__, "message": str(error)}
-    return {"value": json.loads(_ID.sub("<id>", json.dumps(scope["out"])))}
+    def attach(source, filename, **options):
+        supplied.update(options)
+        if expected is not None:
+            return _file(attachment_gateway, source, filename=filename, **options)
+        return invoke(
+            attachment_gateway,
+            lambda: Attachment.publish(source, filename=filename, **options),
+        )
+
+    scope = {"attach": attach}
+    exec("\n".join(case["code"]), scope)
+    attachment = scope["out"]
+    if expected is None:
+        assert attachment["status"] == "failure"
+        assert attachment["error"]["message"] == case["expect"]["message"]
+        assert not any(
+            path.startswith("/v1/sessions/s/attachments")
+            for _, path, *_ in attachment_gateway[-1]
+        )
+        return
+    assert (attachment.filename, attachment.media_type) == (
+        expected["filename"],
+        expected["media_type"],
+    )
+    assert attachment.kind == expected["kind"]
+    if "audience" in supplied or expected["kind"] == "doc":
+        assert attachment.audience == expected["audience"]
+    if "label" in supplied:
+        assert attachment.label == supplied["label"]
 
 
-@pytest.mark.parametrize("case", TABLE["cases"], ids=lambda case: case["name"])
-def test_the_outside_verbs_give_the_engine_answer(case):
-    # A named exception holds the answer of this host; each other case holds the
-    # answer of the engine.
-    expect = case.get("outside", case)["expect"]
-    assert _answer(case["code"]) == expect
-
-
-def test_each_exception_names_its_reason_and_is_a_real_difference():
-    for case in TABLE["cases"]:
-        exception = case.get("outside")
-        if exception is not None:
-            assert exception["reason"] in TABLE["exceptions"], case["name"]
-            assert exception["expect"] != case["expect"], case["name"]
-
-
-def test_attach_takes_the_keyword_aliases_of_the_sandbox(tmp_path):
-    source = tmp_path / "notes.txt"
-    source.write_text("words\n", encoding="utf-8")
-
-    row = vis.attachments.create(
-        path=source, name="renamed.txt", title="Notes", mime="text/x-note"
+def test_attach_stores_an_image_with_alpha_as_jpeg(attachment_gateway):
+    row = _file(attachment_gateway, Picture("RGBA"), filename="shot.jpg")
+    assert row.media_type == "image/jpeg"
+    assert any(
+        body.startswith(b"\xff\xd8\xff") for _, _, _, body in attachment_gateway[-1]
     )
 
-    assert [row["filename"], row["media_type"]] == ["renamed.txt", "text/x-note"]
-    with pytest.raises(
-        TypeError, match="filename named twice, as 'name' and as 'filename'"
-    ):
-        vis.attachments.create(b"x", "a.txt", name="b.txt")
-    with pytest.raises(TypeError, match="no keyword 'colour'"):
-        vis.attachments.create(b"x", "a.txt", colour="red")
+
+def test_attach_names_a_directory(tmp_path, attachment_gateway):
+    def publish():
+        with pytest.raises(IsADirectoryError) as refusal:
+            Attachment.publish(tmp_path)
+        assert (
+            str(refusal.value) == f"attach: {tmp_path} is a directory - attach one file"
+        )
+
+    receipt = invoke(attachment_gateway, publish)
+    assert receipt["status"] == "success", receipt
 
 
-def test_attach_takes_each_option_by_position():
-    row = vis.attachments.create(
-        b"words\n", "w.txt", "note", "text/x-note", "Cap", "user"
+def test_attach_sends_a_caption_of_one_line(attachment_gateway):
+    row = _file(
+        attachment_gateway, b"x\n", filename="n.txt", label="Two\n  lines\t here "
     )
-
-    assert [row["kind"], row["media_type"], row["audience"]] == [
-        "note",
-        "text/x-note",
-        "user",
-    ]
+    assert row.label == "Two lines here"
 
 
-def test_attach_stores_an_image_with_alpha_as_jpeg():
-    row = vis.attachments.create(Picture("RGBA"), "shot.jpg")
-
-    assert row["media_type"] == "image/jpeg"
-    assert vis.attachments.read(row).startswith(b"\xff\xd8\xff")
-
-
-def test_attach_names_a_directory(tmp_path):
-    with pytest.raises(IsADirectoryError) as refusal:
-        vis.attachments.create(tmp_path)
-
-    assert str(refusal.value) == f"attach: {tmp_path} is a directory - attach one file"
-
-
-# A line break in a caption breaks the transcript fence of the attachment.
-def test_attach_sends_a_caption_of_one_line(monkeypatch):
-    sent = []
-    store = _outside.host.attach
-    monkeypatch.setattr(
-        _outside.host, "attach", lambda options: sent.append(options) or store(options)
-    )
-
-    vis.attachments.create(b"x\n", "n.txt", label="Two\n  lines\t here ")
-
-    assert sent[0]["label"] == "Two lines here"
-
-
-def test_attach_writes_an_image_in_the_format_of_its_filename():
+def test_attach_writes_an_image_in_the_format_of_its_filename(attachment_gateway):
     asked = []
 
     class Recorder(Picture):
@@ -147,12 +134,12 @@ def test_attach_writes_an_image_in_the_format_of_its_filename():
             super().save(target, format)
 
     for name in ("a.gif", "a.webp", "a.bmp", "a.png", "a.jpeg"):
-        vis.attachments.create(Recorder("RGB"), name)
+        _file(attachment_gateway, Recorder("RGB"), filename=name)
 
     assert asked == ["GIF", "WEBP", "BMP", "PNG", "JPEG"]
 
 
-def test_attach_converts_only_a_mode_that_jpeg_refuses():
+def test_attach_converts_only_a_mode_that_jpeg_refuses(attachment_gateway):
     saved = []
 
     class Recorder(Picture):
@@ -173,7 +160,7 @@ def test_attach_converts_only_a_mode_that_jpeg_refuses():
         ("RGB", "a.tiff"),
         ("RGB", "a.xyz"),
     ):
-        vis.attachments.create(Recorder(mode), name)
+        _file(attachment_gateway, Recorder(mode), filename=name)
 
     assert saved == [
         ("RGB", "JPEG"),
@@ -187,7 +174,7 @@ def test_attach_converts_only_a_mode_that_jpeg_refuses():
     ]
 
 
-def test_attach_saves_a_figure_as_png():
+def test_attach_saves_a_figure_as_png(attachment_gateway):
     asked = []
 
     class Figure:
@@ -195,22 +182,28 @@ def test_attach_saves_a_figure_as_png():
             asked.append(format)
             target.write(b"\x89PNG\r\n\x1a\n" + bytes(8))
 
-    row = vis.attachments.create(Figure())
+    row = _file(attachment_gateway, Figure())
 
-    assert [asked, row["filename"], row["media_type"]] == [
+    assert [asked, row.filename, row.media_type] == [
         ["png"],
         "figure.png",
         "image/png",
     ]
 
 
-def test_attach_reads_a_path_with_a_variable_or_a_home_prefix(tmp_path, monkeypatch):
+def test_attach_reads_a_path_with_a_variable_or_a_home_prefix(
+    tmp_path, monkeypatch, attachment_gateway
+):
     (tmp_path / "notes.txt").write_text("words\n", encoding="utf-8")
     monkeypatch.setenv("ATTACH_PARITY_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
 
-    for spelled in ("$ATTACH_PARITY_DIR/notes.txt", "~/notes.txt"):
-        assert vis.attachments.read(vis.attachments.create(spelled)) == b"words\n"
+    def publish():
+        for spelled in ("$ATTACH_PARITY_DIR/notes.txt", "~/notes.txt"):
+            assert Attachment.get(Attachment.publish(spelled).id).read() == b"words\n"
+
+    receipt = invoke(attachment_gateway, publish)
+    assert receipt["status"] == "success", receipt
 
 
 # The host keeps a reference to a file that is larger than its limit, and reads
@@ -218,6 +211,11 @@ def test_attach_reads_a_path_with_a_variable_or_a_home_prefix(tmp_path, monkeypa
 def test_attach_sends_a_reference_only_above_the_limit_of_the_host(
     tmp_path, monkeypatch
 ):
+    from base64 import b64decode
+
+    from blockether.vis import _binding, _outside
+    from blockether.vis._backend.host import HostBackend
+
     sent = []
     monkeypatch.setattr(_outside.host, "attachment_limit", lambda: 4096)
     for door in ("attach", "attach_reference"):
@@ -231,10 +229,13 @@ def test_attach_sends_a_reference_only_above_the_limit_of_the_host(
         )
     for size in (4096, 4097):
         (tmp_path / f"{size}.bin").write_bytes(bytes(size))
-        vis.attachments.create(tmp_path / f"{size}.bin")
+        with _binding.bind(
+            _binding.Binding(HostBackend(_outside.host), "host", call="test")
+        ):
+            Attachment.publish(tmp_path / f"{size}.bin")
 
     (stored, whole), (reference, large) = sent
-    assert [stored, len(base64.b64decode(whole["base64"])), "path" in whole] == [
+    assert [stored, len(b64decode(whole["base64"])), "path" in whole] == [
         "attach",
         4096,
         False,
@@ -246,32 +247,24 @@ def test_attach_sends_a_reference_only_above_the_limit_of_the_host(
     ]
 
 
-def test_the_app_door_of_a_session_takes_no_callback():
-    attach = vis._attachment_verbs(lambda: _outside.host, app_door=object())[0]
-
-    with pytest.raises(TypeError) as refusal:
-        attach(vis.ui.app("Review"), on_event=print)
-
-    assert str(refusal.value) == (
-        "attach: on_event is only for an extension: the app door of "
-        "py3 takes no callback."
-    )
-
-
 def test_an_app_takes_only_a_named_function_as_its_reload_hook():
     # A reload ends the process: Vis finds the hook by its name in the new code.
-    with pytest.raises(TypeError) as refusal:
-        vis.attachments.create(
-            vis.ui.app("Board", key="board"), on_reload=lambda app: None
-        )
-
-    assert "on_reload must be a function at module level" in str(refusal.value)
+    with LocalBackend() as backend, backend.bind(session_id="review"):
+        with pytest.raises(
+            TypeError, match="on_reload must be a function at module level"
+        ):
+            View.attach(ui.app("Board", key="board"), on_reload=lambda app: None)
 
 
 def test_an_app_names_the_arguments_that_it_refuses():
-    with pytest.raises(TypeError) as refusal:
-        vis.attachments.create(vis.ui.app("Review"), "review.json")
+    with LocalBackend() as backend, backend.bind(session_id="review"):
+        with pytest.raises(TypeError, match="filename"):
+            View.attach(ui.app("Review"), filename="review.json")
 
-    assert str(refusal.value) == (
-        "attach: an app takes no filename, kind, media_type, label or audience."
-    )
+
+@pytest.mark.parametrize("hook", ["on_event", "on_reload"])
+def test_sandbox_attach_refuses_app_callbacks(hook):
+    shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
+    attach = run_path(str(shim))["attach"]
+    with pytest.raises(TypeError, match=f"attach: {hook} is only for an extension"):
+        attach(ui.app("Review"), **{hook: print})

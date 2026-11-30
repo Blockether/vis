@@ -266,7 +266,10 @@
                              "__vis_test_file__ = "
                              (env/py-json-literal path)
                              "\n"))
-           (pyext/exec! test-worker-key session run-test-src)
+           (pyext/exec! test-worker-key session
+                         (str "with _vis_binding.bind(_vis_base):\n"
+                              (str/join "\n" (map #(str "    " %) (str/split-lines run-test-src)))
+                              "\n"))
            (let [outcome
                  (json/read-json (pyext/run test-worker-key
                                             session

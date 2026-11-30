@@ -77,9 +77,9 @@ put the token in code or logs. Then ask typed questions:
 import os
 
 from blockether.vis_decisions import Decisions
-from blockether.vis.engine import GatewayClient
+from blockether.vis import Client
 
-with GatewayClient(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as gateway:
+with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as gateway:
     decisions = Decisions(gateway)
     print(decisions.list_models())  # Installed and in-memory states; nothing is downloaded.
     answer = decisions.infer(
@@ -95,7 +95,7 @@ with GatewayClient(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_
 ```
 
 These calls never download a model or install a dependency. A model that is not installed raises
-`blockether.vis.engine.GatewayError` with `status == 409`. Download it with the CLI. The baseline
+`blockether.vis.errors.GatewayError` with `status == 409`. Download it with the CLI. The baseline
 `act_probability` in an answer is a diagnostic score, not a permission to act.
 
 ### Handle long inputs
@@ -504,9 +504,9 @@ These limits apply to an upload:
 import os
 
 from blockether.vis_decisions import Decisions
-from blockether.vis.engine import GatewayClient
+from blockether.vis import Client
 
-with GatewayClient(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as gateway:
+with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as gateway:
     decisions = Decisions(gateway)
     print(decisions.list_models())
     published = decisions.upload_model(result, progress=lambda sent, total: print(sent, total))

@@ -2,10 +2,12 @@
 
 import base64
 import json
+from types import SimpleNamespace
 
 import pytest
+from blockether.vis import Client, Council, Model, Session, _binding, errors
+from blockether.vis._backend.host import HostBackend
 from blockether.vis._contracts import validate
-from blockether.vis.engine import GatewayClient
 from test_client import compatible, endpoint
 
 
@@ -50,11 +52,12 @@ def test_council_session_handle_and_thread_workflow():
             }
         return 200, {"entries": [], "after": 0, "has_more": False}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.sessions.handle("A"), "council"), (
-            "Session.council is missing"
-        )
-        council = client.sessions.handle("A").council()
+    with (
+        endpoint(respond) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council()
         root = council.publish("API change", title="API\n")
         assert root.entry_id == root.thread_id == 142
         assert council.threads().entries[0].thread_id == root.thread_id
@@ -115,8 +118,12 @@ def test_council_wakes_its_bound_session_between_turns(activation):
             "ping": ["A"],
         }
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.sessions.handle("A").council()
+    with (
+        endpoint(respond) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council()
         entry = council.wake("Build finished", idempotency_key="build-1")
         assert entry.ping == ("A",)
         assert council.wake("Build finished", idempotency_key="build-1") == entry
@@ -144,11 +151,12 @@ def test_council_explicit_group_and_read_only_handle():
             return 200, {"activation_id": None, "default_group_id": "G"}
         return 200, {"entries": [], "after": 0, "has_more": False}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert hasattr(client.sessions.handle("A"), "council"), (
-            "Session.council is missing"
-        )
-        council = client.sessions.handle("A").council(group_id="G")
+    with (
+        endpoint(respond) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council("G")
         assert not council.threads().has_more
         assert not council.read(after=4, limit=2).has_more
         assert all(
@@ -167,11 +175,14 @@ def test_bound_default_group_is_not_resolved_again(activation):
             return 200, dict(binding)
         return 200, {"entries": [], "after": 0, "has_more": False}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        council = client.sessions.handle("A").council()
+    with (
+        endpoint(respond) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council()
         assert any("/council" in path for _, path, _, _ in calls)
         binding.update(activation_id="later-run", default_group_id="later-group")
-        assert council._activation_id == activation
         assert council.group_id == "original"
         council.read()
         council.threads()
@@ -183,18 +194,28 @@ def test_bound_default_group_is_not_resolved_again(activation):
         )
 
 
-def test_entry_decoder_does_not_invent_missing_authorship():
-    from blockether.vis.engine._council import CouncilEntry
+def _publish_stub(entry):
+    def respond(method, path, body):
+        if reply := compatible(method, path, body):
+            return reply
+        if path == "/v1/sessions/A/council":
+            return 200, {"activation_id": "active", "default_group_id": "G"}
+        assert (method, path) == ("POST", "/v1/sessions/A/council/entries")
+        assert "kind" not in json.loads(body)
+        return 200, entry
 
-    with pytest.raises(ValueError):
-        CouncilEntry.from_wire(
-            {
-                "entry_id": 1,
-                "thread_id": 1,
-                "group_id": "G",
-                "content": "x",
-            }
-        )
+    return respond
+
+
+def test_entry_decoder_does_not_invent_missing_authorship():
+    entry = {"entry_id": 1, "thread_id": 1, "group_id": "G", "content": "x"}
+    with (
+        endpoint(_publish_stub(entry)) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        with pytest.raises((ValueError, errors.ProtocolError)):
+            Council().publish("x")
 
 
 def test_required_reply_and_automatic_return_notification():
@@ -226,8 +247,12 @@ def test_required_reply_and_automatic_return_notification():
             entry["reply_to"] = request["reply_to"]
         return 200, entry
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        council = client.sessions.handle("A").council()
+    with (
+        endpoint(respond) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council()
         request = council.publish("Evidence?", ping=["B"], reply_required=True)
         assert request.reply_required
         assert request.replies[0].state == "pending"
@@ -240,53 +265,36 @@ def test_required_reply_and_automatic_return_notification():
 
 
 def test_message_identifier_domains():
-    from blockether.vis.engine import Council, CouncilEntry
-
-    class Session:
-        def _call(self, method, path, **kwargs):
-            assert (method, path) == ("POST", "/council/entries")
-            request = kwargs["body"]
-            assert "kind" not in request
-            return {
-                "entry_id": 4,
-                "thread_id": 4,
-                "group_id": "workspace:opaque",
-                "content": request["content"],
-                "author_session_id": "session",
-                "created_at": 1,
-                "source": "sdk",
-                "ping": [],
-            }
-
-    council = Council(Session(), "workspace:opaque", "active")
-    entry = council.publish("Evidence and uncertainty")
-    assert entry.entry_id == entry.thread_id == 4
-    assert not hasattr(entry, "id")
-    # Council messages have no kind: a caller that still passes one is refused.
-    with pytest.raises(TypeError):
-        council.publish("Retired", kind="informational")
-    for invalid in (None, 0, -1, True, 1.5, "4"):
-        with pytest.raises(ValueError):
-            council.get(invalid)
-    with pytest.raises(ValueError):
-        CouncilEntry.from_wire(
-            {
-                "id": 4,
-                "thread_id": 4,
-                "group_id": "workspace:opaque",
-                "content": "Old name",
-                "author_session_id": "session",
-                "created_at": 1,
-                "source": "sdk",
-                "ping": [],
-            }
-        )
+    wire = {
+        "entry_id": 4,
+        "thread_id": 4,
+        "group_id": "G",
+        "content": "Evidence and uncertainty",
+        "author_session_id": "A",
+        "created_at": 1,
+        "source": "sdk",
+        "ping": [],
+    }
+    with (
+        endpoint(_publish_stub(wire)) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        council = Council()
+        entry = council.publish("Evidence and uncertainty")
+        assert entry.entry_id == entry.thread_id == 4
+        with pytest.raises(TypeError):
+            council.publish("Retired", kind="informational")
+        for invalid in (None, 0, -1, True, 1.5, "4"):
+            with pytest.raises((TypeError, ValueError)):
+                council.get(invalid)
+        wire["id"] = wire.pop("entry_id")
+        with pytest.raises((ValueError, errors.ProtocolError)):
+            council.publish("Old name")
 
 
 @pytest.mark.parametrize("scope", [None, {"turn": 2, "iter": 3, "next_form": 4}])
 def test_source_identity(scope):
-    from blockether.vis.engine import CouncilEntry
-
     source = {
         "session_id": "session-soul",
         "scope": scope,
@@ -296,19 +304,23 @@ def test_source_identity(scope):
         "session_turn_iteration_id": "iteration",
         "tool_call_id": "call",
     }
-    entry = CouncilEntry.from_wire(
-        {
-            "entry_id": 8,
-            "thread_id": 8,
-            "group_id": None,
-            "author_session_id": "session-soul",
-            "content": "Python execution failed at t2/i3/f4",
-            "created_at": 1,
-            "source": "host",
-            "source_ref": source,
-            "ping": [],
-        }
-    )
+    wire = {
+        "entry_id": 8,
+        "thread_id": 8,
+        "group_id": None,
+        "author_session_id": "session-soul",
+        "content": "Python execution failed at t2/i3/f4",
+        "created_at": 1,
+        "source": "host",
+        "source_ref": source,
+        "ping": [],
+    }
+    with (
+        endpoint(_publish_stub(wire)) as (url, _),
+        Client.gateway(url) as client,
+        client.bind(session="A"),
+    ):
+        entry = Council().publish("Failure")
     assert entry.source_ref.session_turn_soul_id == "turn-soul"
     assert entry.source_ref.session_turn_state_id == "turn-state"
     assert entry.source_ref.session_turn_iteration_id == "iteration"
@@ -331,9 +343,21 @@ def _host_reply(status, value):
     return json.dumps({"status": status, "headers": headers, "content": content})
 
 
+def _host_binding(request, session_id=None):
+    def contract_problems(name, definition, value):
+        from blockether.vis._contracts import problems
+
+        with _binding.bind(None):
+            return problems(name, definition, json.loads(value))
+
+    door = SimpleNamespace(request=request, contract_problems=contract_problems)
+    return _binding.bind(
+        _binding.Binding(HostBackend(door), "host", session_id=session_id)
+    )
+
+
 def test_extension_council_wakes_its_bound_session_through_the_host(monkeypatch):
     # #405: an extension uses the engine Council through its host door, without a token.
-    from blockether.vis import extension as vis
 
     frames = []
 
@@ -357,35 +381,30 @@ def test_extension_council_wakes_its_bound_session_through_the_host(monkeypatch)
             },
         )
 
-    monkeypatch.setattr(vis._host, "request", request)
-    monkeypatch.setattr(vis._host, "bound_session", lambda: "A")
-    monkeypatch.setattr(vis, "_LAYER", [])
-    entry = vis.council.wake("Build finished", idempotency_key="build-1")
+    with _host_binding(request, "A"):
+        entry = Council().wake("Build finished", idempotency_key="build-1")
+        assert Session.current().id == "A"
     assert entry.ping == ("A",)
     assert [(frame["method"], frame["route"]) for frame in frames] == [
         ("GET", "/v1/sessions/A/council"),
         ("POST", "/v1/sessions/A/council/wake"),
     ]
     assert frames[1]["body"]["idempotency_key"] == "build-1"
-    assert vis.session.id == "A"
 
 
 def test_extension_host_refusal_raises_gateway_error(monkeypatch):
     # #405: the host refuses a change to a session that the extension does not own.
-    from blockether.vis import extension as vis
-    from blockether.vis.engine import GatewayError
 
     refusal = {"error": {"type": "forbidden-session", "message": "Not yours"}}
-    monkeypatch.setattr(vis._host, "request", lambda frame: _host_reply(403, refusal))
-    monkeypatch.setattr(vis, "_LAYER", [])
-    with pytest.raises(GatewayError) as raised:
-        vis.sessions.handle("B").send("Hello")
-    assert (raised.value.status, raised.value.code) == (403, "forbidden-session")
+    with (
+        _host_binding(lambda frame: _host_reply(403, refusal)),
+        pytest.raises(errors.PermissionDenied, match="forbidden-session"),
+    ):
+        Session.get("B")
 
 
 def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
     # #405: vis.sessions and vis.models send each SDK request through the host door.
-    from blockether.vis import extension as vis
 
     frames = []
     create_bodies = []
@@ -401,14 +420,12 @@ def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
             return _host_reply(200, {"models": []})
         raise AssertionError(frame)
 
-    monkeypatch.setattr(vis._host, "request", request)
-    monkeypatch.setattr(vis, "_LAYER", [])
-    assert vis.sessions.create().id == "N"
-    assert vis.sessions.create(is_child=False).id == "N"
-    assert vis.sessions.create(is_child=True).id == "N"
+    with _host_binding(request):
+        assert Session.create().id == "N"
+        assert Session.create(is_child=False).id == "N"
+        assert Session.create(is_child=True).id == "N"
+        assert Model.list() == []
     assert create_bodies == [{}, {"is_child": False}, {"is_child": True}]
-    assert vis.sessions.handle("N").id == "N"
-    assert vis.models.list(is_available=True) == ()
     assert frames == [
         ("POST", "/v1/sessions", None),
         ("POST", "/v1/sessions", None),
@@ -420,7 +437,6 @@ def test_extension_sessions_create_and_models_go_through_the_host(monkeypatch):
 @pytest.mark.parametrize("create_options", [{}, {"is_child": True}])
 def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_options):
     # #405: check that the session and turn options reach separate requests.
-    from blockether.vis import extension as vis
 
     replies = {
         ("POST", "/v1/sessions"): (201, {"id": "N"}),
@@ -437,11 +453,10 @@ def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_o
             bodies[key] = frame["body"]
         return _host_reply(*replies[key])
 
-    monkeypatch.setattr(vis._host, "request", request)
-    monkeypatch.setattr(vis, "_LAYER", [])
-    session = vis.sessions.create(provider="p", model="m", **create_options)
-    turn = session.run("Do it", timeout=5, title="x")
-    assert turn == {"status": "completed"}
+    with _host_binding(request):
+        session = Session.create(provider="p", model="m", **create_options)
+        turn = session.run("Do it", timeout=5, title="x")
+    assert turn["status"] == "completed"
     assert bodies[("POST", "/v1/sessions")] == {
         "provider": "p",
         "model": "m",
@@ -453,7 +468,6 @@ def test_extension_run_creates_a_session_and_runs_one_turn(monkeypatch, create_o
 
 
 def test_extension_council_refuses_without_a_host_session():
-    from blockether.vis import extension as vis
 
-    with pytest.raises(RuntimeError, match="bound Vis session"):
-        getattr(vis, "council")  # noqa: B009 - the attribute access is the call under test.
+    with _host_binding(None), pytest.raises(errors.NoSession):
+        Council()

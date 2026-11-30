@@ -112,18 +112,16 @@
             (io/make-parents entry)
             (spit entry
                   (str "from __future__ import annotations\n"
-                       "import blockether.vis.extension as vis\n" "class Probe:\n"
-                       "    @vis.extension.method()\n"
+                       "from blockether import vis\n" "ext = vis.Extension(name='keyword-probe', alias='probe', description='Native keyword transport fixture')\nclass Probe:\n"
+                       "    @ext.method()\n"
                        "    def echo(self, value: str='default', *, suffix: str='!') -> str:\n"
                        "        \"Echo a string with a suffix.\"\n"
                        "        if not isinstance(value, str): raise TypeError('expected str')\n"
-                       "        return value + suffix\n" "    @vis.extension.method()\n"
+                       "        return value + suffix\n" "    @ext.method()\n"
                        "    def mapping(self, payload):\n"
                        "        \"Echo a positional mapping unchanged.\"\n"
                        "        return payload\n"
-                       "vis.extension.register(vis.Extension(name='keyword-probe', alias='probe', "
-                       "description='Native keyword transport fixture', "
-                       "symbols=[vis.Symbol(Probe(), name='probe')]))\n")))
+                       "ext.expose(Probe(), name='probe')\n")))
           (io/make-parents (io/file dir "configured/example.clj"))
           (spit (io/file dir "default.clj") source)
           (spit (io/file dir "configured/example.clj") source)

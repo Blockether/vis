@@ -12,11 +12,13 @@
             [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
+            [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.core :as ps]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.python.extension-tools-test :as tools-test]
             [com.blockether.vis.internal.python.extensions :as pyx]
+            [com.blockether.vis.internal.python.extensions-test :as fixture]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.nio.file Files]
@@ -40,7 +42,15 @@
   (str
     "import json as _parity_json\n"
     "\n" "\n"
-    "def _parity_value(value):\n" "    try:\n"
+    "def _parity_order(value):\n"
+    "    if type(value) is dict:\n"
+    "        return {key: _parity_order(item) for key, item in sorted(value.items())}\n"
+    "    if type(value) is list:\n"
+    "        return [_parity_order(item) for item in value]\n"
+    "    return value\n"
+    "def _parity_value(value):\n"
+    "    value = _parity_order(value)\n"
+    "    try:\n"
     "        dumped = _parity_json.dumps(value, sort_keys=True)\n"
     "    except Exception as error:\n"
     "        dumped = f'{type(error).__name__}: {error}'\n" "    return {\n"
@@ -83,35 +93,74 @@
 
 (def ^:private sdk-twins
   "The verbs of `py3` that the extension SDK also has, and the SDK name of each."
-  (sorted-map "attach" "attachments.create"
-              "get_attachment" "attachments.get"
-              "list_attachments" "attachments.list"
-              "read_attachment" "attachments.read"
-              "read_session" "sessions.inspect"
-              "shell" "shells.start"
-              "show_attachment" "attachments.show"))
+  (sorted-map "attach" "Attachment.publish"
+              "get_attachment" "Attachment.get"
+              "list_attachments" "Attachment.list"
+              "read_attachment" "Attachment.read"
+              "read_session" "Session.inspect"
+              "shell" "Shell"
+              "show_attachment" "Attachment.show"))
 
 (def ^:private parity-source
   "A Python extension with one tool. `parity.run(code, root)` runs the code of a
    row with the verbs of the SDK and describes its `out`."
   (str
     "from __future__ import annotations\n" "import ast as _parity_ast\n"
-    "import blockether.vis.extension as vis\n"
+    "from blockether import vis\n"
     "def grep(*args, **kwargs):\n    raise AssertionError('extension grep must not run')\n"
     "\n" describe-source
     "\n" picture-source
     "\n" "\n"
+    "def _attachment_row(value):\n"
+    "    return {k: v for k, v in value._data.items() if k != 'session_id'}\n"
+    "def _publish(source=None, filename=None, kind=None, media_type=None, label=None, audience=None, **options):\n"
+    "    return _attachment_row(vis.Attachment.publish(source, filename=filename, kind=kind,\n"
+    "        media_type=media_type, label=label, audience=audience, **options))\n"
+    "def _attachment(target, version=None):\n"
+    "    if isinstance(target, dict):\n"
+    "        target = target.get('id') or target.get('filename') or ''\n"
+    "    return vis.Attachment.get(target, version)\n"
+    "def _read_session(id=None):\n"
+    "    return (vis.Session.current() if id is None else vis.Session.get(id)).inspect()\n"
+    "def _read_attachment(target, version=None):\n"
+    "    return _attachment(target, version).read()\n"
+    "def _show_attachment(target, version=None):\n"
+    "    row = _attachment_row(_attachment(target, version).show())\n"
+    "    return {key: row[key] for key in ('id', 'filename', 'media_type', 'size')}\n"
+    "class _Shell:\n"
+    "    def __init__(self, **options):\n"
+    "        self.shell = vis.Shell(is_jailed=True, **options)\n"
+    "    def result(self):\n"
+    "        return self.shell.wait(timeout=20)\n"
+    "    def logs(self, start=None, lines=None):\n"
+    "        return self.shell.logs(start, lines=lines)\n"
+    "    def type(self, text):\n"
+    "        return self.shell.type(text)\n"
+    "    def cancel(self):\n"
+    "        self.shell.stop()\n"
+    "        return self.shell.wait(timeout=20)['status'] == 'stopped'\n"
     "async def _parity_tool(name, *args, **kwargs):\n"
-    "    return vis.tools[name](*args, **kwargs)\n"
+    "    if name == 'shell':\n"
+    "        return _Shell(command=args[0], **kwargs)\n"
+    "    if name == 'list_sessions':\n"
+    "        return [session.read() for session in vis.Session.list(*args, **kwargs)['sessions']]\n"
+    "    return vis.tools.call(name, args, kwargs)\n"
     "\n" "\n"
-    "async def _parity_settle(value):\n" "    return value\n"
+    "async def _parity_settle(value):\n" "    return value.result() if isinstance(value, _Shell) else value\n"
     "\n" "\n"
     "class Parity:\n" "    def run(self, code: str, root: str) -> str:\n"
     "        \"Run one parity row with the verbs of the SDK.\"\n"
+    "        for path in ("
+    (str/join ", " (for [path (vals sdk-twins)] (str "'" path "'")))
+    "):\n"
+    "            value = vis\n"
+    "            for part in path.split('.'):\n"
+    "                value = getattr(value, part)\n"
+    "            assert callable(value), path\n"
     "        scope = {name: getattr(vis, name) for name in vis.__all__}\n"
-    "        scope.update("
-    (str/join ", " (for [[verb path] sdk-twins] (str verb "=vis." path)))
-    ")\n"
+    "        scope.update(attach=_publish, get_attachment=lambda *a: _attachment_row(_attachment(*a)),\n"
+    "                     list_attachments=lambda name=None: [_attachment_row(a) for a in vis.Attachment.list(name=name)],\n"
+    "                     read_attachment=_read_attachment, show_attachment=_show_attachment, read_session=_read_session)\n"
     "        scope.update(ROOT=root, Figure=Figure, Picture=Picture, tool=_parity_tool, settle=_parity_settle)\n"
     "        try:\n"
     "            flags = _parity_ast.PyCF_ALLOW_TOP_LEVEL_AWAIT\n"
@@ -124,7 +173,7 @@
     "        except Exception as error:\n" "            described = _parity_error(error)\n"
     "        return _parity_json.dumps(described)\n" "\n"
     "\n"
-    "vis.extension.register(vis.Extension(name=\"parity\", description=\"Parity fixture\", alias=\"parity\", symbols=[vis.Symbol(Parity(), name=\"parity\")]))\n"))
+    "ext = vis.Extension(name='parity', description='Parity fixture', alias='parity')\next.expose(Parity(), name='parity')\n"))
 
 (def ^:private engine-cases
   "`[id code]` rows that need a file, a figure, a picture or a tool of the session. `code` is Python that sets `out`. It uses only names that each
@@ -178,11 +227,11 @@
    [:list-empty "out = {'rows': list_attachments()}"]
    ;; -- the session verbs --
    [:read-session
-    "s = await settle(read_session())\nout = [type(s).__name__, 'op' in s, s['session']['title'], s['scope']]"]
+    "s = await settle(read_session())\nout = ['op' in s, s['session']['title'], s['scope']]"]
    [:read-session-unknown
     "s = await settle(read_session('00000000-0000-4000-8000-000000000000'))\nout = [type(s).__name__, s['session'], s['turns']]"]
    [:list-sessions
-    "rows = await tool('list_sessions')\nout = [type(rows).__name__, [row['title'] for row in rows]]"]
+    "rows = await tool('list_sessions')\nout = [row['title'] for row in rows]"]
    ;; -- a typed result of a tool --
    [:record "out = await tool('svc.reserve', 'x', profile='p')"]
    [:record-fields
@@ -205,24 +254,24 @@
    [:record-plain "out = await tool('svc.plain')"] [:tool-failure "out = await tool('svc.fail')"]
    ;; -- a shell handle --
    [:shell-wait
-    "sh = await tool('shell', {'command': 'echo handle'})\nif hasattr(sh, 'task_id'):\n    r = await sh\nelse:\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=20).not_done\n    r = sh.result()\nout = [r['status'], r['exit'], r['out'], sh.logs()['out']]"]
+    "sh = await tool('shell', 'echo handle')\nr = await settle(sh)\nout = [r['status'], r['exit'], r['out'], sh.logs()['out']]"]
    [:shell-logs-lines
-    "sh = await tool('shell', {'command': 'seq 1 20'})\nif hasattr(sh, 'task_id'):\n    r = await sh\nelse:\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=20).not_done\n    r = sh.result()\nout = sh.logs(0, 10)['out']"]
+    "sh = await tool('shell', 'seq 1 20')\nr = await settle(sh)\nout = sh.logs(0, lines=10)['out']"]
    [:shell-type
-    "sh = await tool('shell', {'command': 'read word; echo got-$word', 'stdin': 'tty'})\nsh.type('typed\\n')\nif hasattr(sh, 'task_id'):\n    r = await sh\nelse:\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=20).not_done\n    r = sh.result()\nout = [r['status'], 'got-typed' in r['out']]"]
+    "sh = await tool('shell', 'read word; echo got-$word', stdin='tty')\nsh.type('typed\\n')\nr = await settle(sh)\nout = [r['status'], 'got-typed' in r['out']]"]
    [:shell-stop
-    "sh = await tool('shell', {'command': 'sleep 30'})\nout = sh.cancel()"]
-   [:shell-wrong-key "sh = await tool('shell', {'command': 'true'})\nif hasattr(sh, 'task_id'):\n    r = await sh\nelse:\n    from concurrent.futures import wait\n    assert not wait([sh], timeout=20).not_done\n    r = sh.result()\nout = r['nope']"]
+    "sh = await tool('shell', 'sleep 30')\nout = sh.cancel()"]
+   [:shell-wrong-key "sh = await tool('shell', 'true')\nr = await settle(sh)\ntry:\n    r['nope']\nexcept KeyError as error:\n    out = ['KeyError', 'nope' in str(error), all(key in str(error) for key in ('status', 'exit', 'out'))]"]
    ;; -- pages of ls and grep --
    [:ls-pages
     "page = await tool('ls', ROOT, limit=1)\nout = [type(page).__name__, str(page), str(next(page, None)), str(page.all()), [str(p) for p in page.pages()]]"]
    [:text-probes
     "r = await tool('svc.reserve', 'x')\ns = await tool('svc.name', r)\nout = [s.get('missing', 'fallback'), list(s.keys())]"]
    [:session-summary
-    "s = await settle(read_session())\nout = [s.get('op'), str(s).startswith('read_session '), s.session.title]"]
+    "s = await settle(read_session())\nout = [s.get('op'), (s['session']['title'] if type(s) is dict else s.session.title)]\nif type(s) is not dict:\n    assert str(s).startswith('read_session ')"]
    [:session-missing-key "s = await settle(read_session())\nout = s['bad_field']"]
    [:sessions-empty
-    "rows = await tool('list_sessions', 'no-such-title-zzzz')\nout = [type(rows).__name__, len(rows), rows.get('missing', 'fallback')]"]
+    "rows = await tool('list_sessions', 'no-such-title-zzzz')\nout = len(rows)\nif type(rows) is not list:\n    assert rows.get('missing', 'fallback') == 'fallback'"]
    [:grep-capped
     "p = await tool('grep', {'query':['BMW'], 'paths':[ROOT + '/paging.txt'], 'limit':1})\nq = next(p)\nout = [p.next_offset, q.next_offset, 'BMW two' in q, str(next(p)) == str(q), 'BMW three' in p.all(), 'stopped after 1' in p.all(max_pages=1)]"]
    [:grep-keywords
@@ -338,6 +387,7 @@
             {:db-info store
              :session-id session-id
              :workspace {:root root}
+             :workspace/root root
              :extensions (atom active)
              :active-extensions (atom active)}
 
@@ -366,9 +416,13 @@
                        mpl-capture/*attachment-limit-bytes*
                        4096]
 
-               (f (fn [door code]
-                    (let [[ctx block] (doors door)]
-                      (answer root (ep/run-python-block ctx (block root code)))))))
+               (#'fixture/with-sdk-gateway
+                store
+                (fn []
+                  (with-redefs [lp/env-for (constantly env)]
+                    (f (fn [door code]
+                         (let [[ctx block] (doors door)]
+                           (answer root (ep/run-python-block ctx (block root code))))))))))
              (finally (doseq [[ctx] (vals doors)]
                         (ep/dispose-python-context! ctx)))))
       (finally (pyx/reload-python-extensions! {:dirs []})
@@ -401,24 +455,49 @@
              "printed" ""}
     :reason "`vis.sessions.inspect` follows HTTP and raises a gateway error for a missing session."}
    {:door :extension
-    :rows #{:list-sessions :sessions-empty}
-    :answer {"error" "VisToolError"
-             "message" (str "vis.tools: no active tool is named `list_sessions` in this session; pass "
-                            "the name py3 calls, such as `alias_name` or `alias.method`")
-             "printed" ""}
-    :reason (str "`list_sessions` is a verb of the model. An extension lists sessions with "
-                 "`vis.sessions.list`, which answers the page of the gateway as the HTTP SDK does.")}])
+    :rows #{:session-missing-key}
+    :answer {"error" "KeyError" "message" "'bad_field'" "printed" ""}
+    :reason "Session.inspect returns a plain dictionary, not the sandbox's display record."}
+   {:door :extension
+    :rows #{:read-version-wrong :read-version-fraction :show-version-wrong :show-version-word}
+    :fields-fn (fn [answer]
+                 (update answer "message" #(str/replace % #"^(read|show)_attachment:" "get_attachment:")))
+    :reason "The caller selects an attachment version with Attachment.get before reading or showing it."}
+   {:door :extension
+    :rows #{:read-unknown :show-unknown}
+    :fields-fn (fn [answer]
+                 (update answer "message" #(-> % (str/replace #"^(read|show)_attachment:" "get_attachment:")
+                                                   (str/replace "local image: show_attachment(attach(path))."
+                                                                "use list_attachments()."))))
+    :reason "Attachment.get refuses an unknown attachment before the caller can read or show it."}])
+
+(def ^:private publish-refusals
+  "The sandbox accepts argument aliases that Attachment.publish does not accept."
+  {:alias-path "path" :alias-file "file" :alias-src "src"
+   :alias-fname "fname" :alias-twice "name" :alias-unknown "colour"
+   :alias-name "name" :alias-file-name "file_name" :alias-source-path "path"
+   :alias-source-file "file" :alias-source-src "src" :alias-title "title"
+   :alias-caption "caption" :alias-description "description" :alias-alt "alt"
+   :alias-mime "mime" :alias-mime-type "mime_type" :alias-content-type "content_type"
+   :alias-type "type" :alias-unknown-first "zeta" :attach-on-event-file "on_event"})
 
 (defn- expected-at
   "The answer that `door` must give for row `id`, from the answer of the sandbox."
   [door id sandbox-answer]
-  (reduce (fn [answer {:keys [rows fields] :as difference}]
+  (reduce (fn [answer {:keys [rows fields fields-fn] :as difference}]
             (cond (not= door (:door difference)) answer
                   (and rows (not (rows id))) answer
                   (contains? difference :answer) (:answer difference)
+                  fields-fn (fields-fn answer)
                   :else (merge answer fields)))
           sandbox-answer
-          documented-differences))
+          (if-let [keyword (and (= door :extension) (publish-refusals id))]
+            (conj documented-differences
+                  {:door :extension :rows #{id}
+                   :answer {"error" "TypeError"
+                            "message" (str "got an unexpected keyword argument '" keyword "'")
+                            "printed" ""}})
+            documented-differences)))
 
 (def ^:private fixed-answers
   "The fields of the sandbox answer that some rows of the engine must hold. One front
@@ -426,8 +505,13 @@
    a fixed value sees it. Of the JSON value, a row names the keys that it checks. Each
    row of [[verb-fixture]] has a whole fixed answer; see [[whole-view]]."
   {:text-probes {"value" ["fallback" []]}
-   :session-summary {"value" ["read_session" true "Parity"]}
-   :sessions-empty {"value" ["__VisResultList__" 0 "fallback"]}
+   :read-session {"value" [true "Parity" "session"]}
+   :session-summary {"value" ["read_session" "Parity"]}
+   :list-sessions {"value" ["Parity"]}
+   :shell-wait {"value" ["exited" 0 "handle\n" "handle\n"]}
+   :shell-stop {"value" true}
+   :shell-wrong-key {"value" ["KeyError" true true]}
+   :sessions-empty {"value" 0}
    :grep-capped {"value" [1 2 true true true true]}
    :grep-keywords {"value" [true true]}
    :grep-empty {"value" [nil nil true]}
@@ -555,6 +639,7 @@
           (expect (= [] (remove called? verbs)))
           (expect (= [] (remove known (mapcat :rows documented-differences))))
           (expect (= [] (remove known (keys fixed-answers))))
+          (expect (= [] (remove known (keys publish-refusals))))
           (expect (= [] fixed))
           (expect (= [] fixture))
           (expect (= [] differences)))))))
@@ -564,9 +649,9 @@
     (with-doors
       (fn [run]
         (let [outside (slurp (io/resource "blockether/vis/_outside.py"))
-              code (str "from blockether.vis import extension as vis, _contracts\n"
+              code (str "from blockether import vis\nfrom blockether.vis import _binding, contracts\n"
                         "import json\n"
-                        "outside = {'__name__': '_standalone_watch_probe'}\n"
+                        "outside = {'__name__': '_standalone_watch_probe', '__package__': 'blockether.vis'}\n"
                         "exec(" (pr-str outside) ", outside)\n"
                         "def read_with(door):\n"
                         "    def call(envelope):\n"
@@ -583,12 +668,12 @@
                         "            dict(op='set', node_id='s', text='Changed')]}))\n"
                         "        call(dict(op='close', view_id=ids[2], ending={'model_result': 'Closed'}))\n"
                         "        request = dict(op='_task_await_batch', args=[args])\n"
-                        "        _contracts.validate('gateway', 'app_door_request', dict(owner='test', envelope=request))\n"
-                        "        return _contracts.validate('gateway', 'app_door_answer', call(request))\n"
+                        "        contracts.validate('gateway', dict(owner='test', envelope=request), definition='app_door_request')\n"
+                        "        return contracts.validate('gateway', call(request), definition='app_door_answer')\n"
                         "    finally:\n"
                         "        for view_id in ids:\n"
                         "            call(dict(op='close', view_id=view_id))\n"
-                        "out = [read_with(vis._host.live), read_with(outside['live'])]\n")
+                        "out = [read_with(_binding.get('sync').backend.door.live), read_with(outside['live'])]\n")
               answer (run :extension code)
               expected [{"state" "running"}
                         {"state" "done" "value" {"readiness" "changed"}}

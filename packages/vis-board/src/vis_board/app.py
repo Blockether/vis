@@ -1,11 +1,13 @@
 """Open the global Board app and paint the boards of all projects."""
 
+import asyncio
 import logging
 import threading
 import time
+from contextvars import copy_context
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 from vis_board import start
 from vis_board.store import (
@@ -25,7 +27,7 @@ from vis_board.store import (
 )
 
 CHANGED = "board.changed"
-"""The `vis.bus` topic of a saved board. The data names the project folder."""
+"""The `events` topic of a saved board. The data names the project folder."""
 
 LOG = logging.getLogger(__name__)
 ANY = "any"
@@ -263,7 +265,7 @@ def merged(boards):
 def vis_projects():
     """The folders of the Vis projects that are not archived. None when Vis does not answer."""
     try:
-        page = vis._host_layer().routes.get_projects()
+        page = vis.context.routes().get_projects()
     except Exception:
         LOG.debug("Cannot list the Vis projects", exc_info=True)
         return []
@@ -277,15 +279,14 @@ def vis_projects():
 class BoardApp:
     """Show one person's view of the boards of all projects."""
 
-    def __init__(
-        self, *, home=None, opener=vis.attachments.create, projects=vis_projects
-    ):
+    def __init__(self, *, home=None, opener=vis.View.attach, projects=vis_projects):
         self.home = home
         self.opener = opener
         self.projects = projects
         self.lock = threading.RLock()
         self.view = None
-        self._subscription = None
+        self._watcher = None
+        self._watch_stop = threading.Event()
         self._file_version = None
         self.filters = dict(FILTERS)
         self._choices = None
@@ -341,9 +342,6 @@ class BoardApp:
 
     def open(self, *, on_reload=None, watch=True):
         """Open the board, or connect to the board with the same key."""
-        if watch:
-            # Subscribe before the first read, so that no save falls between them.
-            self._subscription = vis.bus.subscribe(CHANGED, self._changed)
         with self.lock:
             version = self._stamp()
             self._boards = self._read()
@@ -370,14 +368,44 @@ class BoardApp:
             )
             self._file_version = version
             self._paint()
+        if watch:
+            self._watcher = threading.Thread(
+                target=copy_context().run, args=(self._follow,), daemon=True
+            )
+            self._watcher.start()
         return self
 
     def stop(self):
         """Stop following the saved boards."""
-        if self._subscription is not None:
-            self._subscription.close()
+        self._watch_stop.set()
+        if (
+            self._watcher is not None
+            and self._watcher is not threading.current_thread()
+        ):
+            self._watcher.join()
 
-    def _changed(self, event):
+    def _follow(self):
+        """Read global events and check for a save that preceded the stream."""
+
+        async def watch():
+            async with vis.aio.events.subscribe(CHANGED, scope="global") as stream:
+                event = asyncio.create_task(anext(stream))
+                try:
+                    while not self._watch_stop.is_set():
+                        done, _ = await asyncio.wait([event], timeout=0.15)
+                        if done:
+                            event.result()
+                            event = asyncio.create_task(anext(stream))
+                        self._changed()
+                except StopAsyncIteration:
+                    pass
+                finally:
+                    event.cancel()
+                    await asyncio.gather(event, return_exceptions=True)
+
+        asyncio.run(watch())
+
+    def _changed(self):
         """Repaint after a tool of a session saved a board."""
         try:
             with self.lock:
@@ -388,7 +416,7 @@ class BoardApp:
                     self.stop()
                 elif self._stamp() != self._file_version:
                     self.refresh()
-        except vis.Interrupted:
+        except vis.errors.ViewClosed:
             self.stop()
         except Exception:
             with self.lock:

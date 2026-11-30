@@ -2,26 +2,53 @@
 
 import os
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
-from unittest.mock import Mock
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis.engine._extensions import ClientExtensions
+from blockether.vis import Agent, Extension, errors, hooks
+from blockether.vis import activity as ui_activity
+from test_agent_extension_lifecycle import gateway as gateway
 
 
 def extension(fn, *, activity=None, **options):
-    return vis.Extension(
-        name="application",
-        description="Application-owned tools.",
-        alias="app",
-        symbols=[vis.Symbol(fn, activity=activity or vis.Activity(label="Read state"))],
-        **options,
+    ext = Extension(
+        "application", description="Application-owned tools.", alias="app", **options
     )
+    ext.tool(fn, activity=activity or ui_activity.Activity(label="Read state"))
+    return ext
+
+
+class Calls:
+    def __init__(self, agent, server):
+        self.agent = agent
+        self.server = server
+        self.sid = agent.session.id
+        self.turn = agent.send("Service application calls.")
+
+    @property
+    def manifest(self):
+        return self.server["manifests"][self.sid]
+
+    @property
+    def activity(self):
+        return self.server["activity"].setdefault(self.sid, [])
+
+    def dispatch(self, call):
+        self.server["pending"][self.sid] = [call]
+        self.turn.read()
+        return self.server["results"][self.sid][-1]
+
+
+@contextmanager
+def connected(gateway, *extensions):
+    client, server, _ = gateway
+    with Agent("/work", client=client, extensions=extensions) as agent:
+        yield Calls(agent, server)
 
 
 def test_closure_keeps_application_pid_thread_and_state_without_registration(
-    monkeypatch,
+    gateway,
 ):
     state = []
 
@@ -30,33 +57,37 @@ def test_closure_keeps_application_pid_thread_and_state_without_registration(
         state.extend([value] * repeat)
         return {"pid": os.getpid(), "thread": threading.get_ident(), "state": state}
 
-    monkeypatch.setattr(
-        vis._host, "declare_env", Mock(side_effect=AssertionError("host registration"))
-    )
-    bindings = ClientExtensions([extension(remember)])
-    call = {"id": "one", "name": "remember", "args": ["Ada"], "kwargs": {"repeat": 2}}
-    result = bindings.dispatch(call, lambda _: True)
-    assert result == {
-        "status": "success",
-        "result": {
-            "pid": os.getpid(),
-            "thread": threading.get_ident(),
-            "state": ["Ada", "Ada"],
-        },
-    }
-    assert bindings.dispatch(call, lambda _: True) == result
-    assert state == ["Ada", "Ada"]
-    assert "fn" not in bindings.manifest[0]["symbols"][0]
-    assert bindings.manifest[0]["symbols"][0]["contract"]["name"] == "remember"
+    with connected(gateway, extension(remember)) as bindings:
+        call = {
+            "id": "one",
+            "name": "remember",
+            "args": ["Ada"],
+            "kwargs": {"repeat": 2},
+        }
+        result = bindings.dispatch(call)
+        assert result == {
+            "status": "success",
+            "result": {
+                "pid": os.getpid(),
+                "thread": threading.get_ident(),
+                "state": ["Ada", "Ada"],
+            },
+        }
+        assert bindings.dispatch(call) == result
+        assert state == ["Ada", "Ada"]
+        assert "fn" not in bindings.manifest[0]["symbols"][0]
+        assert bindings.manifest[0]["symbols"][0]["contract"]["name"] == "remember"
 
 
-def test_object_namespace_methods_keep_the_original_instance():
+def test_object_namespace_methods_keep_the_original_instance(gateway):
+    ext = Extension("counter", description="Count calls.", alias="count")
+
     class Counter:
         def __init__(self):
             self._value = 0
 
-        @vis.extension.method(
-            activity=vis.Activity(label="Count calls", show_start=False)
+        @ext.method(
+            activity=ui_activity.Activity(label="Count calls", show_start=False)
         )
         def increment(self, step: int = 1) -> int:
             """Increment application state; step defaults to one."""
@@ -64,39 +95,26 @@ def test_object_namespace_methods_keep_the_original_instance():
             return self._value
 
     counter = Counter()
-    bindings = ClientExtensions(
-        [
-            vis.Extension(
-                name="counter",
-                description="Count calls.",
-                alias="count",
-                symbols=[vis.Symbol(counter, name="counter")],
-            )
-        ]
-    )
-    assert bindings.manifest[0]["symbols"][0]["name"] == "counter.increment"
-    assert (
-        bindings.dispatch(
+    ext.expose(counter, name="counter")
+    with connected(gateway, ext) as bindings:
+        assert bindings.manifest[0]["symbols"][0]["name"] == "counter.increment"
+        receipt = bindings.dispatch(
             {
                 "id": "one",
                 "name": "counter.increment",
                 "args": [],
                 "kwargs": {"step": 3},
-            },
-            lambda _: True,
-        )["result"]
-        == 3
-    )
-    assert counter._value == 3
+            }
+        )
+        assert receipt["result"] == counter._value == 3
 
 
-def test_activity_running_success_failure_and_empty_are_preserved():
+def test_activity_running_success_failure_and_empty_are_preserved(gateway):
     phases = []
-    updates = []
 
     def render(*, phase, result, error, **_):
         phases.append(phase)
-        return vis.ActivityPresentation(
+        return ui_activity.ActivityPresentation(
             "Read state", str(error) if error else str(result)
         )
 
@@ -104,30 +122,36 @@ def test_activity_running_success_failure_and_empty_are_preserved():
         """Read no data, or raise when fail is true; fail defaults to false."""
         if fail:
             raise ValueError("Unavailable")
-        vis.activity.publish(vis.ActivityPresentation("Read state", "Reading"))
+        ui_activity.publish(ui_activity.ActivityPresentation("Read state", "Reading"))
         return []
 
-    bindings = ClientExtensions(
-        [extension(read, activity=vis.Activity(label="Read state", render=render))]
-    )
-    assert bindings.dispatch(
-        {"id": "one", "name": "read", "args": [], "kwargs": {}}, updates.append
-    ) == {"status": "success", "result": []}
-    assert phases == ["start", "success"]
-    assert [item["summary"] for item in updates] == ["None", "Reading", "[]"]
-    result = bindings.dispatch(
-        {"id": "two", "name": "read", "args": [], "kwargs": {"fail": True}},
-        updates.append,
-    )
-    assert result == {
-        "status": "failure",
-        "error": {"type": "ValueError", "message": "Unavailable"},
-    }
-    assert phases[-2:] == ["start", "failure"]
-    assert vis._activity_publisher.get() is None
+    with connected(
+        gateway, extension(read, activity=ui_activity.Activity(render=render))
+    ) as bindings:
+        assert bindings.dispatch(
+            {"id": "one", "name": "read", "args": [], "kwargs": {}}
+        ) == {"status": "success", "result": []}
+        assert phases == ["start", "success"]
+        assert [item["summary"] for item in bindings.activity] == [
+            "None",
+            "Reading",
+            "[]",
+        ]
+        result = bindings.dispatch(
+            {"id": "two", "name": "read", "args": [], "kwargs": {"fail": True}}
+        )
+        assert result == {
+            "status": "failure",
+            "error": {"type": "ValueError", "message": "Unavailable"},
+        }
+        assert phases[-2:] == ["start", "failure"]
+        with pytest.raises(errors.NoCall):
+            ui_activity.publish(
+                ui_activity.ActivityPresentation("Read state", "Outside callback")
+            )
 
 
-def test_end_only_activity_does_not_publish_start():
+def test_end_only_activity_does_not_publish_start(gateway):
     phases = []
 
     def render(*, phase, **_):
@@ -138,26 +162,20 @@ def test_end_only_activity_does_not_publish_start():
         """Return no data without side effects."""
         return None
 
-    bindings = ClientExtensions(
-        [
-            extension(
-                read,
-                activity=vis.Activity(
-                    label="Read state", show_start=False, render=render
-                ),
-            )
-        ]
+    presentation = ui_activity.Activity(
+        label="Read state", show_start=False, render=render
     )
-    assert (
-        bindings.dispatch(
-            {"id": "one", "name": "read", "args": [], "kwargs": {}}, Mock()
-        )["result"]
-        is None
-    )
+    with connected(gateway, extension(read, activity=presentation)) as bindings:
+        assert (
+            bindings.dispatch({"id": "one", "name": "read", "args": [], "kwargs": {}})[
+                "result"
+            ]
+            is None
+        )
     assert phases == ["success"]
 
 
-def test_replayed_call_id_cannot_change_arguments_or_execute_twice():
+def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
     calls = []
 
     def record(value: int):
@@ -165,12 +183,12 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice():
         calls.append(value)
         raise ValueError("Rejected")
 
-    bindings = ClientExtensions([extension(record)])
-    call = {"id": "one", "name": "record", "args": [1], "kwargs": {}}
-    first = bindings.dispatch(call, Mock())
-    assert bindings.dispatch(call, Mock()) == first
-    with pytest.raises(RuntimeError, match="reused"):
-        bindings.dispatch({**call, "args": [2]}, Mock())
+    with connected(gateway, extension(record)) as bindings:
+        call = {"id": "one", "name": "record", "args": [1], "kwargs": {}}
+        first = bindings.dispatch(call)
+        assert bindings.dispatch(call) == first
+        with pytest.raises(errors.ProtocolError, match="reused"):
+            bindings.dispatch({**call, "args": [2]})
     assert calls == [1]
 
 
@@ -185,8 +203,10 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice():
 )
 def test_host_only_fields_fail_before_connection(options):
     with pytest.raises(ValueError, match="client extensions"):
-        ClientExtensions(
-            [vis.Extension(name="bad", description="Unsupported callback.", **options)]
+        Agent(
+            extensions=[
+                Extension("bad", description="Unsupported callback.", **options)
+            ]
         )
 
 
@@ -195,22 +215,15 @@ def test_every_export_requires_activity_and_names_cannot_collide():
         """Read no application data."""
         return None
 
+    missing = Extension("bad", description="Missing Activity.")
+    missing.tool(read)
     with pytest.raises(ValueError, match="Activity"):
-        ClientExtensions(
-            [
-                vis.Extension(
-                    name="bad",
-                    description="Missing Activity.",
-                    alias="bad",
-                    symbols=[vis.Symbol(read)],
-                )
-            ]
-        )
+        Agent(extensions=[missing])
     with pytest.raises(ValueError, match="duplicate|collision"):
-        ClientExtensions([extension(read), extension(read)])
+        Agent(extensions=[extension(read), extension(read)])
 
 
-def test_result_records_preserve_null_fields_and_unsupported_results_fail():
+def test_result_records_preserve_null_fields_and_unsupported_results_fail(gateway):
     @dataclass(frozen=True)
     class Result:
         count: int
@@ -220,39 +233,30 @@ def test_result_records_preserve_null_fields_and_unsupported_results_fail():
         """Return a record; unsupported defaults to false."""
         return object() if unsupported else Result(3)
 
-    bindings = ClientExtensions([extension(result)])
-    assert bindings.dispatch(
-        {"id": "one", "name": "result", "args": [], "kwargs": {}}, Mock()
-    )["result"] == {"count": 3, "optional": None}
-    failure = bindings.dispatch(
-        {"id": "two", "name": "result", "args": [], "kwargs": {"unsupported": True}},
-        Mock(),
-    )
+    with connected(gateway, extension(result)) as bindings:
+        assert bindings.dispatch(
+            {"id": "one", "name": "result", "args": [], "kwargs": {}}
+        )["result"] == {"count": 3, "optional": None}
+        failure = bindings.dispatch(
+            {"id": "two", "name": "result", "args": [], "kwargs": {"unsupported": True}}
+        )
     assert failure["status"] == "failure"
     assert failure["error"]["type"] == "TypeError"
 
 
-def test_async_callback_is_awaited_in_application_thread():
-    # The CLI test runner itself may own an event loop. Exercise the ordinary
-    # synchronous SDK calling context, not an unsupported nested event loop.
-    from concurrent.futures import ThreadPoolExecutor
+def test_async_callback_is_awaited_in_application_thread(gateway):
+    async def identify():
+        """Return the current application thread."""
+        return threading.get_ident()
 
-    def run():
-        async def identify():
-            """Return the current application thread."""
-            return threading.get_ident()
-
-        bindings = ClientExtensions([extension(identify)])
+    with connected(gateway, extension(identify)) as bindings:
         result = bindings.dispatch(
-            {"id": "one", "name": "identify", "args": [], "kwargs": {}}, Mock()
+            {"id": "one", "name": "identify", "args": [], "kwargs": {}}
         )
         assert result == {"status": "success", "result": threading.get_ident()}
 
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        executor.submit(run).result()
 
-
-def test_failed_result_delivery_can_retry_without_reexecuting_callback():
+def test_failed_result_delivery_can_retry_without_reexecuting_callback(gateway):
     calls = []
 
     def record():
@@ -260,27 +264,18 @@ def test_failed_result_delivery_can_retry_without_reexecuting_callback():
         calls.append(True)
         return len(calls)
 
-    bindings = ClientExtensions([extension(record)])
-    call = {"id": "one", "name": "record", "args": [], "kwargs": {}}
-    client = Mock()
-    client.routes.get_session_client_calls.return_value = {"calls": [call]}
-    client.routes.post_session_client_call_result.side_effect = [
-        OSError("disconnected"),
-        {},
-    ]
-    with pytest.raises(OSError, match="disconnected"):
-        bindings.drain(client, "session")
-    bindings.drain(client, "session")
+    with connected(gateway, extension(record)) as bindings:
+        call = {"id": "one", "name": "record", "args": [], "kwargs": {}}
+        bindings.server["reject_results"] = True
+        with pytest.raises(errors.GatewayError) as failure:
+            bindings.dispatch(call)
+        assert failure.value.status == 503
+        bindings.server["reject_results"] = False
+        assert bindings.dispatch(call) == {"status": "success", "result": 1}
     assert calls == [True]
-    assert client.routes.post_session_client_call_result.call_args_list[-1].kwargs[
-        "body"
-    ] == {
-        "status": "success",
-        "result": 1,
-    }
 
 
-def test_interrupted_callback_is_not_executed_again():
+def test_interrupted_callback_is_not_executed_again(gateway):
     calls = []
 
     def interrupt():
@@ -288,105 +283,111 @@ def test_interrupted_callback_is_not_executed_again():
         calls.append(True)
         raise KeyboardInterrupt()
 
-    bindings = ClientExtensions([extension(interrupt)])
-    call = {"id": "one", "name": "interrupt", "args": [], "kwargs": {}}
-    with pytest.raises(KeyboardInterrupt):
-        bindings.dispatch(call, Mock())
-    assert bindings.dispatch(call, Mock())["error"]["type"] == "KeyboardInterrupt"
+    with connected(gateway, extension(interrupt)) as bindings:
+        call = {"id": "one", "name": "interrupt", "args": [], "kwargs": {}}
+        with pytest.raises(KeyboardInterrupt):
+            bindings.dispatch(call)
+        assert bindings.dispatch(call)["error"]["type"] == "KeyboardInterrupt"
+        with pytest.raises(errors.NoCall):
+            ui_activity.publish(
+                ui_activity.ActivityPresentation("Read state", "Outside callback")
+            )
     assert calls == [True]
-    assert vis._activity_publisher.get() is None
 
 
-def test_callback_receipts_are_bounded_without_evicting_executed_ids(monkeypatch):
+def test_callback_receipts_are_bounded_without_evicting_executed_ids(gateway):
     calls = []
 
     def record():
-        """Record one callback invocation."""
+        """Return a large receipt and record one invocation."""
         calls.append(True)
-        return "retained"
+        return "x" * (1024 * 1024 - 100)
 
-    monkeypatch.setattr("blockether.vis.engine._extensions._MAX_RECEIPT_BYTES", 1)
-    bindings = ClientExtensions([extension(record)])
-    call = {"id": "one", "name": "record", "args": [], "kwargs": {}}
-    result = bindings.dispatch(call, Mock())
-    assert bindings.dispatch({**call, "id": "two"}, Mock())["status"] == "failure"
-    assert bindings.dispatch(call, Mock()) == result
-    assert calls == [True]
+    with connected(gateway, extension(record)) as bindings:
+        first = {"id": "one", "name": "record", "args": [], "kwargs": {}}
+        result = bindings.dispatch(first)
+        for ident in range(17):
+            assert bindings.dispatch({**first, "id": str(ident)})["status"] in {
+                "success",
+                "failure",
+            }
+        previous_count = len(calls)
+        refused = bindings.dispatch({**first, "id": "over-limit"})
+        assert refused["status"] == "failure"
+        assert "callback limit reached" in refused["error"]["message"]
+        assert bindings.dispatch(first) == result
+        assert len(calls) == previous_count
 
 
 @pytest.mark.parametrize("value", [float("nan"), {1: "bad key"}, object()])
-def test_nonportable_results_fail_without_serializing_object_code(value):
+def test_nonportable_results_fail_without_serializing_object_code(gateway, value):
     def read():
         """Return the selected application object."""
         return value
 
-    bindings = ClientExtensions([extension(read)])
-    assert (
-        bindings.dispatch(
-            {"id": "one", "name": "read", "args": [], "kwargs": {}}, Mock()
-        )["status"]
-        == "failure"
-    )
+    with connected(gateway, extension(read)) as bindings:
+        assert (
+            bindings.dispatch({"id": "one", "name": "read", "args": [], "kwargs": {}})[
+                "status"
+            ]
+            == "failure"
+        )
 
 
-def test_wrong_thread_is_refused_and_clear_releases_callable_references():
+def test_wrong_thread_is_refused(gateway):
     from concurrent.futures import ThreadPoolExecutor
 
     def identify():
         """Identify the calling application thread."""
         return threading.get_ident()
 
-    bindings = ClientExtensions([extension(identify)])
-    with ThreadPoolExecutor(max_workers=1) as executor:
+    with (
+        connected(gateway, extension(identify)) as bindings,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
         future = executor.submit(
             bindings.dispatch,
             {"id": "one", "name": "identify", "args": [], "kwargs": {}},
-            Mock(),
         )
         with pytest.raises(RuntimeError, match="calling thread"):
             future.result()
-    bindings.clear()
-    assert not bindings.declarations
-    assert not bindings.manifest
-    assert not bindings._functions
 
 
-def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call():
+def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call(gateway):
     def lookup(key: str) -> str:
         """Return the value of one application key."""
         return key
 
     def guard(data):
         return (
-            vis.hook.block("Secrets stay private.")
-            if data["args"] == ["secret"]
-            else None
+            hooks.block("Secrets stay private.") if data["args"] == ["secret"] else None
         )
 
-    bindings = ClientExtensions(
-        [extension(lookup, op_hooks=[vis.OpHook(["app/lookup"], guard)])]
-    )
-    assert bindings.manifest[0]["gates"] == [
-        {"op": "app/lookup", "symbol": "vis_gate_0_0"}
-    ]
-    assert [item["name"] for item in bindings.manifest[0]["symbols"]] == ["lookup"]
+    guarded = extension(lookup)
+    guarded.hook(when="before", op="app/lookup")(guard)
+    with connected(gateway, guarded) as bindings:
+        assert bindings.manifest[0]["gates"] == [
+            {"op": "app/lookup", "symbol": "vis_gate_0_0"}
+        ]
+        assert [item["name"] for item in bindings.manifest[0]["symbols"]] == ["lookup"]
 
-    def ask(call_id, args):
-        call = {"id": call_id, "name": "vis_gate_0_0", "args": [args], "kwargs": {}}
-        return bindings.dispatch(call, Mock())
+        def ask(call_id, args):
+            return bindings.dispatch(
+                {"id": call_id, "name": "vis_gate_0_0", "args": [args], "kwargs": {}}
+            )
 
-    assert ask("one", {"op": "app/lookup", "args": ["secret"]}) == {
-        "status": "success",
-        "result": "Secrets stay private.",
-    }
-    assert ask("two", {"op": "app/lookup", "args": ["open"]}) == {
-        "status": "success",
-        "result": None,
-    }
+        assert ask("one", {"op": "app/lookup", "args": ["secret"]}) == {
+            "status": "success",
+            "result": "Secrets stay private.",
+        }
+        assert ask("two", {"op": "app/lookup", "args": ["open"]}) == {
+            "status": "success",
+            "result": None,
+        }
+    after = extension(lookup)
+    after.hook(when="after", op="app/lookup")(guard)
     with pytest.raises(ValueError, match="phase 'after'"):
-        ClientExtensions(
-            [extension(lookup, op_hooks=[vis.OpHook(["app/lookup"], guard, "after")])]
-        )
+        Agent(extensions=[after])
 
 
 GATE_CODE = """
@@ -402,7 +403,6 @@ print("OPEN_VALUE", await lookup("open"))
 def test_application_gate_denies_one_tool_call_end_to_end(
     tmp_path, monkeypatch, transport
 ):
-    from blockether.vis.engine import Agent
     from test_client_extensions_engine import tool_output
     from test_engine import sdk_fixture
 
@@ -417,7 +417,8 @@ def test_application_gate_denies_one_tool_call_end_to_end(
         asked.append(data)
         return "Secrets stay private." if "secret" in data["args"] else None
 
-    gated = extension(lookup, op_hooks=[vis.OpHook(["app/lookup"], guard)])
+    gated = extension(lookup)
+    gated.hook(when="before", op="app/lookup")(guard)
     with sdk_fixture(tmp_path, monkeypatch, transport, tool_code=GATE_CODE) as (
         client,
         work,

@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 
 @dataclass(frozen=True)
@@ -97,11 +97,11 @@ class WatchdogProbe:
         return Observation(self._count, timed_out=True)
 
 
-vis.extension.register(
-    vis.Extension(
-        name="watchdog-probe",
-        description="Local extension-lifetime regression probe.",
-        alias="watchdog_probe",
-        symbols=[vis.Symbol(WatchdogProbe(), name="watchdog_probe")],
-    )
+ext = vis.Extension(
+    name="watchdog-probe",
+    description="Local extension-lifetime regression probe.",
+    alias="watchdog_probe",
 )
+
+
+ext.expose(WatchdogProbe(), name='watchdog_probe')

@@ -4,7 +4,6 @@
    extension contexts on the shared engine, with no model in the loop."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.core :as foundation]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
             [com.blockether.vis.internal.gateway.server :as gateway]
@@ -19,7 +18,7 @@
 (def ^:private svc-source
   (str
     "from __future__ import annotations\n" "from dataclasses import dataclass\n"
-    "import blockether.vis.extension as vis\n" "\n"
+    "from blockether import vis\n" "\n"
     "\n" "@dataclass(frozen=True)\n"
     "class Browser:\n" "    \"A browser engine.\"\n"
     "    engine: str\n" "\n"
@@ -59,13 +58,13 @@
     "    def back(self) -> str:\n" "        \"Call the client back.\"\n"
     "        return vis.tools.client.probe()\n" "\n"
     "\n"
-    "vis.extension.register(vis.Extension(name=\"svc\", description=\"Service fixture\", alias=\"svc\", symbols=[vis.Symbol(Svc(), name=\"svc\")]))\n"))
+    "ext = vis.Extension(name='svc', description='Service fixture', alias='svc')\next.expose(Svc(), name='svc')\n"))
 
 (def ^:private client-source
   (str
     "from __future__ import annotations\n"
     "import collections.abc\n" "import json\n"
-    "import blockether.vis.extension as vis\n" "\n"
+    "from blockether import vis\n" "\n"
     "\n" "def _refusal(call):\n"
     "    try:\n" "        call()\n"
     "    except Exception as error:\n" "        return f\"{type(error).__name__}: {error}\"\n"
@@ -87,7 +86,7 @@
     "class Client:\n" "    def probe(self) -> dict:\n"
     "        \"Call svc through vis.tools and describe the answers.\"\n"
     "        first = vis.tools.svc.reserve(\"x-login\", profile=\"x-com\")\n"
-    "        second = vis.tools[\"svc.reserve\"](\"other\")\n"
+    "        second = vis.tools.get(\"svc.reserve\")(\"other\")\n"
     "        page = vis.tools.svc.page(first.id)\n"
     "        plain = vis.tools.svc.plain()\n" "        return {\n"
     "            \"class\": type(first).__name__,\n"
@@ -130,39 +129,49 @@
     "        return _refusal(lambda: vis.tools.svc.name(held))\n"
     "\n" "    def shell_handle(self) -> dict:\n"
     "        \"Run a command with the session shell tool and drive its handle.\"\n"
-    "        sh = vis.tools.shell(\"echo handle\")\n"
-    "        from concurrent.futures import wait\n"
-    "        assert not wait([sh], timeout=20).not_done\n"
-    "        r = sh.result()\n" "        slow = vis.tools.shell(\"sleep 30\")\n"
-    "        stopped = slow.cancel()\n"
-    "        return {\"status\": r[\"status\"], \"out\": r[\"out\"], \"logs\": sh.logs()[\"out\"],\n"
-    "                \"stopped\": stopped}\n" "\n"
-    "    def shell_replay(self) -> dict:\n"
-    "        \"Run a session shell twice through one Task observation.\"\n"
-    "        from concurrent.futures import wait\n"
-    "        sh = vis.shells.start('sleep 0.5; echo replay', id='shell-replay')\n"
-    "        attached = vis.shells.attach('shell-replay')\n"
-    "        assert wait([sh, attached], timeout=5).done == {sh, attached}\n"
-    "        return {'first': sh.result()['out'], 'attached': attached.result()['out']}\n"
-    "\n"
-    "    def sessions_page(self) -> dict:\n"
+    "        sh = vis.Shell(\"echo handle\")\n"
+     "        r = sh.wait(timeout=20)\n"
+     "        slow = vis.Shell(\"sleep 30\")\n"
+     "        slow.stop()\n"
+     "        return {\"status\": r[\"status\"], \"out\": r[\"out\"], \"logs\": sh.logs()[\"out\"],\n"
+     "                \"stopped\": slow.wait(timeout=5) is not None}\n" "\n"
+     "    def shell_replay(self) -> dict:\n"
+     "        \"Attach to a shell already started by this session.\"\n"
+     "        sh = vis.Shell('sleep 0.5; echo replay')\n"
+     "        attached = vis.Shell.attach(sh.id)\n"
+     "        return {'first': sh.wait(timeout=5)['out'], 'attached': attached.wait(timeout=5)['out']}\n"
+     "\n"
+     "    def shell_refusals(self) -> dict:\n"
+     "        \"Give a reason for each invalid shell argument.\"\n"
+     "        return {\n"
+     "            'stdin': _refusal(lambda: vis.Shell('true', stdin=False)),\n"
+     "            'cwd': _refusal(lambda: vis.Shell('true', cwd='vis-sdk-missing-cwd-ff9a')),\n"
+     "            'env': _refusal(lambda: vis.Shell('true', env={'LD_PRELOAD': 'do-not-echo'})),\n"
+     "        }\n" "\n"
+     "    def sessions_page(self) -> dict:\n"
     "        \"List and search the sessions through the session API.\"\n"
-    "        page = vis.sessions.list(include_empty='true')\n"
-    "        found = vis.sessions.list('Tools')\n"
-    "        return {'titles': [row['title'] for row in page['sessions']], 'has_more': page['has_more'],\n"
-    "                'found': [row['title'] for row in found['sessions']],\n"
-    "                'missed': vis.sessions.list('no-such-title-zzzz')['sessions']}\n"
+    "        page = vis.Session.list(include_empty=True)\n"
+    "        found = vis.Session.list('Tools')\n"
+    "        return {'titles': [row.read()['title'] for row in page['sessions']], 'has_more': page['has_more'],\n"
+    "                'found': [row.read()['title'] for row in found['sessions']],\n"
+    "                'missed': vis.Session.list('no-such-title-zzzz')['sessions']}\n"
     "\n"
-    "    def attach_probe(self) -> dict:\n" "        \"Store an artifact and read it back.\"\n"
-    "        row = vis.attachments.create(b\"a,b\\n1,2\\n\", \"totals.csv\", label=\"Totals\")\n"
-    "        return {\n"
-    "            \"row\": [row[\"filename\"], row[\"version\"], row[\"media_type\"], row[\"kind\"]],\n"
-    "            \"bytes\": vis.attachments.read(\"totals.csv\").decode(),\n"
-    "            \"listed\": [r[\"id\"] for r in vis.attachments.list(\"totals.csv\")] == [row[\"id\"]],\n"
-    "            \"same\": vis.attachments.get(row)[\"id\"] == row[\"id\"],\n"
-    "        }\n" "\n"
+    "    async def attach_probe(self) -> dict:\n" "        \"Store an artifact and read it back.\"\n"
+    "        from blockether.vis.aio import Attachment as AsyncAttachment\n"
+    "        row = vis.Attachment.publish(b\"a,b\\n1,2\\n\", filename=\"totals.csv\", label=\"Totals\")\n"
+     "        async_row = await AsyncAttachment.get(row.id)\n"
+     "        async_bytes = await async_row.read()\n"
+     "        async_list = await AsyncAttachment.list(name=\"totals.csv\")\n"
+     "        return {\n"
+     "            \"async_bytes\": async_bytes.decode(),\n"
+     "            \"async_listed\": [item.id for item in async_list] == [row.id],\n"
+     "            \"row\": [row.filename, row.version, row.media_type, row.kind],\n"
+     "            \"bytes\": vis.Attachment.get(\"totals.csv\").read().decode(),\n"
+     "            \"listed\": [r.id for r in vis.Attachment.list(name=\"totals.csv\")] == [row.id],\n"
+     "            \"same\": vis.Attachment.get(row.id).id == row.id,\n"
+     "        }\n" "\n"
     "\n"
-    "vis.extension.register(vis.Extension(name=\"client\", description=\"Client fixture\", alias=\"client\", symbols=[vis.Symbol(Client(), name=\"client\")]))\n"))
+    "ext = vis.Extension(name='client', description='Client fixture', alias='client')\next.expose(Client(), name='client')\n"))
 
 (defn- with-tools
   "Load both fixtures, run `f` with a map of their extensions by name while a bound
@@ -259,37 +268,63 @@
                        "__vis_sequence_field__" "rows"}}
             (dissoc (call (exts "client") 'client.records) "op"))))))
   (it "drives the process of a shell answer through its handle"
-      ;; The handle reads `_shell_wait` and `_shell_logs`, which only `py3` bound.
-      (foundation/register!)
-      (with-tools
-        (fn [exts]
-          (let [active (conj (vec (vals exts))
-                             (some #(when (= "foundation-core" (:ext/name %)) %)
-                                   (extension/registered-extensions)))]
-            (binding [extension/*current-environment* (assoc extension/*current-environment*
-                                                        :extensions (atom active)
-                                                        :active-extensions (atom active))]
+    (with-tools
+      (fn [exts]
+        (let [env extension/*current-environment*
+              store (:db-info env)
+              previous @@#'pyx/host-exchange]
+          (wiring/install!)
+          (pyx/install-host-exchange! (#'gateway/host-exchange (#'gateway/app nil [])))
+          (try
+            (with-redefs [loop/db-info (constantly store)
+                          loop/env-for (constantly env)]
               (expect (= {"status" "exited" "out" "handle\n" "logs" "handle\n" "stopped" true}
-                         (dissoc (call (exts "client") 'client.shell_handle) "op"))))))))
+                         (dissoc (call (exts "client") 'client.shell_handle) "op"))))
+            (finally (pyx/install-host-exchange! previous)))))))
   (it "settles both shell handles via the embedded session Task replay"
     (with-tools
       (fn [exts]
-        (let [store (:db-info extension/*current-environment*)
+        (let [env extension/*current-environment*
+              store (:db-info env)
               previous @@#'pyx/host-exchange
               exchange (#'gateway/host-exchange (#'gateway/app nil []))
               queries (atom [])]
           (wiring/install!)
           (pyx/install-host-exchange!
             (fn [frame extra]
-              (when (.endsWith ^String (get frame "route") "/events-since")
+              (when (re-find #"/shells/[^/]+$" (get frame "route"))
                 (swap! queries conj (get frame "query")))
               (exchange frame extra)))
           (try
-            (with-redefs [loop/db-info (constantly store)]
+            (with-redefs [loop/db-info (constantly store)
+                          loop/env-for (constantly env)]
               (expect (= {"first" "replay\n" "attached" "replay\n"}
                          (dissoc (call (exts "client") 'client.shell_replay) "op")))
               (expect (seq @queries))
-              (expect (every? #(re-find #"(?:^|&)tasks=true(?:&|$)" %) @queries)))
+              (expect (<= 2 (count (filter #(re-find #"(?:^|&)wait_ms=[1-9]" (or % "")) @queries)))))
+            (finally (pyx/install-host-exchange! previous)))))))
+  (it "names invalid Shell arguments and does not dispatch invalid stdin"
+    (with-tools
+      (fn [exts]
+        (let [env extension/*current-environment*
+              previous @@#'pyx/host-exchange
+              exchange (#'gateway/host-exchange (#'gateway/app nil []))
+              bodies (atom [])]
+          (wiring/install!)
+          (pyx/install-host-exchange!
+            (fn [frame extra]
+              (when (and (= "POST" (get frame "method")) (re-find #"/shells$" (get frame "route")))
+                (swap! bodies conj (get frame "body")))
+              (exchange frame extra)))
+          (try
+            (with-redefs [loop/db-info (constantly (:db-info env))
+                          loop/env-for (constantly env)]
+              (expect (= {"stdin" "ValueError: Shell stdin must be 'tty', 'null' or None"
+                          "cwd" "GatewayError: Gateway HTTP 400 (shell-cwd-not-found): Shell cwd does not exist."
+                          "env" (str "GatewayError: Gateway HTTP 400 (shell-env-blocked-name): "
+                                     "Shell env cannot set a variable that runs code before the process jail.")}
+                         (dissoc (call (exts "client") 'client.shell_refusals) "op")))
+              (expect (= ["vis-sdk-missing-cwd-ff9a" nil] (mapv #(get % "cwd") @bodies))))
             (finally (pyx/install-host-exchange! previous)))))))
   (it "lists and searches sessions for an extension as the gateway pages them"
     (with-tools
@@ -341,7 +376,9 @@
   (it "stores an extension artifact in the calling block and reads it back"
       (with-tools (fn [exts]
                     (let [sink (atom [])]
-                      (expect (= {"row" ["totals.csv" 1 "text/csv" "file"]
+                      (expect (= {"async_bytes" "a,b\n1,2\n"
+                                  "async_listed" true
+                                  "row" ["totals.csv" 1 "text/csv" "file"]
                                   "bytes" "a,b\n1,2\n"
                                   "listed" true
                                   "same" true}

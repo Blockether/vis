@@ -116,9 +116,9 @@ def test_a_fault_never_shows_a_value_of_a_node_or_an_op():
 
 
 def _recorder_answer(case):
-    import blockether.vis.extension as vis
+    from blockether.vis.testing import LiveRecorder
 
-    recorder = vis.testing.LiveRecorder(vis._host, extension=case.get("owner"))
+    recorder = LiveRecorder(extension=case.get("owner"))
     recorder.host_live(json.dumps({"op": "open", "view": case["view"]}))
     try:
         recorder.host_live(json.dumps({"op": "patch", "patch": {"ops": case["ops"]}}))

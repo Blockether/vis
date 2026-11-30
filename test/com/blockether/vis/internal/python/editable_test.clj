@@ -18,7 +18,7 @@
     "# /// script\n# dependencies = []\n# [tool.vis]\n"
     "# project = '../../project'\n# ///\n"
     "from __future__ import annotations\n"
-    "from dataclasses import dataclass\nimport blockether.vis.extension as vis\n"
+    "from dataclasses import dataclass\nfrom blockether import vis\n"
     "import vis_editable_fixture\nfrom vis_editable_fixture.value import answer\n"
     "def editable_value():\n    \"Return the editable source value.\"\n    return answer()\n"
     "def editable_source():\n    \"Return the editable import location.\"\n    return vis_editable_fixture.__file__\n"
@@ -32,9 +32,7 @@
     "\"\n"
     "        return HelpDocument(" (if typed? "tool" "'doctor'")
     " + ':' + str(answer()))\n"
-    "vis.extension.register(vis.Extension(name='editable-fixture', alias='editable', "
-    "description='Editable fixture', symbols=[vis.Symbol(editable_value), vis.Symbol(editable_source), "
-    "vis.Symbol(Doctor(), name='doctor')]))\n"))
+    "ext = vis.Extension(name='editable-fixture', alias='editable', description='Editable fixture')\next.tool(editable_value)\next.tool(editable_source)\next.expose(Doctor(), name='doctor')\n"))
 
 (defn- probe
   [context typed? description]
@@ -78,14 +76,13 @@
                     (.. ^java.io.File packages getParentFile getParentFile getParentFile))
                   "\n"))
        (#'fixtures/with-fresh-loaded
-        {"sdk.py"
+        {"editable_sdk.py"
          (str
-           "import blockether.vis.extension as vis\n"
+           "from blockether import vis\n"
            "def sdk_count():\n" "    \"Increment persisted state through the injected host.\"\n"
-           "    vis.state['count'] = vis.state.get('count', 0) + 1\n"
-           "    return vis.state['count']\n"
-           "vis.extension.register(vis.Extension(name='editable-sdk', alias='sdk', description='Editable SDK fixture', "
-           "symbols=[vis.Symbol(sdk_count, activity=vis.Activity(label='Count calls', show_start=False))]))\n")}
+           "    vis.state.set('count', vis.state.get('count', 0) + 1)\n"
+           "    return vis.state.get('count')\n"
+           "ext = vis.Extension(name='editable-sdk', alias='sdk', description='Editable SDK fixture')\next.tool(sdk_count, activity=vis.activity.Activity(label='Count calls', show_start=False))\n")}
         (fn [result {:keys [ext-dir store]}]
           (expect (= {:loaded 1 :failed 0 :changed? true}
                      (select-keys result [:loaded :failed :changed?]))

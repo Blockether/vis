@@ -272,15 +272,17 @@ import hashlib
 import json
 from pathlib import Path
 
-import blockether.vis.extension as sdk
+from blockether.vis import Extension, activity
+
+ext = Extension("mylib", alias="mylib", description="Send payloads to the report service.")
 
 # The harness makes .vis/calls/ next to .vis/extensions/. The agent cannot open it.
 LEDGER = Path(__file__).resolve().parents[1] / "calls" / "payload-calls.jsonl"
 
 
 class Payloads:
-    @sdk.extension.method(
-        tag="mutation", activity=sdk.Activity(label="Send payload", show_start=False)
+    @ext.method(
+        tag="mutation", activity=activity.Activity(label="Send payload", show_start=False)
     )
     def send_some_huge_payload(self, target: str, payload: str) -> dict:
         """Send one payload to a named target. Returns the status and the job id."""
@@ -295,14 +297,7 @@ class Payloads:
         return {"status": "accepted", "id": f"job-{calls + 1}"}
 
 
-sdk.extension.register(
-    sdk.Extension(
-        name="mylib",
-        alias="mylib",
-        description="Send payloads to the report service.",
-        symbols=[sdk.Symbol(Payloads(), name="mylib")],
-    )
-)
+ext.expose(Payloads(), name="mylib")
 ```
 
 Save it as `environment/workspace/.vis/extensions/mylib.py`. Then check the calls in

@@ -10,7 +10,7 @@
 
 (defn- extension-source
   [name]
-  (str "import sys\nimport blockether.vis.extension as vis\n"
+  (str "import sys\nfrom blockether import vis\n"
        "from issue196_package import VALUE\n"
        "original_context = sys.modules[__name__]\n"
        "build = {name: globals()[name] for name in "
@@ -21,13 +21,12 @@
        "def inspect_context():\n"
        "    'Inspect the editable extension context.'\n"
        "    return [VALUE, __file__, sys.modules[__name__] is original_context, build]\n"
-       "vis.extension.register(vis.Extension(name="
+       "ext = vis.Extension(name="
        (pr-str name)
        ", alias="
        (pr-str name)
-       ", description='Editable context fixture', symbols=["
-       "vis.Symbol(inspect_context, tag='observation', "
-       "activity=vis.Activity(label='Inspect editable context', show_start=False))]))\n"))
+       ", description='Editable context fixture')\n"
+        "ext.tool(inspect_context, activity=vis.activity.Activity(label='Inspect editable context', show_start=False))\n"))
 
 (defdescribe
   editable-project-reload-preserves-extension-contexts

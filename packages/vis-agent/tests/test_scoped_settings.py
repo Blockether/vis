@@ -1,52 +1,61 @@
 """Scoped declarations stay portable and never mutate settings during construction."""
 
+import json
 from itertools import combinations
+from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis._contracts import definition
-from blockether.vis.engine._extensions import ClientExtensions
+from blockether.vis import Agent, Extension, testing
+
+
+def declaration(**fields):
+    ext = Extension("settings-test", description="Settings test")
+    name = fields.pop("id")
+    handle = ext.setting(name, **fields)
+    return ext.to_declaration()["settings"][0], handle
 
 
 def test_every_nonempty_scope_combination():
-    scopes = definition("toggle", "scope")["enum"]
+    schema = (
+        Path(__file__).resolve().parents[2]
+        / "vis-contract/resources/vis-contract/schema/toggle.json"
+    )
+    scopes = json.loads(schema.read_text())["$defs"]["scope"]["enum"]
     for size in range(1, len(scopes) + 1):
         for allowed in combinations(scopes, size):
-            setting = vis.Setting(
+            spec, _ = declaration(
                 id="test_feature", label="Test feature", default=False, scopes=allowed
             )
-            spec = vis.Extension(
-                name="Settings test", description="Settings test", settings=[setting]
-            )._spec()
-            assert spec["settings"][0]["scopes"] == list(allowed)
-            assert spec["settings"][0]["default"] is False
+            assert spec["scopes"] == list(allowed)
+            assert spec["default"] is False
 
 
 @pytest.mark.parametrize("scopes", [[], ["session", "session"], ["unknown"], "session"])
 def test_invalid_scopes(scopes):
     with pytest.raises((ValueError, TypeError)):
-        vis.Setting(
+        declaration(
             id="test_feature", label="Test feature", default=True, scopes=scopes
         )
 
 
 def test_default_scope_and_outside_value():
-    setting = vis.Setting(id="test_feature", label="Test feature", default=False)
-    assert setting.scopes == ("global",)
-    assert setting.value() is False
+    spec, setting = declaration(id="test_feature", label="Test feature", default=False)
+    assert spec["scopes"] == ["global"]
+    with testing.LocalBackend().bind():
+        assert setting.get() is False
 
 
 def test_enum_and_semantics():
-    setting = vis.Setting(
+    spec, _ = declaration(
         id="test_mode",
         label="Test mode",
         type="enum",
         default="on",
         choices=["off", "on"],
     )
-    assert setting._spec()["choices"] == ["off", "on"]
+    assert spec["choices"] == ["off", "on"]
     with pytest.raises(ValueError):
-        vis.Setting(
+        declaration(
             id="test_mode",
             label="Test mode",
             type="enum",
@@ -54,31 +63,32 @@ def test_enum_and_semantics():
             choices=["off", "on"],
         )
     with pytest.raises(ValueError):
-        vis.Setting(id="test_mode", label="Test mode", default="on")
+        declaration(id="test_mode", label="Test mode", default="on")
 
 
 def test_text_and_secret_settings():
-    url = vis.Setting(
+    spec, url = declaration(
         id="test_url",
         label="Test URL",
         type="string",
         default="",
         scopes=["global", "project"],
     )
-    assert url.value() == ""
-    assert "is_secret" not in url._spec()
-    token = vis.Setting(
+    with testing.LocalBackend().bind():
+        assert url.get() == ""
+    assert "is_secret" not in spec
+    token, _ = declaration(
         id="test_token", label="Test token", type="string", default="", is_secret=True
     )
-    assert token._spec()["is_secret"] is True
-    assert token.scopes == ("global",)
+    assert token["is_secret"] is True
+    assert token["scopes"] == ["global"]
     with pytest.raises(ValueError):
-        vis.Setting(id="test_url", label="Test URL", type="string", default=1)
+        declaration(id="test_url", label="Test URL", type="string", default=1)
     with pytest.raises(ValueError):
-        vis.Setting(id="test_url", label="Test URL", type="string", default="a\nb")
+        declaration(id="test_url", label="Test URL", type="string", default="a\nb")
     for wrong in ({"default": "x"}, {"default": "", "scopes": ["global", "project"]}):
         with pytest.raises(ValueError):
-            vis.Setting(
+            declaration(
                 id="test_token",
                 label="Test token",
                 type="string",
@@ -86,18 +96,18 @@ def test_text_and_secret_settings():
                 **wrong,
             )
     with pytest.raises(ValueError):
-        vis.Setting(id="test_flag", label="Test flag", default=False, is_secret=True)
+        declaration(id="test_flag", label="Test flag", default=False, is_secret=True)
 
 
 def test_parent_nests_a_setting():
-    parent = vis.Setting(id="test_feature", label="Test feature", default=True)
-    child = vis.Setting(
+    parent, _ = declaration(id="test_feature", label="Test feature", default=True)
+    child, _ = declaration(
         id="test_detail", label="Test detail", default=False, parent="test_feature"
     )
-    assert "parent" not in parent._spec()
-    assert child._spec()["parent"] == "test_feature"
+    assert "parent" not in parent
+    assert child["parent"] == "test_feature"
     with pytest.raises(ValueError):
-        vis.Setting(id="test_detail", label="Test detail", default=False, parent=" ")
+        declaration(id="test_detail", label="Test detail", default=False, parent=" ")
 
 
 # Regression for #369: a setting declares a change hook that the host calls.
@@ -105,14 +115,14 @@ def test_on_change_declares_a_callable_hook():
     def record(old, new, scope):
         return None
 
-    plain = vis.Setting(id="test_feature", label="Test feature", default=True)
-    hooked = vis.Setting(
+    plain, _ = declaration(id="test_feature", label="Test feature", default=True)
+    hooked, _ = declaration(
         id="test_feature", label="Test feature", default=True, on_change=record
     )
-    assert "on_change" not in plain._spec()
-    assert hooked._spec()["on_change"] is record
+    assert "on_change" not in plain
+    assert hooked["on_change"] is record
     with pytest.raises(TypeError):
-        vis.Setting(
+        declaration(
             id="test_feature", label="Test feature", default=True, on_change="record"
         )
 
@@ -121,7 +131,7 @@ def test_on_change_declares_a_callable_hook():
 # longer one names the setting, the field, the rule and the limit.
 def test_description_limit_and_actionable_error():
     def mode(description):
-        return vis.Setting(
+        return declaration(
             id="steering_mode",
             label="Steering mode",
             type="enum",
@@ -130,7 +140,7 @@ def test_description_limit_and_actionable_error():
             description=description,
         )
 
-    assert mode("x" * 300).description == "x" * 300
+    assert mode("x" * 300)[0]["description"] == "x" * 300
     with pytest.raises(ValueError) as error:
         mode("x" * 301)
     assert str(error.value) == (
@@ -144,13 +154,10 @@ def test_description_limit_and_actionable_error():
 
 
 def test_application_bridge_rejects_host_only_settings_before_connecting():
-    declaration = vis.Extension(
-        name="Settings test",
-        description="Settings test",
-        settings=[vis.Setting(id="test_feature", label="Test feature", default=True)],
-    )
+    ext = Extension("settings-test", description="Settings test")
+    ext.setting("test_feature", label="Test feature", default=True)
     with pytest.raises(ValueError, match="host-only fields: settings"):
-        ClientExtensions([declaration])
+        Agent(extensions=[ext])
 
 
 @pytest.mark.parametrize(
@@ -163,7 +170,7 @@ def test_application_bridge_rejects_host_only_settings_before_connecting():
 )
 def test_external_setting_needs_both_callbacks(options):
     with pytest.raises((TypeError, ValueError), match="read and write"):
-        vis.Setting(
+        declaration(
             id="external_test",
             label="External",
             default=False,
@@ -178,7 +185,7 @@ def test_external_setting_rejects_an_async_read():
         return True
 
     with pytest.raises(TypeError, match="read must not be async"):
-        vis.Setting(
+        declaration(
             id="external_test",
             label="External",
             default=False,

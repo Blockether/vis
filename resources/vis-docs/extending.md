@@ -23,15 +23,15 @@ If Vis needs only instructions and no code, write a [skill](skills.md) or add th
 
 | Goal | Use | Read next |
 | --- | --- | --- |
-| Let the agent call Python code or an external service | A tool, declared with `vis.Symbol` | [Your first extension](#your-first-extension) |
-| Add a command that a person types, such as `/hello` | `vis.SlashCommand` | [Slash commands](extension-api.md#slash-commands) |
-| Run your Python code on a schedule, without a model | `vis.Automation` | [Automations](extension-api.md#automations) |
+| Let the agent call Python code or an external service | A tool, declared with `@ext.tool` | [Your first extension](#your-first-extension) |
+| Add a command that a person types, such as `/hello` | `@ext.slash` | [Slash commands](extension-api.md#slash-commands) |
+| Run your Python code on a schedule, without a model | `@ext.automation` | [Automations](extension-api.md#automations) |
 | Explain when to use the tools of an extension | The short `prompt` of the extension | [Prompts and discovery](extension-api.md#prompts-and-discovery) |
 | Describe a reusable procedure of many steps | A skill (`SKILL.md`), with no Python extension | [Skills](skills.md) |
-| Check calls before they run, or inspect results afterward | `vis.OpHook` | [Op hooks](extension-api.md#op-hooks) |
-| Start the processes of a tool with more environment variables | `vis.hook.env` in a before `vis.OpHook` | [Environment variables](extension-api.md#add-environment-variables-to-a-tool-call) |
-| Ask for input or show progress | `vis.views.ask` or `vis.views.open` inside a tool | [Forms](human-input.md) and [Live views](live-views.md) |
-| Add an LLM service with custom authentication | `vis.Provider` | [Provider extensions](provider-extensions.md) |
+| Check calls before they run, or inspect results afterward | `@ext.hook` | [Op hooks](extension-api.md#op-hooks) |
+| Start the processes of a tool with more environment variables | `hooks.env` in a before `@ext.hook` | [Environment variables](extension-api.md#add-environment-variables-to-a-tool-call) |
+| Ask for input or show progress | `hitl.ask` or `View.open` inside a tool | [Forms](human-input.md) and [Live views](live-views.md) |
+| Add an LLM service with custom authentication | `@ext.provider` | [Provider extensions](provider-extensions.md) |
 
 A tool does work. A prompt or a skill explains when and how to use the tool. Instructions do not
 register a callable, run a procedure, or authorize its side effects.
@@ -58,55 +58,34 @@ In your project, create `.vis/extensions/` if needed. Save this complete file as
 # .vis/extensions/greeting_tools.py
 from __future__ import annotations
 
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity
 
-
-def hello(name: str, *, uppercase: bool = False) -> str:
-    """Greet one person without sending a message.
-
-    name must be nonblank; surrounding whitespace is removed.
-    Preserves capitalization unless uppercase is requested.
-    Raises ValueError for a blank name. Does not modify stored state.
-    """
-    if not name.strip():
-        raise ValueError("name must not be blank")
-    text = f"Hello, {name.strip()}!"
-    return text.upper() if uppercase else text
+ext = Extension("greeting", description="Generate greetings without sending messages.")
 
 
 def greeting_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return activity.ActivityPresentation(
         "Greet person", f"{len(result)} characters",
-        (vis.ActivityText(result[:1000]),),
+        (activity.ActivityText(result[:1000]),),
     )
 
 
-vis.extension.register(
-    vis.Extension(
-        name="greeting",
-        description="Generate greetings without sending messages.",
-        alias="greeting",
-        symbols=[vis.Symbol(
-            hello, activity=vis.Activity(
-                label="Greet person", show_start=False, render=greeting_activity
-            )
-        )],
-    )
-)
+@ext.tool(activity=activity.Activity(label="Greet person", show_start=False, render=greeting_activity))
+def hello(name: str, *, uppercase: bool = False) -> str:
+    """Greet one person without sending a message."""
+    if not name.strip():
+        raise ValueError("name must not be blank")
+    text = f"Hello, {name.strip()}!"
+    return text.upper() if uppercase else text
 ```
 
-`name` identifies the extension. `Symbol(hello)` exposes the callable as `hello`. `alias` does not
-add a prefix. Give an entry file a name that differs from each package that it imports.
+`name` identifies the extension. `@ext.tool` exposes `hello`. Give the entry file a name that
+differs from each package that it imports.
 
-Declare an Activity next to every tool binding. Write its label as clear English in sentence case,
-not as a Python identifier or a serialized object.
-
-The greeting is fast, so `show_start=False` shows only its end result. [Design the Activity with the
-tool](extension-design.md#design-the-activity-with-the-tool) has the rules. [Activity
-presentation](extension-api.md#activity-presentation) covers summaries, object methods, intermediate
-updates, limits, and tests.
+Use a clear Activity label in sentence case. `show_start=False` displays only the end result.
+[Activity presentation](extension-api.md#activity-presentation) describes summaries and tests.
 
 ### 2. Load it
 

@@ -68,13 +68,13 @@ A script and the agent use the same CPython and the same shared packages. `vis-a
 runs your script with the packages of the agent, so a helper that the agent wrote also runs as a
 script. The tool functions of the agent, such as `grep` and `shell`, are available in two ways:
 
-- An extension calls them through `vis.tools`, in the session that called it. Read
+- An extension calls them through `tools`, in the session that called it. Read
   [Call other session tools](extension-api.md#call-other-session-tools).
 - A script that uses the [Python SDK](python-sdk.md) sends a block of code to a session. The block
   runs with all tools of that session and no model.
   [Operations](sessions-api.md#operations) lists the call `post_session_run`.
 
-A plain script that calls `vis.tools` gets an error. [Run programs with
+A script must bind a client and session before it calls `tools`. [Run programs with
 `vis-agent python`](python-sandbox.md#run-programs-with-vis-agent-python) has the details.
 
 ## Start using Vis

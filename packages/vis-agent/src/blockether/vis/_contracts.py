@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, TypeVar, cast
 
 if TYPE_CHECKING:
+    from blockether.vis._backend.host import HostBackend
     from jsonschema import Draft202012Validator
     from jsonschema.exceptions import ValidationError
 
@@ -32,6 +33,7 @@ _SCHEMA_NAMES = (
     "gateway",
     "keymap",
     "provider",
+    "sdk",
     "shell-result",
     "symbol",
     "task",
@@ -242,20 +244,24 @@ def scene_error(node: dict[str, Any]) -> str | None:
 
 
 @lru_cache(maxsize=128)
-def _validator(name: str, definition: str) -> Draft202012Validator:
+def _validator(name: str, definition: str | None) -> Draft202012Validator:
     from jsonschema import Draft202012Validator, FormatChecker
     from referencing import Registry, Resource
 
     source = schema(name)
     # A definition may name a part of one, for example `component/oneOf/3`.
-    if definition.split("/")[0] not in source.get("$defs", {}):
+    if definition is not None and definition.split("/")[0] not in source.get(
+        "$defs", {}
+    ):
         raise ValueError("unknown contract definition")
     registry = Registry().with_resources(
         (document["$id"], Resource.from_contents(document))
         for document in (schema(name) for name in _SCHEMA_NAMES)
     )
-    target = {key: source[key] for key in ("$schema", "$id", "$defs")}
-    target["$ref"] = "#/$defs/" + definition
+    target = source
+    if definition is not None:
+        target = {key: source[key] for key in ("$schema", "$id", "$defs")}
+        target["$ref"] = "#/$defs/" + definition
     return Draft202012Validator(
         target, registry=registry, format_checker=FormatChecker()
     )
@@ -305,13 +311,28 @@ def _problem(error: ValidationError) -> str:
     return f"{field} breaks the {rule} rule."
 
 
-def problems(name: str, definition: str, value: Any) -> list[str]:
+def problems(name: str, definition: str | None, value: Any) -> list[str]:
     """Readable rule failures of `value`, one line for each. Empty when it is valid.
 
     Each line names the field, the rule and its limit. It never echoes the value.
     """
     if not _json_value(value):
         return ["the value is not JSON data."]
+    from blockether.vis._binding import current
+
+    binding = current.get()
+    if binding is not None and binding.flavor == "host":
+        if name not in _SCHEMA_NAMES:
+            raise ValueError("unknown contract schema")
+        return list(
+            cast("HostBackend", binding.backend).contract_problems(
+                name, definition, value
+            )
+        )
+    return _local_problems(name, definition, value)
+
+
+def _local_problems(name: str, definition: str | None, value: Any) -> list[str]:
     errors = _validator(name, definition).iter_errors(value)
     return [
         _problem(error)
@@ -322,7 +343,7 @@ def problems(name: str, definition: str, value: Any) -> list[str]:
 _T = TypeVar("_T")
 
 
-def validate(name: str, definition: str, value: _T) -> _T:
+def validate(name: str, definition: str | None, value: _T) -> _T:
     """Validate portable JSON data, returning it or raising a payload-free ValueError.
 
     The error names each failed field, rule and limit, never the value. Schemas
@@ -336,7 +357,8 @@ def validate(name: str, definition: str, value: _T) -> _T:
     if found:
         detail = " ".join(problem for problem in found if problem)
         raise ValueError(
-            f"invalid {name}.{definition} contract" + (f": {detail}" if detail else "")
+            f"invalid {name + '.' + definition if definition is not None else name} contract"
+            + (f": {detail}" if detail else "")
         )
     return value
 

@@ -109,6 +109,217 @@ A Task cancellation can return `requested: false` with a reason of `already_ende
 `/v1/sessions/<session-id>/tasks/<task-id>/acknowledge`. The gateway removes the Task from the list
 and keeps its result for a limited number of recent Tasks.
 
+## Python response types
+
+Import response types from `blockether.vis.types`. Use these names in annotations for data that your program reads.
+The [OpenAPI document](#get-the-openapi-document) gives the fields of each gateway response.
+A type name does not send a request. For typed operations, use the feature API pages.
+
+### SDK handles and records
+
+- `types.CouncilWatch`, `types.Subagent`, `types.SubagentRecord`, and `types.SubagentTask` describe managed work.
+- `types.JobEvent`, `types.StreamOptions`, and `types.SessionStreamOptions` describe streams and their options.
+- `types.Query` describes route query values. `types.SessionOptions` describes session creation options.
+- `types.SessionModel` describes the model of the next turn.
+- `types.SoundPreset` and `types.SoundSettings` describe machine sound settings.
+- `types.OutputAttempt` and `types.OutputProblem` describe structured answer errors.
+- `types.ViewJournalEvent` describes an open, patch, or close event in the session stream.
+- `types.InputViewRecord`, `types.LiveViewRecord`, `types.InputResult`, `types.LiveResult`, `types.LivePatch`, and
+  `types.ViewSnapshot` describe fields in a journal event. `ui.ViewEvent` describes a human action.
+
+### Agents and Council
+
+`types.AgentNote`, `types.AgentRecords`, `types.AgentSpawned`, `types.AgentTimeline`,
+`types.AgentsAgent`, `types.AgentsAgentBudgetRequest`, `types.AgentsAgentFilesRequest`,
+`types.AgentsAgentRunsItem`, `types.AgentsFileRules`, `types.AgentsFiles`,
+`types.AgentsModelPair`, `types.AgentsRecord`, `types.AgentsRecordBudgetRequest`,
+`types.AgentsRecordError`, `types.AgentsRecordFilesRequest`, `types.AgentsRecordMessagesItem`,
+`types.AgentsRecords`, `types.AgentsRole`.
+
+`types.AgentsRoute`, `types.AgentsSubagentTask`, `types.AgentsSubagentTasks`,
+`types.AgentsTeamClock`, `types.AgentsTimeline`, `types.AgentsTimelineItemsItem`,
+`types.CouncilBinding`, `types.CouncilCursor`, `types.CouncilEntryId`, `types.CouncilEntryPage`,
+`types.CouncilEntryRecord`, `types.CouncilMemberRecord`, `types.CouncilMembers`,
+`types.CouncilReadiness`, `types.CouncilReadinessRequestsItem`, `types.CouncilReplyState`,
+`types.CouncilSourceRef`, `types.CouncilSourceRefScope`.
+
+`types.CouncilThreadPage`, `types.CouncilThreadRecord`, `types.CouncilWatchTask`,
+`types.SubagentTasks`, `types.TeamChange`.
+
+### Automations
+
+`types.AutomationsAutomation`, `types.AutomationsAutomationDeleted`,
+`types.AutomationsAutomationId`, `types.AutomationsAutomationList`,
+`types.AutomationsAutomationOwner`, `types.AutomationsCallback`, `types.AutomationsCronTrigger`,
+`types.AutomationsDeleted`, `types.AutomationsDelivery`, `types.AutomationsEveryTrigger`,
+`types.AutomationsExtensionAutomationKey`, `types.AutomationsList`, `types.AutomationsModelPin`,
+`types.AutomationsName`, `types.AutomationsNewTarget`, `types.AutomationsOnceTrigger`,
+`types.AutomationsPersistentTarget`, `types.AutomationsPrompt`.
+
+`types.AutomationsRun`, `types.AutomationsRunEventType`, `types.AutomationsRunList`,
+`types.AutomationsRunStatus`, `types.AutomationsRunTriggerKind`,
+`types.AutomationsSecretCreated`, `types.AutomationsSecretsState`,
+`types.AutomationsSessionTarget`, `types.AutomationsTarget`, `types.AutomationsTemporaryTarget`,
+`types.AutomationsTimestamp`, `types.AutomationsTrigger`, `types.AutomationsWebhookEndpoint`,
+`types.AutomationsWebhookResult`, `types.AutomationsWebhookTrigger`.
+
+### Configuration and providers
+
+`types.ConfigMachineName`, `types.ExtensionReload`, `types.ExtensionReloadScopesItem`,
+`types.ExtensionsReloadedData`, `types.MachineOrder`, `types.ModelsCatalog`,
+`types.ModelsCatalogProvidersItem`, `types.Project`, `types.ProjectList`,
+`types.ProjectOverview`, `types.ProjectOverviewProjectsItem`, `types.ProjectSessionsMoved`,
+`types.ProviderAuth`, `types.ProviderAuthVariant1`, `types.ProviderAuthVariant2`,
+`types.ProviderLimitRow`, `types.ProviderLimits`, `types.ProviderLimitsChangedData`.
+
+`types.ProviderModels`, `types.ProviderPresets`, `types.ProviderReport`,
+`types.ProviderReportDynamic`, `types.ProviderReportError`, `types.ProviderReportStatic`,
+`types.ProviderResetCredits`, `types.ProviderResetOutcome`, `types.ProviderRetryData`,
+`types.ProviderStatus`, `types.ProviderStatusStatus`, `types.ProviderWindow`,
+`types.RouterFleet`, `types.RouterPatch`, `types.RouterSelection`, `types.Setting`,
+`types.SettingDecidedIn`, `types.SettingOverriddenBy`.
+
+`types.SettingPreviewResult`, `types.SettingValue`, `types.Settings`,
+`types.SettingsChangedData`, `types.SettingsExtension`, `types.SettingsGroupsItem`,
+`types.SettingsProjectExtensions`, `types.SettingsTarget`, `types.ToggleScope`.
+
+### Connection and status
+
+`types.Capabilities`, `types.ClientCalls`, `types.ClientCallsCallsItem`, `types.ClientLease`,
+`types.ClientLeaseExtensions`, `types.ClientRelease`, `types.GatewayDrain`,
+`types.GatewayStatus`, `types.GatewayStop`, `types.Handshake`, `types.Health`,
+`types.OpenapiDocument`, `types.ProtocolCompatibility`, `types.ProtocolInfo`.
+
+`Client.gateway(url, name=...)` and `AsyncClient.gateway(url, name=...)` set the SDK owner name.
+Operations such as `state.set` use this name when no extension owns the call.
+
+`Client.proxy()` and `await AsyncClient.proxy()` return `types.GatewayProxy` when the gateway has a forward proxy.
+They return `None` when it is disabled. Use `proxy.proxy_for(link)` to select the proxy for each request.
+Do not log the value. The URL contains the gateway token.
+
+### Evaluation and decisions
+
+`types.DecisionAlias`, `types.DecisionAnswer`, `types.DecisionAnswerRouting`,
+`types.DecisionJob`, `types.DecisionModel`, `types.DecisionModels`,
+`types.DecisionModelsModelsItem`, `types.EvalsAgreement`, `types.EvalsBenchReport`,
+`types.EvalsCaseChange`, `types.EvalsCaseComparison`, `types.EvalsDiagnosis`,
+`types.EvalsFinding`, `types.EvalsLeaderboard`, `types.EvalsLeaderboardRow`,
+`types.EvalsOutcomeCount`, `types.EvalsRouteTest`, `types.EvalsTaskNote`.
+
+`types.EvalsVisStanding`.
+
+### Files and output
+
+`types.ActivityPage`, `types.ActivityReceipt`, `types.AttachmentLink`,
+`types.BlockActivityData`, `types.BlockOutputData`, `types.BlockPreviewData`,
+`types.BlockStartedData`, `types.ContentBlock`, `types.ContentBlockCompletedData`,
+`types.ContentBlockDeltaData`, `types.ContentBlockStartedData`, `types.ContentBlockVariant1`,
+`types.ContentBlockVariant10`, `types.ContentBlockVariant11`, `types.ContentBlockVariant2`,
+`types.ContentBlockVariant3`, `types.ContentBlockVariant4`, `types.ContentBlockVariant5`.
+
+`types.ContentBlockVariant6`, `types.ContentBlockVariant7`, `types.ContentBlockVariant8`,
+`types.ContentBlockVariant9`, `types.ContentContent`, `types.FilePreview`,
+`types.FilePreviewVariant1`, `types.FilePreviewVariant2`, `types.FilePreviewVariant3`,
+`types.FilePreviewVariant4`, `types.FsEntry`, `types.FsListing`, `types.PreviewImageBytes`,
+`types.Upload`.
+
+### Networks and branding
+
+`types.McpAuthCancelled`, `types.McpAuthFlow`, `types.McpDeleted`, `types.McpServer`,
+`types.McpServers`, `types.McpTest`, `types.McpTestToolsItem`, `types.McpTokenStatus`,
+`types.Proxy`, `types.WebBrand`, `types.WebBrandHref`, `types.WebBrandLink`,
+`types.WebBrandTheme`, `types.WebLaunch`, `types.WebLaunchGrant`.
+
+### Sessions, turns, and tasks
+
+`types.IterationCompletedData`, `types.IterationErrorData`, `types.QueuePausedData`,
+`types.QueuePausedMarker`, `types.QueueResumedData`, `types.QueueSendNow`,
+`types.QueueSendNowSkippedItem`, `types.SessionAgent`, `types.SessionAgentNameUpdatedData`,
+`types.SessionAlert`, `types.SessionArchive`, `types.SessionArtifacts`, `types.SessionAtif`,
+`types.SessionAtifAgent`, `types.SessionAtifFinalMetrics`, `types.SessionAtifStepsItem`,
+`types.SessionBlock`, `types.SessionContext`.
+
+`types.SessionCreated`, `types.SessionCreatedData`, `types.SessionDeletedData`,
+`types.SessionEvent`, `types.SessionEventType`, `types.SessionEvents`, `types.SessionForkTurns`,
+`types.SessionForkTurnsTurnsItem`, `types.SessionFsOpen`, `types.SessionGoal`,
+`types.SessionGoalUpdatedData`, `types.SessionGroupDeleted`, `types.SessionGroupPage`,
+`types.SessionGroupRecord`, `types.SessionInspect`, `types.SessionInspectChildrenItem`,
+`types.SessionInspectCouncil`, `types.SessionInspectCoverage`.
+
+`types.SessionInspectCurrentTurn1`, `types.SessionInspectCurrentTurn1Cost`,
+`types.SessionInspectCurrentTurn1Iteration`, `types.SessionInspectMatchesItem`,
+`types.SessionInspectSearch`, `types.SessionInspectSession`,
+`types.SessionInspectSessionForkedFrom`, `types.SessionInspectTranscript`,
+`types.SessionInspectTurn`, `types.SessionInspectTurnIterationsItem`,
+`types.SessionInspectTurnsItem`, `types.SessionList`, `types.SessionMatch`,
+`types.SessionMatchHitsItem`, `types.SessionModelPair`, `types.SessionModelRecord`,
+`types.SessionModelUpdatedData`, `types.SessionOrigin`.
+
+`types.SessionOriginVariant2`, `types.SessionRead`, `types.SessionRecord`,
+`types.SessionResourceLogs`, `types.SessionResourceStop`, `types.SessionResources`,
+`types.SessionSearch`, `types.SessionSeq`, `types.SessionSlashes`,
+`types.SessionSlashesCommandsItem`, `types.SessionStatusData`, `types.SessionSuggestions`,
+`types.SessionTeam`, `types.SessionTeamUpdatedData`, `types.SessionTitleUpdatedData`,
+`types.SessionUsage`, `types.SessionUsageUsage`, `types.SessionUsageUsageExtensions`.
+
+`types.SessionUsageUsageSubagents`, `types.SessionWorkspace`, `types.SessionWorkspaceBranches`,
+`types.SessionWrapped`, `types.Task`, `types.TaskAcknowledgement`, `types.TaskCancel`,
+`types.TaskEndedData`, `types.TaskKind`, `types.TaskList`, `types.TaskOrigin`,
+`types.TaskStartedData`, `types.TaskState`, `types.TaskStatus`, `types.TaskUpdatedData`,
+`types.Transcript`, `types.TranscriptRecord`, `types.TranscriptTurnsItem`.
+
+`types.TurnAttachments`, `types.TurnCancel`, `types.TurnCancelRefusal`,
+`types.TurnCancelSuccess`, `types.TurnCancelledData`, `types.TurnCompletedData`,
+`types.TurnCost`, `types.TurnCouncil`, `types.TurnCouncilEntry`,
+`types.TurnExecutionTerminalStatus`, `types.TurnFailedData`, `types.TurnInputData`,
+`types.TurnInputDataMessagesItem`, `types.TurnList`, `types.TurnOpenStatus`,
+`types.TurnProgressData`, `types.TurnProgressDataExtensionWait`,
+`types.TurnProgressDataTranscription`.
+
+`types.TurnQueueStep`, `types.TurnQueuedData`, `types.TurnQueuedDeletedData`,
+`types.TurnQueuedDrainedData`, `types.TurnQueuedSentData`, `types.TurnQueuedUpdatedData`,
+`types.TurnRecord`, `types.TurnSettledStatus`, `types.TurnStartedData`, `types.TurnTokens`,
+`types.TurnTrace`.
+
+### Shared values
+
+`types.Answer`, `types.CommonNonBlankString`, `types.CommonSnakeCaseId`, `types.CursorPage`,
+`types.EmptyObject`, `types.Forgotten`, `types.Items`, `types.JSONValue`, `types.PythonRuntime`,
+`types.Removed`, `types.ShellResult`, `types.SlashResult`.
+
+### Signals and errors
+
+`types.ContextUpdatedData`, `types.EventElidedData`, `types.JobElidedPayload`,
+`types.JobEventPayload`, `types.NotificationData`, `types.Signal`, `types.SubscriptionReady`,
+`types.SubscriptionReadyData`.
+
+### Speech and devices
+
+`types.DeviceRegistered`, `types.DeviceTest`, `types.Devices`, `types.SpeechAudio`,
+`types.SpeechCommittedData`, `types.SpeechInvalidatedData`, `types.SpeechVoice`,
+`types.SpeechVoiceLabel`, `types.SpeechVoices`, `types.VoiceAdmissionData`,
+`types.VoiceInputOverflowData`, `types.VoiceJob`, `types.VoiceLiveCapabilities`,
+`types.VoiceLiveCapabilitiesEngines`, `types.VoiceLiveCapabilitiesEnginesAsr`,
+`types.VoiceLiveCapabilitiesEnginesTts`, `types.VoiceLiveCapabilitiesProfile`,
+`types.VoiceLiveClosed`.
+
+`types.VoiceLiveLimits`, `types.VoiceLiveReceipt`, `types.VoiceLiveSnapshot`,
+`types.VoiceLiveStart`, `types.VoiceModel`, `types.VoicePlaybackData`, `types.VoiceSpeechData`,
+`types.VoiceSpeechText`, `types.VoiceState`, `types.VoiceUtteranceData`.
+
+### Views and input
+
+`types.AppDoorAnswer`, `types.AppList`, `types.AppView`, `types.AppViewVariant1`,
+`types.AppViewVariant2`, `types.Keybinding`, `types.KeybindingList`,
+`types.KeybindingRunResult`, `types.McpAppRpcAnswer`, `types.ViewAppIcon`,
+`types.ViewCloseData`, `types.ViewLog`, `types.ViewOpenData`, `types.ViewOutcome`,
+`types.ViewPatchData`, `types.ViewPatchSplice`, `types.ViewRequests`, `types.ViewStringEdit`.
+
+`types.ViewViewDelta`, `types.ViewViewDeltaPatch`, `types.ViewViewDeltaPatchOpsItem`,
+`types.ViewWatchAwaitBatchReply`, `types.ViewWatchAwaitBatchReplyVariantItem1`,
+`types.ViewWatchAwaitBatchReplyVariantItem2`, `types.ViewWatchAwaitBatchReplyVariantItem2Value`,
+`types.ViewWatchAwaitBatchReplyVariantItem3`.
+
 ## See also
 
 - For the same gateway with typed Python calls, read [Python SDK](python-sdk.md).

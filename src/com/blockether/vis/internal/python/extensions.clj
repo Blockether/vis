@@ -21,7 +21,7 @@
 
    The model can call an extension TOOL through the ordinary host wrapper, envelope-
    checked like any tool, but cannot choose the trusted identity or evaluate code in
-   the extension namespace. The `blockether.vis.extension` API exposes host capabilities;
+   the extension namespace. The `blockether.vis` API exposes host capabilities;
    only sealed data crosses the boundary, never live Python or host objects.
    Startup, reload and calls with no owning session use the shared registration worker.
 
@@ -47,11 +47,13 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
+            [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.extension.aggregate :as aggregate]
             [com.blockether.vis.internal.bus :as bus]
+            [com.blockether.vis.contract.document :as contract-document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.internal.gateway.runtime :as gateway-runtime]
@@ -83,13 +85,8 @@
 
 (set! *warn-on-reflection* true)
 
-;; The `blockether.vis.extension` Python module (bootstrap source)
-;;
-;; Executed in each extension session BEFORE the extension file. Builds a
-;; real `blockether.vis.extension` module (registered in `sys.modules`, so `import blockether.vis.extension as vis` works)
-;; whose functions live in the module's own namespace — the extension
-;; file's globals stay clean. Host callbacks (`__vis_host_*`, installed as
-;; session globals before this runs) are handed in through the module dict.
+;; The worker shares one SDK module. Each extension namespace holds its own
+;; host doors and sets the SDK binding before it runs any extension code.
 
 (defn- python-string-literal
   "Encode source as a Python string literal. JSON string syntax is almost the same,
@@ -109,46 +106,6 @@
     (slurp url)
     (throw (ex-info (str "python source missing from the classpath: " path)
                     {:type ::missing-python-source :path path}))))
-
-(def ^:private stale-sdk-modules-python
-  "Drop shared packages that still hold the SDK module of an older context.
-
-   A package outside the snapshot keeps the SDK module of the context that imported it first.
-   Drop each package family that holds an older SDK object, directly or through another
-   dropped module. Runs after the snapshot preamble, which binds `__vis_pathsys__`,
-   `__vis_pathos__` and `__vis_package_paths__`."
-  "import types as __vis_types__, sysconfig as __vis_sysconfig__
-__vis_std__ = __vis_sysconfig__.get_paths()['stdlib']
-__vis_shims__ = __vis_pathos__.path.dirname(__vis_package_paths__.__file__)
-__vis_bound__ = {'blockether.vis.extension'}
-__vis_open__ = [(__vis_n__, __vis_m__) for __vis_n__, __vis_m__
-                in list(__vis_pathsys__.modules.items())
-                if isinstance(__vis_m__, __vis_types__.ModuleType)
-                and not __vis_n__.startswith('blockether.') and __vis_n__ != '__main__'
-                and '__vis_ext_dir__' not in __vis_m__.__dict__
-                and not (__vis_m__.__dict__.get('__file__') or __vis_std__)
-                    .startswith((__vis_std__, __vis_shims__))]
-def __vis_owner__(v):
-    if isinstance(v, __vis_types__.ModuleType):
-        return v.__dict__.get('__name__')
-    if isinstance(v, type):
-        return v.__dict__.get('__module__')
-    if isinstance(v, __vis_types__.FunctionType):
-        return v.__module__
-    return type(v).__dict__.get('__module__')
-__vis_more__ = True
-while __vis_more__:
-    __vis_more__ = False
-    for __vis_n__, __vis_m__ in __vis_open__:
-        if __vis_n__ not in __vis_bound__ and any(
-                __vis_owner__(v) in __vis_bound__ for v in list(__vis_m__.__dict__.values())):
-            __vis_bound__.add(__vis_n__)
-            __vis_more__ = True
-__vis_tops__ = {__vis_n__.partition('.')[0] for __vis_n__ in __vis_bound__} - {'blockether'}
-for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
-                     if __vis_n__.partition('.')[0] in __vis_tops__]:
-    __vis_pathsys__.modules.pop(__vis_name__, None)
-")
 
 ;; Marshalling helpers
 
@@ -705,7 +662,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
 (defn- char-count ^long [^String s] (.codePointCount s 0 (.length s)))
 
 (defn- sdk-notice
-  "The notice of one `vis.notice` call. An unknown level shows as info. A title, id
+  "The notice of one `vis.notify` call. An unknown level shows as info. A title, id
    or duration outside the `notification_payload` bounds throws, so the caller sees it."
   [text level title duration-ms notice-id]
   (let [{:keys [title-max-chars notice-id-max-chars] [low high] :duration-ms}
@@ -723,15 +680,15 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                 not-empty)]
 
     (when (and title (> (char-count title) (long title-max-chars)))
-      (throw (ex-info (str "vis.notice: title is longer than " title-max-chars " characters")
+      (throw (ex-info (str "vis.notify: title is longer than " title-max-chars " characters")
                       {:error :notify-title :max title-max-chars})))
     (when (and notice-id (> (char-count notice-id) (long notice-id-max-chars)))
       (throw (ex-info
-               (str "vis.notice: notice_id is longer than " notice-id-max-chars " characters")
+               (str "vis.notify: notice_id is longer than " notice-id-max-chars " characters")
                {:error :notify-notice-id :max notice-id-max-chars})))
     (when (and (some? duration-ms)
                (not (and (integer? duration-ms) (<= (long low) (long duration-ms) (long high)))))
-      (throw (ex-info (str "vis.notice: duration_ms must be an integer from " low " to " high)
+      (throw (ex-info (str "vis.notify: duration_ms must be an integer from " low " to " high)
                       {:error :notify-duration :duration-ms duration-ms})))
     (cond-> {:text (str text) :level (get notify-levels (str level) :info)}
       title
@@ -744,7 +701,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
       (assoc :notice-id notice-id))))
 
 (defn- notice-scope
-  "The scope of one `vis.notice` call. Without a scope, a call with a session is a session
+  "The scope of one `vis.notify` call. Without a scope, a call with a session is a session
    notice and a call without one is global. A session scope without a session throws."
   [scope session-id]
   (let [scope (some-> scope
@@ -753,17 +710,17 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     (cond
       (nil? scope) (if session-id "session" "global")
       (not (contains? gateway-contract/notification-scopes scope))
-      (throw (ex-info (str "vis.notice: scope must be one of "
+      (throw (ex-info (str "vis.notify: scope must be one of "
                            (str/join ", " (sort gateway-contract/notification-scopes)))
                       {:error :notify-scope :scope scope}))
       (and (= "session" scope) (nil? session-id))
       (throw
         (ex-info
-          "vis.notice: scope=\"session\" needs a session; use scope=\"global\" outside a session"
+          "vis.notify: scope=\"session\" needs a session; use scope=\"global\" outside a session"
           {:error :notify-scope :scope scope}))
       :else scope)))
 
-;; Notification listeners — fired for each `vis.notice`. The gateway sends the notice to every
+;; Notification listeners — fired for each `vis.notify`. The gateway sends the notice to every
 ;; client of its session, or of every open session when no session is bound.
 (defonce ^:private notification-listeners (atom {}))
 
@@ -785,6 +742,16 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
            (tel/log! {:level :warn
                       :id ::notification-listener-failed
                       :data {:listener id :error (ex-message t)}})))))
+
+(defn sdk-notify!
+  "Publish the notification of an SDK caller."
+  [owner session-id {:strs [text level title duration_ms notice_id scope]}]
+  (let [notice (sdk-notice text level title duration_ms notice_id)
+        scope (notice-scope scope session-id)]
+    (notifications/notify! (:text notice) :level (:level notice))
+    (announce-notification! (assoc notice :scope scope :extension owner
+                                  :session-id (when (= "session" scope) session-id))))
+  nil)
 
 (def ^:private ^:dynamic *suspended-contexts*
   "Contexts whose Python waits in a `vis.tools` call further up this call chain.
@@ -984,7 +951,51 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    [:delete "/v1/voice/jobs/:job-id"] [:vis.voice.cancel "Cancel transcription" false]
    [:post "/v1/voice/model"] [:vis.voice.prepare "Prepare transcription model" true]
    [:delete "/v1/sessions/:sid/turns/:tid"] [:vis.turn.delete "Delete turn" false]
-   [:post "/v1/sessions/:sid/turns/:tid/cancel"] [:vis.turn.cancel "Cancel turn" false]})
+   [:post "/v1/sessions/:sid/turns/:tid/cancel"] [:vis.turn.cancel "Cancel turn" false]
+   [:delete "/v1/sessions/:sid/views/input/:view-id"] [:vis.hitl.cancel "Cancel hitl" false]
+   [:post "/v1/sessions/:sid/shells"] [:vis.shell.start "Start shell" false]
+   [:post "/v1/sessions/:sid/shells/:shell-id/input"] [:vis.shell.type "Type shell" false]
+   [:post "/v1/sessions/:sid/shells/:shell-id/stop"] [:vis.shell.stop "Stop shell" false]
+   [:post "/v1/sessions/:sid/fs/actions/read"] [:vis.fs.read "Read fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/read_text"] [:vis.fs.read_text "Read text fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/write"] [:vis.fs.write "Write fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/list"] [:vis.fs.list "List fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/copy"] [:vis.fs.copy "Copy fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/move"] [:vis.fs.move "Move fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/remove"] [:vis.fs.remove "Remove fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/mkdir"] [:vis.fs.mkdir "Mkdir fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/stat"] [:vis.fs.stat "Stat fs" false]
+   [:post "/v1/sessions/:sid/fs/actions/exists"] [:vis.fs.exists "Exists fs" false]
+   [:put "/v1/state/:owner/:key"] [:vis.state.set "Set state" false]
+   [:delete "/v1/state/:owner/:key"] [:vis.state.delete "Delete state" false]
+   [:post "/v1/state/:owner/actions/clear"] [:vis.state.clear "Clear state" false]
+   [:post "/v1/state/:owner/actions/update"] [:vis.state.update "Update state" false]
+   [:post "/v1/state/:owner/actions/pop"] [:vis.state.pop "Pop state" false]
+   [:post "/v1/secrets/:name/reveal"] [:vis.secrets.reveal "Reveal secrets" false]
+   [:delete "/v1/secrets/:name/cache"] [:vis.secrets.forget "Forget secrets" false]
+   [:post "/v1/notifications"] [:vis.notify.show "Show notify" false]
+   [:post "/v1/apps"] [:vis.view.app-open "App open view" false]
+   [:patch "/v1/apps/:view-id"] [:vis.view.app-update "App update view" false]
+   [:delete "/v1/apps/:view-id"] [:vis.view.app-close "App close view" false]
+   [:post "/v1/apps/:view-id/actions"] [:vis.view.app-action "App action view" false]
+   [:post "/v1/apps/:view-id/close"] [:vis.view.app-close "Close app" false]
+   [:post "/v1/apps/:view-id/reply"] [:vis.view.app-reply "Reply in app" false]
+   [:post "/v1/apps/:view-id/submission"] [:vis.view.app-submission "Read app submission" false]
+   [:post "/v1/apps/:view-id/archive"] [:vis.view.app-archive "Archive app" false]
+   [:post "/v1/apps/:view-id/validated"] [:vis.view.app-validated "Validate app input" false]
+   [:post "/v1/events"] [:vis.events.publish "Publish events" false]
+   [:post "/v1/events/subscriptions"] [:vis.events.subscribe "Subscribe events" false]
+   [:delete "/v1/events/subscriptions/:subscription-id"] [:vis.events.unsubscribe "Unsubscribe events" false]
+   [:post "/v1/sessions/:sid/views/:view-id/actions"] [:vis.view.action "Action view" false]
+   [:post "/v1/sessions/:sid/views/input"] [:vis.hitl.ask "Ask hitl" false]
+   [:post "/v1/sessions/:sid/views/live"] [:vis.view.open "Open view" false]
+   [:patch "/v1/sessions/:sid/views/live/:view-id"] [:vis.view.update "Update view" false]
+   [:delete "/v1/sessions/:sid/views/live/:view-id"] [:vis.view.close "Close view" false]
+   [:post "/v1/sessions/:sid/views/live/:view-id/close"] [:vis.view.close "Close view" false]
+   [:post "/v1/sessions/:sid/views/live/:view-id/reply"] [:vis.view.reply "Reply in view" false]
+   [:post "/v1/sessions/:sid/views/live/:view-id/submission"] [:vis.view.submission "Read view submission" false]
+   [:post "/v1/sessions/:sid/views/live/:view-id/archive"] [:vis.view.archive "Archive view" false]
+   [:post "/v1/sessions/:sid/views/live/:view-id/validated"] [:vis.view.validated "Validate view input" false]})
 
 (defn- host-failure
   "The error message of a refused host `reply`, or nil for a success."
@@ -1053,6 +1064,9 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
      read?
      (= :get method)
 
+     owner-route?
+     (true? (get-in route [:operations method "sdk_owner"]))
+
      create?
      (and (= :post method) (= "/v1/sessions" (:path route)))
 
@@ -1087,6 +1101,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
           "forbidden-session"
           "A thread that the extension created can send turns only in sessions that the extension created")
         (and (not read?)
+             (not owner-route?)
              (nil? bound)
              (not sid)
              (not (and create? (not (str/blank? (str (get-in frame ["body" "root"])))))))
@@ -1094,14 +1109,16 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
           403
           "session-not-bound"
           "A change through the host needs a bound Vis session, or a new session with a root")
-        (and (not read?) sid (not (and db (host-may-change? db ext-name bound sid))))
+        (and (or (not read?) owner-route?) sid
+              (not (and db (host-may-change? db ext-name bound sid))))
         (host-refusal
           403
           "forbidden-session"
           "An extension can change only its session, its subagents and its own sessions")
         :else (exchange frame
                         (cond-> {}
-                          create?
+                           owner-route? (assoc :vis.host/owner ext-name :vis.host/session (some-> bound str))
+                           create?
                           (assoc :vis.host/origin
                             (cond-> {"kind" "extension" "extension" ext-name}
                               bound
@@ -1147,8 +1164,8 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
   (some-> (or (:session-id extension/*current-environment*) (:session-id bound-session))
           str))
 
-(defn ^:no-doc host-doors
-  "The `__vis_host_*` callables an extension context receives as `{name fn}`.
+(defn- host-sync-doors
+  "The synchronous `__vis_host_*` callables an extension context receives as `{name fn}`.
    The bootstrap and inert checker derive their members from these bindings.
 
    `label` is the file's name — used only for log context; durable state lives in
@@ -1220,11 +1237,21 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                 (and sid @host-exchange) (assoc-in ["__vis_shell_task__" "session_id"] sid)))
             value))
 
+        signal-streams (atom {})
+
         ;; #326: a project extension's setting is known only where its project runs.
         setting-root
         (fn []
           (if workspace/*workspace-root* (workspace/cwd-root) home-root))]
 
+    (put! g
+          "__vis_host_contract_problems__"
+          (fn [document definition payload]
+            (when-not (re-matches #"[a-z][a-z0-9_-]*" document)
+              (throw (ex-info "Unknown contract schema" {})))
+            (let [value (json/read-json payload :key-fn identity)
+                  errors (contract-document/explain-json document definition value)]
+              (if errors (contract-document/explain-lines errors value) []))))
     (put! g
           "__vis_host_setting_declaration__"
           (fn [spec]
@@ -1357,7 +1384,9 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
           (fn [frame]
             ;; One SDK exchange as JSON in and JSON out: `{status headers content}`.
             (wire/json-str
-              (host-request label bound-session (json/read-json (str frame) :key-fn identity)))))
+              (host-request (or (extension/current-extension-id) (context-extension-name sess label))
+                             bound-session
+                             (json/read-json (str frame) :key-fn identity)))))
     (put! g
           "__vis_host_call_env__"
           (fn []
@@ -1394,31 +1423,18 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
             (as-own-extension label state-keys*)))
     (put! g
           "__vis_host_log__"
-          (fn [level msg]
-            (let [lvl (get log-levels (str level) :info)]
-              (tel/log! {:level lvl :id ::extension-log :data {:extension label} :msg (str msg)}))
+          (fn [level msg & _]
+            (let [lvl (get log-levels (str level) :info)
+                  owner (or (extension/current-extension-id) (context-extension-name sess label))]
+              (tel/log! {:level lvl :id ::extension-log :data {:extension owner} :msg (str msg)}))
             nil))
     (put! g
           "__vis_host_notify__"
           (fn [text level title duration-ms notice-id scope]
-            (let [notice
-                  (sdk-notice text level title duration-ms notice-id)
-
-                  session-id
-                  (some-> (or (:session-id extension/*current-environment*)
-                              (:session-id bound-session))
-                          str)
-
-                  scope
-                  (notice-scope scope session-id)]
-
-              (notifications/notify! (:text notice) :level (:level notice))
-              (announce-notification! (assoc notice
-                                        :scope scope
-                                        :session-id (when (= "session" scope) session-id)
-                                        :extension (or (:ext/name extension/*current-extension*)
-                                                       label))))
-            nil))
+            (sdk-notify! (or (:ext/name extension/*current-extension*) label)
+                         (call-session bound-session)
+                         {"text" text "level" level "title" title "duration_ms" duration-ms
+                          "notice_id" notice-id "scope" scope})))
     (put! g
           "__vis_host_call_tool__"
           (fn [tool args kwargs]
@@ -1557,6 +1573,30 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                                          "scope" (get signal "scope")
                                          "published_at_ms" (get signal "published_at_ms")}]))))))))
               @id)))
+    (put! g "__vis_host_stream_open__"
+          (fn [path _ query]
+            (when-not (= path "/v1/events")
+              (throw (ex-info "Unknown extension event stream" {:path path})))
+            (let [owner (or (extension/current-extension-id) (context-extension-name sess label))
+                  queue (ArrayBlockingQueue. (int (:backlog gateway-contract/bus-limits)))
+                  id (bus/subscribe! {:owner owner :context sess :session (call-session bound-session)
+                                      :scope (get query "scope")}
+                                     (get query "topic")
+                                     (fn [signal] (.offer queue signal)))]
+              (swap! signal-streams assoc id {:owner owner :queue queue})
+              id)))
+    (put! g "__vis_host_stream_poll__"
+          (fn [id millis]
+            (when-let [^ArrayBlockingQueue queue (get-in @signal-streams [id :queue])]
+              (if-let [signal (.poll queue (long millis) TimeUnit/MILLISECONDS)]
+                [(assoc (dissoc signal "data") "data_json" (bus/data-json signal))]
+                []))))
+    (put! g "__vis_host_stream_close__"
+          (fn [id]
+            (let [[before _] (swap-vals! signal-streams dissoc id)]
+              (when-let [owner (get-in before [id :owner])]
+                (bus/unsubscribe! owner id)))
+            nil))
     (put! g
           "__vis_host_bus_unsubscribe__"
           (fn [id]
@@ -1593,9 +1633,42 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                                    (str/join ", " (sort (keys resolved)))
                                    " resolved")})
               (json/write-json-str resolved))))
+    (put! g
+          "__vis_host_has_attachment_store__"
+          #(boolean (or mpl-capture/*attachment-reader* mpl-capture/*attachment-sink*)))
     (doseq [[n f] (shim-attach/extension-host-doors)]
       (put! g n f))
     @g))
+
+(defn- with-async-doors
+  [doors]
+  (let [pending (atom {})]
+    (assoc doors
+        "__vis_host_async_start__"
+        (fn [member args]
+          (let [door (or (get doors (str "__vis_host_" member "__"))
+                         (throw (ex-info "Unknown extension host member" {:member member})))
+                id (task/call-id)
+                result (future (try {"value" (apply door args)}
+                                    (catch Exception ex {"error" (ex-message ex)})))]
+            (swap! pending assoc id result)
+            id))
+        "__vis_host_async_poll__"
+        (fn [id]
+          (when-let [result (get @pending id)]
+            (when (realized? result)
+              (swap! pending dissoc id)
+              @result)))
+        "__vis_host_async_cancel__"
+        (fn [id]
+          (let [[before _] (swap-vals! pending dissoc id)]
+            (when-let [result (get before id)] (future-cancel result)))
+          nil))))
+
+(defn ^:no-doc host-doors
+  "The sync and async doors of an extension context."
+  [sess label bound-env]
+  (with-async-doors (host-sync-doors sess label bound-env)))
 
 (defn ^:no-doc bind-host!
   "Install [[host-doors]] into `sess`, so the bootstrap finds every one of them
@@ -1612,14 +1685,13 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    callback fails the test at the boundary instead of publishing test work to a
    human channel and filing its record as a conversation artifact."
   [sess label]
-  (bind-host! sess label)
-  (python-host/install-sync-tools!
-    sess
-    {"__vis_host_live__"
-     (fn [& _]
-       (throw (ex-info "vis.views.open is not available while running tests; use an in-memory test host"
-                       {:type :vis/test-live-refused})))}
-    install-sync-tool-in!)
+  (let [refuse (fn [& _]
+                 (throw (ex-info "Live views are not available while running tests; use an in-memory test host"
+                                 {:type :vis/test-live-refused})))]
+    (python-host/install-sync-tools!
+      sess
+      (with-async-doors (assoc (host-sync-doors sess label nil) "__vis_host_live__" refuse))
+      install-sync-tool-in!))
   sess)
 
 (defn ^:no-doc host-member-names
@@ -1628,26 +1700,12 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
   (sort (keys (host-doors nil nil nil))))
 
 (def ^:no-doc bootstrap-python
-  "The `blockether.vis.extension` module bootstrap. Executed in each extension session BEFORE the
-   extension file: it builds a real `blockether.vis.extension` module (registered in `sys.modules`, so
-   `import blockether.vis.extension as vis` works) whose functions live in the module's own namespace, while
-   the extension file's globals stay clean. Host callbacks (`__vis_host_*`,
-   installed as session globals before this runs) are handed in through the
-   module dict.
-
-   TWO real `.py` files, assembled here and nowhere else. The BODY is the
-   distributable package `packages/vis-agent/src/blockether/vis/extension.py` — the very file
-   PyPI ships as `vis-agent`, so an author reads, lints and unit-tests the code
-   the sandbox runs — handed to the injector as the `_vis_body` literal, because
-   `exec` into a module dict is the one thing that keeps the API off the
-   extension's globals. The INJECTOR is `vis-host-python/extension_bootstrap.py`,
-   which also seals this session's Python callables so the host can hold them."
-  (str "_vis_body = " (python-string-literal (classpath-src "blockether/vis/extension.py"))
-        "\n_vis_door_names = " (json/write-json-str (vec (host-member-names)))
+  "Bind the shared SDK to this extension namespace and install its callback entry point."
+  (str "_vis_door_names = " (json/write-json-str (vec (host-member-names)))
        "\n" (classpath-src "vis-host-python/extension_bootstrap.py")))
 
 (defn ^:no-doc bind-inert-host!
-  "Install every host member as a REFUSAL, so the `blockether.vis.extension` module can be BUILT without
+  "Install every host member as a REFUSAL, so the `blockether.vis` module can be BUILT without
    any of it being usable.
 
    `vis-agent extension check` needs the real module -- it reads the builders and
@@ -1805,11 +1863,11 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
    into functions that the SDK does not evaluate, so `doc()` lost every type.
    The runtime owns the source module and closes it with its session."
   [source]
-  (str "__import__('vis_runtime').exec_module(globals(), 'extension', "
+  (str "__vis_load_extension__("
        "__import__('json').loads("
        (python-string-literal (json/write-json-str source))
-       "), __file__, flags=__import__('__future__').annotations.compiler_flag, "
-       "attributes={'__vis_ext_dir__': __vis_ext_dir__, **__import__('json').loads("
+       "), __file__, "
+       "{'__vis_ext_dir__': __vis_ext_dir__, **__import__('json').loads("
        (python-string-literal (json/write-json-str (python-runtime/version-globals)))
        ")})"))
 
@@ -1830,13 +1888,12 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
         {:ext {:ext/name label} :env (or bound-env {:workspace/root (workspace/cwd-root)})}
         (python-host/conveying
           ctx
-          ;; One worker holds every extension of a session. Drop each cached module that a
-          ;; top-level name of this snapshot provides, from this snapshot or another one. Each
-          ;; context has its own SDK module, and a cached helper module keeps the old one.
+          ;; Drop cached copies of packages that this extension supplies. Keep the shared SDK.
           (exec-in!
             ctx
             (str "import sys as __vis_pathsys__\n"
                  "import os as __vis_pathos__\n"
+                 "__vis_extension_label__ = " (python-string-literal label) "\n"
                  "__vis_ext_dir__ = "
                  (python-string-literal (.getCanonicalPath snap))
                  "\n"
@@ -1888,10 +1945,11 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                  "for __vis_name__, __vis_mod__ in list(__vis_pathsys__.modules.items()):\n"
                  "    __vis_file__ = getattr(__vis_mod__, '__file__', None) or ''\n"
                  "    if (__vis_file__ and __vis_name__.partition('.')[0] in __vis_tops__\n"
+                  "            and __vis_name__ != 'blockether'\n"
+                  "            and not __vis_name__.startswith('blockether.vis')\n"
                  "            and not __vis_pathos__.path.realpath(__vis_file__).startswith(\n"
                  "                __vis_site__ + __vis_pathos__.sep)):\n"
                  "        del __vis_pathsys__.modules[__vis_name__]\n"))
-          (exec-in! ctx stale-sdk-modules-python)
           (exec-in! ctx bootstrap-python)
           (exec-in! ctx (postponed-annotations-python source)))))
     (let [sealed (run-in ctx "__vis_registration__()")]
@@ -2575,7 +2633,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
                          "workspace_root" workspace_root
                          "project_root" project_root}])
 
-          ;; None shows nothing: the function tells the person with vis.notice.
+          ;; None shows nothing: the function tells the person with vis.notify.
           {:slash/keys [status title body]}
           (if (nil? res) {:slash/status :ok} (py-result->slash ext-name res))]
 
@@ -4655,12 +4713,10 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
     nil))
 
 (def ^:private spare-warmup-python
-  "Python that a spare extension worker runs before its first context: the imports of
-   the bootstrap and the SDK body, which also fills the code cache of `vis_code` (#407)."
-  (str "import asyncio, dataclasses, inspect, types\n"
-       "__import__('vis_sdk').install("
-       (python-string-literal (classpath-src "blockether/vis/extension.py"))
-       ")\n"))
+  "Import the SDK in a spare extension worker before its first context."
+  "import asyncio, dataclasses, inspect, types
+__import__('vis_sdk').load()
+")
 
 (defn- spare-packages
   "The package keys of the spares to keep: the one shared extension worker of a session,
@@ -4836,8 +4892,7 @@ for __vis_name__ in [__vis_n__ for __vis_n__, __vis_m__ in __vis_open__
      (try
        (let [reg (:registration initialized)]
          (when (nil? reg)
-           (throw (ex-info (str (.getName f)
-                                " never called vis.extension.register(vis.Extension(...))")
+           (throw (ex-info (str "No Extension in " (.getName f))
                            {:type ::no-registration :file path})))
          (let [metadata (:package-metadata frozen)
                spec (registration->spec ctx reg)

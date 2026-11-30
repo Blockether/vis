@@ -1,6 +1,6 @@
 """List and change issues of the board of the active project folder."""
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 from vis_board.app import CHANGED
 from vis_board.start import project_folder
@@ -9,7 +9,7 @@ from vis_board.store import Store, edit, matching, move
 
 def _store():
     """The board of the project. A linked worktree shares the board of its project."""
-    return Store(project_folder(vis.ctx.workspace.root()))
+    return Store(project_folder(vis.context.workspace_root()))
 
 
 def list_issues(
@@ -32,7 +32,7 @@ def list_issues(
 def _change(apply):
     store = _store()
     issue = store.change(apply)
-    vis.bus.publish(CHANGED, {"project": str(store.workspace)})
+    vis.events.publish(CHANGED, {"project": str(store.workspace)}, scope="global")
     return issue
 
 

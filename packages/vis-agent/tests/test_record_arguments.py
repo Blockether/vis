@@ -8,8 +8,8 @@ import types
 from dataclasses import dataclass, field
 from typing import Annotated, Optional
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis._symbols import _call_arguments
 
 
 @dataclass(frozen=True)
@@ -68,7 +68,7 @@ def count(summary: Summary) -> int:
 
 
 def rebuilt(fn, *args, **kwargs):
-    return vis._call_arguments(fn, list(args), kwargs)
+    return _call_arguments(fn, list(args), kwargs)
 
 
 def test_record_argument_is_rebuilt_positionally_and_by_keyword():
@@ -301,7 +301,7 @@ def test_unbindable_calls_and_unresolved_annotations_stay_as_they_arrived():
         pass
 
     args = [FIELDS, FIELDS]
-    assert vis._call_arguments(status, args, {}) == (args, {})
+    assert _call_arguments(status, args, {}) == (args, {})
     assert rebuilt(unknown, FIELDS)[0][0] is FIELDS
 
 
@@ -339,7 +339,7 @@ def test_reloaded_extension_rebuilds_its_current_classes(monkeypatch):
     exec(RELOADED, second)
     assert second["TriggerResult"] is not first.TriggerResult
 
-    args, _ = vis._call_arguments(
+    args, _ = _call_arguments(
         second["status"], [{"http_code": 201, "jobs": [{"number": 7}]}], {}
     )
     assert type(args[0]) is second["TriggerResult"]

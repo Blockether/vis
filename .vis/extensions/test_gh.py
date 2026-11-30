@@ -14,11 +14,12 @@ import json
 import pathlib
 import re
 from concurrent.futures import Future
+from contextlib import ExitStack
 from dataclasses import FrozenInstanceError
 
-import blockether.vis.extension as vis
 import gh
 import pytest
+from blockether import vis
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 # The view the goldens were captured under: the run's own workflow, title and event.
@@ -54,14 +55,70 @@ Recorder = vis.testing.LiveRecorder
 assert_tree = vis.testing.assert_tree
 
 
+class RecordedView:
+    """Collect the envelopes from each view of one watch."""
+
+    def __init__(self):
+        self.views = []
+        self.on_patch = None
+
+    def __getattr__(self, name):
+        return getattr(self.views[-1], name)
+
+    @property
+    def said(self):
+        if len(self.views) == 1:
+            return self.views[0].said
+        return [message for view in self.views for message in view.said]
+
+    def ops(self):
+        ops = [op for view in self.views for op in view.ops()]
+        for op in ops:
+            if op["op"] == "open":
+                op["view"].pop("placement", None)
+                op["view"].pop("key", None)
+                op.pop("adopt", None)
+                if op.get("validators") == []:
+                    op.pop("validators")
+        return ops
+
+    def picture(self):
+        picture = self.views[-1].picture()
+        picture.pop("placement", None)
+        picture.pop("key", None)
+        return picture
+
+
 @pytest.fixture
 def recorder(monkeypatch):
-    kept = Recorder(vis._host)
-    monkeypatch.setattr(vis, "_host", kept)
-    monkeypatch.setattr(gh, "FAST_TICK_S", 0.0)
-    monkeypatch.setattr(gh, "SLOW_TICK_S", 0.0)
-    monkeypatch.setattr(gh, "_wall_time", lambda: gh._timestamp("2026-08-18T14:20:47Z"))
-    return kept
+    kept = RecordedView()
+    open_view = vis.View.open
+    with ExitStack() as stack:
+        backend = stack.enter_context(vis.testing.LocalBackend())
+        stack.enter_context(backend.bind(session_id="gh-test"))
+
+        def opened(*args, **options):
+            view = open_view(*args, **options)
+            recorded = backend.live_view(view.id)
+            kept.views.append(recorded)
+            if kept.on_patch:
+                send = recorded.live
+
+                def live(payload, listener=None):
+                    if json.loads(payload).get("op") == "patch" and not recorded._test_stopped:
+                        recorded._test_stopped = True
+                        recorded.close(reason="interrupted", note=kept.on_patch[0])
+                    return send(payload, listener)
+
+                recorded._test_stopped = False
+                monkeypatch.setattr(recorded, "live", live)
+            return view
+
+        monkeypatch.setattr(vis.View, "open", opened)
+        monkeypatch.setattr(gh, "FAST_TICK_S", 0.0)
+        monkeypatch.setattr(gh, "SLOW_TICK_S", 0.0)
+        monkeypatch.setattr(gh, "_wall_time", lambda: gh._timestamp("2026-08-18T14:20:47Z"))
+        yield kept
 
 
 @pytest.fixture
@@ -370,7 +427,7 @@ def test_failed_job_ends_watch_on_the_poll_that_reports_it(recorder):
 def test_progress_keeps_known_counts_across_empty_polls(recorder):
     shape = gh.run_shape({"status": "pending", "jobs": []})
     progress = node({"nodes": gh.declared_nodes(shape)}, "progress")
-    with vis.views.open("Job progress", [progress], flush_ms=0) as view:
+    with vis.View.open("Job progress", progress, flush_ms=0) as view:
         for done, total in [(0, 0), (0, 2), (1, 3), (0, 0), (3, 3)]:
             after = dict(shape, done=done, total=total)
             gh.push_changes(view, shape, after)
@@ -641,7 +698,7 @@ def test_selection_switches_are_complete_and_reuse_published_logs(recorder):
     manual = None
     cache = {}
     asked = []
-    view = vis.views.open(TITLE, gh.declared_nodes(shape), description=DESCRIPTION)
+    view = vis.View.open(TITLE, *gh.declared_nodes(shape), description=DESCRIPTION)
 
     def switch(before, selected, current_manual, current_shown):
         recorder.select("jobs", [selected])
@@ -770,18 +827,7 @@ def test_the_ops_are_the_ones_the_engine_replays(watched):
 
 
 def test_a_stop_answers_the_picture_the_human_left(recorder):
-    class Stopping(Recorder):
-        """A human pressing stop between two polls: the view ends under the loop's feet."""
-
-        def live(self, envelope_json):
-            envelope = json.loads(envelope_json)
-            if envelope.get("op") == "patch" and not getattr(self, "stopped", False):
-                self.stopped = True
-                self.close(reason="interrupted")
-            return super().live(envelope_json)
-
-    stopping = Stopping(recorder)
-    vis._host = stopping
+    recorder.on_patch = (None,)
     polls = [fixture("run-mid.json"), fixture("run-final.json")]
     verdict = gh.watch(
         TITLE,
@@ -793,7 +839,7 @@ def test_a_stop_answers_the_picture_the_human_left(recorder):
     # Whatever ended it, the model is answered the same shape — here, the run half-done.
     assert verdict.ending == "interrupted"
     assert verdict.status == "in_progress"
-    picture = stopping.picture()
+    picture = recorder.picture()
     assert (
         node(picture, "run")["text"]
         == "tests · vis-agent + vis-contract (PyPI packages) failed"
@@ -802,18 +848,7 @@ def test_a_stop_answers_the_picture_the_human_left(recorder):
 
 
 def test_a_stop_answers_the_failure_the_run_already_had(recorder):
-    class Stopping(Recorder):
-        """A human pressing stop while one job of the matrix is still running."""
-
-        def live(self, envelope_json):
-            envelope = json.loads(envelope_json)
-            if envelope.get("op") == "patch" and not getattr(self, "stopped", False):
-                self.stopped = True
-                self.close(reason="interrupted", note="Continue")
-            return super().live(envelope_json)
-
-    stopping = Stopping(recorder)
-    vis._host = stopping
+    recorder.on_patch = ("Continue",)
     polls = [fixture("run-mid.json"), fixture("run-final.json")]
     asked = []
 
@@ -1236,6 +1271,17 @@ def test_a_replacement_that_cannot_be_opened_is_named_with_the_reason(monkeypatc
     assert result.error == "gh run view 32146699999 failed: HTTP 404: Not Found"
 
 
+class ShellDouble(Future):
+    def poll(self):
+        return self.result() if self.done() else None
+
+    def stop(self):
+        return self.cancel()
+
+    def wait(self, timeout=None):
+        return self.result(timeout=timeout)
+
+
 def test_capture_does_not_accept_partial_output_from_a_timed_out_process(monkeypatch):
     # Regression, session 9599187b-698c-4724-a8d5-286215fdc63f: a wait timeout
     # is not a successful CLI exit, and the owned process must not survive it.
@@ -1247,25 +1293,23 @@ def test_capture_does_not_accept_partial_output_from_a_timed_out_process(monkeyp
         path.write_text('{"status": "completed"}')
         output_paths.append(path)
 
-        process = Future()
+        process = ShellDouble()
         cancel = process.cancel
 
         def stop():
             operations.append("cancel")
             return cancel()
 
-        process.cancel = stop
+        def timed_wait(timeout):
+            operations.append("wait")
+            assert timeout == 1
+            raise TimeoutError
+
+        process.stop = stop
+        process.wait = timed_wait
         return process
 
-    native_wait = gh.wait
-
-    def timed_wait(handles, *, timeout):
-        operations.append("wait")
-        assert timeout == 1
-        return native_wait(handles, timeout=0)
-
-    monkeypatch.setattr(gh, "wait", timed_wait)
-    monkeypatch.setattr(vis.shells, "start", start)
+    monkeypatch.setattr(vis, "Shell", start)
     exit_code, text = gh._capture("gh run view 42 --json status", seconds=1)
 
     assert exit_code != 0
@@ -1279,7 +1323,7 @@ def test_stop_during_a_cli_request_releases_the_process_and_reports_it(
 ):
     operations = []
     requested_logs = []
-    process = Future()
+    process = ShellDouble()
     original_cancel = process.cancel
 
     def cancel():
@@ -1287,15 +1331,14 @@ def test_stop_during_a_cli_request_releases_the_process_and_reports_it(
         return original_cancel()
 
     process.cancel = cancel
-    native_wait = gh.wait
+    native_wait = gh._wait_for_view
 
-    def stop_during_wait(handles, **kwargs):
-        assert process in handles
+    def stop_during_wait(view, seconds):
         recorder.close(reason="interrupted", note="Stop watching")
-        return native_wait(handles, **kwargs)
+        return native_wait(view, seconds)
 
-    monkeypatch.setattr(gh, "wait", stop_during_wait)
-    monkeypatch.setattr(vis.shells, "start", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh, "_wait_for_view", stop_during_wait)
+    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
     polls = []
 
     def poll():
@@ -1329,7 +1372,7 @@ def test_stop_while_archiving_a_completed_run_returns_the_last_picture(recorder)
         requested.append(job_id)
         if len(requested) == 3:
             recorder.close(reason="interrupted", note="No more logs")
-            raise vis.Interrupted(
+            raise vis.errors.ViewClosed(
                 recorder.view_id, reason="interrupted", note="No more logs"
             )
         return [f"log for {job_id}"]
@@ -1347,14 +1390,14 @@ def test_stop_during_an_empty_run_nap_does_not_start_another_request(
     recorder, monkeypatch
 ):
     monkeypatch.setattr(gh, "FAST_TICK_S", 3.0)
-    native_wait = gh.wait
+    native_wait = gh._wait_for_view
     calls = []
 
-    def stop_during_wait(handles, **kwargs):
+    def stop_during_wait(view, seconds):
         recorder.close(reason="interrupted")
-        return native_wait(handles, **kwargs)
+        return native_wait(view, seconds)
 
-    monkeypatch.setattr(gh, "wait", stop_during_wait)
+    monkeypatch.setattr(gh, "_wait_for_view", stop_during_wait)
 
     def poll():
         calls.append("poll")
@@ -1379,18 +1422,18 @@ def test_cli_terminal_results_keep_the_exit_status(
 ):
     operations = []
 
-    process = Future()
+    process = ShellDouble()
     process.set_result({"status": "exited", "exit": exit_code})
-    native_wait = gh.wait
+    original_wait = process.wait
 
-    def observed_wait(handles, *, timeout):
+    def observed_wait(timeout):
         operations.append(timeout)
-        return native_wait(handles, timeout=timeout)
+        return original_wait(timeout)
 
-    monkeypatch.setattr(gh, "wait", observed_wait)
-    monkeypatch.setattr(vis.shells, "start", lambda *_args, **_options: process)
+    process.wait = observed_wait
+    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
     if watching:
-        with vis.views.open("CLI test", [vis.ui.status("state", "Running")]) as view:
+        with vis.View.open("CLI test", vis.ui.status("state", "Running")) as view:
             with gh._watch_commands(view):
                 result = gh._shell("gh run view 42")
     else:
@@ -1402,19 +1445,19 @@ def test_cli_terminal_results_keep_the_exit_status(
 
 def test_cli_deadline_is_not_extended_by_view_events(recorder, monkeypatch):
     now = [0.0]
-    native_wait = gh.wait
-    process = Future()
+    native_wait = gh._wait_for_view
+    process = ShellDouble()
 
-    def wait_with_changes(handles, *, timeout, return_when):
+    def wait_with_changes(view, timeout):
         now[0] += min(0.1, timeout)
         # A surface change wakes each wait but must not renew the CLI deadline.
         recorder.activate("go")
-        return native_wait(handles, timeout=1, return_when=return_when)
+        return native_wait(view, 1)
 
     monkeypatch.setattr(gh.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(gh, "wait", wait_with_changes)
-    monkeypatch.setattr(vis.shells, "start", lambda *_args, **_options: process)
-    with vis.views.open("CLI test", [vis.ui.button("go", "Go")]) as view:
+    monkeypatch.setattr(gh, "_wait_for_view", wait_with_changes)
+    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
+    with vis.View.open("CLI test", vis.ui.button("go", "Go")) as view:
         with gh._watch_commands(view):
             exit_code, text = gh._capture("gh run view 42", seconds=0.3)
     assert exit_code == 124
@@ -1424,15 +1467,10 @@ def test_cli_deadline_is_not_extended_by_view_events(recorder, monkeypatch):
     assert gh._watch_view.get() is None
 
 
-class _LoginProcess(dict, Future):
+class _LoginProcess:
     __hash__ = object.__hash__
 
     def __init__(self, output):
-        dict.__init__(self, status="running", exit=None, out="")
-        Future.__init__(self)
-        self.set_result(
-            {"status": "exited", "exit": 0, "out": "Authentication complete."}
-        )
         self.output = output
         self.sent = []
         self.stopped = False
@@ -1444,7 +1482,10 @@ class _LoginProcess(dict, Future):
         self.sent.append((text, is_enter))
         return self
 
-    def cancel(self):
+    def wait(self, timeout=None):
+        return {"status": "exited", "exit": 0, "out": "Authentication complete."}
+
+    def stop(self):
         self.stopped = True
         return True
 
@@ -1472,7 +1513,7 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
             return 0, "Logged in to github.com account operator"
         raise AssertionError(command)
 
-    def ask(title, fields, **options):
+    def ask(title, *fields, **options):
         asks.append((title, fields, options))
         return {"authorized": True}
 
@@ -1481,8 +1522,8 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
         return process
 
     monkeypatch.setattr(gh, "_capture", capture)
-    monkeypatch.setattr(gh.vis.shells, "start", start)
-    monkeypatch.setattr(gh.vis.views, "ask", ask)
+    monkeypatch.setattr(gh.vis, "Shell", start)
+    monkeypatch.setattr(gh.vis.hitl, "ask", ask)
 
     result = gh.gh.login()
 
@@ -1495,7 +1536,6 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
         "gh auth status --hostname github.com",
     ]
     assert started[0]["stdin"] == "tty"
-    assert started[0]["id"].startswith("gh-login-")
     assert started[0]["command"] == (
         "GH_BROWSER=true gh auth login --hostname github.com "
         "--git-protocol https --web --skip-ssh-key"
@@ -1522,7 +1562,7 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
 def test_login_returns_without_hitl_when_the_cli_is_already_authenticated(monkeypatch):
     monkeypatch.setattr(gh, "_capture", lambda command, seconds=120: (0, "signed in"))
     monkeypatch.setattr(
-        gh.vis.views,
+        gh.vis.hitl,
         "ask",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("unexpected HITL")
@@ -1551,8 +1591,8 @@ def test_cancelling_device_login_stops_the_waiting_process(monkeypatch):
             (0, "gh version 2") if command == "gh --version" else (1, "signed out")
         ),
     )
-    monkeypatch.setattr(gh.vis.shells, "start", lambda *_args, **_options: process)
-    monkeypatch.setattr(gh.vis.views, "ask", lambda *args, **kwargs: Cancelled())
+    monkeypatch.setattr(gh.vis, "Shell", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh.vis.hitl, "ask", lambda *args, **kwargs: Cancelled())
 
     with pytest.raises(gh.GhMissing, match="cancelled by the human"):
         gh.gh.login()
@@ -1654,20 +1694,20 @@ def test_a_tap_during_the_nap_is_answered_before_the_next_poll(recorder, monkeyp
     now = [0.0]
     slept = []
 
-    native_wait = gh.wait
+    native_wait = gh._wait_for_view
 
-    def wait_with_selection(handles, *, timeout, return_when):
+    def wait_with_selection(view, timeout):
         if not slept:
             now[0] += 0.1
             slept.append(0.1)
             recorder.select("jobs", [selected])
-            return native_wait(handles, timeout=1, return_when=return_when)
+            return native_wait(view, 1)
         now[0] += timeout
         slept.append(timeout)
-        return native_wait(handles, timeout=0, return_when=return_when)
+        return native_wait(view, 0)
 
-    monkeypatch.setattr(vis.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(gh, "wait", wait_with_selection)
+    monkeypatch.setattr(gh.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(gh, "_wait_for_view", wait_with_selection)
 
     def poll():
         events.append("poll")

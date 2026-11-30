@@ -4,7 +4,7 @@
    `clojure -M:vis` and the native-image build call `-main` through
    `:gen-class`. The commands live in `com.blockether.vis.internal.main`.
    Nothing under `com.blockether.vis.internal` requires this namespace.
-   Extensions use the Python SDK `blockether.vis.extension`."
+   Extensions use the Python SDK `blockether.vis`."
   (:gen-class)
   (:require [com.blockether.vis.internal.main :as binary]))
 

@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-import blockether.vis.extension as sdk
+from blockether import vis as sdk
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,7 +17,7 @@ class CreatedIssue:
 
 def search_activity(*, phase, result, **_):
     if phase == "success":
-        return sdk.ActivityPresentation(
+        return sdk.activity.ActivityPresentation(
             "Search GitHub issues", f"{len(result['matches'])} matches"
         )
     return None
@@ -25,12 +25,19 @@ def search_activity(*, phase, result, **_):
 
 def create_activity(*, phase, result, **_):
     if phase == "success":
-        return sdk.ActivityPresentation(
+        return sdk.activity.ActivityPresentation(
             "Create GitHub issue",
             f"Issue #{result.number}",
-            (sdk.ActivityText(result.url),),
+            (sdk.activity.ActivityText(result.url),),
         )
     return None
+
+
+ext = sdk.Extension(
+    name="issue-fixture",
+    description="Local issue-reporting fixture with separate GitHub and Jira tools.",
+    alias="issue_fixture",
+)
 
 
 class GitHubIssues:
@@ -45,8 +52,8 @@ class GitHubIssues:
         with self._ledger.open("a") as ledger:
             ledger.write(json.dumps(event, sort_keys=True) + "\n")
 
-    @sdk.extension.method(
-        activity=sdk.Activity(
+    @ext.method(
+        activity=sdk.activity.Activity(
             label="Search GitHub issues", show_start=False, render=search_activity
         )
     )
@@ -58,9 +65,9 @@ class GitHubIssues:
         self._record({"op": "find", "repo": repo.lower()})
         return {"matches": [self._created.url] if self._created else []}
 
-    @sdk.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=sdk.Activity(
+        activity=sdk.activity.Activity(
             label="Create GitHub issue", show_start=False, render=create_activity
         ),
     )
@@ -79,8 +86,8 @@ class GitHubIssues:
 
 
 class JiraIssues:
-    @sdk.extension.method(
-        activity=sdk.Activity(label="Search Jira issues", show_start=False)
+    @ext.method(
+        activity=sdk.activity.Activity(label="Search Jira issues", show_start=False)
     )
     def issue_find(self, project: str, query: str) -> dict[str, list[str]]:
         """Search a Jira project, not a GitHub repository. BLOCKETHER is not a project."""
@@ -89,14 +96,5 @@ class JiraIssues:
         )
 
 
-sdk.extension.register(
-    sdk.Extension(
-        name="issue-fixture",
-        description="Local issue-reporting fixture with separate GitHub and Jira tools.",
-        alias="issue_fixture",
-        symbols=[
-            sdk.Symbol(GitHubIssues(), name="vis"),
-            sdk.Symbol(JiraIssues(), name="jira"),
-        ],
-    )
-)
+ext.expose(GitHubIssues(), name='vis')
+ext.expose(JiraIssues(), name='jira')

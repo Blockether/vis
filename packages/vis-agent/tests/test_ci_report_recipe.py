@@ -7,8 +7,8 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import ModuleType
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import activity
 
 
 @pytest.fixture
@@ -19,9 +19,8 @@ def recipe(monkeypatch):
     )[1]
     module = ModuleType("ci_report_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, vis._registration["spec"]
+    return module, module.ext.to_declaration()
 
 
 def test_recipe_registers_a_typed_read_without_changing_the_report(recipe, tmp_path):
@@ -79,7 +78,7 @@ def test_recipe_activity_covers_running_failures_counts_and_empty_results(
 ):
     module, _ = recipe
     running = module.present_report(phase="start", args=(), kwargs={})
-    assert isinstance(running, vis.ActivityPresentation)
+    assert isinstance(running, activity.ActivityPresentation)
     assert running.headline == "Read CI report"
     assert running.summary == "Reading local test results"
     path = tmp_path / "report.json"
@@ -94,12 +93,12 @@ def test_recipe_activity_covers_running_failures_counts_and_empty_results(
         shown = module.present_report(phase="success", result=report)
         assert shown.headline == "Read CI report"
         assert shown.summary == expected
-        assert shown.content == (vis.ActivityText(f"Source: {path}"),)
+        assert shown.content == (activity.ActivityText(f"Source: {path}"),)
         assert (report.passed, report.failed) == (passed, failed)
     error = ValueError("failed must be a nonnegative integer")
     shown = module.present_report(phase="failure", error=error)
     assert shown.summary == "Could not read test results"
-    assert shown.content == (vis.ActivityText(f"ValueError: {error}"),)
+    assert shown.content == (activity.ActivityText(f"ValueError: {error}"),)
 
 
 def test_recipe_labels_long_error_excerpts_without_changing_the_exception(recipe):
@@ -108,6 +107,8 @@ def test_recipe_labels_long_error_excerpts_without_changing_the_exception(recipe
     error = RuntimeError(message)
     shown = module.present_report(phase="failure", error=error)
     assert shown.content == (
-        vis.ActivityText(("RuntimeError: " + message)[:1000] + "\n[Error excerpt]"),
+        activity.ActivityText(
+            ("RuntimeError: " + message)[:1000] + "\n[Error excerpt]"
+        ),
     )
     assert str(error) == message

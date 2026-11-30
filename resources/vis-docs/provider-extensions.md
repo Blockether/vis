@@ -1,7 +1,7 @@
 # Provider extensions
 
 A provider extension connects Vis to an LLM provider that needs a custom sign-in or its own
-model list. Register the provider with `vis.Provider`, and Vis offers its models next to the
+model list. Register the provider with `ext.provider`, and Vis offers its models next to the
 built-in providers.
 
 ## When to use
@@ -29,35 +29,36 @@ with a service that you are authorized to use.
 
 ```python
 import os
-import blockether.vis.extension as vis
+from blockether.vis import Extension
+from blockether.vis.providers import ProviderCredential, ProviderPreset, ProviderStatus
 
-
-def credential() -> vis.ProviderCredential | None:
-    token = os.environ.get("EXAMPLE_API_KEY")
-    return vis.ProviderCredential(token) if token else None
-
-
-def status() -> vis.ProviderStatus:
-    return vis.ProviderStatus(is_authenticated=bool(os.environ.get("EXAMPLE_API_KEY")),
-                              source="env-var")
-
-
-vis.extension.register(vis.Extension(
-    name="provider-example",
+ext = Extension(
+    "provider-example",
     description="An OpenAI-compatible provider.",
     env=["EXAMPLE_API_KEY"],
-    providers=[vis.Provider(
-        id="example",
-        label="Example AI",
-        preset=vis.ProviderPreset(
-            base_url="https://gateway.example.com/v1",
-            api_style="openai",
-            default_models=["example-model"],
-        ),
-        get_token_fn=credential,
-        status_fn=status,
-    )],
-))
+)
+
+
+def status() -> ProviderStatus:
+    return ProviderStatus(
+        is_authenticated=bool(os.environ.get("EXAMPLE_API_KEY")),
+        source="env-var",
+    )
+
+
+@ext.provider(
+    "example",
+    "Example AI",
+    preset=ProviderPreset(
+        base_url="https://gateway.example.com/v1",
+        api_style="openai",
+        default_models=["example-model"],
+    ),
+    status_fn=status,
+)
+def credential() -> ProviderCredential | None:
+    token = os.environ.get("EXAMPLE_API_KEY")
+    return ProviderCredential(token) if token else None
 ```
 
 2. Supply `EXAMPLE_API_KEY` in the environment configuration of the project, a local `.env`
@@ -107,7 +108,9 @@ Set the price of a model when your provider bills rates other than the public li
 `pricing` map in the `extra` of `ProviderModel`:
 
 ```python
-vis.ProviderModel(
+from blockether.vis.providers import ProviderModel
+
+ProviderModel(
     name="claude-haiku-5-5",
     context=1000000,
     is_tool_calls_supported=True,
@@ -143,19 +146,21 @@ Each callback is optional and synchronous. Vis rejects an async function or an i
 at declaration. An error in a passive callback is logged and gives no result. An authentication
 error goes to the caller.
 
-Startup, status probes, and limits polling run without a session. `vis.shells.start` and
-`vis.shells.start_jailed` work there, and `vis.views.ask` does not.
+Startup, status probes, and limits polling run without a session. Do not use `hitl.ask` there.
 
 Report usage with the limits contract:
 
 ```python
-def limits() -> vis.ProviderLimits:
-    return vis.ProviderLimits(limits=[
-        vis.ProviderLimit("daily-tokens", "Daily tokens",
+from blockether.vis.providers import ProviderLimit, ProviderLimits, ProviderLimitWindow
+
+
+def limits() -> ProviderLimits:
+    return ProviderLimits(limits=[
+        ProviderLimit("daily-tokens", "Daily tokens",
                           scope="account", kind="tokens",
                           precision="exact", source="provider-api",
                           used=25.49, limit=100,
-                          window=vis.ProviderLimitWindow("calendar", unit="day", size=1)),
+                          window=ProviderLimitWindow("calendar", unit="day", size=1)),
     ])
 ```
 
@@ -168,16 +173,20 @@ The extension of a managed provider defines the endpoint and the models, and sto
 credentials outside `state.yml`. Set `is_managed=True`:
 
 ```python
-vis.Provider(
-    id="corp-gateway",
-    label="Corp Gateway",
+@ext.provider(
+    "corp-gateway",
+    "Corp Gateway",
     is_managed=True,
-    preset=vis.ProviderPreset(base_url="https://gateway.example.com/v1",
-                              api_style="openai",
-                              default_models=["corp-large", "corp-small"]),
-    get_token_fn=_issued_token,
-    auth_fn=_browser_oauth,   # optional: provider-owned first-use login
+    preset=ProviderPreset(
+        base_url="https://gateway.example.com/v1",
+        api_style="openai",
+        default_models=["corp-large", "corp-small"],
+    ),
+    auth_fn=browser_oauth,
 )
+def issued_token() -> ProviderCredential | None:
+    """Read the credential without starting a login."""
+    return read_credential()
 ```
 
 | | Ordinary provider | Managed |
@@ -214,19 +223,25 @@ browser opens on that machine.
 Many token endpoints issue a new refresh token on each renewal and reject the old one. If your
 extension loses the new token, the next renewal fails and the person must sign in again.
 
-Save each token file with `vis.secrets.write_file(path, text)`:
+Save each token file with `secrets.write_file(path, text)`:
 
 - Only the owner of the file can read it.
 - The text replaces the old file in one atomic step.
 - If the write fails, the old file stays and the call raises the error.
 - The call creates missing parent directories.
 
-Log each renewal with `vis.log`, a failed renewal included. Never log a token, a response body,
+Log each renewal with `logging.getLogger(__name__)`, including failures. Never log a token, a response body,
 or an error message, because each can hold a secret.
 
 ```python
 import json
+import logging
 from pathlib import Path
+
+from blockether.vis import secrets
+from blockether.vis.providers import ProviderCredential
+
+log = logging.getLogger(__name__)
 
 TOKENS = Path.home() / ".example" / "tokens.json"
 
@@ -235,11 +250,11 @@ def refresh(rejected=None):
     try:
         fresh = exchange(saved["refresh_token"])  # your token endpoint call
     except Exception as error:
-        vis.log.warn(f"example token refresh failed: {type(error).__name__}")
+        log.warning("Example token refresh failed: %s", type(error).__name__)
         raise
-    vis.secrets.write_file(TOKENS, json.dumps(fresh))
-    vis.log.info("example token refreshed")
-    return vis.ProviderCredential(fresh["access_token"])
+    secrets.write_file(TOKENS, json.dumps(fresh))
+    log.info("Example token refreshed")
+    return ProviderCredential(fresh["access_token"])
 ```
 
 ## See also

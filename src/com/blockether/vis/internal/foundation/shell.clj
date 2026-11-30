@@ -311,6 +311,7 @@
                                                (str/join ", " root-paths)
                                                ").")
                                              {:type ::dir-unresolved
+                                              :sdk-error :shell-cwd-outside-roots
                                               :dir requested
                                               :resolved (.getPath dir)
                                               :exists (.exists dir)
@@ -318,6 +319,7 @@
               (not (.exists dir))
               (throw (ex-info (str "shell cwd '" requested "' does not exist (" (.getPath dir) ").")
                               {:type ::dir-unresolved
+                               :sdk-error :shell-cwd-not-found
                                :dir requested
                                :resolved (.getPath dir)
                                :exists false
@@ -327,6 +329,7 @@
                 (ex-info
                   (str "shell cwd '" requested "' is a file, not a directory (" (.getPath dir) ").")
                   {:type ::dir-unresolved
+                   :sdk-error :shell-cwd-not-directory
                    :dir requested
                    :resolved (.getPath dir)
                    :exists true
@@ -1308,7 +1311,7 @@
                         (assoc-in m
                           path
                           (-> entry
-                              (dissoc :pump :send :bridge :final :usage)
+                              (dissoc :pump :send :bridge :final :usage :deadline-complete)
                               (assoc :proc {:pid (:pid p)})))
                         m))))
   nil)
@@ -1316,17 +1319,19 @@
 (defn- stop-bg-generation!
   "Stop exactly the generation that installed this callback. Do not join the
    pump under its lifecycle lock. The pump closes the log and completes the Task."
-  [session id exit-atom]
-  #_{:clj-kondo/ignore [:locking-suspicious-lock]}
-  (locking (bg-lifecycle-lock session id)
-    (let [{:keys [proc stopped? bridge] :as entry} (bg-entry session id)]
-      (when (and (identical? exit-atom (:exit entry)) (:destroy proc)
-                 (compare-and-set! stopped? false true))
-        (when (live-entry? entry) (kill-tree! proc))
-        (when-let [in (:in proc)]
-          (try (.close ^java.io.InputStream in) (catch Throwable _ nil)))
-        (when bridge (try ((:stop bridge)) (catch Throwable _ nil)))
-        (resources/unregister! session id)))))
+  ([session id exit-atom] (stop-bg-generation! session id exit-atom :stop))
+  ([session id exit-atom reason]
+   #_{:clj-kondo/ignore [:locking-suspicious-lock]}
+   (locking (bg-lifecycle-lock session id)
+     (let [{:keys [proc stopped? bridge] :as entry} (bg-entry session id)]
+       (when (and (identical? exit-atom (:exit entry)) (:destroy proc)
+                  (or (not= :timeout reason) (live-entry? entry))
+                  (compare-and-set! stopped? false reason))
+         (when (live-entry? entry) (kill-tree! proc))
+         (when-let [in (:in proc)]
+           (try (.close ^java.io.InputStream in) (catch Throwable _ nil)))
+         (when bridge (try ((:stop bridge)) (catch Throwable _ nil)))
+         (resources/unregister! session id))))))
 
 (defn- shell-resource-fns
   "Resource callbacks retain only identity and a path, not process/output state."
@@ -1662,13 +1667,16 @@
     (assoc entry :task row :complete! complete! :log-path log-path)))
 
 (defn- finish-process!
-  [session id {:keys [exit exited-at proc log-error stopped? bridge complete! final] :as entry} index-fn code]
+  [session id {:keys [exit exited-at proc log-error stopped? bridge complete! final deadline-complete timeout]
+               :as entry} index-fn code]
+  (when deadline-complete (deliver deadline-complete true))
   (let [retire (delay
                  (compare-and-set! exited-at nil (util/now-ms))
                  (reset! exit code)
                  (let [error (or @log-error (when (nil? code) "Shell exit code is unavailable."))
                        snapshot (cond-> (result-window "run" id (dissoc entry :bridge))
                                   @stopped? (assoc "status" "stopped")
+                                  (= :timeout @stopped?) (assoc "timed_out" true "timeout_secs" timeout)
                                   (and error (not @stopped?)) (assoc "status" "failed" "note" error)
                                   true (assoc "is_eof" true))]
                    (reset! final snapshot)
@@ -1742,6 +1750,9 @@
           p (try (pty-spawn! (if stdin-tty? script (str "exec 0</dev/null; " script)) dir policy)
                  (catch Throwable t (shell-log/close! sink) (throw t)))
           t0 (util/now-ms)
+          timeout (get opts "timeout")
+          deadline-complete (when timeout (promise))
+          started-nanos (when timeout (System/nanoTime))
           bridge (try (pty-bridge/serve!
                         {:pty p
                          :path (pty-bridge/socket-path session id)
@@ -1755,7 +1766,7 @@
                           :log-error (atom nil) :send (:send p) :bridge bridge
                           :stdin-tty? stdin-tty? :command script :script script :dir (.getPath dir)
                           :log-path (:path sink) :origin (env-origin env) :started-at t0
-                          :generation generation})
+                          :generation generation :timeout timeout :deadline-complete deadline-complete})
                      (catch Throwable t
                        (when bridge ((:stop bridge)))
                        (when ((:alive? p)) (kill-tree! p))
@@ -1779,6 +1790,13 @@
                              (shell-resource-fns session id (get-in entry [:task :id])
                                                  (:exit entry) (io/file (:path sink))))
         (.start pump)
+        (when deadline-complete
+          (cancellation/worker-future "vis-shell-deadline"
+            (fn []
+              (let [elapsed-ms (/ (- (System/nanoTime) (long started-nanos)) 1000000.0)
+                    remaining-ms (Math/ceil (- (* 1000.0 (double timeout)) elapsed-ms))]
+                (when-not (deref deadline-complete (unchecked-long (max 0.0 remaining-ms)) false)
+                  (stop-bg-generation! session id (:exit entry) :timeout))))))
         (catch Throwable t
           (stop-bg-generation! session id (:exit entry))
           (shell-log/close! sink)
@@ -2303,8 +2321,8 @@
   (let [op (get opts "op")
         attach? (contains? opts "op")
         allowed (cond attach? #{"op" "id"}
-                      jailed? #{"command" "cwd" "id" "env" "stdin" "allow_read_write" "unix_connect"}
-                      :else #{"command" "cwd" "id" "env" "stdin"})]
+                      jailed? #{"command" "cwd" "id" "env" "stdin" "timeout" "allow_read_write" "unix_connect"}
+                      :else #{"command" "cwd" "id" "env" "stdin" "timeout"})]
     (when (and attach? (not= "attach" op))
       (throw (ex-info (str "Unknown shell op " (pr-str op) "; use 'attach' or omit op.")
                       {:type ::unknown-op :op op})))
@@ -2319,6 +2337,7 @@
                         ("cwd" "id" "command") (string? v)
                         "env" (opts-arg? v)
                         "stdin" (contains? #{"tty" "null"} v)
+                        "timeout" (and (number? v) (pos? v) (Double/isFinite (double v)))
                         true)))
         (throw (ex-info (if (= "stdin" k)
                           "shell: stdin must be \"tty\" or \"null\"."
@@ -2634,7 +2653,9 @@
   [env opts]
   (let [opts (validate-shell-options! opts true)
         declared
-        (extension/current-extension-grants)
+        (if (contains? env :shell/extension-grants)
+          (:shell/extension-grants env)
+          (extension/current-extension-grants))
 
         grants
         {:allow-read (into [] (comp (filter #(= :read (:mode %))) (map :path)) declared)

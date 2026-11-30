@@ -76,6 +76,14 @@ def test_review_of_no_change_asks_no_model():
 
 
 def test_the_answer_schema_has_no_external_reference():
-    from blockether.vis.engine._agent import _ResponseContract
-
-    _ResponseContract(AiReview)
+    pending = [AiReview.model_json_schema(mode="validation")]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key in {"$ref", "$dynamicRef"} and isinstance(child, str):
+                    assert child.startswith("#")
+                else:
+                    pending.append(child)
+        elif isinstance(value, list):
+            pending.extend(value)

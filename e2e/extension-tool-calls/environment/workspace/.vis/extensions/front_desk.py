@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 
 @dataclass(frozen=True)
@@ -38,16 +38,23 @@ def is_frozen(value):
 
 def book_activity(*, phase, result, **_):
     if phase == "success":
-        return vis.ActivityPresentation(
+        return vis.activity.ActivityPresentation(
             "Book a guest", f"{result.guest}: seat {result.seat} ({result.hold_id})"
         )
     return None
 
 
+ext = vis.Extension(
+    name="front-desk",
+    description="Book guests; holds their seats through the seat_desk extension.",
+    alias="front_desk",
+)
+
+
 class FrontDesk:
-    @vis.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=vis.Activity(label="Book a guest", render=book_activity),
+        activity=vis.activity.Activity(label="Book a guest", render=book_activity),
     )
     def book(self, guest: str, /, *, section: str) -> Booking:
         """Book a guest by holding a seat through the seat_desk extension."""
@@ -73,11 +80,4 @@ class FrontDesk:
         )
 
 
-vis.extension.register(
-    vis.Extension(
-        name="front-desk",
-        description="Book guests; holds their seats through the seat_desk extension.",
-        alias="front_desk",
-        symbols=[vis.Symbol(FrontDesk(), name="front_desk")],
-    )
-)
+ext.expose(FrontDesk(), name='front_desk')

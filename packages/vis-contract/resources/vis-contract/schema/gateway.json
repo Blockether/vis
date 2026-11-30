@@ -7,6 +7,1162 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_input_wait",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          ],
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "empty_object",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/input/:view-id"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "after",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            {
+              "name": "include_validations",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              }
+            }
+          ],
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "200": {
+              "media": [
+                "application/json",
+                "text/event-stream"
+              ]
+            }
+          },
+          "tag": "observation",
+          "response_schema": "sdk_view_events"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/events"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply",
+          "request_schema": "sdk_view_watch"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/watch"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
+              }
+            }
+          ],
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/watch/:watch-id"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "request_schema": "sdk_view_validation",
+          "response_schema": "app_door_answer"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/validated"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "sdk_view_status",
+          "request_schema": "sdk_view_close"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/close"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_state"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/state"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer",
+          "request_schema": "sdk_view_reply"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/reply"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer",
+          "request_schema": "sdk_view_submission"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/submission"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer"
+        }
+      },
+      "path": "/v1/sessions/:sid/views/live/:view-id/archive"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "sdk_view_status",
+          "request_schema": "sdk_view_close"
+        }
+      },
+      "path": "/v1/apps/:view-id/close"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_state"
+        }
+      },
+      "path": "/v1/apps/:view-id/state"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer",
+          "request_schema": "sdk_view_reply"
+        }
+      },
+      "path": "/v1/apps/:view-id/reply"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer",
+          "request_schema": "sdk_view_submission"
+        }
+      },
+      "path": "/v1/apps/:view-id/submission"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "response_schema": "app_door_answer"
+        }
+      },
+      "path": "/v1/apps/:view-id/archive"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "after",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            {
+              "name": "include_validations",
+              "in": "query",
+              "schema": {
+                "type": "boolean"
+              }
+            }
+          ],
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "200": {
+              "media": [
+                "application/json",
+                "text/event-stream"
+              ]
+            }
+          },
+          "tag": "observation",
+          "response_schema": "sdk_view_events"
+        }
+      },
+      "path": "/v1/apps/:view-id/events"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply",
+          "request_schema": "sdk_view_watch"
+        }
+      },
+      "path": "/v1/apps/:view-id/watch"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
+              }
+            }
+          ],
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "response_schema": "sdk_view_watch_reply"
+        }
+      },
+      "path": "/v1/apps/:view-id/watch/:watch-id"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "request_schema": "sdk_view_validation",
+          "response_schema": "app_door_answer"
+        }
+      },
+      "path": "/v1/apps/:view-id/validated"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_shell",
+          "request_schema": "sdk_shell_request",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        },
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_shells",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        }
+      },
+      "path": "/v1/sessions/:sid/shells"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_shell",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          ],
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        }
+      },
+      "path": "/v1/sessions/:sid/shells/:shell-id"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_shell_io",
+          "extension": "background",
+          "sdk_owner": true,
+          "parameters": [
+            {
+              "name": "start",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "lines",
+              "in": "query",
+              "schema": {
+                "type": "integer"
+              }
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          ],
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        }
+      },
+      "path": "/v1/sessions/:sid/shells/:shell-id/log"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_shell_io",
+          "request_schema": "sdk_shell_input",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/shells/:shell-id/input"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_shell",
+          "request_schema": "empty_object",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/shells/:shell-id/stop"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_bytes",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/read"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_text",
+          "request_schema": "sdk_fs_text_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/read_text"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_count",
+          "request_schema": "sdk_fs_write",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/write"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_names",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/list"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_count",
+          "request_schema": "sdk_fs_pair",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/copy"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_null_value",
+          "request_schema": "sdk_fs_pair",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/move"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_boolean",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/remove"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_boolean",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/mkdir"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_metadata",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/stat"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_fs_boolean",
+          "request_schema": "sdk_fs_path",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "409": {
+              "schema": "error_response"
+            },
+            "413": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/sessions/:sid/fs/actions/exists"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_value",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        }
+      },
+      "path": "/v1/state/:owner"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_state_entry",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "observation"
+        },
+        "put": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_null_value",
+          "request_schema": "sdk_value",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_null_value",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/state/:owner/:key"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_null_value",
+          "request_schema": "empty_object",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/state/:owner/actions/clear"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_null_value",
+          "request_schema": "sdk_state_update",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/state/:owner/actions/update"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_value",
+          "request_schema": "sdk_state_pop",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/state/:owner/actions/pop"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_secret_value",
+          "request_schema": "empty_object",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/secrets/:name/reveal"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_fs_boolean",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/secrets/:name/cache"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "empty_object",
+          "request_schema": "sdk_notification_request",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        }
+      },
+      "path": "/v1/notifications"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "put": {
           "request": "json",
           "response": "json",
@@ -73,6 +1229,13 @@
           "response": "json",
           "response_schema": "empty_object",
           "request_schema": "client_call_result",
+          "statuses": {
+            "200": {},
+            "404": {
+              "schema": "error_response",
+              "description": "The session or a staged attachment upload is not available."
+            }
+          },
           "parameters": [
             {
               "name": "X-Vis-Client-Id",
@@ -269,13 +1432,30 @@
               }
             }
           ],
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
         },
         "post": {
           "request": "json",
           "response": "json",
           "response_schema": "app_door_answer",
-          "request_schema": "app_door_request",
+          "request_schema": "sdk_global_app_request",
+          "extension": "callback",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "201": {
+              "schema": "sdk_view_result"
+            }
+          },
           "tag": "mutation"
         }
       },
@@ -297,7 +1477,47 @@
               }
             }
           ],
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
+        },
+        "patch": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_view_status",
+          "request_schema": "sdk_view_update",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_view_status",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
         }
       },
       "path": "/v1/apps/:view-id"
@@ -310,7 +1530,8 @@
           "response": "json",
           "response_schema": "view_outcome",
           "request_schema": "view.json#/$defs/operator_action",
-          "tag": "mutation"
+          "tag": "mutation",
+          "extension": "callback"
         }
       },
       "path": "/v1/apps/:view-id/actions"
@@ -418,7 +1639,9 @@
                 "type": "string",
                 "enum": [
                   "fleet",
-                  "both"
+                  "both",
+                  "global",
+                  "session"
                 ]
               }
             },
@@ -437,12 +1660,131 @@
                 "type": "string",
                 "const": "summary"
               }
+            },
+            {
+              "name": "topic",
+              "in": "query",
+              "schema": {
+                "$ref": "#/$defs/bus_pattern"
+              }
+            },
+            {
+              "name": "session",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           ],
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
+        },
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_event_receipt",
+          "request_schema": "sdk_event_request",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
         }
       },
       "path": "/v1/events"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_subscription_created",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "request_schema": "sdk_subscription_request",
+          "statuses": {
+            "201": {},
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          }
+        }
+      },
+      "path": "/v1/events/subscriptions"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_subscription_page",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "observation",
+          "parameters": [
+            {
+              "name": "wait_ms",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          ],
+          "statuses": {
+            "200": {},
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          }
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "empty_object",
+          "extension": "background",
+          "sdk_owner": true,
+          "tag": "mutation",
+          "statuses": {
+            "200": {},
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          }
+        }
+      },
+      "path": "/v1/events/subscriptions/:subscription-id"
     },
     {
       "audience": "sdk",
@@ -1669,8 +3011,12 @@
           "response": "json",
           "response_schema": "turn_cancel",
           "statuses": {
-            "200": {"schema": "turn_cancel_refusal"},
-            "202": {"schema": "turn_cancel_success"}
+            "200": {
+              "schema": "turn_cancel_refusal"
+            },
+            "202": {
+              "schema": "turn_cancel_success"
+            }
           },
           "request_schema": "turn_cancel_current",
           "tag": "mutation"
@@ -2133,7 +3479,9 @@
               "name": "snapshot",
               "in": "query",
               "description": "Return the current subscription state without a replay.",
-              "schema": {"type": "boolean"}
+              "schema": {
+                "type": "boolean"
+              }
             },
             {
               "name": "tasks",
@@ -2931,8 +4279,12 @@
           "extension": "created",
           "response_schema": "turn_cancel",
           "statuses": {
-            "200": {"schema": "turn_cancel_refusal"},
-            "202": {"schema": "turn_cancel_success"}
+            "200": {
+              "schema": "turn_cancel_refusal"
+            },
+            "202": {
+              "schema": "turn_cancel_success"
+            }
           },
           "tag": "mutation"
         }
@@ -2973,7 +4325,8 @@
           "response": "json",
           "response_schema": "view_outcome",
           "request_schema": "view.json#/$defs/operator_action",
-          "tag": "mutation"
+          "tag": "mutation",
+          "extension": "callback"
         }
       },
       "path": "/v1/sessions/:sid/views/:view-id/actions"
@@ -2985,7 +4338,29 @@
           "request": "none",
           "response": "json",
           "response_schema": "view_requests",
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
+        },
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_input_created",
+          "request_schema": "sdk_input_request",
+          "extension": "callback",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            },
+            "201": {}
+          },
+          "tag": "mutation"
         }
       },
       "path": "/v1/sessions/:sid/views/input"
@@ -3020,7 +4395,28 @@
               }
             }
           ],
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
+        },
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_view_result",
+          "request_schema": "sdk_view_open",
+          "extension": "callback",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
         }
       },
       "path": "/v1/sessions/:sid/views/live"
@@ -3041,7 +4437,47 @@
               }
             }
           ],
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
+        },
+        "patch": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "sdk_view_status",
+          "request_schema": "sdk_view_update",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
+        },
+        "delete": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "sdk_view_status",
+          "extension": "background",
+          "sdk_owner": true,
+          "statuses": {
+            "400": {
+              "schema": "error_response"
+            },
+            "403": {
+              "schema": "error_response"
+            },
+            "404": {
+              "schema": "error_response"
+            }
+          },
+          "tag": "mutation"
         }
       },
       "path": "/v1/sessions/:sid/views/live/:view-id"
@@ -3745,7 +5181,8 @@
           "request": "none",
           "response": "sse",
           "response_schema": "job_event_payload",
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
         }
       },
       "path": "/v1/speech/jobs/:job-id/events"
@@ -4080,7 +5517,8 @@
           "request": "none",
           "response": "sse",
           "response_schema": "job_event_payload",
-          "tag": "observation"
+          "tag": "observation",
+          "extension": "background"
         }
       },
       "path": "/v1/voice/jobs/:job-id/events"
@@ -4526,6 +5964,846 @@
     "unknown_header": "x-vis-client-lease-unknown"
   },
   "$defs": {
+    "sdk_input_request": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "description": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "view.json#/$defs/form_component"
+          }
+        },
+        "submit_label": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "cancel_label": {
+          "$ref": "common.json#/$defs/non_blank_string"
+        },
+        "is_cancellable": {
+          "type": "boolean"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "title",
+        "nodes"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_input_created": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_input_wait": {
+      "type": "object",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "view.json#/$defs/answer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_open": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 1
+        },
+        "placement": {
+          "enum": [
+            "session",
+            "global",
+            "attachment"
+          ]
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "validators": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "title",
+        "nodes"
+      ]
+    },
+    "sdk_view_update": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "minItems": 1
+            },
+            "validators": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "nodes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ops": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "view.json#/$defs/live_op"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "op": {
+                        "const": "add-node"
+                      },
+                      "node_spec": {
+                        "type": "object"
+                      },
+                      "after": {
+                        "oneOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "$ref": "common.json#/$defs/non_blank_string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "node_spec"
+                    ]
+                  }
+                ]
+              },
+              "minItems": 1
+            },
+            "validators": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "ops"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "sdk_view_close": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string"
+        },
+        "model_result": {
+          "type": "string"
+        },
+        "selection_snapshots": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sdk_view_state": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "view": {
+          "$ref": "view.json#/$defs/live_view"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "view.json#/$defs/live_result"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_reply": {
+      "type": "object",
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "submission_id": {
+          "type": "string"
+        },
+        "anchor": {
+          "$ref": "view.json#/$defs/anchor"
+        }
+      },
+      "required": [
+        "node_id",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_submission": {
+      "type": "object",
+      "properties": {
+        "submission_id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "view.json#/$defs/submission_status"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "submission_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_result": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "events_cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "view": {
+          "$ref": "view.json#/$defs/live_view"
+        }
+      },
+      "required": [
+        "view_id",
+        "is_open",
+        "view",
+        "events_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_status": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "view.json#/$defs/live_result"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "view_id",
+        "is_open"
+      ]
+    },
+    "sdk_global_app_request": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/app_door_request"
+        },
+        {
+          "$ref": "#/$defs/sdk_view_open"
+        }
+      ]
+    },
+    "sdk_shell_request": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_jailed": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stdin": {
+          "anyOf": [
+            {
+              "enum": [
+                "tty",
+                "null"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "The name used to attach to this shell in the same session."
+        },
+        "allow_read_write": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "description": "Absolute paths inside session scratch or the extension's declared writable grants. Only a jailed extension call can set these paths."
+        },
+        "timeout": {
+          "description": "Stop the process after this many seconds. Null sets no deadline.",
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_shell": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {"type": ["string", "null"]},
+        "cwd": {"type": ["string", "null"]},
+        "pid": {"type": ["integer", "null"]},
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "out": {
+          "type": "string"
+        },
+        "timed_out": {
+          "type": "boolean",
+          "description": "The process stopped because its deadline expired."
+        },
+        "timeout_secs": {
+          "type": ["number", "null"],
+          "description": "The process deadline in seconds, when it expired."
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "session_id",
+        "status"
+      ]
+    },
+    "sdk_shells": {
+      "type": "object",
+      "properties": {
+        "shells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sdk_shell"
+          }
+        }
+      },
+      "required": [
+        "shells"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_shell_io": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string"
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "sdk_shell_input": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_path": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_text_path": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "encoding": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_write": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "base64",
+            "utf-8"
+          ]
+        },
+        "append": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_pair": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dst": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "src",
+        "dst"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_bytes": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_text": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_count": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_names": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_boolean": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_fs_metadata": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "file",
+                    "directory",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mtime": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "size",
+                "mtime"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_value": {
+      "type": "object",
+      "properties": {
+        "value": {}
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_state_update": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_state_pop": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "default": {}
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_notification_request": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "level": {
+          "enum": [
+            "info",
+            "success",
+            "warn",
+            "error"
+          ]
+        },
+        "notice_id": {
+          "type": "string",
+          "description": "The toast identity. A later notice with the same id replaces the shown toast.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "One short bold line above the text.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "duration_ms": {
+          "type": "integer",
+          "description": "How long the toast shows on screen. Without it, the client chooses by level.",
+          "minimum": 1000,
+          "maximum": 60000
+        },
+        "scope": {
+          "description": "global: every open session shows the toast. session: only session_id shows it.",
+          "enum": [
+            "session",
+            "global"
+          ]
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "text",
+        "level"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_event_request": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "$ref": "#/$defs/bus_topic"
+        },
+        "data": {},
+        "scope": {
+          "$ref": "#/$defs/bus_scope"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "topic",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_event_receipt": {
+      "type": "object",
+      "properties": {
+        "delivered": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "delivered"
+      ],
+      "additionalProperties": false
+    },
     "drain_request": {
       "type": "object",
       "properties": {
@@ -4549,6 +6827,10 @@
         },
         "kind": {
           "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
         }
       }
     },
@@ -4991,8 +7273,22 @@
         },
         "envelope": {
           "oneOf": [
-            {"$ref": "view.json#/$defs/watch_await_batch_request"},
-            {"type": "object", "not": {"required": ["op"], "properties": {"op": {"const": "_task_await_batch"}}}}
+            {
+              "$ref": "view.json#/$defs/watch_await_batch_request"
+            },
+            {
+              "type": "object",
+              "not": {
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "_task_await_batch"
+                  }
+                }
+              }
+            }
           ]
         }
       },
@@ -5947,7 +8243,11 @@
                 "type": "object",
                 "properties": {
                   "side": {
-                    "enum": ["request", "reply", "thinking"]
+                    "enum": [
+                      "request",
+                      "reply",
+                      "thinking"
+                    ]
                   },
                   "snippet": {
                     "type": "string"
@@ -5956,13 +8256,20 @@
                     "type": "integer"
                   },
                   "request_kind": {
-                    "enum": ["user", "council"]
+                    "enum": [
+                      "user",
+                      "council"
+                    ]
                   },
                   "council": {
                     "$ref": "#/$defs/turn_council"
                   }
                 },
-                "required": ["side", "snippet", "at"]
+                "required": [
+                  "side",
+                  "snippet",
+                  "at"
+                ]
               }
             },
             "rank": {
@@ -5983,13 +8290,26 @@
               "type": "boolean"
             },
             "request_snippet": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "reply_snippet": {
-              "type": ["string", "null"]
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
-          "required": ["hits", "rank", "is_in_title", "is_in_request", "is_in_reply", "is_in_thinking"]
+          "required": [
+            "hits",
+            "rank",
+            "is_in_title",
+            "is_in_request",
+            "is_in_reply",
+            "is_in_thinking"
+          ]
         }
       },
       "required": [
@@ -6647,12 +8967,26 @@
         "extensions"
       ]
     },
+    "client_call_attachments": {
+      "description": "Staged upload IDs from the same session, in publication order.",
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
     "client_call_result": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "attachments": {
+              "$ref": "#/$defs/client_call_attachments"
+            },
             "status": {
               "const": "success"
             },
@@ -6667,6 +9001,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "attachments": {
+              "$ref": "#/$defs/client_call_attachments"
+            },
             "status": {
               "const": "failure"
             },
@@ -6898,7 +9235,7 @@
     },
     "notification_event": {
       "type": "object",
-      "description": "A short notice that clients show as a toast. Extensions send it with vis.notice. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
+      "description": "A short notice that clients show as a toast. Extensions send it with vis.notify. A global notice goes live to every open session. A session notice waits in the gateway until a client opens its session, and then goes to that client once. A client keeps one toast for each notice_id: a later notice with the same id replaces it. The gateway never replays it.",
       "properties": {
         "schema": {
           "type": "integer",
@@ -6987,6 +9324,13 @@
       ]
     },
     "error_response": {
+      "x-vis-shell-argument-errors": {
+        "shell-cwd-outside-roots": "Shell cwd is outside the allowed filesystem roots.",
+        "shell-cwd-not-found": "Shell cwd does not exist.",
+        "shell-cwd-not-directory": "Shell cwd is not a directory.",
+        "shell-env-invalid-name": "Shell env requires valid environment variable names.",
+        "shell-env-blocked-name": "Shell env cannot set a variable that runs code before the process jail."
+      },
       "type": "object",
       "properties": {
         "error": {
@@ -8697,7 +11041,11 @@
     },
     "turn_open_status": {
       "description": "A turn record that still waits for settlement.",
-      "enum": ["pending", "queued", "streaming"]
+      "enum": [
+        "pending",
+        "queued",
+        "streaming"
+      ]
     },
     "protocol_compatibility": {
       "type": "object",
@@ -9341,6 +11689,23 @@
     "session_create_request": {
       "type": "object",
       "properties": {
+        "root": {
+          "type": "string",
+          "description": "An existing folder on the gateway machine."
+        },
+        "channel": {
+          "type": "string",
+          "description": "The kind of client that requests the session."
+        },
+        "title": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "A retry with the same key returns the same session."
+        },
         "is_child": {
           "type": "boolean",
           "description": "True creates a child of the session bound to the extension. Only an extension with a bound session can set this to true."
@@ -9519,13 +11884,20 @@
     "session_events": {
       "type": "object",
       "properties": {
-        "cursor": {"type": "integer", "minimum": 0},
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
         "events": {
           "type": "array",
           "items": {
             "anyOf": [
-              {"$ref": "#/$defs/session_event"},
-              {"$ref": "#/$defs/subscription_ready"}
+              {
+                "$ref": "#/$defs/session_event"
+              },
+              {
+                "$ref": "#/$defs/subscription_ready"
+              }
             ]
           }
         }
@@ -10892,9 +13264,16 @@
         "is_accepted": {
           "type": "boolean"
         },
-        "seq": {"type": "integer", "minimum": 0},
-        "revision": {"type": "string"},
-        "node_id": {"type": "string"},
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
         "reason": {
           "enum": [
             null,
@@ -11711,46 +14090,87 @@
     "agent_timeline": {
       "$ref": "agents.json#/$defs/timeline"
     },
-      "subagent_tasks": {
-        "$ref": "agents.json#/$defs/subagent_tasks"
-      },
+    "subagent_tasks": {
+      "$ref": "agents.json#/$defs/subagent_tasks"
+    },
     "task_list": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["tasks"],
+      "required": [
+        "tasks"
+      ],
       "properties": {
-        "tasks": {"type": "array", "items": {"$ref": "task.json"}}
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "task.json"
+          }
+        }
       }
     },
     "council_watch_request": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"after": {"type": ["string", "null"]}}
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "council_watch_task": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "name"],
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
       "properties": {
-        "id": {"type": "string"},
-        "kind": {"const": "tool"},
-        "name": {"type": "string"},
-        "value": {"$ref": "#/$defs/council_readiness"}
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "tool"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/council_readiness"
+        }
       }
     },
     "council_readiness": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["cursor", "requests"],
+      "required": [
+        "cursor",
+        "requests"
+      ],
       "properties": {
-        "cursor": {"type": "string"},
+        "cursor": {
+          "type": "string"
+        },
         "requests": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["session_id", "entry_id"],
-            "properties": {"session_id": {"type": "string"}, "entry_id": {"type": "integer"}}
+            "required": [
+              "session_id",
+              "entry_id"
+            ],
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "entry_id": {
+                "type": "integer"
+              }
+            }
           }
         }
       }
@@ -11758,10 +14178,16 @@
     "task_status": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["task"],
+      "required": [
+        "task"
+      ],
       "properties": {
-        "task": {"$ref": "task.json"},
-        "value": {"$ref": "#/$defs/council_readiness"},
+        "task": {
+          "$ref": "task.json"
+        },
+        "value": {
+          "$ref": "#/$defs/council_readiness"
+        },
         "record": {
           "description": "The subagent record, only on request with include_record=true.",
           "$ref": "agents.json#/$defs/record"
@@ -11773,9 +14199,13 @@
     },
     "task_event_payload": {
       "type": "object",
-      "required": ["task"],
+      "required": [
+        "task"
+      ],
       "properties": {
-        "task": {"$ref": "task.json"}
+        "task": {
+          "$ref": "task.json"
+        }
       }
     },
     "agent_records": {
@@ -12313,8 +14743,12 @@
     "app_door_answer": {
       "description": "The live seam answer of an app door call. Its shape depends on the live operation in the envelope.",
       "oneOf": [
-        {"type": "object"},
-        {"$ref": "view.json#/$defs/watch_await_batch_reply"}
+        {
+          "type": "object"
+        },
+        {
+          "$ref": "view.json#/$defs/watch_await_batch_reply"
+        }
       ]
     },
     "block_activity_payload": {
@@ -13231,21 +15665,48 @@
           "description": "The recording that the turn waits on: its position among the recordings without words, and the percent that is text already.",
           "additionalProperties": false,
           "properties": {
-            "recording": {"type": "integer", "minimum": 1},
-            "recordings": {"type": "integer", "minimum": 1},
-            "percent": {"type": "integer", "minimum": 0, "maximum": 100}
+            "recording": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "recordings": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
           },
-          "required": ["recording", "recordings"]
+          "required": [
+            "recording",
+            "recordings"
+          ]
         },
         "extension_wait": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "stage": {"enum": ["waiting", "preparing"]},
-            "since_ms": {"type": "integer", "minimum": 0},
-            "package": {"type": "string", "minLength": 1}
+            "stage": {
+              "enum": [
+                "waiting",
+                "preparing"
+              ]
+            },
+            "since_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "package": {
+              "type": "string",
+              "minLength": 1
+            }
           },
-          "required": ["stage", "since_ms"]
+          "required": [
+            "stage",
+            "since_ms"
+          ]
         }
       },
       "required": [
@@ -13724,13 +16185,31 @@
       "type": "object",
       "description": "A stream could not send a frame. Advance to its sequence and read the affected state again.",
       "properties": {
-        "event_type": {"type": "string"},
-        "reason": {"enum": ["frame_size", "replay_unavailable"]},
-        "view_id": {"type": "string"},
-        "scope": {"const": "fleet"},
-        "cursor": {"type": "integer", "minimum": 0, "description": "If present, reset to this cursor. An omitted subscription.ready frame or a replay gap can set it."}
+        "event_type": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "frame_size",
+            "replay_unavailable"
+          ]
+        },
+        "view_id": {
+          "type": "string"
+        },
+        "scope": {
+          "const": "fleet"
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "If present, reset to this cursor. An omitted subscription.ready frame or a replay gap can set it."
+        }
       },
-      "required": ["event_type", "reason"]
+      "required": [
+        "event_type",
+        "reason"
+      ]
     },
     "subscription_ready_payload": {
       "type": "object",
@@ -13773,7 +16252,9 @@
         "tasks": {
           "type": "array",
           "description": "All session Task rows at tasks_seq. Ignore older Task events after this snapshot.",
-          "items": {"$ref": "task.json"}
+          "items": {
+            "$ref": "task.json"
+          }
         },
         "tasks_seq": {
           "type": "integer",
@@ -13796,8 +16277,12 @@
         }
       },
       "dependentRequired": {
-        "tasks": ["tasks_seq"],
-        "tasks_seq": ["tasks"]
+        "tasks": [
+          "tasks_seq"
+        ],
+        "tasks_seq": [
+          "tasks"
+        ]
       },
       "required": [
         "cursor",
@@ -14859,6 +17344,297 @@
         "turn_id",
         "reason"
       ]
+    },
+    "sdk_state_entry": {
+      "type": "object",
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "value": {}
+      },
+      "required": [
+        "found",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_subscription_request": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "$ref": "#/$defs/bus_pattern"
+        },
+        "scope": {
+          "$ref": "#/$defs/bus_scope"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "topic"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_subscription_created": {
+      "type": "object",
+      "properties": {
+        "subscription_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "subscription_id"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_subscription_page": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bus_signal"
+          }
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events",
+        "dropped"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_validation": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "request_id",
+        "errors"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_event": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "activate",
+            "change",
+            "draft",
+            "edit",
+            "move",
+            "select",
+            "shortcut",
+            "submit",
+            "validate"
+          ]
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "submission_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_set": {
+          "type": "boolean"
+        },
+        "item_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "value": {
+          "$ref": "view.json#/$defs/input_value"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "view.json#/$defs/input_value"
+          }
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "view.json#/$defs/submission_comment"
+          }
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "seq",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_view_watch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "after",
+        "after_seq"
+      ],
+      "properties": {
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "sdk_view_watch_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "watch_id": {
+          "type": "string"
+        },
+        "readiness": {
+          "enum": [
+            "changed",
+            "event",
+            "closed",
+            "cancelled"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "view.json#/$defs/live_result"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "sdk_view_events": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sdk_view_event"
+          }
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_open": {
+          "type": "boolean"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "view.json#/$defs/live_result"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "events",
+        "cursor"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_null_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "sdk_secret_value": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false
     }
   }
 }

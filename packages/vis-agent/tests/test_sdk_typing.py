@@ -8,40 +8,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 
 _SYMBOL_TAG_FIXTURE = """from typing import assert_type
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 
 
-def _knows(tag: vis.SymbolTag) -> bool:
+ext = vis.Extension("typing-fixture", description="Typing fixtures.")
+
+
+def _knows(tag: vis.types.ToolTag) -> bool:
     try:
-        vis.extension.method(tag=tag)
+        ext.method(tag=tag)
     except ValueError:
         return False
     return True
 
 
-CHECK: vis.SymbolTag = "verification" if _knows("verification") else "observation"
+def known_tag() -> vis.types.ToolTag:
+    return "verification" if _knows("verification") else "observation"
 
 
-def bind(fn, *, tag: vis.SymbolTag = "observation"):
-    return vis.extension.method(tag=tag)(fn)
+CHECK = known_tag()
+
+
+def bind(fn, *, tag: vis.types.ToolTag = "observation"):
+    return ext.method(tag=tag)(fn)
 
 
 bind(print, tag=CHECK)
-assert_type(vis.Symbol(print, tag=CHECK).tag, vis.SymbolTag)
-UNKNOWN: vis.SymbolTag = "unknown"
+assert_type(CHECK, vis.types.ToolTag)
+UNKNOWN: vis.types.ToolTag = "unknown"
 """
 
 _SETTING_FIXTURE = """from typing import assert_type
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 
-ENABLED = vis.Setting(id="enabled", label="Desktop alerts", default=True)
-LEVEL = vis.Setting(
-    id="level", label="Level", default="fast", type="enum", choices=["fast", "slow"]
+ext = vis.Extension("typing-fixture", description="Typing fixtures.")
+ENABLED = ext.setting("enabled", label="Desktop alerts", default=True)
+LEVEL = ext.setting(
+    "level", label="Level", default="fast", type="enum", choices=["fast", "slow"]
 )
 
 
@@ -49,24 +57,24 @@ def start(*, enabled: bool) -> None: ...
 
 
 def context(env):
-    start(enabled=ENABLED.value())
+    start(enabled=ENABLED.get())
     assert_type(ENABLED, vis.Setting[bool])
-    assert_type(ENABLED.value(), bool)
-    assert_type(LEVEL.value(), str)
+    assert_type(ENABLED.get(), bool)
+    assert_type(LEVEL.get(), str)
 """
 
 _SESSION_FIXTURE = """from typing import assert_type
 
-from blockether.vis.engine import GatewayClient, Session, final_answer
-from blockether.vis.engine.types import TurnRecord
+from blockether.vis import Session
+from blockether.vis.types import TurnRecord
 
 
-def start(client: GatewayClient, project: str, group: str) -> Session:
-    options = client.sessions.options(project)
+def start(project: str, group: str) -> Session:
+    options = Session.options(project)
     assert_type(options["root"], str)
-    session = client.sessions.create(**options)
+    session = Session.create(**options)
     session.update(title="Run")
-    return client.sessions.create(group=group, timeout=30.0, **options)
+    return Session.create(group=group, timeout=30.0, **options)
 
 
 def answer(session: Session) -> str | None:
@@ -79,47 +87,48 @@ def answer(session: Session) -> str | None:
     assert_type(record["created_at"], int | None)
     assert_type(record["turn_count"], int)
     session.send("Hello", provider="p", model="m", attachments=["upload-1"])
-    return final_answer(rows[0])
+    return record["title"]
 
 
-WRONG = final_answer("text")
+WRONG = Session.create(timeout="text")
 """
 
 
 _EVENTS_FIXTURE = """from typing import Literal, assert_type
 
-from blockether.vis.engine import Event, Events, Session
+from collections.abc import Iterator
+from blockether.vis import Session, aio
+from blockether.vis.types import Event
 
 
 def follow(session: Session) -> list[str]:
-    with session.events(cursor=0, idle_timeout=5.0) as events:
-        assert_type(events, Events)
-        return [event.type for event in events]
+    events = session.events(cursor=0, idle_timeout=5.0)
+    assert_type(events, Iterator[Event])
+    return [event.type for event in events]
 
 
-async def follow_async(session: Session) -> list[Event]:
+async def follow_async() -> list[Event]:
+    session = await aio.Session.current()
     seen: list[Event] = []
-    async with session.events(reconnects=0) as events:
-        async for event in events:
-            assert_type(event.session_id, str)
-            seen.append(event)
+    async for event in session.events(reconnects=0):
+        assert_type(event.session_id, str)
+        seen.append(event)
     return seen
 
 
 def answers(session: Session) -> list[str]:
     # A check of `type` narrows `data` to the payload of that event type (#487).
     found: list[str] = []
-    with session.events(idle_timeout=5.0) as events:
-        for event in events:
-            if event.type == "turn.completed":
-                assert_type(event.turn_id, str)
-                assert_type(event.data["status"], str)
-                found.append(event.data["status"])
-            elif event.type == "queue.paused":
-                assert_type(event.data["held"], int)
-            elif event.type == "content.block.delta":
-                assert_type(event.data["field"], Literal["text", "markdown"])
-                found.append(event.data["state"])
+    for event in session.events(idle_timeout=5.0):
+        if event.type == "turn.completed":
+            assert_type(event.turn_id, str)
+            assert_type(event.data["status"], str)
+            found.append(event.data["status"])
+        elif event.type == "queue.paused":
+            assert_type(event.data["held"], int)
+        elif event.type == "content.block.delta":
+            assert_type(event.data["field"], Literal["text", "markdown"])
+            found.append(event.data["state"])
     return found
 
 
@@ -134,51 +143,49 @@ _HARBOR_MODULES = ("agent.py", "check.py", "environment.py", "judge.py")
 
 _EXTENSION_FIXTURE = """from typing import assert_type
 
-import blockether.vis.extension as vis
-from blockether.vis.engine import ExtensionSession, Model
+import blockether.vis as vis
+from blockether.vis import Model, Session
 
 
 def build(keys: list[str]) -> None:
     vis.ui.canvas("items", selected_ids=keys)
 
 
-def bound(session_id: str) -> ExtensionSession:
-    assert_type(vis.session, ExtensionSession)
-    assert_type(vis.models.list(), tuple[Model, ...])
-    assert_type(vis.sessions.handle(session_id=session_id), ExtensionSession)
-    return vis.session
+def bound(session_id: str) -> Session:
+    assert_type(Session.current(), Session)
+    assert_type(Model.list(), list[Model])
+    assert_type(Session.get(session_id), Session)
+    return Session.current()
 
 
 def forbidden() -> None:
-    vis.sounds.get()
-    vis.models.limits("provider")
-    vis.session.views.list_inputs()
-    vis.session.group.clear()
+    vis.sounds.missing()
+    Session.limits("provider")
+    Session.current().views.list_inputs()
+    Session.current().group.clear()
 """
 
 
 _POLYMORPHIC_FIXTURE = """from typing import assert_type
 
-import blockether.vis.extension as vis
-from blockether.vis.engine import Agent, Council, CouncilEntry, CouncilPage, CouncilThread, Session
-from blockether.vis.engine.types import TurnRecord
-from blockether.vis._wire import JSONValue
+import blockether.vis as vis
+from blockether.vis import Agent, Council, Session
+from blockether.vis.types import CouncilEntry, CouncilPage, CouncilThread, JSONValue, TurnRecord
 from pydantic import BaseModel
 
 
 def pages(council: Council) -> None:
     assert_type(council.read(), CouncilPage[CouncilEntry])
     assert_type(council.threads().entries[0], CouncilThread)
-    wrong: CouncilEntry = council.threads().entries[0]  # error
+    wrong: CouncilPage[CouncilEntry] = council.threads().entries[0]  # error
     print(wrong)
 
 
-def views(placement: object) -> None:
-    assert_type(vis.views.open("Title", []), vis.LiveView)
-    assert_type(vis.views.open("Title", [], "panel"), vis.LiveView)
-    assert_type(vis.views.open("Title", [], placement="attachment"), vis.LiveAttachment)
-    assert_type(vis.views.open("Title", [], placement=placement), vis.LiveView)
-    wrong: vis.LiveAttachment = vis.views.open("Title", [])  # error
+def views() -> None:
+    assert_type(vis.View.open("Title"), vis.View)
+    assert_type(vis.View.open("Title", placement="session"), vis.View)
+    assert_type(vis.View.open("Title", placement="attachment"), vis.View)
+    wrong: Session = vis.View.open("Title")  # error
     print(wrong)
 
 
@@ -194,7 +201,7 @@ def runs(agent: Agent, session: Session, model: type[Result] | None) -> None:
     print(wrong)
 
 
-def answer(value: vis.Answer, default: Result) -> None:
+def answer(value: vis.hitl.Answer, default: Result) -> None:
     assert_type(value["count"], JSONValue)
     assert_type(value.get("count"), JSONValue)
     assert_type(value.get("count", default), JSONValue | Result)
@@ -249,7 +256,8 @@ def test_sdk_sources_pass_pyright_standard(tmp_path):
     result = _pyright(tmp_path, package, ignore=ignore)
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads(result.stdout)["summary"]
-    assert summary["filesAnalyzed"] == len(list(package.rglob("*.py")))
+    shipped = sum(path.suffix in {".py", ".pyi"} for path in package.rglob("*"))
+    assert summary["filesAnalyzed"] == shipped
 
 
 def test_symbol_tag_types_tags_in_variables(tmp_path):
@@ -264,7 +272,7 @@ def test_symbol_tag_types_tags_in_variables(tmp_path):
         for item in report["generalDiagnostics"]
     ]
     unknown = _SYMBOL_TAG_FIXTURE.splitlines().index(
-        'UNKNOWN: vis.SymbolTag = "unknown"'
+        'UNKNOWN: vis.types.ToolTag = "unknown"'
     )
     assert found == [(unknown, "reportAssignmentType")], result.stdout
 
@@ -289,7 +297,9 @@ def test_session_calls_have_known_types_under_pyright_strict(tmp_path):
         (item["range"]["start"]["line"], item["rule"])
         for item in report["generalDiagnostics"]
     ]
-    wrong = _SESSION_FIXTURE.splitlines().index('WRONG = final_answer("text")')
+    wrong = _SESSION_FIXTURE.splitlines().index(
+        'WRONG = Session.create(timeout="text")'
+    )
     assert found == [(wrong, "reportArgumentType")], result.stdout
 
 
@@ -305,7 +315,7 @@ def test_event_streams_have_known_types_under_pyright_strict(tmp_path):
         for item in report["generalDiagnostics"]
     ]
     lines = _EVENTS_FIXTURE.splitlines()
-    unknown = lines.index('                found.append(event.data["state"])')
+    unknown = lines.index('            found.append(event.data["state"])')
     wrong = lines.index('    session.events(idle_timeout="5")')
     assert found == [
         (unknown, "reportGeneralTypeIssues"),
@@ -323,10 +333,10 @@ def test_extension_types_match_host_capabilities(tmp_path):
     assert [item["range"]["start"]["line"] for item in diagnostics] == [
         lines.index(call)
         for call in (
-            "    vis.sounds.get()",
-            '    vis.models.limits("provider")',
-            "    vis.session.views.list_inputs()",
-            "    vis.session.group.clear()",
+            "    vis.sounds.missing()",
+            '    Session.limits("provider")',
+            "    Session.current().views.list_inputs()",
+            "    Session.current().group.clear()",
         )
     ], result.stdout
     assert all(item["rule"] == "reportAttributeAccessIssue" for item in diagnostics)
@@ -335,7 +345,6 @@ def test_extension_types_match_host_capabilities(tmp_path):
 # A raw decoder and a local file manifest have no route schema to name.
 _UNTYPED_RETURNS = {
     ("Response", "json"): "It decodes any JSON body; the route methods name its type.",
-    ("_Sessions", "snapshot_manifest"): "It reads the manifest of a local file.",
 }
 
 
@@ -343,15 +352,15 @@ def test_public_client_methods_return_known_types():
     # A public method names its return type, and a route method names its
     # generated response type, never a bare JSON value or no type (#487). Only
     # the methods in `_UNTYPED_RETURNS` can return `Any`.
-    engine = Path(vis.__file__).resolve().parent / "engine"
+    engine = Path(vis.__file__).resolve().parent
     classes = [
         node
-        for name in ("_client.py", "_routes.py")
+        for name in ("_client.py", "_backend/_transport.py", "_backend/gateway.py")
         for node in ast.walk(ast.parse((engine / name).read_text(encoding="utf-8")))
         if isinstance(node, ast.ClassDef)
         and (not node.name.startswith("_") or node.name == "_Sessions")
     ]
-    assert "Routes" in {node.name for node in classes}
+    assert "Client" in {node.name for node in classes}
     untyped = set()
     for node in classes:
         for method in node.body:

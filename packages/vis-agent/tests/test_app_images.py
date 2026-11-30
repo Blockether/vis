@@ -1,4 +1,4 @@
-"""Pictures in apps: `vis.ui.image` reads bytes or a file, and compares two pictures.
+"""Pictures in apps: `ui.image` reads bytes or a file, and compares two pictures.
 
 The review app shows a changed picture as its old and new version.
 """
@@ -8,9 +8,8 @@ import struct
 import zlib
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
+from blockether.vis import _contracts, testing, ui
 from blockether.vis._contracts import validate
 
 
@@ -63,7 +62,7 @@ WEBP = (
     ],
 )
 def test_image_reads_its_type_and_size_from_the_bytes(data, media_type, size):
-    node = vis.ui.image("shot", data, alt="A screenshot")
+    node = ui.image("shot", data, alt="A screenshot")
     assert node["media_type"] == media_type
     assert (node["width"], node["height"]) == size
     validate("view", "component", node)
@@ -73,12 +72,12 @@ def test_image_with_before_compares_two_pictures_from_files(tmp_path):
     old, new = tmp_path / "old.png", tmp_path / "new.gif"
     old.write_bytes(png(5, 4))
     new.write_bytes(GIF)
-    node = vis.ui.image("logo", new, alt="The logo", label="logo.gif", before=old)
+    node = ui.image("logo", new, alt="The logo", label="logo.gif", before=old)
     assert node["before"]["media_type"] == "image/png"
     assert (node["before"]["width"], node["before"]["height"]) == (5, 4)
     validate("view", "component", node)
-    recorder = vis._LiveRecorder(object())
-    recorder.host_live(json.dumps({"op": "open", "view": vis.ui.app("Pics", node)}))
+    recorder = testing.LiveRecorder()
+    recorder.host_live(json.dumps({"op": "open", "view": ui.app("Pics", node)}))
     assert recorder.node("logo")["before"] == node["before"]
 
 
@@ -86,16 +85,16 @@ def test_image_refuses_a_large_picture_and_bytes_of_another_type(tmp_path):
     most = _contracts.definition("view", "picture")["properties"]["data"]["maxLength"]
     large = png(1, 1) + b"\x00" * (most // 4 * 3)
     with pytest.raises(ValueError, match="at most"):
-        vis.ui.image("big", large, alt="Big")
+        ui.image("big", large, alt="Big")
     (tmp_path / "big.png").write_bytes(large)
     with pytest.raises(ValueError, match="at most"):
-        vis.ui.image("big", tmp_path / "big.png", alt="Big")
+        ui.image("big", tmp_path / "big.png", alt="Big")
     with pytest.raises(ValueError, match="not a picture"):
-        vis.ui.image("text", b"hello", alt="Text")
+        ui.image("text", b"hello", alt="Text")
     with pytest.raises(ValueError, match="not image/png"):
-        vis.ui.image("gif", GIF, alt="Gif", media_type="image/png")
+        ui.image("gif", GIF, alt="Gif", media_type="image/png")
     with pytest.raises(ValueError, match="alt"):
-        vis.ui.image("gif", GIF, alt=" ")
+        ui.image("gif", GIF, alt=" ")
 
 
 FIXTURES = Path(__file__).parents[2] / "vis-contract/resources/vis-contract/fixtures"
@@ -118,8 +117,8 @@ def test_a_fixture_picture_passes_with_its_header_size(case):
     read = _contracts.read_picture(case["picture"])
     assert (read["width"], read["height"]) == (case["width"], case["height"])
     node = {"id": "p", "type": "image", "alt": "A picture", **case["picture"]}
-    recorder = vis._LiveRecorder(object())
-    recorder.host_live(json.dumps({"op": "open", "view": vis.ui.app("Pics", node)}))
+    recorder = testing.LiveRecorder()
+    recorder.host_live(json.dumps({"op": "open", "view": ui.app("Pics", node)}))
     assert recorder.node("p")["width"] == case["width"]
 
 
@@ -129,18 +128,18 @@ def test_a_fixture_picture_is_refused_by_its_rule(case):
         _contracts.read_picture(case["picture"])
     # The test recorder and a `before` mapping refuse it too (audit M6).
     node = {"id": "p", "type": "image", "alt": "A picture", **case["picture"]}
-    recorder = vis._LiveRecorder(object())
+    recorder = testing.LiveRecorder()
     with pytest.raises((RuntimeError, AssertionError), match=REASONS[case["rule"]]):
-        recorder.host_live(json.dumps({"op": "open", "view": vis.ui.app("P", node)}))
+        recorder.host_live(json.dumps({"op": "open", "view": ui.app("P", node)}))
     with pytest.raises(ValueError, match=REASONS[case["rule"]]):
-        vis.ui.image("p", png(1, 1), alt="New", before=case["picture"])
-    good = vis.ui.image("p", png(1, 1), alt="New")
+        ui.image("p", png(1, 1), alt="New", before=case["picture"])
+    good = ui.image("p", png(1, 1), alt="New")
     with pytest.raises((RuntimeError, AssertionError), match=REASONS[case["rule"]]):
         recorder.host_live(
             json.dumps(
                 {
                     "op": "open",
-                    "view": vis.ui.app("P", dict(good, before=case["picture"])),
+                    "view": ui.app("P", dict(good, before=case["picture"])),
                 }
             )
         )
@@ -148,7 +147,7 @@ def test_a_fixture_picture_is_refused_by_its_rule(case):
 
 def test_picture_data_over_the_length_bound_is_refused_before_decoding():
     # Review audit (goal 4b41c770): a valid picture with 4 MB of padding was decoded
-    # and accepted, also as the `before` mapping of vis.ui.image.
+    # and accepted, also as the `before` mapping of ui.image.
     png_data = next(
         c["picture"]["data"]
         for c in PICTURES["accepted"]
@@ -164,14 +163,14 @@ def test_the_pictures_of_one_view_stay_under_the_view_bound():
     most = _contracts.definition("view", "live_view")["x-vis-max-picture-bytes"]
     picture = png(1, 1) + b"\x00" * (2 * 1024 * 1024 - 100)
     count = most // len(picture) + 1
-    recorder = vis._LiveRecorder(object())
+    recorder = testing.LiveRecorder()
     recorder.host_live(
-        json.dumps({"op": "open", "view": vis.ui.app("P", vis.ui.button("b", "B"))})
+        json.dumps({"op": "open", "view": ui.app("P", ui.button("b", "B"))})
     )
     for n in range(count - 1):
-        node = vis.ui.image(f"p{n}", picture, alt="A picture")
+        node = ui.image(f"p{n}", picture, alt="A picture")
         recorder._patch_ops([{"op": "add-node", "node_spec": node}])
-    over = vis.ui.image("last", picture, alt="A picture")
+    over = ui.image("last", picture, alt="A picture")
     with pytest.raises(RuntimeError, match="the maximum is .*x-vis-max-picture-bytes"):
         recorder._patch_ops([{"op": "add-node", "node_spec": over}])
     # Review audit (goal 4b41c770): the refused picture stayed in the view.

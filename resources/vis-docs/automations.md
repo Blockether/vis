@@ -225,8 +225,8 @@ declaration: a `temporary` session or a `persistent` session in the project fold
 | The function | The run |
 |---|---|
 | Returns `None` | Completes without an answer, as with `[SILENT]`. Vis sends no notification. |
-| Returns text or `vis.slash.ok(...)` | Completes. The text is the answer. |
-| Returns `vis.slash.error(...)` or raises an error | Fails. The text of the error is the error of the run. |
+| Returns text or `slash.ok(...)` | Completes. The text is the answer. |
+| Returns `slash.error(...)` or raises an error | Fails. The text of the error is the error of the run. |
 | Asks a question or shows a form | Fails at once. |
 | Works for more than 180 minutes | Fails. The next run in the queue starts. |
 

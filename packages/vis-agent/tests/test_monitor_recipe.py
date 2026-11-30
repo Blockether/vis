@@ -9,9 +9,9 @@ from pathlib import Path
 from threading import Barrier, Event, Lock, Thread, current_thread
 from types import ModuleType, SimpleNamespace
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
+from blockether.vis import Extension, _contracts, activity, testing
+from blockether.vis.types import Catalog
 
 
 @pytest.fixture
@@ -22,22 +22,24 @@ def recipe(monkeypatch):
     monkeypatch.setitem(sys.modules, "monitor", module)
     code = re.search(r"```python\n# monitor.py\n(.*?)\n```", source, re.S)[1]
     exec(compile(code, str(document), "exec"), module.__dict__)
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
+    backend = testing.LocalBackend()
     closed = Event()
-    original = recorder.live
+    opened = []
+    original = testing.LiveRecorder.live
     write_threads = []
 
-    def live(envelope):
+    def live(recorder, envelope, listener=None):
         op = json.loads(envelope)["op"]
+        if op == "open":
+            opened.append(recorder)
         if op in {"open", "patch", "close"}:
             write_threads.append(current_thread())
-        result = original(envelope)
+        result = original(recorder, envelope, listener)
         if op == "close":
             closed.set()
         return result
 
-    monkeypatch.setattr(recorder, "live", live)
+    monkeypatch.setattr(testing.LiveRecorder, "live", live)
     threads = set()
     events = []
     deadlines = []
@@ -61,11 +63,12 @@ def recipe(monkeypatch):
                     counts["cleaned"] += 1
 
         try:
-            return module.watch_builds(
-                builds if builds is not None else [module.Build("staging", "42")],
-                read,
-                **({"timeout_s": 2.0, "poll_s": 0.001} | options),
-            )
+            with backend.bind(session_id="build-monitor"):
+                return module.watch_builds(
+                    builds if builds is not None else [module.Build("staging", "42")],
+                    read,
+                    **({"timeout_s": 2.0, "poll_s": 0.001} | options),
+                )
         finally:
             assert all(not thread.is_alive() for thread in threads)
             assert all(event.is_set() for event in events)
@@ -74,15 +77,17 @@ def recipe(monkeypatch):
             assert counts["peak"] <= 2
             assert all(0 < remaining <= 5.0 for remaining in deadlines)
 
-    return SimpleNamespace(
-        module=module,
-        recorder=recorder,
-        run=run,
-        counts=counts,
-        closed=closed,
-        write_threads=write_threads,
-        source=source,
-    )
+    with backend:
+        yield SimpleNamespace(
+            module=module,
+            backend=backend,
+            opened=opened,
+            run=run,
+            counts=counts,
+            closed=closed,
+            write_threads=write_threads,
+            source=source,
+        )
 
 
 def test_fast_failure_closes_before_slow_reader_cleanup_without_starting_next(recipe):
@@ -140,26 +145,20 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
     recipe, monkeypatch, registered
 ):
     if registered:
-        symbol = vis.Symbol(
+        ext = Extension(
+            "catalog-monitor", description="Monitor catalog test.", alias="monitor"
+        )
+        ext.tool(
             recipe.module.watch_builds,
             name="watch_builds",
-            activity=vis.Activity(label="Watch builds"),
+            activity=activity.Activity(label="Watch builds"),
         )
-        catalog = vis.Catalog([symbol])
-        vis.testing.assert_catalog(catalog, names=["watch_builds"])
+        catalog = Catalog(ext)
+        testing.assert_catalog(catalog, names=["watch_builds"])
         assert "watch_builds" in catalog.help("watch_builds").text
         assert not recipe.counts
-        monkeypatch.setattr(vis, "_registration", {"spec": None})
-        vis.extension.register(
-            vis.Extension(
-                name="catalog-monitor",
-                description="Monitor catalog test.",
-                alias="monitor",
-                symbols=[symbol],
-            )
-        )
         monkeypatch.setattr(
-            recipe.module, "watch_builds", vis._registration["spec"]["symbols"][0]["fn"]
+            recipe.module, "watch_builds", ext.to_declaration()["symbols"][0]["fn"]
         )
     started = Event()
 
@@ -170,7 +169,7 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
 
     def interrupt():
         assert started.wait(1)
-        recipe.recorder.close(reason="interrupted", note="Stop monitoring")
+        recipe.opened[0].close(reason="interrupted", note="Stop monitoring")
 
     operator = Thread(target=interrupt)
     operator.start()
@@ -185,17 +184,17 @@ def test_stop_during_host_wait_joins_readers_and_preserves_note(
 
 
 def test_stop_racing_a_patch_is_caught_as_vis_interrupted(recipe, monkeypatch):
-    original = recipe.recorder.live
+    original = testing.LiveRecorder.live
     interrupted = False
 
-    def live(envelope):
+    def live(recorder, envelope, listener=None):
         nonlocal interrupted
         if json.loads(envelope)["op"] == "patch" and not interrupted:
             interrupted = True
-            recipe.recorder.close(reason="interrupted", note="Stop during update")
-        return original(envelope)
+            recorder.close(reason="interrupted", note="Stop during update")
+        return original(recorder, envelope, listener)
 
-    monkeypatch.setattr(recipe.recorder, "live", live)
+    monkeypatch.setattr(testing.LiveRecorder, "live", live)
     result = recipe.run(lambda *args, **kwargs: "running")
     assert interrupted
     assert result["outcome"] == "interrupted"
@@ -238,17 +237,18 @@ def test_read_error_is_distinct_from_build_failure_and_keeps_last_observation(
 def test_unexpected_producer_failure_still_closes_failed_and_joins_readers(
     recipe, monkeypatch
 ):
-    original = recipe.recorder.live
+    original = testing.LiveRecorder.live
 
-    def fail_wait(envelope):
-        if json.loads(envelope).get("op") == "_task_await_batch":
+    def fail_wait(recorder, envelope, listener=None):
+        request = json.loads(envelope)
+        if request.get("op") == "watch-result":
             raise RuntimeError("Producer stopped")
-        return original(envelope)
+        return original(recorder, envelope, listener)
 
-    monkeypatch.setattr(recipe.recorder, "live", fail_wait)
+    monkeypatch.setattr(testing.LiveRecorder, "live", fail_wait)
     with pytest.raises(RuntimeError, match="Producer stopped"):
         recipe.run(lambda *args, **kwargs: "running")
-    assert recipe.recorder.close()["reason"] == "failed"
+    assert recipe.opened[0].close()["reason"] == "failed"
 
 
 @pytest.mark.parametrize(
@@ -270,7 +270,7 @@ def test_invalid_selection_is_refused_before_opening_or_polling(recipe, case):
         recipe.run(
             lambda *args, **kwargs: pytest.fail("Must not read"), builds, **options
         )
-    assert not recipe.recorder.said
+    assert not recipe.opened
 
 
 def test_registration_exposes_only_typed_wrapper_with_activity_states(
@@ -279,19 +279,22 @@ def test_registration_exposes_only_typed_wrapper_with_activity_states(
     client = ModuleType("my_ci")
     client.read_build = lambda *args, **kwargs: "succeeded"
     monkeypatch.setitem(sys.modules, "my_ci", client)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     entry = ModuleType("ci_monitor")
     monkeypatch.setitem(sys.modules, "ci_monitor", entry)
     source = re.search(
         r"```python\n# \.vis/extensions/ci_monitor.py\n(.*?)\n```", recipe.source, re.S
     )[1]
     exec(compile(source, "ci_monitor.py", "exec"), entry.__dict__)
-    tool = vis._registration["spec"]["symbols"][0]
+    tool = entry.ext.to_declaration()["symbols"][0]
     assert tool["contract"]["name"] == "watch_builds"
     assert _contracts.validate("symbol", "callable", tool["contract"])
     assert tool["activity"]["show_start"] is True
     assert _contracts.validate("activity", "declaration", tool["activity"])
-    assert entry.watch([recipe.module.Build("staging", "42")])["outcome"] == "completed"
+    with recipe.backend.bind(session_id="build-monitor"):
+        assert (
+            entry.watch([recipe.module.Build("staging", "42")])["outcome"]
+            == "completed"
+        )
     for phase, result, error, expected in [
         ("start", None, None, "Watching the selected build set"),
         (

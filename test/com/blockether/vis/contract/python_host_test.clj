@@ -26,20 +26,20 @@
                                              "] if n not in globals())"))))
              (finally (pyx/close-context! ctx)))))
   (it
-    "implements the canonical SDK Host interface across the bootstrap boundary"
+    "installs every operation required by the compatibility Host interface"
     (let [ctx (pyx/build-context "python-host-interface-parity")]
       (try
         (pyx/bind-inert-host! ctx nil)
         (pyext/exec! pyext/shared-key ctx pyx/bootstrap-python)
         (expect
           (=
-            (sort (host-op-names))
-            (->
-              (pyext/eval-str
-                pyext/shared-key
-                ctx
-                "','.join(sorted(n for n, value in vars(__import__('blockether.vis.extension', fromlist=['Host']).Host).items() if not n.startswith('_') and callable(value)))")
-              (str/split #","))))
+            ""
+            (pyext/eval-str
+              pyext/shared-key
+              ctx
+              (str "','.join(sorted(n for n, value in "
+                   "vars(__import__('blockether.vis._host_protocol',fromlist=['Host']).Host).items() if not n.startswith('_') "
+                   "and callable(value) and not callable(getattr(_vis_host, n, None))))"))))
         (finally (pyx/close-context! ctx)))))
   (it
     "bootstraps exactly the engine's operations"
@@ -54,6 +54,6 @@
               (pyext/eval-str
                 pyext/shared-key
                 ctx
-                "','.join(sorted(n for n in vars(__import__('blockether.vis.extension', fromlist=['extension'])._host) if not n.startswith('_')))")
+                "','.join(sorted(n for n in vars(_vis_host) if not n.startswith('_')))")
               (str/split #","))))
         (finally (pyx/close-context! ctx))))))

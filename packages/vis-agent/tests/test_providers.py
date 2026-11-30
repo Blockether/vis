@@ -4,9 +4,10 @@ import inspect
 from dataclasses import FrozenInstanceError, fields, is_dataclass
 from typing import get_args
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
+from blockether.vis import Extension, _contracts, aio
+from blockether.vis import providers as vis
+from blockether.vis.providers import _Provider as Provider
 
 
 def test_provider_values_are_frozen_and_preserve_opaque_payloads():
@@ -164,9 +165,7 @@ def test_provider_limits_match_the_shared_schema():
         lambda: vis.ProviderLimits(rpm=-1),
         lambda: vis.ProviderLimits(status="wrong"),
         lambda: vis.ProviderError("", "failure"),
-        lambda: vis.Provider(
-            "example", "Example", preset={"base_url": "http://127.0.0.1"}
-        ),
+        lambda: Provider("example", "Example", preset={"base_url": "http://127.0.0.1"}),
     ],
 )
 def test_provider_values_reject_invalid_data(make):
@@ -174,37 +173,27 @@ def test_provider_values_reject_invalid_data(make):
         make()
 
 
-def test_typed_callback_results_cross_only_at_registration_boundary(monkeypatch):
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
-    monkeypatch.setattr(vis._host, "declare_env", lambda _: "{}")
+def test_typed_callback_results_cross_only_at_registration_boundary():
     invoked = []
 
     def token():
         invoked.append("token")
         return vis.ProviderCredential("fixture", api_url="http://127.0.0.1/v1")
 
-    provider = vis.Provider(
+    ext = Extension("provider-example", description="Provider")
+    ext.provider(
         "example",
         "Example",
-        preset=vis.ProviderPreset(api_style="openai"),
-        get_token_fn=token,
+        preset=aio.providers.ProviderPreset(api_style="openai"),
         detect_fn=token,
         status_fn=lambda: vis.ProviderStatus(True),
         limits_fn=lambda: vis.ProviderLimits(),
         enrich_models_fn=lambda provider, opts: [
             vis.ProviderModel("example", context=200000, is_tool_calls_supported=True)
         ],
-    )
+    )(token)
+    spec = ext.to_declaration()["providers"][0]
     assert invoked == []
-    assert isinstance(provider.get_token_fn(), vis.ProviderCredential)
-    invoked.clear()
-    vis.extension.register(
-        vis.Extension(
-            name="provider-example", description="Provider", providers=[provider]
-        )
-    )
-    assert invoked == []
-    spec = vis._registration["spec"]["providers"][0]
     assert spec["get_token_fn"]() == {
         "token": "fixture",
         "api_url": "http://127.0.0.1/v1",
@@ -255,13 +244,13 @@ def test_async_and_wrong_arity_callbacks_are_rejected_at_declaration(slot, arity
         return None
 
     with pytest.raises((TypeError, ValueError), match=slot):
-        vis.Provider("example", "Example", **{slot: asynchronous})
+        Provider("example", "Example", **{slot: asynchronous})
 
     def wrong(*, required):
         return None
 
     with pytest.raises((TypeError, ValueError), match=slot):
-        vis.Provider("example", "Example", **{slot: wrong})
+        Provider("example", "Example", **{slot: wrong})
 
 
 @pytest.mark.parametrize(
@@ -276,7 +265,7 @@ def test_async_and_wrong_arity_callbacks_are_rejected_at_declaration(slot, arity
     ],
 )
 def test_raw_callback_results_are_not_accepted_as_typed_records(slot, args):
-    provider = vis.Provider(
+    provider = Provider(
         "example", "Example", **{slot: lambda *args: {"token": "fixture"}}
     )
     with pytest.raises(TypeError, match=slot):
@@ -290,7 +279,7 @@ def test_refresh_adapts_arity_without_retrying_exceptions():
         attempts.append(rejected)
         raise TypeError("fixture body failure")
 
-    callback = vis.Provider("example", "Example", refresh_token_fn=refresh)._spec()[
+    callback = Provider("example", "Example", refresh_token_fn=refresh)._spec()[
         "refresh_token_fn"
     ]
     with pytest.raises(TypeError, match="fixture body failure"):
@@ -300,9 +289,9 @@ def test_refresh_adapts_arity_without_retrying_exceptions():
         lambda: vis.ProviderCredential("fresh"),
         lambda rejected: vis.ProviderCredential(rejected or "fresh"),
     ):
-        callback = vis.Provider(
-            "example", "Example", refresh_token_fn=function
-        )._spec()["refresh_token_fn"]
+        callback = Provider("example", "Example", refresh_token_fn=function)._spec()[
+            "refresh_token_fn"
+        ]
         assert callback()["token"] == "fresh"
         assert callback("rejected")["token"] in ("fresh", "rejected")
 
@@ -312,7 +301,7 @@ def test_hidden_coroutine_result_is_closed_and_rejected():
         return vis.ProviderCredential("fixture")
 
     coroutine = asynchronous()
-    provider = vis.Provider("example", "Example", get_token_fn=lambda: coroutine)
+    provider = Provider("example", "Example", get_token_fn=lambda: coroutine)
     with pytest.raises(TypeError, match="get_token_fn"):
         provider._spec()["get_token_fn"]()
     assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
@@ -326,7 +315,7 @@ def test_non_record_callback_contracts():
         return "ok"
 
     selected = []
-    provider = vis.Provider(
+    provider = Provider(
         "example",
         "Example",
         auth_fn=auth,
@@ -344,48 +333,40 @@ def test_non_record_callback_contracts():
 def test_provider_example_executes_with_the_installed_sdk(monkeypatch):
     example = """
 import os
-import blockether.vis.extension as vis
+from blockether.vis import Extension, providers
+
+ext = Extension(
+    "provider-example",
+    description="An OpenAI-compatible provider.",
+    env=["EXAMPLE_API_KEY"],
+)
 
 
-def credential() -> vis.ProviderCredential | None:
-    token = os.environ.get("EXAMPLE_API_KEY")
-    return vis.ProviderCredential(token) if token else None
-
-
-def status() -> vis.ProviderStatus:
-    return vis.ProviderStatus(
+def status() -> providers.ProviderStatus:
+    return providers.ProviderStatus(
         is_authenticated=bool(os.environ.get("EXAMPLE_API_KEY")),
         source="env-var",
     )
 
 
-vis.extension.register(
-    vis.Extension(
-        name="provider-example",
-        description="An OpenAI-compatible provider.",
-        env=["EXAMPLE_API_KEY"],
-        providers=[
-            vis.Provider(
-                id="example",
-                label="Example AI",
-                preset=vis.ProviderPreset(
-                    base_url="https://gateway.example.com/v1",
-                    api_style="openai",
-                    default_models=["example-model"],
-                ),
-                get_token_fn=credential,
-                status_fn=status,
-            )
-        ],
-    )
+@ext.provider(
+    "example",
+    "Example AI",
+    preset=providers.ProviderPreset(
+        base_url="https://gateway.example.com/v1",
+        api_style="openai",
+        default_models=["example-model"],
+    ),
+    status_fn=status,
 )
+def credential() -> providers.ProviderCredential | None:
+    token = os.environ.get("EXAMPLE_API_KEY")
+    return providers.ProviderCredential(token) if token else None
 """
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     monkeypatch.setenv("EXAMPLE_API_KEY", "fixture-doc-credential")
-    monkeypatch.setattr(vis._host, "declare_env", lambda _: "{}")
     namespace = {}
     exec(compile(example, "provider_example", "exec"), namespace)
-    provider = vis._registration["spec"]["providers"][0]
+    provider = namespace["ext"].to_declaration()["providers"][0]
     assert provider["preset"]["default_models"] == ["example-model"]
     assert provider["get_token_fn"]()["token"] == "fixture-doc-credential"
     assert provider["status_fn"]()["is_authenticated"] is True

@@ -30,7 +30,7 @@ different meanings.
 Keep reads separate from mutations, and tag each tool by what it does:
 
 - `tag="mutation"` marks a tool that changes state. On a namespace method, write
-  `@vis.extension.method(tag="mutation")`.
+  `@ext.method(tag="mutation")`.
 - `tag="verification"` marks a tool that checks work.
 - `tag="external"` marks a tool that reaches people or systems outside the session.
 
@@ -44,7 +44,7 @@ Type annotations do not validate calls.
 ## Describe structure once
 
 To see the registered signature and its resolved types, read `doc("tool.name")`, its `.contract`,
-or a `ToolSpec` from `Catalog.spec()`. Do not trust a signature written by hand in prose.
+and compare it with the registered tool call. Do not trust a signature written by hand in prose.
 
 Keep the docstring short and about meaning. Vis combines it with the registered metadata to build
 `doc()`, so it repeats no signature, default declaration, or return schema. Every public callable
@@ -129,7 +129,7 @@ This entrypoint is all that connects the packaged example to Vis:
 ```python
 """Vis entrypoint. The business logic lives in vis_greeter, not in this file."""
 
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity
 from vis_greeter import Greeter
 
 
@@ -137,31 +137,31 @@ def greeting_activity(*, phase, result, **_):
     """Show the greeting and its character count, not the result object's repr."""
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return activity.ActivityPresentation(
         "Greet person",
         f"{result.characters} characters",
-        (vis.ActivityText(result.text[:1000]),),
+        (activity.ActivityText(result.text[:1000]),),
     )
 
 
-Greeter.hello = vis.extension.method(
-    activity=vis.Activity(
+ext = Extension(
+    name="vis-greeter",
+    description="Typed greeting tools and an optional greeting procedure.",
+    alias="greet",
+)
+
+
+Greeter.hello = ext.method(
+    activity=activity.Activity(
         label="Greet person", show_start=False, render=greeting_activity
     )
 )(Greeter.hello)
 
-vis.extension.register(
-    vis.Extension(
-        name="vis-greeter",
-        description="Typed greeting tools and an optional greeting procedure.",
-        alias="greet",
-        symbols=[vis.Symbol(Greeter(), name="greet")],
-    )
-)
+ext.expose(Greeter(), name="greet")
 ```
 
-`Symbol(Greeter(), name="greet")` exports `greet.hello(...)`. The public namespace comes from
-`Symbol.name`, not from `Extension.alias`. Declare import roots in the [package
+`ext.expose(Greeter(), name="greet")` exports `greet.hello(...)`. The public namespace comes from
+`name`, not from `Extension.alias`. Declare import roots in the [package
 manifest](extension-packages.md#package-manifest), or use an [editable
 project](extension-development.md). Do not use both for the same source.
 
@@ -219,14 +219,9 @@ Cover the normal result, omitted arguments, explicit overrides, invalid input, a
 These tests need no gateway. The SDK that you install in the test environment of your project
 installs no extension into Vis.
 
-Outside the engine, the SDK works as follows:
-
-- `vis.state`, `vis.log`, and `vis.shells.start` use a local host.
-- `vis.views.ask` prompts in the terminal. Supply answers with `vis.outside.answer_with({...})` or with
-  JSON in `VIS_OUTSIDE_ANSWERS`.
-- `VIS_OUTSIDE_NONINTERACTIVE=1` makes input requests undeliverable.
-- An outside test cannot prove a session-only operation. For views, use the
-  [LiveRecorder](live-views.md#testing-a-view).
+Use `testing.LocalBackend` to bind SDK calls such as `state.set` and `Shell(...)`. Supply a form
+answer with `backend.answer_with({...})` before the call to `hitl.ask`. For view tests, read
+[Testing a view](live-views.md#testing-a-view).
 
 ### Test the registered tool
 
@@ -281,7 +276,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity
 
 
 @dataclass(frozen=True)
@@ -318,45 +313,38 @@ def read_ci_report(
 
 def present_report(*, phase, result=None, error=None, **_):
     if phase == "start":
-        return vis.ActivityPresentation(
+        return activity.ActivityPresentation(
             headline="Read CI report", summary="Reading local test results"
         )
     if phase == "failure":
         detail = f"{type(error).__name__}: {error}"
         if len(detail) > 1000:
             detail = detail[:1000] + "\n[Error excerpt]"
-        return vis.ActivityPresentation(
+        return activity.ActivityPresentation(
             headline="Read CI report",
             summary="Could not read test results",
-            content=(vis.ActivityText(detail),),
+            content=(activity.ActivityText(detail),),
         )
     summary = (
         f"{result.passed} passed · {result.failed} failed"
         if result.passed or result.failed
         else "No tests reported"
     )
-    return vis.ActivityPresentation(
+    return activity.ActivityPresentation(
         headline="Read CI report",
         summary=summary,
-        content=(vis.ActivityText(f"Source: {result.path}"),),
+        content=(activity.ActivityText(f"Source: {result.path}"),),
     )
 
 
-vis.extension.register(
-    vis.Extension(
-        name="ci-report-example",
-        description="Read local CI summaries with a human-readable Activity.",
-        alias="ci",
-        symbols=[
-            vis.Symbol(
-                read_ci_report,
-                activity=vis.Activity(
-                    label="Read CI report", show_start=False, render=present_report
-                ),
-            )
-        ],
-    )
+ext = Extension(
+    "ci-report-example",
+    description="Read local CI summaries with a human-readable Activity.",
+    alias="ci",
 )
+ext.tool(read_ci_report, activity=activity.Activity(
+    label="Read CI report", show_start=False, render=present_report
+))
 ```
 
 ### Call the report reader
@@ -424,7 +412,7 @@ passed check.
   that you start before you rely on the report.
 - The report is feedback, not a rollback or a security boundary. An after hook cannot undo or
   refuse an edit. For a hard rule, validate inside the domain operation, or use a `before` hook
-  with `vis.hook.block(reason)` on the operation to refuse. Keep access controls in the sandbox policy,
+  with `hooks.block(reason)` on the operation to refuse. Keep access controls in the sandbox policy,
   and repeat acceptance checks in CI. Read [Op hooks](extension-api.md#op-hooks) for error behavior.
 
 ### Install the check
@@ -439,7 +427,7 @@ Keep `src/` limited to code that you intend to scan, linked files included.
 import ast
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity, state
 
 PROJECT = Path(__file__).resolve().parents[2]
 SOURCE = PROJECT / "src"
@@ -503,20 +491,20 @@ def check_nesting() -> dict:
     files, run tests or guarantee overall code quality.
     """
     report = scan()
-    vis.state[REPORT_KEY] = report
+    state.set(REPORT_KEY, report)
     return report
 
 
 def present_nesting(*, phase, result=None, error=None, **_):
     headline = "Check code nesting"
     if phase == "start":
-        return vis.ActivityPresentation(headline, "Scanning src/**/*.py")
+        return activity.ActivityPresentation(headline, "Scanning src/**/*.py")
     if phase == "failure":
         detail = f"{type(error).__name__}: {error}"
         if len(detail) > 1000:
             detail = detail[:1000] + "\n[Error excerpt]"
-        return vis.ActivityPresentation(
-            headline, "Could not check code nesting", (vis.ActivityText(detail),)
+        return activity.ActivityPresentation(
+            headline, "Could not check code nesting", (activity.ActivityText(detail),)
         )
     checked, findings = result["checked"], result["findings"]
     files = "file" if checked == 1 else "files"
@@ -531,12 +519,12 @@ def present_nesting(*, phase, result=None, error=None, **_):
         detail = (
             detail[:6000] + "\n[Excerpt; full findings are in the returned report.]"
         )
-    return vis.ActivityPresentation(
+    return activity.ActivityPresentation(
         headline,
         summary,
         (
-            vis.ActivityText(f"Scope: src/**/*.py · Nesting limit: {result['limit']}"),
-            vis.ActivityText(detail),
+            activity.ActivityText(f"Scope: src/**/*.py · Nesting limit: {result['limit']}"),
+            activity.ActivityText(detail),
         ),
     )
 
@@ -547,29 +535,22 @@ def after_edit(call):
 
 def context(env):
     return {
-        "code_quality": vis.state.get(
+        "code_quality": state.get(
             REPORT_KEY, {"findings": ["Nesting has not been checked yet."]}
         )
     }
 
 
-vis.extension.register(
-    vis.Extension(
-        name="project-nesting",
-        description="Report excessive Python control-flow nesting after edits.",
-        alias="quality",
-        symbols=[
-            vis.Symbol(
-                check_nesting,
-                activity=vis.Activity(
-                    label="Check code nesting", show_start=False, render=present_nesting
-                ),
-            )
-        ],
-        ctx=context,
-        op_hooks=[vis.OpHook(["patch", "py3"], after_edit, phase="after")],
-    )
+ext = Extension(
+    "project-nesting",
+    description="Report excessive Python control-flow nesting after edits.",
+    alias="quality",
+    ctx=context,
 )
+ext.tool(check_nesting, activity=activity.Activity(
+    label="Check code nesting", show_start=False, render=present_nesting
+))
+ext.hook(when="after", op=["patch", "py3"])(after_edit)
 ```
 
 The callback scans all current `src/**/*.py` files each time, not the text of the tool call. So it
@@ -597,7 +578,7 @@ print(check_nesting())
 
 An empty `findings` list means only that the scanned files passed this metric.
 
-`vis.state` stores the report per project, and `ctx` supplies it on the next model request. Text
+`state` stores the report per project, and the context callback supplies it on the next model request. Text
 returned from an after hook cannot do that, because Vis ignores the return value.
 
 The repository tests run this exact extension through the SDK and the host.
@@ -607,7 +588,7 @@ The repository tests run this exact extension through the SDK and the host.
 Use a catalog when Vis and other Python callers need structured tool descriptions and generated
 help. Registration needs no catalog.
 
-`vis.Catalog(symbols)` adapts the same `Symbol` contracts that registration uses into immutable
+`types.Catalog(ext)` reads the tool contracts of an extension as immutable
 data. It answers these calls:
 
 - `spec()` returns typed top-level entries.
@@ -630,7 +611,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity, testing, types
+
+ext = Extension("counter-example", description="A counter with generated tool help.", alias="counter")
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,14 +629,14 @@ class CounterError(RuntimeError):
 
 def present_count(*, phase, result=None, error=None, **_):
     if phase == "failure":
-        return vis.ActivityPresentation("Counter", str(error))
+        return activity.ActivityPresentation("Counter", str(error))
     if phase == "start":
-        return vis.ActivityPresentation("Counter", "Accessing the count file")
-    return vis.ActivityPresentation("Counter", f"{result.value} completed items")
+        return activity.ActivityPresentation("Counter", "Accessing the count file")
+    return activity.ActivityPresentation("Counter", f"{result.value} completed items")
 
 
 class Counter:
-    @vis.extension.method(activity=vis.Activity(label="Read counter", show_start=False, render=present_count))
+    @ext.method(activity=activity.Activity(label="Read counter", show_start=False, render=present_count))
     def read(self, path: Annotated[str, "Caller-owned UTF-8 count file."]) -> Count:
         """Read a count; a missing file means zero. Does not create files.
 
@@ -671,7 +654,7 @@ class Counter:
         except (OSError, ValueError) as error:
             raise CounterError("Cannot read count") from error
 
-    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Write counter", show_start=False, render=present_count))
+    @ext.method(tag="mutation", activity=activity.Activity(label="Write counter", show_start=False, render=present_count))
     def write(self, path: str, *, value: Annotated[int, "Nonnegative completed-item count."]) -> Count:
         """Replace the caller-owned file's count; its parent directory must exist.
 
@@ -696,12 +679,8 @@ class Counter:
             raise ValueError("path must not be blank")
 
 
-symbols = (vis.Symbol(Counter(), name="counter"),)
-catalog = vis.Catalog(symbols)
-vis.extension.register(vis.Extension(
-    name="counter-example", description="A counter with generated tool help.",
-    alias="counter", symbols=(*symbols, vis.Symbol(catalog, name="doctor")),
-))
+ext.expose(Counter(), name="counter")
+catalog = types.Catalog(ext)
 ```
 
 `ParameterSpec` keeps the parameter kind, requiredness, `has_default`, and `default_is_none`, and
@@ -711,13 +690,11 @@ meaning at every level of nesting.
 The catalog returns records and nested collections as frozen dataclasses and tuples. Lookup does
 not inspect mutable runtime state, so rebuild the catalog when declarations change.
 
-In Vis, inspect `await doctor.spec("counter.write")` and `await doctor.help("counter.write")`, then
-compare `doc("counter.write")`. The catalog covers the `symbols` that you pass to it. The separate
-`doctor` discovery adapter is not in that snapshot. Test the same scope against the registered
-public names:
+Inspect `catalog.spec("counter.write")` and `catalog.help("counter.write")`. Compare them with
+`doc("counter.write")` in Vis. Test the catalog against the registered public names:
 
 ```python
-vis.testing.assert_catalog(
+testing.assert_catalog(
     catalog,
     names=["counter.read", "counter.write"],
     mutations=["counter.write"],

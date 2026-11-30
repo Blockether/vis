@@ -8,7 +8,10 @@
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.persistance.sqlite.core :as ps]
+            [com.blockether.vis.internal.activity.event :as activity-event]
             [com.blockether.vis.internal.gateway.state :as state]
+            [com.blockether.vis.internal.gateway.view :as gateway-view]
+            [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.env :as python-env]
@@ -57,6 +60,95 @@
                               store
                               {:parent-session-id sid :user-request request :status :success})))
                      requests)}))
+
+(defn- store-completed-activity!
+  [store sid tid]
+  (let [aid (str (random-uuid))
+        ctx (activity-event/context)
+        inv (activity-event/invocation ctx nil)
+        details {:operation :read-record :presenter :generic
+                 :activity {:headline "Read record" :show-start true}}]
+    (ps/db-activity-apply! store sid aid (activity-event/start-event ctx inv details))
+    (ps/db-activity-apply!
+      store sid aid (activity-event/terminal-event ctx inv (assoc details
+                                                            :outcome :succeeded
+                                                            :started-at-ms (System/currentTimeMillis))))
+    (ps/db-store-iteration!
+      store {:session-turn-id tid :code "pass"
+             :forms [{:tag :observation :src "pass" :stdout "done"
+                      :activity {:history {:id aid}}}]})
+    aid))
+
+(defdescribe
+  fork-during-open-views-test
+  (it "keeps the source's open views and running state out of the fork"
+      (let [store (ps/db-open! :memory)
+            home (temp-dir "vis-fork-open-views")
+            fleet (atom [])
+            wire-state ["status" "live" "current_turn_id" "is_awaiting_input"]]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        paths/vis-home (constantly home)
+                        state/fleet-sinks (atom {"fork-test" #(swap! fleet conj %)})]
+            (gateway-view/install!)
+            (let [{:keys [sid]} (seeded-session! store [])
+                  tid (str (ps/db-store-session-turn!
+                             store {:parent-session-id sid :user-request "Inspect" :status :running}))
+                  aid (store-completed-activity! store sid tid)
+                  rid (str (random-uuid))]
+              (state/append-event! sid "turn.started" {:turn_id tid :request "Inspect"})
+              (let [live-id (:id (view/open-live! {:session-id sid :placement :inline :title "Work"
+                                                  :nodes [{:id "status" :type "status"
+                                                           :text "Working" :tone "running"}]}))
+                    answer (future (view/request! {:id rid :session-id sid :title "Continue?"
+                                                   :nodes [{:id "confirm" :type "checkbox"
+                                                            :label "Confirm"}]
+                                                   :timeout-ms 20000}))]
+                (try
+                  (expect (loop [left 1000]
+                            (cond (some #(= rid (get-in % ["view" "id"]))
+                                      (state/events-since sid 0)) true
+                                  (zero? left) false
+                                  :else (do (Thread/sleep 10) (recur (dec left))))))
+                  (expect (= ["running" true tid true] (mapv (state/soul sid) wire-state)))
+                  (expect (= [rid] (mapv :id (gateway-view/input-views sid))))
+                  (expect (= [live-id] (mapv :id (gateway-view/live-views sid :inline))))
+                  (let [soul (state/fork-session! sid nil)
+                        fid (get soul "id")
+                        sub (str (random-uuid))
+                        frames (atom [])
+                        replay (state/subscribe! fid sub #(swap! frames conj %) 0)]
+                    (try
+                      (doseq [row [soul (state/soul fid)]]
+                        (expect (= ["idle" false nil false] (mapv row wire-state))))
+                      (expect (empty? (gateway-view/input-views fid)))
+                      (expect (empty? (gateway-view/live-views fid)))
+                      (expect (empty? replay))
+                      (let [turn (last (state/transcript fid))
+                            fork-aid (get-in turn ["iterations" 0 "forms" 0 "activity" "history" "id"])]
+                        (expect (= "interrupted" (get turn "status")))
+                        (expect (= ["turn_forked"] (mapv #(get % "code") (get turn "content"))))
+                        (expect (string? fork-aid))
+                        (expect (not= aid fork-aid))
+                        (expect (= ["succeeded"]
+                                   (mapv :state (:rows (ps/db-activity-page store fid fork-aid {}))))))
+                      (let [created (filterv #(= ["session.created" fid]
+                                                 [(get % "type") (get % "session_id")]) @fleet)]
+                        (expect (= 1 (count created)))
+                        (expect (empty? (select-keys (first created) wire-state))))
+                      (expect (= [rid] (mapv :id (gateway-view/input-views sid))))
+                      (expect (= [live-id] (mapv :id (gateway-view/live-views sid :inline))))
+                      (view/cancel! rid "Test complete")
+                      (expect (not= ::timeout (deref answer 2000 ::timeout)))
+                      (view/close-live! live-id)
+                      (expect (empty? @frames))
+                      (expect (empty? (state/events-since fid 0)))
+                      (finally (state/unsubscribe! fid sub))))
+                  (finally
+                    (view/cancel! rid "Test cleanup")
+                    (deref answer 2000 ::timeout)
+                    (view/close-live! live-id))))))
+          (finally (ps/db-close! store))))))
 
 (defdescribe
   gateway-session-fork-test

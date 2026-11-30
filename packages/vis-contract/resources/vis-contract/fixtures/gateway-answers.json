@@ -2379,6 +2379,682 @@
         80,
         443
       ]
+    },
+    "DELETE /v1/apps/:view-id": {
+      "is_open": false,
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "action": "activate",
+              "clicks": 1,
+              "id": "go",
+              "is_disabled": false,
+              "label": "Again",
+              "type": "button"
+            }
+          ],
+          "title": "SDK view"
+        },
+        "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+      },
+      "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+    },
+    "DELETE /v1/apps/:view-id/watch/:watch-id": {
+      "readiness": "cancelled"
+    },
+    "DELETE /v1/events/subscriptions/:subscription-id": {},
+    "DELETE /v1/secrets/:name/cache": {
+      "value": false
+    },
+    "DELETE /v1/sessions/:sid/views/input/:view-id": {},
+    "DELETE /v1/sessions/:sid/views/live/:view-id": {
+      "is_open": false,
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "action": "activate",
+              "clicks": 1,
+              "id": "go",
+              "is_disabled": false,
+              "label": "Again",
+              "type": "button"
+            }
+          ],
+          "title": "SDK view"
+        },
+        "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+      },
+      "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+    },
+    "DELETE /v1/sessions/:sid/views/live/:view-id/watch/:watch-id": {
+      "readiness": "cancelled"
+    },
+    "DELETE /v1/state/:owner/:key": {
+      "value": null
+    },
+    "GET /v1/apps/:view-id/events": {
+      "cursor": 1,
+      "events": [
+        {
+          "at": 1796011138493,
+          "node_id": "go",
+          "seq": 1,
+          "type": "activate"
+        }
+      ],
+      "is_open": true,
+      "seq": 3
+    },
+    "GET /v1/apps/:view-id/state": {
+      "is_open": true,
+      "view": {
+        "channel_ids": [
+          "tui",
+          "app"
+        ],
+        "created_at": 1796011138475,
+        "extension": "sdk-lease/a",
+        "id": "da836e8f-9006-413f-b261-26523d8b241a",
+        "key": "2937834e-f604-47fe-89e1-2ef1afa0ed70",
+        "nodes": [
+          {
+            "action": "activate",
+            "clicks": 0,
+            "id": "go",
+            "is_disabled": false,
+            "label": "Again",
+            "type": "button"
+          }
+        ],
+        "placement": "attachment",
+        "scope": "global",
+        "seq": 2,
+        "timeout_ms": 0,
+        "title": "SDK view"
+      },
+      "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+    },
+    "GET /v1/apps/:view-id/watch/:watch-id": {
+      "readiness": "closed",
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "id": "status",
+              "text": "Changed",
+              "tone": "idle",
+              "type": "status"
+            }
+          ],
+          "title": "Watch"
+        },
+        "view_id": "f0b93ba1-d937-4ea5-b2e4-770072d15521"
+      }
+    },
+    "GET /v1/events/subscriptions/:subscription-id": {
+      "dropped": 0,
+      "events": [
+        {
+          "data": 1,
+          "published_at_ms": 1796011138750,
+          "scope": "session",
+          "topic": "sample.count"
+        },
+        {
+          "data": 2,
+          "published_at_ms": 1796011138752,
+          "scope": "session",
+          "topic": "sample.count"
+        }
+      ]
+    },
+    "GET /v1/sessions/:sid/shells": {
+      "shells": [
+        {
+          "already_running": false,
+          "attach": null,
+          "command": "printf sdk-test",
+          "cpu_ms": null,
+          "cpu_percent": null,
+          "cwd": "/tmp/vis-sdk-routes",
+          "duration_ms": 7,
+          "exit": 0,
+          "finished_at": 1796011137482,
+          "id": "t1",
+          "is_eof": true,
+          "keys": null,
+          "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/printf.log",
+          "name": "printf",
+          "next_offset": 8,
+          "note": null,
+          "offset": 0,
+          "out": "sdk-test",
+          "out_omitted_chars": 0,
+          "pid": 3856,
+          "rss_bytes": null,
+          "session_id": "010eb620-d845-4811-b03c-c41a8a94b756",
+          "stage": "run",
+          "started_at": 1796011137475,
+          "status": "exited",
+          "timed_out": false,
+          "timeout_secs": null,
+          "uptime_ms": 7,
+          "waiting_for_input": false
+        }
+      ]
+    },
+    "GET /v1/sessions/:sid/shells/:shell-id": {
+      "already_running": false,
+      "attach": null,
+      "command": "printf sdk-test",
+      "cpu_ms": null,
+      "cpu_percent": null,
+      "cwd": "/tmp/vis-sdk-routes",
+      "duration_ms": 7,
+      "exit": 0,
+      "finished_at": 1796011137482,
+      "id": "t1",
+      "is_eof": true,
+      "keys": null,
+      "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/printf.log",
+      "name": "printf",
+      "next_offset": 8,
+      "note": null,
+      "offset": 0,
+      "out": "sdk-test",
+      "out_omitted_chars": 0,
+      "pid": 3856,
+      "rss_bytes": null,
+      "session_id": "010eb620-d845-4811-b03c-c41a8a94b756",
+      "stage": "run",
+      "started_at": 1796011137475,
+      "status": "exited",
+      "timed_out": false,
+      "timeout_secs": null,
+      "uptime_ms": 7,
+      "waiting_for_input": false
+    },
+    "GET /v1/sessions/:sid/shells/:shell-id/log": {
+      "already_running": false,
+      "attach": null,
+      "command": "printf sdk-test",
+      "cpu_ms": null,
+      "cpu_percent": null,
+      "cwd": "/tmp/vis-sdk-routes",
+      "duration_ms": null,
+      "exit": 0,
+      "finished_at": 1796011137482,
+      "id": "t1",
+      "is_eof": true,
+      "keys": null,
+      "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/printf.log",
+      "next_offset": 8,
+      "note": null,
+      "offset": 0,
+      "out": "sdk-test",
+      "out_omitted_chars": 0,
+      "pid": 3856,
+      "rss_bytes": null,
+      "stage": "logs",
+      "started_at": 1796011137475,
+      "status": "exited",
+      "timed_out": false,
+      "timeout_secs": null,
+      "uptime_ms": 7,
+      "waiting_for_input": false
+    },
+    "GET /v1/sessions/:sid/views/input/:view-id": {
+      "answer": {
+        "is_submitted": true,
+        "reason": "submitted",
+        "request_id": "eec40640-ddd7-47eb-ad80-65fc071d6e7b",
+        "values": {
+          "name": "Robin"
+        }
+      }
+    },
+    "GET /v1/sessions/:sid/views/live/:view-id/events": {
+      "cursor": 1,
+      "events": [
+        {
+          "at": 1796011138455,
+          "node_id": "go",
+          "seq": 1,
+          "type": "activate"
+        }
+      ],
+      "is_open": true,
+      "seq": 3
+    },
+    "GET /v1/sessions/:sid/views/live/:view-id/state": {
+      "is_open": true,
+      "view": {
+        "channel_ids": [
+          "tui",
+          "app"
+        ],
+        "created_at": 1796011138428,
+        "extension": "sdk-lease/a",
+        "id": "a3bfafc2-9e17-4910-b401-8aae829d6be0",
+        "key": "538ca93f-af3c-4897-80f9-ba818564ec40",
+        "nodes": [
+          {
+            "action": "activate",
+            "clicks": 0,
+            "id": "go",
+            "is_disabled": false,
+            "label": "Again",
+            "type": "button"
+          }
+        ],
+        "placement": "panel",
+        "seq": 2,
+        "session_id": "ce7f020b-876e-4059-9fb3-2ff0a3be4397",
+        "timeout_ms": 0,
+        "title": "SDK view"
+      },
+      "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+    },
+    "GET /v1/sessions/:sid/views/live/:view-id/watch/:watch-id": {
+      "readiness": "closed",
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "id": "status",
+              "text": "Changed",
+              "tone": "idle",
+              "type": "status"
+            }
+          ],
+          "title": "Watch"
+        },
+        "view_id": "9931974c-73aa-48ca-84e5-982b4adda539"
+      }
+    },
+    "GET /v1/state/:owner": {
+      "value": {
+        "key": {
+          "fun-name": 42
+        },
+        "next": true
+      }
+    },
+    "GET /v1/state/:owner/:key": {
+      "found": true,
+      "value": {
+        "fun-name": 42
+      }
+    },
+    "PATCH /v1/apps/:view-id": {
+      "is_open": true,
+      "seq": 1,
+      "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+    },
+    "PATCH /v1/sessions/:sid/views/live/:view-id": {
+      "is_open": true,
+      "seq": 1,
+      "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+    },
+    "POST /v1/apps/:view-id/archive": {
+      "is_archived": true,
+      "is_closed": true,
+      "is_open": false,
+      "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
+    },
+    "POST /v1/apps/:view-id/close": {
+      "is_open": false,
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "action": "activate",
+              "clicks": 1,
+              "id": "go",
+              "is_disabled": false,
+              "label": "Again",
+              "type": "button"
+            }
+          ],
+          "title": "SDK view"
+        },
+        "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+      },
+      "view_id": "da836e8f-9006-413f-b261-26523d8b241a"
+    },
+    "POST /v1/apps/:view-id/reply": {
+      "is_open": true,
+      "message_id": "5f47b5c5-f001-4cb2-8475-45924f23be3e",
+      "node_id": "general",
+      "seq": 3,
+      "submission": {
+        "comments": [],
+        "created_at": 1796011138692,
+        "id": "77f531ae-8825-44e4-a805-0b21ddd2a396",
+        "idempotency_key": "valid-port",
+        "node_id": "send",
+        "status": "answered",
+        "updated_at": 1796011138694,
+        "values": [
+          {
+            "node_id": "port",
+            "value": "80"
+          }
+        ]
+      },
+      "thread_id": "general",
+      "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
+    },
+    "POST /v1/apps/:view-id/submission": {
+      "is_open": true,
+      "seq": 2,
+      "submission": {
+        "comments": [],
+        "created_at": 1796011138692,
+        "id": "77f531ae-8825-44e4-a805-0b21ddd2a396",
+        "idempotency_key": "valid-port",
+        "node_id": "send",
+        "status": "delivered",
+        "updated_at": 1796011138693,
+        "values": [
+          {
+            "node_id": "port",
+            "value": "80"
+          }
+        ]
+      },
+      "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
+    },
+    "POST /v1/apps/:view-id/validated": {
+      "is_accepted": true,
+      "is_open": true,
+      "view_id": "9f09b1f7-0876-451f-be40-e5f40163bd50"
+    },
+    "POST /v1/apps/:view-id/watch": {
+      "watch_id": "7446ee2b-6787-4fa5-945a-6dbf1c761c87"
+    },
+    "POST /v1/events": {
+      "delivered": 1
+    },
+    "POST /v1/events/subscriptions": {
+      "subscription_id": "fe93cc80-f554-4cc7-beac-119c6caa1dd5"
+    },
+    "POST /v1/notifications": {},
+    "POST /v1/secrets/:name/reveal": {
+      "value": null
+    },
+    "POST /v1/sessions/:sid/fs/actions/copy": {
+      "value": 3
+    },
+    "POST /v1/sessions/:sid/fs/actions/exists": {
+      "value": false
+    },
+    "POST /v1/sessions/:sid/fs/actions/list": {
+      "value": [
+        "file"
+      ]
+    },
+    "POST /v1/sessions/:sid/fs/actions/mkdir": {
+      "value": true
+    },
+    "POST /v1/sessions/:sid/fs/actions/move": {
+      "value": null
+    },
+    "POST /v1/sessions/:sid/fs/actions/read": {
+      "value": "YWJj"
+    },
+    "POST /v1/sessions/:sid/fs/actions/read_text": {
+      "value": "abc"
+    },
+    "POST /v1/sessions/:sid/fs/actions/remove": {
+      "value": true
+    },
+    "POST /v1/sessions/:sid/fs/actions/stat": {
+      "value": {
+        "kind": "file",
+        "mtime": 1796011137.271,
+        "size": 3
+      }
+    },
+    "POST /v1/sessions/:sid/fs/actions/write": {
+      "value": 3
+    },
+    "POST /v1/sessions/:sid/shells": {
+      "already_running": false,
+      "attach": null,
+      "command": "printf sdk-test",
+      "cpu_ms": null,
+      "cpu_percent": null,
+      "cwd": "/tmp/vis-sdk-routes",
+      "duration_ms": 7,
+      "exit": 0,
+      "finished_at": 1796011137482,
+      "id": "t1",
+      "is_eof": true,
+      "keys": null,
+      "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/printf.log",
+      "name": "printf",
+      "next_offset": 8,
+      "note": null,
+      "offset": 0,
+      "out": "sdk-test",
+      "out_omitted_chars": 0,
+      "pid": 3856,
+      "rss_bytes": null,
+      "session_id": "010eb620-d845-4811-b03c-c41a8a94b756",
+      "stage": "run",
+      "started_at": 1796011137475,
+      "status": "exited",
+      "timed_out": false,
+      "timeout_secs": null,
+      "uptime_ms": 7,
+      "waiting_for_input": false
+    },
+    "POST /v1/sessions/:sid/shells/:shell-id/input": {
+      "already_running": false,
+      "attach": "vis-agent extension shell attach read",
+      "command": "read -r line; sleep 10",
+      "cpu_ms": 10,
+      "cpu_percent": 0.0,
+      "cwd": "/tmp/vis-sdk-routes",
+      "duration_ms": null,
+      "exit": null,
+      "finished_at": null,
+      "id": "t2",
+      "is_eof": false,
+      "keys": "\"hello\" ↵ ↵",
+      "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/read.log",
+      "next_offset": 0,
+      "note": null,
+      "offset": 0,
+      "out": "",
+      "out_omitted_chars": 0,
+      "pid": 3901,
+      "rss_bytes": 6897664,
+      "stage": "send",
+      "started_at": 1796011137513,
+      "status": "running",
+      "timed_out": false,
+      "timeout_secs": null,
+      "uptime_ms": 15,
+      "waiting_for_input": false
+    },
+    "POST /v1/sessions/:sid/shells/:shell-id/stop": {
+      "already_running": false,
+      "attach": "vis-agent extension shell attach read",
+      "command": "read -r line; sleep 10",
+      "cpu_ms": 10,
+      "cpu_percent": 0.0,
+      "cwd": "/tmp/vis-sdk-routes",
+      "duration_ms": 22,
+      "exit": null,
+      "finished_at": null,
+      "id": "t2",
+      "is_eof": false,
+      "keys": null,
+      "log_path": "target/vis-logs-test/2026-11-30/shell/010eb620-d845-4811-b03c-c41a8a94b756/read.log",
+      "name": "read",
+      "next_offset": 9,
+      "note": null,
+      "offset": 0,
+      "out": "hello\n\n",
+      "out_omitted_chars": 0,
+      "pid": 3901,
+      "rss_bytes": 6897664,
+      "session_id": "010eb620-d845-4811-b03c-c41a8a94b756",
+      "stage": "run",
+      "started_at": 1796011137513,
+      "status": "running",
+      "uptime_ms": 22,
+      "waiting_for_input": false
+    },
+    "POST /v1/sessions/:sid/views/input": {
+      "request_id": "eec40640-ddd7-47eb-ad80-65fc071d6e7b"
+    },
+    "POST /v1/sessions/:sid/views/live": {
+      "events_cursor": 0,
+      "is_open": true,
+      "view": {
+        "channel_ids": [
+          "tui",
+          "app"
+        ],
+        "created_at": 1796011138428,
+        "extension": "sdk-lease/a",
+        "id": "a3bfafc2-9e17-4910-b401-8aae829d6be0",
+        "key": "538ca93f-af3c-4897-80f9-ba818564ec40",
+        "nodes": [
+          {
+            "action": "activate",
+            "clicks": 0,
+            "id": "go",
+            "is_disabled": false,
+            "label": "Go",
+            "type": "button"
+          }
+        ],
+        "placement": "panel",
+        "seq": 0,
+        "session_id": "ce7f020b-876e-4059-9fb3-2ff0a3be4397",
+        "timeout_ms": 0,
+        "title": "SDK view"
+      },
+      "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/archive": {
+      "is_archived": true,
+      "is_closed": true,
+      "is_open": false,
+      "view_id": "a1d1e93e-d9b5-44ca-a1e7-9c1b3f249b3d"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/close": {
+      "is_open": false,
+      "result": {
+        "is_completed": true,
+        "is_from_human": false,
+        "reason": "completed",
+        "summary": "Finished",
+        "view": {
+          "nodes": [
+            {
+              "action": "activate",
+              "clicks": 1,
+              "id": "go",
+              "is_disabled": false,
+              "label": "Again",
+              "type": "button"
+            }
+          ],
+          "title": "SDK view"
+        },
+        "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+      },
+      "view_id": "a3bfafc2-9e17-4910-b401-8aae829d6be0"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/reply": {
+      "is_open": true,
+      "message_id": "73085def-2038-440c-8624-f690665593a7",
+      "node_id": "general",
+      "seq": 3,
+      "submission": {
+        "comments": [],
+        "created_at": 1796011138671,
+        "id": "77d24e91-17f7-4b66-b0b2-8a0799752b90",
+        "idempotency_key": "valid-port",
+        "node_id": "send",
+        "status": "answered",
+        "updated_at": 1796011138680,
+        "values": [
+          {
+            "node_id": "port",
+            "value": "80"
+          }
+        ]
+      },
+      "thread_id": "general",
+      "view_id": "a1d1e93e-d9b5-44ca-a1e7-9c1b3f249b3d"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/submission": {
+      "is_open": true,
+      "seq": 2,
+      "submission": {
+        "comments": [],
+        "created_at": 1796011138671,
+        "id": "77d24e91-17f7-4b66-b0b2-8a0799752b90",
+        "idempotency_key": "valid-port",
+        "node_id": "send",
+        "status": "delivered",
+        "updated_at": 1796011138677,
+        "values": [
+          {
+            "node_id": "port",
+            "value": "80"
+          }
+        ]
+      },
+      "view_id": "a1d1e93e-d9b5-44ca-a1e7-9c1b3f249b3d"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/validated": {
+      "is_accepted": true,
+      "is_open": true,
+      "view_id": "a1d1e93e-d9b5-44ca-a1e7-9c1b3f249b3d"
+    },
+    "POST /v1/sessions/:sid/views/live/:view-id/watch": {
+      "watch_id": "5c6fd224-79b7-48ec-b979-866a0ee8b2b1"
+    },
+    "POST /v1/state/:owner/actions/clear": {
+      "value": null
+    },
+    "POST /v1/state/:owner/actions/pop": {
+      "value": true
+    },
+    "POST /v1/state/:owner/actions/update": {
+      "value": null
+    },
+    "PUT /v1/state/:owner/:key": {
+      "value": null
     }
   },
   "errors": {

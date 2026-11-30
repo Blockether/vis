@@ -37,7 +37,7 @@ The test suites do so to keep their logs in `target/`.
 
 | What you need | Path | Format |
 | --- | --- | --- |
-| Gateway diagnostics and extension `vis.log` messages | `gateway-<UTC-start>-pid<PID>.log` | Text |
+| Gateway diagnostics and extension log messages | `gateway-<UTC-start>-pid<PID>.log` | Text |
 | Terminal UI diagnostics | `tui-<UTC-start>-pid<PID>.log` | Text |
 | Diagnostics of a short CLI run | `vis-<UTC-start>-pid<PID>.log` | Text |
 | Warnings and errors of the gateway, TUI, or CLI process | `<role>-<UTC-start>-pid<PID>.problems.jsonl` | JSON lines |
@@ -159,7 +159,7 @@ summarize the failed steps of a session. For a past turn, search the problem log
 A session has one sandbox worker process and one worker process for all its trusted Python
 extensions. Each worker writes its output to `pyext-<worker-id>/worker.log` while it runs. When a
 worker stops and its files are all empty, Vis deletes its directory. Python `print()` output comes
-back with the execution result. Extension `vis.log` messages go to the gateway log.
+back with the execution result. Extension messages written with `logging.getLogger(__name__)` go to the gateway log.
 
 A source build without a packaged Python worker runs the worker on the JVM. That worker writes its
 fatal-error reports next to `worker.log`, and heap dumps if you enable them.

@@ -19,6 +19,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from blockether.vis import Client, Session, View
+
 from vis_review.app import ReviewApp
 from vis_review.recorder import Recorder
 
@@ -31,24 +33,23 @@ LOCAL_TOOLS = {
 }
 
 
-def session_opener(session, owner: str = OWNER) -> Callable[[dict, Callable], Any]:
+def session_opener(session: Session) -> Callable[[dict, Callable], Any]:
     """Open the app through the app door of an SDK `session`."""
 
     def open_one(declaration, on_event):
-        return session.views.attach(
-            dict(declaration, flush_ms=0), owner=owner, on_event=on_event
+        return View.attach(
+            dict(declaration, flush_ms=0), session=session, on_event=on_event
         )
 
     return open_one
 
 
-def global_opener(client, owner: str = OWNER) -> Callable[[dict, Callable], Any]:
-    """Open the app as a global app through the global door of an SDK `client`."""
+def global_opener() -> Callable[[dict, Callable], Any]:
+    """Open the app as a global app through the current SDK client."""
 
     def open_one(declaration, on_event):
-        return client.apps.attach(
+        return View.attach(
             dict(declaration, flush_ms=0, scope="global"),
-            owner=owner,
             on_event=on_event,
         )
 
@@ -79,7 +80,7 @@ def local_call(
 def serve(client, root, *, session_id=None, every=2.0, seconds=None, ready=None):
     """Open the review app through `client` and record the journal until stopped.
 
-    `client` is any client of `blockether.vis.engine`, for example a `GatewayClient`.
+    `client` is a bound SDK client.
     Without `session_id`, the app is global. `ready(app)` runs once the app is open.
     """
     root = os.path.realpath(os.fspath(root))
@@ -88,12 +89,12 @@ def serve(client, root, *, session_id=None, every=2.0, seconds=None, ready=None)
     journal = recorder.journal(key, root)
 
     def ask(request, model):
-        return client.sessions.create(root=root).run(request, response_model=model)
+        return Session.create(root=root).run(request, response_model=model)
 
     if session_id is None:
-        opener = global_opener(client)
+        opener = global_opener()
     else:
-        opener = session_opener(client.sessions.handle(session_id))
+        opener = session_opener(Session.get(session_id))
     app = ReviewApp(
         journal,
         opener,
@@ -136,10 +137,8 @@ def main(argv=None) -> int:
     parser.add_argument("--seconds", type=float, help="stop after this many seconds")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    from blockether.vis.engine import GatewayClient
-
-    with GatewayClient(
-        args.url, token=os.environ.get("VIS_GATEWAY_TOKEN") or None
+    with Client.gateway(
+        args.url, name=OWNER, token=os.environ.get("VIS_GATEWAY_TOKEN") or None
     ) as client:
         serve(
             client,

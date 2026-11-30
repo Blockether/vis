@@ -863,7 +863,7 @@
     archive))
 
 (def ^:private sdk-runtime-packages
-  "The `vis-agent` dependencies that `blockether.vis.engine` imports. An extension that uses
+  "The `vis-agent` dependencies that `blockether.vis` imports. An extension that uses
    `vis.sessions` or `vis.council` needs them, so the sidecar ships them (#405)."
   #{"jsonschema" "pydantic" "referencing"})
 
@@ -889,7 +889,7 @@
 
 (defn- install-sdk-packages!
   "Install the SDK runtime packages into `python/lib/vis-sdk-packages` of the staged interpreter.
-   `vis_sdk.install` adds that directory last to `sys.path`, so installed packages take precedence.
+   `vis_sdk.load` adds that directory last to `sys.path`, so installed packages take precedence.
    `-B` and `--no-compile` keep pip from writing bytecode into the shipped tree: pip's own run
    compiled the standard library it imported and every installed package (675 `.pyc` files in
    v0.5.12). The runtime gives each user a `pycache_prefix`, so bytecode beside a source is unused."

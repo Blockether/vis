@@ -117,7 +117,7 @@
         (expect
           (= {:request :json :response :json :extension :background :response-schema :council_entry}
              (operation :post "/v1/sessions/:sid/council/wake")))
-        (expect (= {:request :none :response :sse} (operation :get "/v1/events")))
+        (expect (= {:request :none :response :sse :extension :background} (operation :get "/v1/events")))
         (expect (= {:request :none :response :binary}
                    (operation :get "/v1/sessions/:sid/speech/jobs/:job-id/audio")))))
   (it "matches a request path to one route and its parameters"

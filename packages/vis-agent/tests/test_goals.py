@@ -1,9 +1,10 @@
 """Explicit goals reuse the existing turn boundary, never a second goal API."""
 
 import json
+from contextlib import contextmanager
 
 import pytest
-from blockether.vis.engine import GatewayClient
+from blockether.vis import Client, Session
 from test_client import compatible, endpoint
 
 
@@ -12,6 +13,8 @@ def test_goal_uses_slash_turn(budget):
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
+        if path == "/v1/sessions/s1":
+            return 200, {"id": "s1"}
         if path.endswith("/seq"):
             return 200, {"seq": 3}
         if path.endswith("/turns"):
@@ -22,8 +25,8 @@ def test_goal_uses_slash_turn(budget):
             return 202, {"turn_id": "goal-turn", "status": "queued"}
         return 404, {}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        session = client.sessions.handle("s1")
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        session = Session.get("s1")
         turn = session.goal(
             '  --pause "quoted"\nsecond line  ',
             iteration_budget=budget,
@@ -33,6 +36,22 @@ def test_goal_uses_slash_turn(budget):
         assert not hasattr(session, "get_goal")
         assert not hasattr(session, "update_goal")
         assert not any("/goals" in call[1] for call in calls)
+
+
+@contextmanager
+def validation_session():
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if method == "GET" and path == "/v1/sessions/s1":
+            return 200, {"id": "s1"}
+        return 404, {}
+
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        session = Session.get("s1")
+        count = len(calls)
+        yield session
+        assert len(calls) == count
 
 
 @pytest.mark.parametrize(
@@ -50,21 +69,15 @@ def test_goal_uses_slash_turn(budget):
     ],
 )
 def test_goal_validation_happens_before_network(objective, budget):
-    client = GatewayClient("http://127.0.0.1:1")
-    try:
+    with validation_session() as session:
         with pytest.raises(ValueError):
-            client.sessions.handle("s1").goal(objective, iteration_budget=budget)
-    finally:
-        client.close()
+            session.goal(objective, iteration_budget=budget)
 
 
 def test_removed_token_budget_is_not_silently_forwarded_as_a_turn_option():
-    client = GatewayClient("http://127.0.0.1:1")
-    try:
-        with pytest.raises(TypeError, match="iteration_budget"):
-            client.sessions.handle("s1").goal("work", token_budget=100000)
-    finally:
-        client.close()
+    with validation_session() as session:
+        with pytest.raises(TypeError, match="token_budget"):
+            session.goal("work", token_budget=100000)
 
 
 @pytest.mark.parametrize(
@@ -96,7 +109,7 @@ def test_goal_is_part_of_session_data(goal):
             return 200, {"sessions": [{"id": "s1", "goal": goal}]}
         return 404, {}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert client.sessions.handle("s1").read()["goal"] == goal
-        assert client.sessions.list()["sessions"][0]["goal"] == goal
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        assert Session.get("s1").read()["goal"] == goal
+        assert Session.list()["sessions"][0].read()["goal"] == goal
         assert not any("/goals" in call[1] for call in calls)

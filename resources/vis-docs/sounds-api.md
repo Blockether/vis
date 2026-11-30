@@ -20,7 +20,7 @@ To learn which events play a sound and where the sound plays, read [Sounds](soun
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as in [Connect to a gateway and run a
+Connect with `Client.gateway()` as in [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. Extensions cannot read or change gateway sound settings.
 
 </div>
@@ -36,15 +36,15 @@ examples use it.
 
 <div data-variant="python">
 
-`client.sounds` returns a `Sounds` object. Its calls use the generated settings methods.
+The `sounds` module reads and changes the settings of the connected gateway.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the presets | `client.sounds.get()` | `client.routes.get_setting(setting_id)` |
-| Turn on sounds or choose a preset | `client.sounds.set(...)` | `client.routes.post_settings(body=...)` |
-| Save your own preset | `client.sounds.presets.save(...)` | `client.routes.post_settings(body=...)` |
-| Delete your own preset | `client.sounds.presets.delete(name)` | `client.routes.post_settings(body=...)` |
-| Preview a sound | `client.sounds.preview(slot, value)` | `client.routes.post_setting_preview(setting_id, body=...)` |
+| Read the presets | `sounds.get()` | `client.routes.get_setting(setting_id)` |
+| Turn on sounds or choose a preset | `sounds.set(...)` | `client.routes.post_settings(body=...)` |
+| Save your own preset | `sounds.save_preset(...)` | `client.routes.post_settings(body=...)` |
+| Delete your own preset | `sounds.delete_preset(name)` | `client.routes.post_settings(body=...)` |
+| Preview a sound | `sounds.preview(slot, value)` | `client.routes.post_setting_preview(setting_id, body=...)` |
 
 </div>
 
@@ -71,9 +71,11 @@ value is one of these:
 <div data-variant="python">
 
 ```python
-sounds = client.sounds.get()
-print(sounds.is_enabled, sounds.active)
-for preset in sounds.presets:
+from blockether.vis import sounds
+
+settings = sounds.get()
+print(settings.is_enabled, settings.active)
+for preset in settings.presets:
     print(preset.name, preset.is_builtin, preset.finish, preset.input, preset.error)
 ```
 
@@ -99,8 +101,8 @@ The `sounds` answer has `enabled`. The `sound_presets` answer has `value`, with 
 <div data-variant="python">
 
 ```python
-sounds = client.sounds.set(enabled=True, preset="glass")
-print(sounds.active)
+settings = sounds.set(enabled=True, preset="glass")
+print(settings.active)
 ```
 
 An argument that you omit changes nothing. A preset name matches in any case. An unknown name
@@ -129,18 +131,18 @@ The value replaces all presets. Send your `custom` presets again with each chang
 ```python
 from pathlib import Path
 
-sounds = client.sounds.presets.save(
+settings = sounds.save_preset(
     "My mix",
     finish="glass",
     input=Path("~/Sounds/question.wav"),
     error=None,
     activate=True,
 )
-print(sounds.preset)
-client.sounds.presets.delete("My mix")
+print(settings.preset)
+sounds.delete_preset("My mix")
 ```
 
-`presets.save()` replaces a preset that has the same name. `None` or an empty value plays no sound
+`sounds.save_preset()` replaces a preset that has the same name. `None` or an empty value plays no sound
 in that slot. After you delete the active preset, the first built-in preset plays.
 
 </div>
@@ -164,7 +166,7 @@ an error with a message and saves nothing. The gateway expands a leading `~` on 
 <div data-variant="python">
 
 ```python
-played = client.sounds.preview("input", "glass")
+played = sounds.preview("input", "glass")
 print(played)
 ```
 
@@ -183,6 +185,12 @@ vis_api -X POST "$VIS_GATEWAY_URL/v1/settings/sound_presets/preview" \
 The answer is `{"is_played": true}` when a sound starts.
 
 </div>
+
+## Change the active preset
+
+Use `sounds.activate_preset(name)` to select a saved preset. `sounds.presets()` gives the preset editor.
+`sounds.save_preset` stores a preset and `sounds.delete_preset` removes it.
+For async code, use `await aio.sounds.get()`.
 
 ## See also
 

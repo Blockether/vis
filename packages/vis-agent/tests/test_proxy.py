@@ -12,9 +12,8 @@ import json
 import threading
 
 import pytest
-from blockether.vis import _contracts
-from blockether.vis.engine import GatewayProxy
-from blockether.vis.engine._proxy import from_answer
+from blockether.vis import Client, _contracts
+from test_client import compatible, endpoint
 
 _FIXTURE = json.loads(
     (_contracts._DATA / "fixtures" / "proxy-routes.json").read_text(encoding="utf-8")
@@ -22,15 +21,30 @@ _FIXTURE = json.loads(
 _CASES = [(group, case) for group in _FIXTURE["groups"] for case in group["cases"]]
 
 
+def _answer(answer, *, token="tok"):
+    def respond(method, path, body):
+        if response := compatible(method, path, body):
+            return response
+        assert (method, path) == ("GET", "/v1/proxy")
+        return 200, answer
+
+    with endpoint(respond) as (url, _), Client.gateway(url, token=token) as client:
+        return client.proxy()
+
+
 def _proxy(group, *, port=1, token="tok"):
-    return GatewayProxy(
-        host="127.0.0.1",
-        port=port,
+    proxy = _answer(
+        {
+            "is_enabled": True,
+            "port": port,
+            "allowed_domains": group["allowed_domains"],
+            "denied_domains": group["denied_domains"],
+            "ports": group["ports"],
+        },
         token=token,
-        allowed_domains=tuple(group["allowed_domains"]),
-        denied_domains=tuple(group["denied_domains"]),
-        ports=tuple(group["ports"]),
     )
+    assert proxy is not None
+    return proxy
 
 
 @pytest.mark.parametrize(("group", "case"), _CASES, ids=[c["url"] for _, c in _CASES])
@@ -48,7 +62,7 @@ def test_an_answer_of_a_proxy_that_is_off_gives_no_proxy():
         "denied_domains": [],
         "ports": [],
     }
-    assert from_answer(off, host="h", token="t") is None
+    assert _answer(off) is None
 
 
 def test_the_token_is_the_proxy_user_and_stays_out_of_repr():

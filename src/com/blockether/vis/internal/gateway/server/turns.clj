@@ -70,6 +70,29 @@
    :size (alength ^bytes bytes)
    :base64 (.encodeToString (Base64/getEncoder) ^bytes bytes)})
 
+(defn call-attachment-rows
+  "Check every upload for this session before the call completes. The caller reads
+   the artifact rows on the tool thread so byte encoding does not hold a lock."
+  [sid ids]
+  (let [uploads @pending-uploads
+        now (util/now-ms)
+        rows (mapv (fn [id]
+                     (let [{stored-sid :sid :keys [created-at] :as upload} (get uploads id)]
+                       (when-not (and upload (= sid stored-sid)
+                                      (<= (- now (long created-at)) (long upload-ttl-ms)))
+                         (throw (ex-info "Attachment upload is not available in this session"
+                                         {:status 404 :code :attachment_upload_not_found})))
+                       upload))
+                   ids)]
+    (map (fn [{:keys [media-type] :as upload}]
+           (let [attachment (upload->attachment upload)]
+             (assoc attachment
+                    :kind (cond (str/starts-with? media-type "image/") "image"
+                                (attachments/viewer-document-media-type? media-type) "doc"
+                                :else "file")
+                    :audience (attachments/attachment-audience attachment))))
+         rows)))
+
 (defn- refresh-upload-transcription
   "Start or collect the local words for one staged upload without waiting."
   [upload]

@@ -4,20 +4,19 @@ The tests serve fake release assets, so they need no network.
 """
 
 import hashlib
+import importlib.metadata
+import importlib.resources
 import io
 import json
+import platform
+import subprocess
+import sys
 import tarfile
 import urllib.error
+import urllib.request
 
 import pytest
-from blockether.vis.engine import (
-    InstallError,
-    TransportError,
-    _install,
-    ensure_installed,
-    install,
-)
-from blockether.vis.engine._local import StdioEngineClient
+from blockether.vis import Client, errors, machine
 
 TAG = "v9.9.9"
 SHA = "a" * 40
@@ -51,8 +50,11 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("VIS_HOME", str(tmp_path / "vis"))
     monkeypatch.setenv("PATH", str(tmp_path / "path"))
     monkeypatch.delenv("VIS_NO_AUTO_INSTALL", raising=False)
-    monkeypatch.setattr(_install, "_sdk_tag", lambda: TAG)
-    monkeypatch.setattr(_install, "_platform_asset", lambda: ASSET)
+    monkeypatch.setattr(
+        importlib.metadata, "distribution", lambda _: _Distribution("9.9.9")
+    )
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     return tmp_path
 
 
@@ -65,14 +67,14 @@ def _serve(monkeypatch, bundle=None, digest=None, missing=()):
     }
     requested = []
 
-    def open_url(url):
+    def open_url(url, *, timeout):
         requested.append(url)
         name = url.rsplit("/", 1)[-1]
         if name in missing or name not in files:
             raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         return io.BytesIO(files[name])
 
-    monkeypatch.setattr(_install, "_open", open_url)
+    monkeypatch.setattr(urllib.request, "urlopen", open_url)
     return requested
 
 
@@ -93,12 +95,31 @@ def _installed_vis(root, stamp, track=None):
     return str(command)
 
 
+class _WorkerStart(Exception):
+    """The installer found a command and is about to start the worker."""
+
+
+def command_for(isolated, monkeypatch):
+    def start(command, **_options):
+        raise _WorkerStart(command[0])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", start)
+        worker = Client.stdio(root=isolated)
+        try:
+            with pytest.raises(_WorkerStart) as started:
+                worker.connect()
+            return str(started.value)
+        finally:
+            worker.close()
+
+
 def test_installed_vis_of_the_same_release_is_used_without_download(
     isolated, monkeypatch
 ):
     command = _installed_vis(isolated, f"9.9.9 {SHA} release now", track="release")
     requested = _serve(monkeypatch)
-    assert ensure_installed() == command
+    assert command_for(isolated, monkeypatch) == command
     assert requested == []
 
 
@@ -116,14 +137,14 @@ def test_installed_vis_of_another_build_gets_the_sdk_release(
 ):
     command = _installed_vis(isolated, stamp, track=track)
     _serve(monkeypatch)
-    path = ensure_installed()
+    path = command_for(isolated, monkeypatch)
     assert path != command
     assert path == str(isolated / "vis" / "sdk" / TAG / "vis-agent")
 
 
 def test_missing_command_downloads_only_the_engine_bundle_once(isolated, monkeypatch):
     requested = _serve(monkeypatch)
-    path = ensure_installed()
+    path = command_for(isolated, monkeypatch)
     directory = isolated / "vis" / "sdk" / TAG
     assert path == str(directory / "vis-agent")
     # No terminal client, web app or desktop app: only the engine of this platform.
@@ -139,21 +160,21 @@ def test_missing_command_downloads_only_the_engine_bundle_once(isolated, monkeyp
     # The launcher runs the engine beside it, whatever track the user selected.
     assert (directory / "vis-agent.pinned").read_text() == f"{TAG}\n"
     requested.clear()
-    assert ensure_installed() == path
+    assert command_for(isolated, monkeypatch) == path
     assert requested == []
 
 
 def test_checksum_mismatch_installs_nothing(isolated, monkeypatch):
     _serve(monkeypatch, digest="0" * 64)
-    with pytest.raises(InstallError, match="does not match SHA256SUMS"):
-        ensure_installed()
+    with pytest.raises(errors.TransportError, match="does not match SHA256SUMS"):
+        command_for(isolated, monkeypatch)
     assert not (isolated / "vis" / "sdk" / TAG).exists()
 
 
 def test_bundle_of_another_release_installs_nothing(isolated, monkeypatch):
     _serve(monkeypatch, bundle=_bundle(f"9.9.8 {SHA} release now"))
-    with pytest.raises(InstallError, match="build stamp of another release"):
-        ensure_installed()
+    with pytest.raises(errors.TransportError, match="build stamp of another release"):
+        command_for(isolated, monkeypatch)
     assert not (isolated / "vis" / "sdk" / TAG).exists()
 
 
@@ -161,17 +182,18 @@ def test_release_without_an_engine_never_falls_back_to_another_version(
     isolated, monkeypatch
 ):
     requested = _serve(monkeypatch, missing=("SHA256SUMS",))
-    monkeypatch.setattr(_install, "_latest_tag", lambda: pytest.fail("no fallback"))
-    with pytest.raises(InstallError, match=f"Vis {TAG} has no engine"):
-        ensure_installed()
+    with pytest.raises(errors.TransportError, match=f"Vis {TAG} has no engine"):
+        command_for(isolated, monkeypatch)
     assert requested == [f"{BASE}/SHA256SUMS"]
 
 
 def test_opt_out_reports_the_missing_release(isolated, monkeypatch):
     monkeypatch.setenv("VIS_NO_AUTO_INSTALL", "1")
     requested = _serve(monkeypatch)
-    with pytest.raises(InstallError, match=f"Vis {TAG} is not installed.*install()"):
-        ensure_installed()
+    with pytest.raises(
+        errors.TransportError, match=f"Vis {TAG} is not installed.*install()"
+    ):
+        command_for(isolated, monkeypatch)
     assert requested == []
 
 
@@ -179,30 +201,33 @@ def test_install_downloads_now_and_force_downloads_again(isolated, monkeypatch):
     _installed_vis(isolated, f"9.9.9 {SHA} release now", track="release")
     monkeypatch.setenv("VIS_NO_AUTO_INSTALL", "1")
     requested = _serve(monkeypatch)
-    path = install()
+    path = machine.install()
     assert path == str(isolated / "vis" / "sdk" / TAG / "vis-agent")
     assert len(requested) == 2
-    assert install() == path
+    assert machine.install() == path
     assert len(requested) == 2
-    assert install(force=True) == path
+    assert machine.install(force=True) == path
     assert len(requested) == 4
 
 
 def test_local_engine_reports_a_failed_download(isolated, monkeypatch):
     monkeypatch.setenv("VIS_NO_AUTO_INSTALL", "1")
-    engine = StdioEngineClient(root=isolated)
+    engine = Client.stdio(root=isolated)
     with pytest.raises(
-        TransportError, match="could not start local engine: .*VIS_NO_AUTO_INSTALL"
+        errors.TransportError,
+        match="could not start local engine: .*VIS_NO_AUTO_INSTALL",
     ):
         engine.connect()
     engine.close()
 
 
 def test_development_build_uses_any_installed_command(isolated, monkeypatch):
-    monkeypatch.setattr(_install, "_sdk_tag", lambda: None)
+    monkeypatch.setattr(
+        importlib.metadata, "distribution", lambda _: _Distribution("9.9.9.dev0")
+    )
     command = _installed_vis(isolated, f"9.9.8 {SHA} release now", track="dev")
     requested = _serve(monkeypatch)
-    assert ensure_installed() == command
+    assert command_for(isolated, monkeypatch) == command
     assert requested == []
 
 
@@ -225,11 +250,25 @@ class _Distribution:
     ],
     ids=["release", "beta", "unrecorded-dev", "editable"],
 )
-def test_sdk_tag(monkeypatch, version, direct_url, embedded, expected):
+def test_sdk_tag(isolated, monkeypatch, version, direct_url, embedded, expected):
     monkeypatch.setattr(
-        _install.importlib.metadata,
-        "distribution",
-        lambda _: _Distribution(version, direct_url),
+        importlib.metadata, "distribution", lambda _: _Distribution(version, direct_url)
     )
-    monkeypatch.setattr(_install, "_embedded_tag", lambda: embedded)
-    assert _install._sdk_tag() == expected
+    if embedded:
+        tag = isolated / "release-tag"
+        tag.write_text(embedded)
+        monkeypatch.setattr(importlib.resources, "files", lambda _: isolated)
+
+    requested = _serve(monkeypatch, missing=("SHA256SUMS",))
+    command = _installed_vis(isolated, f"{version} {SHA} release now", track="release")
+    if expected is None or expected == f"v{version}":
+        assert command_for(isolated, monkeypatch) == command
+        assert requested == []
+    else:
+        with pytest.raises(
+            errors.TransportError, match=f"Vis {expected} has no engine"
+        ):
+            command_for(isolated, monkeypatch)
+        assert requested == [
+            f"https://github.com/Blockether/vis/releases/download/{expected}/SHA256SUMS"
+        ]

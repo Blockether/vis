@@ -19,7 +19,7 @@ To turn on the proxy and choose the domains, read [Private links](private-links.
 
 <div data-variant="python">
 
-Connect a `GatewayClient` with the gateway token, as in [Connect to a gateway and run a
+Connect with `Client.gateway()` with the gateway token, as in [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. A client
 without a token raises `ValueError`, because the proxy needs the token.
 

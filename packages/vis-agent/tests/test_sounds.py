@@ -6,17 +6,16 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from blockether.vis import _contracts
-from blockether.vis.engine import GatewayClient, SoundPreset, Sounds, SoundSettings
+from blockether.vis import Client, sounds
 from test_client import compatible, endpoint
 
-FIXTURE = json.loads((_contracts._DATA / "fixtures/setting-presets.json").read_text())
-BUILTIN = tuple(
-    SoundPreset(
-        name=b["id"], finish=b["id"], input=b["id"], error=b["id"], is_builtin=True
-    )
-    for b in FIXTURE["row"]["editor_options"]["builtin"]
+FIXTURE = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "vis-contract/resources/vis-contract/fixtures/setting-presets.json"
+    ).read_text()
 )
+BUILTIN = tuple(b["id"] for b in FIXTURE["row"]["editor_options"]["builtin"])
 
 
 def settings_gateway(value=None):
@@ -57,26 +56,26 @@ def settings_gateway(value=None):
 
 def test_reads_builtin_and_saved_presets_from_the_fixture_row():
     respond, _, _ = settings_gateway(FIXTURE["row"]["value"])
-    with endpoint(respond) as (url, _):
-        sounds = GatewayClient(url).sounds
-        assert isinstance(sounds, Sounds)
+    with endpoint(respond) as (url, _), Client.gateway(url):
         settings = sounds.get()
-    mix = SoundPreset(
-        name="My mix", finish="~/Sounds/done.wav", input="glass", error=""
-    )
-    assert settings == SoundSettings(
-        is_enabled=False, active="My mix", presets=BUILTIN + (mix,)
-    )
+    assert not settings.is_enabled
+    assert settings.active == "My mix"
+    assert tuple(p.name for p in settings.presets) == (*BUILTIN, "My mix")
+    [mix] = settings.custom
     assert settings.preset == mix
-    assert settings.custom == (mix,)
+    assert (mix.name, mix.finish, mix.input, mix.error) == (
+        "My mix",
+        "~/Sounds/done.wav",
+        "glass",
+        "",
+    )
 
 
 def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
     respond, writes, _ = settings_gateway()
     own = tmp_path / "done.wav"
-    with endpoint(respond) as (url, _):
-        sounds = GatewayClient(url).sounds
-        saved = sounds.presets.save(
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        saved = sounds.save_preset(
             "Mine", finish=own, input="glass", error=None, activate=True
         )
         assert saved.active == "Mine"
@@ -95,12 +94,16 @@ def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
             },
         }
         # The same name without regard to case replaces the preset and keeps it active.
-        replaced = sounds.presets.save(" mine ", finish="soft")
+        replaced = sounds.save_preset(" mine ", finish="soft")
         assert replaced.active == "mine"
-        assert replaced.custom == (
-            SoundPreset(name="mine", finish="soft", input="", error=""),
+        [custom] = replaced.custom
+        assert (custom.name, custom.finish, custom.input, custom.error) == (
+            "mine",
+            "soft",
+            "",
+            "",
         )
-        sounds.presets.save("Other")
+        sounds.save_preset("Other")
         assert sounds.set(enabled=True, preset="GLASS").active == "glass"
         assert writes[-2] == {
             "scope": "global",
@@ -110,20 +113,19 @@ def test_saves_activates_replaces_and_deletes_a_preset(tmp_path):
         }
         assert [p.name for p in sounds.get().custom] == ["mine", "Other"]
         sounds.set(preset="Other")
-        after = sounds.presets.delete("other")
-        assert after.active == BUILTIN[0].name
+        after = sounds.delete_preset("other")
+        assert after.active == BUILTIN[0]
         assert [p.name for p in after.custom] == ["mine"]
         # A repeated delete changes nothing.
         count = len(writes)
         with pytest.raises(ValueError):
-            sounds.presets.delete("other")
+            sounds.delete_preset("other")
         assert len(writes) == count
 
 
 def test_preview_plays_one_slot_value_without_a_save():
     respond, writes, previews = settings_gateway()
-    with endpoint(respond) as (url, _):
-        sounds = GatewayClient(url).sounds
+    with endpoint(respond) as (url, _), Client.gateway(url):
         assert sounds.preview("input", "glass") is True
         assert sounds.preview("error", None) is False
     assert previews == [FIXTURE["preview_request"], {"slot": "error", "value": ""}]
@@ -132,20 +134,19 @@ def test_preview_plays_one_slot_value_without_a_save():
 
 def test_bad_values_write_nothing():
     respond, writes, previews = settings_gateway()
-    with endpoint(respond) as (url, _):
-        sounds = GatewayClient(url).sounds
+    with endpoint(respond) as (url, _), Client.gateway(url):
         with pytest.raises(TypeError):
             sounds.set(enabled="yes")
         with pytest.raises(ValueError):
             sounds.set(enabled=True, preset="nope")
         with pytest.raises(ValueError):
-            sounds.presets.save("Glass")
+            sounds.save_preset("Glass")
         with pytest.raises(ValueError):
-            sounds.presets.save("  ")
+            sounds.save_preset("  ")
         with pytest.raises(ValueError):
-            sounds.presets.save("A", input="a.wav\nb.wav")
+            sounds.save_preset("A", input="a.wav\nb.wav")
         with pytest.raises(TypeError):
-            sounds.presets.save("A", finish=Path("a.wav"), error=b"x")
+            sounds.save_preset("A", finish=Path("a.wav"), error=b"x")
         with pytest.raises(ValueError):
             sounds.preview("volume", "glass")
     assert writes == []

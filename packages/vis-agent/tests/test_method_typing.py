@@ -5,43 +5,48 @@ import subprocess
 import sys
 from pathlib import Path
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 import pytest
 
 
 @pytest.mark.parametrize("descriptor", [None, staticmethod, classmethod])
 @pytest.mark.parametrize("configured", [False, True])
 def test_method_preserves_identity_and_metadata(descriptor, configured):
-    def read(value: str) -> str:
-        return value
+    def read(*values: str) -> str:
+        """Read one value."""
+        return values[-1]
 
+    ext = vis.Extension("methods", description="Method typing.", alias="methods")
     original = descriptor(read) if descriptor else read
     decorated = (
-        vis.extension.method(tag="mutation")(original)
-        if configured
-        else vis.extension.method(original)
+        ext.method(tag="mutation")(original) if configured else ext.method(original)
     )
     assert decorated is original
-    assert read.__vis_symbol_tag__ == ("mutation" if configured else "observation")
-    assert read.__vis_symbol_hidden__ is False
-    assert read.__vis_symbol_activity__ is None
+    ext.expose(type("Reader", (), {"read": decorated})(), name="reader")
+    method = ext.to_declaration()["symbols"][0]["methods"][0]
+    assert method["tag"] == ("mutation" if configured else "observation")
+    assert method["hidden"] is False
+    assert "activity" not in method
 
 
 def test_method_types_with_pyright(tmp_path):
     # Pylance uses Pyright: check wrappers, bare/configured forms and both
     # descriptor orders, including argument and result type preservation (#217).
     source = """from typing import assert_type
-import blockether.vis.extension as vis
+from blockether.vis import Extension
+from blockether.vis.activity import Activity
+
+ext = Extension("methods", description="Method typing.")
 
 
 def activity():
-    return vis.extension.method(tag="observation", activity=vis.Activity(label="Read value"))
+    return ext.method(tag="observation", activity=Activity(label="Read value"))
 
 
 class Example:
 """
     names = []
-    for decorator in ("vis.extension.method", "vis.extension.method()", "activity()"):
+    for decorator in ("ext.method", "ext.method()", "activity()"):
         for descriptor in (None, "staticmethod", "classmethod"):
             for outer in (False, True) if descriptor else (False,):
                 name = f"read_{len(names)}"

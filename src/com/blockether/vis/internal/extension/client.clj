@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.util :as util])
   (:import [java.util UUID]))
@@ -33,8 +34,9 @@
   (locking registrations
     (when-let [registration (get @registrations (str sid))]
       (swap! registrations dissoc (str sid))
-      (doseq [[_ call] (:calls registration)]
-        (deliver (:signal call) ::detached))))
+      (doseq [[_ {:keys [signal]}] (:calls registration)
+              :when signal]
+        (deliver signal ::detached))))
   nil)
 
 (defn detach-owner!
@@ -104,14 +106,17 @@
                      (refuse! 410 :client_call_gone "Application call timed out"))
                    :else (do (when-let [presentation (first (reset-vals! (:activity call) nil))]
                                (extension/publish-activity! presentation))
-                             (if (= "success" (get result "status"))
-                               (extension/success {:result (get result "result")})
-                               (extension/failure
-                                 {:result nil
-                                  :throwable (ex-info (str (get-in result ["error" "type"])
-                                                           ": "
-                                                           (get-in result ["error" "message"]))
-                                                      {})}))))))
+                             (doseq [attachment (:attachments result)]
+                               (mpl-capture/record-attachment! attachment))
+                             (let [result (:payload result)]
+                               (if (= "success" (get result "status"))
+                                 (extension/success {:result (get result "result")})
+                                 (extension/failure
+                                   {:result nil
+                                    :throwable (ex-info (str (get-in result ["error" "type"])
+                                                             ": "
+                                                             (get-in result ["error" "message"]))
+                                                        {})})))))))
          (finally (locking registrations
                     (when (get-in @registrations [(str sid) :calls id])
                       (swap! registrations update-in
@@ -334,25 +339,28 @@
 
 (defn complete!
   "Deliver once, acknowledging identical retries and refusing conflicting outcomes."
-  [sid owner id payload]
-  (validate! "client_call_result" payload)
-  (when (> (alength (.getBytes ^String (wire/json-str payload)
-                               java.nio.charset.StandardCharsets/UTF_8))
-           1048576)
-    (refuse! 413 :client_call_result_limit "Application result exceeds 1 MiB"))
-  (locking registrations
-    (let [registration
-          (owned sid owner)
-
-          call
-          (get-in registration [:calls id])]
-
-      (when-not call (refuse! 410 :client_call_gone "Application call is no longer pending"))
-      (when (and (:response call) (not= payload (:response call)))
-        (refuse! 409 :client_call_conflict "Application call already has a different result"))
-      (swap! registrations assoc-in [(str sid) :calls id :response] payload)
-      (deliver (:signal call) payload)))
-  {})
+  ([sid owner id payload] (complete! sid owner id payload nil))
+  ([sid owner id payload resolve-attachments]
+   (validate! "client_call_result" payload)
+   (when (> (alength (.getBytes ^String (wire/json-str payload)
+                                java.nio.charset.StandardCharsets/UTF_8))
+            1048576)
+     (refuse! 413 :client_call_result_limit "Application result exceeds 1 MiB"))
+   (locking registrations
+     (let [call (get-in (owned sid owner) [:calls id])]
+       (when-not call (refuse! 410 :client_call_gone "Application call is no longer pending"))
+       (if-let [response (:response call)]
+         (when (not= payload response)
+           (refuse! 409 :client_call_conflict "Application call already has a different result"))
+         (let [ids (get payload "attachments")
+               rows (when (seq ids)
+                      (if resolve-attachments
+                        (resolve-attachments ids)
+                        (refuse! 400 :invalid_client_extension "Attachment uploads are not available")))]
+           (swap! registrations assoc-in [(str sid) :calls id]
+                  (-> call (assoc :response payload) (dissoc :signal)))
+           (deliver (:signal call) {:payload payload :attachments rows})))))
+   {}))
 
 (defn activity!
   "Publish presentation data; lifecycle and invocation identity remain host-owned."

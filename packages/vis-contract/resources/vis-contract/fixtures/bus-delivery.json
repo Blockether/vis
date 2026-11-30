@@ -1,12 +1,11 @@
 {
-  "description": "Delivery rules of vis.bus. `runner` is the Python source that both hosts run. `start(vis)` runs each case in one callback, and `finish(vis)` returns what the handlers kept, or None while a signal still waits. In `expect`, `calls` is the answer of the calls of the case in `start`, and `handlers` is what each subscription of the case kept. The engine test `bus-delivery-contract-test` runs the runner in a real extension worker. The SDK test `test_bus_contract.py` runs it outside Vis.",
+  "description": "Delivery rules of vis.aio.events. Both hosts run the Python source in runner. Each case compares the answers of its calls and the signals that the readers kept. The engine test runs the runner in a real extension worker. The SDK test runs it in LocalBackend with the same backlog limit. A stream starts on its first read; the reader, not Vis, runs application code and handles its exceptions. There is no callback gate or callback thread in this API.",
   "runner": [
-    "import json",
-    "import re",
+    "import asyncio",
     "import threading",
+    "from uuid import UUID",
     "",
-    "# Data for a handler: more than 8 keys, big integers, -0.0, text that is not ASCII,",
-    "# and two keys that JSON writes as the same text.",
+    "# Include values that are easy to change when a host converts JSON.",
     "DATA = {\"k%d\" % n: n for n in range(10)}",
     "DATA.update(",
     "    {",
@@ -19,148 +18,220 @@
     "    }",
     ")",
     "SCALARS = [None, 5, \"text\", [1, 2], 2**64, -0.0, True]",
-    "UUID = re.compile(r\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\")",
-    "",
-    "GATE = threading.Event()",
-    "SECOND_RAN = threading.Event()",
-    "SUBS = {}  # subscription name -> [case, subscription, topic of its sentinel or None]",
-    "GOT = {}  # subscription name -> what its handler kept",
-    "ENDS = {}  # subscription name -> the number of the last sentinel that it got",
-    "SUMMARY = {}  # subscription name -> a function that shortens what it kept",
-    "SENT = [0]",
+    "END = {\"sentinel\": True}",
     "",
     "",
-    "def record(vis, case, name, pattern, topic, keep):",
-    "    \"\"\"Subscribe `name` of `case` to `pattern`. Its handler keeps `keep(signal)`.",
-    "",
-    "    A sentinel on `topic` is not kept: it shows that the earlier signals came.",
-    "    \"\"\"",
-    "    GOT[name] = []",
-    "",
-    "    def handler(signal):",
-    "        if isinstance(signal.data, dict) and list(signal.data) == [\"sentinel\"]:",
-    "            ENDS[name] = signal.data[\"sentinel\"]",
-    "        else:",
-    "            GOT[name].append(keep(signal))",
-    "",
-    "    subscription = vis.bus.subscribe(pattern, handler)",
-    "    SUBS[name] = [case, subscription, topic]",
-    "    return subscription",
+    "async def start_read(subscription):",
+    "    pending = asyncio.create_task(anext(subscription))",
+    "    # The read opens the subscription before it first waits for a signal.",
+    "    await asyncio.sleep(0)",
+    "    return pending",
     "",
     "",
-    "def closed(name):",
-    "    \"\"\"Do not wait for a sentinel of `name`: it is closed.\"\"\"",
-    "    SUBS[name][2] = None",
+    "async def read_until_end(subscription, pending):",
+    "    signal = await pending",
+    "    while signal.data != END:",
+    "        yield signal",
+    "        signal = await anext(subscription)",
     "",
     "",
-    "def case_gate(vis):",
-    "    # The first handler waits until `start` returns. Outside Vis, it holds the thread",
-    "    # of the bus; in Vis, `start` holds the extension process. So each case sees the",
-    "    # same order in both hosts.",
-    "    record(vis, \"gate\", \"gate\", \"gate\", \"gate\", lambda signal: GATE.wait(5))",
-    "    return vis.bus.publish(\"gate\")",
+    "def publish_global(events, topic, data=None):",
+    "    return events.publish(topic, data, scope=\"global\")",
     "",
     "",
-    "def case_data(vis):",
-    "    keep = lambda signal: [type(signal.data).__name__, repr(signal.data)]",
-    "    record(vis, \"data\", \"data\", \"data\", \"data\", keep)",
-    "    return [vis.bus.publish(\"data\", value) for value in [DATA, *SCALARS]]",
+    "async def batch(events, pattern, messages):",
+    "    async with events.subscribe(pattern, scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
+    "        calls = [await publish_global(events, topic, data) for topic, data in messages]",
+    "        await publish_global(events, messages[0][0], END)",
+    "        return calls, [signal async for signal in read_until_end(subscription, pending)]",
     "",
     "",
-    "def case_copy(vis):",
-    "    def change(signal):",
-    "        signal.data[\"list\"].append(3)",
-    "        return signal.data",
+    "async def case_gate(events):",
+    "    arrived = asyncio.Event()",
+    "    release = asyncio.Event()",
+    "    kept = []",
+    "    async with events.subscribe(\"gate\", scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
     "",
-    "    record(vis, \"copy\", \"copy.changes\", \"copy\", \"copy\", change)",
-    "    record(vis, \"copy\", \"copy.reads\", \"copy\", \"copy\", lambda signal: signal.data)",
-    "    return vis.bus.publish(\"copy\", {\"list\": [1, 2]})",
+    "        async def consume():",
+    "            signal = await pending",
+    "            arrived.set()",
+    "            await release.wait()",
+    "            kept.append(signal.data)",
+    "",
+    "        consumer = asyncio.create_task(consume())",
+    "        try:",
+    "            count = await publish_global(events, \"gate\", \"released\")",
+    "            await arrived.wait()",
+    "            before_release = list(kept)",
+    "            release.set()",
+    "            await consumer",
+    "            return count, {\"gate\": [before_release, kept]}",
+    "        finally:",
+    "            consumer.cancel()",
+    "            await asyncio.gather(consumer, return_exceptions=True)",
     "",
     "",
-    "def case_order(vis):",
-    "    keep = lambda signal: [signal.topic, signal.data, signal.scope]",
-    "    record(vis, \"order\", \"order\", \"order.*\", \"order.0\", keep)",
-    "    return [vis.bus.publish(\"order.%d\" % (n % 3), n) for n in range(30)]",
+    "async def case_data(events):",
+    "    calls, signals = await batch(events, \"data\", [(\"data\", value) for value in [DATA, *SCALARS]])",
+    "    return calls, {\"data\": [[type(signal.data).__name__, repr(signal.data)] for signal in signals]}",
     "",
     "",
-    "def case_later(vis):",
-    "    vis.bus.publish(\"later\", \"before\")",
-    "    record(vis, \"later\", \"later\", \"later\", \"later\", lambda signal: signal.data)",
-    "    return vis.bus.publish(\"later\", \"after\")",
+    "async def case_copy(events):",
+    "    async with (",
+    "        events.subscribe(\"copy\", scope=\"global\") as changes,",
+    "        events.subscribe(\"copy\", scope=\"global\") as reads,",
+    "    ):",
+    "        changed = await start_read(changes)",
+    "        read = await start_read(reads)",
+    "        count = await publish_global(events, \"copy\", {\"list\": [1, 2]})",
+    "        first = await changed",
+    "        first.data[\"list\"].append(3)",
+    "        second = await read",
+    "        return count, {\"copy.changes\": [first.data], \"copy.reads\": [second.data]}",
     "",
     "",
-    "def case_errors(vis):",
-    "    def fail(signal):",
-    "        if signal.data == \"runtime\":",
-    "            raise RuntimeError(\"a handler failed\")",
-    "        if signal.data == \"exit\":",
+    "async def case_order(events):",
+    "    calls, signals = await batch(events, \"order.*\", [(f\"order.{n % 3}\", n) for n in range(30)])",
+    "    return calls, {\"order\": [[signal.topic, signal.data, signal.scope] for signal in signals]}",
+    "",
+    "",
+    "async def case_later(events):",
+    "    before = await publish_global(events, \"later\", \"before\")",
+    "    calls, signals = await batch(events, \"later\", [(\"later\", \"after\")])",
+    "    return [before, *calls], {\"later\": [signal.data for signal in signals]}",
+    "",
+    "",
+    "async def case_errors(events):",
+    "    def consume(data):",
+    "        if data == \"runtime\":",
+    "            raise RuntimeError(\"the consumer failed\")",
+    "        if data == \"exit\":",
     "            raise SystemExit(3)",
-    "        return signal.data",
+    "        return data",
     "",
-    "    record(vis, \"errors\", \"errors\", \"errors\", \"errors\", fail)",
-    "    return [vis.bus.publish(\"errors\", data) for data in [\"runtime\", \"exit\", \"after\"]]",
-    "",
-    "",
-    "def case_thread(vis):",
-    "    keep = lambda signal: threading.current_thread() is threading.main_thread()",
-    "    record(vis, \"thread\", \"thread\", \"thread\", \"thread\", keep)",
-    "    return vis.bus.publish(\"thread\")",
-    "",
-    "",
-    "def case_reentry(vis):",
-    "    def first(signal):",
-    "        vis.bus.publish(\"reentry.second\")",
-    "        return SECOND_RAN.wait(0.5)",
-    "",
-    "    def second(signal):",
-    "        SECOND_RAN.set()",
-    "        return signal.topic",
-    "",
-    "    record(vis, \"reentry\", \"reentry.first\", \"reentry.first\", \"reentry.first\", first)",
-    "    record(vis, \"reentry\", \"reentry.second\", \"reentry.second\", \"reentry.second\", second)",
-    "    return vis.bus.publish(\"reentry.first\")",
+    "    async with events.subscribe(\"errors\", scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
+    "        calls = [await publish_global(events, \"errors\", data) for data in [\"runtime\", \"exit\", \"after\"]]",
+    "        await publish_global(events, \"errors\", END)",
+    "        kept = []",
+    "        async for signal in read_until_end(subscription, pending):",
+    "            try:",
+    "                kept.append(consume(signal.data))",
+    "            except (RuntimeError, SystemExit):",
+    "                pass",
+    "        return calls, {\"errors\": kept}",
     "",
     "",
-    "def case_backlog(vis):",
-    "    record(vis, \"backlog\", \"backlog\", \"backlog\", \"backlog\", lambda signal: signal.data)",
-    "    SUMMARY[\"backlog\"] = lambda got: [len(got), got[0], got[-1]]",
-    "    return sorted({vis.bus.publish(\"backlog\", n) for n in range(1005)})",
+    "async def case_thread(events):",
+    "    caller = threading.current_thread()",
+    "    async with events.subscribe(\"thread\", scope=\"global\") as subscription:",
+    "        async def read_on_caller():",
+    "            await anext(subscription)",
+    "            return threading.current_thread() is caller",
+    "",
+    "        pending = asyncio.create_task(read_on_caller())",
+    "        await asyncio.sleep(0)",
+    "        count = await publish_global(events, \"thread\")",
+    "        return count, {\"thread\": [await pending]}",
     "",
     "",
-    "def case_close(vis):",
-    "    subscription = record(vis, \"close\", \"close\", \"close\", \"close\", lambda signal: signal.data)",
-    "    published = [vis.bus.publish(\"close\", n) for n in range(3)]",
-    "    answer = [published, subscription.close(), subscription.close()]",
-    "    closed(\"close\")",
-    "    return answer",
+    "async def case_reentry(events):",
+    "    async with (",
+    "        events.subscribe(\"reentry.first\", scope=\"global\") as first,",
+    "        events.subscribe(\"reentry.second\", scope=\"global\") as second,",
+    "    ):",
+    "        first_read = await start_read(first)",
+    "        second_read = await start_read(second)",
+    "        initial = await publish_global(events, \"reentry.first\")",
+    "        await first_read",
+    "        nested = await publish_global(events, \"reentry.second\")",
+    "        return [initial, nested], {\"reentry.second\": [(await second_read).topic]}",
     "",
     "",
-    "def case_close_in_handler(vis):",
-    "    def keep(signal):",
-    "        SUBS[\"close-in-handler\"][1].close()",
-    "        closed(\"close-in-handler\")",
-    "        return signal.data",
+    "async def case_backlog(events, publish):",
+    "    async with events.subscribe(\"backlog\", scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
+    "        await publish_global(events, \"backlog\", \"ready\")",
+    "        await pending",
+    "        calls = {publish(\"backlog\", n, scope=\"global\") for n in range(1005)}",
+    "        # A full stream can discard the sentinel. Send it again after the reader drains the queue.",
+    "        async def send_end():",
+    "            while True:",
+    "                await publish_global(events, \"backlog\", END)",
+    "                await asyncio.sleep(0.01)",
     "",
-    "    record(vis, \"close-in-handler\", \"close-in-handler\", \"close-in-handler\", None, keep)",
-    "    return [vis.bus.publish(\"close-in-handler\", n) for n in range(3)]",
+    "        sender = asyncio.create_task(send_end())",
+    "        try:",
+    "            pending = await start_read(subscription)",
+    "            kept = [signal.data async for signal in read_until_end(subscription, pending)]",
+    "        finally:",
+    "            sender.cancel()",
+    "            await asyncio.gather(sender, return_exceptions=True)",
+    "        if kept != list(range(len(kept))):",
+    "            raise AssertionError(\"backlog did not keep the oldest signals in order\")",
+    "        return sorted(calls), {\"backlog\": [len(kept), kept[0], kept[-1]]}",
     "",
     "",
-    "def case_count(vis):",
-    "    quiet = lambda signal: None",
+    "async def case_close(events):",
+    "    subscription = events.subscribe(\"close\", scope=\"global\")",
+    "    pending = await start_read(subscription)",
+    "    await publish_global(events, \"close\", \"ready\")",
+    "    await pending",
+    "    published = [await publish_global(events, \"close\", n) for n in range(3)]",
+    "    closed = [await subscription.close(), await subscription.close()]",
+    "    after = await publish_global(events, \"close\", \"after\")",
+    "    return [published, *closed, after], {\"close\": [signal.data async for signal in subscription]}",
+    "",
+    "",
+    "async def case_close_in_reader(events):",
+    "    async with events.subscribe(\"close-in-reader\", scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
+    "        calls = [await publish_global(events, \"close-in-reader\", n) for n in range(3)]",
+    "        kept = [(await pending).data]",
+    "        await subscription.close()",
+    "        kept.extend([signal.data async for signal in subscription])",
+    "        calls.append(await publish_global(events, \"close-in-reader\", \"after\"))",
+    "        return calls, {\"close-in-reader\": kept}",
+    "",
+    "",
+    "async def case_count(events):",
     "    subscriptions = [",
-    "        vis.bus.subscribe(\"count.*\", quiet),",
-    "        vis.bus.subscribe(\"count.#\", quiet),",
-    "        vis.bus.subscribe(\"count.#\", quiet, scope=\"global\"),",
-    "        vis.bus.subscribe(\"other\", quiet),",
+    "        events.subscribe(\"count.*\"),",
+    "        events.subscribe(\"count.#\"),",
+    "        events.subscribe(\"count.#\", scope=\"global\"),",
+    "        events.subscribe(\"other\"),",
     "    ]",
-    "    topics = [\"count.a\", \"count\", \"count.a.b\", \"other\", \"none\"]",
-    "    answer = [vis.bus.publish(topic) for topic in topics]",
-    "    return [answer, [subscription.close() for subscription in subscriptions]]",
+    "    reads = [await start_read(subscription) for subscription in subscriptions]",
+    "    try:",
+    "        topics = [\"count.a\", \"count\", \"count.a.b\", \"other\", \"none\"]",
+    "        calls = [await events.publish(topic, \"session\") for topic in topics]",
+    "        calls += [await publish_global(events, \"count.a\", \"global\")]",
+    "        signals = await asyncio.gather(*reads)",
+    "        scopes = [[signal.topic, signal.data, signal.scope] for signal in signals]",
+    "    finally:",
+    "        for read in reads:",
+    "            if not read.done():",
+    "                read.cancel()",
+    "        await asyncio.gather(*reads, return_exceptions=True)",
+    "        closed = [await subscription.close() for subscription in subscriptions]",
+    "    return [calls, closed], {\"count\": scopes}",
     "",
     "",
-    "def case_ids(vis):",
-    "    with vis.bus.subscribe(\"ids\", lambda signal: None) as subscription:",
-    "        return [bool(UUID.fullmatch(subscription.id)), subscription.pattern, repr(subscription)]",
+    "async def case_cancel(events):",
+    "    async with events.subscribe(\"cancel\", scope=\"global\") as subscription:",
+    "        pending = await start_read(subscription)",
+    "        pending.cancel()",
+    "        await asyncio.gather(pending, return_exceptions=True)",
+    "        return await publish_global(events, \"cancel\"), {}",
+    "",
+    "",
+    "async def case_ids(events):",
+    "    async with events.subscribe(\"ids\", scope=\"global\") as first:",
+    "        async with events.subscribe(\"ids\", scope=\"global\") as second:",
+    "            ids = [UUID(sub.id) for sub in (first, second)]",
+    "            return [ids[0] != ids[1], first.pattern], {}",
     "",
     "",
     "CASES = {",
@@ -174,47 +245,35 @@
     "    \"reentry\": case_reentry,",
     "    \"backlog\": case_backlog,",
     "    \"close\": case_close,",
-    "    \"close-in-handler\": case_close_in_handler,",
+    "    \"close-in-reader\": case_close_in_reader,",
     "    \"count\": case_count,",
+    "    \"cancel\": case_cancel,",
     "    \"ids\": case_ids,",
     "}",
     "",
     "",
-    "def start(vis):",
-    "    \"\"\"Run each case in one callback. Return the answers of its calls, by case.\"\"\"",
-    "    answers = {name: run(vis) for name, run in CASES.items()}",
-    "    GATE.set()",
-    "    return answers",
-    "",
-    "",
-    "def finish(vis):",
-    "    \"\"\"Return what the handlers kept, by case, or None while a signal still waits.",
-    "",
-    "    Each open subscription gets a sentinel after the signals of `start`. One",
-    "    subscription gets its signals in publish order, so its sentinel comes last. A",
-    "    full backlog drops a sentinel, so a later call sends one again.",
-    "    \"\"\"",
-    "    waiting = [name for name, (_, _, topic) in SUBS.items() if topic and name not in ENDS]",
-    "    if SENT[0] and not waiting:",
-    "        answers = {name: {} for name in CASES}",
-    "        for name, (case, subscription, topic) in SUBS.items():",
-    "            answers[case][name] = SUMMARY.get(name, list)(GOT[name])",
-    "            if topic:",
-    "                subscription.close()",
-    "        return answers",
-    "    SENT[0] += 1",
-    "    for name in waiting:",
-    "        vis.bus.publish(SUBS[name][2], {\"sentinel\": SENT[0]})",
-    "    return None"
+    "async def run(events, publish):",
+    "    answers = {}",
+    "    for name, case in CASES.items():",
+    "        try:",
+    "            async with asyncio.timeout(10):",
+    "                calls, received = await (case(events, publish) if name == \"backlog\" else case(events))",
+    "        except Exception as failure:",
+    "            raise RuntimeError(f\"{name}: {type(failure).__name__}: {failure}\") from failure",
+    "        answers[name] = {\"calls\": calls, \"received\": received}",
+    "    return answers"
   ],
   "cases": [
     {
       "name": "gate",
       "expect": {
         "calls": 1,
-        "handlers": {
+        "received": {
           "gate": [
-            true
+            [],
+            [
+              "released"
+            ]
           ]
         }
       }
@@ -232,7 +291,7 @@
           1,
           1
         ],
-        "handlers": {
+        "received": {
           "data": [
             [
               "dict",
@@ -274,7 +333,7 @@
       "name": "copy",
       "expect": {
         "calls": 2,
-        "handlers": {
+        "received": {
           "copy.changes": [
             {
               "list": [
@@ -330,7 +389,7 @@
           1,
           1
         ],
-        "handlers": {
+        "received": {
           "order": [
             [
               "order.0",
@@ -489,8 +548,11 @@
     {
       "name": "later",
       "expect": {
-        "calls": 1,
-        "handlers": {
+        "calls": [
+          0,
+          1
+        ],
+        "received": {
           "later": [
             "after"
           ]
@@ -505,7 +567,7 @@
           1,
           1
         ],
-        "handlers": {
+        "received": {
           "errors": [
             "after"
           ]
@@ -516,9 +578,9 @@
       "name": "thread",
       "expect": {
         "calls": 1,
-        "handlers": {
+        "received": {
           "thread": [
-            false
+            true
           ]
         }
       }
@@ -526,11 +588,11 @@
     {
       "name": "reentry",
       "expect": {
-        "calls": 1,
-        "handlers": {
-          "reentry.first": [
-            false
-          ],
+        "calls": [
+          1,
+          1
+        ],
+        "received": {
           "reentry.second": [
             "reentry.second"
           ]
@@ -543,7 +605,7 @@
         "calls": [
           1
         ],
-        "handlers": {
+        "received": {
           "backlog": [
             1000,
             0,
@@ -562,23 +624,25 @@
             1
           ],
           true,
-          false
+          false,
+          0
         ],
-        "handlers": {
+        "received": {
           "close": []
         }
       }
     },
     {
-      "name": "close-in-handler",
+      "name": "close-in-reader",
       "expect": {
         "calls": [
           1,
           1,
-          1
+          1,
+          0
         ],
-        "handlers": {
-          "close-in-handler": [
+        "received": {
+          "close-in-reader": [
             0
           ]
         }
@@ -589,11 +653,12 @@
       "expect": {
         "calls": [
           [
-            3,
-            2,
             2,
             1,
-            0
+            1,
+            1,
+            0,
+            1
           ],
           [
             true,
@@ -602,7 +667,37 @@
             true
           ]
         ],
-        "handlers": {}
+        "received": {
+          "count": [
+            [
+              "count.a",
+              "session",
+              "session"
+            ],
+            [
+              "count.a",
+              "session",
+              "session"
+            ],
+            [
+              "count.a",
+              "global",
+              "global"
+            ],
+            [
+              "other",
+              "session",
+              "session"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "cancel",
+      "expect": {
+        "calls": 0,
+        "received": {}
       }
     },
     {
@@ -610,10 +705,9 @@
       "expect": {
         "calls": [
           true,
-          "ids",
-          "<vis.bus subscription 'ids'>"
+          "ids"
         ],
-        "handlers": {}
+        "received": {}
       }
     }
   ]

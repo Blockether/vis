@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import Agent, Extension, activity, state, testing
+from test_agent_extension_lifecycle import gateway as gateway
 
 
 @pytest.fixture
@@ -23,9 +24,9 @@ def recipe(tmp_path, monkeypatch):
     module = ModuleType("nesting_recipe")
     module.__file__ = str(entry)
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     exec(compile(source, str(entry), "exec"), module.__dict__)
-    return module, vis._registration["spec"]
+    with testing.LocalBackend() as backend, backend.bind():
+        yield module, module.ext.to_declaration()
 
 
 def test_recipe_registers_both_edit_boundaries_and_supplies_context(recipe):
@@ -118,37 +119,59 @@ def test_scan_reports_missing_source_directory_and_isolates_project_state(recipe
     module, _ = recipe
     module.SOURCE.rmdir()
     assert "Expected a readable src/ directory" in module.scan()["findings"][0]
-    vis.state["nesting:/another-project"] = {"findings": []}
+    state.set("nesting:/another-project", {"findings": []})
     assert "not been checked" in module.context({})["code_quality"]["findings"][0]
 
 
-def test_registered_check_presents_the_edit_check_fix_cycle(recipe, monkeypatch):
+def test_registered_check_presents_the_edit_check_fix_cycle(recipe, gateway):
     module, registration = recipe
     (symbol,) = registration["symbols"]
     assert symbol["name"] == "check_nesting"
     assert symbol["activity"]["show_start"] is False
-    shown = []
-    monkeypatch.setattr(
-        vis, "_publish_activity", lambda presentation: shown.append(presentation)
+    client, server, _ = gateway
+    # The context and edit hooks are host-only; the callback is also a script tool.
+    tool = Extension(module.ext.name, description=module.ext.description)
+    tool.tool(
+        module.check_nesting,
+        activity=activity.Activity(
+            label=symbol["activity"]["label"],
+            show_start=symbol["activity"]["show_start"],
+            render=module.present_nesting,
+        ),
     )
-    path = module.SOURCE / "orders.py"
-    path.write_text(
-        "if a:\n    if b:\n        if c:\n            if d:\n                pass\n"
-    )
-    report = symbol["fn"]()
-    assert report == module.context({})["code_quality"]
-    assert report["findings"] == ["src/orders.py:4: nesting 4 exceeds 3"]
-    assert len(shown) == 1  # This quick local check has no running presentation.
-    assert shown[-1].headline == "Check code nesting"
-    assert shown[-1].summary == "1 file checked · 1 finding"
-    assert "src/orders.py:4: nesting 4 exceeds 3" in shown[-1].content[-1].text
-    path.write_text("value = 1\n")
-    assert symbol["fn"]()["findings"] == []
-    assert shown[-1].summary == "1 file checked · 0 findings"
-    assert shown[-1].content[-1].text == "No nesting findings."
-    path.unlink()
-    assert symbol["fn"]()["checked"] == 0
-    assert shown[-1].summary == "No Python files found"
+    with Agent("/work", client=client, extensions=[tool]) as agent:
+        sid = agent.session.id
+
+        def invoke(call_id):
+            server["pending"][sid] = [
+                {"id": call_id, "name": "check_nesting", "args": [], "kwargs": {}}
+            ]
+            agent.send("Check nesting").wait(timeout=2)
+            return server["results"][sid][-1]["result"]
+
+        shown = server["activity"].setdefault(sid, [])
+
+        path = module.SOURCE / "orders.py"
+        path.write_text(
+            "if a:\n    if b:\n        if c:\n            if d:\n                pass\n"
+        )
+        report = invoke("first")
+        with client.bind(session=sid, extension=tool):
+            assert report == module.context({})["code_quality"]
+        assert report["findings"] == ["src/orders.py:4: nesting 4 exceeds 3"]
+        assert len(shown) == 1  # This quick local check has no running presentation.
+        assert shown[-1]["headline"] == "Check code nesting"
+        assert shown[-1]["summary"] == "1 file checked · 1 finding"
+        assert (
+            "src/orders.py:4: nesting 4 exceeds 3" in shown[-1]["content"][-1]["text"]
+        )
+        path.write_text("value = 1\n")
+        assert invoke("second")["findings"] == []
+        assert shown[-1]["summary"] == "1 file checked · 0 findings"
+        assert shown[-1]["content"][-1]["text"] == "No nesting findings."
+        path.unlink()
+        assert invoke("third")["checked"] == 0
+        assert shown[-1]["summary"] == "No Python files found"
 
 
 def test_nesting_activity_preserves_scan_errors_and_bounds_only_presentation(recipe):

@@ -66,8 +66,9 @@
    [[json-body-max-chars]] throws. It also puts `[status type message]` into the
    `::refusal` atom of the request, so the gateway answers 413 when the handler
    catches the error."
-  [request]
-  (when-let [body (:body request)]
+  ([request] (body-json request wire/parse-json))
+  ([request parse]
+   (when-let [body (:body request)]
     (let [limit (long json-body-max-chars)
           text (StringBuilder.)
           chunk (char-array 8192)]
@@ -84,7 +85,7 @@
                           (reset! [413 :payload-too-large message]))
                   (throw (ex-info message {:type :payload-too-large :limit limit}))))
               (recur)))))
-      (wire/parse-json (str text)))))
+      (parse (str text))))))
 
 (defn path-sid
   [request]

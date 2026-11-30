@@ -11,12 +11,12 @@ have to install Vis first. A local run uses the installed `vis-agent` only when 
 the same release as the SDK. Otherwise the SDK downloads only that release's engine into
 `~/.vis/sdk` and checks it against the release checksums. Set `VIS_NO_AUTO_INSTALL=1` to
 turn this off. To download the engine ahead of time, for example in a container image, run
-`python -c "from blockether.vis.engine import install; print(install())"`.
+`python -c "from blockether.vis import machine; print(machine.install())"`.
 
 ## Run a local agent
 
 ```python
-from blockether.vis.engine import Agent
+from blockether.vis import Agent
 
 with Agent(project=".") as agent:
     result = agent.run("Summarize this project without changing files.")
@@ -25,7 +25,7 @@ with Agent(project=".") as agent:
 
 The SDK starts a private Vis process with a temporary session database and removes both
 when the block ends. Tasks can incur provider charges and can change project files. To
-choose the executable or share one process between agents, use `StdioEngineClient`. See the
+choose the executable or share one process between agents, use `Client.local()`. See the
 [stdio guide](https://vis.blockether.com/python-sdk.html#use-stdio-from-the-python-sdk).
 The first run with a new engine copy can take more than one minute. See
 [the first start of a private agent](https://vis.blockether.com/python-sdk.html#the-first-start-of-a-private-agent).

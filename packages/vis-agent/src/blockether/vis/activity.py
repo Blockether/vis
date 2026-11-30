@@ -8,10 +8,12 @@ For authoring tool presentations, see the
 
 from __future__ import annotations
 
+import inspect
 import json
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from typing import Any, Self, cast
+import math
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, fields
+from typing import Any, ClassVar, Literal, Self, TypeAlias, cast
 
 from blockether.vis._contracts import (
     activity_text_bytes,
@@ -20,9 +22,29 @@ from blockether.vis._contracts import (
     validate,
 )
 
+from ._ops import operation
 from ._wire import freeze, to_wire
 
 __all__ = [
+    "Activity",
+    "ActivityBlock",
+    "ActivityReceipt",
+    "ActivityText",
+    "ActivityHeading",
+    "ActivityMarkdown",
+    "ActivityCode",
+    "ActivityDiff",
+    "ActivityTable",
+    "ActivityFile",
+    "ActivityImage",
+    "ActivityVideo",
+    "ActivityAudio",
+    "ActivityProgress",
+    "ActivityTerminalLine",
+    "ActivityTerminal",
+    "ActivitySection",
+    "ActivityPresentation",
+    "publish",
     "ActivityArgumentGroup",
     "ActivityCounts",
     "ActivityDiffLine",
@@ -338,3 +360,589 @@ class ActivityProjection:
     def to_wire(self) -> dict[str, object]:
         """Return a fresh portable receipt without computed reader grouping fields."""
         return to_wire(self)
+
+
+def _bounded_text(value: object, limit: int, name: str) -> None:
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(f"{name} must be text of at most {limit} characters")
+
+
+def _one_of(names: Iterable[object]) -> str:
+    """The names as prose: `a, b or c`."""
+    names = [str(name) for name in names]
+    return " or ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def _activity_rule(*path: str) -> Any:
+    """One rule of the activity schema. It owns each Activity vocabulary and bound."""
+    from blockether.vis import _contracts
+
+    return _contracts.rule("activity", *path)
+
+
+def _activity_text_bytes() -> int:
+    """The UTF-8 byte bound of an Activity headline, summary, outcome and aside."""
+    from blockether.vis import _contracts
+
+    return _contracts.activity_text_bytes()
+
+
+def _activity_block(kind: str) -> dict[str, Any]:
+    """The rule of each field of one Activity content block, from the activity schema."""
+    from blockether.vis import _contracts
+
+    return _contracts.activity_block(kind)
+
+
+def _wire_value(value: object) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _wire_value(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_wire_value(item) for item in value]
+    return value
+
+
+class _ActivityBlock:
+    __slots__ = ()
+    __dataclass_fields__: ClassVar[dict[str, Any]]  # Each subclass is a dataclass.
+    type: ClassVar[str]
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh Activity content block in contract form.
+
+        Host lifecycle fields are not included.
+        """
+        return {
+            "type": self.type,
+            **{
+                field.name: _wire_value(getattr(self, field.name))
+                for field in fields(self)
+                if getattr(self, field.name) is not None
+            },
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityText(_ActivityBlock):
+    """Plain Activity text, never a model message or a question."""
+
+    text: str
+    type: ClassVar[str] = "text"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str):
+            raise ValueError("Activity text must be text")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityHeading(ActivityText):
+    """Heading for a section of this invocation's current content."""
+
+    type: ClassVar[str] = "heading"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityMarkdown(ActivityText):
+    """Markdown content for this invocation."""
+
+    type: ClassVar[str] = "markdown"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityCode(ActivityText):
+    """Code with an optional language hint."""
+
+    language: str | None = None
+    type: ClassVar[str] = "code"
+
+    def __post_init__(self) -> None:
+        ActivityText.__post_init__(self)
+        if self.language is not None:
+            limit = _activity_block(self.type)["language"]["maxLength"]
+            _bounded_text(self.language, limit, "Activity language")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityDiff(ActivityCode):
+    """A diff, not engine-observed file-change evidence."""
+
+    type: ClassVar[str] = "diff"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTable(_ActivityBlock):
+    """A rectangular table. Input lists are snapshotted as tuples.
+
+    ``paths`` is optional and, when given, holds one workspace path per row so
+    clients can open that row's file. Use an empty string for a row without one.
+    """
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    paths: tuple[str, ...] | None = None
+    type: ClassVar[str] = "table"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.columns, (tuple, list)) or not self.columns:
+            raise ValueError("Activity table requires at least one column")
+        if not isinstance(self.rows, (tuple, list)):
+            raise ValueError("Activity table rows must be a list or tuple")
+        if any(not isinstance(column, str) for column in self.columns):
+            raise ValueError("Activity columns must be text")
+        for row in self.rows:
+            if not isinstance(row, (tuple, list)) or len(row) != len(self.columns):
+                raise ValueError("Activity table row width must match its columns")
+            if any(not isinstance(cell, str) for cell in row):
+                raise ValueError("Activity cells must be text")
+        if self.paths is not None:
+            if not isinstance(self.paths, (tuple, list)):
+                raise ValueError("Activity table paths must be a list or tuple")
+            if any(not isinstance(path, str) for path in self.paths):
+                raise ValueError("Activity paths must be text")
+            if len(self.paths) != len(self.rows):
+                raise ValueError("Activity table paths must match its rows")
+        object.__setattr__(self, "columns", tuple(self.columns))
+        object.__setattr__(self, "rows", tuple(tuple(row) for row in self.rows))
+        if self.paths is not None:
+            object.__setattr__(self, "paths", tuple(self.paths))
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityFile(_ActivityBlock):
+    """Reference an existing attachment, never an external media URL."""
+
+    attachment_id: str
+    label: str
+    type: ClassVar[str] = "file"
+
+    def __post_init__(self) -> None:
+        rules = _activity_block(self.type)
+        _bounded_text(
+            self.attachment_id,
+            rules["attachment_id"]["maxLength"],
+            "Activity attachment id",
+        )
+        if not self.attachment_id.strip():
+            raise ValueError("Activity attachment id must not be blank")
+        _bounded_text(self.label, rules["label"]["maxLength"], "Activity label")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityImage(ActivityFile):
+    """Display an existing image attachment."""
+
+    type: ClassVar[str] = "image"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityVideo(ActivityFile):
+    """Display an existing video attachment."""
+
+    type: ClassVar[str] = "video"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityAudio(ActivityFile):
+    """Display an existing audio attachment."""
+
+    type: ClassVar[str] = "audio"
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityProgress(_ActivityBlock):
+    """Progress with paired value/total, or an indeterminate indicator when omitted."""
+
+    label: str
+    value: int | float | None = None
+    total: int | float | None = None
+    type: ClassVar[str] = "progress"
+
+    def __post_init__(self) -> None:
+        limit = _activity_block(self.type)["label"]["maxLength"]
+        _bounded_text(self.label, limit, "Activity label")
+        if self.value is None and self.total is None:
+            return
+        if (
+            self.value is None
+            or self.total is None
+            or type(self.value) not in (int, float)
+            or type(self.total) not in (int, float)
+            or not math.isfinite(self.value)
+            or not math.isfinite(self.total)
+            or not 0 <= self.value <= self.total
+            or self.total <= 0
+        ):
+            raise ValueError(
+                "Activity progress requires finite 0 <= value <= total and total > 0"
+            )
+
+
+_ActivityStream: TypeAlias = Literal["stdout", "stderr"]
+
+
+def _activity_line(
+    value: str, limit: int, name: str, *, is_tab_allowed: bool = False
+) -> None:
+    _bounded_text(value, limit, name)
+    if len(value.encode("utf-8")) > 4 * limit or any(
+        (ord(c) < 32 and not (is_tab_allowed and c == "\t"))
+        or ord(c) in (127, 8232, 8233)
+        for c in value
+    ):
+        raise ValueError(f"{name} must be one line without control characters")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTerminalLine:
+    """One output line of an ActivityTerminal. Vis shows ``"stderr"`` lines as errors."""
+
+    text: str
+    stream: _ActivityStream = "stdout"
+
+    def __post_init__(self) -> None:
+        rules = _activity_block("terminal")["lines"]["items"]["properties"]
+        _activity_line(
+            self.text,
+            rules["text"]["maxLength"],
+            "Activity terminal line",
+            is_tab_allowed=True,
+        )
+        streams = rules["stream"]["enum"]
+        if self.stream not in streams:
+            raise ValueError(f"Activity terminal stream must be {_one_of(streams)}")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh terminal line in contract form."""
+        return {"text": self.text, "stream": self.stream}
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTerminal(_ActivityBlock):
+    """A command and its output, shown like a terminal.
+
+    ``command`` holds one or more stages. Start each later stage with its operator, for
+    example ``("cd app", "&& npm test", "| tail -8")``. Vis highlights the operators.
+    ``lines`` holds the output in order; a plain string is a stdout line. Keep the end
+    of long output and count the dropped lines in ``omitted_lines``. Remove ANSI escape
+    codes first. ``exit`` is the exit code of a finished command.
+    """
+
+    command: tuple[str, ...]
+    lines: tuple[ActivityTerminalLine, ...] = ()
+    omitted_lines: int | None = None
+    exit: int | None = None
+    type: ClassVar[str] = "terminal"
+
+    def __post_init__(self) -> None:
+        rules = _activity_block(self.type)
+        stages, stage = rules["command"], rules["command"]["items"]
+        if (
+            not isinstance(self.command, (tuple, list))
+            or not stages["minItems"] <= len(self.command) <= stages["maxItems"]
+            or any(
+                not isinstance(one, str)
+                or not stage["minLength"] <= len(one) <= stage["maxLength"]
+                for one in self.command
+            )
+        ):
+            raise ValueError(
+                f"Activity terminal command requires {stages['minItems']} to "
+                f"{stages['maxItems']} nonempty stages"
+            )
+        line_limit = rules["lines"]["maxItems"]
+        if not isinstance(self.lines, (tuple, list)) or len(self.lines) > line_limit:
+            raise ValueError(
+                f"Activity terminal lines must be at most {line_limit} lines"
+            )
+        lines = tuple(
+            ActivityTerminalLine(line) if isinstance(line, str) else line
+            for line in self.lines
+        )
+        if any(not isinstance(line, ActivityTerminalLine) for line in lines):
+            raise TypeError(
+                "Activity terminal lines must be text or ActivityTerminalLine"
+            )
+        object.__setattr__(self, "command", tuple(self.command))
+        object.__setattr__(self, "lines", lines)
+        if self.omitted_lines is not None and (
+            type(self.omitted_lines) is not int or self.omitted_lines < 0
+        ):
+            raise ValueError("Activity terminal omitted_lines must be a count")
+        if self.exit is not None and type(self.exit) is not int:
+            raise ValueError("Activity terminal exit must be an integer")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this terminal activity."""
+        value = {
+            "type": self.type,
+            "command": list(self.command),
+            "lines": [line.to_wire() for line in self.lines],
+        }
+        if self.omitted_lines is not None:
+            value["omitted_lines"] = self.omitted_lines
+        if self.exit is not None:
+            value["exit"] = self.exit
+        return value
+
+
+ActivityBlock: TypeAlias = (
+    ActivityText
+    | ActivityHeading
+    | ActivityMarkdown
+    | ActivityCode
+    | ActivityDiff
+    | ActivityTable
+    | ActivityFile
+    | ActivityImage
+    | ActivityVideo
+    | ActivityAudio
+    | ActivityProgress
+    | ActivityTerminal
+)
+
+
+_ActivitySummaryFormat: TypeAlias = Literal["inline", "markdown"]
+_ActivityVerdict: TypeAlias = Literal["passed", "failed"]
+
+
+@dataclass(frozen=True, slots=True)
+class ActivitySection:
+    """A visible headline and one-line summary.
+
+    Only the content waits behind disclosure.
+
+    summary_format="markdown" opts into inline Markdown with HTTP(S) links. Unmarked or
+    "inline" summaries are literal text. The 512-byte, one-line limit includes Markdown
+    source. Images, HTML and block layout are not shown.
+    """
+
+    headline: str
+    summary: str
+    content: tuple[ActivityBlock, ...] = ()
+    summary_format: _ActivitySummaryFormat | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        byte_limit = _activity_text_bytes()
+        for name in ("headline", "summary"):
+            value = getattr(self, name)
+            limit = _activity_rule("section", "properties", name)["maxLength"]
+            _bounded_text(value, limit, f"Activity {name}")
+            if len(value.encode("utf-8")) > byte_limit or any(
+                ord(c) < 32 or ord(c) in (127, 8232, 8233) for c in value
+            ):
+                raise ValueError(
+                    f"Activity {name} must be one line of at most {byte_limit} "
+                    "UTF-8 bytes"
+                )
+        if not self.headline:
+            raise ValueError("Activity headline must not be empty")
+        if not isinstance(self.content, (tuple, list)) or any(
+            not isinstance(block, ActivityBlock) for block in self.content
+        ):
+            raise TypeError("Activity content must contain typed blocks")
+        object.__setattr__(self, "content", tuple(self.content))
+        if (
+            self.summary_format is not None
+            and self.summary_format not in _activity_rule("text_format")["enum"]
+        ):
+            raise ValueError("Invalid Activity summary_format")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return fresh portable data, without engine-owned lifecycle fields."""
+        value = {
+            "headline": self.headline,
+            "summary": self.summary,
+            "content": [block.to_wire() for block in self.content],
+        }
+        if self.summary_format is not None:
+            value["summary_format"] = self.summary_format
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityPresentation(ActivitySection):
+    """One atomic symbol presentation, optionally linked to a persistent handle.
+
+    Use the same non-secret ``handle_id`` for later receipts of one operation in this
+    extension and Python form. Vis shows one current outcome, and it keeps distinct
+    details, errors and every invocation in history. Omit it for independent calls. A
+    handle is not a label, tool argument or return value.
+
+    Set ``verdict`` when the call finished but reports on checks: ``"failed"`` for
+    failing tests or lint findings, ``"passed"`` when every check passed. Vis pins a
+    failed verdict in the settled turn's digest until a later run of the same tool
+    passes.
+
+    ``outcome`` is one short result line. Vis shows it after an arrow on the closed
+    row, for example the last line of command output. ``aside`` is short muted context
+    at the right edge of the row, for example a directory or ``"exit 1"``.
+    """
+
+    sections: tuple[ActivitySection, ...] = ()
+    handle_id: str | None = field(default=None, kw_only=True)
+    verdict: _ActivityVerdict | None = field(default=None, kw_only=True)
+    outcome: str | None = field(default=None, kw_only=True)
+    aside: str | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        ActivitySection.__post_init__(self)
+        if not isinstance(self.sections, (tuple, list)) or any(
+            type(section) is not ActivitySection for section in self.sections
+        ):
+            raise TypeError(
+                "Activity sections must contain non-nested ActivitySections"
+            )
+        object.__setattr__(self, "sections", tuple(self.sections))
+        if self.handle_id is not None:
+            if not isinstance(self.handle_id, str):
+                raise TypeError("Activity handle_id must be a string")
+            from blockether.vis import _contracts
+
+            if not _contracts.valid_handle_id(self.handle_id):
+                limits = _activity_rule("handle_id")
+                raise ValueError(
+                    "Activity handle_id must be one nonblank line of at most "
+                    f"{limits['maxLength']} characters and "
+                    f"{limits['x-vis-max-bytes']} UTF-8 bytes"
+                )
+        verdicts = _activity_rule("verdict")["enum"]
+        if self.verdict is not None and self.verdict not in verdicts:
+            raise ValueError(f"Activity verdict must be {_one_of(verdicts)}")
+        rules = _activity_rule("presentation", "properties")
+        byte_limit = _activity_text_bytes()
+        if self.outcome is not None:
+            limit = _activity_rule("presentation", "properties", "outcome")["maxLength"]
+            _activity_line(self.outcome, limit, "Activity outcome")
+            if len(self.outcome.encode("utf-8")) > byte_limit:
+                raise ValueError(
+                    f"Activity outcome must be at most {byte_limit} UTF-8 bytes"
+                )
+        if self.aside is not None:
+            _activity_line(self.aside, rules["aside"]["maxLength"], "Activity aside")
+            if not self.aside or len(self.aside.encode("utf-8")) > byte_limit:
+                raise ValueError(
+                    f"Activity aside must be nonempty and at most {byte_limit} "
+                    "UTF-8 bytes"
+                )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this presentation, with its sections."""
+        value = ActivitySection.to_wire(self)
+        if self.sections:
+            value["sections"] = [section.to_wire() for section in self.sections]
+        if self.handle_id is not None:
+            value["handle_id"] = self.handle_id
+        if self.verdict is not None:
+            value["verdict"] = self.verdict
+        if self.outcome is not None:
+            value["outcome"] = self.outcome
+        if self.aside is not None:
+            value["aside"] = self.aside
+        return value
+
+
+# The presenter of an activity that names none. The SDK import builds such
+# activities, so this name needs no schema read. A test compares it with the schema.
+_DEFAULT_ACTIVITY_PRESENTER = "generic"
+
+
+@dataclass(frozen=True, slots=True)
+class Activity:
+    """Human-facing symbol presentation. The engine owns identity, timing and outcome.
+
+    Declare Activity on every exported callable, including each object method. Write
+    understandable English for people, not Python identifiers or object reprs. Labels
+    and headlines use sentence case ("Read file", "Run tests") and keep proper names and
+    acronyms. Summaries explain the target, useful counts or outcome. Use render or
+    publish for selected content. Return values stay independent.
+
+    show_start=False makes a fast operation end-only: no running row or start callback.
+    Use it for quick reads, patches and local lookups. Keep show_start=True for work
+    people wait for, such as tests, network requests or transfers. Internal start/end
+    tracking still preserves ordering, timing, errors and cancellation. Published
+    content is kept but stays hidden until an end-only invocation settles.
+
+    The final presentation must stand alone: name the target and outcome, including
+    empty results or failures reported as return values. A normally returned failed
+    workflow is still a failed workflow. "Completed" alone is not enough. Label partial
+    lists and excerpts, and keep useful counts, errors and changes.
+
+    render is an optional synchronous callback. It receives phase, args, kwargs,
+    result and error as keyword arguments. It returns an ActivityPresentation, or
+    None to keep the current presentation. It runs on success and failure, and on
+    start only when show_start=True. Use publish for intermediate stages
+    of long-running tools. Rendering failures never change returns or errors.
+
+    Args:
+        presenter: Presentation category. Leave `"generic"` for ordinary tools.
+        label: Optional nonblank, single-line label of at most 96 characters.
+            Start it with a verb ("Run tests"): the live status line says
+            "Vis is running tests".
+        render: Synchronous callback accepting `phase`, `args`, `kwargs`, `result`
+            and `error` keyword arguments. Return an `ActivityPresentation` or None.
+        show_start: Whether readers see a running row before the call settles.
+
+    Raises:
+        TypeError: `show_start` is not boolean or `render` is not synchronous/callable.
+        ValueError: The presenter is unknown or the label is invalid.
+    """
+
+    presenter: str = _DEFAULT_ACTIVITY_PRESENTER
+    label: str | None = None
+    render: Callable[..., ActivityPresentation | None] | None = None
+    show_start: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.show_start, bool):
+            raise TypeError("Activity show_start must be a boolean")
+        if self.render is not None and (
+            not callable(self.render) or inspect.iscoroutinefunction(self.render)
+        ):
+            raise TypeError("Activity render must be a synchronous callable")
+        if self.presenter != _DEFAULT_ACTIVITY_PRESENTER:
+            from blockether.vis import _contracts
+
+            # The activity schema owns the presenter names.
+            presenters = _contracts.definition("activity", "presenter")["enum"]
+            if self.presenter not in presenters:
+                raise ValueError("unknown Activity presenter")
+        if self.label is not None:
+            limit = _activity_rule("declaration", "properties", "label")["maxLength"]
+            if (
+                not isinstance(self.label, str)
+                or not self.label.strip()
+                or len(self.label) > limit
+                or "\n" in self.label
+                or "\r" in self.label
+            ):
+                raise ValueError(
+                    "Activity label must be one nonblank line of at most "
+                    f"{limit} characters"
+                )
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityReceipt:
+    """Whether Vis accepted the presentation of the current call."""
+
+    is_published: bool
+
+    def __bool__(self) -> bool:
+        return self.is_published
+
+
+def _validate_presentation(args: dict[str, Any]) -> None:
+    if not isinstance(args["activity"], ActivityPresentation):
+        raise TypeError("activity.publish requires an ActivityPresentation")
+
+
+@operation(
+    "activity.publish",
+    validate=_validate_presentation,
+    result=lambda raw, _: (
+        raw if isinstance(raw, ActivityReceipt) else ActivityReceipt(bool(raw))
+    ),
+)
+def publish(activity: ActivityPresentation) -> ActivityReceipt:
+    """Replace the presentation of the current call."""
+    ...

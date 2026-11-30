@@ -7,7 +7,7 @@ from dataclasses import dataclass, make_dataclass
 from pathlib import Path
 from typing import Annotated
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 
 @dataclass(frozen=True)
@@ -68,13 +68,13 @@ TARGET = Target("10.0.0.5", "test-region", ATLAS)
 def cards_activity(*, phase, result, **_):
     if phase == "success":
         count = len(result) if isinstance(result, tuple) else 1
-        return vis.ActivityPresentation("Read tool cards", f"Tool cards: {count}")
+        return vis.activity.ActivityPresentation("Read tool cards", f"Tool cards: {count}")
     return None
 
 
 def monitor_activity(*, phase, result, **_):
     if phase == "success":
-        return vis.ActivityPresentation(
+        return vis.activity.ActivityPresentation(
             "Read monitor snapshot",
             f"{result.active_jobs} active jobs; failures: {len(result.failures)}",
         )
@@ -90,9 +90,16 @@ def journal_call(operation, arguments):
         )
 
 
+ext = vis.Extension(
+    name="schema-probe",
+    description="Read local tool cards and a typed monitor snapshot.",
+    alias="schema_probe",
+)
+
+
 class SchemaProbe:
-    @vis.extension.method(
-        activity=vis.Activity(
+    @ext.method(
+        activity=vis.activity.Activity(
             label="Read tool cards", show_start=False, render=cards_activity
         )
     )
@@ -107,8 +114,8 @@ class SchemaProbe:
                 return card
         raise ValueError(f"Unknown tool key: {key}")
 
-    @vis.extension.method(
-        activity=vis.Activity(
+    @ext.method(
+        activity=vis.activity.Activity(
             label="Read monitor snapshot", show_start=False, render=monitor_activity
         )
     )
@@ -124,11 +131,4 @@ class SchemaProbe:
         )
 
 
-vis.extension.register(
-    vis.Extension(
-        name="schema-probe",
-        description="Read local tool cards and a typed monitor snapshot.",
-        alias="schema_probe",
-        symbols=[vis.Symbol(SchemaProbe(), name="schema_probe")],
-    )
-)
+ext.expose(SchemaProbe(), name='schema_probe')

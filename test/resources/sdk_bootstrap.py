@@ -1,6 +1,6 @@
-"""Issue #253: bundled declarations share a loader, never an implicit host.
+"""Issue #253: the staged declarations share a loader, never an implicit host.
 
-Run by sdk-bootstrap-test in a real trusted runtime worker, not the SDK wheel.
+Run in a trusted runtime worker, not the SDK wheel.
 """
 
 import importlib
@@ -8,10 +8,9 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 import vis_sdk
-
-bootstrap = vis_sdk.install
 
 
 @contextmanager
@@ -24,25 +23,24 @@ def raises(message):
         raise AssertionError("Expected RuntimeError: " + message)
 
 
-def test_bundled_module_replaces_installed_sdk_but_preserves_packages(source):
-    parent = importlib.import_module("blockether.vis")
+def test_staged_sdk_precedes_installed_copy(sdk_root):
+    sys.path.insert(0, sdk_root)
     namespace = importlib.import_module("blockether")
-    search_path = list(parent.__path__)
+    installed_paths = list(namespace.__path__)
     sibling = ModuleType("blockether.sibling")
     sys.modules[sibling.__name__] = sibling
-    installed = sys.modules["blockether.vis.extension"]
 
-    sdk = bootstrap(source)
+    package = vis_sdk.load()
+    sdk = vis_sdk.load()
 
-    assert sdk is not installed
-    assert importlib.import_module("blockether.vis.extension") is sdk
-    assert parent.extension is sdk
+    staged = Path(vis_sdk.__file__).parent / "vis_engine/blockether"
+    assert Path(package.__file__).parent == staged / "vis"
+    assert Path(sdk.__file__).parent == staged / "vis"
     assert sys.modules["blockether"] is namespace
-    staged = str(Path(vis_sdk.__file__).parent / "vis_engine/blockether/vis")
-    assert list(parent.__path__) == [staged, *search_path]
+    assert namespace.__path__ == [str(staged), *installed_paths]
     assert sys.modules[sibling.__name__] is sibling
     assert "blockether.vis._outside" not in sys.modules
-    assert sdk.ActivityProgress("Inspect SDK", value=1, total=2).to_wire() == {
+    assert sdk.activity.ActivityProgress("Inspect SDK", value=1, total=2).to_wire() == {
         "type": "progress",
         "label": "Inspect SDK",
         "value": 1,
@@ -50,54 +48,55 @@ def test_bundled_module_replaces_installed_sdk_but_preserves_packages(source):
     }
 
 
-def test_explicit_extension_host_is_not_reused_by_sandbox(source):
-    host = SimpleNamespace(
-        declare_env=lambda _: "{}", state_get=lambda key: "trusted " + key
-    )
-    extension = bootstrap(source, host)
-    extension.extension.register(
-        extension.Extension(name="trusted", description="Explicit host")
-    )
-    assert extension._registration["spec"]["name"] == "trusted"
-    assert extension.state["key"] == "trusted key"
+def test_explicit_extension_host_is_not_reused_by_sandbox():
+    sdk = vis_sdk.load()
+    from blockether.vis._binding import Binding, bind
 
-    sandbox = bootstrap(source)
+    class Backend:
+        def call(self, op, args, binding):
+            assert op == "state.get"
+            assert binding.owner == "trusted"
+            return "trusted " + args["key"]
 
-    for name in dir(sandbox.Host):
-        if not name.startswith("_"):
-            with raises("unavailable in py3"):
-                getattr(sandbox._host, name)
-    assert sandbox._registration["spec"] is None
+    binding = Binding(Backend(), "host", owner="trusted")
+    with bind(binding):
+        assert sdk.state.get("key") == "trusted key"
+    with raises("no Vis binding"):
+        sdk.state.get("key")
     assert "blockether.vis._outside" not in sys.modules
-    assert extension.state["key"] == "trusted key"
+    with bind(binding):
+        assert sdk.state.get("key") == "trusted key"
 
 
-def test_sandbox_installs_share_one_module_for_one_source(source):
-    # Each sandbox session installs the SDK. Executing the body each time cost
-    # about 15 ms for each new session.
-    parent = importlib.import_module("blockether.vis")
-    sandbox = bootstrap(source)
-    hosted = bootstrap(source, SimpleNamespace())
+def test_bindings_share_one_sdk_module():
+    package = vis_sdk.load()
+    from blockether.vis._binding import Binding, bind
 
-    again = bootstrap(source)
-
-    assert hosted is not sandbox
-    assert again is sandbox
-    assert sys.modules["blockether.vis.extension"] is sandbox
-    assert parent.extension is sandbox
-    assert bootstrap(source + "\n") is not sandbox
+    for name in ("first", "second"):
+        with bind(Binding(SimpleNamespace(), "host", owner=name)):
+            assert vis_sdk.load() is package
+            assert importlib.import_module("blockether.vis") is package
+    assert vis_sdk.load() is package
 
 
-def test_failed_load_restores_previous_module(source, previous):
-    parent = importlib.import_module("blockether.vis")
-    installed = parent.extension
-    if not previous:
-        del sys.modules["blockether.vis.extension"]
+def _broken_loader(loader, module):
+    raise RuntimeError("broken source")
 
-    with raises("broken source"):
-        bootstrap("raise RuntimeError('broken source')")
 
-    assert parent.extension is installed
-    assert sys.modules.get("blockether.vis.extension") is (
-        installed if previous else None
-    )
+def test_sdk_loader_does_not_reload_the_shared_module():
+    sdk = vis_sdk.load()
+    with patch.object(importlib.machinery.SourceFileLoader, "exec_module", _broken_loader):
+        assert vis_sdk.load() is sdk
+    assert sys.modules["blockether.vis"] is sdk
+
+
+def test_failed_first_load_leaves_no_partial_module():
+    vis_sdk.load()
+    parent = sys.modules["blockether"]
+    with patch.dict(sys.modules):
+        sys.modules.pop("blockether.vis")
+        with patch.object(importlib.machinery.SourceFileLoader, "exec_module", _broken_loader):
+            with raises("broken source"):
+                vis_sdk.load()
+        assert "blockether.vis" not in sys.modules
+    assert vis_sdk.load() is parent.vis

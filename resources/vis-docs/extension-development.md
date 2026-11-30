@@ -77,25 +77,22 @@ def status() -> str:
 # [tool.vis]
 # project = "../../einmal"
 # ///
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity
 from einmal import status
+
+ext = Extension("einmal", description="Package example.", alias="einmal")
+
 
 def status_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation("Check integration status", f"Status: {result[:160]}")
+    return activity.ActivityPresentation("Check integration status", f"Status: {result[:160]}")
 
 
-vis.extension.register(vis.Extension(
-    name="einmal",
-    description="Package example.",
-    alias="einmal",
-    symbols=[vis.Symbol(
-        status, activity=vis.Activity(
-            label="Check integration status", show_start=False, render=status_activity
-        )
-    )],
-))
+@ext.tool(activity=activity.Activity(label="Check integration status", show_start=False, render=status_activity))
+def integration_status() -> str:
+    """Read the integration status."""
+    return status()
 ```
 
 Declare the [Activity presentation](extension-api.md#activity-presentation) at the binding, also
@@ -142,8 +139,8 @@ Run these steps from `project/`.
    Expect `ready` and `einmal/src/einmal/__init__.py` of this checkout, not a copied module under
    `~/.vis/python/packages`.
 
-4. Start Vis in `project/`, or run `/reload`. On the next turn, inspect `doc("status")` and call
-   `await status()`. The tool returns `ready`. `vis-agent extension list` checks registration only.
+4. Start Vis in `project/`, or run `/reload`. On the next turn, inspect `doc("einmal.integration_status")` and call
+   `await einmal.integration_status()`. The tool returns `ready`. `vis-agent extension list` checks registration only.
 
 Vis also prepares a declared uv project when you open the project or run `/reload`. It uses the
 embedded Python of the gateway. Preparation can download dependencies and update `uv.lock`. Review

@@ -1,26 +1,63 @@
 """Owned local-engine process lifecycle; real-engine coverage is explicitly selected."""
 
 import os
+import re
 import shlex
+import subprocess
+from contextlib import closing
+from pathlib import Path
 
 import pytest
+from blockether.vis import AsyncClient, Client, Session, aio, errors, speech
 from blockether.vis._contracts import definition
-from blockether.vis.engine import TransportError
-from blockether.vis.engine._local import StdioEngineClient
 
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 
 
+@pytest.fixture(autouse=True)
+def owned_workers(monkeypatch):
+    """Observe the child and its temporary directory at the process boundary."""
+    start = subprocess.Popen
+    workers = []
+
+    def record(*args, **options):
+        child = start(*args, **options)
+        if db := (options.get("env") or {}).get("VIS_DB_PATH"):
+            workers.append((child, Path(db).parent))
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    return workers
+
+
+def with_lease(code):
+    """Send a valid lease response before running the rest of a fake worker."""
+    handshake = re.search(r"print\([^\n]*?protocol[^\n]*?flush=True\)", code)
+    assert handshake is not None, code
+    before, after = code[: handshake.end()], code[handshake.end() :]
+    return (
+        before
+        + """
+import base64, json, sys
+lease = json.loads(sys.stdin.readline())
+assert (lease['method'], lease['route']) == ('POST', '/v1/clients')
+body = base64.b64encode(b'{"client_id":"lease"}').decode()
+print(json.dumps({'status': 200, 'content': body}), flush=True)
+"""
+        + after.lstrip("; \n")
+    )
+
+
 def test_missing_executable_is_reported_without_a_live_process(tmp_path):
-    engine = StdioEngineClient(executable=str(tmp_path / "missing"), root=tmp_path)
+    engine = Client.stdio(executable=str(tmp_path / "missing"), root=tmp_path)
     with pytest.raises(
-        TransportError, match="could not start local engine: .*No such file"
+        errors.TransportError, match="could not start local engine: .*No such file"
     ):
         engine.connect()
     engine.close()
 
 
-def test_local_engine_starts_stdio_command(tmp_path):
+def test_local_engine_starts_stdio_command(owned_workers, tmp_path):
     import json
     import sys
 
@@ -29,13 +66,13 @@ def test_local_engine_starts_stdio_command(tmp_path):
         "import sys; assert sys.argv[1:] == ['stdio']; "
         f"print({hello!r}, flush=True); sys.stdin.read()"
     )
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
-    ) as engine:
-        assert engine._process.poll() is None
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
+    ):
+        assert owned_workers[-1][0].poll() is None
 
 
-def test_real_local_engine(tmp_path, monkeypatch):
+def test_real_local_engine(owned_workers, tmp_path, monkeypatch):
     command = os.environ.get("VIS_TEST_LOCAL_COMMAND")
     if not command:
         pytest.skip("set VIS_TEST_LOCAL_COMMAND to exercise the real Vis engine")
@@ -46,8 +83,6 @@ def test_real_local_engine(tmp_path, monkeypatch):
     monkeypatch.delenv("VIS_GATEWAY_URL", raising=False)
     # A lifecycle test must not depend on the developer's login or provider config.
     import json
-
-    from blockether.vis.engine import GatewayError
 
     config = tmp_path / ".vis"
     config.mkdir()
@@ -74,20 +109,27 @@ def test_real_local_engine(tmp_path, monkeypatch):
             }
         )
     )
-    with StdioEngineClient(
+    with Client.stdio(
         executable=shlex.split(command), root=tmp_path, startup_timeout=180
     ) as engine:
         assert engine.routes.get_capabilities()["protocol"]["protocol"] > 0
-        session = engine.sessions.create(title="SDK local test", root=str(tmp_path))
+        session = Session.get(
+            engine.routes.post_sessions(
+                body={"title": "SDK local test", "root": str(tmp_path)}
+            )["id"]
+        )
         assert session.read()["id"] == session.id
         assert session.turns() == []
         session.update(title="SDK updated")
         assert session.read()["title"] == "SDK updated"
         session.delete()
-        with session.events() as events, pytest.raises(GatewayError) as failure:
+        with (
+            closing(session.events()) as events,
+            pytest.raises(errors.GatewayError) as failure,
+        ):
             next(events)
         assert (failure.value.status, failure.value.code) == (404, "session-not-found")
-        process = engine._process
+        process = owned_workers[-1][0]
     assert process.poll() is not None
 
 
@@ -100,26 +142,24 @@ def test_real_local_engine(tmp_path, monkeypatch):
         ("pass", "transport"),
     ],
 )
-def test_startup_failure_closes_owned_process(tmp_path, code, error):
+def test_startup_failure_closes_owned_process(owned_workers, tmp_path, code, error):
     import sys
 
-    from blockether.vis.engine import ProtocolError, VisTimeout
-
     expected = {
-        "timeout": VisTimeout,
-        "protocol": ProtocolError,
-        "transport": TransportError,
+        "timeout": errors.VisTimeout,
+        "protocol": errors.ProtocolError,
+        "transport": errors.TransportError,
     }[error]
-    engine = StdioEngineClient(
+    engine = Client.stdio(
         executable=[sys.executable, "-c", code], root=tmp_path, startup_timeout=0.2
     )
     with pytest.raises(expected):
         engine.connect()
-    assert engine._process.poll() is not None
-    assert not os.path.exists(engine._home.name)
+    assert owned_workers[-1][0].poll() is not None
+    assert not os.path.exists(owned_workers[-1][1])
 
 
-def test_startup_failure_reports_the_engine_exit_and_stderr(tmp_path):
+def test_startup_failure_reports_the_engine_exit_and_stderr(owned_workers, tmp_path):
     import sys
 
     # A launcher that cannot boot explains why only on stderr.
@@ -127,15 +167,15 @@ def test_startup_failure_reports_the_engine_exit_and_stderr(tmp_path):
         "import sys; sys.stderr.write('Execution error: stdio (No such file)\\n'); "
         "sys.exit(3)"
     )
-    engine = StdioEngineClient(executable=[sys.executable, "-c", code], root=tmp_path)
-    with pytest.raises(TransportError) as failure:
+    engine = Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path)
+    with pytest.raises(errors.TransportError) as failure:
         engine.connect()
     message = str(failure.value)
-    assert type(failure.value) is TransportError
+    assert type(failure.value) is errors.TransportError
     assert "local engine closed its output" in message
     assert "the engine exited with status 3" in message
     assert message.endswith("Execution error: stdio (No such file)")
-    assert not os.path.exists(engine._home.name)
+    assert not os.path.exists(owned_workers[-1][1])
 
 
 def test_engine_crash_reports_its_stderr(tmp_path):
@@ -147,33 +187,31 @@ def test_engine_crash_reports_its_stderr(tmp_path):
         f"import sys; print({hello!r}, flush=True); sys.stdin.readline(); "
         "sys.stderr.write('fatal: worker pool exhausted\\n'); sys.exit(5)"
     )
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
     ) as engine:
-        with pytest.raises(TransportError) as failure:
+        with pytest.raises(errors.TransportError) as failure:
             engine.routes.get_capabilities()
         message = str(failure.value)
         assert "the engine exited with status 5" in message
         assert message.endswith("fatal: worker pool exhausted")
 
 
-def test_engine_that_died_while_idle_reports_why(tmp_path):
+def test_engine_that_died_while_idle_reports_why(owned_workers, tmp_path):
     import json
     import sys
-
-    from blockether.vis.engine import ProtocolError
 
     hello = json.dumps({"protocol": _PROTOCOL})
     code = (
         f"import sys; print({hello!r}, flush=True); "
         "sys.stderr.write('fatal: idle crash\\n'); sys.exit(9)"
     )
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
     ) as engine:
-        engine._process.wait(timeout=5)
+        owned_workers[-1][0].wait(timeout=5)
         # The next request writes into a closed pipe before any reply is read.
-        with pytest.raises(ProtocolError) as failure:
+        with pytest.raises(errors.ProtocolError) as failure:
             engine.routes.get_capabilities()
         message = str(failure.value)
         assert "the engine exited with status 9" in message
@@ -191,10 +229,12 @@ def test_engine_stderr_never_blocks_and_errors_quote_only_its_end(tmp_path):
         f"sys.stderr.flush(); print({hello!r}, flush=True); "
         "sys.stdin.readline(); sys.exit(7)"
     )
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path, startup_timeout=10
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)],
+        root=tmp_path,
+        startup_timeout=10,
     ) as engine:
-        with pytest.raises(TransportError) as failure:
+        with pytest.raises(errors.TransportError) as failure:
             engine.routes.get_capabilities()
     message = str(failure.value)
     assert message.endswith(
@@ -205,7 +245,7 @@ def test_engine_stderr_never_blocks_and_errors_quote_only_its_end(tmp_path):
 
 @pytest.mark.parametrize("ignore_term", [False, True], ids=["term", "kill"])
 def test_close_falls_back_to_owned_process_when_group_signal_is_denied(
-    tmp_path, monkeypatch, ignore_term
+    owned_workers, tmp_path, monkeypatch, ignore_term
 ):
     import json
     import signal
@@ -217,9 +257,11 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN if {ignore_term!r} else signal.SIG_
 print({hello!r}, flush=True)
 time.sleep(60)
 """
-    engine = StdioEngineClient(executable=[sys.executable, "-c", code], root=tmp_path)
+    engine = Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
+    )
     engine.connect()
-    process = engine._process
+    process = owned_workers[-1][0]
     group_signals = []
     direct_signals = []
     send_signal = process.send_signal
@@ -242,7 +284,7 @@ time.sleep(60)
         assert group_signals == direct_signals == expected
         assert process.poll() is not None
         assert process.stdin.closed and process.stdout.closed
-        assert not os.path.exists(engine._home.name)
+        assert not os.path.exists(owned_workers[-1][1])
         engine.close()
         assert group_signals == direct_signals == expected
     finally:
@@ -251,19 +293,22 @@ time.sleep(60)
         process.wait(timeout=5)
         process.stdin.close()
         process.stdout.close()
-        engine._home.cleanup()
 
 
-def test_failed_close_is_terminal_but_cleanup_can_be_retried(tmp_path, monkeypatch):
+def test_failed_close_is_terminal_but_cleanup_can_be_retried(
+    owned_workers, tmp_path, monkeypatch
+):
     import json
     import signal
     import sys
 
     hello = json.dumps({"protocol": _PROTOCOL})
     code = f"import time; print({hello!r}, flush=True); time.sleep(60)"
-    engine = StdioEngineClient(executable=[sys.executable, "-c", code], root=tmp_path)
+    engine = Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
+    )
     engine.connect()
-    process = engine._process
+    process = owned_workers[-1][0]
     send_signal = process.send_signal
 
     def denied(*args):
@@ -276,13 +321,13 @@ def test_failed_close_is_terminal_but_cleanup_can_be_retried(tmp_path, monkeypat
             with pytest.raises(PermissionError, match="signal denied"):
                 engine.close()
         assert process.poll() is None
-        assert os.path.exists(engine._home.name)
-        with pytest.raises(TransportError, match="closed"):
+        assert os.path.exists(owned_workers[-1][1])
+        with pytest.raises(errors.TransportError, match="closed"):
             engine.connect()
         engine.close()
         assert process.poll() is not None
         assert process.stdin.closed and process.stdout.closed
-        assert not os.path.exists(engine._home.name)
+        assert not os.path.exists(owned_workers[-1][1])
         engine.close()
     finally:
         if process.poll() is None:
@@ -290,10 +335,9 @@ def test_failed_close_is_terminal_but_cleanup_can_be_retried(tmp_path, monkeypat
         process.wait(timeout=5)
         process.stdin.close()
         process.stdout.close()
-        engine._home.cleanup()
 
 
-def test_close_signals_owned_group_and_reaps_its_child(tmp_path):
+def test_close_signals_owned_group_and_reaps_its_child(owned_workers, tmp_path):
     import json
     import signal
     import sys
@@ -319,175 +363,157 @@ signal.signal(signal.SIGTERM, stop)
 print({hello!r}, flush=True)
 time.sleep(60)
 """
-    engine = StdioEngineClient(executable=[sys.executable, "-c", code], root=tmp_path)
+    engine = Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
+    )
     engine.connect()
-    process = engine._process
+    process = owned_workers[-1][0]
     try:
         engine.close()
         assert process.returncode == 0
         assert stopped.read_text() == "stopped"
         assert process.stdin.closed and process.stdout.closed
-        assert not os.path.exists(engine._home.name)
+        assert not os.path.exists(owned_workers[-1][1])
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=5)
         process.stdin.close()
         process.stdout.close()
-        engine._home.cleanup()
 
 
-def test_request_timeout_preserves_error_and_closes_process(tmp_path):
+def test_request_timeout_preserves_error_and_closes_process(owned_workers, tmp_path):
     import json
     import sys
 
-    from blockether.vis.engine import VisTimeout
-
     hello = json.dumps({"protocol": _PROTOCOL})
     code = f"import time; print({hello!r}, flush=True); time.sleep(30)"
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path, timeout=0.1
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path, timeout=0.1
     ) as engine:
-        with pytest.raises(VisTimeout):
+        with pytest.raises(errors.VisTimeout):
             engine.routes.get_capabilities()
-        assert engine._process.poll() is not None
+        assert owned_workers[-1][0].poll() is not None
 
 
-def test_local_event_polling_uses_the_canonical_cursor_key(monkeypatch, tmp_path):
-    engine = StdioEngineClient(executable="unused", root=tmp_path)
-    calls = []
+def framed_worker(response):
+    """Answer lease creation, then use the given code to answer each frame."""
+    import sys
 
-    def page(sid, *, query):
-        calls.append(query)
-        return {"events": [{"type": "turn.completed", "session_id": sid, "seq": 8}]}
+    code = f"""import base64, json, sys, time
+from urllib.parse import parse_qs
+print(json.dumps({{'protocol': {_PROTOCOL}}}), flush=True)
+for line in sys.stdin:
+    frame = json.loads(line)
+    route = frame['route']
+    if route == '/v1/clients':
+        answer = {{'client_id': 'lease'}}
+    elif route == '/v1/sessions/s':
+        answer = {{'id': 's'}}
+    else:
+{response}
+    data = base64.b64encode(json.dumps(answer).encode()).decode()
+    print(json.dumps({{'status': 200, 'content': data}}), flush=True)
+"""
+    return [sys.executable, "-c", code]
 
-    monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.sessions.handle("s").events(cursor=7) as events:
-        assert next(events).seq == 8
-    # The SDK follows every frame, including a turn that settled between polls.
-    assert calls == [{"cursor": 7, "replay": "full"}]
-    engine.close()
+
+def test_local_event_polling_uses_the_canonical_cursor_key(tmp_path):
+    command = framed_worker("""        assert route == '/v1/sessions/s/events-since', frame
+        assert parse_qs(frame['query'])['cursor'] == ['7'], frame
+        answer = {'events': [{'type': 'turn.completed', 'session_id': 's', 'seq': 8}]}
+""")
+    with Client.stdio(executable=command, root=tmp_path):
+        with closing(Session.get("s").events(cursor=7)) as stream:
+            assert next(stream).seq == 8
 
 
 @pytest.mark.parametrize("kind", ["session", "job"])
-def test_local_event_polling_has_a_bounded_idle_timeout(monkeypatch, tmp_path, kind):
-    from blockether.vis.engine import VisTimeout
-
-    engine = StdioEngineClient(executable="unused", root=tmp_path, timeout=0.01)
-    polls = []
-
-    def page(*args, **kwargs):
-        polls.append(1)
-        if len(polls) > 1:
-            raise AssertionError("polled after the idle deadline")
-        return (
-            {"events": []}
+def test_local_event_polling_has_a_bounded_idle_timeout(tmp_path, kind):
+    command = framed_worker("""        answer = {'events': []} if 'sessions' in route else {'id': 'j', 'phase': 'running', 'is_done': False}
+""")
+    with Client.stdio(executable=command, root=tmp_path):
+        stream = (
+            Session.get("s").events(idle_timeout=0.05)
             if kind == "session"
-            else {"id": "j", "phase": "running", "is_done": False}
+            else speech.events("j", idle_timeout=0.05)
         )
-
-    monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    monkeypatch.setattr(engine.routes, "get_speech_job", page)
-    with (
-        engine.sessions.handle("s").events()
-        if kind == "session"
-        else engine.speech.events("j") as events
-    ):
-        if kind == "job":
-            assert next(events).phase == "running"
-        with pytest.raises(VisTimeout):
-            next(events)
-    engine.close()
+        with closing(stream):
+            if kind == "job":
+                assert next(stream).phase == "running"
+            assert next(stream, None) is None
 
 
-def test_quiet_local_event_polling_backs_off(monkeypatch, tmp_path):
-    # Audit row 3: a quiet stream read a page 10 times a second.
-    from blockether.vis.engine import VisTimeout
-
-    engine = StdioEngineClient(executable="unused", root=tmp_path, timeout=1.6)
-    polls = []
-
-    def page(*args, **kwargs):
-        polls.append(1)
-        return {"events": []}
-
-    monkeypatch.setattr(engine.routes, "get_session_events_since", page)
-    with engine.sessions.handle("s").events() as events:
-        with pytest.raises(VisTimeout):
-            next(events)
-    # Waits of 0.1, 0.2, 0.4, 0.8 and then 1 s; a fixed 0.1 s wait polls 16 times.
-    assert len(polls) <= 6
-    engine.close()
+def test_quiet_local_event_polling_backs_off(tmp_path):
+    # Audit row 3: a quiet stream read a page ten times a second.
+    trace = tmp_path / "polls"
+    command = framed_worker(f"""        with open({str(trace)!r}, 'a') as log:
+            log.write('poll\\n')
+        answer = {{'events': []}}
+""")
+    with Client.stdio(executable=command, root=tmp_path):
+        with closing(Session.get("s").events(idle_timeout=1.6)) as stream:
+            assert next(stream, None) is None
+    assert len(trace.read_text().splitlines()) <= 6
 
 
-def test_invalid_local_event_does_not_advance_the_cursor(monkeypatch, tmp_path):
-    from blockether.vis.engine import ProtocolError
+def test_async_stdio_close_releases_an_unread_stream(tmp_path):
+    import asyncio
 
-    engine = StdioEngineClient(executable="unused", root=tmp_path)
-    monkeypatch.setattr(
-        engine.routes,
-        "get_session_events_since",
-        lambda *a, **k: {
-            "events": [
-                {"type": "block.activity", "session_id": "s", "seq": 8, "activity": {}}
-            ]
-        },
-    )
-    with engine.sessions.handle("s").events(cursor=7) as events:
-        with pytest.raises(ProtocolError):
-            next(events)
-        assert events.cursor == 7
-    engine.close()
+    command = framed_worker("""        answer = {'events': [], 'cursor': 0}
+""")
+
+    async def exercise():
+        async with AsyncClient.stdio(executable=command, root=tmp_path) as client:
+            session = await aio.Session.get("s")
+            stream = session.events()
+            await client.close()
+            assert not client._backend._streams
+            assert await anext(stream, None) is None
+
+    asyncio.run(exercise())
 
 
-@pytest.mark.parametrize(
-    "scope,kind",
-    [(scope, kind) for scope in ("", "session_") for kind in ("speech", "voice")],
-)
-def test_local_job_events_poll_the_canonical_resource(
-    monkeypatch, tmp_path, scope, kind
-):
-    engine = StdioEngineClient(executable="unused", root=tmp_path)
-    calls = []
-    args = ("s", "j") if scope else ("j",)
-    owner = engine.sessions.handle("s") if scope else engine
-    if kind == "speech":
-        events_of = owner.speech.events
-    else:
-        events_of = owner.speech.transcription_events
-
-    def snapshot(*received, **kwargs):
-        calls.append(received)
-        return {"id": "j", "phase": "completed", "is_done": True}
-
-    monkeypatch.setattr(engine.routes, f"get_{scope}{kind}_job", snapshot)
-    with events_of("j") as events:
-        result = list(events)
-        assert result[0].id == "j"
-        assert result[0].is_done
-        assert result[0].type == ("speech.job" if kind == "speech" else "voice.job")
-    assert calls == [args]
-    assert not engine._streams
-    engine.close()
+def test_invalid_local_event_does_not_advance_the_cursor(tmp_path):
+    command = framed_worker("""        assert parse_qs(frame['query'])['cursor'] == ['7'], frame
+        answer = {'events': [{'type': 'block.activity', 'session_id': 's', 'seq': 8, 'activity': {}}]}
+""")
+    with Client.stdio(executable=command, root=tmp_path):
+        with (
+            closing(Session.get("s").events(cursor=7)) as stream,
+            pytest.raises(errors.ProtocolError),
+        ):
+            next(stream)
 
 
-def test_stream_protocol_failure_closes_the_owned_process(tmp_path):
+@pytest.mark.parametrize("kind", ["speech", "voice"])
+def test_local_job_events_poll_the_canonical_resource(tmp_path, kind):
+    command = framed_worker(f"""        assert route == '/v1/{kind}/jobs/j', frame
+        answer = {{'id': 'j', 'phase': 'completed', 'is_done': True}}
+""")
+    with Client.stdio(executable=command, root=tmp_path):
+        start = speech.events if kind == "speech" else speech.transcription_events
+        with closing(start("j")) as events:
+            [result] = list(events)
+    assert result.id == "j"
+    assert result.is_done
+    assert result.type == ("speech.job" if kind == "speech" else "voice.job")
+
+
+def test_stream_protocol_failure_closes_the_owned_process(owned_workers, tmp_path):
     import sys
-
-    from blockether.vis.engine import ProtocolError
 
     code = (
         f"import sys; print('{{\"protocol\": {_PROTOCOL}}}', flush=True); "
         "sys.stdin.readline(); print('not-json', flush=True); sys.stdin.read()"
     )
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
     ) as engine:
-        with engine.sessions.handle("s").events() as events:
-            with pytest.raises(ProtocolError):
-                next(events)
-        assert engine._process.poll() is not None
-        assert not os.path.exists(engine._home.name)
+        with pytest.raises(errors.ProtocolError):
+            engine.routes.get_session("s")
+        assert owned_workers[-1][0].poll() is not None
+        assert not os.path.exists(owned_workers[-1][1])
 
 
 def test_local_errors_preserve_the_canonical_gateway_code(tmp_path):
@@ -495,35 +521,27 @@ def test_local_errors_preserve_the_canonical_gateway_code(tmp_path):
     import json
     import sys
 
-    from blockether.vis.engine import GatewayError
-
     error = base64.b64encode(
         json.dumps({"error": {"type": "not_found"}}).encode()
     ).decode()
     hello = json.dumps({"protocol": _PROTOCOL})
     reply = json.dumps({"status": 404, "headers": {}, "content": error})
     code = f"import sys; print({hello!r}, flush=True); sys.stdin.readline(); print({reply!r}, flush=True); sys.stdin.read()"
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
+    with Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
     ) as engine:
-        with pytest.raises(GatewayError) as failure:
+        with pytest.raises(errors.GatewayError) as failure:
             engine.routes.get_session("s")
         assert failure.value.status == 404
         assert failure.value.code == "not_found"
 
 
-def test_clients_are_siblings_without_http_state(tmp_path):
-    from blockether.vis.engine import EngineClient, GatewayClient
-
-    assert issubclass(StdioEngineClient, EngineClient)
-    assert issubclass(GatewayClient, EngineClient)
-    assert not issubclass(StdioEngineClient, GatewayClient)
-    engine = StdioEngineClient(root=tmp_path)
-    assert engine.timeout == 30
-    assert engine._command == ["vis-agent"]
-    for name in ("_url", "_token", "_opener", "_heartbeat", "_heartbeat_stop"):
-        assert not hasattr(engine, name)
-    engine.close()
+def test_stdio_factory_needs_no_gateway_configuration(tmp_path):
+    command = framed_worker("""        assert route == '/v1/capabilities', frame
+        answer = {'status': 'ok'}
+""")
+    with Client.stdio(executable=command, root=tmp_path) as client:
+        assert client.routes.get_capabilities() == {"status": "ok"}
 
 
 def test_local_client_lease_uses_only_the_whitelisted_frame_header(tmp_path):
@@ -538,23 +556,22 @@ for count, line in enumerate(sys.stdin, 1):
     if request["route"] == "/v1/clients":
         assert request["method"] == "POST"
         assert "headers" not in request
-        assert request["body"] == {{"kind": "python-sdk", "pid": {os.getpid()}}}
+        assert request["body"] == {{"kind": "python-sdk", "pid": {os.getpid()}, "name": "stdio-test"}}
         value = {{"client_id": "local-owner"}}
     else:
         value = {{"request": request, "count": count}}
     content = base64.b64encode(json.dumps(value).encode()).decode()
     print(json.dumps({{"status": 200, "headers": {{}}, "content": content}}), flush=True)
 """
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
+    with Client.stdio(
+        executable=[sys.executable, "-c", code], root=tmp_path, name="stdio-test"
     ) as engine:
-        assert engine._ensure_client_lease() == "local-owner"
-        assert engine._ensure_client_lease() == "local-owner"
+        engine.connect()
         reply = engine.routes.get_capabilities()
         assert reply["count"] == 2
         assert reply["request"]["headers"] == {"x-vis-client-id": "local-owner"}
-    with pytest.raises(TransportError, match="closed"):
-        engine._ensure_client_lease()
+    with pytest.raises(errors.TransportError, match="closed"):
+        engine.connect()
 
 
 def test_threads_sharing_an_engine_each_get_their_own_reply(tmp_path):
@@ -570,20 +587,18 @@ def test_threads_sharing_an_engine_each_get_their_own_reply(tmp_path):
         "for line in sys.stdin:\n"
         "    route = json.loads(line)['route']\n"
         "    time.sleep(0.002)\n"
-        "    content = base64.b64encode(route.encode()).decode()\n"
+        "    answer = {'client_id': 'lease'} if route == '/v1/clients' else {'id': route.rsplit('/', 1)[-1]}\n"
+        "    content = base64.b64encode(json.dumps(answer).encode()).decode()\n"
         "    print(json.dumps({'status': 200, 'headers': {}, 'content': content}), flush=True)\n"
     )
     wrong = []
-    with StdioEngineClient(
-        executable=[sys.executable, "-c", code], root=tmp_path
-    ) as engine:
+    with Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path) as engine:
 
         def ask(worker):
             for i in range(25):
-                route = f"/v1/probe/{worker}/{i}"
-                with engine._open("GET", route) as reply:
-                    if reply.read().decode() != route:
-                        wrong.append(route)
+                ident = f"{worker}-{i}"
+                if engine.routes.get_session(ident)["id"] != ident:
+                    wrong.append(ident)
 
         threads = [threading.Thread(target=ask, args=(w,)) for w in range(4)]
         for t in threads:
@@ -602,18 +617,20 @@ def test_first_session_may_take_the_startup_deadline(tmp_path):
     code = f"""import base64, json, sys, time
 print({hello!r}, flush=True)
 for line in sys.stdin:
-    if json.loads(line)["route"] == "/v1/sessions":
+    route = json.loads(line)["route"]
+    if route == "/v1/sessions":
         time.sleep(1)
-    content = base64.b64encode(json.dumps({{"id": "first"}}).encode()).decode()
+    answer = {{"client_id": "lease"}} if route == "/v1/clients" else {{"id": "first"}}
+    content = base64.b64encode(json.dumps(answer).encode()).decode()
     print(json.dumps({{"status": 200, "headers": {{}}, "content": content}}), flush=True)
 """
-    with StdioEngineClient(
+    with Client.stdio(
         executable=[sys.executable, "-c", code],
         root=tmp_path,
         timeout=0.3,
         startup_timeout=10,
-    ) as engine:
-        assert engine.sessions.create(root=str(tmp_path)).id == "first"
+    ):
+        assert Session.create().id == "first"
 
 
 def _alive(pid):
@@ -637,16 +654,20 @@ def _wait_gone(pid, seconds=10):
 _STUBBORN = "import time; print({hello!r}, flush=True); time.sleep(60)"
 
 
-def test_collected_engine_stops_its_process_and_removes_its_directory(tmp_path):
+def test_collected_engine_stops_its_process_and_removes_its_directory(
+    owned_workers, tmp_path
+):
     import gc
     import json
     import signal
     import sys
 
     code = _STUBBORN.format(hello=json.dumps({"protocol": _PROTOCOL}))
-    engine = StdioEngineClient(executable=[sys.executable, "-c", code], root=tmp_path)
+    engine = Client.stdio(
+        executable=[sys.executable, "-c", with_lease(code)], root=tmp_path
+    )
     engine.connect()
-    process, home = engine._process, engine._home.name
+    process, home = owned_workers[-1][0], owned_workers[-1][1]
     del engine
     gc.collect()
     try:
@@ -665,17 +686,21 @@ def test_engine_left_open_at_exit_stops_with_the_interpreter(tmp_path):
     import sys
 
     code = _STUBBORN.format(hello=json.dumps({"protocol": _PROTOCOL}))
-    script = f"""import json
-from blockether.vis.engine._local import StdioEngineClient
-engine = StdioEngineClient(executable={[sys.executable, "-c", code]!r}, root={str(tmp_path)!r})
+    report = tmp_path / "worker.json"
+    code = code.replace(
+        "import time;",
+        f"import json, os, time; from pathlib import Path; Path({str(report)!r}).write_text(json.dumps([os.getpid(), os.environ['VIS_DB_PATH']]));",
+    )
+    script = f"""from blockether.vis import Client
+engine = Client.stdio(executable={[sys.executable, "-c", with_lease(code)]!r}, root={str(tmp_path)!r})
 engine.connect()
-print(json.dumps([engine._process.pid, engine._home.name]), flush=True)
 """
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, result.stderr
-    pid, home = json.loads(result.stdout)
+    pid, db = json.loads(report.read_text())
+    home = Path(db).parent
     try:
         assert _wait_gone(pid)
         assert not os.path.exists(home)

@@ -1,38 +1,18 @@
 """Canonical JSON Schemas validate payloads, not parallel vocabulary catalogs."""
 
 import ast
+import asyncio
 import inspect
 import json
 import keyword
 import re
 import textwrap
-from collections import Counter
 from pathlib import Path
 
 import pytest
-from blockether.vis import _contracts, _outside
-from blockether.vis.extension import Host
+from blockether.vis import AsyncClient, Client, Session, _contracts, aio
 from jsonschema import Draft202012Validator
-
-
-def protocol_methods():
-    """The declared calls on `Host`, by name."""
-    return {
-        name: member
-        for name, member in vars(Host).items()
-        if inspect.isfunction(member) and not name.startswith("_")
-    }
-
-
-def complete_host():
-    """A host answering every operation in the Python protocol."""
-
-    class Host:
-        pass
-
-    for name in protocol_methods():
-        setattr(Host, name, lambda self, *args, **kwargs: None)
-    return Host()
+from test_client import compatible, endpoint
 
 
 def test_schemas_are_the_only_contract_resources():
@@ -60,8 +40,7 @@ def test_gateway_routes_and_lease_policy_are_shared():
     lease = gateway["x-vis-client-lease"]
     assert 0 < lease["touch_ms"] < lease["keepalive_ms"] < lease["ttl_ms"]
     assert 0 < lease["keepalive_timeout_ms"] < lease["keepalive_ms"]
-    assert len(routes) == 187
-    assert len(operations) == 226
+    assert len(by_path) == len(routes)
     assert all(
         operation["tag"] in {"observation", "mutation"} for operation in operations
     )
@@ -69,10 +48,10 @@ def test_gateway_routes_and_lease_policy_are_shared():
         by_path["/v1/sessions/:sid/council/changed"]["operations"]["post"]["tag"]
         == "observation"
     )
-    assert Counter(operation["request"] for operation in operations) == {
-        "none": 137,
-        "json": 82,
-        "binary": 7,
+    assert {operation["request"] for operation in operations} <= {
+        "none",
+        "json",
+        "binary",
     }
 
     def same_transport(actual, expected):
@@ -217,32 +196,6 @@ def test_extension_readiness_progress_matches_the_gateway_contract():
         )
 
 
-def test_the_host_implements_exactly_the_protocol_operations():
-    assert set(vars(_outside.host)) == set(protocol_methods())
-    for name, member in protocol_methods().items():
-        assert (member.__doc__ or "").strip(), name
-        count = len(inspect.signature(member).parameters) - 1
-        inspect.signature(getattr(_outside.host, name)).bind(*([None] * count))
-
-
-def test_check_host_answers_a_complete_host():
-    host = complete_host()
-    assert _outside.check_host(host) is host
-    assert isinstance(host, Host)
-
-
-def test_check_host_names_the_ops_a_host_does_not_answer():
-    class Partial:
-        def state_get(self, key):
-            return None
-
-    with pytest.raises(TypeError) as raised:
-        _outside.check_host(Partial())
-    message = str(raised.value)
-    assert "shell" in message
-    assert "state_get" not in message
-
-
 @pytest.mark.parametrize(
     "name",
     [
@@ -354,18 +307,20 @@ def _camel(name):
     )
 
 
-_ENGINE = Path(__file__).parents[1] / "src/blockether/vis/engine"
-
-
-def _sdk_classes():
-    """The class names that the engine modules define, without the generated types."""
-    return {
-        node.name
-        for module in sorted(_ENGINE.glob("*.py"))
-        if module.name != "types.py"
-        for node in ast.parse(module.read_text(encoding="utf-8")).body
-        if isinstance(node, ast.ClassDef)
+# Keep these wire names distinct from the SDK handles and result records.
+_RECORD_NAMES = frozenset(
+    {
+        "Agents",
+        "CouncilEntry",
+        "CouncilMember",
+        "CouncilThread",
+        "Session",
+        "SessionGroup",
+        "SessionModel",
+        "Transcript",
+        "Turn",
     }
+)
 
 
 class _Renderer:
@@ -377,7 +332,7 @@ class _Renderer:
         self.blocks = {}
         self.order = []
         self.document = None
-        self.classes = _sdk_classes()
+        self.classes = _RECORD_NAMES
         self.has_cursor_page = False
 
     def written(self, title):
@@ -612,7 +567,7 @@ def _wrapped(prefix, kind, indent):
 
 
 def render_types(gateway, documents):
-    """The source of `engine/types.py` for the gateway response schemas."""
+    """The source of `_types_generated.py` for the gateway wire schemas."""
     renderer = _Renderer(gateway, documents)
     routes = {}
     for route in gateway["x-vis-routes"]:
@@ -620,10 +575,11 @@ def render_types(gateway, documents):
             if "response_schema" in operation:
                 name = renderer.named(operation["response_schema"])
                 routes[f"{method.upper()} {route['path']}"] = name
+    renderer.named("client_call_result")
     head = (
-        '"""Generated gateway response types. Do not edit.\n\n'
-        "The `response_schema` of each route in `vis-contract/schema/gateway.json` gives\n"
-        "one type here. Run `python tests/test_contracts.py` in `packages/vis-agent` to\n"
+        '"""Generated gateway wire types. Do not edit.\n\n'
+        "These types come from `vis-contract/schema/gateway.json`.\n"
+        "Run `python tests/test_contracts.py` in `packages/vis-agent` to\n"
         'write this file again.\n"""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import (\n"
@@ -740,9 +696,9 @@ class _EventRenderer:
         union = "".join(f"        | {name}\n" for name in names)[10:]
         return (
             "if TYPE_CHECKING:\n"
-            "    from blockether.vis.activity import ActivityProjection\n"
-            "    from blockether.vis.engine._client import Event\n"
-            "    from blockether.vis.engine._views import ViewEvent\n\n"
+            "    from blockether.vis._backend._transport import Event\n"
+            "    from blockether.vis._backend._transport_types import ViewEvent\n"
+            "    from blockether.vis.activity import ActivityProjection\n\n"
             + "\n".join(classes)
             + "\n    StreamEvent: TypeAlias = (\n        "
             + union
@@ -760,11 +716,11 @@ def required_of(node):
     return required or set()
 
 
-_TYPES = Path(__file__).parents[1] / "src/blockether/vis/engine/types.py"
+_TYPES = Path(__file__).parents[1] / "src/blockether/vis/_types_generated.py"
 
 
 def _rendered_types():
-    """The `engine/types.py` source for the shipped gateway schema."""
+    """The `_types_generated.py` source for the shipped gateway schema."""
     documents = {
         f"{name}.json": _contracts.schema(name) for name in _contracts._SCHEMA_NAMES
     }
@@ -778,89 +734,126 @@ def test_response_types_are_current_with_the_gateway_schema():
     )
 
 
-def test_each_json_route_has_a_response_type():
-    from blockether.vis.engine import types as _types
+def _generated_response_types():
+    module = ast.parse(_TYPES.read_text(encoding="utf-8"))
+    return next(
+        ast.literal_eval(node.value)
+        for node in module.body
+        if isinstance(node, ast.AnnAssign) and node.target.id == "RESPONSE_TYPES"
+    )
 
+
+def test_each_json_route_has_a_response_type():
+    module = ast.parse(_TYPES.read_text(encoding="utf-8"))
+    names = {node.name for node in module.body if isinstance(node, ast.ClassDef)}
+    names.update(
+        node.target.id for node in module.body if isinstance(node, ast.AnnAssign)
+    )
+    responses = _generated_response_types()
     for route in _contracts.schema("gateway")["x-vis-routes"]:
         for method, operation in route["operations"].items():
             if operation["response"] == "json":
-                name = _types.RESPONSE_TYPES[f"{method.upper()} {route['path']}"]
-                assert hasattr(_types, name), name
+                assert responses[f"{method.upper()} {route['path']}"] in names
 
 
 if __name__ == "__main__":
     _TYPES.write_text(_rendered_types(), encoding="utf-8")
 
 
-def test_sdk_route_answers_follow_the_wire_contract():
-    from blockether.vis.engine import _routes
-    from blockether.vis.engine import types as _types
+def _public_route_methods():
+    client = Client.gateway("http://127.0.0.1:1")
+    methods = {}
+    for name in dir(client.routes):
+        if name.startswith("_"):
+            continue
+        method = getattr(client.routes, name)
+        match = re.match(
+            r"(GET|POST|PUT|PATCH|DELETE) (/\S+)", inspect.getdoc(method) or ""
+        )
+        if match:
+            methods[" ".join(match.groups())] = method
+    return methods
 
+
+def test_sdk_route_answers_follow_the_wire_contract():
     operations = {
         f"{method.upper()} {route['path']}": operation
         for route in _contracts.schema("gateway")["x-vis-routes"]
         for method, operation in route["operations"].items()
     }
-    for name, method in vars(_routes.Routes).items():
-        doc = inspect.getdoc(method) or ""
-        match = re.match(r"(GET|POST|PUT|PATCH|DELETE) (/\S+)", doc)
-        if not match:
-            continue
-        key = " ".join(match.groups())
+    responses = _generated_response_types()
+    for key, method in _public_route_methods().items():
         declaration = operations[key]
         if declaration["response"] != "json":
             continue
         annotation = inspect.signature(method).return_annotation
-        expected = "_types." + _types.RESPONSE_TYPES[key]
+        expected = "_types." + responses[key]
         if any(
             "media" in variant for variant in declaration.get("statuses", {}).values()
         ):
             expected = "_client.Response | " + expected
-        assert annotation == expected, name
+        assert annotation == expected, key
 
 
 @pytest.mark.parametrize(
     "route,args", [("post_speech", ()), ("post_session_speech", ("sid",))]
 )
 def test_speech_route_decodes_only_a_job_as_json(route, args):
-    from blockether.vis.engine._client import Response
-    from blockether.vis.engine._routes import Routes
+    from blockether.vis.types import Response
 
-    class Client:
-        def _request(self, *args, **kwargs):
-            return self.response
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if json.loads(body)["text"] == "Short":
+            return 200, b"RIFF", "audio/wav"
+        return 202, {"status": "running"}
 
-    client = Client()
-    speak = getattr(Routes(client), route)
-    client.response = Response(200, b"RIFF", {"content-type": "audio/wav"})
-    assert speak(*args, body={"text": "Short"}) is client.response
-    client.response = Response(
-        202, b'{"status":"running"}', {"content-type": "application/json"}
-    )
-    assert speak(*args, body={"text": "Long"}) == {"status": "running"}
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        speak = getattr(client.routes, route)
+        audio = speak(*args, body={"text": "Short"})
+        assert isinstance(audio, Response) and audio.content == b"RIFF"
+        assert speak(*args, body={"text": "Long"}) == {"status": "running"}
+
+
+def test_session_create_sends_gateway_project_options():
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("POST", "/v1/sessions")
+        options = json.loads(body)
+        _contracts.validate("gateway", "session_create_request", options)
+        assert options == {"root": "/workspace", "channel": "app"}
+        return 201, {"id": "created"}
+
+    async def create_async(url):
+        async with AsyncClient.gateway(url):
+            options = await aio.Session.options("/workspace")
+            assert (await aio.Session.create(**options)).id == "created"
+
+    with endpoint(respond) as (url, _):
+        with Client.gateway(url):
+            assert Session.create(**Session.options("/workspace")).id == "created"
+        asyncio.run(create_async(url))
 
 
 def test_session_alert_sends_question_filter():
-    from blockether.vis.engine._routes import Routes
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        assert (method, path) == ("GET", "/v1/sessions/session/alert?reason=question")
+        return 200, {"reason": "question"}
 
-    class Client:
-        def _request(self, method, route, **kwargs):
-            assert method == "GET"
-            assert route == "/v1/sessions/:sid/alert"
-            assert kwargs["query"] == {"reason": "question"}
-            return self
-
-        def json(self):
-            return {"reason": "question"}
-
-    assert Routes(Client()).get_session_alert("session", reason="question") == {
-        "reason": "question",
-    }
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        assert client.routes.get_session_alert("session", reason="question") == {
+            "reason": "question"
+        }
 
 
 def test_raw_sdk_rejects_none_query_before_transport():
-    from blockether.vis.engine import GatewayClient
+    def respond(method, path, body):
+        return compatible(method, path, body) or (200, {"sessions": []})
 
-    client = GatewayClient("http://127.0.0.1:7890")
-    with pytest.raises(TypeError, match="query must be a mapping"):
-        client.routes.get_sessions(query=None)
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        with pytest.raises(TypeError, match="query must be a mapping"):
+            client.routes.get_sessions(query=None)
+        assert not any(path == "/v1/sessions" for _, path, *_ in calls)

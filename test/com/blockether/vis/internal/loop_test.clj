@@ -13458,6 +13458,46 @@
                (finally (swap! env-cache dissoc k)))))))
 
 (defdescribe
+  register-client-extensions-during-startup-test
+  (it "installs client declarations in the environment rebuilt during project startup"
+      (let [id (random-uuid)
+            entry (new-cache-entry {:extensions/deferred? true})
+            ^java.util.concurrent.locks.ReentrantLock lock (:lock entry)
+            rebuilding (promise)
+            ready (promise)
+            fresh {:marker :fresh :extensions (atom [])}
+            declaration {:ext/name "recipe"}]
+        (swap! env-cache assoc id entry)
+        (try
+          (with-redefs [python-extensions/prepare-project! (constantly nil)
+                        loop-env/open-env! (fn [_ _]
+                                             (deliver rebuilding true)
+                                             @ready
+                                             fresh)
+                        loop-env/dispose-environment! (constantly nil)
+                        client-extensions/register! (fn [_ _ _ _ _] [declaration])
+                        loop-env/install-extension! (fn [environment ext]
+                                                      (swap! (:extensions environment) conj ext))]
+            (let [startup (#'loop-env/complete-deferred-env! id ".")]
+              (try
+                (expect (= true (deref rebuilding 5000 nil)))
+                (let [registration (future (lp/register-client-extensions!
+                                             id "client" {} (constantly true)))]
+                  (loop [remaining 200]
+                    (when (and (pos? remaining)
+                               (not (.hasQueuedThreads lock))
+                               (not (realized? registration)))
+                      (Thread/sleep 5)
+                      (recur (dec remaining))))
+                  (deliver ready true)
+                  (expect (= {} (deref registration 5000 nil)))
+                  (expect (= [declaration] @(:extensions fresh))))
+                (finally
+                  (deliver ready true)
+                  (deref startup 5000 nil)))))
+          (finally (swap! env-cache dissoc id))))))
+
+(defdescribe
   readiness-probe-lock-test
   (it "releases the turn lock when the readiness check is cancelled or fails"
       (doseq [error [(InterruptedException. "cancel readiness") (ex-info "readiness failed" {})]]

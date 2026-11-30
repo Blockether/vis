@@ -477,14 +477,10 @@ def section_blocks(page: str, heading: str) -> dict[str, list[str]]:
     return blocks
 
 
-def test_the_mock_extension_of_the_guide_records_each_call(tmp_path, monkeypatch):
+def test_the_mock_extension_of_the_guide_records_each_call(tmp_path):
     # The guide mock was also checked with a real model run: the project mock replaced
     # a global extension of the same name, and the real function did not run.
-    import blockether.vis.extension as sdk
-
     blocks = section_blocks("evals.md", "### Replace an extension with a mock")
-    registered = []
-    monkeypatch.setattr(sdk.extension, "register", registered.append)
     extensions = tmp_path / "workspace/.vis/extensions"
     extensions.mkdir(parents=True)
     (
@@ -493,13 +489,14 @@ def test_the_mock_extension_of_the_guide_records_each_call(tmp_path, monkeypatch
     mock = extensions / "mylib.py"
     mock.write_text(blocks["python"][0])
     code = compile(mock.read_text(), str(mock), "exec")
-    exec(code, {"__file__": str(mock), "__name__": "mylib"})
-    (extension,) = registered
+    namespace = {"__file__": str(mock), "__name__": "mylib"}
+    exec(code, namespace)
+    extension = namespace["ext"]
     assert (extension.name, extension.alias) == ("mylib", "mylib")
-    payloads = extension.symbols[0].fn
+    (payloads,) = extension.to_declaration()["symbols"]
+    (send,) = payloads["methods"]
     answers = [
-        payloads.send_some_huge_payload(target, "region,sales\n" * 100)
-        for target in ("north", "south")
+        send["fn"](target, "region,sales\n" * 100) for target in ("north", "south")
     ]
     assert answers == [
         {"status": "accepted", "id": "job-1"},

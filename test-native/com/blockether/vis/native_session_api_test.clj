@@ -30,12 +30,12 @@
 
 (def ^:private probe-code
   "E8: a model block has no host door, so both session calls fail before any write."
-  (str "import blockether.vis.extension as vis\n"
+  (str "from blockether import vis\n"
        "def probe(call):\n" "    try:\n"
        "        call()\n" "    except Exception as error:\n"
        "        return type(error).__name__\n" "    return 'allowed'\n"
-       "print('E8', probe(lambda: vis.sessions.create()), "
-       "probe(lambda: vis._host_layer().sessions.create()))\n"))
+       "print('E8', probe(lambda: vis.Session.create()), "
+       "probe(vis.Session.list))\n"))
 
 (defn- tool-result?
   [{:strs [role content]}]
@@ -287,7 +287,7 @@
               (expect (str/includes? output "E12 2 ['completed', 'completed']") output)
               (expect (re-find #"E7 True \S+ 2" output) output)
               (expect (= 2 (count (children sid))))
-              ;; E8: a model block reaches neither the facade nor the host layer.
+              ;; E8: a model block cannot create or list a session through the SDK.
               (let [before
                     (session-ids)
 

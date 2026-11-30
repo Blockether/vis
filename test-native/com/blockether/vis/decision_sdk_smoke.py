@@ -9,8 +9,9 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from blockether.vis._contracts import definition
-from blockether.vis.engine import GatewayClient, GatewayError
+from blockether.vis import Client
+from blockether.vis.contracts import definition
+from blockether.vis.errors import GatewayError
 from blockether.vis_decisions import Decisions, Trainer, TrainingBundle
 
 
@@ -76,13 +77,13 @@ def main(url: str, inference: str, checkpoint: str, model_id: str) -> None:
             if checkpoint == "-"
             else train(Path(checkpoint), Path(directory))
         )
-        with GatewayClient(url, timeout=900) as gateway:
+        with Client.gateway(url, timeout=900) as gateway:
             decisions = Decisions(gateway)
             if model_id == "laya-typed-decisions":
                 assert decisions.list_models()[0]["installed"]
             invalid = b"not a decision archive"
             try:
-                gateway.post_decision_model(
+                gateway.routes.post_decision_model(
                     content=BytesIO(invalid),
                     sha256=sha256(invalid).hexdigest(),
                     length=len(invalid),

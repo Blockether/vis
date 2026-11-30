@@ -6,8 +6,8 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import ModuleType
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import activity, testing
 
 
 @pytest.fixture
@@ -18,16 +18,15 @@ def recipe(monkeypatch):
     )[1]
     module = ModuleType("counter_recipe")
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     exec(compile(source, str(document), "exec"), module.__dict__)
-    return module, vis._registration["spec"]
+    return module, module.ext.to_declaration()
 
 
 def test_registered_recipe_uses_one_catalog_and_typed_methods(recipe, tmp_path):
     module, registration = recipe
     tools = registration["symbols"][0]["methods"]
     names = [item["contract"]["name"] for item in tools if not item["hidden"]]
-    vis.testing.assert_catalog(module.catalog, names=names, mutations=["counter.write"])
+    testing.assert_catalog(module.catalog, names=names, mutations=["counter.write"])
     by_name = {item["name"]: item["fn"] for item in tools}
     path = str(tmp_path / "count.txt")
     assert by_name["read"](path).value == 0
@@ -71,7 +70,7 @@ def test_recipe_activity_covers_running_success_failure_and_zero(recipe):
         result = module.present_count(
             phase=phase, result=module.Count(0), error=RuntimeError("read failed")
         )
-        assert isinstance(result, vis.ActivityPresentation)
+        assert isinstance(result, activity.ActivityPresentation)
         if phase == "success":
             assert "0 completed" in result.summary
         elif phase == "failure":

@@ -9,21 +9,22 @@ import re
 from pathlib import Path
 
 import pytest
+from blockether.vis import Client
 from blockether.vis._contracts import schema
-from blockether.vis.engine import Routes
 
 _DOCS = Path(__file__).parents[3] / "resources/vis-docs"
+_ROUTES_CLASS = type(Client.gateway("http://127.0.0.1").routes)
 _ROUTES = schema("gateway")["x-vis-routes"]
 _ROUTE = re.compile(r"\b(GET|POST|PATCH|PUT|DELETE) (/v1/[^\s`?)]*)")
 # SDK routes that a typed handle serves, not a generated `Routes` method.
 _TYPED = {
     ("GET", "/v1/events"): "events",
-    ("GET", "/v1/sessions/:/council"): "council",
+    ("GET", "/v1/sessions/:/council"): "Council",
     ("GET", "/v1/sessions/:/council/members"): "members",
-    ("POST", "/v1/sessions/:/council/entries"): "publish",
+    ("GET", "/v1/sessions/:/council/threads"): "threads",
     ("GET", "/v1/sessions/:/council/entries"): "read",
     ("GET", "/v1/sessions/:/council/entries/:"): "get",
-    ("GET", "/v1/sessions/:/council/threads"): "threads",
+    ("POST", "/v1/sessions/:/council/entries"): "publish",
     ("POST", "/v1/sessions/:/council/wake"): "wake",
 }
 
@@ -47,7 +48,7 @@ def _audiences():
 def _sdk_methods():
     """The `Routes` method of each route, read from the method docstring."""
     methods = {}
-    for name, member in inspect.getmembers(Routes, inspect.isfunction):
+    for name, member in inspect.getmembers(_ROUTES_CLASS, inspect.isfunction):
         words = (member.__doc__ or "").split()
         if len(words) >= 2 and words[1].startswith("/v1/"):
             methods[(words[0], _shape(words[1]))] = name
@@ -133,7 +134,7 @@ def test_python_and_http_variants_cover_the_same_routes(concept):
         for route, name in _TYPED.items()
         if route in sdk_routes
         and route not in methods
-        and not re.search(rf"\.{name}\(", python)
+        and not re.search(rf"\b{name}\(", python)
     )
     assert not typed, (
         f"{concept}-api.md: typed calls missing from the Python variant {typed}"

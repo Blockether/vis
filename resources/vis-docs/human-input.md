@@ -1,6 +1,6 @@
 # Forms and user input
 
-A form asks the user for a choice, a password or token, or a confirmation. `vis.views.ask` shows the form
+A form asks the user for a choice, a password or token, or a confirmation. `hitl.ask` shows the form
 in the terminal or the Companion app, waits, and returns the answer to your Python code.
 
 ## When to use
@@ -19,29 +19,32 @@ To show progress and ask no question, use a [live view](live-views.md). A live v
 
 ## Before you start
 
-Call `vis.views.ask` from a registered tool, a user command, or a session-bound hook. The call needs a
-calling session and an available TUI or Companion client. It cannot run during registration or
-from a passive provider callback. Outside Vis, the SDK uses terminal input, as
-[testing outside Vis](extension-design.md#test-the-python-implementation) shows.
+Call `hitl.ask` with a bound session. The session needs an available TUI or Companion client.
+You can call it from an extension tool or from a script connected to a gateway.
+For a test with no gateway, bind `testing.LocalBackend` and call `answer_with` before the test.
 
 ## Ask and handle cancellation
 
-Call your operation only after a submitted answer, and handle cancellation in your code. This
-fragment belongs in your tool. The module imports `blockether.vis.extension as vis` and supplies its
-own `deploy` function.
+Call your operation only after a submitted answer, and handle cancellation in your code. This fragment belongs in a tool that supplies its own `deploy` function.
 
 ```python
-answer = vis.views.ask("Deploy", [
-    {"name": "env", "label": "Target", "description": "Deployment environment.",
-     "type": "select", "options": ["staging", "prod"], "is_required": True},
-    {"name": "notes", "type": "multiline", "label": "Release notes"},
-    {"name": "token", "type": "password", "label": "Deploy token"},
-], description="Pick a target", timeout_ms=120000)
+import logging
+from blockether.vis import hitl, ui
 
-if answer:                       # false when cancelled, timed out or undeliverable
+log = logging.getLogger(__name__)
+answer = hitl.ask(
+    "Deploy",
+    ui.select("env", ["staging", "prod"], label="Target", is_required=True),
+    ui.multiline("notes", label="Release notes"),
+    ui.password("token", label="Deploy token"),
+    description="Pick a target",
+    timeout_ms=120000,
+)
+
+if answer:
     deploy(answer["env"], answer.reveal("token"))
 else:
-    vis.log.info("deploy skipped: " + answer.reason)
+    log.info("Deploy skipped: %s", answer.reason)
 ```
 
 The request opens this form in the Vis terminal, with the password masked.
@@ -62,7 +65,7 @@ A form from a tool call shows the name of that tool, so that the person knows wh
 
 ## The answer
 
-`vis.views.ask` never raises for a refusal. It returns an `Answer` that is truthy when the person
+When a person refuses, `hitl.ask` returns a false answer. It returns an `Answer` that is truthy when the person
 confirmed:
 
 | Attribute | Meaning |
@@ -72,8 +75,8 @@ confirmed:
 | `answer.reveal(name)` | Resolves a secret handle in process. |
 
 A `password` or `otp` field returns an opaque `vis-secret:` handle. The transcript, the logs, and
-the model get only the handle. To get the value, call `answer.reveal(name)` or `vis.secrets.reveal(handle)`.
-`vis.secrets.forget(handle)` removes the value. Do not print or log the revealed value.
+the model get only the handle. To get the value, call `answer.reveal(name)` or `secrets.reveal(handle)`.
+`secrets.forget(handle)` removes the value. Do not print or log the revealed value.
 
 If no client can show the form, the request logs an error and returns `undeliverable` at once.
 The session of an extension automation run cannot ask the person, so its request also returns
@@ -115,20 +118,20 @@ to add a title and frame around related fields. The same [layouts](components.md
 live views.
 
 ```python
-form = vis.ui.section(
-    vis.ui.paragraph("Staging does not send on-call alerts."),
-    vis.ui.flex(
-        vis.ui.select("env", [vis.ui.select.option("staging", "Staging"), vis.ui.select.option("prod")],
+form = ui.section(
+    ui.paragraph("Staging does not send on-call alerts."),
+    ui.flex(
+        ui.select("env", [ui.select.option("staging", "Staging"), ui.select.option("prod")],
                       label="Environment", is_required=True),
-        vis.ui.slider("canary", label="Canary %", min=0, max=100, step=5, default=10),
+        ui.slider("canary", label="Canary %", min=0, max=100, step=5, default=10),
         direction="row", is_wrapping=True, gap="sm",
     ),
-    vis.ui.checkbox("ack", label="I read the runbook", is_required=True),
-    vis.ui.password("token", label="Deploy token", is_required=True),
+    ui.checkbox("ack", label="I read the runbook", is_required=True),
+    ui.password("token", label="Deploy token", is_required=True),
     label="Target",
 )
 
-answer = vis.views.ask("Deploy", [form], submit_label="Deploy")
+answer = hitl.ask("Deploy", form, submit_label="Deploy")
 ```
 
 The layout does not change `answer.values`. It is a flat map keyed by field name. Names must
@@ -137,7 +140,7 @@ Fields do not take layout keys such as `children` or `direction`. Headings and p
 cannot receive focus and do not appear in the answer.
 
 A form has its own submit button. It can show other [components](components.md), such as a
-status, table, or card, above the inputs. `vis.views.ask` refuses a `dialog` or `menu` at any depth.
+status, table, or card, above the inputs. `hitl.ask` refuses a `dialog` or `menu` at any depth.
 Use a [live view](live-views.md) for those components.
 
 ## Validation
@@ -155,14 +158,15 @@ def a_slug(text):
         return "lowercase, digits and dashes"
 
 
-answer = vis.views.ask("Sign up", [
-    vis.ui.plaintext("slug", label="Project", validate=[a_slug, is_free]),
-    vis.ui.password("pass", label="Password",
+answer = hitl.ask(
+    "Sign up",
+    ui.plaintext("slug", label="Project", validate=[a_slug, is_free]),
+    ui.password("pass", label="Password",
                  validate=lambda text: "at least 12 characters" if len(text) < 12 else None),
-    vis.ui.password("again", label="Repeat it",
+    ui.password("again", label="Repeat it",
                  validate=lambda text, values:
                      None if text == values["pass"] else "the two do not match"),
-])
+)
 ```
 
 - Vis refuses a validator with any other signature when it builds the request. It also refuses a
@@ -174,6 +178,6 @@ answer = vis.views.ask("Sign up", [
 
 ## See also
 
-- To write the extension that calls `vis.views.ask`, read [Extending Vis](extending.md).
+- To write the extension that calls `hitl.ask`, read [Extending Vis](extending.md).
 - To show progress while an extension runs, read [Live views](live-views.md).
 - To look up every component and its builder, read [Components](components.md).

@@ -44,7 +44,7 @@ from harbor.models.task.config import MCPServerConfig
 from pydantic import Field
 from typing_extensions import TypedDict
 
-from ..engine._install import ensure_installed
+from .._backend._install import ensure_installed
 from .environment import HostEnvironment
 from .grade import RUN_FILE, STDERR_FILE, TRACE_FILE, TRAJECTORY_FILE
 from .harbor import split_turns

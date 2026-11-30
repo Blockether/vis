@@ -1,53 +1,180 @@
 """Apps from an SDK program: the HTTP app door, app shortcuts and `run`.
 
-The engine side is `_LiveRecorder`, the in-memory live host, behind a fake
-`POST /v1/sessions/:sid/apps` route. So no gateway and no model run here.
+A live recorder exercises the session and global producer routes over HTTP.
+The tests do not start an engine or call a model.
 """
 
 import asyncio
 import json
 import threading
 import time
+from queue import Empty, Queue
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import AsyncClient, Attachment, Client, View, aio, ui
 from blockether.vis._contracts import validate
-from blockether.vis.engine._client import Apps, Session
-from blockether.vis.engine._extensions import ClientExtensions
-
-
-class Response:
-    def __init__(self, data):
-        self._data = data
-        self.content = json.dumps(data).encode()
-
-    def json(self):
-        return self._data
+from blockether.vis.testing import LiveRecorder, LocalBackend
+from test_attachments import attachment_gateway as attachment_gateway
+from test_attachments import invoke
+from test_client import compatible, endpoint
 
 
 class Gateway:
-    """Answer the app door route from one `_LiveRecorder` engine."""
+    """Translate public HTTP calls into human actions on a live recorder."""
 
     def __init__(self):
-        self.engine = vis._LiveRecorder(object(), view_id="app-1")
+        self.engine = LiveRecorder(view_id="app-1")
         self.calls = []
+        self.questions = Queue()
+        self.down = 0
+        self.is_stale = False
 
-    def _request(self, method, route, *, path=None, body=None, timeout=None, **_):
-        self.calls.append((method, route, path, body, timeout))
-        assert (method, route) == ("POST", "/v1/sessions/:sid/apps")
-        answer = self.engine.host_live(json.dumps(body["envelope"]))
-        return Response(json.loads(answer))
+    def attach(self, spec, *, owner=None, global_=False, **options):
+        with self.client.bind(session=None if global_ else "s-1", extension=owner):
+            return View.attach(spec, **options)
 
     def envelopes(self, op):
-        return [c[3]["envelope"] for c in self.calls if c[3]["envelope"]["op"] == op]
+        return [row for row in self.calls if row["op"] == op]
+
+    def _hear(self, event):
+        if event["type"] == "validate":
+            self.questions.put_nowait(event)
+
+    def respond(self, method, path, raw):
+        from urllib.parse import parse_qs, urlsplit
+
+        if setup := compatible(method, path, raw):
+            return setup
+        route = urlsplit(path)
+        query = parse_qs(route.query)
+        body = json.loads(raw) if raw else {}
+        base = (
+            "/v1/apps"
+            if route.path.startswith("/v1/apps")
+            else "/v1/sessions/s-1/views/live"
+        )
+        tail = route.path.removeprefix(base).split("/")[1:]
+        if not tail and method == "POST":
+            envelope = {
+                "op": "open",
+                "view": {k: v for k, v in body.items() if k != "validators"},
+                "validators": body.get("validators", []),
+            }
+            if envelope["view"].get("placement") == "global":
+                envelope["view"].update(placement="attachment", scope="global")
+        elif tail[-1] == "events":
+            envelope = {
+                "op": "events",
+                "after": int(query.get("after", [0])[0]),
+                "timeout_ms": 0,
+            }
+        elif len(tail) >= 2 and tail[-2] == "watch":
+            envelope = {
+                "op": "unwatch" if method == "DELETE" else "watch-result",
+                "watch_id": tail[-1],
+                "timeout_ms": int(query.get("wait_ms", [0])[0]),
+            }
+        elif method == "PATCH":
+            envelope = {
+                "op": "patch",
+                "patch": {"ops": body["ops"]},
+                **({"validators": body["validators"]} if "validators" in body else {}),
+            }
+        elif tail[-1] == "close":
+            envelope = {"op": "close", "ending": body}
+        else:
+            envelope = {"op": tail[-1], **body}
+        self.calls.append(envelope)
+        if self.down:
+            self.down -= 1
+            return 503, {
+                "error": {
+                    "type": "gateway-unavailable",
+                    "message": "Temporarily unavailable",
+                }
+            }
+        if self.is_stale and envelope["op"] == "events":
+            return 404, {
+                "error": {"type": "view-not-found", "message": "View not found"}
+            }
+        if envelope["op"] == "open":
+            self.is_stale = False
+        if envelope["op"] == "validated":
+            self.engine.host_live(json.dumps(envelope))
+            return 200, {"is_accepted": True}
+        if envelope["op"] == "events":
+            with_stream = query.get("include_validations") == ["true"]
+            if with_stream:
+
+                def write(out):
+                    after = envelope["after"]
+                    for _ in range(500):
+                        data = json.loads(
+                            self.engine.host_live(
+                                json.dumps({**envelope, "after": after})
+                            )
+                        )
+                        events = data.get("events", [])
+                        while True:
+                            try:
+                                events.append(self.questions.get_nowait())
+                            except Empty:
+                                break
+                        for event in events:
+                            out.write(
+                                b"event: view.event\ndata: "
+                                + json.dumps(event).encode()
+                                + b"\n\n"
+                            )
+                            out.flush()
+                            after = event.get("seq", after)
+                        if not data.get("is_open", True) or self.is_stale:
+                            return
+                        if not events:
+                            out.write(b": ping\n\n")
+                            out.flush()
+                        time.sleep(0.01)
+
+                return 200, write, "text/event-stream"
+            return 200, json.loads(self.engine.host_live(json.dumps(envelope)))
+        if envelope["op"] == "open":
+            result = json.loads(self.engine.live(json.dumps(envelope), self._hear))
+        else:
+            result = json.loads(self.engine.host_live(json.dumps(envelope)))
+        if envelope["op"] == "open":
+            return 201, {
+                "view_id": "app-1",
+                "is_open": True,
+                "events_cursor": self.engine._cursor,
+                "view": {**json.loads(self.engine.view_json()), "id": "app-1"},
+            }
+        if envelope["op"] == "state":
+            return 200, {"view": json.loads(self.engine.view_json())}
+        return 200, result
+
+
+@pytest.fixture
+def open_gateway():
+    from contextlib import ExitStack
+
+    with ExitStack() as scope:
+
+        def create(factory=Gateway):
+            gateway = factory()
+            url, gateway.requests = scope.enter_context(endpoint(gateway.respond))
+            gateway.client = Client.gateway(url).connect()
+            scope.callback(gateway.client.close)
+            return gateway
+
+        yield create
 
 
 def app(**options):
-    return vis.ui.app(
+    return ui.app(
         "Review",
-        vis.ui.button("go", label="Go"),
+        ui.button("go", label="Go"),
         key="review",
-        shortcuts=[vis.ui.app.shortcut("r", "refresh", label="Refresh")],
+        shortcuts=[ui.app.shortcut("r", "refresh", label="Refresh")],
         **options,
     )
 
@@ -63,43 +190,41 @@ def wait_for(predicate, seconds=5.0):
 
 def test_shortcut_builder_follows_the_contract():
     for key in ("r", "A", "?", "Enter", "ArrowUp"):
-        validate("view", "shortcut", vis.ui.app.shortcut(key, "next"))
-    pressed = vis.ui.app.shortcut("Space", node_id="go", label="Press Go")
+        validate("view", "shortcut", ui.app.shortcut(key, "next"))
+    pressed = ui.app.shortcut("Space", node_id="go", label="Press Go")
     assert pressed == {"key": "Space", "node_id": "go", "label": "Press Go"}
     validate("view", "shortcut", pressed)
     with pytest.raises(ValueError, match="ArrowUp"):
-        vis.ui.app.shortcut("Escape", "close")
+        ui.app.shortcut("Escape", "close")
     with pytest.raises(ValueError, match="exactly one"):
-        vis.ui.app.shortcut("r")
+        ui.app.shortcut("r")
     with pytest.raises(ValueError, match="exactly one"):
-        vis.ui.app.shortcut("r", "next", node_id="go")
+        ui.app.shortcut("r", "next", node_id="go")
     with pytest.raises(ValueError, match="at most 40"):
-        vis.ui.app.shortcut("r", "next", label="x" * 41)
+        ui.app.shortcut("r", "next", label="x" * 41)
     with pytest.raises(TypeError, match="list"):
-        vis.ui.app("Review", vis.ui.button("go", label="Go"), shortcuts="r")
+        ui.app("Review", ui.button("go", label="Go"), shortcuts="r")
 
 
-def test_session_attach_opens_the_app_over_the_sdk_route():
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="review-bot")
-    assert isinstance(handle, vis.LiveAttachment) and handle.id == "app-1"
-    method, route, path, body, _ = gateway.calls[0]
-    assert path == {"sid": "s-1"} and body["owner"] == "review-bot"
-    assert body["envelope"]["view"]["shortcuts"] == [
+def test_session_attach_opens_the_app_over_the_sdk_route(open_gateway):
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="review-bot")
+    assert isinstance(handle, View) and handle.id == "app-1"
+    method, path, _, body = gateway.requests[2]
+    assert (method, path) == ("POST", "/v1/sessions/s-1/views/live")
+    assert json.loads(body)["shortcuts"] == [
         {"key": "r", "action": "refresh", "label": "Refresh"}
     ]
-    handle.set_shortcuts([vis.ui.app.shortcut("n", "next")])
+    handle.set_shortcuts([ui.app.shortcut("n", "next")])
     assert gateway.engine._view["shortcuts"] == [{"key": "n", "action": "next"}]
     handle.set_shortcuts([])
     assert "shortcuts" not in gateway.engine._view
-    with pytest.raises(ValueError, match="owner"):
-        Session(gateway, "s-1").views.attach(app(), owner="Review Bot")
 
 
-def test_an_app_note_reaches_the_view_and_a_blank_text_removes_it():
+def test_an_app_note_reaches_the_view_and_a_blank_text_removes_it(open_gateway):
     # The model reads the newest note of an app with the next user message.
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
     handle.set_agent_note("  Card 3 is done  ")
     op = gateway.envelopes("patch")[-1]["patch"]["ops"][0]
     assert op == {"op": "agent-note", "text": "  Card 3 is done  "}
@@ -116,13 +241,14 @@ def test_an_app_note_reaches_the_view_and_a_blank_text_removes_it():
     handle.close()
 
 
-def test_on_event_long_polls_on_a_daemon_thread_until_the_app_closes():
-    gateway = Gateway()
+def test_on_event_streams_on_a_daemon_thread_until_the_app_closes(open_gateway):
+    gateway = open_gateway()
+    before = set(threading.enumerate())
     seen = []
-    handle = Session(gateway, "s-1").views.attach(
-        app(), owner="bot", on_event=seen.append
+    handle = gateway.attach(app(), owner="bot", on_event=seen.append)
+    poller = next(
+        t for t in set(threading.enumerate()) - before if t.name == "vis-view-events"
     )
-    poller = next(t for t in threading.enumerate() if t.name == "vis-app-app-1")
     assert poller.daemon
     assert gateway.engine.press_shortcut("r")["shortcut"] == "refresh"
     assert wait_for(lambda: seen)
@@ -130,15 +256,18 @@ def test_on_event_long_polls_on_a_daemon_thread_until_the_app_closes():
     gateway.engine.activate("go")
     assert wait_for(lambda: len(seen) == 2)
     assert seen[1].type == "activate" and seen[1].node_id == "go"
-    # The poll waits below the 30 s cap of the SDK door.
-    assert all(e["timeout_ms"] <= 25000 for e in gateway.envelopes("events"))
+    assert any(
+        headers.get("Accept") == "text/event-stream"
+        for _, path, headers, _ in gateway.requests
+        if "/events?" in path
+    )
     handle.close()
     poller.join(5)
     assert not poller.is_alive()
 
 
-def test_a_failing_callback_is_logged_and_polling_goes_on(caplog):
-    gateway = Gateway()
+def test_a_failing_callback_is_logged_and_polling_goes_on(caplog, open_gateway):
+    gateway = open_gateway()
     seen = []
 
     def callback(event):
@@ -146,12 +275,12 @@ def test_a_failing_callback_is_logged_and_polling_goes_on(caplog):
         if len(seen) == 1:
             raise RuntimeError("first event breaks")
 
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot", on_event=callback)
+    handle = gateway.attach(app(), owner="bot", on_event=callback)
     gateway.engine.press_shortcut("r")
     assert wait_for(lambda: seen)
     gateway.engine.press_shortcut("r")
     assert wait_for(lambda: len(seen) == 2)
-    assert "on_event callback failed" in caplog.text
+    assert "an event callback failed" in caplog.text
     assert "first event breaks" in caplog.text
     # The person sees the failure in the Log panel of the app, with its trace.
     (entry,) = gateway.engine._view["log"]
@@ -162,25 +291,31 @@ def test_a_failing_callback_is_logged_and_polling_goes_on(caplog):
 
 
 class LogRefusingGateway(Gateway):
-    """Refuse each patch that carries a log entry, as a gateway that went away."""
+    def _hear(self, event):
+        if event["type"] == "validate":
+            self.questions.put_nowait(event)
 
-    def _request(self, method, route, *, path=None, body=None, timeout=None, **_):
-        envelope = body["envelope"]
-        ops = (envelope.get("patch") or {}).get("ops") or []
-        if any(op.get("op") == "log" for op in ops):
-            raise ConnectionError("gateway is away")
-        return super()._request(method, route, path=path, body=body, timeout=timeout)
+    def respond(self, method, path, raw):
+        if method == "PATCH" and any(
+            op["op"] == "log" for op in json.loads(raw)["ops"]
+        ):
+            return 503, {
+                "error": {"type": "gateway-unavailable", "message": "Gateway is away"}
+            }
+        return super().respond(method, path, raw)
 
 
-def test_a_failing_callback_whose_log_cannot_be_sent_stops_no_other_callback(caplog):
+def test_a_failing_callback_whose_log_cannot_be_sent_stops_no_other_callback(
+    caplog, open_gateway
+):
     # CRAP audit A13: a failed log push must not raise out of the failure handler.
-    gateway = LogRefusingGateway()
+    gateway = open_gateway(LogRefusingGateway)
     second = []
 
     def breaks(event):
         raise RuntimeError("callback breaks")
 
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot", on_event=breaks)
+    handle = gateway.attach(app(), owner="bot", on_event=breaks)
     handle.on_event(second.append)
     gateway.engine.press_shortcut("r")
     assert wait_for(lambda: second)
@@ -190,9 +325,9 @@ def test_a_failing_callback_whose_log_cannot_be_sent_stops_no_other_callback(cap
     handle.close()
 
 
-def test_an_app_log_entry_crosses_the_door_as_a_log_op():
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+def test_an_app_log_entry_crosses_the_door_as_a_log_op(open_gateway):
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
     handle.log("Checks ran in 12 ms", detail="ruff: 0 findings").flush()
     op = gateway.envelopes("patch")[-1]["patch"]["ops"][-1]
     assert op == {
@@ -206,11 +341,11 @@ def test_an_app_log_entry_crosses_the_door_as_a_log_op():
     handle.close()
 
 
-def test_a_long_log_detail_reaches_the_host_before_any_cut():
+def test_a_long_log_detail_reaches_the_host_before_any_cut(open_gateway):
     # Review audit (goal 4b41c770): the SDK cut the detail to the entry bound and
     # dropped a `password=` label; the host then could not redact the value tail.
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
     detail = "a" * 7990 + "password=" + "Z" * 400 + "b" * 7700
     handle.log("Failed", level="error", detail=detail).flush()
     op = gateway.envelopes("patch")[-1]["patch"]["ops"][-1]
@@ -222,9 +357,9 @@ def test_a_long_log_detail_reaches_the_host_before_any_cut():
     handle.close()
 
 
-def test_run_rejects_an_awaitable_return_value():
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+def test_run_rejects_an_awaitable_return_value(open_gateway):
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
 
     async def inappropriate(event):
         raise AssertionError("a synchronous callback must not run this coroutine")
@@ -239,9 +374,31 @@ def test_run_rejects_an_awaitable_return_value():
         handle.run(callback)
 
 
-def test_run_serves_events_until_the_callback_returns_false():
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+@pytest.mark.parametrize("name", ["changed", "flush", "run"])
+def test_async_app_calls_report_public_keyword_errors(name):
+    args = (str,) if name == "run" else ()
+    with LocalBackend() as backend, backend.bind(session_id="s-1"):
+        handle = View.attach(app())
+        with pytest.raises(TypeError) as sync_error:
+            getattr(handle, name)(*args, unknown=True)
+        handle.close()
+
+    async def exercise():
+        with LocalBackend() as backend, backend.bind(session_id="s-1"):
+            handle = await aio.View.attach(app())
+            with pytest.raises(TypeError) as async_error:
+                await getattr(handle, name)(*args, unknown=True)
+            await handle.close()
+        return str(async_error.value)
+
+    assert str(sync_error.value) == asyncio.run(exercise())
+    assert f"View.{name}()" in str(sync_error.value)
+    assert "unknown" in str(sync_error.value)
+
+
+def test_run_serves_events_until_the_callback_returns_false(open_gateway):
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
     threading.Timer(0.05, gateway.engine.press_shortcut, ["r"]).start()
     seen = []
     started = time.monotonic()
@@ -252,78 +409,53 @@ def test_run_serves_events_until_the_callback_returns_false():
     assert handle.run(lambda event: None) == 0
 
 
-def test_gateway_readiness_reuses_a_pending_handle_and_keeps_event_delivery():
-    async def exercise():
-        gateway = Gateway()
-        handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
-        seen = []
-        handle.on_event(seen.append)
-        with pytest.raises(RuntimeError, match=r"asyncio\.wait.*app\.events"):
-            handle.run(seen.append)
-        watch = handle.changed()
-        assert (await asyncio.wait([watch], timeout=0.02))[1] == {watch}
-        for _ in range(50):
-            gateway.engine.press_shortcut("r")
-        assert await asyncio.wait_for(watch, timeout=1) == "event"
-        assert seen == []
-        events = handle.events()
-        assert len(events) == 50
-        assert len({e.seq for e in events}) == 50
-        assert events == seen and handle.events() == []
-        [[watch_id, options]] = gateway.envelopes("_task_await_batch")[-1]["args"][0]
-        assert watch_id and options == {"view_id": handle.view_id, "read": True}
-        assert "timeout_ms" not in gateway.envelopes("events")[-1]
-        watch = handle.changed()
-        assert watch.cancel()
-        assert gateway.envelopes("unwatch") and handle.state()
-        watch = handle.changed()
-        handle.close()
-        assert await watch == "closed"
-
-    asyncio.run(exercise())
-
-
-def test_a_client_extension_callback_opens_its_app_over_the_session_door():
-    gateway = Gateway()
-
-    def open_review() -> str:
-        """Open the review app and answer its id."""
-        return vis.attachments.create(app()).id
-
-    bindings = ClientExtensions(
-        [
-            vis.Extension(
-                name="My Review Tools",
-                description="Review tools.",
-                alias="review",
-                symbols=[vis.Symbol(open_review, activity=vis.Activity(label="Open"))],
-            )
-        ]
-    )
-    call = {"id": "one", "name": "open_review", "args": [], "kwargs": {}}
-    result = bindings.dispatch(call, lambda _: True, Session(gateway, "s-1"))
-    assert result == {"status": "success", "result": "app-1"}
-    assert gateway.calls[0][3]["owner"] == "my-review-tools"
-    assert vis._app_door.get() is None
-
-
-def test_separate_app_wrappers_share_the_owner_batch():
+def test_gateway_readiness_reuses_a_pending_handle_and_keeps_event_delivery(
+    open_gateway,
+):
     from concurrent.futures import wait
 
-    gateway = Gateway()
-    session = Session(gateway, "s-1")
+    gateway = open_gateway()
+    view = gateway.attach(app(), owner="bot")
+    first, second = view.changed(), view.changed()
+    assert wait([first, second], timeout=0.02).not_done == {first, second}
+    for _ in range(50):
+        gateway.engine.press_shortcut("r")
+    assert first.result(timeout=2) == second.result(timeout=2) == "event"
+    events = view.events()
+    assert len(events) == 50
+    assert len({event.seq for event in events}) == 50
+    assert view.events() == []
+    assert len(gateway.envelopes("watch")) == 1
+    pending = view.changed()
+    assert pending.cancel()
+    assert wait_for(lambda: gateway.envelopes("unwatch"), seconds=2)
+    closing = view.changed()
+    view.close()
+    assert closing.result(timeout=2) == "closed"
+
+
+def test_a_client_extension_callback_opens_its_app_over_the_session_door(
+    attachment_gateway,
+):
+    receipt = invoke(attachment_gateway, lambda: View.attach(app()))
+    assert receipt["status"] == "success", receipt
+    assert any(
+        method == "POST" and path == "/v1/sessions/s/views/live"
+        for method, path, *_ in attachment_gateway[-1]
+    )
+
+
+def test_separate_app_wrappers_observe_the_same_owned_view(open_gateway):
+    from concurrent.futures import wait
+
+    gateway = open_gateway()
     # The recorder has one app. The two SDK wrappers mirror the same owned view.
-    first = session.views.attach(app(), owner="bot")
-    second = session.views.attach(app(), owner="bot")
+    first = gateway.attach(app(), owner="bot")
+    second = gateway.attach(app(), owner="bot")
     handles = {first.changed(), second.changed()}
     try:
-        assert wait_for(
-            lambda: any(
-                len(envelope["args"][0]) == 2
-                for envelope in gateway.envelopes("_task_await_batch")
-            ),
-            seconds=1,
-        )
+        assert wait_for(lambda: gateway.envelopes("watch-result"), seconds=2)
+        assert all(not handle.done() for handle in handles)
     finally:
         first.close()
     assert wait(handles, timeout=1).done == handles
@@ -331,7 +463,7 @@ def test_separate_app_wrappers_share_the_owner_batch():
 
 
 def test_recorder_press_shortcut_refuses_unbound_keys_and_closed_apps():
-    recorder = vis._LiveRecorder(object())
+    recorder = LiveRecorder(object())
     recorder.host_live(json.dumps({"op": "open", "view": app()}))
     assert recorder.press_shortcut("x") == {
         "is_accepted": False,
@@ -352,7 +484,7 @@ def test_recorder_press_shortcut_presses_a_node_like_the_engine():
         {"key": "Enter", "node_id": "go"},
         {"key": "d", "node_id": "off"},
     ]
-    recorder = vis._LiveRecorder(object())
+    recorder = LiveRecorder(object())
     recorder.host_live(json.dumps({"op": "open", "view": view}))
     assert recorder.press_shortcut("Enter") == {
         "is_accepted": True,
@@ -381,14 +513,14 @@ def test_recorder_select_queues_one_select_event_with_the_row_ids():
         }
     )
     heard = []
-    recorder = vis._LiveRecorder(object())
+    recorder = LiveRecorder(object())
     recorder.host_live(json.dumps({"op": "open", "view": view}))
     recorder._listener = heard.append
     recorder.select("t", ["r2"])
     assert [(e["type"], e["node_id"], e["item_ids"]) for e in recorder._events] == [
         ("select", "t", ["r2"])
     ]
-    event = vis.LiveEvent._from_wire(heard[0])
+    event = ui.ViewEvent(**heard[0])
     assert (event.type, event.node_id, event.item_ids) == ("select", "t", ["r2"])
 
 
@@ -397,93 +529,83 @@ def digits(value):
 
 
 def port_app():
-    return vis.ui.app(
+    return ui.app(
         "Ports",
-        vis.ui.plaintext("port", label="Port", validate=digits),
-        vis.ui.button("send", label="Send", action="submit"),
+        ui.plaintext("port", label="Port", validate=digits),
+        ui.button("send", label="Send", action="submit"),
         key="ports",
     )
 
 
-def test_validators_run_in_the_extension_before_the_host_accepts_a_submit(monkeypatch):
-    # Live apps D4: the owner judges its inputs; the function never crosses as JSON.
-    recorder = vis._LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", recorder.live)
-    vis.attachments.create(port_app())
-    opened = recorder.said[0]
-    assert opened["validators"] == ["port"]
-    assert "validate" not in json.dumps(opened["view"])
-    assert recorder.submit("send", {"port": "abc"}) == {
-        "is_accepted": False,
-        "reason": "invalid",
-        "errors": {"port": "must be digits"},
-    }
-    assert recorder.submit("send", {"port": "8080"})["is_accepted"] is True
-    assert [e["type"] for e in recorder._events].count("validate") == 0
+def test_validators_run_in_the_extension_before_the_host_accepts_a_submit():
+    # The validation function stays with the producer; only the node id crosses.
+    with LocalBackend() as backend, backend.bind(session_id="s-1"):
+        view = View.attach(port_app())
+        recorder = backend.live_view(view.id)
+        opened = recorder.said[0]
+        assert opened["validators"] == ["port"]
+        assert "validate" not in json.dumps(opened["view"])
+        assert recorder.submit("send", {"port": "abc"}) == {
+            "is_accepted": False,
+            "reason": "invalid",
+            "errors": {"port": "must be digits"},
+        }
+        assert recorder.submit("send", {"port": "8080"})["is_accepted"]
+        assert all(event.type != "validate" for event in view.events())
 
 
 def test_a_raising_or_false_validator_refuses_with_the_host_wording():
     def boom(value):
         raise RuntimeError("no network")
 
-    errors = vis._judged(
-        {"a": [boom], "b": [lambda v: False], "c": [lambda v, values: None]},
-        {"a": "x", "b": "y", "c": "z"},
-    )
-    assert errors == {"a": "could not be validated: no network", "b": "is not valid"}
-    assert vis._judged({"a": [boom]}, {"a": ""}) == {}
-
-
-def test_the_app_door_answers_a_validate_question_and_never_calls_on_event():
-    gateway = Gateway()
-    heard = []
-    app = Session(gateway, "s-1").views.attach(
-        port_app(), owner="tools", on_event=heard.append
-    )
-    try:
-        app._host_event(
-            {
-                "type": "validate",
-                "request_id": "q-1",
-                "node_id": "send",
-                "values": {"port": "x1"},
-            }
+    with LocalBackend() as backend, backend.bind(session_id="s-1"):
+        view = View.attach(
+            ui.app(
+                "Fields",
+                ui.plaintext("a", label="A", validate=boom),
+                ui.plaintext("b", label="B", validate=lambda v: False),
+                ui.plaintext("c", label="C", validate=lambda v, values: None),
+                ui.button("send", label="Send", action="submit"),
+            )
         )
-        answers = gateway.envelopes("validated")
-        assert answers == [
-            {
-                "op": "validated",
-                "view_id": app.id,
-                "request_id": "q-1",
-                "errors": {"port": "must be digits"},
-            }
-        ]
-        assert heard == []
-    finally:
-        app.close()
+        result = backend.live_view(view.id).submit(
+            "send", {"a": "x", "b": "y", "c": "z"}
+        )
+        assert result["errors"] == {
+            "a": "could not be validated: no network",
+            "b": "is not valid",
+        }
+        assert backend.live_view(view.id).submit("send", {"a": ""})["is_accepted"]
 
 
-def test_events_judges_a_validate_question_where_the_door_pushes_nothing():
-    # The sandbox door pushes no events, so the reader of events judges them.
-    recorder = vis._LiveRecorder(object())
-    app = vis.LiveAttachment._from(port_app(), door=recorder.host_live)
-    recorder._events.append(
-        {"type": "validate", "request_id": "q-2", "values": {"port": "80"}, "seq": 1}
-    )
-    recorder._cursor = 1
-    recorder._verdicts["q-2"] = None
-    assert app.events() == []
-    assert recorder._verdicts["q-2"] == {}
+def test_the_app_door_answers_a_validate_question_and_never_calls_on_event(
+    open_gateway,
+):
+    gateway = open_gateway()
+    heard = []
+    view = gateway.attach(port_app(), on_event=heard.append)
+    assert gateway.engine.submit("send", {"port": "x1"})["errors"] == {
+        "port": "must be digits"
+    }
+    (answer,) = gateway.envelopes("validated")
+    assert answer["request_id"] and answer["errors"] == {"port": "must be digits"}
+    assert heard == []
+    view.close()
 
 
 def test_a_submit_without_an_owner_answer_is_refused():
-    recorder = vis._LiveRecorder(object())
+    recorder = LiveRecorder(object())
     recorder.host_live(
         json.dumps(
             {
                 "op": "open",
                 "validators": ["port"],
-                "view": vis._live_validators(dict(port_app()))[0],
+                "view": ui.app(
+                    "Ports",
+                    ui.plaintext("port", label="Port"),
+                    ui.button("send", label="Send", action="submit"),
+                    key="ports",
+                ),
             }
         )
     )
@@ -497,13 +619,18 @@ def test_a_submit_without_an_owner_answer_is_refused():
 def test_a_submit_asks_the_owner_outside_the_recorder_lock():
     # The listener takes the app lock, as `Runner.dispatch` does, while a producer
     # holds that lock and patches: a question under the recorder lock hung both.
-    recorder = vis._LiveRecorder(object())
+    recorder = LiveRecorder(object())
     recorder.host_live(
         json.dumps(
             {
                 "op": "open",
                 "validators": ["port"],
-                "view": vis._live_validators(dict(port_app()))[0],
+                "view": ui.app(
+                    "Ports",
+                    ui.plaintext("port", label="Port"),
+                    ui.button("send", label="Send", action="submit"),
+                    key="ports",
+                ),
             }
         )
     )
@@ -554,8 +681,8 @@ def test_a_submit_asks_the_owner_outside_the_recorder_lock():
 
 
 def test_attach_refuses_on_event_for_a_file():
-    with pytest.raises(TypeError, match="only for an app"):
-        vis.attachments.create(b"data", "a.txt", on_event=print)
+    with pytest.raises(TypeError, match="on_event"):
+        Attachment.publish(b"data", filename="a.txt", on_event=print)
 
 
 class RestartingGateway(Gateway):
@@ -573,43 +700,16 @@ class RestartingGateway(Gateway):
             self.down = 2
             self.is_stale = True
 
-    def _request(self, method, route, *, path=None, body=None, timeout=None, **_):
-        from blockether.vis.engine._client import TransportError
 
-        envelope = body["envelope"]
-        if self.down:
-            self.down -= 1
-            self.calls.append((method, route, path, body, timeout))
-            raise TransportError("connection refused")
-        if self.is_stale and envelope["op"] == "events":
-            self.calls.append((method, route, path, body, timeout))
-            time.sleep(0.01)
-            return Response(
-                {
-                    "view_id": "app-1",
-                    "is_open": True,
-                    "is_stale": True,
-                    "events": [],
-                    "cursor": 0,
-                }
-            )
-        if envelope["op"] == "open":
-            self.is_stale = False
-        if envelope["op"] == "events":
-            # Short polls, so that a restart never waits behind a long one.
-            time.sleep(0.005)
-            body = dict(body, envelope=dict(envelope, timeout_ms=0))
-        return super()._request(method, route, path=path, body=body, timeout=timeout)
-
-
-def test_an_adopting_owner_gets_no_old_event(monkeypatch):
+def test_an_adopting_owner_gets_no_old_event(monkeypatch, open_gateway):
     # Live apps D8: a second program that opens the same key reads from its open.
-    gateway = Gateway()
-    first = Session(gateway, "s-1").views.attach(app(), owner="bot")
+    gateway = open_gateway()
+    first = gateway.attach(app(), owner="bot")
     for _ in range(3):
         gateway.engine.activate("go")
     seen = []
-    Session(gateway, "s-1").views.attach(app(), owner="bot", on_event=seen.append)
+    gateway.attach(app(), owner="bot", on_event=seen.append)
+    assert wait_for(lambda: gateway.envelopes("events"), seconds=2)
     assert gateway.envelopes("events")[0]["after"] == 3
     gateway.engine.activate("go")
     assert wait_for(lambda: seen)
@@ -618,15 +718,43 @@ def test_an_adopting_owner_gets_no_old_event(monkeypatch):
     first.close()
 
 
-def test_the_door_opens_a_keyed_app_again_after_a_restart(monkeypatch, caplog):
+@pytest.mark.parametrize("flavor", ["sync", "async"])
+def test_the_door_opens_a_keyed_app_again_after_a_restart(flavor, caplog, open_gateway):
     # Live apps D6: the poll waits for the gateway, opens the app again and reads
     # only the events after that open.
-    monkeypatch.setattr(vis.time, "sleep", lambda s, nap=time.sleep: nap(0.001))
-    gateway = RestartingGateway()
+    if flavor == "async":
+
+        async def exercise():
+            gateway = RestartingGateway()
+            seen = asyncio.Queue()
+            with endpoint(gateway.respond) as (url, _):
+                async with AsyncClient.gateway(url) as client:
+                    async with client.bind(session="s-1", extension="bot"):
+                        handle = await aio.View.attach(app(), on_event=seen.put_nowait)
+                        gateway.engine.activate("go")
+                        assert (
+                            await asyncio.wait_for(seen.get(), 2)
+                        ).type == "activate"
+                        gateway.restart()
+                        assert await asyncio.to_thread(
+                            wait_for, lambda: len(gateway.envelopes("open")) == 2
+                        )
+                        assert (
+                            gateway.envelopes("open")[1] == gateway.envelopes("open")[0]
+                        )
+                        gateway.engine.activate("go")
+                        assert (
+                            await asyncio.wait_for(seen.get(), 2)
+                        ).type == "activate"
+                        await handle.close()
+
+        asyncio.run(exercise())
+        assert "not reachable" in caplog.text
+        return
+
+    gateway = open_gateway(RestartingGateway)
     seen = []
-    handle = Session(gateway, "s-1").views.attach(
-        app(), owner="bot", on_event=seen.append
-    )
+    handle = gateway.attach(app(), owner="bot", on_event=seen.append)
     gateway.engine.activate("go")
     assert wait_for(lambda: len(seen) == 1)
     gateway.restart()
@@ -636,103 +764,91 @@ def test_the_door_opens_a_keyed_app_again_after_a_restart(monkeypatch, caplog):
     assert wait_for(lambda: len(seen) == 2)
     assert [e.type for e in seen] == ["activate", "activate"]
     assert "not reachable" in caplog.text
-    handle.set_shortcuts([vis.ui.app.shortcut("n", "next")])
+    handle.set_shortcuts([ui.app.shortcut("n", "next")])
     assert gateway.engine._view["shortcuts"] == [{"key": "n", "action": "next"}]
     handle.close()
 
 
-def test_a_keyless_app_stops_its_poll_after_a_restart(monkeypatch, caplog):
-    monkeypatch.setattr(vis.time, "sleep", lambda s, nap=time.sleep: nap(0.001))
-    gateway = RestartingGateway()
-    keyless = vis.ui.app("Review", vis.ui.button("go", label="Go"))
+def test_a_keyless_app_stops_its_poll_after_a_restart(open_gateway):
+    gateway = open_gateway(RestartingGateway)
+    keyless = ui.app("Review", ui.button("go", label="Go"))
     before = set(threading.enumerate())
-    Session(gateway, "s-1").views.attach(keyless, owner="bot", on_event=lambda e: None)
+    gateway.attach(keyless, owner="bot", on_event=lambda e: None)
     poller = next(
-        t for t in set(threading.enumerate()) - before if t.name == "vis-app-app-1"
+        t for t in set(threading.enumerate()) - before if t.name == "vis-view-events"
     )
     gateway.restart()
     poller.join(5)
     assert not poller.is_alive()
     assert len(gateway.envelopes("open")) == 1
-    assert "has no key" in caplog.text
 
 
-def test_the_poll_stops_when_its_client_has_ended(monkeypatch, caplog):
+def test_the_poll_stops_when_its_client_has_ended(open_gateway):
     # #8683: a closed client, or one that lost its lease for good, never answers.
-    monkeypatch.setattr(vis.time, "sleep", lambda s, nap=time.sleep: nap(0.001))
-    gateway = RestartingGateway()
+    gateway = open_gateway(RestartingGateway)
     before = set(threading.enumerate())
-    Session(gateway, "s-1").views.attach(app(), owner="bot", on_event=lambda e: None)
+    gateway.attach(app(), owner="bot", on_event=lambda e: None)
     poller = next(
-        t for t in set(threading.enumerate()) - before if t.name == "vis-app-app-1"
+        t for t in set(threading.enumerate()) - before if t.name == "vis-view-events"
     )
-    gateway._lease_error = "client lease lost; create a new client"
-    gateway.down = 1_000_000
+    gateway.client.close()
     poller.join(5)
     assert not poller.is_alive()
-    assert "its client ended" in caplog.text
 
 
-def test_a_validated_input_added_by_patch_declares_its_validator(monkeypatch):
+def test_a_validated_input_added_by_patch_declares_its_validator(open_gateway):
     # Live apps D4b: validators follow the node tree, also after the open.
-    recorder = vis._LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", recorder.live)
-    handle = vis.attachments.create(
-        vis.ui.app(
-            "Ports", vis.ui.button("send", label="Send", action="submit"), key="p"
-        ),
+    gateway = open_gateway()
+    recorder = gateway.engine
+    handle = gateway.attach(
+        ui.app("Ports", ui.button("send", label="Send", action="submit"), key="p"),
         on_event=lambda event: None,
     )
-    handle.add(vis.ui.plaintext("port", label="Port", validate=digits))
-    patched = [e for e in recorder.said if e["op"] == "patch"][-1]
+    handle.add(ui.plaintext("port", label="Port", validate=digits))
+    patched = [e for e in gateway.calls if e["op"] == "patch"][-1]
     assert patched["validators"] == ["port"]
     assert "validate" not in json.dumps(patched["patch"])
     assert recorder.submit("send", {"port": "abc"})["errors"] == {
         "port": "must be digits"
     }
     handle.drop("port")
-    assert [e for e in recorder.said if e["op"] == "patch"][-1]["validators"] == []
+    assert [e for e in gateway.calls if e["op"] == "patch"][-1]["validators"] == []
     assert recorder.submit("send", {})["is_accepted"] is True
 
 
-def test_a_dropped_container_drops_the_validators_of_its_inputs(monkeypatch):
+def test_a_dropped_container_drops_the_validators_of_its_inputs(open_gateway):
     # Live apps D4b: a container takes its validated inputs with it. An input that
     # comes back with the same id is not judged by the old validator.
-    recorder = vis._LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", recorder.live)
-    handle = vis.attachments.create(
-        vis.ui.app(
-            "Ports", vis.ui.button("send", label="Send", action="submit"), key="p"
-        ),
+    gateway = open_gateway()
+    recorder = gateway.engine
+    handle = gateway.attach(
+        ui.app("Ports", ui.button("send", label="Send", action="submit"), key="p"),
         on_event=lambda event: None,
     )
     handle.add(
-        vis.ui.flex(
+        ui.flex(
             "net",
-            vis.ui.plaintext("port", label="Port", validate=digits),
-            vis.ui.flex(
-                "deep", vis.ui.plaintext("host", label="Host", validate=digits)
-            ),
+            ui.plaintext("port", label="Port", validate=digits),
+            ui.flex("deep", ui.plaintext("host", label="Host", validate=digits)),
         )
     )
-    patches = lambda: [e for e in recorder.said if e["op"] == "patch"]  # noqa: E731
-    assert patches()[-1]["validators"] == ["host", "port"]
+    patches = lambda: [e for e in gateway.calls if e["op"] == "patch"]  # noqa: E731
+    assert set(patches()[-1]["validators"]) == {"host", "port"}
     handle.drop("net")
     assert patches()[-1]["validators"] == []
     assert "port" not in handle and "host" not in handle
-    handle.add(vis.ui.plaintext("port", label="Port"))
-    handle.add(vis.ui.plaintext("zip", label="Zip", validate=digits))
+    handle.add(ui.plaintext("port", label="Port"))
+    handle.add(ui.plaintext("zip", label="Zip", validate=digits))
     assert patches()[-1]["validators"] == ["zip"]
     assert recorder.submit("send", {"port": "abc"})["is_accepted"] is True
 
 
-def test_the_door_opens_an_app_again_with_its_current_validators(monkeypatch):
-    monkeypatch.setattr(vis.time, "sleep", lambda s, nap=time.sleep: nap(0.001))
-    gateway = RestartingGateway()
-    handle = Session(gateway, "s-1").views.attach(
-        app(), owner="bot", on_event=lambda e: None
-    )
-    handle.add(vis.ui.plaintext("port", label="Port", validate=digits))
+def test_the_door_opens_an_app_again_with_its_current_validators(
+    monkeypatch, open_gateway
+):
+    gateway = open_gateway(RestartingGateway)
+    handle = gateway.attach(app(), owner="bot", on_event=lambda e: None)
+    handle.add(ui.plaintext("port", label="Port", validate=digits))
     assert gateway.envelopes("patch")[-1]["validators"] == ["port"]
     gateway.restart()
     assert wait_for(lambda: len(gateway.envelopes("open")) == 2)
@@ -740,15 +856,15 @@ def test_the_door_opens_an_app_again_with_its_current_validators(monkeypatch):
     handle.close()
 
 
-def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch):
+def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch, open_gateway):
     # Live apps D7: the SDK refuses a bad shortcut list before the host does.
-    r = vis.ui.app.shortcut("r", "refresh")
+    r = ui.app.shortcut("r", "refresh")
     with pytest.raises(ValueError, match="given twice"):
-        vis.ui.app("A", vis.ui.button("go", label="Go"), shortcuts=[r, r])
-    many = [vis.ui.app.shortcut(chr(ord("a") + i % 26) * 1, "x") for i in range(26)]
-    many += [vis.ui.app.shortcut(k, "x") for k in "0123456"]
+        ui.app("A", ui.button("go", label="Go"), shortcuts=[r, r])
+    many = [ui.app.shortcut(chr(ord("a") + i % 26) * 1, "x") for i in range(26)]
+    many += [ui.app.shortcut(k, "x") for k in "0123456"]
     with pytest.raises(ValueError, match="at most 32"):
-        vis.ui.app("A", vis.ui.button("go", label="Go"), shortcuts=many)
+        ui.app("A", ui.button("go", label="Go"), shortcuts=many)
     for bad, message in (
         ({"key": "r"}, "exactly one"),
         ({"key": "r", "action": "a", "node_id": "go"}, "exactly one"),
@@ -756,11 +872,12 @@ def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch):
         ({"key": "r", "action": "a", "when": "x"}, "no field"),
     ):
         with pytest.raises(ValueError, match=message):
-            vis.ui.app("A", vis.ui.button("go", label="Go"), shortcuts=[bad])
-        with pytest.raises(ValueError, match=message):
-            vis.views.open("A", [vis.ui.button("go", label="Go")], shortcuts=[bad])
-    gateway = Gateway()
-    handle = Session(gateway, "s-1").views.attach(app(), owner="bot")
+            ui.app("A", ui.button("go", label="Go"), shortcuts=[bad])
+        with LocalBackend() as backend, backend.bind(session_id="s-1"):
+            with pytest.raises(ValueError, match=message):
+                View.open("A", ui.button("go", label="Go"), shortcuts=[bad])
+    gateway = open_gateway()
+    handle = gateway.attach(app(), owner="bot")
     sent = len(gateway.calls)
     with pytest.raises(ValueError, match="given twice"):
         handle.set_shortcuts([r, r])
@@ -768,48 +885,43 @@ def test_shortcut_lists_fail_early_in_the_sdk(monkeypatch):
     handle.close()
 
 
-class GlobalGateway(Gateway):
-    """Answer the global app door, `POST /v1/apps`, from one engine."""
-
-    def _request(self, method, route, *, path=None, body=None, timeout=None, **_):
-        self.calls.append((method, route, path, body, timeout))
-        assert (method, route, path) == ("POST", "/v1/apps", {})
-        answer = self.engine.host_live(json.dumps(body["envelope"]))
-        return Response(json.loads(answer))
-
-
-def test_attach_app_opens_a_global_app_over_the_global_door():
+def test_attach_app_opens_a_global_app_over_the_global_door(open_gateway):
     # Global apps: an SDK program opens an app of no session through POST /v1/apps.
-    gateway = GlobalGateway()
+    gateway = open_gateway()
     seen = []
-    handle = Apps(gateway).attach(
+    handle = gateway.attach(
         app(is_persistent=False, scope="global"),
+        global_=True,
         owner="bot",
         on_event=seen.append,
     )
-    assert isinstance(handle, vis.LiveAttachment) and handle.id == "app-1"
+    assert isinstance(handle, View) and handle.id == "app-1"
     view = gateway.envelopes("open")[0]["view"]
     assert (view["scope"], view["key"], view["is_persistent"]) == (
         "global",
         "review",
         False,
     )
-    assert gateway.calls[0][3]["owner"] == "bot"
+    assert gateway.requests[2][:2] == ("POST", "/v1/apps")
     gateway.engine.press_shortcut("r")
     assert wait_for(lambda: seen)
-    assert {c[1] for c in gateway.calls} == {"/v1/apps"}
+    assert all(
+        path.startswith("/v1/apps")
+        for _, path, _, _ in gateway.requests[2:]
+        if not path.startswith("/v1/clients")
+    )
     handle.close()
 
 
-def test_attach_app_marks_a_declaration_global_and_refuses_a_session_app():
-    gateway = GlobalGateway()
-    Apps(gateway).attach(app(), owner="bot").close()
+def test_attach_app_marks_a_declaration_global_and_refuses_a_session_app(open_gateway):
+    gateway = open_gateway()
+    gateway.attach(app(), owner="bot", global_=True).close()
     assert gateway.envelopes("open")[0]["view"]["scope"] == "global"
     sent = len(gateway.calls)
     with pytest.raises(ValueError, match="key"):
-        Apps(gateway).attach(
-            vis.ui.app("Review", vis.ui.button("go", label="Go")), owner="bot"
+        gateway.attach(
+            ui.app("Review", ui.button("go", label="Go")), owner="bot", global_=True
         )
     with pytest.raises(ValueError, match="only global"):
-        Apps(gateway).attach(app(scope="session"), owner="bot")
+        gateway.attach(app(scope="session"), owner="bot", global_=True)
     assert len(gateway.calls) == sent

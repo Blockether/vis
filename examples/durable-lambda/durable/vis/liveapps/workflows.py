@@ -17,8 +17,9 @@ from collections.abc import Callable
 from concurrent.futures import wait
 from typing import Any
 
-import blockether.vis.extension as vis
-from blockether.vis.engine import GatewayClient, GatewayError, TransportError
+from blockether import vis
+from blockether.vis import Client
+from blockether.vis.errors import GatewayError, TransportError
 
 from durable.app import Api
 from durable.domain import OPEN, Refused
@@ -54,7 +55,7 @@ def done(activities: list[list[str]]) -> str:
 class Workflows(threading.Thread):
     """Open the Workflows app and serve it until the gateway stops."""
 
-    def __init__(self, api: Api, client: Callable[[], GatewayClient]) -> None:
+    def __init__(self, api: Api, client: Callable[[], Client]) -> None:
         """Keep the API and `client`, which returns the SDK client of the thread that calls it."""
         super().__init__(name="workflows-app", daemon=True)
         self.api, self.client = api, client
@@ -280,7 +281,8 @@ class Workflows(threading.Thread):
             is_persistent=False,
         )
         try:
-            app = self.client().apps.attach(app, owner="durable")
+            with self.client().bind():
+                app = vis.View.attach(app)
             watch = app.changed()
             try:
                 while True:
@@ -296,5 +298,5 @@ class Workflows(threading.Thread):
                         watch = app.changed()
             finally:
                 watch.cancel()
-        except (GatewayError, TransportError, vis.Interrupted) as failure:  # the gateway stops with the worker
+        except (GatewayError, TransportError, vis.errors.ViewClosed) as failure:  # the gateway stops with the worker
             log("the workflows app stops", repr(failure))

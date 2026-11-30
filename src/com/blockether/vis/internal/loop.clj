@@ -381,17 +381,22 @@
 (defn register-client-extensions!
   "Install application-owned declarations under the session's one-turn lock."
   [id owner payload live?]
-  (let [{:keys [environment ^java.util.concurrent.locks.ReentrantLock lock] :as entry}
-        (loop-env/ensure-env! id)]
-    (when-not (.tryLock lock)
-      (throw (ex-info "Cannot register extensions during a turn"
+  (let [{:keys [^java.util.concurrent.locks.ReentrantLock lock]} (loop-env/ensure-env! id)]
+    ;; Project startup can hold this lock before the first turn. Give it time to
+    ;; finish, but do not wait indefinitely behind an active turn.
+    (when-not (.tryLock lock 5 java.util.concurrent.TimeUnit/SECONDS)
+      (throw (ex-info "Cannot register extensions while the session is busy"
                       {:status 409 :code :client_extension_busy})))
-    (try (when-not (identical? entry (get @loop-env/cache (loop-env/cache-key id)))
-           (throw (ex-info "Session environment changed; retry registration"
-                           {:status 409 :code :client_extension_busy})))
-         (doseq [ext (client-extensions/register! id owner payload live? environment)]
-           (loop-env/install-extension! environment ext))
-         {}
+    (try (let [current (get @loop-env/cache (loop-env/cache-key id))
+               environment (:environment current)]
+           ;; A rebuild replaces the cache entry but keeps its lock. Do not install
+           ;; into an old environment, or into one protected by a different lock.
+           (when-not (identical? lock (:lock current))
+             (throw (ex-info "Session environment changed during registration"
+                             {:status 409 :code :client_extension_busy})))
+           (doseq [ext (client-extensions/register! id owner payload live? environment)]
+             (loop-env/install-extension! environment ext))
+           {})
          (finally (.unlock lock)))))
 
 (defn set-title!

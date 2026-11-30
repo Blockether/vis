@@ -1,12 +1,13 @@
 """TUI key bindings that an extension declares (live apps C3)."""
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import Extension
 
 
 def test_command_binding_spec_keeps_only_given_fields():
-    binding = vis.Keybinding("t", command="/test --fast", label="Run tests")
-    assert binding._spec() == {
+    ext = Extension("keys", description="Key bindings.")
+    ext.keybinding("t", command="/test --fast", label="Run tests")
+    assert ext.to_declaration()["keybindings"][0] == {
         "marker": "keybinding",
         "key": "t",
         "command": "/test --fast",
@@ -15,7 +16,9 @@ def test_command_binding_spec_keeps_only_given_fields():
 
 
 def test_action_binding_moves_a_tui_verb():
-    spec = vis.Keybinding("N", action="new-session", group="Session")._spec()
+    ext = Extension("keys", description="Key bindings.")
+    ext.keybinding("N", action="new-session", group="Session")
+    spec = ext.to_declaration()["keybindings"][0]
     assert spec == {
         "marker": "keybinding",
         "key": "N",
@@ -28,7 +31,9 @@ def test_run_binding_hands_its_function_to_the_host():
     def deploy(ctx):
         return None
 
-    spec = vis.Keybinding("d", run=deploy, label="Deploy", group="Release")._spec()
+    ext = Extension("keys", description="Key bindings.")
+    ext.keybinding("d", label="Deploy", group="Release")(deploy)
+    spec = ext.to_declaration()["keybindings"][0]
     assert spec == {
         "marker": "keybinding",
         "key": "d",
@@ -52,25 +57,36 @@ def test_run_binding_hands_its_function_to_the_host():
         (("t",), {"command": "/test", "label": "x" * 41}, "at most 40"),
         (("t",), {"action": "new-session", "group": "x" * 25}, "at most 24"),
         (("t",), {"run": print}, "requires label"),
-        (("t",), {"run": print, "command": "/x", "label": "X"}, "exactly one"),
+        (
+            ("t",),
+            {"run": print, "command": "/x", "label": "X"},
+            "unexpected keyword argument",
+        ),
         (("t",), {"run": "deploy", "label": "X"}, "callable"),
     ],
 )
 def test_binding_refuses_a_broken_field(args, kwargs, message):
-    with pytest.raises(ValueError, match=message):
-        vis.Keybinding(*args, **kwargs)
+    ext = Extension("keys", description="Key bindings.")
+    fields = kwargs.copy()
+    run = fields.pop("run", None)
+    with pytest.raises((TypeError, ValueError), match=message):
+        decorator = ext.keybinding(*args, **fields)
+        if decorator is not None:
+            decorator(run)
+        elif run is not None:
+            ext.keybinding(*args, **fields, run=run)
+        ext.to_declaration()
 
 
 def test_extension_carries_its_bindings_in_order():
-    first = vis.Keybinding("t", command="/test", label="Test")
-    second = vis.Keybinding("n", action="new-session")
-    extension = vis.Extension(
-        name="keys", description="Key bindings.", keybindings=[first, second]
-    )
-    assert extension.keybindings == (first, second)
-    assert [b["key"] for b in extension._spec()["keybindings"]] == ["t", "n"]
+    ext = Extension("keys", description="Key bindings.")
+    ext.keybinding("t", command="/test", label="Test")
+    ext.keybinding("n", action="new-session")
+    assert [b["key"] for b in ext.to_declaration()["keybindings"]] == ["t", "n"]
 
 
 def test_extension_refuses_a_value_that_is_no_binding():
     with pytest.raises(TypeError, match="Keybinding declarations"):
-        vis.Extension(name="keys", description="Key bindings.", keybindings=["t"])
+        Extension(
+            name="keys", description="Key bindings.", keybindings=["t"]
+        ).to_declaration()

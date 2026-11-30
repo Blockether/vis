@@ -8,57 +8,67 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 LOG = logging.getLogger(__name__)
 
 START_COLUMN = "implementing"
 DONE_COLUMN = "done"
 
-WORKSPACE = vis.Setting(
-    id="board_start_workspace",
-    label="Start works in",
-    type="enum",
-    default="worktree",
-    choices=("worktree", "branch", "folder"),
-    description="Where a started issue works: a new git worktree beside the project, "
-    "a new branch in the project folder, or the project folder as it is.",
-)
-ASSIGNEE = vis.Setting(
-    id="board_start_assignee",
-    label="Start gives the issue to",
-    type="enum",
-    default="agent",
-    choices=("agent", "person"),
-    description="agent: a Vis session implements the issue and moves it to "
-    "Verification. person: the issue keeps its assignee and no session starts.",
-)
-SYNC = vis.Setting(
-    id="board_sync",
-    label="Sync started issues with",
-    type="enum",
-    default="off",
-    choices=("off", "github", "linear"),
-    description="Start makes an issue in GitHub or Linear, and Done closes it.",
-)
-LINEAR_TEAM = vis.Setting(
-    id="board_linear_team",
-    label="Linear team key",
-    type="string",
-    default="",
-    parent="board_sync",
-    description="The key of the Linear team of new issues, for example ENG.",
-)
-LINEAR_KEY = vis.Setting(
-    id="board_linear_api_key",
-    label="Linear API key",
-    type="string",
-    default="",
-    is_secret=True,
-    parent="board_sync",
-    description="A personal API key from the Linear security settings.",
-)
-SETTINGS = (WORKSPACE, ASSIGNEE, SYNC, LINEAR_TEAM, LINEAR_KEY)
+
+def settings(declare):
+    """Register the board settings, or make their read handles."""
+    WORKSPACE = declare(
+        "board_start_workspace",
+        label="Start works in",
+        type="enum",
+        default="worktree",
+        choices=("worktree", "branch", "folder"),
+        description="Where a started issue works: a new git worktree beside the project, "
+        "a new branch in the project folder, or the project folder as it is.",
+    )
+    ASSIGNEE = declare(
+        "board_start_assignee",
+        label="Start gives the issue to",
+        type="enum",
+        default="agent",
+        choices=("agent", "person"),
+        description="agent: a Vis session implements the issue and moves it to "
+        "Verification. person: the issue keeps its assignee and no session starts.",
+    )
+    SYNC = declare(
+        "board_sync",
+        label="Sync started issues with",
+        type="enum",
+        default="off",
+        choices=("off", "github", "linear"),
+        description="Start makes an issue in GitHub or Linear, and Done closes it.",
+    )
+    LINEAR_TEAM = declare(
+        "board_linear_team",
+        label="Linear team key",
+        type="string",
+        default="",
+        parent="board_sync",
+        description="The key of the Linear team of new issues, for example ENG.",
+    )
+    LINEAR_KEY = declare(
+        "board_linear_api_key",
+        label="Linear API key",
+        type="string",
+        default="",
+        is_secret=True,
+        parent="board_sync",
+        description="A personal API key from the Linear security settings.",
+    )
+    return WORKSPACE, ASSIGNEE, SYNC, LINEAR_TEAM, LINEAR_KEY
+
+
+def _setting(name, *, default, **_):
+    return vis.Setting("vis-board", name, default)
+
+
+WORKSPACE, ASSIGNEE, SYNC, LINEAR_TEAM, LINEAR_KEY = settings(_setting)
 
 AGENT = vis.ui.board.person("vis-agent", "Vis agent", color="#7c3aed")
 
@@ -77,11 +87,11 @@ class Plan:
 def plan():
     """Read the Start choices. Call it in an extension callback."""
     return Plan(
-        WORKSPACE.value(),
-        ASSIGNEE.value(),
-        SYNC.value(),
-        LINEAR_TEAM.value().strip(),
-        LINEAR_KEY.value().strip(),
+        WORKSPACE.get(),
+        ASSIGNEE.get(),
+        SYNC.get(),
+        LINEAR_TEAM.get().strip(),
+        LINEAR_KEY.get().strip(),
     )
 
 
@@ -306,10 +316,10 @@ def start(store, issue_id, plan, *, sessions=None, log=LOG.warning):
     if not is_agent:
         _record(store, issue_id, record)
         return record
-    sessions = sessions or vis.sessions
+    sessions = sessions or vis.Session
     request = brief(issue, record)
     if record.get("session"):
-        session = sessions.handle(record["session"])
+        session = sessions.get(record["session"])
         request = "The issue is back in Implementing. Continue the work.\n\n" + request
     else:
         session = sessions.create(

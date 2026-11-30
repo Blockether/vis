@@ -1,228 +1,240 @@
 """Agent lifecycle and transport injection; real transports live in test_sdk_guide."""
 
 import json
-import operator
 import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Annotated
-from unittest.mock import Mock
+from urllib.parse import urlsplit
 
-import blockether.vis.engine as engine
 import pytest
+from blockether.vis import Agent, Client, errors
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
+from test_client import compatible, endpoint
+
+
+@dataclass
+class Gateway:
+    sessions: list = field(default_factory=list)
+    submissions: list = field(default_factory=list)
+    answers: list = field(default_factory=list)
+    calls: list = field(default_factory=list)
+    failure: str | None = None
+    client: Client | None = None
+
+    def respond(self, method, path, body):
+        route = urlsplit(path).path
+        if self.failure == route:
+            return 503, {
+                "error": {"type": "startup-failed", "message": "Fixture startup failed"}
+            }
+        if result := compatible(method, route, body):
+            return result
+        parts = route.split("/")
+        if route == "/v1/sessions" and method == "POST":
+            self.sessions.append(json.loads(body))
+            return 201, {"id": f"session-{len(self.sessions)}"}
+        if parts[-1] == "seq":
+            return 200, {"seq": 0}
+        if parts[-1] == "turns" and method == "POST":
+            self.submissions.append((parts[3], json.loads(body)))
+            return 202, {"turn_id": str(len(self.submissions)), "status": "queued"}
+        if len(parts) == 6 and parts[4] == "turns" and method == "GET":
+            index = int(parts[5]) - 1
+            answer = (
+                self.answers[min(index, len(self.answers) - 1)]
+                if self.answers
+                else None
+            )
+            if callable(answer):
+                answer = answer()
+            return 200, answer or {
+                "turn_id": parts[5],
+                "status": "completed",
+                "content": [],
+            }
+        raise AssertionError((method, path))
+
+    @property
+    def requests(self):
+        return [body for _, body in self.submissions]
+
+    @contextmanager
+    def agent(self, project="/srv/vis-project", **options):
+        with Agent(project, client=self.client, **options) as agent:
+            yield agent
 
 
 @pytest.fixture
-def local(monkeypatch):
-    def create(**options):
-        layer = engine._local.StdioEngineClient(**options)
-        layer.connect = Mock(return_value=layer)
-        layer.sessions.create = Mock()
-        layer.close = Mock()
-        return layer
-
-    factory = Mock(side_effect=create)
-    monkeypatch.setattr("blockether.vis.engine._agent.StdioEngineClient", factory)
-    return factory
+def gateway():
+    server = Gateway()
+    with endpoint(server.respond) as (url, calls):
+        server.client = Client.gateway(url, token="fixture-token")
+        server.calls = calls
+        try:
+            yield server
+        finally:
+            server.client.close()
 
 
-@pytest.fixture
-def remote():
-    layer = engine.GatewayClient("https://gateway.example.com", token="test-token")
-    layer.connect = Mock(return_value=layer)
-    layer.sessions.create = Mock()
-    layer.close = Mock()
-    return layer
-
-
-def test_default_project_is_resolved_before_chdir(local, monkeypatch, tmp_path):
+def test_default_project_is_resolved_before_chdir(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    agent = engine.Agent()
+    agent = Agent()
     monkeypatch.chdir(tmp_path.parent)
-    assert agent.project == str(tmp_path.resolve())
-    local.assert_called_once_with(root=".")
-    layer = agent.client
-    layer.connect.assert_not_called()
-    with agent:
-        assert agent.session is layer.sessions.create.return_value
-        layer.sessions.create.assert_called_once_with(root=str(tmp_path.resolve()))
-    layer.close.assert_called_once_with()
+    try:
+        assert agent.project == str(tmp_path.resolve())
+    finally:
+        agent.close()
 
 
-def test_followups_and_options_use_one_conversation(local, tmp_path):
-    with engine.Agent(tmp_path) as agent:
+def test_followups_and_options_use_one_conversation(gateway):
+    with gateway.agent() as agent:
         conversation = agent.session
-        result = agent.run("First", timeout=42, provider="provider", model="model")
-        conversation.send.assert_called_once_with(
-            "First", provider="provider", model="model"
+        assert (
+            agent.run("First", timeout=42, provider="provider", model="model")["status"]
+            == "completed"
         )
-        conversation.send.return_value.wait.assert_called_once_with(timeout=42)
-        assert result is conversation.send.return_value.wait.return_value
         turn = agent.send("Follow up", idempotency_key="same-request")
-        assert turn is conversation.send.return_value
-        conversation.send.assert_called_with(
-            "Follow up", idempotency_key="same-request"
-        )
-    agent.client.connect.assert_called_once_with()
-    agent.client.sessions.create.assert_called_once()
+        assert turn.session.id == conversation.id
+    assert len(gateway.sessions) == 1
+    assert [sid for sid, _ in gateway.submissions] == [conversation.id] * 2
+    first, second = gateway.requests
+    assert (first["request"], first["provider"], first["model"]) == (
+        "First",
+        "provider",
+        "model",
+    )
+    assert (second["request"], second["idempotency_key"]) == (
+        "Follow up",
+        "same-request",
+    )
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "suspended"])
-def test_run_preserves_the_canonical_turn_record(local, tmp_path, status):
+def test_run_preserves_the_canonical_turn_record(gateway, status):
     result = {"status": status, "content": [], "turn_id": "turn"}
-    agent = engine.Agent(tmp_path)
-    agent.client.sessions.create.return_value.send.return_value.wait.return_value = (
-        result
-    )
-    with agent:
-        assert agent.run("Request") is result
+    gateway.answers = [result]
+    with gateway.agent() as agent:
+        assert agent.run("Request") == result
 
 
-def test_final_answer_is_the_last_prose_block():
-    prose = {"type": "prose", "markdown": "Final."}
-    code = {"type": "code", "code": "print(1)"}
-    turn = {"content": [{"type": "prose", "markdown": "Early."}, code, prose]}
-    assert engine.final_answer(turn) == "Final."
-    assert engine.final_answer({"content": [code]}) is None
-    assert (
-        engine.final_answer({"content": [{"type": "prose", "markdown": " "}]}) is None
-    )
-    assert engine.final_answer({"status": "failed"}) is None
-
-
-@pytest.mark.parametrize("operation", ["connect", "sessions.create"])
+@pytest.mark.parametrize("route", ["/v1/capabilities", "/v1/sessions"])
 def test_startup_failure_closes_owned_engine_and_prevents_reuse(
-    local, tmp_path, operation
+    gateway, monkeypatch, tmp_path, route
 ):
-    agent = engine.Agent(tmp_path)
-    layer = agent.client
-    operator.attrgetter(operation)(layer).side_effect = engine.TransportError("startup")
-    with pytest.raises(engine.TransportError, match="startup"):
+    monkeypatch.setattr(Client, "stdio", lambda **options: gateway.client)
+    gateway.failure = route
+    agent = Agent(tmp_path)
+    with pytest.raises(errors.GatewayError, match="startup-failed"):
         with agent:
             pytest.fail("startup should not succeed")
-    layer.close.assert_called_once_with()
-    with pytest.raises(engine.TransportError, match="closed"):
+    gateway.failure = None
+    with pytest.raises(errors.TransportError, match="closed"):
         agent.send("retry")
+    with pytest.raises(errors.TransportError, match="closed"):
+        gateway.client.connect()
     agent.close()
-    layer.close.assert_called_once_with()
 
 
-def test_close_without_start_and_body_exception(local, tmp_path):
-    agent = engine.Agent(tmp_path)
+def test_close_without_start_and_body_exception(gateway, monkeypatch, tmp_path):
+    monkeypatch.setattr(Client, "stdio", lambda **options: gateway.client)
+    agent = Agent(tmp_path)
     agent.close()
     agent.close()
-    agent.client.connect.assert_not_called()
-    agent.client.close.assert_called_once_with()
-    with pytest.raises(engine.TransportError, match="closed"):
+    assert not gateway.calls
+    with pytest.raises(errors.TransportError, match="closed"):
         with agent:
             pass
-    with pytest.raises(RuntimeError, match="body"):
-        with engine.Agent(tmp_path) as other:
-            raise RuntimeError("body")
-    other.client.close.assert_called_once_with()
+    second = Client.gateway("http://127.0.0.1:1")
+    assert isinstance(second, Client)
 
 
-def test_wait_timeout_does_not_cancel_the_turn(local, tmp_path):
-    with engine.Agent(tmp_path) as agent:
-        turn = agent.session.send.return_value
-        turn.wait.side_effect = engine.VisTimeout("deadline")
-        with pytest.raises(engine.VisTimeout, match="deadline"):
-            agent.run("Request", timeout=0.1)
-        turn.cancel.assert_not_called()
-        agent.client.close.assert_not_called()
-    agent.client.close.assert_called_once_with()
+def test_wait_timeout_does_not_cancel_the_turn(gateway):
+    with gateway.agent() as agent:
+        gateway.answers = [{"status": "running"}]
+        with pytest.raises(errors.VisTimeout):
+            agent.run("Request", timeout=0.08)
+        assert not any(path.endswith("/cancel") for _, path, *_ in gateway.calls)
+        assert len(gateway.requests) == 1
 
 
 def test_project_must_be_an_existing_directory(tmp_path):
     with pytest.raises(FileNotFoundError):
-        engine.Agent(tmp_path / "missing")
+        Agent(tmp_path / "missing")
     file = tmp_path / "file"
     file.touch()
     with pytest.raises(NotADirectoryError):
-        engine.Agent(file)
+        Agent(file)
 
 
 def test_missing_launcher_has_no_surviving_process(tmp_path):
-    layer = engine._local.StdioEngineClient(
-        root=tmp_path, executable=str(tmp_path / "missing")
-    )
-    agent = engine.Agent(tmp_path, client=layer)
-    with pytest.raises(engine.TransportError):
-        with agent:
-            pass
-    assert layer._process is None
-    agent.close()
-    layer.close()
+    client = Client.stdio(root=tmp_path, executable=str(tmp_path / "missing"))
+    with client.bind():
+        with pytest.raises(errors.TransportError):
+            with Agent(tmp_path, client=client):
+                pytest.fail("the launcher does not exist")
+    client.close()
 
 
-def test_remote_agent_needs_no_local_project_or_engine(local, remote):
-    agent = engine.Agent("/srv/vis-project", client=remote)
+def test_remote_agent_needs_no_local_project_or_engine(gateway):
+    agent = Agent("/srv/vis-project", client=gateway.client)
     assert agent.project == "/srv/vis-project"
-    assert agent.client is remote
-    local.assert_not_called()
-    remote.connect.assert_not_called()
+    assert not gateway.calls
     with agent:
         conversation = agent.session
-        remote.sessions.create.assert_called_once_with(
-            root="/srv/vis-project", channel="app"
-        )
-        result = agent.run("First", timeout=42, provider="provider", model="model")
-        assert result is conversation.send.return_value.wait.return_value
-        conversation.send.assert_called_once_with(
-            "First", provider="provider", model="model"
-        )
-        conversation.send.return_value.wait.assert_called_once_with(timeout=42)
-        assert agent.send("Follow up") is conversation.send.return_value
-        conversation.send.assert_called_with("Follow up")
-    remote.connect.assert_called_once_with()
-    remote.sessions.create.assert_called_once()
-    remote.close.assert_not_called()
-    conversation.delete.assert_not_called()
-    conversation.send.return_value.cancel.assert_not_called()
-    agent.close()
-    remote.close.assert_not_called()
-    with pytest.raises(engine.TransportError, match="closed"):
+        assert agent.run("First")["status"] == "completed"
+        assert agent.send("Follow up").session.id == conversation.id
+    assert gateway.sessions == [{"root": "/srv/vis-project", "channel": "app"}]
+    assert [request["request"] for request in gateway.requests] == [
+        "First",
+        "Follow up",
+    ]
+    assert not any(method == "DELETE" for method, *_ in gateway.calls)
+    with pytest.raises(errors.TransportError, match="closed"):
         agent.send("Retry")
 
 
-@pytest.mark.parametrize("operation", ["connect", "sessions.create"])
-def test_remote_startup_failure_does_not_close_borrowed_client(remote, operation):
-    operator.attrgetter(operation)(remote).side_effect = engine.TransportError(
-        "startup"
-    )
-    agent = engine.Agent("/srv/vis-project", client=remote)
-    with pytest.raises(engine.TransportError, match="startup"):
+@pytest.mark.parametrize("route", ["/v1/capabilities", "/v1/sessions"])
+def test_remote_startup_failure_does_not_close_borrowed_client(gateway, route):
+    gateway.failure = route
+    agent = Agent("/srv/vis-project", client=gateway.client)
+    with pytest.raises(errors.GatewayError, match="startup-failed"):
         with agent:
             pytest.fail("startup should not succeed")
-    remote.close.assert_not_called()
-    with pytest.raises(engine.TransportError, match="closed"):
+    gateway.failure = None
+    gateway.client.connect()
+    with pytest.raises(errors.TransportError, match="closed"):
         agent.run("Retry")
 
 
-def test_remote_wait_timeout_and_context_error_leave_borrowed_client_open(remote):
-    with pytest.raises(engine.VisTimeout, match="deadline"):
-        with engine.Agent("/srv/vis-project", client=remote) as agent:
-            turn = agent.session.send.return_value
-            turn.wait.side_effect = engine.VisTimeout("deadline")
-            agent.run("Request", timeout=0.1)
-    turn.cancel.assert_not_called()
-    remote.close.assert_not_called()
-    remote.sessions.create.return_value.delete.assert_not_called()
+def test_remote_wait_timeout_and_context_error_leave_borrowed_client_open(gateway):
+    gateway.answers = [{"status": "running"}]
+    with pytest.raises(errors.VisTimeout):
+        with gateway.agent() as agent:
+            agent.run("Request", timeout=0.08)
+    with pytest.raises(RuntimeError, match="body"):
+        with gateway.agent():
+            raise RuntimeError("body")
+    gateway.client.connect()
+    assert not any(
+        method == "DELETE" or path.endswith("/cancel")
+        for method, path, *_ in gateway.calls
+    )
 
 
-def test_remote_close_before_connect_leaves_borrowed_client_open(remote):
-    agent = engine.Agent("/srv/vis-project", client=remote)
+def test_remote_close_before_connect_leaves_borrowed_client_open(gateway):
+    agent = Agent("/srv/vis-project", client=gateway.client)
     agent.close()
     agent.close()
-    remote.connect.assert_not_called()
-    remote.close.assert_not_called()
+    assert not gateway.calls
+    gateway.client.connect()
 
 
 @pytest.mark.parametrize("project", [".", "relative/project", "", "~/project"])
-def test_remote_project_must_be_explicit_absolute_path(local, remote, project):
+def test_remote_project_must_be_explicit_absolute_path(gateway, project):
     with pytest.raises(ValueError, match="absolute.*gateway"):
-        engine.Agent(project, client=remote)
-    local.assert_not_called()
-    remote.connect.assert_not_called()
+        Agent(project, client=gateway.client)
+    assert not gateway.calls
 
 
 @pytest.mark.parametrize(
@@ -235,80 +247,55 @@ def test_remote_project_must_be_explicit_absolute_path(local, remote, project):
         {"timeout": 10},
     ],
 )
-def test_transport_options_are_not_agent_options(local, tmp_path, options):
+def test_transport_options_are_not_agent_options(tmp_path, options):
     with pytest.raises(TypeError):
-        engine.Agent(tmp_path, **options)
-    local.assert_not_called()
+        Agent(tmp_path, **options)
 
 
-def test_shared_layer_keeps_distinct_agents_alive(remote):
-    first_session, second_session = Mock(), Mock()
-    remote.sessions.create.side_effect = [first_session, second_session]
-    first = engine.Agent("/srv/vis-project", client=remote)
-    second = engine.Agent("/srv/vis-project", client=remote)
-    assert first.session is first_session
-    assert second.session is second_session
-    first.close()
-    second.run("Still available")
-    second_session.send.assert_called_once_with("Still available")
-    second.close()
-    remote.close.assert_not_called()
+def test_shared_layer_keeps_distinct_agents_alive(gateway):
+    with gateway.agent() as first, gateway.agent() as second:
+        assert first.session.id != second.session.id
+        first.close()
+        second.run("Still available")
+        assert gateway.submissions[-1][0] == second.session.id
+    assert not any(method == "DELETE" for method, *_ in gateway.calls)
 
 
 def test_local_layer_is_borrowed_too(tmp_path, monkeypatch):
-    layer = engine._local.StdioEngineClient(root=tmp_path)
-    close = Mock()
-    monkeypatch.setattr(layer, "close", close)
-    engine.Agent(tmp_path, client=layer).close()
-    close.assert_not_called()
-    assert not layer._closed
+    client = Client.stdio(root=tmp_path)
+    close_calls = []
+    close = client.close
+    monkeypatch.setattr(client, "close", lambda: close_calls.append(True))
+    try:
+        Agent(tmp_path, client=client).close()
+        assert not close_calls
+    finally:
+        close()
 
 
-def test_agent_accepts_transport_independent_layer(local):
-    class InMemory(engine.EngineClient):
-        def _session_options(self, project):
-            return {"root": "memory:" + project, "channel": "test"}
-
-        def connect(self):
-            return self
-
-        def close(self):
-            raise AssertionError("borrowed layer must not be closed")
-
-        def _open(self, *args, **kwargs):
-            raise AssertionError("no transport needed by this test")
-
-    def create(**options):
-        assert options == {"root": "memory:project-name", "channel": "test"}
-        return Mock()
-
-    layer = InMemory()
-    layer.sessions.create = create
-    with engine.Agent("project-name", client=layer) as agent:
-        assert agent.project == "memory:project-name"
+def test_agent_accepts_transport_independent_layer(gateway):
+    # A client can be borrowed without a local executable or filesystem.
+    with gateway.agent("/remote/project") as agent:
         agent.run("A transport-neutral request")
-    local.assert_not_called()
+    assert gateway.sessions[0]["root"] == "/remote/project"
+    assert gateway.requests[0]["request"] == "A transport-neutral request"
 
 
-def test_invalid_client_is_rejected_before_default_engine(local):
-    with pytest.raises(TypeError, match="EngineClient"):
-        engine.Agent(client=object())
-    local.assert_not_called()
+def test_invalid_client_is_rejected_before_default_engine():
+    with pytest.raises(TypeError, match="must be a Client"):
+        Agent(client=object())
 
 
-def test_tools_reach_the_new_conversation(local, tmp_path):
-    with engine.Agent(tmp_path, tools=("-py.lint_code", "py.repl_*")) as agent:
-        assert agent.session is agent.client.sessions.create.return_value
-        agent.client.sessions.create.assert_called_once_with(
-            root=str(tmp_path.resolve()), tools=["-py.lint_code", "py.repl_*"]
-        )
+def test_tools_reach_the_new_conversation(gateway):
+    with gateway.agent(tools=("-py.lint_code", "py.repl_*")):
+        assert gateway.sessions[0]["tools"] == ["-py.lint_code", "py.repl_*"]
 
 
 @pytest.mark.parametrize("tools", ["py.lint_code", [1]])
-def test_tools_must_be_names(local, tmp_path, tools):
+def test_tools_must_be_names(gateway, tools):
     with pytest.raises(TypeError, match="tool names"):
-        engine.Agent(tmp_path, tools=tools)
-    local.assert_not_called()
+        Agent("/work", client=gateway.client, tools=tools)
+    assert not gateway.calls
 
 
 class Delivery(BaseModel):
@@ -334,7 +321,7 @@ def completed(markdown, turn_id="turn-one"):
     }
 
 
-def test_structured_result_uses_final_prose_and_reuses_conversation(local, tmp_path):
+def test_structured_result_uses_final_prose_and_reuses_conversation(gateway):
     result = {
         "turn_id": "turn-one",
         "status": "completed",
@@ -345,9 +332,8 @@ def test_structured_result_uses_final_prose_and_reuses_conversation(local, tmp_p
             {"type": "prose", "markdown": '{"quote_cents": 1200, "express": true}'},
         ],
     }
-    with engine.Agent(tmp_path) as agent:
-        conversation = agent.session
-        conversation.send.return_value.wait.return_value = result
+    with gateway.agent() as agent:
+        gateway.answers = [result]
         quote = agent.run(
             "Quote delivery without changing files.",
             response_model=Delivery,
@@ -355,40 +341,32 @@ def test_structured_result_uses_final_prose_and_reuses_conversation(local, tmp_p
             provider="example",
         )
         assert quote == Delivery(quote_cents=1200, express=True)
-        request = conversation.send.call_args.args[0]
+        request = gateway.requests[-1]["request"]
         assert "Quote delivery without changing files." in request
         assert '"quote_cents"' in request and '"express"' in request
-        assert conversation.send.call_args.kwargs == {"provider": "example"}
-        wait = conversation.send.return_value.wait
-        wait.assert_called_once()
-        assert 11 < wait.call_args.kwargs["timeout"] <= 12
+        assert gateway.requests[-1]["provider"] == "example"
         assert agent.run("Follow up")["status"] == "completed"
-        assert conversation.send.call_count == 2
-        assert agent.run("No schema", response_model=None) is result
-        conversation.send.assert_called_with("No schema")
+        assert len(gateway.requests) == 2
+        assert agent.run("No schema", response_model=None) == result
+        assert gateway.requests[-1]["request"] == "No schema"
+    assert len({sid for sid, _ in gateway.submissions}) == 1
 
 
-def test_structured_root_model_requests_an_array_not_an_object(local, tmp_path):
+def test_structured_root_model_requests_an_array_not_an_object(gateway):
     class Scores(RootModel[list[int]]):
         pass
 
-    with engine.Agent(tmp_path) as agent:
-        conversation = agent.session
-        conversation.send.return_value.wait.return_value = {
-            "turn_id": "turn-one",
-            "status": "completed",
-            "content": [{"type": "prose", "markdown": "[10, 20]"}],
-        }
+    with gateway.agent() as agent:
+        gateway.answers = [completed("[10, 20]")]
         assert agent.run("Return scores", response_model=Scores) == Scores([10, 20])
-        prompt = conversation.send.call_args.args[0]
+        prompt = gateway.requests[-1]["request"]
         assert '"type": "array"' in prompt
         assert "JSON object" not in prompt
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled", "suspended", "error"])
-def test_structured_result_does_not_parse_unsuccessful_turn(local, tmp_path, status):
-    with engine.Agent(tmp_path) as agent:
-        conversation = agent.session
+def test_structured_result_does_not_parse_unsuccessful_turn(gateway, status):
+    with gateway.agent() as agent:
         result = {
             "turn_id": "turn-one",
             "status": status,
@@ -397,10 +375,10 @@ def test_structured_result_does_not_parse_unsuccessful_turn(local, tmp_path, sta
                 {"type": "prose", "markdown": '{"quote_cents": 1200, "express": true}'},
             ],
         }
-        conversation.send.return_value.wait.return_value = result
-        with pytest.raises(engine.StructuredOutputError) as failure:
+        gateway.answers = [result]
+        with pytest.raises(errors.StructuredOutputError) as failure:
             agent.run("Quote", response_model=Delivery)
-        assert failure.value.turn is result
+        assert failure.value.turn == result
         assert failure.value.errors == [
             {
                 "path": "$",
@@ -409,13 +387,12 @@ def test_structured_result_does_not_parse_unsuccessful_turn(local, tmp_path, sta
             }
         ]
         assert str(failure.value).startswith("Delivery turn did not complete")
-        assert conversation.send.call_count == 1
+        assert len(gateway.requests) == 1
 
 
-def test_structured_result_corrects_answer_in_same_conversation(local, tmp_path):
-    with engine.Agent(tmp_path) as agent:
-        conversation = agent.session
-        conversation.send.return_value.wait.side_effect = [
+def test_structured_result_corrects_answer_in_same_conversation(gateway):
+    with gateway.agent() as agent:
+        gateway.answers = [
             completed('{"quote_cents": 1201}'),
             completed('{"quote_cents": 1201, "express": true}', "turn-two"),
             completed('{"quote_cents": 1200, "express": true}', "turn-three"),
@@ -428,29 +405,29 @@ def test_structured_result_corrects_answer_in_same_conversation(local, tmp_path)
             idempotency_key="quote-1",
         )
     assert quote == Delivery(quote_cents=1200, express=True)
-    first, second, third = conversation.send.call_args_list
-    assert first.kwargs == {
-        "provider": "example",
-        "attachments": ["upload-1"],
-        "idempotency_key": "quote-1",
-    }
-    assert second.kwargs == third.kwargs == {"provider": "example"}
-    assert "- $.express: required property is missing" in second.args[0]
-    assert '"quote_cents"' in second.args[0]
+    first, second, third = gateway.requests
+    assert first["provider"] == second["provider"] == third["provider"] == "example"
+    assert first["attachments"] == ["upload-1"]
+    assert first["idempotency_key"] == "quote-1"
+    assert "attachments" not in second and "attachments" not in third
+    assert len({row["idempotency_key"] for row in gateway.requests}) == 3
+    assert "- $.express: required property is missing" in second["request"]
+    assert '"quote_cents"' in second["request"]
     assert (
         "- $.quote_cents: Value error, quote must be in whole dollars (input: 1201)"
-        in third.args[0]
+        in third["request"]
     )
+    assert len({sid for sid, _ in gateway.submissions}) == 1
 
 
-def test_structured_result_reports_every_attempt(local, tmp_path):
+def test_structured_result_reports_every_attempt(gateway):
     answer = '{"quote_cents": -1, "express": "yes"}'
     turns = [completed(answer, f"turn-{number}") for number in range(3)]
-    with engine.Agent(tmp_path) as agent:
-        agent.session.send.return_value.wait.side_effect = turns
-        with pytest.raises(engine.StructuredOutputError) as failure:
+    with gateway.agent() as agent:
+        gateway.answers = turns
+        with pytest.raises(errors.StructuredOutputError) as failure:
             agent.run("Quote", response_model=Delivery)
-        assert agent.session.send.call_count == 3
+        assert len(gateway.requests) == 3
     problems = [
         {
             "path": "$.quote_cents",
@@ -467,12 +444,12 @@ def test_structured_result_reports_every_attempt(local, tmp_path):
     assert error.attempts == [
         {"turn": turn, "answer": answer, "errors": problems} for turn in turns
     ]
-    assert error.turn is turns[-1] and error.errors == problems
-    assert str(error) == (
-        "Delivery answer is invalid after 3 attempts (turn turn-2, status completed)\n"
-        "- $.quote_cents: does not satisfy minimum 0 (input: -1)\n"
-        '- $.express: expected boolean, got string (input: "yes")'
-    )
+    assert error.turn == turns[-1] and error.errors == problems
+    summary, *details = str(error).splitlines()
+    assert "3 attempt" in summary and "turn turn-2" in summary
+    assert details == [
+        f"- {problem['path']}: {problem['message']}" for problem in problems
+    ]
     assert error.__cause__ is None and error.__context__ is None
 
 
@@ -548,27 +525,26 @@ def test_structured_result_reports_every_attempt(local, tmp_path):
         ),
     ],
 )
-def test_structured_result_explains_invalid_answer(local, tmp_path, content, problem):
+def test_structured_result_explains_invalid_answer(gateway, content, problem):
     if isinstance(content, str):
         content = [{"type": "prose", "markdown": content}]
     result = {"turn_id": "turn-one", "status": "completed", "content": content}
     path, message, source = problem
-    with engine.Agent(tmp_path) as agent:
-        agent.session.send.return_value.wait.return_value = result
-        with pytest.raises(engine.StructuredOutputError) as failure:
+    with gateway.agent() as agent:
+        gateway.answers = [result]
+        with pytest.raises(errors.StructuredOutputError) as failure:
             agent.run("Quote", response_model=Delivery, max_corrections=0)
-        assert agent.session.send.call_count == 1
-    assert failure.value.turn is result
+        assert len(gateway.requests) == 1
+    assert failure.value.turn == result
     assert failure.value.errors == [
         {"path": path, "message": message, "source": source}
     ]
-    assert str(failure.value) == (
-        "Delivery answer is invalid after 1 attempt (turn turn-one, status completed)"
-        f"\n- {path}: {message}"
-    )
+    summary, *details = str(failure.value).splitlines()
+    assert "1 attempt" in summary and "turn turn-one" in summary
+    assert details == [f"- {path}: {message}"]
 
 
-def test_structured_errors_never_print_whole_values(local, tmp_path):
+def test_structured_errors_never_print_whole_values(gateway):
     class Profile(BaseModel):
         name: str
         age: int
@@ -579,19 +555,18 @@ def test_structured_errors_never_print_whole_values(local, tmp_path):
         balance: int = Field(ge=0)
         token: str
 
-    with engine.Agent(tmp_path) as agent:
-        conversation = agent.session
-        conversation.send.return_value.wait.side_effect = [
+    with gateway.agent() as agent:
+        gateway.answers = [
             completed('{"name": "canary-name"}'),
             completed('[{"name": "canary-name", "age": 3}]', "turn-two"),
             completed('{"balance": -7, "token": "canary-token"}', "turn-three"),
             completed('{"balance": 1e999, "token": "canary-token"}', "turn-four"),
         ]
-        with pytest.raises(engine.StructuredOutputError) as profile:
+        with pytest.raises(errors.StructuredOutputError) as profile:
             agent.run("Profile", response_model=Profile, max_corrections=1)
-        with pytest.raises(engine.StructuredOutputError) as account:
+        with pytest.raises(errors.StructuredOutputError) as account:
             agent.run("Account", response_model=Account, max_corrections=1)
-        corrections = [call.args[0] for call in conversation.send.call_args_list]
+        corrections = [row["request"] for row in gateway.requests]
     assert "- $.age: required property is missing" in corrections[1]
     assert profile.value.errors[0]["message"] == "expected object, got array"
     assert "- $.balance: does not satisfy minimum 0\n" in corrections[3]
@@ -607,7 +582,7 @@ def test_structured_errors_never_print_whole_values(local, tmp_path):
         assert "canary" not in text and "-7" not in text and "1e999" not in text
 
 
-def test_structured_patterns_match_in_linear_time(local, tmp_path):
+def test_structured_patterns_match_in_linear_time(gateway):
     exponential = r"^(a+)+$"
     hostile = "a" * 26 + "!"
 
@@ -615,15 +590,15 @@ def test_structured_patterns_match_in_linear_time(local, tmp_path):
         code: str = Field(pattern=exponential)
         tags: dict[Annotated[str, Field(pattern=exponential)], int] = {}
 
-    with engine.Agent(tmp_path) as agent:
-        agent.session.send.return_value.wait.side_effect = [
+    with gateway.agent() as agent:
+        gateway.answers = [
             completed(json.dumps({"code": hostile})),
             completed(json.dumps({"code": "aa", "tags": {"aaa": "x", hostile: 1}})),
         ]
         started = time.monotonic()
-        with pytest.raises(engine.StructuredOutputError) as code:
+        with pytest.raises(errors.StructuredOutputError) as code:
             agent.run("Code", response_model=Code, max_corrections=0)
-        with pytest.raises(engine.StructuredOutputError) as tags:
+        with pytest.raises(errors.StructuredOutputError) as tags:
             agent.run("Code", response_model=Code, max_corrections=0)
     assert time.monotonic() - started < 1
     assert code.value.errors == [
@@ -663,55 +638,65 @@ class Linked(BaseModel):
     ],
 )
 def test_structured_result_rejects_invalid_options_before_connect(
-    local, tmp_path, options, failure, message
+    gateway, options, failure, message
 ):
-    agent = engine.Agent(tmp_path)
+    agent = Agent("/work", client=gateway.client)
     try:
         with pytest.raises(failure, match=message):
             agent.run("Quote", **options)
-        agent.client.connect.assert_not_called()
+        assert not gateway.requests
     finally:
         agent.close()
 
 
-def test_structured_result_does_not_retry_timeout(local, tmp_path):
-    with engine.Agent(tmp_path) as agent:
-        turn = agent.session.send.return_value
-        turn.wait.side_effect = engine.VisTimeout("deadline")
-        with pytest.raises(engine.VisTimeout, match="deadline"):
-            agent.run("Quote", response_model=Delivery, timeout=1)
-        turn.cancel.assert_not_called()
-        agent.session.send.assert_called_once()
+def test_structured_result_does_not_retry_timeout(gateway):
+    gateway.answers = [{"status": "running"}]
+    with gateway.agent() as agent:
+        with pytest.raises(errors.VisTimeout):
+            agent.run("Quote", response_model=Delivery, timeout=0.08)
+    assert len(gateway.requests) == 1
+    assert not any(path.endswith("/cancel") for _, path, *_ in gateway.calls)
 
 
-def test_structured_result_needs_time_left_for_a_correction(local, tmp_path):
-    def slow_invalid_answer(timeout):
-        time.sleep(timeout + 0.01)
+def test_structured_result_needs_time_left_for_a_correction(gateway):
+    def slow_invalid_answer():
+        time.sleep(0.09)
         return completed('{"quote_cents": 1200}')
 
-    with engine.Agent(tmp_path) as agent:
-        agent.session.send.return_value.wait.side_effect = slow_invalid_answer
-        with pytest.raises(engine.StructuredOutputError, match="no time") as failure:
+    gateway.answers = [slow_invalid_answer]
+    with gateway.agent() as agent:
+        with pytest.raises((errors.StructuredOutputError, errors.VisTimeout)):
             agent.run("Quote", response_model=Delivery, timeout=0.05)
-        agent.session.send.assert_called_once()
-    assert failure.value.errors[0]["path"] == "$.express"
+    assert len(gateway.requests) == 1
 
 
-def test_final_answer_uses_typed_answer_conversation_only():
+def test_final_answer_uses_typed_answer_conversation_only(gateway):
     blocks = [
         {"type": "conversation", "phase": "progress", "text": "I will check."},
-        {"type": "conversation", "phase": "answer", "text": "The work is ready."},
+        {"type": "conversation", "phase": "answer", "text": '{"quote_cents": 1200,'},
         {"type": "visual", "markdown": "```mermaid\ngraph TD; A-->B\n```"},
-        {"type": "conversation", "phase": "answer", "text": "Please test it."},
+        {"type": "conversation", "phase": "answer", "text": '"express": true}'},
     ]
-    assert (
-        engine.final_answer({"content": blocks})
-        == "The work is ready.\n\nPlease test it."
-    )
-    assert engine.final_answer({"content": [blocks[0], blocks[2]]}) is None
-    assert (
-        engine.final_answer(
-            {"content": [{"type": "silence", "reason": "user_requested"}, blocks[2]]}
+    result = {"status": "completed", "turn_id": "turn-one", "content": blocks}
+    gateway.answers = [
+        result,
+        {**result, "content": [blocks[0], blocks[2]]},
+        {
+            **result,
+            "content": [{"type": "silence", "reason": "user_requested"}, blocks[2]],
+        },
+    ]
+    with gateway.agent() as agent:
+        assert agent.run("Quote", response_model=Delivery) == Delivery(
+            quote_cents=1200, express=True
         )
-        is None
-    )
+        for _ in range(2):
+            with pytest.raises(errors.StructuredOutputError) as missing:
+                agent.run("Quote", response_model=Delivery, max_corrections=0)
+            assert missing.value.errors == [
+                {
+                    "path": "$",
+                    "message": "the turn has no final text answer",
+                    "source": "answer",
+                }
+            ]

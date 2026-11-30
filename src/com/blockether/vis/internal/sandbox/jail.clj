@@ -722,8 +722,11 @@
    of code, so a variable dropped quietly here would be debugged as a bug in the
    program that never received it — the opposite of the `environment:` scrub,
    which filters a standing declaration nobody is watching."
-  [name reason]
-  (throw (ex-info (str "env " name ": " reason) {:type ::call-env-refused :name name})))
+  ([name reason] (refuse-call-env name reason nil))
+  ([name reason sdk-error]
+   (throw (ex-info (str "env " name ": " reason)
+                   (cond-> {:type ::call-env-refused :name name}
+                     sdk-error (assoc :sdk-error sdk-error))))))
 
 (defn- call-env-source [k v]
   (let [entry (into {} (map (fn [[ek ev]] [(if (keyword? ek) (name ek) (str ek)) ev])) v)
@@ -756,9 +759,9 @@
                     (map (fn [[k v]]
                            (let [k (str/trim (if (keyword? k) (name k) (str k)))]
                              (when-not (re-matches call-env-name-pattern k)
-                               (refuse-call-env (pr-str k) "not an environment variable name."))
+                               (refuse-call-env (pr-str k) "not an environment variable name." :shell-env-invalid-name))
                              (when (pre-exec-hijack? k)
-                               (refuse-call-env k "runs code before the process jail. No call may set it."))
+                               (refuse-call-env k "runs code before the process jail. No call may set it." :shell-env-blocked-name))
                              [k (cond (map? v) (call-env-source k v)
                                       (or (nil? v) (string? v) (number? v) (boolean? v)) v
                                       :else (refuse-call-env k "value must be a string, number, boolean, source map, or null."))])))

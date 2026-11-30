@@ -1,53 +1,29 @@
-"""The bus outside Vis delivers as the engine does.
+"""Run the shared event delivery cases outside Vis."""
 
-`vis-contract/fixtures/bus-delivery.json` holds the runner and the engine answers.
-The engine test `bus-delivery-contract-test` runs the same runner in a real worker.
-"""
-
+import asyncio
 import json
-import time
+from pathlib import Path
 
-import blockether.vis.extension as vis
-import pytest
-from blockether.vis import _contracts
+from blockether.vis import aio, events
+from blockether.vis.testing import LocalBackend
 
-
-def test_bus_rejects_a_coroutine_function_before_subscribing(monkeypatch):
-    def unexpected(*args):
-        pytest.fail("an invalid handler must not be registered")
-
-    async def handler(signal):
-        pass
-
-    monkeypatch.setattr(vis._host, "bus_subscribe", unexpected)
-    with pytest.raises(TypeError, match="synchronous"):
-        vis.bus.subscribe("readiness.test", handler)
-
-
-TABLE = json.loads(
-    (_contracts._DATA / "fixtures" / "bus-delivery.json").read_text(encoding="utf-8")
+_TABLE = json.loads(
+    (
+        Path(__file__).parents[3]
+        / "packages/vis-contract/resources/vis-contract/fixtures/bus-delivery.json"
+    ).read_text(encoding="utf-8")
 )
 
 
-@pytest.fixture(scope="module")
-def answers():
-    """Run the runner once: the answers of the calls, then what the handlers kept."""
-    runner: dict = {}
-    exec("\n".join(TABLE["runner"]), runner)
-    calls = runner["start"](vis)
-    deadline = time.monotonic() + 30
-    handlers = runner["finish"](vis)
-    while handlers is None and time.monotonic() < deadline:
-        time.sleep(0.05)
-        handlers = runner["finish"](vis)
-    assert handlers is not None, "a signal did not come in 30 s"
-    return {name: {"calls": calls[name], "handlers": handlers[name]} for name in calls}
+def test_event_delivery_matches_the_engine_fixture():
+    source = {}
+    exec("\n".join(_TABLE["runner"]), source)
+    expected = {case["name"]: case["expect"] for case in _TABLE["cases"]}
 
+    with (
+        LocalBackend() as backend,
+        backend.bind(session_id="bus-contract"),
+    ):
+        got = asyncio.run(source["run"](aio.events, events.publish))
 
-def test_the_runner_has_the_cases_of_the_fixture(answers):
-    assert set(answers) == {case["name"] for case in TABLE["cases"]}
-
-
-@pytest.mark.parametrize("case", TABLE["cases"], ids=lambda case: case["name"])
-def test_the_outside_bus_gives_the_engine_answer(case, answers):
-    assert answers[case["name"]] == case["expect"]
+    assert got == expected

@@ -31,9 +31,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 LOG = logging.getLogger("durable")
+STEPS = ["py3", "patch", "shell"]
 # Directories that are not the work of a session.
 SKIPPED = {".git", "__pycache__", "node_modules", ".cpcache", ".venv", "target", ".pytest_cache", ".ruff_cache", ".clj-kondo", ".lsp"}
 # Entries of /tmp that belong to the worker (it names them) or to Vis and the tools.
@@ -78,7 +79,7 @@ def api(method, path, body=None, timeout=120):
 def _session_id():
     """Return the session of this step, or None when a step runs outside a session."""
     try:
-        return vis.session.id
+        return vis.Session.current().id
     except RuntimeError:
         return None
 
@@ -88,7 +89,7 @@ def _session_id():
 
 def _roots():
     """Return the label and the path of each directory that a session writes in."""
-    return {"project": str(vis.ctx.workspace.root()), "tmp": "/tmp"}
+    return {"project": str(vis.context.workspace_root()), "tmp": "/tmp"}
 
 
 def _private(name):
@@ -156,6 +157,23 @@ def _restore(session):
         return [path for path in pool.map(write, api("GET", "tmp?session=" + session)["files"]) if path]
 
 
+PROMPT = """Software factory runs on AWS Lambda. The work directory of this session is its own clone of the GitHub repository of Software factory. S3 keeps a copy of its Git work.
+- There is no internet access. Do not install packages.
+- `attach(text.encode(), "SPEC.md")` saves a document. Use it for each document that a person asks for. Software factory shows each attached file on its pages.
+- `list_attachments()` lists the documents of the session and `read_attachment(name)` returns the bytes of one. Attach a new version with the same name.
+- `durable.publish(message)` commits the work and pushes it to GitHub. Use it only when a person asks to publish.
+- `durable.workspace()` shows if the directory is behind the newest release. `durable.resync()` puts the work on the newest release.
+- `durable.workflows()` and `durable.run_workflow(name, input)` list and start the workflows. A run makes its own session. With `session="current"` it works in this session after this turn."""
+
+ext = vis.Extension(
+    "durable",
+    description="Software factory on AWS Lambda: workflows, a work directory for each session with a copy in S3, and publishing to GitHub.",
+    alias="durable",
+    prompt=PROMPT,
+)
+
+
+@ext.hook(when="before", op=STEPS)
 def before_step(step):
     """Give a session its `/tmp` files before its first step, and remember the files, so the first copy holds only new work."""
     try:
@@ -177,6 +195,7 @@ def before_step(step):
         LOG.exception("durable: before %s", step.get("op"))
 
 
+@ext.hook(when="after", op=STEPS)
 def after_step(step):
     """Copy each file that changed to `tmp/<session>/` in S3, and report the step to the worker."""
     session = _session_id()
@@ -240,7 +259,7 @@ def _run(name, value, session=None):
 
 
 def _present(headline, summary, *content, **options):
-    return vis.ActivityPresentation(headline, str(summary)[:500], tuple(content), **options)
+    return vis.activity.ActivityPresentation(headline, str(summary)[:500], tuple(content), **options)
 
 
 def _failure(headline, error):
@@ -253,7 +272,7 @@ def render_workflows(phase, args, kwargs, result, error):
     if phase != "success":
         return None
     rows = [(flow["name"], flow["title"], ", ".join(step["title"] for step in flow["activities"])) for flow in result]
-    table = vis.ActivityTable(("Name", "Title", "Activities"), tuple(rows)) if rows else vis.ActivityText("No workflows.")
+    table = vis.activity.ActivityTable(("Name", "Title", "Activities"), tuple(rows)) if rows else vis.activity.ActivityText("No workflows.")
     return _present("List workflows", f"{len(result)} workflows in Software factory", table)
 
 
@@ -264,7 +283,7 @@ def render_run(phase, args, kwargs, result, error):
     if phase != "success":
         return _present(f"Start workflow {name}", "Starting the run")
     text = json.dumps(result["input"], indent=2)
-    return _present(f"Start workflow {name}", f"Run {result['id'][:8]} of {result['title']} is {result['status']}", vis.ActivityCode(text, language="json"), outcome=result["status"])
+    return _present(f"Start workflow {name}", f"Run {result['id'][:8]} of {result['title']} is {result['status']}", vis.activity.ActivityCode(text, language="json"), outcome=result["status"])
 
 
 def render_status(phase, args, kwargs, result, error):
@@ -273,7 +292,7 @@ def render_status(phase, args, kwargs, result, error):
     if phase != "success":
         return None
     rows = [(step["title"], step["status"], ", ".join(step["files"])) for step in result["activities"]]
-    table = vis.ActivityTable(("Activity", "Status", "Files"), tuple(rows)) if rows else vis.ActivityText("No activity started.")
+    table = vis.activity.ActivityTable(("Activity", "Status", "Files"), tuple(rows)) if rows else vis.activity.ActivityText("No activity started.")
     return _present(f"Workflow run {result['id'][:8]}", f"{result['title']} is {result['status']}", table, outcome=result["status"])
 
 
@@ -312,12 +331,12 @@ def render_publish(phase, args, kwargs, result, error):
 class Durable:
     """The tools of Software factory. The sandbox has them as `durable.<name>`."""
 
-    @vis.extension.method(activity=vis.Activity(label="List workflows", render=render_workflows, show_start=False))
+    @ext.method(activity=vis.activity.Activity(label="List workflows", render=render_workflows, show_start=False))
     def workflows(self) -> list:
         """List the workflows of Software factory with their inputs and activities."""
         return api("GET", "workflows")["workflows"]
 
-    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Start workflow", render=render_run))
+    @ext.method(tag="mutation", activity=vis.activity.Activity(label="Start workflow", render=render_run))
     def run_workflow(self, name: str, input: dict | str | None = None, session: str | None = None) -> dict:  # noqa: A002 - the tool argument is `input`
         """Start a run of a workflow. `input` is a dict of its inputs, or a text for its first input.
 
@@ -328,19 +347,19 @@ class Durable:
         """
         return _run(name, input, session)
 
-    @vis.extension.method(activity=vis.Activity(label="Read workflow run", render=render_status, show_start=False))
+    @ext.method(activity=vis.activity.Activity(label="Read workflow run", render=render_status, show_start=False))
     def run_status(self, run_id: str) -> dict:
         """Return a run: its status, its activities with their results, and its files."""
         run = api("GET", f"runs/{run_id}")
         run.pop("source", None)
         return run
 
-    @vis.extension.method(activity=vis.Activity(label="Read the work directory", render=render_workspace, show_start=False))
+    @ext.method(activity=vis.activity.Activity(label="Read the work directory", render=render_workspace, show_start=False))
     def workspace(self) -> dict:
         """Return the work directory of this session: its release, the newest release, its commits and its changed files."""
-        return api("GET", f"sessions/{vis.session.id}/workspace")
+        return api("GET", f"sessions/{vis.Session.current().id}/workspace")
 
-    @vis.extension.method(tag="mutation", activity=vis.Activity(label="Resync with the repository", render=render_resync))
+    @ext.method(tag="mutation", activity=vis.activity.Activity(label="Resync with the repository", render=render_resync))
     def resync(self) -> dict:
         """Put the work of this session on the newest release of the repository.
 
@@ -348,21 +367,26 @@ class Durable:
         are not committed go on them again. When Git finds a conflict, the directory
         stays as it was and the error names the files.
         """
-        return api("POST", f"sessions/{vis.session.id}/resync", {"is_own_turn": True}, timeout=300)
+        return api("POST", f"sessions/{vis.Session.current().id}/resync", {"is_own_turn": True}, timeout=300)
 
-    @vis.extension.method(tag="external", activity=vis.Activity(label="Publish to GitHub", render=render_publish))
+    @ext.method(tag="external", activity=vis.activity.Activity(label="Publish to GitHub", render=render_publish))
     def publish(self, message: str) -> dict:
         """Commit the work in the directory of this session and push it to the GitHub repository of Software factory.
 
         The push goes to the main branch. When main moved, it goes to a new branch
         `durable/<id>`. The result names the branch, the commit and its URL.
         """
-        return api("POST", "publish", {"root": str(vis.ctx.workspace.root()), "message": message}, timeout=300)
+        return api("POST", "publish", {"root": str(vis.context.workspace_root()), "message": message}, timeout=300)
 
 
 # -- the /workflows command ------------------------------------------------------
 
 
+@ext.slash(
+    "workflows",
+    description="Start a workflow of Software factory, or list the workflows.",
+    usage="/workflows [name] [input]",
+)
 def start_workflow(ctx):
     """Start a run with `/workflows <name> <input>`, or list the workflows."""
     flows = api("GET", "workflows")["workflows"]
@@ -376,25 +400,10 @@ def start_workflow(ctx):
     return vis.slash.ok(f"Run {run['id'][:8]} of {run['title']} started", "Open **Workflows** with the global apps button in the header of Vis to follow it.", {"run_id": run["id"]})
 
 
-PROMPT = """Software factory runs on AWS Lambda. The work directory of this session is its own clone of the GitHub repository of Software factory. S3 keeps a copy of its Git work.
-- There is no internet access. Do not install packages.
-- `attach(text.encode(), "SPEC.md")` saves a document. Use it for each document that a person asks for. Software factory shows each attached file on its pages.
-- `list_attachments()` lists the documents of the session and `read_attachment(name)` returns the bytes of one. Attach a new version with the same name.
-- `durable.publish(message)` commits the work and pushes it to GitHub. Use it only when a person asks to publish.
-- `durable.workspace()` shows if the directory is behind the newest release. `durable.resync()` puts the work on the newest release.
-- `durable.workflows()` and `durable.run_workflow(name, input)` list and start the workflows. A run makes its own session. With `session="current"` it works in this session after this turn."""
+
 
 # The operations that can write a file.
 STEPS = ["py3", "patch", "shell"]
 
-vis.extension.register(
-    vis.Extension(
-        name="durable",
-        description="Software factory on AWS Lambda: workflows, a work directory for each session with a copy in S3, and publishing to GitHub.",
-        alias="durable",
-        prompt=PROMPT,
-        symbols=[vis.Symbol(Durable(), name="durable")],
-        slash_commands=[vis.SlashCommand("workflows", start_workflow, doc="Start a workflow of Software factory, or list the workflows.", usage="/workflows [name] [input]")],
-        op_hooks=[vis.OpHook(STEPS, before_step), vis.OpHook(STEPS, after_step, phase="after")],
-    )
-)
+
+ext.expose(Durable(), name="durable")

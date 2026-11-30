@@ -20,8 +20,8 @@
   python-package-test
   (describe "the module `vis-agent` ships"
             (it "is the very file the engine execs into an extension context"
-                (expect (= (slurp (io/file agent-dir "src/blockether/vis/extension.py"))
-                           (slurp (io/resource "blockether/vis/extension.py"))))))
+                (expect (= (slurp (io/file agent-dir "src/blockether/vis/__init__.py"))
+                           (slurp (io/resource "blockether/vis/__init__.py"))))))
   (describe "the outside host"
             (it "answers the engine's own shell result keys, so no lookup can KeyError"
                 (expect (= (set (keys @#'shell/shell-result-base))

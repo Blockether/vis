@@ -209,7 +209,7 @@ database.
 ## Keep it running on Linux
 
 Let a service manager own a **foreground** gateway. Do not use a Python program that calls
-`StdioEngineClient` again and again. `StdioEngineClient` is for a private child process with
+`Client.stdio()` again and again. `Client.stdio()` is for a private child process with
 temporary session history, not for a persistent HTTP service.
 
 The systemd example below uses an account named `visgw`. Before you enable the unit, do these steps:

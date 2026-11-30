@@ -2,22 +2,21 @@
 
 import importlib
 import importlib.machinery
+import importlib.util
 import os
 import sys
+from dataclasses import replace
+from threading import RLock, Thread
 from types import ModuleType
 
-import vis_code
-
-# The host stages the SDK engine next to this file, for `blockether.vis.engine`.
+# The host stages the SDK package next to this file.
 _ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vis_engine")
 
 # A native build ships the packages that the SDK engine imports here (#405).
 _PACKAGES = os.path.join(sys.base_prefix, "lib", "vis-sdk-packages")
 
-# The SDK module without a host and the code object that built it. The body takes
-# about 15 ms to execute, and every sandbox session installs the same body. These
-# sessions share `sys.modules`, so they can share this module like any import.
-_SANDBOX = (None, None)
+_INSTALL_LOCK = RLock()
+_threads_installed = False
 
 
 def _add_packages():
@@ -26,71 +25,60 @@ def _add_packages():
         sys.path.append(_PACKAGES)
 
 
-class _SandboxHost:
-    """Refuse extension host operations without creating an outside host."""
-
-    def __getattr__(self, name):
-        raise RuntimeError(
-            f"Extension host operation {name!r} is unavailable in py3. "
-            "You can inspect SDK types and construct declarations here; "
-            "load an extension to use its host APIs."
-        )
-
-
-def install(source, host=None):
-    """Load the bundled SDK without replacing other Blockether packages.
-
-    The staged SDK engine comes first in `blockether.vis`, also when an extension
-    installs an older vis-agent. Without a host, the same source gives the module
-    of the previous call.
-    """
-    global _SANDBOX
+def load():
+    """Import the worker's SDK package, before installed SDK copies."""
     _add_packages()
-    for name in ("blockether", "blockether.vis"):
-        try:
-            package = importlib.import_module(name)
-        except ModuleNotFoundError as missing:
-            if missing.name != name:
-                raise
-            package = ModuleType(name)
-            package.__path__ = [os.path.join(_ENGINE, *name.split("."))]
-            package.__package__ = name
-            package.__spec__ = importlib.machinery.ModuleSpec(
-                name, None, is_package=True
-            )
-            sys.modules[name] = package
-            if "." in name:
-                sys.modules["blockether"].vis = package
-        if not hasattr(package, "__path__"):
-            raise ImportError(f"{name} must be a package")
-    staged = os.path.join(_ENGINE, "blockether", "vis")
-    if staged not in package.__path__:
-        package.__path__ = [staged, *package.__path__]
+    from pkgutil import extend_path
 
-    filename = "blockether/vis/extension.py"
-    compiled = vis_code.code(source, filename)
-    if host is None and _SANDBOX[0] is compiled:
-        module = _SANDBOX[1]
-        sys.modules[module.__name__] = module
-        package.extension = module
-        return module
-
-    module = ModuleType("blockether.vis.extension")
-    module.__package__ = "blockether.vis"
-    module.__file__ = filename
-    module.__spec__ = importlib.machinery.ModuleSpec(module.__name__, None)
-    module.__dict__["_host"] = _SandboxHost() if host is None else host
-    previous = sys.modules.get(module.__name__)
-    sys.modules[module.__name__] = module
     try:
-        exec(compiled, module.__dict__)
-    except BaseException:
-        if previous is None:
-            sys.modules.pop(module.__name__, None)
-        else:
-            sys.modules[module.__name__] = previous
-        raise
-    if host is None:
-        _SANDBOX = (compiled, module)
-    package.extension = module
-    return module
+        parent = importlib.import_module("blockether")
+    except ModuleNotFoundError as missing:
+        if missing.name != "blockether":
+            raise
+        parent = ModuleType("blockether")
+        parent.__path__ = []
+        parent.__spec__ = importlib.machinery.ModuleSpec(
+            parent.__name__, None, is_package=True
+        )
+        sys.modules[parent.__name__] = parent
+    staged = os.path.join(_ENGINE, "blockether")
+    if staged not in parent.__path__:
+        parent.__path__ = [staged, *extend_path(list(parent.__path__), parent.__name__)]
+    return importlib.import_module("blockether.vis")
+
+
+def inherit_thread_binding():
+    """Keep the owner of a new extension thread, but not its callback authority."""
+    global _threads_installed
+    with _INSTALL_LOCK:
+        if _threads_installed:
+            return
+        from blockether.vis._binding import bind, current
+
+        start = Thread.start
+
+        def start_with_binding(thread):
+            binding = current.get()
+            target = getattr(thread, "_target", None)
+            # Executors copy context per job, not for the lifetime of their workers.
+            in_pool = getattr(target, "__module__", "") == "concurrent.futures.thread"
+            if binding is not None and binding.flavor == "host" and not in_pool:
+                run = thread.run
+
+                def bound_run():
+                    try:
+                        with bind(replace(binding, call=None)):
+                            return run()
+                    finally:
+                        thread.run = run
+
+                thread.run = bound_run
+                try:
+                    return start(thread)
+                except BaseException:
+                    thread.run = run
+                    raise
+            return start(thread)
+
+        Thread.start = start_with_binding
+        _threads_installed = True

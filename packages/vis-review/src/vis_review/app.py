@@ -1,7 +1,7 @@
 """The review app: checkpoints, changed files, the diff with findings, checks and undo.
 
 `ReviewApp` works the same at both doors. `opener(declaration, on_event)` opens
-the app (or adopts it by key) and answers its `vis.LiveAttachment` handle. The
+the app (or adopts it by key) and answers its `vis.View` handle. The
 door also gives `call` for the language tools and `ask` for the AI review. A
 comment of a person stays a draft of the diff: the next message of the session
 takes it.
@@ -24,8 +24,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any
 
-import blockether.vis.extension as vis
-from blockether.vis import _contracts
+from blockether import vis
+from blockether.vis import contracts
 from pydantic import BaseModel
 
 from vis_review import ai, checks, git
@@ -144,13 +144,13 @@ MOST_PREVIEWS = ui.limit.bound("diff", "previews")
 # Changed binary files that the app knows as a picture or not, newest first.
 MOST_KNOWN_FILES = 4 * MOST_PREVIEWS
 # Decoded picture bytes that the app shows together, old and new: the view bound.
-MOST_PICTURE_BYTES = _contracts.definition("view", "live_view")[
+MOST_PICTURE_BYTES = contracts.definition("view", "live_view")[
     "x-vis-max-picture-bytes"
 ]
 # The order of findings when the threads cannot hold them all.
 _LEVEL_RANK = {"error": 0, "warning": 1}
 # Decoded sound and video bytes that the app shows together, old and new: the view bound.
-MOST_MEDIA_BYTES = _contracts.definition("view", "live_view")["x-vis-max-media-bytes"]
+MOST_MEDIA_BYTES = contracts.definition("view", "live_view")["x-vis-max-media-bytes"]
 # Decoded picture and media bytes that the image cache keeps, newest first.
 MOST_CACHED_PICTURE_BYTES = 2 * MOST_PICTURE_BYTES + MOST_MEDIA_BYTES
 # Suffixes of sounds in a container that can also hold a video, such as MP4.
@@ -184,23 +184,18 @@ def event_dict(event) -> dict[str, Any]:
     }
 
 
-class RawApp(vis.LiveAttachment):
-    """A live app handle that gives each event as the raw wire dict."""
-
-    def _wire_event(self, raw):
-        return dict(raw)
-
-
 def extension_opener(
     declaration: dict,
     on_event: Callable[[Any], None],
     on_reload: Callable[[dict], None] | None = None,
-) -> RawApp:
+) -> vis.View:
     """Open the app through the extension host.
 
     `on_reload` is the hook that opens the app again after a reload of the extension.
     """
-    return RawApp(declaration, flush_ms=0, on_event=on_event, on_reload=on_reload)
+    return vis.View.attach(
+        dict(declaration, flush_ms=0), on_event=on_event, on_reload=on_reload
+    )
 
 
 class ReviewApp:
@@ -944,8 +939,8 @@ class ReviewApp:
             if node["type"] not in ("image", "media"):
                 notes.append(f"{node['text']}: {node.get('detail', '')}")
                 continue
-            size = _contracts.node_picture_bytes(node)
-            media = _contracts.node_media_bytes(node)
+            size = contracts.node_picture_bytes(node)
+            media = contracts.node_media_bytes(node)
             if (
                 over
                 or len(previews) == MOST_PREVIEWS
@@ -1394,7 +1389,7 @@ def image_node(diff: FileDiff, blob: Callable[[str], bytes | None]) -> dict | No
 
 def _node_bytes(node: dict) -> int:
     """The decoded picture and media bytes of one node."""
-    return _contracts.node_picture_bytes(node) + _contracts.node_media_bytes(node)
+    return contracts.node_picture_bytes(node) + contracts.node_media_bytes(node)
 
 
 def _media_kind(data: bytes | None, path: str) -> str | None:
@@ -1403,9 +1398,7 @@ def _media_kind(data: bytes | None, path: str) -> str | None:
     An MP4, Ogg or WebM container can hold either, so the file suffix decides.
     """
     kinds = [
-        kind
-        for kind in ("audio", "video")
-        if data and _contracts.media_type(data, kind)
+        kind for kind in ("audio", "video") if data and contracts.media_type(data, kind)
     ]
     if len(kinds) > 1:
         return (

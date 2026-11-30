@@ -41,6 +41,11 @@
   ^String [event]
   (String. ^bytes (:bytes (encode-frame event)) StandardCharsets/UTF_8))
 
+(defn encode-signal-frame
+  "Frame a bounded signal whose data is already encoded as JSON."
+  ^bytes [json]
+  (frame-bytes nil "signal" json))
+
 (defn encode-job-frame
   "Render current job state without a replay cursor. A large job is read by ID."
   ^bytes [^String event-name job]

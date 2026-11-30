@@ -1,4 +1,7 @@
-"""The shell handle of an extension answers the calls of the sandbox handle."""
+"""The shell handle of an extension answers the calls of the sandbox handle.
+
+The runtime tool keeps its task API; public Shell has an explicit wait.
+"""
 
 import asyncio
 import gc
@@ -14,9 +17,15 @@ from concurrent.futures import (
     wait,
 )
 
-import blockether.vis.extension as vis
+import _shell_runtime
 import pytest
-from blockether.vis import _outside
+from blockether.vis import Shell, _outside, errors, testing
+
+
+@pytest.fixture
+def shell_backend():
+    with testing.LocalBackend() as backend, backend.bind(session_id="test"):
+        yield backend
 
 
 def _observed(task, timeout):
@@ -26,7 +35,7 @@ def _observed(task, timeout):
 
 @pytest.fixture
 def four_lines():
-    return _observed(vis.shells.start("printf 'one\\ntwo\\nthree\\nfour\\n'"), 10)
+    return _observed(_shell_runtime.start("printf 'one\\ntwo\\nthree\\nfour\\n'"), 10)
 
 
 @pytest.mark.parametrize(
@@ -40,13 +49,15 @@ def four_lines():
         ({"id": []}, "id"),
         ({"env": []}, "env"),
         ({"stdin": False}, "stdin"),
-        ({"allow_read_write": ["/tmp"]}, "allow_read_write"),
+        ({"allow_read_write": 1}, "allow_read_write"),
     ],
 )
-def test_invalid_options_do_not_start_a_process(options, option, tmp_path):
+def test_invalid_options_do_not_start_a_process(
+    options, option, tmp_path, shell_backend
+):
     marker = tmp_path / "spawned"
     with pytest.raises((TypeError, ValueError), match=option):
-        vis.shells.start(f"touch '{marker}'", **options)
+        Shell(f"touch '{marker}'", **options)
     assert not marker.exists()
 
 
@@ -72,7 +83,7 @@ def test_a_field_answers_by_attribute_and_a_miss_names_the_fields(four_lines):
 
 @pytest.mark.parametrize("complete", [True, False])
 def test_done_callback_reads_the_outcome_without_a_caller_waiting(complete):
-    sh = vis.shells.start("read word; printf '%s' \"$word\"", stdin="tty")
+    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
     seen = []
     observed = threading.Event()
 
@@ -95,7 +106,9 @@ def test_done_callback_reads_the_outcome_without_a_caller_waiting(complete):
 
 
 def test_field_reads_are_local_and_snapshot_reads_the_live_process():
-    sh = vis.shells.start("printf start; read word; printf '%s' \"$word\"", stdin="tty")
+    sh = _shell_runtime.start(
+        "printf start; read word; printf '%s' \"$word\"", stdin="tty"
+    )
     try:
         with pytest.raises(
             AttributeError, match=r"asyncio\.wait.*concurrent\.futures\.wait"
@@ -122,7 +135,7 @@ def test_field_reads_are_local_and_snapshot_reads_the_live_process():
 
 def test_asyncio_wait_reads_the_live_shell_without_cancelling():
     async def run():
-        sh = vis.shells.start(
+        sh = _shell_runtime.start(
             "printf start; read word; printf '%s' \"$word\"", stdin="tty"
         )
         try:
@@ -149,7 +162,7 @@ def test_asyncio_wait_reads_the_live_shell_without_cancelling():
 
 def test_await_shell_result_and_callbacks_in_the_callers_loop():
     async def run():
-        sh = vis.shells.start("read word; printf '%s' \"$word\"", stdin="tty")
+        sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
         loop = asyncio.get_running_loop()
         loop.set_debug(True)
         try:
@@ -169,7 +182,7 @@ def test_await_shell_result_and_callbacks_in_the_callers_loop():
 @pytest.mark.parametrize("timeout", [0, 0.02])
 def test_asyncio_wait_for_cancels_the_process(timeout):
     async def run():
-        sh = vis.shells.start("read word", stdin="tty")
+        sh = _shell_runtime.start("read word", stdin="tty")
         try:
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(sh, timeout)
@@ -186,7 +199,7 @@ def test_asyncio_wait_for_cancels_the_process(timeout):
 
 
 def test_shell_completion_reaches_two_loops_after_another_loop_closes(caplog):
-    sh = vis.shells.start("read word", stdin="tty")
+    sh = _shell_runtime.start("read word", stdin="tty")
     registered = threading.Barrier(2)
     answered = Future()
     callback_called = threading.Event()
@@ -222,7 +235,7 @@ def test_shell_completion_reaches_two_loops_after_another_loop_closes(caplog):
 
 
 def test_timed_out_wait_does_not_keep_the_event_loop_alive():
-    sh = vis.shells.start("read word", stdin="tty")
+    sh = _shell_runtime.start("read word", stdin="tty")
 
     async def observe():
         assert await asyncio.wait([sh], timeout=0) == (set(), {sh})
@@ -237,7 +250,7 @@ def test_timed_out_wait_does_not_keep_the_event_loop_alive():
 
 
 def test_live_snapshot_uses_the_bounded_tail():
-    sh = vis.shells.start(
+    sh = _shell_runtime.start(
         "printf BEGIN; printf '%01000000d' 0; printf END; read word", stdin="tty"
     )
     try:
@@ -266,7 +279,7 @@ def test_live_field_read_does_not_wait_on_the_cancelling_process(monkeypatch):
         original(run, sig)
 
     monkeypatch.setattr(_outside._Run, "signal_group", signal)
-    sh = vis.shells.start("sleep 30")
+    sh = _shell_runtime.start("sleep 30")
     cancel = threading.Thread(target=sh.cancel)
     cancel.start()
     try:
@@ -287,7 +300,7 @@ def test_live_field_read_does_not_wait_on_the_cancelling_process(monkeypatch):
 
 @pytest.mark.parametrize("collect", ["wait", "as_completed"])
 def test_stdlib_wait_collects_a_shell_without_a_result_reader(collect):
-    sh = vis.shells.start("read word; printf '%s' \"$word\"", stdin="tty")
+    sh = _shell_runtime.start("read word; printf '%s' \"$word\"", stdin="tty")
     try:
         sh.type("observed")
         if collect == "wait":
@@ -300,7 +313,7 @@ def test_stdlib_wait_collects_a_shell_without_a_result_reader(collect):
 
 
 def test_cancelled_shell_notifies_stdlib_waiters_before_callbacks():
-    sh = vis.shells.start("sleep 30")
+    sh = _shell_runtime.start("sleep 30")
     reported = threading.Event()
     seen = []
 
@@ -327,9 +340,9 @@ def test_cancelled_shell_notifies_stdlib_waiters_before_callbacks():
         ({"text": "hi"}, "unexpected keyword argument 'text'"),
     ],
 )
-def test_attach_refuses_command_and_text(options, message):
+def test_attach_refuses_command_and_text(options, message, shell_backend):
     with pytest.raises(TypeError, match=message):
-        vis.shells.attach("attach-invalid", **options)
+        Shell.attach("attach-invalid", **options)
 
 
 @pytest.mark.parametrize(
@@ -337,10 +350,10 @@ def test_attach_refuses_command_and_text(options, message):
 )
 def test_attach_recovers_the_live_generation_without_starting_a_process(alias, cancel):
     with pytest.raises(RuntimeError, match="No running background shell"):
-        vis.shells.attach(alias)
-    original = vis.shells.start("read word", stdin="tty", id=alias)
+        _shell_runtime.attach(alias)
+    original = _shell_runtime.start("read word", stdin="tty", id=alias)
     try:
-        recovered = vis.shells.attach(alias)
+        recovered = _shell_runtime.attach(alias)
         assert isinstance(recovered, Future)
         assert (recovered.pid, recovered.already_running) == (original.pid, True)
         if cancel:
@@ -351,7 +364,7 @@ def test_attach_recovers_the_live_generation_without_starting_a_process(alias, c
             recovered.type("done")
             assert _observed(recovered, 5).exit == _observed(original, 5).exit == 0
         with pytest.raises(RuntimeError, match="No running background shell"):
-            vis.shells.attach(alias)
+            _shell_runtime.attach(alias)
     finally:
         original.cancel()
 
@@ -359,11 +372,11 @@ def test_attach_recovers_the_live_generation_without_starting_a_process(alias, c
 def test_attach_reaches_a_jailed_shell_through_the_jailed_door():
     # The host refuses an attach from another trust origin than the start.
     with pytest.raises(Exception, match="needs the Vis host's jail"):
-        vis.shells.attach("attach-jailed", is_jailed=True)
+        _shell_runtime.attach("attach-jailed", is_jailed=True)
 
 
 def test_timeout_and_late_cancel_do_not_end_a_replacement():
-    first = vis.shells.start("printf old; read word", stdin="tty", id="shared")
+    first = _shell_runtime.start("printf old; read word", stdin="tty", id="shared")
     try:
         assert isinstance(first, Future)
         assert wait([first], timeout=0.02).not_done == {first}
@@ -372,7 +385,7 @@ def test_timeout_and_late_cancel_do_not_end_a_replacement():
         assert first.running()
         assert first.type("finish") is first
         assert _observed(first, 5)["out"] == "old"
-        second = vis.shells.start("printf new; read word", stdin="tty", id="shared")
+        second = _shell_runtime.start("printf new; read word", stdin="tty", id="shared")
         try:
             assert not first.cancel()
             assert first.logs()["out"] == "old"
@@ -388,26 +401,38 @@ def test_timeout_and_late_cancel_do_not_end_a_replacement():
         first.cancel()
 
 
-def test_a_released_extension_still_waits_through_result_timeout():
-    # vis-lang-interface 4.2.2 waits with `result(timeout=...)`.
-    sh = vis.shells.start("read word; printf done", stdin="tty", id="released-wait")
+def test_shell_wait_timeout_does_not_stop_the_process(shell_backend):
+    shell = Shell("read word; printf done", stdin="tty")
     try:
-        with pytest.raises(TimeoutError):
-            sh.result(timeout=0.02)
-        sh.type("go")
-        assert sh.result(timeout=5)["out"] == "done"
+        with pytest.raises(errors.VisTimeout):
+            shell.wait(timeout=0.02)
+        assert shell.poll() is None
+        shell.type("go\n")
+        assert shell.wait(timeout=5).out == "done"
     finally:
-        sh.cancel()
+        if shell.poll() is None:
+            shell.stop()
 
 
 @pytest.mark.parametrize("door", ["start", "start_jailed"])
 def test_start_rejects_a_second_positional_argument(door):
-    start = getattr(vis.shells, door)
+    start = getattr(_shell_runtime, door)
     if door == "start_jailed":
         with pytest.raises(_outside.Refused, match="needs the Vis host's jail"):
             start("true")
     with pytest.raises(TypeError, match="positional argument"):
         start("ls", "src")
+
+
+def test_public_shell_pages_the_same_process_log(shell_backend):
+    shell = Shell("printf 'one\\ntwo\\nthree\\nfour\\n'")
+    result = shell.wait(timeout=5)
+    assert shell.logs(0, lines=2)["out"] == "one\ntwo\n"
+    assert [page.out for page in result.logs(0, lines=2).pages()] == [
+        "one\ntwo\n",
+        "three\nfour\n",
+    ]
+    assert shell.logs(8, limit=5)["out"] == "three"
 
 
 def test_a_log_page_walks_forward_by_lines(four_lines):

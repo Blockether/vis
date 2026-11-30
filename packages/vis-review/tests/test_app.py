@@ -1,5 +1,6 @@
 """Decisions of the review app: what it shows, and what each control changes."""
 
+import json
 import os
 import re
 import subprocess
@@ -7,7 +8,7 @@ import time
 from threading import Event, Thread
 from types import SimpleNamespace
 
-import blockether.vis.extension as vis
+from blockether import vis
 from vis_lang_interface.tree import walked
 
 import vis_review.app as review_app
@@ -456,13 +457,16 @@ def test_the_log_tells_timings_failures_and_refused_actions(tmp_path, recorder):
 
     def log():
         return [
-            (e["level"], e["message"]) for e in recorder._open_view().get("log", [])
+            (e["level"], e["message"])
+            for e in json.loads(recorder.view_json()).get("log", [])
         ]
 
     assert wait_for(lambda: any(lvl == "error" for lvl, _ in log()))
     levels = dict((m.split(" ")[0], lvl) for lvl, m in log())
     assert levels["Checks"] == "info"
-    failure = next(e for e in recorder._open_view()["log"] if e["level"] == "error")
+    failure = next(
+        e for e in json.loads(recorder.view_json())["log"] if e["level"] == "error"
+    )
     assert "model is away" in failure["message"] and "Traceback" in failure["detail"]
 
 
@@ -502,9 +506,9 @@ def node_count(nodes):
 def test_each_changed_picture_shows_a_preview_beyond_the_node_bound(tmp_path, recorder):
     # A view holds 64 nodes: only about 31 pictures had a row. A preview is no node
     # of the view.
-    from blockether.vis import _contracts
+    from blockether.vis import contracts
 
-    most = _contracts.definition("view", "live_view")["x-vis-max-nodes"]
+    most = contracts.definition("view", "live_view")["x-vis-max-nodes"]
     root, journal, app = setup(tmp_path, recorder)
     for index in range(most + 6):
         put(root, f"p{index:02}.png", png(1, 1))
@@ -512,7 +516,7 @@ def test_each_changed_picture_shows_a_preview_beyond_the_node_bound(tmp_path, re
     app.refresh()
     assert wait_for(lambda: len(previews(recorder)) == most + 6)
     assert previews(recorder)[f"p{most + 5}.png"]["type"] == "image"
-    assert node_count(recorder._open_view()["nodes"]) <= most
+    assert node_count(json.loads(recorder.view_json())["nodes"]) <= most
 
 
 def test_the_image_cache_keeps_only_the_newest_bytes(tmp_path, recorder, monkeypatch):
@@ -728,8 +732,10 @@ def test_each_key_presses_a_button_that_the_app_shows(tmp_path, recorder):
         root = tmp_path / name
         root.mkdir()
         journal = Journal(root, "s1", tmp_path / name / "base", files=walked)
-        ReviewApp(journal, extension_opener, is_session_scoped=scoped).open()
-        view = recorder._open_view()
+        ReviewApp(
+            journal, extension_opener, key=f"review-{name}", is_session_scoped=scoped
+        ).open()
+        view = json.loads(recorder.view_json())
         shown = set(_buttons_in(view["nodes"]))
         pressed = [shortcut["node_id"] for shortcut in view["shortcuts"]]
         assert pressed and set(pressed) <= shown
@@ -744,7 +750,7 @@ def test_the_apps_of_two_roots_share_one_pair_of_settings(tmp_path, recorder):
         root.mkdir()
         journal = Journal(root, "s1", tmp_path / name / "base", files=walked)
         ReviewApp(journal, extension_opener, key="review-" + name).open()
-        view = recorder._open_view()
+        view = json.loads(recorder.view_json())
         declared.append((view["key"], view["settings_name"]))
     assert declared == [("review-one", "review"), ("review-two", "review")]
 

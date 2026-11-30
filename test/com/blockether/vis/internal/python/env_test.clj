@@ -40,27 +40,26 @@
            (ep/run-python-block
              ctx
              (str
-               "from __future__ import annotations\n" "import blockether.vis.extension as sdk\n"
+               "from __future__ import annotations\n" "from blockether import vis as sdk\n"
                "import inspect, importlib.util\n" "from dataclasses import fields\n"
                "assert importlib.util.find_spec('blockether') is not None\n"
                "assert importlib.util.find_spec(sdk.__name__) is not None\n"
-               "assert 'label' in inspect.signature(sdk.ActivityProgress).parameters\n"
-               "assert [f.name for f in fields(sdk.ActivityProgress)] == ['label', 'value', 'total']\n"
-               "progress = sdk.ActivityProgress('Inspect SDK', value=1, total=2)\n"
+               "assert 'label' in inspect.signature(sdk.activity.ActivityProgress).parameters\n"
+               "assert [f.name for f in fields(sdk.activity.ActivityProgress)] == ['label', 'value', 'total']\n"
+               "progress = sdk.activity.ActivityProgress('Inspect SDK', value=1, total=2)\n"
                "def greet(name: str) -> str:\n"
                "    'Greet one person.'\n" "    return 'Hello, ' + name\n"
-               "symbol = sdk.Symbol(greet)\n"
-               "prototype = sdk.Extension(name='sdk-prototype', alias='prototype', description='Local declaration', symbols=[symbol])\n"
-               "assert symbol.contract['name'] == 'greet'\n"
-               "assert symbol.contract['parameters'][0]['type'] == {'kind': 'scalar', 'name': 'str'}\n"
-               "assert symbol.contract['returns'] == {'kind': 'scalar', 'name': 'str'}\n"
-               "assert sdk._registration['spec'] is None\n"
-               "assert 'blockether.vis._outside' not in sys.modules\n"
+               "prototype = sdk.Extension(name='sdk-prototype', alias='prototype', description='Local declaration')\n"
+               "prototype.tool(greet)\n"
+               "contract = prototype.to_declaration()['symbols'][0]['contract']\n"
+               "assert contract['name'] == 'greet'\n"
+               "assert contract['parameters'][0]['type'] == {'kind': 'scalar', 'name': 'str'}\n"
+               "assert contract['returns'] == {'kind': 'scalar', 'name': 'str'}\n"
                "print(progress.label, prototype.name, greet('Ada'))"))]
           (expect (nil? (:error result)) (pr-str result))
           (expect (= "Inspect SDK sdk-prototype Hello, Ada\n" (:stdout result)))))))
   (it
-    "refuses host operations and registration without installing a fallback host"
+    "refuses host operations without installing a fallback host"
     (doseq [worker? [false true]]
       (tpc/with-own
         [ctx {} nil {:worker? worker?}]
@@ -69,24 +68,13 @@
            (ep/run-python-block
              ctx
              (str
-               "import blockether.vis.extension as sdk\n"
-               "operations = [lambda: sdk.state.get('key'), lambda: sdk.notice.info('hello'), "
-               "lambda: sdk.shells.start('exit 0'), lambda: sdk.sessions.create(), "
-               "lambda: sdk.sessions.list(), lambda: sdk.session, "
-               "lambda: sdk.council, "
-               "lambda: sdk.extension.register(sdk.Extension(name='blocked', description='Not installed'))]\n"
+               "from blockether import vis as sdk\n"
+               "operations = [lambda: sdk.state.get('key'), lambda: sdk.notify.info('hello'), "
+               "lambda: sdk.Shell('exit 0'), sdk.Session.create, sdk.Session.list, sdk.Session.current, sdk.Council]\n"
                "for operation in operations:\n"
                "    try:\n" "        operation()\n"
-               "    except RuntimeError as error:\n"
-               "        assert 'unavailable in py3' in str(error), str(error)\n"
+               "    except sdk.errors.NotBound:\n" "        pass\n"
                "    else:\n" "        raise AssertionError('Host operation was allowed')\n"
-               "for name in dir(sdk.Host):\n" "    if name.startswith('_'):\n"
-               "        continue\n" "    try:\n"
-               "        getattr(sdk._host, name)\n" "    except RuntimeError as error:\n"
-               "        assert name in str(error)\n" "    else:\n"
-               "        raise AssertionError('Host capability exposed: ' + name)\n"
-               "assert sdk._registration['spec'] is None\n"
-               "assert 'blockether.vis._outside' not in sys.modules\n"
                "print('Host capabilities refused')"))]
           (expect (nil? (:error result)) (pr-str result))
           (expect (= "Host capabilities refused\n" (:stdout result))))))))
@@ -101,10 +89,9 @@
                    (let [result
                          (ep/run-python-block
                            ctx
-                           (str "import blockether.vis.extension as sdk\n"
+                           (str "from blockether import vis as sdk\n"
                                 "import subprocess\n" "try:\n"
-                                "    sdk.fs.read('unused')\n" "except PermissionError as error:\n"
-                                "    assert 'not trusted' in str(error)\n" "else:\n"
+                                "    sdk.fs.read('unused')\n" "except sdk.errors.NotBound:\n" "    pass\n" "else:\n"
                                 "    raise AssertionError('Trusted filesystem access granted')\n"
                                 "try:\n"
                                 "    subprocess.run(['/usr/bin/true'], check=True)\n"

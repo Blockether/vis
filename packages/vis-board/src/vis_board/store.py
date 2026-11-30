@@ -12,10 +12,10 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-import blockether.vis.extension as vis
-from blockether.vis import _contracts
+from blockether import vis
+from blockether.vis import contracts
 
-_BOARD = _contracts.schema("view")["$defs"]
+_BOARD = contracts.schema("view")["$defs"]
 PRIORITIES = tuple(_BOARD["board_priority"]["enum"])
 KINDS = tuple(_BOARD["board_issue_kind"]["enum"])
 GROUPS = tuple(_BOARD["board_group"]["enum"])

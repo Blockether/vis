@@ -98,6 +98,6 @@ Send a 16-bit PCM WAV recording. The engine returns the text and its time segmen
 
 - To speak, transcribe, and manage voices from Python or with HTTP requests, read [Speech
   API](speech-api.md).
-- To use `vis.speech` in the tools of an extension, read [Extension API](extension-api.md).
+- To use `speech` in the tools of an extension, read [Extension API](extension-api.md).
 - To find where the Companion app keeps the speech settings, read
   [Configuration](configuration.md).

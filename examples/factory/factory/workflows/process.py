@@ -7,7 +7,8 @@ import traceback
 import types
 from collections.abc import Callable
 
-from blockether.vis.engine import GatewayError, Session
+from blockether.vis import Session
+from blockether.vis.errors import GatewayError
 
 from factory import settings
 from factory.gateway import Gateway
@@ -67,8 +68,8 @@ def main(run_id: str) -> int:
 
             known = run.get("session_id")
             if known:
-                session = client.sessions.handle(known)
                 try:
+                    session = Session.get(known)
                     turns = len(session.turns())
                 except GatewayError as failure:
                     if failure.status != 404 or not run.get("own"):
@@ -82,7 +83,7 @@ def main(run_id: str) -> int:
             if base is None:
                 base = run["base"] = turns
             api.event(run_id, "started", session_id=session.id, base=base)
-            result = function(Context(run, session, api, fresh, about.activities, about.requests), **run["input"])
+            result = function(Context(run, session, api, fresh, about.activities, about.requests, client=client), **run["input"])
             api.event(run_id, "completed", result=encode(result))
             return 0
     except Waiting:  # the API has the event: this process ends and a new one continues the run

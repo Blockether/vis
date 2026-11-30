@@ -19,21 +19,24 @@ view open while work runs, read [Live views](live-views.md).
 
 ## How components work
 
-A component is a JSON object with an `id` and a `type`. Each builder in `blockether.vis.extension`
-returns one component. A form and a live view take the same components:
+A component is a JSON object with an `id` and a `type`. The `ui` builders return these components.
+Use the same components for forms and live views:
 
 ```python
-import blockether.vis.extension as vis
+from blockether.vis import View, hitl, ui
 
-answer = vis.views.ask("Deploy", [vis.ui.select("env", ["staging", "prod"], label="Target")])
+field = ui.select("env", ["staging", "prod"], label="Target")
+answer = hitl.ask("Deploy", field)
 
-with vis.views.open("Deploy", [vis.ui.status("state", "Waiting", tone="idle"),
-                         vis.ui.select("env", ["staging", "prod"], label="Target")]) as view:
-    view["state"].set("Deploying", tone="running")
+view = View.open("Deploy", ui.status("state", "Waiting", tone="idle"), field)
+try:
+    view.update(ui.status("state", "Deploying", tone="running"), field)
+finally:
+    view.close()
 ```
 
 - A form returns the input values when the person submits it.
-- In a live view, read the values with `view.values()`. To wait for input and read events, see
+- In a live view, use the `on_event` callback to receive changes. To read events, see
   [Collect input in a view](live-views.md#collect-input-in-a-view).
 - The engine validates each component against the `component` schema in
   `packages/vis-contract/resources/vis-contract/schema/view.json`. It refuses an unknown key.
@@ -56,68 +59,68 @@ stays the accessible name. [App icons](live-views.md#apps) use a separate list.
 
 ### Heading
 
-`vis.ui.heading(id, text, level=2)` shows a title at `level` 1 to 6. A form also accepts
-`vis.ui.heading(text)` without an id.
+`ui.heading(id, text, level=2)` shows a title at `level` 1 to 6. A form also accepts
+`ui.heading(text)` without an id.
 
 ### Paragraph
 
-`vis.ui.paragraph(id, text)` shows a paragraph of inline Markdown. A form also accepts
-`vis.ui.paragraph(text)` without an id.
+`ui.paragraph(id, text)` shows a paragraph of inline Markdown. A form also accepts
+`ui.paragraph(text)` without an id.
 
 ### Code
 
-`vis.ui.code(id, text, language="python")` shows literal code. Vis keeps the whitespace and never
+`ui.code(id, text, language="python")` shows literal code. Vis keeps the whitespace and never
 runs the code.
 
 ### Divider
 
-`vis.ui.divider(id)` draws a rule between nodes. In a [menu](#menu), it separates commands.
+`ui.divider(id)` draws a rule between nodes. In a [menu](#menu), it separates commands.
 
 ## State
 
 ### Status
 
-`vis.ui.status(id, text, tone="running", detail=None)` shows one line about the current state.
+`ui.status(id, text, tone="running", detail=None)` shows one line about the current state.
 Change it with `view[id].set(text, tone=...)`.
 
 ### Spinner
 
-`vis.ui.spinner(id, text, variant="braille", is_active=True)` shows activity without a known end.
+`ui.spinner(id, text, variant="braille", is_active=True)` shows activity without a known end.
 [Add spinners and buttons](live-views.md#add-spinners-and-buttons) lists the variants. A completed
 view never animates.
 
 ### Progress
 
-`vis.ui.progress(id, value=0.4)` shows a bar from 0 to 1. To show a count, give `done` and `total`.
+`ui.progress(id, value=0.4)` shows a bar from 0 to 1. To show a count, give `done` and `total`.
 A bar without a value shows work of unknown length.
 
 ### Stat
 
-`vis.ui.stat(id, stats=[...])` shows a strip of counters. Each item has `id`, `label`, `value_text`,
+`ui.stat(id, stats=[...])` shows a strip of counters. Each item has `id`, `label`, `value_text`,
 and an optional `tone`. The Companion app shows each counter as a tile. A counter with the tone
 `running`, `ok`, `warn`, or `error` shows the mark of that tone before its value.
 
 ```python
-vis.ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
+ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
                            {"id": "failed", "label": "Failed", "value_text": "1",
                             "tone": "error"}])
 ```
 
 ### Steps
 
-`vis.ui.steps(id, steps=[...])` shows a checklist. Each step has `id`, `label`, `tone`, and an
+`ui.steps(id, steps=[...])` shows a checklist. Each step has `id`, `label`, `tone`, and an
 optional `detail`. Add or change one step with `view[id].set(step_id, label, tone="ok")`.
 
 ### Timeline
 
-`vis.ui.timeline(id, lanes=[...])` draws one bar for each lane on a shared time axis. Each lane has
+`ui.timeline(id, lanes=[...])` draws one bar for each lane on a shared time axis. Each lane has
 `id`, `label`, `tone`, `start`, and optional `end` and `detail`. The times are epoch milliseconds. A
 lane without `end` still runs and grows to the current time. Add or change one lane with
 `view[id].set(lane_id, label, start, end=None, tone="running")`.
 
 ### Log
 
-`vis.ui.output(id, label="Build log")` shows output lines. Its type on the wire is `log`. Add lines
+`ui.output(id, label="Build log")` shows output lines. Its type on the wire is `log`. Add lines
 with `view[id].write(...)` and an optional line `tone`. [Add severity to streaming
 output](live-views.md#add-severity-to-streaming-output) explains windows, search, and severity.
 
@@ -125,26 +128,26 @@ output](live-views.md#add-severity-to-streaming-output) explains windows, search
 
 ### Table
 
-`vis.ui.table(id, columns=[...], rows=[...])` shows rows, each with an id. Build them with
-`vis.ui.table.column`, `vis.ui.table.row`, and `vis.ui.table.group`. With `is_selectable=True`, a
+`ui.table(id, columns=[...], rows=[...])` shows rows, each with an id. Build them with
+`ui.table.column`, `ui.table.row`, and `ui.table.group`. With `is_selectable=True`, a
 person can select rows, and `selected_ids` holds the selection. Each client marks a selected row
 with `●` and an unselected row with `○`.
 
 ### Choose one value for each item
 
 A table cell holds text only. To let a person choose one value for each item, give each item its
-own `vis.ui.select`. Put the selects and the submit button in one [section](#section). The
+own `ui.select`. Put the selects and the submit button in one [section](#section). The
 submit event holds each choice under the name of its select.
 
 ```python
 ITEMS = [("item-1", "Item one"), ("item-2", "Item two"), ("item-3", "Item three"),
          ("item-4", "Item four"), ("item-5", "Item five"), ("item-6", "Item six")]
 
-vis.ui.section(
+ui.section(
     "sort",
-    *[vis.ui.select(item_id, ["Work", "Personal"], label=label) for item_id, label in ITEMS],
-    vis.ui.button("save", "Save", action="submit", variant="primary"),
-    vis.ui.button("cancel", "Cancel"),
+    *[ui.select(item_id, ["Work", "Personal"], label=label) for item_id, label in ITEMS],
+    ui.button("save", "Save", action="submit", variant="primary"),
+    ui.button("cancel", "Cancel"),
 )
 ```
 
@@ -155,12 +158,12 @@ Use a selectable table only when the person picks items, not values for items.
 
 ### Link
 
-`vis.ui.link(id, links=[...])` shows targets that a person can open. Each link has `id`, `label`,
+`ui.link(id, links=[...])` shows targets that a person can open. Each link has `id`, `label`,
 `target`, and a `target_kind` of `url`, `path`, or `attachment`.
 
 ### Card
 
-`vis.ui.card(id, title, text=None, tone=None, meta=None)` shows a titled box with short text and
+`ui.card(id, title, text=None, tone=None, meta=None)` shows a titled box with short text and
 meta lines. With `is_selectable=True`, a person can activate the card like a button. Read
 `view[id].clicks` or handle the `activate` event.
 
@@ -169,25 +172,25 @@ a person activates the node, the client shows the app with that key. If the app 
 the client waits for it. Open the app in your `activate` handler.
 
 ```python
-vis.ui.card("task-7", "T7 Fix the login timeout", text="In review", tone="warn",
+ui.card("task-7", "T7 Fix the login timeout", text="In review", tone="warn",
          is_selectable=True)
 ```
 
 ### Badge
 
-`vis.ui.badge(id, badges=[...])` shows a row of short labels, such as `Stable`, `Beta`, or `3 open`.
+`ui.badge(id, badges=[...])` shows a row of short labels, such as `Stable`, `Beta`, or `3 open`.
 Each badge has `id`, `label`, and an optional `tone`. A badge with a tone shows the mark of that
 tone before its label. A node holds 32 badges at most. Add or change one badge with
 `view[id].set(badge_id, label, tone="ok")`.
 
 ```python
-vis.ui.badge("labels", badges=[{"id": "stable", "label": "Stable", "tone": "ok"},
+ui.badge("labels", badges=[{"id": "stable", "label": "Stable", "tone": "ok"},
                                {"id": "beta", "label": "Beta", "tone": "warn"}])
 ```
 
 ### List
 
-`vis.ui.listing(id, items=[...])` shows a list of points. Each item has `id`, `text`, and an
+`ui.listing(id, items=[...])` shows a list of points. Each item has `id`, `text`, and an
 optional `detail` and `tone`. `is_ordered=True` numbers the items. A node holds 200 items at most.
 Its type on the wire is `list`.
 
@@ -195,14 +198,14 @@ Add or change one item with `view[id].set(item_id, text, detail=None, tone=None)
 numbers with `view[id].order(True)`.
 
 ```python
-vis.ui.listing("todo", is_ordered=True,
+ui.listing("todo", is_ordered=True,
                items=[{"id": "pin", "text": "Pin the release", "tone": "ok"},
                       {"id": "deploy", "text": "Deploy the playground"}])
 ```
 
 ### Chart
 
-`vis.ui.chart(id, series=[...], kind="bar", categories=[...])` shows numbers as bars or as lines.
+`ui.chart(id, series=[...], kind="bar", categories=[...])` shows numbers as bars or as lines.
 Each series has `id`, `label`, `values`, and an optional `tone`. `categories` names the values of
 every series in order. `kind` is `bar`, the default, or `line`.
 
@@ -213,7 +216,7 @@ every series in order. `kind` is `bar`, the default, or `line`.
   kind or the categories with `view[id].configure(kind="line")`.
 
 ```python
-vis.ui.chart("load", categories=["Mon", "Tue", "Wed"],
+ui.chart("load", categories=["Mon", "Tue", "Wed"],
              series=[{"id": "api", "label": "API", "values": [12, 18, 9]},
                      {"id": "web", "label": "Web", "values": [4, 7, 11]}])
 ```
@@ -226,41 +229,41 @@ live view, the input keeps its `value`.
 
 | Builder | Type | Value |
 | --- | --- | --- |
-| `vis.ui.plaintext(name)` | `plaintext` | One line of text |
-| `vis.ui.multiline(name)` | `multiline` | Text with line breaks |
-| `vis.ui.password(name)` | `password` | A `vis-secret:` handle |
-| `vis.ui.otp(name)` | `otp` | A `vis-secret:` handle for a code of digits |
-| `vis.ui.select(name, options)` | `select` | One option value, or a list with `is_multiple=True` |
-| `vis.ui.toggle(name, options)` | `toggle` | One option value, or a list with `is_multiple=True` |
-| `vis.ui.checkbox(name)` | `checkbox` | `True` or `False` |
-| `vis.ui.slider(name, min=0, max=100, step=1)` | `range` | A number |
-| `vis.ui.datetime(name, mode="datetime")` | `datetime` | Text for a date, a time, or both |
+| `ui.plaintext(name)` | `plaintext` | One line of text |
+| `ui.multiline(name)` | `multiline` | Text with line breaks |
+| `ui.password(name)` | `password` | A `vis-secret:` handle |
+| `ui.otp(name)` | `otp` | A `vis-secret:` handle for a code of digits |
+| `ui.select(name, options)` | `select` | One option value, or a list with `is_multiple=True` |
+| `ui.toggle(name, options)` | `toggle` | One option value, or a list with `is_multiple=True` |
+| `ui.checkbox(name)` | `checkbox` | `True` or `False` |
+| `ui.slider(name, min=0, max=100, step=1)` | `range` | A number |
+| `ui.datetime(name, mode="datetime")` | `datetime` | Text for a date, a time, or both |
 
 [Forms and user input](human-input.md#fields) gives the rules for each input.
 
 ### Plaintext
 
-`vis.ui.plaintext(name, label="Title")` takes one line. `min_length` and `max_length` limit it.
+`ui.plaintext(name, label="Title")` takes one line. `min_length` and `max_length` limit it.
 
 ### Multiline
 
-`vis.ui.multiline(name, label="Details")` takes text with line breaks.
+`ui.multiline(name, label="Details")` takes text with line breaks.
 
 ### Password
 
-`vis.ui.password(name, label="Token")` masks the text. The value is an opaque `vis-secret:` handle.
-Read the text on the trusted side with `vis.secrets.reveal(handle)`. A live view never shows or stores the text, and a `change` event gives only
+`ui.password(name, label="Token")` masks the text. The value is an opaque `vis-secret:` handle.
+Read the text on the trusted side with `secrets.reveal(handle)`. A live view never shows or stores the text, and a `change` event gives only
 `is_set`.
 
 ### Otp
 
-`vis.ui.otp(name, label="Code")` shows one box for each digit. The value is a `vis-secret:` handle.
+`ui.otp(name, label="Code")` shows one box for each digit. The value is a `vis-secret:` handle.
 [Fields](human-input.md#fields) lists its length limits.
 
 ### Select
 
-By default, `vis.ui.select(name, options, label="Target")` takes exactly one option. An option is
-a string, or `vis.ui.select.option(value, label)` when the value and the shown text differ.
+By default, `ui.select(name, options, label="Target")` takes exactly one option. An option is
+a string, or `ui.select.option(value, label)` when the value and the shown text differ.
 
 The Companion app shows two to four short options as one strip. Both clients show six or more
 options as one line with the current option. A press on that line opens a list, and in the terminal,
@@ -271,22 +274,22 @@ terminal shows at most eight rows. Arrow keys, Page Up, Page Down, Home, End, an
 move in the list. Enter or Space chooses an option and closes the list, but does not submit the
 form. Escape closes the list and keeps the value.
 
-Use `vis.ui.select(name, options, is_multiple=True)` to let the person choose any number of
+Use `ui.select(name, options, is_multiple=True)` to let the person choose any number of
 options. The value and `default` are lists in the order of `options`. Without `is_multiple=True`,
 `value` and `default` are strings or `None`.
 
 ### Checkbox
 
-`vis.ui.checkbox(name, label="I read the runbook")` takes `True` or `False`. A person must tick a
+`ui.checkbox(name, label="I read the runbook")` takes `True` or `False`. A person must tick a
 required checkbox.
 
 ### Range
 
-`vis.ui.slider(name, min=0, max=100, step=5)` takes a number on a track. Its type is `range`.
+`ui.slider(name, min=0, max=100, step=5)` takes a number on a track. Its type is `range`.
 
 ### Datetime
 
-`vis.ui.datetime(name, mode="date", min="2026-01-01", max="2026-12-31")` takes a date, a time, or
+`ui.datetime(name, mode="date", min="2026-01-01", max="2026-12-31")` takes a date, a time, or
 both. The value is text without a time zone. `mode` sets its form:
 
 | `mode` | Form | Example |
@@ -301,11 +304,11 @@ takes typed text and shows the form as a hint.
 
 ### Toggle
 
-Use `vis.ui.toggle(name, options, is_multiple=False)` when all two to eight choices should stay
+Use `ui.toggle(name, options, is_multiple=False)` when all two to eight choices should stay
 visible. The options appear as joined buttons. Use `is_multiple=True` to let the person choose
 more than one. The value is then a list, as for [Select](#select).
 
-Give `label` to name the input. An option from `vis.ui.toggle.option(value, label, icon=...)`
+Give `label` to name the input. An option from `ui.toggle.option(value, label, icon=...)`
 shows only the [command icon](#command-icons) when you give one. The input supports `default`,
 `is_required`, and `validate`, as [Select](#select) does.
 
@@ -313,9 +316,9 @@ For a single-choice toggle, use the arrow keys to move focus without changing th
 **Space** or **Enter** to select the focused option.
 
 ```python
-vis.ui.toggle("file-layout", [
-    vis.ui.toggle.option("list", "List", icon="list"),
-    vis.ui.toggle.option("grid", "Grid", icon="grid"),
+ui.toggle("file-layout", [
+    ui.toggle.option("list", "List", icon="list"),
+    ui.toggle.option("grid", "Grid", icon="grid"),
 ], label="File layout", default="list")
 ```
 
@@ -323,7 +326,7 @@ vis.ui.toggle("file-layout", [
 
 ### Button
 
-`vis.ui.button(id, label, action="activate")` is an action that a person presses. No code goes to
+`ui.button(id, label, action="activate")` is an action that a person presses. No code goes to
 the client. The extension decides what a press does.
 
 - `action="activate"`, the default, counts the press in `clicks` and sends an `activate` event.
@@ -341,7 +344,7 @@ A form has its own submit and cancel buttons. Use buttons in live views.
 
 ### Menu
 
-`vis.ui.menu(id, label, *items, icon=None)` opens a list of 1 to 64 items. A button sends an
+`ui.menu(id, label, *items, icon=None)` opens a list of 1 to 64 items. A button sends an
 `activate` event with its own ID. A disabled button cannot be selected. A nested menu opens a
 submenu, and a divider separates commands. With an icon, the trigger shows the icon and keeps
 the label as its accessible name.
@@ -349,11 +352,11 @@ the label as its accessible name.
 Use a menu in the body of a live view, the app header, or the diff header.
 
 ```python
-vis.ui.menu("file-actions", "File actions",
-    vis.ui.button("rename", "Rename"),
-    vis.ui.menu("export", "Export", vis.ui.button("csv", "CSV")),
-    vis.ui.divider("file-action-break"),
-    vis.ui.button("archive", "Archive", is_disabled=True),
+ui.menu("file-actions", "File actions",
+    ui.button("rename", "Rename"),
+    ui.menu("export", "Export", ui.button("csv", "CSV")),
+    ui.divider("file-action-break"),
+    ui.button("archive", "Archive", is_disabled=True),
 )
 ```
 
@@ -364,7 +367,7 @@ view. In a form, you can omit the ID of a flex, grid, or section.
 
 ### Flex
 
-`vis.ui.flex(id, *children, direction="column")` puts its children in a column. Set
+`ui.flex(id, *children, direction="column")` puts its children in a column. Set
 `direction="row"` to put them side by side. In a row, `is_wrapping=True` starts a new line
 when the next child does not fit. The default is `False`.
 
@@ -381,16 +384,16 @@ wrapping is off, the terminal shows marked continuation rows. The Companion app 
 sideways.
 
 ```python
-vis.ui.flex("filters",
-    vis.ui.plaintext("query", label="Search", is_growing=True),
-    vis.ui.button("find", "Find", variant="primary"),
+ui.flex("filters",
+    ui.plaintext("query", label="Search", is_growing=True),
+    ui.button("find", "Find", variant="primary"),
     direction="row", is_wrapping=True, gap="sm", align="center",
 )
 ```
 
 ### Grid
 
-`vis.ui.grid(id, *children, columns=None, min_width="md")` arranges children in equal columns.
+`ui.grid(id, *children, columns=None, min_width="md")` arranges children in equal columns.
 As the available width decreases, fewer columns fit. At least one column stays visible.
 
 - `columns` sets a limit of 1 to 12 columns.
@@ -405,28 +408,28 @@ As the available width decreases, fewer columns fit. At least one column stays v
 | `lg` | `24rem` | 40 text cells |
 
 ```python
-vis.ui.grid("services",
-    vis.ui.status("api", "API ready", tone="ok"),
-    vis.ui.status("worker", "Worker ready", tone="ok"),
+ui.grid("services",
+    ui.status("api", "API ready", tone="ok"),
+    ui.status("worker", "Worker ready", tone="ok"),
     columns=2, min_width="sm", gap="sm",
 )
 ```
 
 ### Section
 
-`vis.ui.section(id, *children, label=None, description=None, icon=None)` frames related nodes.
+`ui.section(id, *children, label=None, description=None, icon=None)` frames related nodes.
 The header shows the label, description, and icon when you give them.
 
 ```python
-vis.ui.section("build",
-    vis.ui.status("checks", "Checks passed", tone="ok"),
+ui.section("build",
+    ui.status("checks", "Checks passed", tone="ok"),
     label="Build", description="Results from the last run", icon="refresh",
 )
 ```
 
 ### Collapsible
 
-`vis.ui.collapsible(id, label, *children, default_expanded=False)` lets a person show or hide
+`ui.collapsible(id, label, *children, default_expanded=False)` lets a person show or hide
 part of a form or view. Set `default_expanded=True` to show the children at first. Updates keep
 the person's choice. A completed receipt starts with the children hidden.
 
@@ -434,22 +437,22 @@ The optional `description` stays visible under the trigger label when the sectio
 The `icon` is optional.
 
 ```python
-vis.ui.collapsible("details", "Build details",
-    vis.ui.paragraph("workers", "Four workers completed the build."),
+ui.collapsible("details", "Build details",
+    ui.paragraph("workers", "Four workers completed the build."),
 )
 ```
 
 ### Dialog
 
-`vis.ui.dialog(id, title, *children, is_open=False)` shows its children in a window over a
+`ui.dialog(id, title, *children, is_open=False)` shows its children in a window over a
 live view when `is_open` is `True`. Give `description` to add text under the title. Call
 `view[id].set(is_open=True)` to open it. When a person closes it, the host sets `is_open` to
 `False` and sends an `activate` event with the dialog's ID.
 
 ```python
-vis.ui.dialog("create", "New issue",
-    vis.ui.plaintext("title", label="Title", is_required=True),
-    vis.ui.button("save", "Create", action="submit", variant="primary"),
+ui.dialog("create", "New issue",
+    ui.plaintext("title", label="Title", is_required=True),
+    ui.button("save", "Create", action="submit", variant="primary"),
     description="The issue starts in Backlog.",
 )
 ```

@@ -13,7 +13,7 @@ The logic lives in `vis_review`; the SDK program `python -m vis_review` uses it 
 import hashlib
 import threading
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 from vis_review.app import ReviewApp, extension_opener
 from vis_review.journal import member_key
@@ -22,6 +22,12 @@ from vis_review.recorder import (
     block_label,
     block_wrote,
 )
+
+ext = vis.Extension(
+    "vis-review",
+    description="Review what a session changed: a journal of every block, diffs, checks, an AI review and undo.",
+)
+
 
 RECORDER = Recorder()
 # A block hook and `reopen` can ask for the app of one journal at the same time.
@@ -33,7 +39,7 @@ _KEYS: dict[str, str | None] = {}
 def _session_id():
     """The bound session, or None outside a session."""
     try:
-        return vis.session.id
+        return vis.Session.current().id
     except RuntimeError:
         return None
 
@@ -44,7 +50,7 @@ def _journal_key(session_id):
     None for a session of the AI review, which changes no file.
     """
     if session_id not in _KEYS:
-        record = vis.session.read()
+        record = vis.Session.current().read()
         agent = record.get("agent") or {}
         origin = record.get("origin") or {}
         if origin.get("extension") == "vis-review":
@@ -56,13 +62,14 @@ def _journal_key(session_id):
     return _KEYS[session_id]
 
 
+@ext.hook(when="after", op="py3", is_async=True)
 def after_step(call):
     """Record the changes since the last scan without delaying the block."""
     session_id = call.get("session_id") or _session_id()
     key = _journal_key(session_id) if session_id else None
     if not key:
         return
-    root = vis.ctx.workspace.root()
+    root = vis.context.workspace_root()
     args = call.get("args")
     RECORDER.record(
         key,
@@ -85,11 +92,11 @@ def after_step(call):
 
 
 def _call(tool, verb, **arguments):
-    return vis.tools[tool][verb](**arguments)
+    return getattr(vis.tools.get(tool), verb)(**arguments)
 
 
 def _ask(request, model):
-    return vis.sessions.create(is_child=True).run(request, response_model=model)
+    return vis.Session.create(is_child=True).run(request, response_model=model)
 
 
 def _key(journal):
@@ -124,12 +131,20 @@ def reopen(app):
     session_id = str(app.get("session_id") or "")
     if not session_id or _journal_key(session_id) != session_id:
         return
-    journal = RECORDER.journal(session_id, vis.ctx.workspace.root())
+    journal = RECORDER.journal(session_id, vis.context.workspace_root())
     # Another root of this session has another key, and its own app.
     if app.get("key") == _key(journal):
         _app(session_id, journal).open()
 
 
+@ext.app(
+    placement="session",
+    key="review",
+    title="Review",
+    icon="review",
+    surfaces={"inline": False, "session": "sidebar"},
+    roles=("leader",),
+)
 def open_review(app):
     """The `open` function of the session app: open the review app of a leader session.
 
@@ -137,24 +152,5 @@ def open_review(app):
     """
     session_id = str(app.get("session_id") or "")
     if session_id and _journal_key(session_id) == session_id:
-        journal = RECORDER.journal(session_id, vis.ctx.workspace.root())
+        journal = RECORDER.journal(session_id, vis.context.workspace_root())
         _app(session_id, journal).open()
-
-
-vis.extension.register(
-    vis.Extension(
-        name="vis-review",
-        description="Review what a session changed: a journal of every block, diffs, checks, an AI review and undo.",
-        session_app=vis.SessionApp(
-            "review",
-            "Review",
-            open_review,
-            icon="review",
-            surfaces={"inline": False, "session": "sidebar"},
-            roles=("leader",),
-        ),
-        op_hooks=[
-            vis.OpHook(["py3"], after_step, phase="after", is_async=True),
-        ],
-    )
-)

@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from blockether.vis.engine import GatewayError, TransportError
+from blockether.vis.errors import GatewayError, TransportError
 from vis_optmem.shared import Table
 
 from factory import settings

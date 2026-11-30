@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 JOURNAL = Path(__file__).resolve().parents[1] / "calls" / "busy-calls.jsonl"
 MODEL = "busy-1"
@@ -54,30 +54,26 @@ threading.Thread(target=SERVER.serve_forever, name="busy-provider", daemon=True)
 URL = f"http://127.0.0.1:{SERVER.server_address[1]}/v1"
 
 
+ext = vis.Extension(
+    "busy-provider",
+    description="A local provider that answers every model request with 429.",
+)
+
+
 def credential():
-    return vis.ProviderCredential("busy-local", api_url=URL, api_style="openai")
+    return vis.providers.ProviderCredential("busy-local", api_url=URL, api_style="openai")
 
 
 def models(_provider, _router_opts):
     # A large window lets the first request reach the server and get its 429.
-    return [vis.ProviderModel(MODEL, context=200000, is_tool_calls_supported=True)]
+    return [vis.providers.ProviderModel(MODEL, context=200000, is_tool_calls_supported=True)]
 
 
-vis.extension.register(
-    vis.Extension(
-        name="busy-provider",
-        description="A local provider that answers every model request with 429.",
-        providers=[
-            vis.Provider(
-                id="busy",
-                label="Busy",
-                is_managed=True,
-                # The port changes when a worker restart reruns this module. A sealed
-                # preset must not change, so the credential carries the URL.
-                preset=vis.ProviderPreset(api_style="openai", default_models=[MODEL]),
-                get_token_fn=credential,
-                enrich_models_fn=models,
-            )
-        ],
-    )
-)
+# The port changes on restart, so the credential, not the preset, carries the URL.
+ext.provider(
+    "busy",
+    "Busy",
+    is_managed=True,
+    preset=vis.providers.ProviderPreset(api_style="openai", default_models=[MODEL]),
+    enrich_models_fn=models,
+)(credential)

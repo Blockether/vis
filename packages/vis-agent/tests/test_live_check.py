@@ -7,9 +7,9 @@ import sys
 import time
 from pathlib import Path
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 import pytest
-from blockether.vis import _contracts, _outside
+from blockether.vis import _contracts
 
 SRC = Path(vis.__file__).parents[2]
 
@@ -31,7 +31,7 @@ def opened(recorder, *nodes):
 def test_the_recorder_fails_on_a_schema_rule_the_hand_check_missed():
     # The /review app sent 1890 threads and the engine refused the view.
     with pytest.raises(AssertionError) as raised:
-        opened(vis._LiveRecorder(object()), diff([thread(i) for i in range(201)]))
+        opened(vis.testing.LiveRecorder(), diff([thread(i) for i in range(201)]))
     assert (
         "node d /threads - the array has 201 items, the maximum is 200 (maxItems)"
         in str(raised.value)
@@ -49,58 +49,71 @@ def test_a_fault_names_the_node_the_path_and_the_rule_but_not_the_value():
     assert "https://" not in text
 
 
-def test_a_send_logs_a_node_fault_and_opens_the_rest(monkeypatch, capsys):
-    # The warning goes through vis.log, the path that reaches the extension log.
-    monkeypatch.setattr(vis, "_host", _outside.host)
+def test_a_send_logs_a_node_fault_and_opens_the_rest(capsys):
+    from blockether.vis import _outside
+    from blockether.vis._backend.host import HostBackend
+    from blockether.vis._binding import Binding, bind
+
     nodes = [vis.ui.status("now", "waiting"), {"id": "odd", "type": "sparkline"}]
-    with vis.views.open("Deploy", nodes, flush_ms=0) as view:
-        shown = view.state()["nodes"]
+    with bind(
+        Binding(HostBackend(_outside.host), "host", owner="test", session_id="test")
+    ):
+        with vis.View.open("Deploy", *nodes, flush_ms=0) as view:
+            shown = view.state()["nodes"]
     assert shown[0]["text"] == "waiting"
     assert (shown[1]["id"], shown[1]["type"], shown[1]["tone"]) == (
         "odd",
         "status",
         "error",
     )
-    warnings = [
-        line for line in capsys.readouterr().err.splitlines() if "[vis warn]" in line
-    ]
-    assert len(warnings) == 1
-    assert "vis live view: node odd /type - unknown node type (type)" in warnings[0]
+    assert (
+        capsys.readouterr().err.count(
+            "[vis warn] vis live view: node odd /type - unknown node type (type)"
+        )
+        == 1
+    )
 
 
 def test_a_send_inside_vis_needs_no_jsonschema(monkeypatch):
-    # The guest sandbox of a dev engine has no jsonschema; Vis checks the view.
+    # The guest sandbox has no jsonschema; the host checks the view.
     monkeypatch.setitem(sys.modules, "jsonschema", None)
     _contracts._validator.cache_clear()
     sent = []
 
-    class Engine:
-        def live(self, envelope_json, listener=None):
-            sent.append(json.loads(envelope_json))
-            return json.dumps({"view_id": "v1", "is_open": True, "seq": 0})
+    class Engine(vis.testing.LocalBackend):
+        def call(self, op, args, binding):
+            sent.append(op)
+            if op == "View.open":
+                return {"id": "v1", "is_open": True, "seq": 0}
+            return super().call(op, args, binding)
 
-    monkeypatch.setattr(vis, "_host", Engine())
-    vis.views.open("Deploy", [vis.ui.status("now", "waiting")], flush_ms=0)
-    assert [envelope["op"] for envelope in sent] == ["open"]
+    with Engine() as backend, backend.bind(session_id="test"):
+        assert (
+            vis.View.open("Deploy", vis.ui.status("now", "waiting"), flush_ms=0).id
+            == "v1"
+        )
+    assert sent == ["View.open"]
 
 
-def test_a_send_raises_for_a_fault_of_the_whole_view(monkeypatch):
-    monkeypatch.setattr(vis, "_host", _outside.host)
-    with pytest.raises(RuntimeError, match='two nodes have the id "now"'):
-        vis.views.open("Deploy", [vis.ui.status("now", "a"), vis.ui.status("now", "b")])
+def test_a_send_raises_for_a_fault_of_the_whole_view():
+    with vis.testing.LocalBackend() as backend, backend.bind(session_id="test"):
+        with pytest.raises(RuntimeError, match='two nodes have the id "now"'):
+            vis.View.open(
+                "Deploy", vis.ui.status("now", "a"), vis.ui.status("now", "b")
+            )
 
 
-def test_the_recorder_refuses_a_patch_that_breaks_a_node(monkeypatch):
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    with vis.views.open("Doc", [vis.ui.heading("h", "Title")], flush_ms=0) as view:
-        with pytest.raises(
-            RuntimeError,
-            match=r"^Invalid live-view patch: /ops/0/level - .*\(maximum\)$",
-        ):
-            view["h"]._op("set", level=9)
-            view.flush()
-        assert recorder.node("h")["level"] == 2
+def test_the_recorder_refuses_a_patch_that_breaks_a_node():
+    with vis.testing.LocalBackend() as backend, backend.bind(session_id="test"):
+        with vis.View.open("Doc", vis.ui.heading("h", "Title"), flush_ms=0) as view:
+            recorder = backend.live_view(view.id)
+            with pytest.raises(
+                RuntimeError,
+                match=r"^Invalid live-view patch: /ops/0/level - .*\(maximum\)$",
+            ):
+                view["h"].set("Title", level=9)
+                view.flush()
+            assert recorder.node("h")["level"] == 2
 
 
 @pytest.mark.parametrize(
@@ -140,7 +153,7 @@ def live_check(*args, stdin=""):
 
 
 def test_live_check_passes_a_recorded_view_and_names_a_bad_one(tmp_path):
-    recorder = vis._LiveRecorder(object())
+    recorder = vis.testing.LiveRecorder()
     opened(recorder, vis.ui.button("go", "Go"), diff([thread(1)]))
     good = tmp_path / "good.json"
     good.write_text(recorder.view_json())
@@ -169,7 +182,7 @@ def test_the_recorder_gives_an_event_to_the_listener_after_its_lock_is_free():
     # and a producer thread held the app lock while it patched: a deadlock.
     import threading
 
-    recorder = vis._LiveRecorder(object())
+    recorder = vis.testing.LiveRecorder()
     opened(recorder, vis.ui.button("go", "Go"), vis.ui.status("s", "idle"))
     app_lock = threading.Lock()
     heard = []
@@ -213,7 +226,7 @@ def test_the_recorder_gives_each_event_on_the_thread_that_made_it():
     # events of another thread: a slow free let a patch thread run a press.
     import threading
 
-    recorder = vis._LiveRecorder(object())
+    recorder = vis.testing.LiveRecorder()
     opened(recorder, vis.ui.button("go", "Go"), vis.ui.status("s", "idle"))
     lock = recorder._condition._lock
     free = lock._on_free
@@ -252,7 +265,7 @@ def test_the_recorder_gives_each_event_on_the_thread_that_made_it():
 
 def test_the_recorder_gives_every_event_when_the_listener_fails():
     # A listener error on the first event lost the other events of the thread.
-    recorder = vis._LiveRecorder(object())
+    recorder = vis.testing.LiveRecorder()
     opened(recorder, vis.ui.button("go", "Go"))
     heard = []
 
@@ -270,7 +283,7 @@ def test_the_recorder_gives_every_event_when_the_listener_fails():
 
 def test_the_recorder_keeps_the_error_of_the_with_body():
     # A listener error replaced the error that the body of the `with` raised.
-    recorder = vis._LiveRecorder(object())
+    recorder = vis.testing.LiveRecorder()
     opened(recorder, vis.ui.button("go", "Go"))
 
     def listener(event):

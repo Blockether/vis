@@ -817,7 +817,7 @@ extensions import `~/.vis/python/packages`. `py.run_tests` and `py.repl_start` t
 Python with `vis-agent python --shared`, and they do not use the `.venv` of the project.
 
 Run `/reload` after you change the value. Extensions read the value with
-[`vis.python.environment()`](extension-api.md#python-environment). For the steps and the limits,
+[`python.environment()`](extension-api.md#python-environment). For the steps and the limits,
 read [Use shared packages for project
 extensions](extension-development.md#use-shared-packages-for-project-extensions).
 
@@ -832,7 +832,7 @@ python:
 
 The value is `auto`, the default, or `never`. With `never`, the Python language tools install
 nothing, and `py.repl_start(upgrade=True)` gives an error. Extensions read the value with
-[`vis.python.dependency_sync()`](extension-api.md#python-environment).
+[`python.dependency_sync()`](extension-api.md#python-environment).
 
 All extensions of a session run in one Python worker. Each extension imports its own environment
 first, but the extensions share one interpreter and its loaded modules. When two extensions need

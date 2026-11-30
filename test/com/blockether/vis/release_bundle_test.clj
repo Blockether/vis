@@ -1019,7 +1019,7 @@
             (with-open [archive (java.util.jar.JarFile. jar)]
               (doseq
                 [resource
-                 ["blockether/vis/extension.py" "com/blockether/vis_python_runtime.clj"
+                 ["blockether/vis/__init__.py" "com/blockether/vis_python_runtime.clj"
                   "com/blockether/vispython/HostFunction.class" "vis-python-runtime/VERSION"
                   "vis-python-runtime/SOURCES" "vis-python/vis_runtime.py"
                   "META-INF/native-image/com.blockether/vis-python-runtime/reachability-metadata.json"]]
@@ -4338,7 +4338,7 @@
           (io/file root "outputs")
 
           inputs
-          ["packages/vis-agent/src/blockether/vis/extension.py" "resources/vis-docs/index.md"
+          ["packages/vis-agent/src/blockether/vis/__init__.py" "resources/vis-docs/index.md"
            "test/resources/mcp/fake_mcp_server.py" "bin/stage-release-bundle" "README.md"
            "VIS_VERSION" ".github/workflows/python-packages.yml"]
 

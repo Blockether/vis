@@ -46,9 +46,12 @@ from typing import (
 from blockether.vis import _contracts
 from blockether.vis._wire import _SignalWire
 
+from ._shell_windows import _LOG_PAGE_CAP_BYTES, _read_log
+
 if TYPE_CHECKING:
-    from blockether.vis.engine.types import JSONValue
-    from blockether.vis.extension import Host, _LocalLiveWatches, _ViewReadiness
+    from blockether.vis._host_protocol import Host
+    from blockether.vis._types_generated import JSONValue
+    from blockether.vis.testing import _LocalLiveWatches, _ViewReadiness
 
 _T = TypeVar("_T")
 
@@ -93,7 +96,7 @@ def request(frame: str) -> Never:
     """Refuse session requests, including child creation, without a Vis host."""
     raise Refused(
         "vis.sessions, vis.session and vis.council need a Vis host. Outside an "
-        "extension, use GatewayClient or StdioEngineClient from blockether.vis.engine."
+        "extension, use Client.connect() or Client.local()."
     )
 
 
@@ -916,92 +919,8 @@ class _Run:
 # The bounds of the engine's log reader (`internal.foundation.shell-log`) and of its
 # wait answer. The contract has no schema for them. The `shell-handle` fixture pins
 # each of them against the engine.
-_LOG_PAGE_BYTES = 16384
-_LOG_PAGE_CAP_BYTES = 262144
 _WAIT_HEAD_CHARS = 100000
 _WAIT_TAIL_CHARS = 300000
-
-
-def _tail_start(raw: bytes, end: int, limit: int, count: int) -> int:
-    # The byte where the last `count` lines before `end` start, inside the last
-    # `limit` bytes. A newline at `end` closes the last line; it does not start an
-    # empty line. A window with fewer lines starts at its first byte.
-    base = end - min(end, limit)
-    index = end - 1 if raw[end - 1 : end] == b"\n" else end
-    for _ in range(count):
-        index = raw.rfind(b"\n", base, index)
-        if index < 0:
-            return base
-    return index + 1
-
-
-def _split_bytes(buf: bytes, is_cut: bool) -> tuple[int, int]:
-    # The bytes of a split UTF-8 character at the start of `buf` and, when the log
-    # continues after `buf`, at its end. A read never answers a part of a character.
-    head = 0
-    while head < min(len(buf), 3) and buf[head] & 0xC0 == 0x80:
-        head += 1
-    tail = 0
-    index = len(buf) - 1
-    while is_cut and index >= 0 and len(buf) - index <= 4:
-        byte = buf[index]
-        if byte & 0xC0 != 0x80:
-            width = (
-                2
-                if byte & 0xE0 == 0xC0
-                else 3
-                if byte & 0xF0 == 0xE0
-                else 4
-                if byte & 0xF8 == 0xF0
-                else 1
-            )
-            if len(buf) - index < width:
-                tail = len(buf) - index
-            break
-        index -= 1
-    return head, tail
-
-
-def _read_log(
-    raw: bytes, offset: int | None, limit: int | None, lines: int | None
-) -> tuple[str, int, int]:
-    """Answer one log window as `(text, start, next)` with the rules of the engine.
-
-    A negative offset reads the last n lines; a positive offset is a byte cursor.
-    `lines` is the line window: the last n lines without an offset, the next n lines
-    from an offset, and the n lines that end at the offset when it is negative.
-    `limit` is the byte size of one read. Without an offset, the read ends at the
-    end of the log.
-    """
-    size = len(raw)
-    cap = min(max(_LOG_PAGE_BYTES if limit is None else limit, 1), _LOG_PAGE_CAP_BYTES)
-    count = lines or 0
-    anchor = size if offset is None or offset < 0 else min(offset, size)
-    if count < 0:
-        start = _tail_start(raw, anchor, cap, -count)
-    elif offset is None:
-        start = _tail_start(raw, size, cap, count) if count else max(0, size - cap)
-    elif offset < 0:
-        start = _tail_start(raw, size, cap, -offset)
-    else:
-        start = anchor
-    buf = raw[start : start + cap]
-    head, tail = _split_bytes(buf, start + len(buf) < size)
-    keep = max(0, len(buf) - head - tail)
-    if count:
-        # A line ends at its newline, so the last line of the window is whole.
-        end = head
-        for _ in range(abs(count)):
-            newline = buf.find(b"\n", end, head + keep)
-            if newline < 0:
-                end = head + keep
-                break
-            end = newline + 1
-        keep = end - head
-    if count < 0:
-        keep = min(keep, max(0, anchor - start - head))
-    text = buf[head : head + keep].decode("utf-8", "replace")
-    return text, start + head, start + head + keep
 
 
 def _result_text(raw: bytes) -> tuple[str, int]:
@@ -1915,14 +1834,14 @@ def live(
         raise Refused("a live envelope must be a JSON object")
     op = str(envelope.get("op") or "open")
     if op == "_task_await_batch":
-        from blockether.vis.extension import _view_watch_batch
+        from blockether.vis.testing import _view_watch_batch
 
         return json.dumps(_view_watch_batch(envelope, _read_live_watch))
     if op == "open":
         view = envelope.get("view")
         kept = _live_checked(view)
         view_id = str(uuid.uuid4())
-        from blockether.vis.extension import _LocalLiveWatches
+        from blockether.vis.testing import _LocalLiveWatches
 
         def readiness(after_seq: int, _after: int) -> _ViewReadiness | None:
             if "result" in held:
@@ -2031,7 +1950,14 @@ def _live_handle(
 
 # -- The host itself ----------------------------------------------------------
 
+
+def contract_problems(name: str, definition: str | None, value: str) -> list[str]:
+    """Validate a JSON frame without routing back through the bound host."""
+    return _contracts._local_problems(name, definition, json.loads(value))
+
+
 _IMPLEMENTATIONS = {
+    "contract_problems": contract_problems,
     "workspace_root": workspace_root,
     "project_root": workspace_root,
     "python_environment": python_environment,
@@ -2080,7 +2006,7 @@ class _OutsideHost:
     """The host `vis` binds when there is no engine in the room.
 
     It has one attribute per contract op, because the engine injects the same shape. An
-    extension holds a `blockether.vis.extension.Host` in both cases. A third host then has an
+    extension holds a the same host protocol in both cases. A third host then has an
     interface to implement, not a dict shape to guess.
     """
 

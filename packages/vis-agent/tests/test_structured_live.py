@@ -2,8 +2,8 @@
 
 import os
 
-import blockether.vis.engine as engine
 import pytest
+from blockether.vis import Agent, errors
 from pydantic import BaseModel, Field, field_validator
 
 README = "Disposable SDK test. Do not change files.\n"
@@ -29,7 +29,7 @@ def project(tmp_path):
 
 @live
 def test_live_structured_result(project):
-    with engine.Agent(project) as agent:
+    with Agent(project) as agent:
         quote = agent.run(
             "For a 1000 gram parcel, quote 1200 cents with express false. "
             "Do not inspect or change files.",
@@ -56,7 +56,7 @@ def test_live_structured_answer_is_corrected_from_feedback(project):
                 raise ValueError("the codeword is heliotrope")
             return value
 
-    with engine.Agent(project) as agent:
+    with Agent(project) as agent:
         codeword = agent.run(
             "Choose one English word as a codeword. Do not inspect or change files.",
             response_model=Codeword,
@@ -78,8 +78,8 @@ def test_live_structured_error_reports_every_attempt(project):
         def refuse(cls, value):
             raise ValueError("no amount is accepted")
 
-    with engine.Agent(project) as agent:
-        with pytest.raises(engine.StructuredOutputError) as caught:
+    with Agent(project) as agent:
+        with pytest.raises(errors.StructuredOutputError) as caught:
             agent.run(
                 "Reply with the amount 5. Do not inspect or change files.",
                 response_model=Refused,

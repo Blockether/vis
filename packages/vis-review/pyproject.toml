@@ -6,8 +6,8 @@ keywords = ["review", "diff", "undo", "development"]
 requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2",
-  "vis-agent>=0.6.0",
-  "vis-lang-interface @ git+https://github.com/Blockether/vis-lang-interface@v4.3.2",
+  "vis-agent>=0.8.0",
+  "vis-lang-interface @ git+https://github.com/Blockether/vis-lang-interface@v5.0.0",
 ]
 
 [tool.vis]

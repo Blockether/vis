@@ -9,16 +9,15 @@ import subprocess
 import sys
 import textwrap
 import time
+from contextvars import Context
 from pathlib import Path
 from types import ModuleType
 from urllib.parse import parse_qs, urlsplit
 
-import blockether.vis.engine as engine
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
+from blockether.vis import Agent, AsyncClient, Client, Session, aio, contracts, testing
+from sdk_fixture import real_client, sdk_fixture
 from test_client import compatible, endpoint
-from test_engine import real_client, sdk_fixture
 
 
 def _recipe_source(name):
@@ -55,6 +54,8 @@ def gateway():
         if path == "/v1/sessions" and method == "POST":
             submissions.append(json.loads(body))
             return 201, {"id": "session-one"}
+        if path == "/v1/sessions/session-one":
+            return 200, {"id": "session-one"}
         if path == "/v1/sessions/session-one/seq":
             return 200, {"seq": 3}
         if path == "/v1/sessions/session-one/turns" and method == "POST":
@@ -96,8 +97,8 @@ def gateway():
 
 
 def connection_environment(monkeypatch, client, work):
-    monkeypatch.setenv("VIS_GATEWAY_URL", client._url)
-    monkeypatch.setenv("VIS_GATEWAY_TOKEN", client._token)
+    monkeypatch.setenv("VIS_GATEWAY_URL", client._backend._url)
+    monkeypatch.setenv("VIS_GATEWAY_TOKEN", client._backend._token)
     monkeypatch.setenv("VIS_PROJECT_ROOT", str(work))
 
 
@@ -119,7 +120,7 @@ def test_gateway_recipe_sends_a_task_and_releases_only_its_lease(
     result["content"] = [{"type": "text", "text": "Project summary"}]
     connection_environment(
         monkeypatch,
-        engine.GatewayClient(url, token="fixture-token"),
+        Client.gateway(url, token="fixture-token"),
         "/srv/vis-project",
     )
     recipe("gateway_task").main()
@@ -130,7 +131,12 @@ def test_gateway_recipe_sends_a_task_and_releases_only_its_lease(
     assert submissions[1]["request"] == "Summarize this project without changing files."
     assert submissions[1]["idempotency_key"]
     assert calls[-1][:2] == ("DELETE", "/v1/clients/sdk-lease")
-    assert {key.lower(): value for key, value in calls[2][2].items()}[
+    create_headers = next(
+        headers
+        for method, path, headers, _ in calls
+        if (method, path) == ("POST", "/v1/sessions")
+    )
+    assert {key.lower(): value for key, value in create_headers.items()}[
         "authorization"
     ] == "Bearer fixture-token"
     output = capsys.readouterr().out
@@ -145,8 +151,8 @@ def test_structured_recipe_validates_a_gateway_result(recipe, gateway):
     result["content"] = [
         {"type": "prose", "markdown": '{"cents": 1200, "express": false}'}
     ]
-    with engine.GatewayClient(url, token="fixture-token") as client:
-        with engine.Agent("/srv/vis-project", client=client) as agent:
+    with Client.gateway(url, token="fixture-token") as client:
+        with Agent("/srv/vis-project", client=client) as agent:
             quote = recipe("structured_quote").quote_delivery(agent)
             assert quote.cents == 1200
             assert quote.express is False
@@ -163,7 +169,7 @@ def test_gateway_recipe_reports_noncompleted_status(
     result["status"] = status
     connection_environment(
         monkeypatch,
-        engine.GatewayClient(url, token="fixture-token"),
+        Client.gateway(url, token="fixture-token"),
         "/srv/vis-project",
     )
     recipe("gateway_task").main()
@@ -179,15 +185,15 @@ def test_local_recipe_uses_default_project_and_closes_its_engine(
 
     def local_engine(*, root):
         assert root == "."
-        client = engine.GatewayClient(url)
+        client = Client.gateway(url)
         monkeypatch.setattr(
-            client,
-            "_session_options",
+            client._backend,
+            "session_options",
             lambda project: {"root": str(Path(project).resolve(strict=True))},
         )
         return client
 
-    monkeypatch.setattr("blockether.vis.engine._agent.StdioEngineClient", local_engine)
+    monkeypatch.setattr(Client, "stdio", staticmethod(local_engine))
     recipe("local_task").main()
     assert "Status: completed" in capsys.readouterr().out
     assert calls[-1][:2] == ("DELETE", "/v1/clients/sdk-lease")
@@ -197,8 +203,8 @@ def test_progress_recipe_replays_from_submission_and_stops_for_its_turn(
     recipe, gateway, capsys
 ):
     url, calls, _, _ = gateway
-    with engine.GatewayClient(url) as client:
-        conversation = client.sessions.handle("session-one")
+    with Client.gateway(url):
+        conversation = Session.get("session-one")
         turn = conversation.send("Summarize")
         result = recipe("progress").watch_turn(conversation, turn)
         assert result["status"] == "completed"
@@ -233,6 +239,8 @@ def test_session_events_recipe_lists_empty_sessions_and_stops_when_quiet(
     def respond(method, path, body):
         if response := compatible(method, path, body):
             return response
+        if path == "/v1/sessions/session-one":
+            return 200, {"id": "session-one"}
         if path.startswith("/v1/sessions?"):
             queries.append(parse_qs(urlsplit(path).query))
             return 200, {"sessions": [{"id": "session-one", "title": ""}]}
@@ -242,10 +250,10 @@ def test_session_events_recipe_lists_empty_sessions_and_stops_when_quiet(
         raise AssertionError(f"Unexpected request: {method} {path}")
 
     module = recipe("session_events")
-    with endpoint(respond) as (url, _), engine.GatewayClient(url) as client:
-        assert module.recent_session_ids(client) == ["session-one"]
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        assert module.recent_session_ids() == ["session-one"]
         started = time.monotonic()
-        module.print_events(client.sessions.handle("session-one"), seconds=0.3)
+        module.print_events(Session.get("session-one"), seconds=0.3)
         assert time.monotonic() - started < 3
     assert queries == [{"limit": ["20"], "include_empty": ["true"]}]
     assert capsys.readouterr().out.splitlines() == ["subscription.ready"]
@@ -272,17 +280,28 @@ def test_async_recipe_returns_the_end_of_its_turn_or_none_when_quiet(recipe):
     def respond(method, path, body):
         if response := compatible(method, path, body):
             return response
+        if path == "/v1/sessions/session-one":
+            return 200, {"id": "session-one"}
+        if path == "/v1/sessions/session-one/seq":
+            return 200, {"seq": 3}
+        if method == "POST" and path == "/v1/sessions/session-one/turns":
+            return 202, {"turn_id": "turn-one", "status": "queued"}
         if path.startswith("/v1/events?"):
             return 200, _quiet_events(*bodies.pop(0)), "text/event-stream"
         raise AssertionError(f"Unexpected request: {method} {path}")
 
     follow = recipe("follow_async").follow
-    with endpoint(respond) as (url, _), engine.GatewayClient(url) as client:
-        conversation = client.sessions.handle("session-one")
-        turn = engine.Turn(conversation, "turn-one", cursor=3)
-        assert asyncio.run(follow(conversation, turn)) == "turn.failed"
-        assert asyncio.run(follow(conversation, turn, seconds=0.3)) is None
-        assert not client._streams
+
+    async def check(url):
+        async with AsyncClient.gateway(url) as client:
+            conversation = await aio.Session.get("session-one")
+            turn = await conversation.send("Summarize")
+            assert await follow(conversation, turn) == "turn.failed"
+            assert await follow(conversation, turn, seconds=0.3) is None
+            assert not client._backend._streams
+
+    with endpoint(respond) as (url, _):
+        asyncio.run(check(url))
 
 
 @pytest.mark.parametrize("transport", ["http", "stdio"])
@@ -297,14 +316,19 @@ def test_recipes_complete_against_real_engine(
             connection_environment(monkeypatch, client, work)
             recipe("gateway_task").main()
         else:
-            local_engine = engine._local.StdioEngineClient
+            stdio = Client.stdio
             with monkeypatch.context() as local_patch:
                 local_patch.setattr(
-                    "blockether.vis.engine._agent.StdioEngineClient",
-                    lambda **opts: local_engine(executable=client._command, **opts),
+                    Client,
+                    "stdio",
+                    staticmethod(
+                        lambda **opts: stdio(
+                            executable=client._backend._engine._command, **opts
+                        )
+                    ),
                 )
-                recipe("local_task").main()
-        with engine.Agent(work, client=client) as agent:
+                Context().run(recipe("local_task").main)
+        with Agent(work, client=client) as agent:
             session_id = agent.session.id
             first = agent.run("Run the guide fixture.")
             assert first["status"] == "completed"
@@ -313,17 +337,17 @@ def test_recipes_complete_against_real_engine(
             assert result["status"] == "completed"
             assert (
                 "SDK flow completed"
-                in agent.session.transcript(format="markdown").content.decode()
+                in agent.session.transcript(format="md").content.decode()
             )
             if transport == "stdio":
-                borrowed_process = agent.client._process
+                borrowed_process = agent.client._backend._engine._process
         if transport == "http":
             # Closing Agent must leave the existing gateway and saved session usable.
-            with engine.GatewayClient(client._url, token=client._token) as resumed:
-                saved = resumed.sessions.handle(session_id)
+            with Client.gateway(client._backend._url, token=client._backend._token):
+                saved = Session.get(session_id)
                 assert (
                     "SDK flow completed"
-                    in saved.transcript(format="markdown").content.decode()
+                    in saved.transcript(format="md").content.decode()
                 )
                 assert (
                     saved.send("Continue after Agent closed.").wait(timeout=60)[
@@ -336,34 +360,29 @@ def test_recipes_complete_against_real_engine(
         output = capsys.readouterr().out
         assert "Status: completed" in output
         assert "SDK flow completed" in output
-        conversation = client.sessions.create(root=str(work))
+        conversation = Session.create(root=str(work))
         turn = conversation.send("Run the progress fixture.")
         result = recipe("progress").watch_turn(conversation, turn)
         assert result["status"] == "completed"
         assert requests
 
 
-def test_capability_recipe_declares_local_function_and_activity(recipe, monkeypatch):
-    registration = vis._registration["spec"]
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda value: updates.append(value) or True
-    )
+def test_capability_recipe_declares_local_function_and_activity(recipe):
     module = recipe("delivery_task")
     weights = []
-    declaration = module.make_delivery_extension(weights)._spec()
-    assert vis._registration["spec"] is registration
+    declaration = module.make_delivery_extension(weights).to_declaration()
     assert declaration["name"] == "delivery"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "delivery_quote"
-    assert _contracts.validate("symbol", "callable", tool["contract"])
+    assert contracts.validate("symbol", tool["contract"], definition="callable")
     assert "express" in tool["doc"] and "False" in tool["doc"]
     assert tool["activity"]["label"] == "Quote delivery"
     assert tool["activity"]["show_start"] is False
-    assert tool["fn"](1200, express=True) == 1200
-    assert updates == [
-        {"headline": "Quote delivery", "summary": "1200 cents", "content": []}
-    ]
+    with testing.LocalBackend() as backend, backend.bind(call={"id": "quote"}):
+        assert tool["fn"](1200, express=True) == 1200
+        assert backend.activities == [
+            {"headline": "Quote delivery", "summary": "1200 cents", "content": []}
+        ]
     assert tool["fn"](1200) == 700
     assert tool["fn"](1) == 600
     assert tool["fn"](1000) == 600
@@ -397,7 +416,7 @@ except Exception as error:
     ):
         module = recipe("delivery_task")
         weights = []
-        with engine.Agent(
+        with Agent(
             work,
             client=client,
             extensions=[module.make_delivery_extension(weights)],
@@ -468,7 +487,7 @@ def test_live_python_recipes(recipe, live_project, monkeypatch, capsys, transpor
             "PATH", str(Path(command[0]).parent) + os.pathsep + os.environ["PATH"]
         )
         recipe("local_task").main()
-        with engine.Agent() as agent:
+        with Agent() as agent:
             turn = agent.send(
                 "Use Python to compute 7 * 6. Print the result, then reply SDK_GUIDE_OK 42. Do not read or change files."
             )
@@ -479,7 +498,7 @@ def test_live_python_recipes(recipe, live_project, monkeypatch, capsys, transpor
         with real_client("http", command, state) as client:
             connection_environment(monkeypatch, client, work)
             recipe("gateway_task").main()
-            with engine.Agent(work, client=client) as agent:
+            with Agent(work, client=client) as agent:
                 turn = agent.send(
                     "Use Python to compute 7 * 6. Print the result, then reply SDK_GUIDE_OK 42. Do not read or change files."
                 )
@@ -550,8 +569,8 @@ def test_live_agent_repairs_python_project(live_project, monkeypatch, transport)
         test_command, cwd=work, capture_output=True, text=True, timeout=15
     )
     assert baseline.returncode != 0 and "FAILED" in baseline.stderr
-    with real_client(transport, command, state) as client:
-        session = client.sessions.create(root=str(work), channel="app")
+    with real_client(transport, command, state):
+        session = Session.create(root=str(work), channel="app")
         try:
             turn = session.send(
                 "Fix invoices.py to meet README.md and test_invoices.py. "
@@ -622,9 +641,7 @@ def test_native_guide_packages_and_runs(tmp_path, monkeypatch):
         monkeypatch,
         "stdio",
         tool_code='print("Packaged guide tool completed")',
-    ) as (client, work, requests):
-        turn = client.sessions.create(root=str(work)).send(
-            "Run the packaged guide fixture."
-        )
+    ) as (_, work, requests):
+        turn = Session.create(root=str(work)).send("Run the packaged guide fixture.")
         assert turn.wait(timeout=60)["status"] == "completed"
         assert requests

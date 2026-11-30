@@ -13,9 +13,6 @@
         session
         (str "sdk-bootstrap-" (random-uuid))
 
-        source
-        (slurp (io/resource "blockether/vis/extension.py"))
-
         fixture
         (slurp (io/file "test/resources/sdk_bootstrap.py"))
 
@@ -26,16 +23,9 @@
          (worker/exec!
            key
            session
-           (str "import sys, json
-sys.path.insert(0, json.loads("
+           (str "import json
+SDK_ROOT = json.loads("
                 (pr-str (json/write-json-str sdk-root))
-                "))
-"
-                "import blockether.vis.extension
-sys.modules.pop('blockether.vis._outside', None)
-"
-                "SOURCE = json.loads("
-                (pr-str (json/write-json-str source))
                 ")
 "
                 fixture
@@ -49,14 +39,38 @@ bootstrap_checked = True
          (finally (worker/stop-worker! key)))))
 
 (defdescribe sdk-bootstrap-test
-             (it "replaces the installed SDK and preserves its packages"
-                 (check-bootstrap!
-                   "test_bundled_module_replaces_installed_sdk_but_preserves_packages(SOURCE)"))
+             (it "loads the staged SDK ahead of an installed copy and preserves sibling packages"
+                 (check-bootstrap! "test_staged_sdk_precedes_installed_copy(SDK_ROOT)"))
              (it "keeps an explicit host out of the sandbox SDK"
-                 (check-bootstrap! "test_explicit_extension_host_is_not_reused_by_sandbox(SOURCE)"))
-             (it "shares a sandbox module only for the same source"
-                 (check-bootstrap! "test_sandbox_installs_share_one_module_for_one_source(SOURCE)"))
-             (it "restores the previous module after failed source"
-                 (check-bootstrap! "test_failed_load_restores_previous_module(SOURCE, True)"))
-             (it "leaves no module after failed source without a previous module"
-                 (check-bootstrap! "test_failed_load_restores_previous_module(SOURCE, False)")))
+                 (check-bootstrap! "test_explicit_extension_host_is_not_reused_by_sandbox()"))
+             (it "shares one SDK module across host and sandbox bindings"
+                 (check-bootstrap! "test_bindings_share_one_sdk_module()"))
+             (it "does not replace the shared module when the source cannot load"
+                 (check-bootstrap! "test_sdk_loader_does_not_reload_the_shared_module()"))
+             (it "sends low-level sync and async requests through the extension door"
+                 (check-bootstrap! "
+import asyncio
+import base64
+
+vis_sdk.load()
+from blockether.vis import aio, context
+from blockether.vis._backend.host import HostBackend
+from blockether.vis._binding import Binding, bind
+
+def request(frame):
+    sent = json.loads(frame)
+    assert sent['method'] == 'GET'
+    assert sent['route'] == '/v1/sessions/one%20two'
+    result = base64.b64encode(b'{\"id\":\"one two\"}').decode()
+    return json.dumps({'status': 200, 'content': result})
+
+async def read_session():
+    return await aio.context.routes().get_session('one two')
+
+backend = HostBackend(SimpleNamespace(request=request))
+with bind(Binding(backend, 'host', owner='route-test')):
+    assert context.routes().get_session('one two')['id'] == 'one two'
+    assert asyncio.run(read_session())['id'] == 'one two'
+"))
+             (it "leaves no partial module after a failed first load and permits a retry"
+                 (check-bootstrap! "test_failed_first_load_leaves_no_partial_module()")))

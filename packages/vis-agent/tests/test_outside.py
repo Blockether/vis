@@ -1,7 +1,10 @@
-"""The SDK outside Vis implements the Host protocol and schema-backed payloads."""
+"""The SDK outside Vis reads local state and accepts schema-backed payloads.
 
-import inspect
+The legacy backend still provides terminal dry-run behavior.
+"""
+
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -12,17 +15,26 @@ import time
 from concurrent.futures import CancelledError, wait
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
-import blockether.vis.extension as vis
+import _shell_runtime
+import blockether.vis as vis
 import pytest
-from blockether.vis import _contracts, _outside
+from blockether.vis import Session, View, _binding, _contracts, _outside, errors
+from blockether.vis._backend.host import HostBackend
+from blockether.vis._declare import discover
 from jsonschema import Draft202012Validator
 
-HOST_METHODS = {
-    name: method
-    for name, method in vars(vis.Host).items()
-    if inspect.isfunction(method) and not name.startswith("_")
-}
+
+@pytest.fixture(autouse=True)
+def outside_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIS_OUTSIDE_HOME", str(tmp_path))
+    monkeypatch.delenv("VIS_OUTSIDE_ANSWERS", raising=False)
+    _outside.answer_with({})
+    try:
+        yield tmp_path
+    finally:
+        _outside.answer_with({})
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +48,38 @@ def stop_log_sweepers():
     sweepers.clear()
 
 
+class _OutsideBackend(HostBackend):
+    """Use the host protocol without starting a Vis process."""
+
+    def call(self, op, args, binding):
+        if op == "secrets.reveal":
+            return _outside.reveal_secret(args["handle"])
+        if op == "secrets.forget":
+            return _outside.forget_secret(args["handle"])
+        return super().call(op, args, binding)
+
+
+@pytest.fixture(autouse=True)
+def host_binding(request):
+    if request.node.name in {
+        "test_sessions_refuse_without_a_bound_client",
+        "test_session_bound_operations_refuse_without_the_host",
+        "test_state_is_a_whole_mapping",
+    }:
+        yield
+        return
+
+    def live(*args):
+        return _outside.live(*args)
+
+    door = SimpleNamespace(**vars(_outside.host))
+    door.live = live
+    with _binding.bind(
+        _binding.Binding(_OutsideBackend(door), "host", owner="test", session_id="test")
+    ):
+        yield door
+
+
 # -- The protocol and the implementation -------------------------------------
 
 
@@ -44,82 +88,18 @@ def _observed(task, timeout):
     return task.result()
 
 
-def test_the_host_is_a_contract_host_and_serves_exactly_the_declared_ops():
-    # The protocol is the interface anyone else implements, so this host has to
-    # satisfy it the same way a stranger's would.
-    assert isinstance(_outside.host, vis.Host)
-    served = sorted(n for n in vars(_outside.host) if not n.startswith("_"))
-    assert served == sorted(HOST_METHODS)
-
-
-def test_every_op_accepts_the_arity_the_protocol_declares():
-    for name, method in HOST_METHODS.items():
-        fn = getattr(_outside.host, name)
-        arity = len(inspect.signature(method).parameters) - 1
-        params = [
-            p
-            for p in inspect.signature(fn).parameters.values()
-            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
-        ]
-        required = [p for p in params if p.default is p.empty]
-        assert len(required) <= arity <= len(params), name
-
-
-class _Recorder:
-    """A host somebody else could have written: the contract's ops, nothing else."""
-
-    def __init__(self):
-        self.calls = []
-        for name in HOST_METHODS:
-            setattr(self, name, self._record(name))
-
-    def _record(self, name):
-        def op(*args):
-            self.calls.append((name, args))
-            return None
-
-        return op
-
-
-def test_any_object_that_satisfies_the_protocol_can_be_the_host(monkeypatch):
-    # Three hosts exist now — the engine's, `_outside`'s and this one — and the
-    # module cannot tell them apart, because the protocol is the only agreement
-    # between them. That is what makes a third host somebody else's to write.
-    stranger = _Recorder()
-    assert isinstance(stranger, vis.Host)
-    assert _outside.check_host(stranger) is stranger
-
-    monkeypatch.setattr(vis, "_host", stranger)
-    vis.log.info("hello")
-    vis.notice.info("done")
-    vis.state["seat"] = 4
-    # This host records instead of storing, so the read that guards a delete finds
-    # nothing — and a mapping owes its caller a KeyError for that.
-    with pytest.raises(KeyError):
-        del vis.state["seat"]
-    vis.secrets.reveal("vis-secret:abc")
-
-    assert [name for name, _ in stranger.calls] == [
-        "log",
-        "notify",
-        "state_put",
-        "state_get",
-        "reveal_secret",
-    ]
-
-
 def test_workspace_root_tracks_outside_process_directory(tmp_path, monkeypatch):
     # Regression, #280: the public SDK must supply the same working root to extensions.
     monkeypatch.chdir(tmp_path)
-    assert vis.ctx.workspace.root() == tmp_path
-    assert isinstance(vis.ctx.workspace.root(), Path)
+    assert vis.context.workspace_root() == tmp_path
+    assert isinstance(vis.context.workspace_root(), Path)
 
 
 def test_project_root_tracks_outside_process_directory(tmp_path, monkeypatch):
     # Regression, #399: an extension reads its project root the same way inside and outside Vis.
     monkeypatch.chdir(tmp_path)
-    assert vis.ctx.project.root() == tmp_path
-    assert isinstance(vis.ctx.project.root(), Path)
+    assert vis.context.project_root() == tmp_path
+    assert isinstance(vis.context.project_root(), Path)
 
 
 def test_python_environment_defaults_to_project_outside_vis():
@@ -163,70 +143,53 @@ def test_python_runtime_names_a_missing_vis(tmp_path, monkeypatch):
 
 
 def test_session_bound_operations_refuse_without_the_host():
-    with pytest.raises(_outside.Refused, match="vis\\.shells\\.start_jailed"):
-        vis._host.jailed_shell({"command": "true"})
+    with pytest.raises(_outside.Refused, match="needs the Vis host's jail"):
+        _outside.jailed_shell({"command": "true"})
 
 
-def test_host_sessions_refuse_without_the_host(monkeypatch):
-    # #405: outside Vis, the session API names the SDK layers to use instead.
-    from blockether.vis.engine import TransportError
-
-    monkeypatch.setattr(vis, "_LAYER", [])
-    assert vis._host.bound_session() is None
-    with pytest.raises(TransportError, match="GatewayClient or StdioEngineClient"):
-        vis.sessions.list()
-    with pytest.raises(TransportError, match="GatewayClient or StdioEngineClient"):
-        vis.sessions.create(is_child=True)
+def test_sessions_refuse_without_a_bound_client():
+    # #405: a session operation without a client must fail, not start an engine.
+    with pytest.raises(errors.NotBound, match="no Vis binding"):
+        Session.list()
+    with pytest.raises(errors.NotBound, match="no Vis binding"):
+        Session.create()
 
 
 # -- State, logs, secrets, environment -----------------------------------------
 
 
 def test_state_survives_the_call_that_wrote_it(outside_home):
-    vis.state["deploy"] = {"env": "staging", "count": 2}
-    assert vis.state["deploy"] == {"env": "staging", "count": 2}
-    assert "deploy" in vis.state
+    _outside.state_put("deploy", {"env": "staging", "count": 2})
+    assert _outside.state_get("deploy") == {"env": "staging", "count": 2}
+    assert "deploy" in _outside.state_keys()
     assert json.loads((outside_home / "state.json").read_text())["deploy"]["count"] == 2
-    del vis.state["deploy"]
-    assert "deploy" not in vis.state
-    assert vis.state.get("deploy", "gone") == "gone"
+    _outside.state_del("deploy")
+    assert "deploy" not in _outside.state_keys()
+    assert _outside.state_get("deploy") is None
 
 
-def test_state_is_a_whole_mapping(outside_home):
-    # Regression: `vis.state` answered five methods, so `pop` raised
-    # AttributeError and `list(vis.state)` fell through to the sequence protocol
-    # and asked the host for the key `0`.
-    vis.state.update({"repo": "acme/widgets", "count": 2})
-    assert vis.state.setdefault("count", 99) == 2
-    assert vis.state.setdefault("branch", "main") == "main"
-
-    assert sorted(vis.state) == ["branch", "count", "repo"]
-    assert len(vis.state) == 3
-    assert sorted(vis.state.keys()) == ["branch", "count", "repo"]
-    assert ("count", 2) in vis.state.items()
-    assert sorted(vis.state.values(), key=str) == [2, "acme/widgets", "main"]
-    assert dict(vis.state) == {"repo": "acme/widgets", "count": 2, "branch": "main"}
-    assert vis.state == {"repo": "acme/widgets", "count": 2, "branch": "main"}
-
-    assert vis.state.pop("count") == 2
-    assert vis.state.pop("count", "gone") == "gone"
-    with pytest.raises(KeyError):
-        vis.state.pop("count")
-    with pytest.raises(KeyError):
-        del vis.state["count"]
-
-    vis.state.clear()
-    assert dict(vis.state) == {}
-    assert json.loads((outside_home / "state.json").read_text()) == {}
+def test_state_is_a_whole_mapping():
+    with vis.testing.LocalBackend() as backend, backend.bind():
+        vis.state.update({"repo": "acme/widgets", "count": 2})
+        assert vis.state.get("count", 99) == 2
+        vis.state.set("branch", "main")
+        assert sorted(vis.state.keys()) == ["branch", "count", "repo"]
+        assert dict(vis.state.items()) == {
+            "repo": "acme/widgets",
+            "count": 2,
+            "branch": "main",
+        }
+        vis.state.delete("count")
+        assert vis.state.get("count", "gone") == "gone"
+        vis.state.clear()
+        assert dict(vis.state.items()) == {}
 
 
 def test_a_key_written_as_null_is_no_key_at_all():
-    # JSON null and "never written" are one value at this boundary, so a mapping
-    # that listed the key would then refuse to hand it back.
-    vis.state["ghost"] = None
-    assert "ghost" not in vis.state
-    assert list(vis.state) == []
-    assert vis.state.get("ghost", "gone") == "gone"
+    # JSON null reads the same way as a key that was never written.
+    _outside.state_put("ghost", None)
+    assert _outside.state_keys() == []
+    assert _outside.state_get("ghost") is None
 
 
 def test_a_secret_is_a_handle_until_it_is_revealed():
@@ -240,8 +203,8 @@ def test_a_secret_is_a_handle_until_it_is_revealed():
 
 def test_host_env_reads_the_process_environment(monkeypatch):
     monkeypatch.setenv("VIS_TEST_TOKEN", "from-the-environment")
-    assert vis.ctx.env.host("VIS_TEST_TOKEN") == "from-the-environment"
-    assert vis.ctx.env.host("VIS_TEST_ABSENT", "fallback") == "fallback"
+    assert vis.context.env("VIS_TEST_TOKEN") == "from-the-environment"
+    assert vis.context.env("VIS_TEST_ABSENT", "fallback") == "fallback"
 
 
 def test_registration_leaves_unset_declared_env_unset(monkeypatch):
@@ -250,24 +213,24 @@ def test_registration_leaves_unset_declared_env_unset(monkeypatch):
     # setenv, then delenv, makes monkeypatch remove a leaked value after the test.
     monkeypatch.setenv("VIS_TEST_ABSENT", "removed after the test")
     monkeypatch.delenv("VIS_TEST_ABSENT")
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     names = ["VIS_TEST_TOKEN", "VIS_TEST_ABSENT"]
     assert json.loads(_outside.declare_env(json.dumps(names))) == {
         "VIS_TEST_TOKEN": "from-the-environment"
     }
-    vis.extension.register(
-        vis.Extension(name="env-example", description="Env", env=names)
-    )
+    module = ModuleType("env_example")
+    module.ext = vis.Extension(name="env-example", description="Env", env=names)
+    assert discover(module, resolve_env=_outside.declare_env) is module.ext
     assert "VIS_TEST_ABSENT" not in os.environ
-    assert vis.ctx.env.host("VIS_TEST_ABSENT", "fallback") == "fallback"
+    assert vis.context.env("VIS_TEST_ABSENT", "fallback") == "fallback"
 
 
-def test_log_and_notify_go_to_stderr(capsys):
-    vis.log.info("a line")
-    vis.notice.info("something happened")
+def test_log_and_notify_go_to_stderr(capsys, caplog):
+    with caplog.at_level(logging.INFO):
+        logging.getLogger(__name__).info("a line")
+    _outside.notify("something happened", "info")
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "a line" in captured.err
+    assert "a line" in caplog.text
     assert "something happened" in captured.err
 
 
@@ -297,7 +260,7 @@ def test_log_sweep_preserves_fresh_empty_directories(tmp_path, with_outside):
 
 
 def test_shell_runs_a_command_and_answers_the_engine_shape():
-    run = _observed(vis.shells.start("printf hello"), 10)
+    run = _observed(_shell_runtime.start("printf hello"), 10)
     assert run["exit"] == 0
     assert run["out"] == "hello"
     assert run["status"] == "exited"
@@ -306,15 +269,15 @@ def test_shell_runs_a_command_and_answers_the_engine_shape():
 
 
 def test_a_completed_process_reports_its_final_state_without_a_result_reader():
-    run = vis.shells.start("true")
+    run = _shell_runtime.start("true")
     assert wait([run], timeout=5).done == {run}
     assert (run["status"], run["exit"], run["is_eof"]) == ("exited", 0, True)
 
 
 def test_a_start_with_a_live_id_starts_no_second_process():
     # Before, the second start replaced the first run, and nothing could stop it.
-    first = vis.shells.start("sleep 30", id="live-id-test")
-    again = vis.shells.start("sleep 30", id="live-id-test")
+    first = _shell_runtime.start("sleep 30", id="live-id-test")
+    again = _shell_runtime.start("sleep 30", id="live-id-test")
     try:
         assert again["already_running"] is True
         assert again["pid"] == first["pid"]
@@ -327,7 +290,7 @@ def test_a_start_with_a_live_id_starts_no_second_process():
 # A command that read stdin hung for hours: nothing ever wrote to it and nothing closed it.
 def test_shell_stdin_is_empty_unless_the_command_asks_for_input():
     started = time.monotonic()
-    sh = vis.shells.start("cat; echo DONE:$?")
+    sh = _shell_runtime.start("cat; echo DONE:$?")
     run = _observed(sh, 10)
     assert run["status"] == "exited"
     assert run["out"] == "DONE:0\n"
@@ -335,11 +298,11 @@ def test_shell_stdin_is_empty_unless_the_command_asks_for_input():
     with pytest.raises(_outside.Refused, match="has exited"):
         sh.type("late")
 
-    asker = vis.shells.start("read x; echo GOT:$x", stdin="tty")
+    asker = _shell_runtime.start("read x; echo GOT:$x", stdin="tty")
     asker.type("typed")
     assert _observed(asker, 10)["out"] == "GOT:typed\n"
     with pytest.raises(ValueError, match="stdin"):
-        vis.shells.start("true", stdin="pipe")
+        _shell_runtime.start("true", stdin="pipe")
 
 
 def _aged_log(path, days):
@@ -374,7 +337,7 @@ def test_shell_sweeps_old_logs_at_start_and_periodically(
 
     monkeypatch.setattr(_outside, "_sweep_logs", sweep)
     monkeypatch.setattr(_outside, "_LOG_SWEEP_INTERVAL_SECS", 0.01)
-    run = _observed(vis.shells.start("printf retention"), 10)
+    run = _observed(_shell_runtime.start("printf retention"), 10)
     assert swept.wait(5)
     assert not stale.exists()
     assert not stale.parent.exists()
@@ -392,7 +355,7 @@ def test_shell_sweeps_old_logs_at_start_and_periodically(
     assert not later.parent.parent.exists()
     sweepers = list(_outside._LOG_SWEEPERS.values())
     assert len(sweepers) == 1 and sweepers[0][1].daemon
-    _observed(vis.shells.start("true"), 10)
+    _observed(_shell_runtime.start("true"), 10)
     assert list(_outside._LOG_SWEEPERS.values()) == sweepers
 
 
@@ -488,10 +451,10 @@ def test_log_sweeper_start_failure_does_not_break_shell(monkeypatch):
 
     with monkeypatch.context() as patched:
         patched.setattr(threading.Thread, "start", fail_start)
-        run = _observed(vis.shells.start("printf survived"), 10)
+        run = _observed(_shell_runtime.start("printf survived"), 10)
         assert run["exit"] == 0 and run["out"] == "survived"
         assert not _outside._LOG_SWEEPERS
-    _observed(vis.shells.start("true"), 10)
+    _observed(_shell_runtime.start("true"), 10)
     assert len(_outside._LOG_SWEEPERS) == 1
 
 
@@ -511,7 +474,7 @@ def test_shell_logs_use_the_utc_date_and_keep_state_separate(
     started = datetime.fromisoformat("2026-09-14T00:00:01+00:00").timestamp()
     monkeypatch.setattr(_outside.time, "time", lambda: started)
 
-    run = _observed(vis.shells.start("printf dated"), 10)
+    run = _observed(_shell_runtime.start("printf dated"), 10)
 
     assert run["exit"] == 0
     assert Path(run["log_path"]).parent == log_root / "2026-09-14" / "outside"
@@ -523,11 +486,11 @@ def test_shell_logs_use_the_utc_date_and_keep_state_separate(
 def test_shell_log_paths_survive_utc_midnight_without_overwriting(monkeypatch):
     clock = [datetime(2026, 9, 13, 23, 59, 59, tzinfo=UTC).timestamp()]
     monkeypatch.setattr(_outside.time, "time", lambda: clock[0])
-    first = _observed(vis.shells.start("printf first"), 10)
+    first = _observed(_shell_runtime.start("printf first"), 10)
     first_path = Path(first["log_path"])
     clock[0] += 2
-    second = _observed(vis.shells.start("printf second"), 10)
-    third = _observed(vis.shells.start("printf third"), 10)
+    second = _observed(_shell_runtime.start("printf second"), 10)
+    third = _observed(_shell_runtime.start("printf third"), 10)
 
     assert first_path.parent.parent.name == "2026-09-13"
     assert Path(second["log_path"]).parent.parent.name == "2026-09-14"
@@ -561,7 +524,7 @@ def test_shell_environment_overlays_the_parent_without_mutating_it(
             f"print(json.dumps({{name: os.environ.get(name) for name in {names!r}}}))",
         ]
     )
-    run = _observed(vis.shells.start(command, env=environment), 10)
+    run = _observed(_shell_runtime.start(command, env=environment), 10)
     assert run["exit"] == 0
     assert json.loads(run["out"]) == expected
     assert os.environ["VIS_SHELL_OVERRIDE"] == "parent"
@@ -569,13 +532,13 @@ def test_shell_environment_overlays_the_parent_without_mutating_it(
 
 def test_shell_rejects_a_bad_environment_name_before_preparing_cwd(tmp_path):
     with pytest.raises(_outside.Refused, match="not an environment variable name"):
-        vis.shells.start(
+        _shell_runtime.start(
             "true", env={"VIS-BAD": "value"}, cwd=str(tmp_path / "missing")
         )
 
 
 def test_a_shell_handle_stops_what_it_started():
-    run = vis.shells.start("sleep 30")
+    run = _shell_runtime.start("sleep 30")
     assert run["status"] == "running"
     assert run.cancel()
     assert not run.cancel()
@@ -609,7 +572,7 @@ def _ends(pid):
 # Report 2026-11-10: a stopped shell left the children of its command running under
 # init, because only the command itself got the signal. `cancel()` ends the group.
 def test_ending_a_shell_ends_the_processes_its_command_started():
-    run = vis.shells.start("sleep 30 & echo $!; wait")
+    run = _shell_runtime.start("sleep 30 & echo $!; wait")
     pid = _started_pid(run)
     assert wait([run], timeout=2).not_done == {run}
     assert run.cancel()
@@ -624,15 +587,21 @@ def test_a_host_that_exits_ends_the_shells_it_left_running():
     script = textwrap.dedent(
         """
         import time
-        import blockether.vis.extension as vis
+        import _shell_runtime
 
-        run = vis.shells.start("sleep 30 & echo $!; wait")
+        run = _shell_runtime.start("sleep 30 & echo $!; wait")
         while not run.logs()["out"].strip():
             time.sleep(0.02)
         print(run.logs()["out"].strip(), flush=True)
         """
     )
-    src = str(Path(_outside.__file__).resolve().parents[2])
+    src = os.pathsep.join(
+        str(path)
+        for path in (
+            Path(__file__).parent,
+            Path(_outside.__file__).resolve().parents[2],
+        )
+    )
     env = {
         **os.environ,
         "PYTHONPATH": os.pathsep.join([src, os.environ.get("PYTHONPATH", "")]),
@@ -649,12 +618,12 @@ def test_a_host_that_exits_ends_the_shells_it_left_running():
 
 
 def test_shell_reads_the_last_lines_from_a_negative_offset():
-    run = _observed(vis.shells.start("printf 'one\ntwo\nthree\n'"), 10)
+    run = _observed(_shell_runtime.start("printf 'one\ntwo\nthree\n'"), 10)
     assert run.logs(-2)["out"].splitlines() == ["two", "three"]
 
 
 def test_a_named_spawn_answers_the_same_handle_the_next_call_reaches():
-    run = vis.shells.start("sleep 30", id="tail-me")
+    run = _shell_runtime.start("sleep 30", id="tail-me")
     assert run["id"] == "tail-me"
     assert run.cancel()
     with pytest.raises(CancelledError):
@@ -672,8 +641,8 @@ FORM = [
 
 
 def test_primed_answers_stand_in_for_a_human():
-    vis.outside.answer_with({"env": "prod", "token": "hunter2"})
-    answer = vis.views.ask("Deploy", FORM)
+    _outside.answer_with({"env": "prod", "token": "hunter2"})
+    answer = vis.hitl.ask("Deploy", *FORM)
     assert answer
     assert answer.is_submitted is True
     assert answer["env"] == "prod"
@@ -685,12 +654,12 @@ def test_answers_can_be_primed_from_the_environment(monkeypatch):
     monkeypatch.setenv(
         "VIS_OUTSIDE_ANSWERS", json.dumps({"env": "staging", "token": "t"})
     )
-    assert vis.views.ask("Deploy", FORM)["env"] == "staging"
+    assert vis.hitl.ask("Deploy", *FORM)["env"] == "staging"
 
 
 def test_an_ask_nobody_can_answer_is_undeliverable(monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
-    answer = vis.views.ask("Deploy", FORM)
+    answer = vis.hitl.ask("Deploy", *FORM)
     assert not answer
     assert answer.reason == "undeliverable"
     assert answer.values == {}
@@ -698,23 +667,19 @@ def test_an_ask_nobody_can_answer_is_undeliverable(monkeypatch):
 
 def test_the_extensions_own_validators_run_out_here_too(monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
-    vis.outside.answer_with({"port": "eighty"})
-    answer = vis.views.ask(
+    _outside.answer_with({"port": "eighty"})
+    answer = vis.hitl.ask(
         "Ports",
-        [
-            vis.ui.plaintext(
-                "port", validate=lambda v: None if v.isdigit() else "must be digits"
-            )
-        ],
+        vis.ui.plaintext(
+            "port", validate=lambda v: None if v.isdigit() else "must be digits"
+        ),
     )
     assert not answer
     assert answer.reason == "cancelled"
 
-    vis.outside.answer_with({"port": "80"})
+    _outside.answer_with({"port": "80"})
     assert (
-        vis.views.ask("Ports", [vis.ui.plaintext("port", validate=lambda v: None)])[
-            "port"
-        ]
+        vis.hitl.ask("Ports", vis.ui.plaintext("port", validate=lambda v: None))["port"]
         == "80"
     )
 
@@ -727,9 +692,7 @@ def test_a_live_view_with_a_validator_has_no_questions_without_a_surface(
     port = vis.ui.plaintext(
         "port", validate=lambda value: None if value.isdigit() else "must be digits"
     )
-    with vis.views.open(
-        "Ports", [port, vis.ui.status("now", "Ready")], flush_ms=0
-    ) as view:
+    with View.open("Ports", [port, vis.ui.status("now", "Ready")], flush_ms=0) as view:
         if read == "events":
             assert view.events() == []
         else:
@@ -742,8 +705,8 @@ def test_a_live_view_with_a_validator_has_no_questions_without_a_surface(
             assert watch.result() == "changed"
 
     # The standalone form is where a value can arrive, and its host still judges it.
-    vis.outside.answer_with({"port": "eighty"})
-    assert not vis.views.ask("Ports", [port])
+    _outside.answer_with({"port": "eighty"})
+    assert not vis.hitl.ask("Ports", port)
 
 
 def test_an_outside_form_returns_multiple_toggle_choices(monkeypatch):
@@ -759,46 +722,46 @@ def test_an_outside_form_returns_multiple_toggle_choices(monkeypatch):
             ),
         )
     ]
-    vis.outside.answer_with({"targets": ["dev", "test"]})
-    assert vis.views.ask("Deploy", form).values == {"targets": ["dev", "test"]}
-    vis.outside.answer_with({"targets": ["missing"]})
-    assert not vis.views.ask("Deploy", form)
+    _outside.answer_with({"targets": ["dev", "test"]})
+    assert vis.hitl.ask("Deploy", *form).values == {"targets": ["dev", "test"]}
+    _outside.answer_with({"targets": ["missing"]})
+    assert not vis.hitl.ask("Deploy", *form)
 
 
 def test_an_outside_form_returns_multiple_select_choices_in_option_order(monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
     form = [vis.ui.select("targets", ["dev", "test", "prod"], is_multiple=True)]
-    vis.outside.answer_with({"targets": ["test", "dev"]})
-    assert vis.views.ask("Deploy", form).values == {"targets": ["dev", "test"]}
+    _outside.answer_with({"targets": ["test", "dev"]})
+    assert vis.hitl.ask("Deploy", *form).values == {"targets": ["dev", "test"]}
     for invalid in ("dev", ["missing"]):
-        vis.outside.answer_with({"targets": invalid})
-        assert not vis.views.ask("Deploy", form)
+        _outside.answer_with({"targets": invalid})
+        assert not vis.hitl.ask("Deploy", *form)
 
 
 def test_a_datetime_answer_must_have_the_form_of_its_mode(monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
     form = [vis.ui.datetime("at", "time", min="09:00", max="17:30")]
-    vis.outside.answer_with({"at": "10:15"})
-    assert vis.views.ask("When", form)["at"] == "10:15"
+    _outside.answer_with({"at": "10:15"})
+    assert vis.hitl.ask("When", *form)["at"] == "10:15"
     for refused in ("18:00", "2026-03-14", "9:5"):
-        vis.outside.answer_with({"at": refused})
-        assert vis.views.ask("When", form).reason == "cancelled"
+        _outside.answer_with({"at": refused})
+        assert vis.hitl.ask("When", *form).reason == "cancelled"
 
 
 def test_a_required_field_left_empty_is_not_submitted(monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_NONINTERACTIVE", "1")
-    vis.outside.answer_with({"env": "", "token": "t"})
-    assert not vis.views.ask("Deploy", FORM)
+    _outside.answer_with({"env": "", "token": "t"})
+    assert not vis.hitl.ask("Deploy", *FORM)
 
 
 # -- Judging a form ------------------------------------------------------------
 
 
 def _refusal(title, fields, **options):
-    """The line `vis.views.ask` refuses this form with, or None when it takes it."""
+    """The line `vis.hitl.ask` refuses this form with, or None when it takes it."""
     try:
-        vis.views.ask(title, fields, **options)
-    except _outside.Refused as exc:
+        vis.hitl.ask(title, *fields, **options)
+    except (TypeError, ValueError, _outside.Refused) as exc:
         return str(exc)
     return None
 
@@ -858,7 +821,7 @@ def test_a_live_view_outside_is_a_transcript_and_a_readable_state(capsys):
     # Nobody is watching a pane out here, so stderr carries the story and the
     # host still holds the nodes: an extension polling its own view reads the
     # same truth it would read inside a session.
-    with vis.views.open(
+    with View.open(
         "Deploy",
         [
             vis.ui.status("now", "Starting", tone="running"),
@@ -936,7 +899,7 @@ def test_a_live_table_declares_the_groups_its_rows_hang_under():
     # A group has an id of its own, so the label a surface paints over it can
     # change mid-run without moving the rows under it, and a head can carry a
     # tone the rows never had.
-    with vis.views.open(
+    with View.open(
         "Checks",
         [
             vis.ui.table(
@@ -979,12 +942,12 @@ def test_a_live_table_declares_the_groups_its_rows_hang_under():
 )
 def test_a_live_view_names_what_is_wrong_with_it(view):
     with pytest.raises(RuntimeError, match="Invalid live view: .") as raised:
-        vis.views.open(*view)
+        View.open(*view)
     assert "https://" not in str(raised.value)
 
 
 def test_a_node_of_an_unknown_type_opens_as_an_error_card():
-    with vis.views.open("Deploy", [{"id": "now", "type": "sparkline"}]) as view:
+    with View.open("Deploy", [{"id": "now", "type": "sparkline"}]) as view:
         card = view.state()["nodes"][0]
     assert (card["id"], card["type"], card["tone"]) == ("now", "status", "error")
 
@@ -997,7 +960,7 @@ def test_a_live_handle_op_names_the_view_it_cannot_find(op):
 
 
 def test_a_push_at_a_node_the_view_never_declared_is_refused():
-    view = vis.views.open("Deploy", [vis.ui.status("now", "waiting")])
+    view = View.open("Deploy", [vis.ui.status("now", "waiting")])
     envelope = {
         "op": "patch",
         "view_id": view.view_id,
@@ -1009,7 +972,7 @@ def test_a_push_at_a_node_the_view_never_declared_is_refused():
 
 
 def test_a_view_may_answer_the_model_with_an_optimized_string():
-    view = vis.views.open("Scan", [vis.ui.status("now", "reading")])
+    view = View.open("Scan", [vis.ui.status("now", "reading")])
     result = view.close(
         summary="the durable human-facing ending",
         model_result="Scan complete: 12 files checked, no findings.",
@@ -1020,7 +983,7 @@ def test_a_view_may_answer_the_model_with_an_optimized_string():
 
 
 def test_a_view_that_ended_answers_its_verdict_rather_than_vanishing():
-    view = vis.views.open("Scan", [vis.ui.status("now", "reading")])
+    view = View.open("Scan", [vis.ui.status("now", "reading")])
     verdict = view.close(reason="interrupted", summary="the human stopped watching")
 
     assert verdict["is_completed"] is False
@@ -1032,23 +995,24 @@ def test_a_view_that_ended_answers_its_verdict_rather_than_vanishing():
     # A `finally` closing what an interrupt already closed must not mint a
     # second, cheerier ending.
     assert view.close()["reason"] == "interrupted"
-    with pytest.raises(vis.Interrupted):
+    with pytest.raises(errors.ViewClosed):
         view.status("one more line")
 
 
-def test_a_burst_of_pushes_crosses_the_boundary_once_per_window(monkeypatch):
+def test_a_burst_of_pushes_crosses_the_boundary_once_per_window(
+    monkeypatch, host_binding
+):
     # The batching window is the contract's, and a compute loop that reports
     # every iteration must not pay a host call for every iteration.
-    assert vis._FLUSH_MS == 100
     crossed = []
     serve = _outside.live
 
-    def counted(envelope_json):
+    def counted(envelope_json, *args):
         crossed.append(json.loads(envelope_json)["op"])
-        return serve(envelope_json)
+        return serve(envelope_json, *args)
 
-    monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    monkeypatch.setattr(host_binding, "live", counted)
+    view = View.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
     view.write("starting")
     # Leading edge: the first sign of life does not wait for a window.
     assert crossed == ["open", "patch"]
@@ -1066,16 +1030,16 @@ def test_a_burst_of_pushes_crosses_the_boundary_once_per_window(monkeypatch):
 
 # Regression, session 8d48e75e-5cd5-41d2-9b13-77fb639de366: one selection
 # transition crossed as several partial pictures instead of one materialized batch.
-def test_an_explicit_batch_crosses_as_one_complete_patch(monkeypatch):
+def test_an_explicit_batch_crosses_as_one_complete_patch(monkeypatch, host_binding):
     crossed = []
     serve = _outside.live
 
-    def counted(envelope_json):
+    def counted(envelope_json, *args):
         crossed.append(json.loads(envelope_json))
-        return serve(envelope_json)
+        return serve(envelope_json, *args)
 
-    monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.open(
+    monkeypatch.setattr(host_binding, "live", counted)
+    view = View.open(
         "CI",
         [
             vis.ui.status("run", "Job A"),
@@ -1105,21 +1069,21 @@ def test_an_explicit_batch_crosses_as_one_complete_patch(monkeypatch):
     view.close()
 
 
-def test_the_first_op_crosses_on_a_freshly_booted_machine(monkeypatch):
+def test_the_first_op_crosses_on_a_freshly_booted_machine(monkeypatch, host_binding):
     # Regression: `time.monotonic()` counts from an arbitrary origin, so on a machine
     # up for eight seconds every stamp of "never" fell INSIDE a 60s window — the first
     # sign of life waited for the whole window instead of crossing at once, and the
     # poll behind `is_interrupted` never asked. It failed only on freshly booted CI.
-    monkeypatch.setattr(vis.time, "monotonic", lambda: 8.0)
+    monkeypatch.setattr(time, "monotonic", lambda: 8.0)
     crossed = []
     serve = _outside.live
 
-    def counted(envelope_json):
+    def counted(envelope_json, *args):
         crossed.append(json.loads(envelope_json)["op"])
-        return serve(envelope_json)
+        return serve(envelope_json, *args)
 
-    monkeypatch.setattr(vis._host, "live", counted)
-    view = vis.views.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
+    monkeypatch.setattr(host_binding, "live", counted)
+    view = View.open("Scan", [vis.ui.output("tail")], flush_ms=60_000)
     view.write("starting")
 
     assert crossed == ["open", "patch"]
@@ -1131,13 +1095,15 @@ def test_the_first_op_crosses_on_a_freshly_booted_machine(monkeypatch):
     view.close()
 
 
-def test_a_nap_answers_a_surface_the_moment_it_touches_the_view(monkeypatch):
+def test_a_nap_answers_a_surface_the_moment_it_touches_the_view(
+    monkeypatch, host_binding
+):
     # Regression, session a64d44c2-8228-455f-926e-b3381f19a93b: a watcher slept out its
     # whole provider tick before reading shared state, so a tap on a row waited seconds
     # for details the extension already had.
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    view = vis.views.open(
+    recorder = vis.testing.LiveRecorder()
+    monkeypatch.setattr(host_binding, "live", recorder.live)
+    view = View.open(
         "CI",
         [
             vis.ui.table(

@@ -6,8 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 
 from vis_board import app as board_app
 from vis_board import start, store, tools
@@ -20,7 +20,7 @@ def saved(tmp_path, monkeypatch):
     workspace = tmp_path / "ab-12-Project"
     workspace.mkdir()
     monkeypatch.setenv("VIS_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: workspace)
+    monkeypatch.setattr(vis.context, "workspace_root", lambda: workspace)
     return Store(workspace)
 
 
@@ -29,57 +29,49 @@ def _board(saved):
     return BoardApp(projects=lambda: [saved.workspace])
 
 
+@pytest.fixture(autouse=True)
+def backend():
+    with vis.testing.LocalBackend() as local, local.bind(owner="vis-board"):
+        yield local
+
+
 @pytest.fixture
-def app(saved, monkeypatch):
-    recorder = vis.testing.LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", recorder.live)
+def app(saved, backend):
     board = _board(saved).open(watch=False)
-    yield board, recorder
+    yield board, backend.live_view(board.view.id)
     board.stop()
 
 
-def test_board_entrypoint_calls_namespaced_tools_and_reopens(saved, monkeypatch):
+def test_board_entrypoint_calls_namespaced_tools_and_reopens(
+    saved, backend, monkeypatch
+):
     monkeypatch.setattr(board_app, "BOARD", board_app.GlobalBoard())
     monkeypatch.setattr(
         board_app, "BoardApp", lambda: BoardApp(projects=lambda: [saved.workspace])
     )
-    declarations = []
-    monkeypatch.setattr(vis.extension, "register", declarations.append)
-    runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
-    (declaration,) = declarations
-    (namespace,) = declaration.symbols
-    members = namespace.contract["members"]
-    assert {member["name"] for member in members} == {
+    loaded = runpy.run_path(str(Path(__file__).resolve().parents[1] / "extension.py"))
+    declaration = loaded["ext"].to_declaration()
+    (namespace,) = declaration["symbols"]
+    assert {member["contract"]["name"] for member in namespace["methods"]} == {
         "board.list_issues",
         "board.create_issue",
         "board.change_issue",
         "board.move_issue",
         "board.delete_issue",
     }
-    item = namespace.fn.create_issue("Keep the same board")
-    assert namespace.fn.list_issues() == [item]
+    tool = loaded["_BoardTools"]()
+    item = tool.create_issue("Keep the same board")
+    assert tool.list_issues() == [item]
 
-    recorders = {}
-
-    def live(payload, listener=None):
-        envelope = json.loads(payload)
-        if envelope["op"] == "open":
-            key = envelope["view"]["key"]
-            if key not in recorders:
-                recorders[key] = vis.testing.LiveRecorder(object(), view_id=key)
-            recorder = recorders[key]
-        else:
-            recorder = recorders[envelope["view_id"]]
-        return recorder.live(payload, listener)
-
-    monkeypatch.setattr(vis._host, "live", live)
-    app = declaration.global_app
+    open_board = loaded["open_board"]
     try:
-        app.open({"key": app.key, "view_id": None})
-        first = board_app.BOARD.app.view.view_id
-        app.open({"key": app.key, "view_id": first})
-        assert board_app.BOARD.app.view.view_id == first == app.key
-        assert recorders[first].node("issues")["issues"][0]["key"] == item["key"]
+        open_board({"key": "board", "view_id": None})
+        first = board_app.BOARD.app.view.id
+        open_board({"key": "board", "view_id": first})
+        assert board_app.BOARD.app.view.id == first
+        assert (
+            backend.live_view(first).node("issues")["issues"][0]["key"] == item["key"]
+        )
     finally:
         if board_app.BOARD.app is not None:
             board_app.BOARD.app.stop()
@@ -220,10 +212,9 @@ def _painted(rec, check):
     return rec.node("issues")["issues"]
 
 
-def test_tools_change_the_board_and_refresh_open_views(saved, monkeypatch):
-    rec = vis.testing.LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", rec.live)
+def test_tools_change_the_board_and_refresh_open_views(saved, backend):
     board = _board(saved).open()
+    rec = backend.live_view(board.view.id)
     try:
         made = tools.create_issue(
             "Make a test", values={"labels": ["sdk"], "is_flagged": True}
@@ -245,19 +236,22 @@ def test_tools_change_the_board_and_refresh_open_views(saved, monkeypatch):
         board.stop()
 
 
-def test_stop_ends_the_subscription(saved, monkeypatch):
+def test_stop_ends_the_subscription(saved):
     # A reload opens the Board again; the old app must stop repainting.
-    monkeypatch.setattr(vis._host, "live", vis.testing.LiveRecorder(object()).live)
     board = _board(saved).open()
-    assert vis.bus.publish(CHANGED, {}) == 1
-    board.stop()
-    assert vis.bus.publish(CHANGED, {}) == 0
+    try:
+        end = time.monotonic() + 4
+        while vis.events.publish(CHANGED, {}, scope="global") == 0:
+            assert time.monotonic() < end
+            time.sleep(0.05)
+    finally:
+        board.stop()
+    assert vis.events.publish(CHANGED, {}, scope="global") == 0
 
 
-def test_store_change_refreshes_another_runtime(saved, monkeypatch):
-    rec = vis.testing.LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", rec.live)
+def test_store_change_refreshes_another_runtime(saved, backend):
     board = _board(saved).open()
+    rec = backend.live_view(board.view.id)
     try:
         made = tools.create_issue("Made in a different runtime")
         assert _painted(rec, bool) == [made]
@@ -353,14 +347,13 @@ def test_old_board_moves_its_issues_to_the_sdlc_columns(saved):
     assert [one.path for one in Store.all()] == [saved.path]
 
 
-def test_app_shows_the_boards_of_all_projects(saved, tmp_path, monkeypatch):
+def test_app_shows_the_boards_of_all_projects(saved, tmp_path, backend):
     other = tmp_path / "Other"
     other.mkdir()
     saved.change(lambda data: edit(data, {"title": "First project"}))
     Store(other).change(lambda data: edit(data, {"title": "Second project"}))
-    rec = vis.testing.LiveRecorder(object())
-    monkeypatch.setattr(vis._host, "live", rec.live)
     board = BoardApp(projects=lambda: []).open(watch=False)
+    rec = backend.live_view(board.view.id)
     try:
         titles = lambda: sorted(one["title"] for one in rec.node("issues")["issues"])  # noqa: E731
         assert titles() == ["First project", "Second project"]

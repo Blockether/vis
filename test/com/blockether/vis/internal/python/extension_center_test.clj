@@ -147,9 +147,8 @@
                 (spit
                   (io/file source "extension.py")
                   (str
-                    "import blockether.vis.extension as vis\nfrom center_logic import greet\n"
-                    "vis.extension.register(vis.Extension(name='vis-center-greeter',description='Greeting tools',"
-                    "alias='center',symbols=[vis.Symbol(greet)]))\n"))
+                    "from blockether import vis\nfrom center_logic import greet\n"
+                    "ext = vis.Extension(name='vis-center-greeter', description='Greeting tools', alias='center')\next.tool(greet)\n"))
                 (.mkdirs (io/file source "src"))
                 (spit (io/file source "src/center_logic.py") code)
                 (when-not declarative?
@@ -167,6 +166,8 @@
     subdirectory: plugins/greeting
 ")
                 (with-redefs [config/config-dir (constantly (str (io/file ext-dir "global")))
+                              config/global-extensions-dir
+                              (constantly (io/file ext-dir "global/extensions"))
                               workspace/cwd (constantly (str ext-dir))
                               python-runtime/run-uv! (fn [project args]
                                                        (swap! calls conj args)
@@ -270,7 +271,7 @@
                "    version = '1.0.0' if revision == 'a' * 40 else '1.1.0'\n"
                "    (selected / 'extension.py').write_text("
                (#'pyx/python-string-literal
-                "import blockether.vis.extension as vis\nVERSION = SELECTED_VERSION\ndef current_version():\n    \"Return the active release.\"\n    return VERSION\nvis.extension.register(vis.Extension(name=\"vis-release-fixture\", description=\"Release fixture\", alias=\"release\", symbols=[vis.Symbol(current_version, activity=vis.Activity(label=\"Read active release\", show_start=False))]))\n")
+                "from blockether import vis\nVERSION = SELECTED_VERSION\ndef current_version():\n    \"Return the active release.\"\n    return VERSION\next = vis.Extension(name='vis-release-fixture', description='Release fixture', alias='release')\next.tool(current_version, activity=vis.activity.Activity(label='Read active release', show_start=False))\n")
                ".replace('SELECTED_VERSION', repr(version)))\n"
                "    (selected / 'pyproject.toml').write_text("
                "'[project]\\nname=\"vis-release-fixture\"\\nversion=\"' + version + '\"\\n'"
@@ -364,6 +365,9 @@
                           config/config-dir
                           (constantly (str (io/file ext-dir "global")))
 
+                          config/global-extensions-dir
+                          (constantly (io/file ext-dir "global/extensions"))
+
                           python-runtime/ensure-project!
                           identity]
 
@@ -443,6 +447,9 @@
                           config/config-dir
                           (constantly (str (io/file ext-dir "global")))
 
+                          config/global-extensions-dir
+                          (constantly (io/file ext-dir "global/extensions"))
+
                           python-runtime/ensure-project!
                           identity]
 
@@ -458,7 +465,10 @@
                           (constantly (str empty-root))
 
                           config/config-dir
-                          (constantly (str (io/file empty-root "global")))]
+                          (constantly (str (io/file empty-root "global")))
+
+                          config/global-extensions-dir
+                          (constantly (io/file empty-root "global/extensions"))]
 
               (spit (io/file empty-root "vis.yml") "extensions: {}\n")
               (expect (= [] (statuses {:trust true})))
@@ -489,18 +499,18 @@
                        "description='Single preparation fixture'\nrequires-python='>=3.11'\n"
                        "dependencies=['vis-agent>=0.1.0']\n[tool.vis]\ncategory='tools'\n"))
             (spit (io/file source "extension.py")
-                  (str "import blockether.vis.extension as vis\n"
+                  (str "from blockether import vis\n"
                        "def ping():\n    \"Answer a fixed reply.\"\n    return 'pong'\n"
-                       "vis.extension.register(vis.Extension(name='vis-once-fixture',"
-                       " description='Single preparation fixture', alias='once',"
-                       " symbols=[vis.Symbol(ping, activity=vis.Activity(label='Ping fixture',"
-                       " show_start=False))]))\n"))
+                       "ext = vis.Extension(name='vis-once-fixture', description='Single preparation fixture', alias='once')\next.tool(ping, activity=vis.activity.Activity(label='Ping fixture', show_start=False))\n"))
             (spit (io/file ext-dir "vis.yml") "extensions: {}\n")
             (with-redefs [workspace/cwd
                           (constantly (str ext-dir))
 
                           config/config-dir
                           (constantly (str (io/file ext-dir "global")))
+
+                          config/global-extensions-dir
+                          (constantly (io/file ext-dir "global/extensions"))
 
                           python-runtime/ensure-project!
                           (fn [project]
@@ -510,8 +520,8 @@
               (pyx/install-package! (str source)
                                     {:trust true :save true :project true :directory directory})
               (reset! checked [])
-              (expect (zero? (:failed (pyx/prepare-project! (str ext-dir))))
-                      (pr-str (pyx/load-failures)))
+              (let [result (pyx/prepare-project! (str ext-dir))]
+                (expect (zero? (:failed result)) (pr-str result)))
               ;; Sync checks the package environment; the loader reuses that result.
               (expect (= 1 (count @checked)) (pr-str @checked))
               (expect (some? (#'fixtures/registered "vis-once-fixture")))))))))))

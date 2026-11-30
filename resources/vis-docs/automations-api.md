@@ -4,7 +4,7 @@ Create, change, and run [automations](automations.md) from your own program.
 
 <div data-variant="python">
 
-Each `GatewayClient` method sends one gateway request and returns the parsed JSON answer.
+Each `client.routes` method sends one gateway request and returns the parsed JSON answer.
 
 </div>
 
@@ -41,9 +41,9 @@ task](python-sdk.md#connect-to-a-gateway-and-run-a-task).
 ```python
 import os
 
-from blockether.vis.engine import GatewayClient
+from blockether.vis import Client
 
-with GatewayClient(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as client:
+with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as client:
     listing = client.routes.get_automations()
     print("Automations:", len(listing["automations"]))
 ```
@@ -63,7 +63,7 @@ examples use it, except for the webhook route.
 
 <div data-variant="python">
 
-`GatewayClient` has one method for each automation route of the [HTTP API](http-api.md). Give a body
+`client.routes` has one method for each automation route of the [HTTP API](http-api.md). Give a body
 or a query as a `dict`.
 
 | Task | Method |
@@ -335,7 +335,7 @@ extension loads again. To stop its runs, pause it.
 <div data-variant="python">
 
 ```python
-from blockether.vis.engine import GatewayError
+from blockether.vis.errors import GatewayError
 
 try:
     client.routes.get_automation("0b8e5d7c-1f2a-4c3b-8d9e-5a6f7b8c9d0e")

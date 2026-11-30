@@ -7,9 +7,9 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import ModuleType
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts, extension_package
+from blockether.vis import Extension, _contracts, extension_package, testing
+from blockether.vis.types import Catalog
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 EXAMPLE = REPOSITORY / "packages/vis-agent/examples/greeter"
@@ -30,18 +30,12 @@ def test_example_snippets_match_the_tested_source(page, source, language):
 
 
 def test_example_manifest_registration_and_domain_behavior(monkeypatch):
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     monkeypatch.syspath_prepend(str(EXAMPLE / "src"))
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda value: updates.append(value) or True
-    )
     metadata = extension_package.inspect_source(EXAMPLE)
     assert metadata["name"] == "vis-greeter"
     assert metadata["skills"] == [{"path": "skills/greeting", "settings": True}]
-    assert vis._registration["spec"] is None
-    runpy.run_path(str(EXAMPLE / "extension.py"))
-    declaration = vis._registration["spec"]
+    entry = runpy.run_path(str(EXAMPLE / "extension.py"))
+    declaration = entry["ext"].to_declaration()
     tool = declaration["symbols"][0]["methods"][0]
     assert tool["contract"]["name"] == "greet.hello"
     assert _contracts.validate("symbol", "callable", tool["contract"])
@@ -51,32 +45,54 @@ def test_example_manifest_registration_and_domain_behavior(monkeypatch):
     assert _contracts.validate("activity", "declaration", tool["activity"])
     result = tool["fn"]("Ada")
     assert result.text == "Hello, Ada!"
-    assert len(updates) == 1
-    assert updates[-1]["headline"] == "Greet person"
-    assert updates[-1]["content"] == [{"type": "text", "text": "Hello, Ada!"}]
+    update = entry["greeting_activity"](phase="success", result=result).to_wire()
+    assert update["headline"] == "Greet person"
+    assert update["content"] == [{"type": "text", "text": "Hello, Ada!"}]
     domain_tests = runpy.run_path(str(EXAMPLE / "tests/test_greeter.py"))
     for name, test in domain_tests.items():
         if name.startswith("test_"):
             test()
 
 
-def test_documented_cross_module_wrapper_example(monkeypatch):
-    # #179: execute the actual guide, not a second implementation of its example.
-    snippets = re.findall(
-        r"```python\n# (decorators|tools)\.py\n(.*?)```",
-        (DOCS / "extension-api.md").read_text(),
-        re.S,
-    )
-    assert [name for name, _ in snippets] == ["decorators", "tools"]
+def test_cross_module_wrapper_preserves_result_types(monkeypatch):
+    # #179: compile a wrapper separately from the returned record type.
+    sources = {
+        "decorators": """
+from functools import wraps
+
+def forward(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapped
+""",
+        "tools": """
+from __future__ import annotations
+from dataclasses import dataclass
+from decorators import forward
+
+@dataclass(frozen=True)
+class Result:
+    text: str
+
+class Tools:
+    @forward
+    def read(self, text: str = 'ready') -> tuple[Result, ...]:
+        \"""Read the supplied text.\"""
+        return (Result(text),)
+""",
+    }
     modules = {}
-    for name, source in snippets:
+    for name, source in sources.items():
         module = ModuleType(name)
         monkeypatch.setitem(sys.modules, name, module)
         exec(compile(source, f"{name}.py", "exec", dont_inherit=True), module.__dict__)
         modules[name] = module
 
     tools = modules["tools"].Tools()
-    contract = vis.Symbol(tools, name="tools").contract["members"][0]
+    ext = Extension("tools", description="Read test data.")
+    ext.expose(tools, name="tools")
+    contract = ext.to_declaration()["symbols"][0]["methods"][0]["contract"]
     assert _contracts.validate("symbol", "callable", contract) == contract
     assert contract["signature"] == "(text: str = 'ready') -> tuple['Result', ...]"
     result_type = contract["returns"]
@@ -109,23 +125,18 @@ def test_documented_package_entry_owns_its_end_only_activity(monkeypatch, page):
         (DOCS / page).read_text(),
         re.S,
     )[1]
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
-    updates = []
-    monkeypatch.setattr(
-        vis._host, "activity", lambda value: updates.append(value) or True
-    )
-    exec(compile(entry_source, page, "exec"), {})
-    (tool,) = vis._registration["spec"]["symbols"]
+    namespace = {}
+    exec(compile(entry_source, page, "exec"), namespace)
+    (tool,) = namespace["ext"].to_declaration()["symbols"]
     assert tool["activity"]["show_start"] is False
     assert tool["activity"]["label"] == "Check integration status"
-    assert tool["fn"]() == "ready"
-    assert updates == [
-        {
-            "headline": "Check integration status",
-            "summary": "Status: ready",
-            "content": [],
-        }
-    ]
+    result = tool["fn"]()
+    assert result == "ready"
+    assert namespace["status_activity"](phase="success", result=result).to_wire() == {
+        "headline": "Check integration status",
+        "summary": "Status: ready",
+        "content": [],
+    }
 
 
 def test_quickstart_runs_as_one_project_extension(monkeypatch):
@@ -138,18 +149,17 @@ def test_quickstart_runs_as_one_project_extension(monkeypatch):
     assert match, "The first-extension tutorial must include the complete entry file"
     module = ModuleType("greeting_tools")
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     exec(
         compile(match[1], "greeting_tools.py", "exec", dont_inherit=True),
         module.__dict__,
     )
-    declaration = vis._registration["spec"]
+    declaration = module.ext.to_declaration()
     assert declaration["name"] == "greeting"
     (tool,) = declaration["symbols"]
     assert tool["contract"]["name"] == "hello"
     assert _contracts.validate("symbol", "callable", tool["contract"])
     # #232: prose explains behavior; the generated contract supplies call structure.
-    assert "Preserves capitalization unless uppercase is requested." in tool["doc"]
+    assert "Greet one person without sending a message." in tool["doc"]
     assert "uppercase: bool (keyword_only; default False)" in tool["doc"]
     assert module.hello(" Ada ") == "Hello, Ada!"
     assert module.hello("Ada", uppercase=True) == "HELLO, ADA!"
@@ -163,9 +173,10 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
     from vis_greeter import Greeter
 
     greeter = Greeter()
-    symbol = vis.Symbol(greeter, name="greet")
-    catalog = vis.Catalog([symbol])
-    contract = symbol.contract["members"][0]
+    ext = Extension("vis-greeter", description="Greet a person.")
+    ext.expose(greeter, name="greet")
+    catalog = Catalog(ext)
+    contract = ext.to_declaration()["symbols"][0]["methods"][0]["contract"]
     spec = catalog.spec("greet.hello")
     document = catalog.help("greet.hello").text
     assert "Preserves capitalization unless uppercase is requested." in spec.description
@@ -189,7 +200,7 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
     assert "uppercase: bool (keyword_only; default False)" in document
     assert "Returns: Greeting" in document
     assert "Unicode code points" in document
-    vis.testing.assert_catalog(catalog, names=["greet.hello"])
+    testing.assert_catalog(catalog, names=["greet.hello"])
     assert greeter.hello("Ada").text == "Hello, Ada!"
     assert greeter.hello("Ada", uppercase=True).text == "HELLO, ADA!"
     with pytest.raises(TypeError):
@@ -199,14 +210,10 @@ def test_greeter_derives_call_shape_with_a_semantic_only_docstring(monkeypatch):
 def test_documented_provider_loads_without_network_or_login(monkeypatch):
     document = (DOCS / "provider-extensions.md").read_text()
     source = re.search(r"```python\n(.*?)\n```", document, re.S)[1]
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(vis, "_host", SimpleNamespace(declare_env=lambda _: "{}"))
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     monkeypatch.delenv("EXAMPLE_API_KEY", raising=False)
     namespace = {}
     exec(compile(source, "example_provider.py", "exec"), namespace)
-    assert vis._registration["spec"]["name"] == "provider-example"
+    assert namespace["ext"].to_declaration()["name"] == "provider-example"
     assert namespace["credential"]() is None
     assert not namespace["status"]().is_authenticated
     monkeypatch.setenv("EXAMPLE_API_KEY", "public-test-fixture")

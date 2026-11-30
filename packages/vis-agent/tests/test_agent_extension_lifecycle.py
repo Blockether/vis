@@ -6,21 +6,16 @@ import threading
 import weakref
 from urllib.parse import unquote, urlsplit
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis.engine import Agent, GatewayClient, GatewayError
+from blockether.vis import Agent, Client, Extension, contracts, errors
+from blockether.vis.activity import Activity
 from test_client import compatible, endpoint
 
 
 def declaration(fn, name="application"):
-    return vis.Extension(
-        name=name,
-        description="Application-owned callbacks.",
-        alias=name,
-        symbols=[
-            vis.Symbol(fn, activity=vis.Activity(label="Read state", show_start=False))
-        ],
-    )
+    ext = Extension(name, description="Application-owned callbacks.", alias=name)
+    ext.tool(fn, activity=Activity(label="Read state", show_start=False))
+    return ext
 
 
 @pytest.fixture
@@ -30,7 +25,10 @@ def gateway():
         "manifests": {},
         "pending": {},
         "results": {},
+        "activity": {},
+        "values": {},
         "reject": False,
+        "reject_results": False,
         "busy": 0,
     }
 
@@ -38,6 +36,12 @@ def gateway():
         if result := compatible(method, path, body):
             return result
         parts = [unquote(part) for part in urlsplit(path).path.split("/")]
+        if parts[2] == "state":
+            key = tuple(parts[3:])
+            values = state["values"]
+            if method == "PUT":
+                values[key] = json.loads(body)["value"]
+            return 200, {"found": key in values, "value": values.get(key)}
         if path == "/v1/sessions" and method == "POST":
             sid = f"session {len(state['sessions']) + 1}"
             state["sessions"].append(sid)
@@ -62,7 +66,11 @@ def gateway():
         if suffix == ["client-calls"]:
             return 200, {"calls": state["pending"].get(sid, [])}
         if len(suffix) == 3 and suffix[0] == "client-calls":
+            if suffix[2] == "activity":
+                state["activity"].setdefault(sid, []).append(json.loads(body))
             if suffix[2] == "result":
+                if state["reject_results"]:
+                    return 503, {"error": {"type": "unavailable", "message": "Retry"}}
                 state["results"].setdefault(sid, []).append(json.loads(body))
                 state["pending"][sid] = []
             return 200, {"is_accepted": True}
@@ -77,7 +85,7 @@ def gateway():
             return 200, {"id": sid, "title": "Application"}
         return 404, {"error": {"type": "not_found", "message": path}}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         yield client, state, calls
 
 
@@ -100,6 +108,11 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
 
     with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
         sid = agent.session.id
+        contracts.validate(
+            "gateway",
+            {"extensions": state["manifests"][sid]},
+            definition="client_extensions",
+        )
         queue(state, sid)
         turn = agent.send("Remember Ada")
         if pump == "wait":
@@ -124,7 +137,9 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
 
 
 @pytest.mark.parametrize("inside_context", [False, True])
-def test_register_extension_before_and_after_the_first_request(gateway, inside_context):
+def test_register_extensions_at_construction_and_update_the_live_manifest(
+    gateway, inside_context
+):
     client, state, _ = gateway
 
     def remember(value: str) -> str:
@@ -135,16 +150,23 @@ def test_register_extension_before_and_after_the_first_request(gateway, inside_c
         """Return a supplied value in upper case."""
         return value.upper()
 
-    agent = Agent("/work", client=client)
+    agent = Agent(
+        "/work",
+        client=client,
+        extensions=[declaration(remember), declaration(another, "another")],
+    )
     try:
         if inside_context:
             agent.__enter__()
-        agent.extensions.register(declaration(remember))
         sid = agent.session.id
-        assert len(state["manifests"][sid]) == 1
+        manifest = state["manifests"][sid]
+        assert [item["name"] for item in manifest] == ["application", "another"]
+        client.routes.put_session_client_extensions(
+            sid, body={"extensions": manifest[:1]}
+        )
         agent.send("Start")
-        # #488: an idle session takes a new extension after its first request.
-        agent.extensions.register(declaration(another, "another"))
+        # #488: an idle session accepts an updated manifest after its first request.
+        client.routes.put_session_client_extensions(sid, body={"extensions": manifest})
         assert [item["name"] for item in state["manifests"][sid]] == [
             "application",
             "another",
@@ -156,29 +178,25 @@ def test_register_extension_before_and_after_the_first_request(gateway, inside_c
         agent.close()
 
 
-def test_registration_retries_once_when_the_session_is_busy(gateway):
+def test_busy_session_refuses_a_manifest_update(gateway):
     client, state, calls = gateway
 
     def remember(value: str) -> str:
         """Return a supplied value."""
         return value
 
-    def another(value: str) -> str:
-        """Return another supplied value."""
-        return value
-
-    with Agent("/work", client=client) as agent:
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
         sid = agent.session.id
+        original = state["manifests"][sid]
         state["busy"] = 1
-        agent.extensions.register(declaration(remember))
-        assert len(state["manifests"][sid]) == 1
-        state["busy"] = 2
-        with pytest.raises(GatewayError) as busy:
-            agent.extensions.register(declaration(another, "another"))
+        candidate = [{**original[0], "prompt": "Use the new prompt."}]
+        with pytest.raises(errors.GatewayError) as busy:
+            client.routes.put_session_client_extensions(
+                sid, body={"extensions": candidate}
+            )
         assert (busy.value.status, busy.value.code) == (409, "client_extension_busy")
-        assert len(state["manifests"][sid]) == 1
-        puts = [call for call in calls if call[0] == "PUT"]
-        assert len(puts) == 4
+        assert state["manifests"][sid] == original
+        assert len([call for call in calls if call[0] == "PUT"]) == 2
 
 
 def test_update_extension_prompt_keeps_symbols_and_callbacks(gateway):
@@ -192,13 +210,11 @@ def test_update_extension_prompt_keeps_symbols_and_callbacks(gateway):
         sid = agent.session.id
         before = state["manifests"][sid][0]
         agent.send("Start")
-        agent.extensions.set_prompt("application", "Use fresh data.")
-        after = state["manifests"][sid][0]
-        assert after == {**before, "prompt": "Use fresh data."}
-        agent.extensions.set_prompt("application", None)
-        assert state["manifests"][sid][0] == before
-        with pytest.raises(ValueError, match="no client extension"):
-            agent.extensions.set_prompt("missing", "Text")
+        for manifest in ({**before, "prompt": "Use fresh data."}, before):
+            client.routes.put_session_client_extensions(
+                sid, body={"extensions": [manifest]}
+            )
+            assert state["manifests"][sid] == [manifest]
         queue(state, sid)
         agent.session.read()
         assert state["results"][sid] == [{"status": "success", "result": "Ada"}]
@@ -258,7 +274,7 @@ def test_invalid_constructor_extension_does_not_connect():
         url,
         calls,
     ):
-        client = GatewayClient(url)
+        client = Client.gateway(url)
         try:
             with pytest.raises(TypeError, match="Extension"):
                 Agent("/work", client=client, extensions=[object()])
@@ -267,23 +283,19 @@ def test_invalid_constructor_extension_does_not_connect():
             client.close()
 
 
-def test_failed_append_preserves_registered_callback(gateway):
+def test_failed_manifest_update_preserves_registered_callback(gateway):
     client, state, _ = gateway
 
     def remember(value: str) -> str:
         """Return the original registered value."""
         return value
 
-    def additional(value: str) -> str:
-        """Return an additional value."""
-        return value
-
     with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
         sid = agent.session.id
         original = state["manifests"][sid]
         state["reject"] = True
-        with pytest.raises(GatewayError, match="collision"):
-            agent.extensions.register(declaration(additional, "additional"))
+        with pytest.raises(errors.GatewayError, match="collision"):
+            client.routes.put_session_client_extensions(sid, body={"extensions": []})
         assert state["manifests"][sid] == original
         queue(state, sid)
         agent.session.read()

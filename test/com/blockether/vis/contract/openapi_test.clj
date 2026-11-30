@@ -70,6 +70,10 @@
       (expect (nil? (get-in @encoded ["paths" "/v1/models" "get" "requestBody"])))
       (expect (= ["text/event-stream"]
                  (keys (get-in @encoded ["paths" "/v1/events" "get" "responses" "200" "content"]))))
+      (doseq [path ["/v1/sessions/{sid}/views/live/{view-id}/events" "/v1/apps/{view-id}/events"]]
+        (expect (= {"application/json" {"schema" {"$ref" "#/components/schemas/sdk_view_events"}}
+                    "text/event-stream" {"schema" {"type" "string"}}}
+                   (get-in @encoded ["paths" path "get" "responses" "200" "content"]))))
       (expect (= ["text/markdown"]
                  (keys (get-in @encoded
                                ["paths" "/v1/sessions/{sid}/transcript.md" "get" "responses" "200"

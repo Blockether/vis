@@ -1,5 +1,5 @@
 # Published as `vis-agent`: extension authoring and engine clients in one SDK.
-# The engine executes `src/blockether/vis/extension.py`; the wheel bundles the
+# The engine executes `src/blockether/vis/__init__.py`; the wheel bundles the
 # canonical JSON resources. `version` mirrors the repo-root `VIS_VERSION`.
 
 [build-system]
@@ -18,6 +18,7 @@ license-files = ["LICENSE"]
 # Harbor brings LiteLLM; the SDK does not import it.
 dependencies = [
   "harbor==0.27.0",
+  "httpx>=0.27,<1",
   "jsonschema>=4.23,<5",
   "packaging>=24",
   "pydantic==2.14.1",

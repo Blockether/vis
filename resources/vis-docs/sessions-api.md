@@ -4,8 +4,7 @@ Your program creates [sessions](sessions.md), sends messages, and follows the wo
 
 <div data-variant="python">
 
-A typed call checks the answer and returns a Python record. Each generated `GatewayClient` method
-sends one gateway request and returns the parsed JSON answer.
+A typed SDK call can return an entity, such as a `Session`. A generated `client.routes` method sends one gateway request and returns its wire result.
 
 </div>
 
@@ -57,23 +56,21 @@ To learn what a session is and how to use it in the terminal or the app, read
 
 <div data-variant="python">
 
-[Install the SDK](python-sdk.md#install-the-sdk). Then set `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`,
-and `VIS_PROJECT_ROOT` as in
-[Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task).
+[Install the SDK](python-sdk.md#install-the-sdk) and set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN`.
+Set `VIS_PROJECT_ROOT` if you need to select a project when you create a session.
 
 ```python
 import os
+from blockether.vis import Client, Model, Session, aio
 
-from blockether.vis.engine import GatewayClient
-
-with GatewayClient(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as client:
-    for row in client.sessions.list(limit=5)["sessions"]:
-        print(row["id"], row["title"])
+with Client.gateway(os.environ["VIS_GATEWAY_URL"], token=os.environ["VIS_GATEWAY_TOKEN"]) as client:
+    for session in Session.list(limit=5)["sessions"]:
+        print(session.id)
 ```
 
-The other examples are calls on this `client` inside the `with` block. A `session` is the handle
-that `client.sessions.create()` or `client.sessions.handle(session_id)` returns. When the gateway refuses a
-request with an error status, the call raises `GatewayError` with that status.
+Use the other examples inside the client context. Use `Session.get(session_id)` to get the
+handle for a saved session. A refused gateway request raises `errors.GatewayError`.
+For the async API, use `AsyncClient` and `await aio.Session.get(session_id)`.
 
 </div>
 
@@ -219,11 +216,11 @@ Neither cancellation nor this event undoes completed actions.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Create a session | `client.sessions.create(...)` | `client.routes.post_sessions(body=...)` |
-| List models with prices and limits | `client.models.list(...)` | `client.routes.get_models()` |
-| Read the limits of a provider | `client.models.limits(provider)` | `client.routes.get_provider_limits(provider_id)` |
-| Read the model of a session | `session.model.get()` | `client.routes.get_session_model(session_id)` |
-| Pin or clear the model of a session | `session.model.set(provider, model)` | `client.routes.patch_session_model(session_id, body=...)` |
+| Create a session | `Session.create(...)` | `client.routes.post_sessions(body=...)` |
+| List models with prices and limits | `Model.list(...)` | `client.routes.get_models()` |
+| Read the limits of a provider | `Model.limits(provider)` | `client.routes.get_provider_limits(provider_id)` |
+| Read the model of a session | `session.model()` | `client.routes.get_session_model(session_id)` |
+| Pin or clear the model of a session | `session.select_model(provider, model)` | `client.routes.patch_session_model(session_id, body=...)` |
 | Read the directory of a session | No typed call | `client.routes.get_session_workspace(session_id)` |
 | Change the directory of a session | No typed call | `client.routes.patch_session_workspace_root(session_id, body=...)` |
 | Read a session | `session.read()` | `client.routes.get_session(session_id)` |
@@ -234,42 +231,42 @@ Neither cancellation nor this event undoes completed actions.
 | List Tasks | No typed call | `client.routes.get_session_tasks(session_id)` |
 | Read one Task | No typed call | `client.routes.get_session_task(session_id, task_id)` |
 | Request Task cancellation | No typed call | `client.routes.post_session_task_cancel(session_id, task_id)` |
-| List open forms | `session.views.list_inputs()` | `client.routes.get_session_views_input(session_id)` |
-| Answer a form or interrupt a view | `session.views.reply(...)`, `session.views.action(...)` | `client.routes.post_session_view(session_id, view_id, body=...)` |
+| List open forms | `hitl.pending(session=session)` | `client.routes.get_session_views_input(session_id)` |
+| Answer a form or interrupt a view | `request.reply(...)`, `view.action(...)` | `client.routes.post_session_view(session_id, view_id, body=...)` |
 | List turns or queued messages | `session.turns(...)` | `client.routes.get_session_turns(session_id, query=...)` |
 | Change a queued message | No typed call | `client.routes.patch_session_turn(session_id, turn_id, body=...)` |
 | Run one sandbox block with no model, as `vis-agent mcp serve` does | No typed call | `client.routes.post_session_run(session_id, body={"code": ...})` |
 | Remove a queued message | No typed call | `client.routes.delete_session_turn(session_id, turn_id)` |
-| List the files that the agent attached | `session.attachments.list(...)` | `client.routes.get_session_artifacts(session_id)` |
-| Download one file | `attachment.read()`, `session.attachments.read(iteration_id, index)` | `client.routes.get_session_iteration_attachments(session_id, iteration_id, index)` |
+| List the files that the agent attached | `Attachment.list(...)` | `client.routes.get_session_artifacts(session_id)` |
+| Download one file | `attachment.read()`, `Attachment.get(...)` | `client.routes.get_session_iteration_attachments(session_id, iteration_id, index)` |
 | Cancel a turn | `turn.cancel()` | `client.routes.post_session_turn_cancel(session_id, turn_id)` |
 | Cancel the running turn without its ID | No typed call | `client.routes.post_session_cancel_current(session_id, body=...)` |
 | Start the oldest queued message | No typed call | `client.routes.post_session_drain_queue(session_id)` |
 | Resume a paused queue | No typed call | `client.routes.post_session_resume_queue(session_id)` |
-| Search sessions | `client.sessions.list(search, ...)` | `client.routes.get_sessions_search(query=...)` |
-| List sessions | `client.sessions.list(...)` | `client.routes.get_sessions(query=...)` |
-| Inspect the record of a session | `client.sessions.inspect(session_id, ...)` | `client.routes.get_session_inspect(session_id, query=...)` |
+| Search sessions | `Session.list(search, ...)` | `client.routes.get_sessions_search(query=...)` |
+| List sessions | `Session.list(...)` | `client.routes.get_sessions(query=...)` |
+| Inspect the record of a session | `Session.get(session_id).inspect(...)` | `client.routes.get_session_inspect(session_id, query=...)` |
 | List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(session_id)` |
 | Fork a session | `session.fork(...)` | `client.routes.post_session_forks(session_id, body=...)` |
-| List groups | `client.groups.list(...)` | `client.routes.get_session_groups(query=...)` |
-| Create a group | `client.groups.ensure(...)`, `client.groups.create(...)` | `client.routes.post_session_groups(body=...)` |
-| Change or archive a group | `client.groups.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
-| Delete a group | `client.groups.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
-| Move a session to a group | `session.group.set(...)`, `client.sessions.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
+| List groups | `Group.list(...)` | `client.routes.get_session_groups(query=...)` |
+| Create a group | `Group.ensure(...)`, `Group.create(...)` | `client.routes.post_session_groups(body=...)` |
+| Change or archive a group | `group.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
+| Delete a group | `group.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
+| Move a session to a group | `session.assign_group(...)`, `Session.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
 | Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(session_id, body=...)` |
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
 | Export a transcript | `session.transcript(format=...)` | `client.routes.get_session_transcript(session_id)`, `client.routes.get_session_transcript_md(session_id)`, `client.routes.get_session_transcript_html(session_id)` |
-| Save a snapshot | `session.export()` | `client.routes.get_session_snapshot(session_id)` |
-| Read the manifest of a snapshot | `client.sessions.snapshot_manifest(data)` | No generated method |
-| Restore a snapshot | `client.sessions.restore(data, ...)` | `client.routes.post_sessions_import(query=..., content=...)` |
-| List live views | `session.views.list()` | `client.routes.get_session_views_live(session_id)` |
-| Read one live view or app | `session.views.get(view_id)` | `client.routes.get_session_views_live_view(session_id, view_id)` |
+| Save a snapshot | `client.routes.get_session_snapshot(session.id).content` | `client.routes.get_session_snapshot(session_id)` |
+| Read the manifest of a snapshot | `Session.snapshot_manifest(data)` | No generated method |
+| Restore a snapshot | `Session.restore(data, ...)` | `client.routes.post_sessions_import(query=..., content=...)` |
+| List live views | `View.list(session=session)` | `client.routes.get_session_views_live(session_id)` |
+| Read one live view or app | `View.get(view_id, session=session)` | `client.routes.get_session_views_live_view(session_id, view_id)` |
 | Read a page of a log node | No typed call | `client.routes.get_session_views_live_log(session_id, view_id, node_id, query=...)` |
-| Open or adopt a global app | `client.apps.attach(app, owner=...)` | `client.routes.post_apps(body=...)` |
-| List the global apps | `client.apps.list(...)` | `client.routes.get_apps(query=...)` |
-| Read one global app | `client.apps.get(view_id)` | `client.routes.get_app(view_id)` |
-| Press a button in a global app | `client.apps.action(view_id, action, ...)` | `client.routes.post_app_actions(view_id, body=...)` |
+| Open or adopt a global app | `View.open(..., placement="global")` | `client.routes.post_apps(body=...)` |
+| List the global apps | `View.list(scope="global")` | `client.routes.get_apps(query=...)` |
+| Read one global app | `client.routes.get_app(view_id)` | `client.routes.get_app(view_id)` |
+| Press a button in a global app | `view.action(action)` | `client.routes.post_app_actions(view_id, body=...)` |
 | Read one page of Activity history | No typed call | `client.routes.get_session_activity(session_id, activity_id, query=...)` |
 | Export the full Activity history | No typed call | `client.routes.get_session_activity_export(session_id, activity_id, query=...)` |
 
@@ -340,43 +337,19 @@ Neither cancellation nor this event undoes completed actions.
 <div data-variant="python">
 
 ```python
-session = client.sessions.create(**client.sessions.options(os.environ["VIS_PROJECT_ROOT"]))
+from blockether.vis import Session
+
+session = Session.create()
 print(session.id)
 ```
 
-`client.sessions.options(project)` checks the project path and selects the `app` channel, so the app shows the
-session. `client.routes.post_sessions(body=...)` sends the same request and returns the new session as JSON. To
-continue a saved session, call `client.sessions.handle(session_id)`. It returns a handle and creates no
-session.
-
-To leave out configuration tiers or extensions, add `sources` and `extensions`:
+To select a project, use `Session.options(project)` to build the body for `client.routes.post_sessions(body=...)`.
+Use that route call also when you need `sources`, `extensions`, `tools`, or `idempotency_key`.
+Use one idempotency key per session that you want to create.
 
 ```python
-session = client.sessions.create(
-    **client.sessions.options(os.environ["VIS_PROJECT_ROOT"]),
-    sources=["project"],
-    extensions=["-spel"],
-)
-```
-
-To turn off single tools of an extension, add `tools`. `Agent(tools=[...])` sends the same list
-for its conversation:
-
-```python
-session = client.sessions.create(
-    **client.sessions.options(os.environ["VIS_PROJECT_ROOT"]),
-    tools=["-py.lint_code", "-py.repl_stop"],
-)
-```
-
-If you retry a create after a timeout, add `idempotency_key`. Use one key for each session that
-you want:
-
-```python
-session = client.sessions.create(
-    **client.sessions.options(os.environ["VIS_PROJECT_ROOT"]),
-    idempotency_key="shop-review-2026-10-15",
-)
+options = Session.options(os.environ["VIS_PROJECT_ROOT"])
+row = client.routes.post_sessions(body={**options, "sources": ["project"], "extensions": ["-spel"]})
 ```
 
 </div>
@@ -437,7 +410,7 @@ no session.
 <div data-variant="python">
 
 ```python
-session = client.sessions.handle(session_id)
+session = Session.get(session_id)
 session.update(tools=["-py.repl_start", "-py.repl_stop"])
 ```
 
@@ -471,11 +444,13 @@ The extensions of a session can give terminal keys to slash commands and termina
 <div data-variant="python">
 
 ```python
-for binding in client.sessions.handle(session_id).keybindings.list():
-    print(binding["key"], binding.get("command") or binding.get("action"), binding["extension"])
+from blockether.vis import keybindings
+
+for binding in keybindings.list(session=session):
+    print(binding)
 ```
 
-`session.keybindings.list()` returns dicts, and `client.routes.get_session_keybindings(session_id)` returns the same JSON.
+`client.routes.get_session_keybindings(session.id)` returns the raw result.
 
 </div>
 
@@ -500,12 +475,13 @@ Run a function binding when your program must do what its key does, without a te
 <div data-variant="python">
 
 ```python
-result = client.sessions.handle(session_id).keybindings.run("deploy", "D", group="Extensions")
-print(result["status"], result.get("title"))
+from blockether.vis import keybindings
+
+result = keybindings.run("deploy", "D", group="Extensions", session=session)
+print(result)
 ```
 
-`session.keybindings.run(extension, key, group=None)` calls the function of the binding in the session and
-returns its result. `client.routes.post_session_keybindings_run(session_id, body=...)` sends the same request.
+`client.routes.post_session_keybindings_run(session.id, body=...)` sends the same request.
 
 </div>
 
@@ -533,20 +509,20 @@ A model request can cost money. Read `pricing` before you choose a model for man
 <div data-variant="python">
 
 ```python
-models = client.models.list(is_available=True)
+models = Model.list(is_available=True)
 priced = [model for model in models if model.pricing]
 cheap = min(priced, key=lambda model: model.pricing["input"])
-session.model.set(cheap.provider, cheap.name)
-print(session.model.get())
+session.select_model(cheap.provider, cheap.name)
+print(session.model())
 ```
 
-`client.models.list()` returns `Model` records. `provider` keeps only the models of one provider, and
+`Model.list()` returns `Model` records. `provider` keeps only the models of one provider, and
 `is_available=True` keeps the models of providers that are signed in.
 
-`client.models.limits(provider)` reads a new limits report. A failed read gives an error report, not an exception.
+`Model.limits(provider)` reads a new limits report. A failed read gives an error report, not an exception.
 
-`session.model.set(provider, model)` pins the model of the next turns, and `session.model.clear()` removes
-the pin. `session.model.get()` returns a `SessionModel` with `provider`, `model`, `is_pinned`,
+`session.select_model(provider, model)` pins the model of the next turns, and `session.reset_model()` removes
+the pin. `session.model()` returns a `SessionModel` with `provider`, `model`, `is_pinned`,
 `default_provider`, and `default_model`.
 
 </div>
@@ -704,31 +680,21 @@ next message of the same session.
 <div data-variant="python">
 
 ```python
+from blockether.vis import Attachment
+
 turn = session.send("Write the specification and attach it as SPEC.md.")
 turn.wait(timeout=600)
-
-for item in session.attachments.list(turn):
-    print(item.filename, item.version, item.size)
-
-spec = session.attachments.list(turn)[0].text()
+files = Attachment.list(turns=turn.id, session=session)
+for item in files:
+    print(item.filename, item.version)
+if files:
+    spec = files[0].read().decode("utf-8")
 ```
 
-`session.attachments.list(turn)` lists the files that the agent attached in that turn.
-`session.attachments.list()` lists the files oldest turn first. Give it turns to select a part:
-
-| Call | Files |
-|---|---|
-| `session.attachments.list()` | The whole conversation |
-| `session.attachments.list(-1)` | The last turn |
-| `session.attachments.list(turn)` | One turn, as a `Turn` or as a turn ID |
-| `session.attachments.list([first, second])` | Several turns |
-
-An integer is an index into `session.turns()`: 0 is the first turn and -1 is the last turn. Each
-record has `filename`, `media_type`, `kind`, `size`, `version`, `turn_id`, `iteration_id`, and
-`index`. The list has no file content. `read()` downloads the bytes and `text()` decodes them.
-
-For a typed answer with files, call `session.run()` with a `response_model`, then read
-`session.attachments.list(-1)`.
+Use `Attachment.get` to select an attachment. Use `Attachment.read` to download its bytes.
+`Attachment.show` displays an attachment where Vis supports display.
+Use `Session.artifacts` to read the session's artifact records. `Attachment.upload` stages a file
+for a later turn. `Attachment.publish` reports output from an active callback.
 
 </div>
 
@@ -789,14 +755,16 @@ An `Agent` is a Python SDK record. Over HTTP, send the next message to the same 
 
 <div data-variant="python">
 
-Pass a session and the turn from its `send()` call to this function. The session can be a gateway
-session or the `agent.session` of an `Agent`:
+Pass the session and the turn from `Session.send`. Close the stream when you stop reading.
 
 ```python
 # progress.py
-def watch_turn(conversation, turn):
-    terminal = {"turn.completed", "turn.failed", "turn.cancelled"}
-    with conversation.events(cursor=turn.cursor) as events:
+from contextlib import closing
+
+
+def watch_turn(session, turn):
+    terminal = {"turn.completed", "turn.failed", "turn.cancelled", "turn.suspended"}
+    with closing(session.events(cursor=turn.cursor, idle_timeout=30)) as events:
         for event in events:
             print(event.type)
             if event.turn_id == turn.id and event.type in terminal:
@@ -804,13 +772,7 @@ def watch_turn(conversation, turn):
     return turn.wait(timeout=300)
 ```
 
-`send()` captures `turn.cursor` before it submits the message, so the stream can replay also a
-fast answer. To reconnect, save `events.cursor`.
-
-For structured progress, inspect `event.activity` and `event.view`. If the turn needs the answer
-of a person, use `conversation.views.list_inputs()` and `conversation.views.reply(view_id, values)`, as in
-[Forms and user input](human-input.md). Do not approve credential or permission requests
-automatically.
+`Session.events` can replay events after a cursor. `Session.run` waits for the result without an event loop in your script.
 
 </div>
 
@@ -863,46 +825,24 @@ work.
 
 <div data-variant="python">
 
-To end the loop when no event comes for some time, give `idle_timeout` in seconds:
-
-```python
-with session.events(cursor=turn.cursor, idle_timeout=60) as events:
-    for event in events:
-        print(event.type)
-print(turn.read()["status"])
-```
-
-The loop then ends normally, with no exception. The time starts when you call `events()` and again
-after each event. Heartbeats of the gateway do not count as events. After the loop, the turn can
-still run, so check its `status`.
-
-Without `idle_timeout`, the stream follows the session until you close it. A stream of a private
-engine, or of an `Agent` with application functions, reads pages. Without `idle_timeout`, that
-stream raises `VisTimeout` when no event comes for the `timeout` of the client. The
-default `timeout` is 30 seconds.
-
-To stop a stream from another thread, call `events.close()`. The loop ends at once, and the stream
-does not connect again.
-
-In a coroutine, use `async with` and `async for`:
+Use `idle_timeout` to stop following events after a period with no events. The turn can still run.
+With `AsyncClient`, pass the `aio.Session` and the turn returned by `await session.send(...)`.
+Cancel the task to stop following events when the application no longer needs them.
 
 ```python
 # follow_async.py
-TERMINAL = {"turn.completed", "turn.failed", "turn.cancelled"}
+from contextlib import aclosing
+
+TERMINAL = {"turn.completed", "turn.failed", "turn.cancelled", "turn.suspended"}
 
 
-async def follow(conversation, turn, seconds=60):
-    async with conversation.events(cursor=turn.cursor, idle_timeout=seconds) as events:
+async def follow(session, turn, seconds=60):
+    async with aclosing(session.events(cursor=turn.cursor, idle_timeout=seconds)) as events:
         async for event in events:
-            print(event.type)
             if event.turn_id == turn.id and event.type in TERMINAL:
                 return event.type
     return None
 ```
-
-`follow()` returns the type of the last event of your turn, or `None` when no event came for
-`seconds`. The stream reads on one worker thread that the stream owns. Do not iterate one stream
-from two tasks. When you cancel the task, the stream closes.
 
 </div>
 
@@ -938,35 +878,37 @@ session. For a Python extension example, read
 A receipt can be one page of history. Check `history` before you treat the receipt as complete.
 
 `event.view` decodes view lifecycle events. The records describe input forms, live interfaces,
-patches, and closure results. To create an interface, follow
-[Forms and user input](human-input.md) or [Live views](live-views.md).
-
-For saved JSON and not an event, use the `from_wire()` method of the record. It validates the data
-and makes nested values immutable. `to_wire()` returns a new JSON-compatible copy. This example
-reads a completed live-view receipt without a call to Vis:
+patches, and closure results. Use `types.Event.from_wire` to read a saved event offline.
+For a close event, `event.view.result` holds the receipt. Call `result.to_wire()` to get JSON data.
 
 ```python
 # view_receipt.py
-from blockether.vis.engine import LiveResult
+from blockether.vis.types import Event
 
-result = LiveResult.from_wire(
+event = Event.from_wire(
     {
+        "type": "view.close",
+        "session_id": "build-session",
+        "seq": 10,
+        "kind": "live",
         "view_id": "build-one",
-        "is_completed": True,
-        "reason": "completed",
-        "is_from_human": False,
-        "view": {
-            "title": "Build",
-            "nodes": [{"id": "status", "type": "status", "text": "Done", "tone": "ok"}],
+        "result": {
+            "view_id": "build-one",
+            "is_completed": True,
+            "reason": "completed",
+            "is_from_human": False,
+            "view": {
+                "title": "Build",
+                "nodes": [{"id": "status", "type": "status", "text": "Done", "tone": "ok"}],
+            },
         },
     }
 )
-assert result.view.nodes[0]["text"] == "Done"
-assert result.to_wire()["view"]["title"] == "Build"
+assert event.view is not None
+result = event.view.result
 ```
 
-Both assertions pass for this receipt. Invalid data raises `ValueError`. Decoding never assigns
-engine IDs, sequence numbers, timeouts, or terminal outcomes.
+To create an interface, read [Forms and user input](human-input.md) or [Live views](live-views.md).
 
 </div>
 
@@ -1007,7 +949,7 @@ if row["state"] == "running":
     print(result["requested"])
 ```
 
-A request for an unknown Task raises `GatewayError` with status 404.
+A request for an unknown Task raises `errors.GatewayError` with status 404.
 
 </div>
 
@@ -1071,13 +1013,17 @@ question is an input form:
 <div data-variant="python">
 
 ```python
-for form in session.views.list_inputs():
-    print(form.id, form.title)
-    session.views.reply(form.id, {"env": "staging"})
+from blockether.vis import View, hitl
+
+for request in hitl.pending(session=session):
+    print(request.id, request.title)
+    if request.title == "Select environment":
+        request.reply({"env": "staging"})
 ```
 
-`session.views.list_inputs()` returns `InputViewRecord` records. To close a form without values, call
-`session.views.action(form.id, "cancel")`.
+`hitl.pending` returns `InputRequest` handles. `InputRequest.reply` submits values for one request.
+To close a form without values, use `View.get(request.id, session=session).action("cancel")`.
+Do not reply automatically to credentials or permission requests.
 
 </div>
 
@@ -1105,7 +1051,7 @@ you sent them. The queue stays after a gateway restart.
 <div data-variant="python">
 
 ```python
-for queued in session.turns(status="queued")["turns"]:
+for queued in session.turns(status="queued"):
     print(queued["turn_id"], queued["request"])
 ```
 
@@ -1154,9 +1100,9 @@ The gateway refuses a change to a turn that is no longer queued with 409.
 ```python
 cursor = None
 while True:
-    page = client.sessions.list("release notes", limit=20, cursor=cursor)
+    page = Session.list("release notes", limit=20, cursor=cursor)
     for row in page["sessions"]:
-        print(row["id"], row["title"])
+        print(row.id)
     if not page["has_more"]:
         break
     cursor = page["next_cursor"]
@@ -1165,7 +1111,7 @@ while True:
 The first argument is the `q` parameter of the table below, and `cursor` is its `after`
 parameter. The other parameters are keyword arguments.
 `client.routes.get_sessions_search(query=...)` sends the same request. The rows have the same
-fields as the rows of `client.sessions.list()` without a search.
+fields as the rows of `Session.list()` without a search.
 
 </div>
 
@@ -1204,12 +1150,26 @@ the number of sessions in all pages. When `has_more` is false, there are no more
 <div data-variant="python">
 
 ```python
-page = client.sessions.list(limit=20, include_empty="true")
-for row in page["sessions"]:
-    print(row["id"], row["title"])
+# session_events.py
+from contextlib import closing
+
+from blockether.vis import Session
+
+
+def recent_session_ids():
+    page = Session.list(limit=20, include_empty=True)
+    return [session.id for session in page["sessions"]]
+
+
+def print_events(session, seconds=30):
+    with closing(session.events(idle_timeout=seconds)) as events:
+        for event in events:
+            print(event.type)
 ```
 
-`client.routes.get_sessions(query=...)` sends the same request.
+Call `recent_session_ids()` inside a connected client. Pass a saved `Session` to `print_events()`.
+With `AsyncClient`, use `await aio.Session.list(limit=20, include_empty=True)`.
+Use `Session.list(limit=20)` when you do not need to include empty sessions.
 
 </div>
 
@@ -1240,10 +1200,10 @@ not use yet is such a session. To find it, add `include_empty=true`.
 <div data-variant="python">
 
 ```python
-found = client.sessions.inspect(session_id, search="release notes")
+found = Session.get(session_id).inspect(search="release notes")
 for match in found["matches"]:
     print(match["turn"], match["text"])
-turn = client.sessions.inspect(session_id, turn=2)["turn"]
+turn = Session.get(session_id).inspect(turn=2)["turn"]
 print(turn["answer"])
 ```
 
@@ -1257,7 +1217,7 @@ vis_api "$VIS_GATEWAY_URL/v1/sessions/$SESSION_ID/inspect?turn=2"
 
 </div>
 
-The answer is the session view that `vis.sessions.inspect` returns in an extension.
+The answer is the session view that `Session.inspect` returns in an extension.
 [Find and read sessions](extension-api.md#find-and-read-sessions) describes each view and its
 fields.
 
@@ -1310,24 +1270,19 @@ A group belongs to one project. Name the project with `root` or `project_id`.
 <div data-variant="python">
 
 ```python
-root = os.environ["VIS_PROJECT_ROOT"]
-group = client.groups.ensure("Release apps", root=root)
-session.group.set(group)
-new_session = client.sessions.create(group=group, **client.sessions.options(root))
+from blockether.vis import Group, Session
+
+group = Group.ensure("Release apps", root=os.environ["VIS_PROJECT_ROOT"])
+session.assign_group(group)
+new_session = Session.create(group=group)
 ```
 
-`client.groups.ensure()` returns the group with that name and creates it when it does not exist. The answer is a
-`SessionGroup` with `id`, `name`, `project_id`, `color`, `session_count`, and `archived_at`.
+`Group.ensure` returns the group with that name or creates it. `Group.create` always creates a group.
+Use `Group.list` to list groups and `Group.get` to get a handle by ID.
+`Group.update` can set the name, color, or archive state. `Group.delete` keeps the sessions unless you pass `delete_sessions=True`.
+`Group.council` gives you the Council for the group.
 
-- `client.sessions.create(group=...)` creates a session in a group. The session is in the project of the
-  group. A `root` option can still give the session a different work folder.
-- `session.group.set(group)` moves a session to a group. `session.group.clear()` removes it from
-  its group.
-- `client.groups.create(name, root=path)` always creates a group.
-- `client.groups.list(root=path)` lists the groups of one project.
-- `client.groups.update(group, ...)` changes `name`, `color`, or `archived`.
-- `client.groups.delete(group)` deletes a group and keeps its sessions. With `delete_sessions=True`, it
-  deletes the sessions too.
+`Session.group` reads the group. `Session.assign_group` moves a session to a group or removes it when you pass `None`.
 
 </div>
 
@@ -1461,23 +1416,23 @@ A snapshot holds the whole conversation, also its private data. Keep it as safe 
 ```python
 from pathlib import Path
 
-Path("release.vissnap").write_bytes(session.export())
+Path("release.vissnap").write_bytes(client.routes.get_session_snapshot(session.id).content)
 
 data = Path("release.vissnap").read_bytes()
-info = client.sessions.snapshot_manifest(data)
+info = Session.snapshot_manifest(data)
 print(info["root_session_id"], info["counts"])
-restored = client.sessions.restore(data, root=os.environ["VIS_PROJECT_ROOT"], key="release-1")
+restored = Session.restore(data, root=os.environ["VIS_PROJECT_ROOT"], key="release-1")
 print(restored.id)
 ```
 
-`export()` returns the snapshot bytes. `client.sessions.snapshot_manifest()` reads the manifest without a gateway
+The snapshot route returns the snapshot bytes. `Session.snapshot_manifest()` reads the manifest without a gateway
 request. The manifest has `vis_version`, `created_at`, `root_session_id`, `sessions`, `counts`,
-and `sizes`. `client.sessions.snapshot_manifest()` raises `ValueError` when the bytes are not a snapshot.
+and `sizes`. `Session.snapshot_manifest()` raises `ValueError` when the bytes are not a snapshot.
 
-`client.sessions.restore()` creates a new session tree and returns the handle of its root session. `root`
+`Session.restore()` creates a new session tree and returns the handle of its root session. `root`
 sets the project folder, and `group_id` sets the session group.
 
-A refused request raises `GatewayError` with the status and the code of the table below.
+A refused request raises `errors.GatewayError` with the status and the code of the table below.
 
 </div>
 
@@ -1528,13 +1483,14 @@ the machine exports or restores. The choices are `256_mib`, `512_mib`, and `1_gi
 <div data-variant="python">
 
 ```python
-for view in client.sessions.handle(session_id).views.list(placement="panel"):
-    print(view.id, view.title, len(view.nodes))
+from blockether.vis import View
+
+for view in View.list(session=session):
+    print(view.id, view.title)
 ```
 
-`session.views.list()` returns typed `LiveView` records. `client.routes.get_session_views_live(session_id)` returns the
-same views as JSON in `views`. `session.views.get(view_id)` reads one view or app, also a closed
-app.
+`View.list` returns handles. `View.get` reads one view by ID.
+`client.routes.get_session_views_live(session.id)` returns the raw view records under `views`.
 
 </div>
 
@@ -1596,16 +1552,12 @@ A program can send the actions of a person who uses a view in the terminal or th
 <div data-variant="python">
 
 ```python
-session = client.sessions.handle(session_id)
-session.views.action(view_id, "change", node_id="env", value="staging")
-session.views.action(view_id, "activate", node_id="refresh")
-session.views.action(view_id, "submit", node_id="deploy", values={"env": "staging"})
+view = View.get(view_id, session=session)
+view.action({"action": "change", "node_id": "env", "value": "staging"})
+view.action({"action": "activate", "node_id": "refresh"})
 ```
 
-`session.views.action(app_id, "shortcut", key="n")` presses an `action` shortcut of an
-[app](live-views.md#add-shortcuts-to-an-app). For a `node_id` shortcut, send `activate` for that
-node. A closed or disconnected app raises `GatewayError` with `status` 409, and `code` names the
-reason: `closed` or `disconnected`.
+`View.action` sends an action name or a mapping. A closed or disconnected app can return status 409.
 
 </div>
 
@@ -1640,21 +1592,18 @@ opens the app, patches it, and reads its events. Only the owner that opened an a
 <div data-variant="python">
 
 ```python
-import blockether.vis.extension as vis
+from blockether.vis import View, ui
 
-session = client.sessions.handle(session_id)
-app = session.views.attach(
-    vis.ui.app("Release checklist", vis.ui.button("ship", label="Ship"), key="release"),
-    owner="release-bot",
+app = View.attach(
+    ui.app("Release checklist", ui.button("ship", label="Ship"), key="release"),
+    session=session,
+    on_event=print,
 )
-app.run(lambda event: print(event.type, event.node_id))
 ```
 
-`session.views.attach(app, *, owner, on_event=None)` returns a `LiveAttachment`. `owner` has 1 to 64
-characters of `a-z`, `0-9`, `.`, `_`, and `-`. With `key`, a second call returns the open app of
-the same owner and key. `on_event=callback` reads the events on a background thread until the app
-closes. For async code, see [Get the events of an app](live-views.md#get-the-events-of-an-app).
-`client.routes.post_session_apps(session_id, body=...)` sends one raw envelope.
+`View.attach` returns a `View`. The client binding identifies the owner.
+To open nodes without an app declaration, use `View.open`. Use `View.update` to replace the nodes
+and `View.close` to close the view. `client.routes.post_session_apps(session.id, body=...)` sends a raw envelope.
 
 </div>
 
@@ -1696,26 +1645,13 @@ Only a program opens a global app, and the app needs a `key`.
 <div data-variant="python">
 
 ```python
-import blockether.vis.extension as vis
+from blockether.vis import View, ui
 
-app = client.apps.attach(
-    vis.ui.app("Build lights", vis.ui.button("refresh", label="Refresh"), key="lights"),
-    owner="ci-bot",
-)
-app.run(lambda event: print(event.type, event.node_id))
+app = View.open("Build lights", ui.button("refresh", label="Refresh"), placement="global", key="lights", on_event=print)
 ```
 
-`client.apps.attach(app, *, owner, on_event=None)` returns a `LiveAttachment`. It works like
-`session.views.attach`, and it opens the app as `scope` `global`. A second call with the same owner and
-key returns the open app.
-
-- By default, a global app comes back after a gateway restart. It stays stale until its owner
-  opens the same key again.
-- Give `vis.ui.app(..., scope="global", is_persistent=False)` for an app that ends at a restart.
-- Keep the data of your app in your own store. Open the key again with that data after a restart.
-- `client.apps.list()` lists the global apps, and `client.apps.get(view_id)` reads one.
-- `client.apps.action(view_id, action, ...)` sends an operator action, as `session.views.action`
-  does.
+Use `View.list(scope="global")` to list the global views. For a raw app record, use `client.routes.get_app(view_id)`.
+Save durable app data in your own store. Open the same key with that data after a restart.
 
 </div>
 
@@ -1778,12 +1714,10 @@ The answer has `lines`, `line_numbers`, `matched`, and `total`.
 <div data-variant="python">
 
 ```python
-client.sessions.handle(session_id).views.action(view_id, "interrupt", note="Stop monitoring")
+View.get(view_id, session=session).action({"action": "interrupt", "note": "Stop monitoring"})
 ```
 
-`session.views.action` checks the body before it sends the request.
-`client.routes.post_session_view(session_id, view_id, body={"action": "interrupt", "note": "Stop monitoring"})`
-sends the same request without the check.
+`client.routes.post_session_view(session.id, view_id, body=...)` sends the same action as raw JSON.
 
 </div>
 
@@ -1857,6 +1791,40 @@ complete.
 </div>
 
 After an incomplete export, read the history again and retry.
+
+## Session operation names
+
+- `Session.read` reads the session record. `Session.update` changes its fields.
+- `Session.goal` starts a goal. `Session.cancel` cancels active work.
+- `Session.turns` lists turns. `Session.inspect` reads a view of the stored record.
+- `Session.fork` makes a new session from a saved turn. `Session.delete` deletes a session.
+- `Session.transcript` returns a `types.Response` with the transcript bytes in `content`.
+- `Session.export` returns snapshot bytes for `Session.restore`. `Session.snapshot_manifest` reads their manifest offline.
+- `Session.turn` reads a turn by ID. `types.final_answer(record)` reads the final text, or returns `None`.
+- `Session.send` returns `types.Turn`. With `AsyncClient`, `await aio.Session.send(...)` returns `types.AsyncTurn`.
+- `Session.model` reads the selected model. `Session.select_model` pins it. `Session.reset_model` clears the pin.
+
+## View handles and records
+
+Builders have lowercase names. The capitalized names in `ui` identify handles returned by
+`View.node(id)` or `View.add(builder)`. A handle belongs to its view, and its operations raise
+`errors.ViewClosed` after the view closes. Read [Live views](live-views.md#nodes) for node methods.
+
+| Purpose | Names |
+|---|---|
+| Manage the view | `View.add`, `View.node`, `View.drop`, `View.batch`, `View.flush`, `View.close` |
+| Read changes | `View.changed`, `View.events`, `View.on_event`, `View.values`, `View.state`, `View.result` |
+| Read interruption information | `View.is_interrupted`, `View.is_from_human`, `View.reason`, `View.note` |
+| Update a single node of each type | `View.status`, `View.progress`, `View.step`, `View.write`, `View.row`, `View.group`, `View.link`, `View.stat` |
+| Run and manage an app | `View.run`, `View.archive`, `View.log`, `View.set_agent_note`, `View.set_shortcuts` |
+| Read and answer app submissions | `View.submission`, `View.submissions`, `View.set_status`, `View.thread`, `View.reply` |
+| Base handle and text | `ui.Node`, `ui.Text`, `ui.Badge`, `ui.Status`, `ui.Log`, `ui.Link`, `ui.List` |
+| Indicators and tables | `ui.Progress`, `ui.Spinner`, `ui.Stat`, `ui.Steps`, `ui.Table`, `ui.Chart`, `ui.Timeline` |
+| Controls and containers | `ui.Button`, `ui.Input`, `ui.Toggle`, `ui.Menu`, `ui.Dialog`, `ui.Section` |
+| Reviews and media | `ui.Diff`, `ui.Thread`, `ui.Image`, `ui.Media` |
+| Boards, canvases, and scenes | `ui.Board`, `ui.Canvas`, `ui.Card`, `ui.Scene` |
+| View options and events | `ui.ViewOptions`, `ui.ViewEvent`, `ui.LogTone` |
+| Board and canvas records | `ui.BoardIssueFields`, `ui.CanvasValue`, `ui.CanvasCardFields`, `ui.CanvasCardOptions`, `ui.CanvasItemFields`, `ui.CanvasItemOptions` |
 
 ## See also
 

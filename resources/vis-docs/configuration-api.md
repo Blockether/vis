@@ -21,13 +21,15 @@ requests, select **HTTP** at the top of the page.
 - **You edited an extension, and the gateway must load the new code.** [Reload
   extensions](#reload-extensions).
 
+- **A Python script must prepare a Vis install.** [Install the engine from Python](#install-the-engine-from-python).
+
 For the settings and the configuration files, read [Configuration](configuration.md).
 
 ## Before you start
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as [Connect to a gateway and run a
+Connect with `Client.gateway()` as [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task) shows. The examples call that `client`.
 
 </div>
@@ -49,7 +51,7 @@ examples use it.
 | Read one setting | `client.routes.get_setting(setting_id, query=...)` |
 | Change one setting | `client.routes.post_settings(body=...)` |
 | Change many settings at once | `client.routes.patch_settings(body=...)` |
-| Read or save the machine name | `client.machine.get()`, `client.machine.set(name)` |
+| Read or save the machine name | `machine.name()`, `machine.set_name(name)` |
 | Read, save, or lock the agent name | `client.agent.get()`, `client.agent.set(name, locked=...)` |
 | Reload extensions | `client.routes.post_extensions_reload(body=...)` |
 
@@ -226,13 +228,15 @@ work as in a read. The answer is the full catalog with its new `revision`.
 <div data-variant="python">
 
 ```python
-client.machine.set("Studio Mac")
-print(client.machine.get())
-client.machine.set(None)
+from blockether.vis import machine
+
+machine.set_name("Studio Mac")
+print(machine.name())
+machine.clear_name()
 ```
 
-`client.machine.get()` returns the name in effect, or `None` for a machine without a name.
-`client.machine.set(None)` removes the saved name. Each call returns the name in effect after the
+`machine.name()` returns the name in effect, or `None` for a machine without a name.
+`machine.clear_name()` removes the saved name. Each call returns the name in effect after the
 change. Both calls use `get_setting` and `post_settings` with the setting `machine_name`.
 
 </div>
@@ -322,6 +326,22 @@ A global target reloads only machine extensions. A read of the catalog never run
 The answer has the totals `loaded` and `failed`, and a `scopes` list with one entry for each scanned
 scope. An entry has `scope`, which is `global` or `project`, the scanned `dirs`, and `loaded` and
 `failed` for that scope. Its `extensions` list names the loaded extensions.
+
+## Set names from Python
+
+`machine.name`, `machine.set_name`, and `machine.clear_name` read or change the machine name.
+Use `machine.agent_name` to read the agent name. Use `machine.set_agent_name(name, locked=True)`
+to set it and prevent session overrides.
+
+For async code, use `await aio.machine.name()`.
+
+## Install the engine from Python
+
+`machine.ensure_installed()` gives you the path of a compatible launcher. It downloads the engine when necessary.
+Use `machine.install(force=True)` to replace the downloaded copy. Both calls give you a launcher path.
+
+`VIS_NO_AUTO_INSTALL=1` stops automatic downloads. It does not stop an explicit `machine.install()`.
+With `AsyncClient` or an event loop, use `await aio.machine.ensure_installed()` or `await aio.machine.install(force=True)`.
 
 ## See also
 

@@ -18,7 +18,7 @@ transcript before the failed activity, and the run continues in the fork. The se
 of the failed attempt stays as it is. The files of the work directory do not go back.
 
 A document of a run is a native Vis attachment: the session calls `attach`, and the
-activity reads the files of that turn with `Session.attachments` of the SDK.
+activity reads the files of that turn with `Attachment.list` of the SDK.
 
 One request can use another language model: `ctx.ask(request, llm="qwen3.8-max")`.
 `ctx.delegate(tasks)` gives each task to its own subagent of the session and returns
@@ -64,7 +64,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Concatenate, Literal, NotRequired, ParamSpec, Protocol, TypedDict, TypeVar, cast, overload
 
-from blockether.vis.engine import Attachment, GatewayError, JSONValue, Session, Turn, final_answer
+from blockether.vis import Attachment, Client, Session
+from blockether.vis.contracts import definition
+from blockether.vis.errors import GatewayError, VisTimeout
+from blockether.vis.types import JSONValue, final_answer
 from pydantic import BaseModel, ValidationError
 
 from durable.settings import CORRECTIONS, PROVIDER, TURN_S
@@ -75,6 +78,8 @@ Model = TypeVar("Model", bound=BaseModel)
 Given = ParamSpec("Given")
 Result = TypeVar("Result")
 # A workflow function. Its first argument is the context of the run.
+_SETTLED = frozenset(definition("gateway", "turn_execution_terminal_status")["enum"])
+
 Entry = TypeVar("Entry", bound="Callable[Concatenate[Context, ...], object]")
 # The statuses of a turn that does not run any more.
 ENDED = ("completed", "failed", "cancelled", "suspended", "error")
@@ -407,7 +412,8 @@ def decided(request: str, key: str) -> Made | None:
 class Context:
     """The run that a workflow function works in."""
 
-    def __init__(self, run: Run, session: Session, api: Durable, fresh: Callable[[], Session] | None = None, activities: Sequence[Around] = (), requests: Sequence[Through] = ()) -> None:
+    def __init__(self, run: Run, session: Session, api: Durable, fresh: Callable[[], Session] | None = None, activities: Sequence[Around] = (), requests: Sequence[Through] = (), *, client: Client) -> None:
+        self._client = client
         """Keep the run, its Vis session and the client of the Software factory API.
 
         `fresh` makes a new session for the run. `activities` and `requests` are the middleware of the workflow.
@@ -527,11 +533,16 @@ class Context:
         end = time.monotonic() + timeout
         while True:
             try:
-                return row(Turn(self.session, turn_id).wait(timeout=max(end - time.monotonic(), 1)))
-            except GatewayError as failure:  # the new gateway did not take the turn yet
-                if failure.code != "turn-not-found" or time.monotonic() > end:
+                turn = self.session.turn(turn_id)
+                if turn.get("status") in _SETTLED:
+                    return row(turn)
+            except GatewayError as failure:
+                if failure.code != "turn-not-found":
                     raise
-            time.sleep(2)
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise VisTimeout(f"turn {turn_id} did not finish")
+            time.sleep(min(0.1, remaining))
 
     def _send(self, request: Request) -> Reply:
         """Return the answer of a request: of its turn in the transcript, or of a new turn of the session."""
@@ -640,7 +651,7 @@ class Context:
 
     def _delegated(self, turn_id: str) -> list[Subagent] | None:
         """Return the records of the subagents that the tool output of a turn shows, in the order of their tasks. None if the turn did not print records."""
-        lines = printed(self.session.client.routes.get_session_turn_trace(self.session.id, turn_id))
+        lines = printed(self._client.routes.get_session_turn_trace(self.session.id, turn_id))
         if lines is None:
             raise ActivityError("the gateway gave no trace of the turn")
         shown = [line for line in lines if line.startswith(DELEGATED)]
@@ -671,12 +682,13 @@ class Context:
             raise ActivityError(f"the session attached no file {name!r}")
         # This read makes the API copy the file to S3 and show it in the activity.
         self._api.call("GET", f"attached?session={self.session.id}")
-        return Document(name, self.session.id, found.size, found.version)
+        size = found.size if found.size is not None else len(found.read())
+        return Document(name, self.session.id, size, found.version)
 
     def _attached(self, name: str, request: Request) -> Attachment | None:
         """Make a request and return the newest file with a name that its turn attached."""
         reply = self._request(request.text, request.timeout, request.llm, request.provider)
-        files = [file for file in self.session.attachments.list(reply.turn_id) if file.filename == name]
+        files = [file for file in Attachment.list(turns=reply.turn_id, session=self.session) if file.filename == name]
         return max(files, key=lambda file: file.version, default=None)
 
     def gate(self, key: str, title: str, *, about: str = "", document: Document | None = None) -> Decision:

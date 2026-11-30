@@ -5,10 +5,36 @@ from __future__ import annotations
 import ast
 import json
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal, get_args, get_type_hints
+from typing import Annotated, Any, Literal, get_args
 
-import blockether.vis.extension as vis
 import pytest
+from blockether.vis import Extension
+from blockether.vis.types import Catalog, ToolTag
+
+
+def extension():
+    return Extension("contracts", description="Contract fixtures.", alias="contracts")
+
+
+def declare(obj, name=None, *, ext=None):
+    if ext is None:
+        ext = extension()
+    if callable(obj):
+        ext.tool(obj, name=name)
+    else:
+        ext.expose(obj, name=name)
+    return ext, ext.to_declaration()["symbols"][0]
+
+
+def contract_of(obj, name=None, *, ext=None):
+    _, spec = declare(obj, name, ext=ext)
+    if "contract" in spec:
+        return spec["contract"]
+    return {
+        "version": 1,
+        "name": spec["name"],
+        "members": [m["contract"] for m in spec["methods"]],
+    }
 
 
 @dataclass(frozen=True)
@@ -35,7 +61,7 @@ def measure(
 
 
 def test_contract_covers_python_shape_without_executing_defaults_or_tools():
-    contract = vis.Symbol(measure, name="probe").contract
+    contract = contract_of(measure, name="probe")
     assert contract["name"] == "probe"
     assert contract["tag"] == "observation"
     assert contract["description"] == measure.__doc__
@@ -57,14 +83,14 @@ def test_contract_covers_python_shape_without_executing_defaults_or_tools():
     assert fields["labels"]["has_default"] is True
     assert json.loads(json.dumps(contract)) == contract
     contract["name"] = "changed"
-    assert vis.Symbol(measure, name="probe").contract["name"] == "probe"
+    assert contract_of(measure, name="probe")["name"] == "probe"
 
 
 def test_signature_text_is_static_source_with_annotations():
     # #273: the signature reads as `inspect.signature` prints it — parameters,
     # annotations and return, literal defaults — so a sandbox can stamp it onto
     # the bound tool and `inspect`/`typing` there answer the declared types.
-    contract = vis.Symbol(measure, name="probe").contract
+    contract = contract_of(measure, name="probe")
     assert contract["signature"] == (
         "(target: str, /, *labels: str, timeout_s: float | None = None,"
         " **options: bool) -> 'Reading'"
@@ -82,7 +108,7 @@ def test_signature_text_is_static_source_with_annotations():
         """Cover every portable type kind."""
         pytest.fail("tool ran")
 
-    signature = vis.Symbol(shapes).contract["signature"]
+    signature = contract_of(shapes)["signature"]
     assert signature == (
         "(flag: Literal['a', 1, True, None], pair: tuple[int, ...],"
         " table: dict[str, list['Reading']], raw: 'Opaque', anything: Any,"
@@ -108,7 +134,7 @@ def test_opaque_defaults_and_annotation_expressions_are_not_evaluated():
         """Look up a result without inspecting opaque defaults."""
         pytest.fail("tool ran")
 
-    contract = vis.Symbol(lookup).contract
+    contract = contract_of(lookup)
     encoded = json.dumps(contract)
     assert "not-for-discovery" in encoded
     assert contract["returns"]["kind"] == "unresolved"
@@ -128,14 +154,14 @@ def test_literal_defaults_are_exposed_without_opt_in():
         """Query services without changing them."""
         pytest.fail("tool ran during inspection")
 
-    symbol = vis.Symbol(query)
-    contract = symbol.contract
+    ext, symbol = declare(query)
+    contract = symbol["contract"]
     assert contract["signature"] == (
         "(*, dry_run: bool = False, limit: int = 200, since: str = '1h', services=())"
     )
     expected = ["False", "200", "'1h'", "()"]
     assert [item["default_source"] for item in contract["parameters"]] == expected
-    catalog = vis.Catalog([symbol])
+    catalog = Catalog(ext)
     assert [
         item.default_source for item in catalog.spec("query").parameters
     ] == expected
@@ -187,8 +213,8 @@ def test_default_source_round_trips_as_inert_python(value):
         """Read one value."""
         return argument
 
-    symbol = vis.Symbol(read)
-    contract = symbol.contract
+    _, symbol = declare(read)
+    contract = symbol["contract"]
     parameter = contract["parameters"][0]
     source = parameter["default_source"]
     decoded = ast.literal_eval(source)
@@ -200,8 +226,8 @@ def test_default_source_round_trips_as_inert_python(value):
     inspected = inspect.signature(namespace["read"]).parameters["argument"].default
     assert type(inspected) is type(value)
     assert inspected == value
-    assert symbol.fn() is value
-    assert symbol.fn("override") == "override"
+    assert symbol["fn"]() is value
+    assert symbol["fn"]("override") == "override"
 
 
 def test_required_none_opaque_and_variadic_defaults_stay_distinct():
@@ -210,7 +236,7 @@ def test_required_none_opaque_and_variadic_defaults_stay_distinct():
     def read(required, optional=None, opaque=object(), *args, **kwargs):
         """Read a value with optional context."""
 
-    contract = vis.Symbol(read).contract
+    contract = contract_of(read)
     assert [
         (p["required"], p["has_default"], p["default_is_none"], p["default_source"])
         for p in contract["parameters"]
@@ -253,7 +279,7 @@ def test_default_rendering_never_calls_custom_repr_or_factories():
         def read(value=default):
             """Read without running user code during inspection."""
 
-        contract = vis.Symbol(read).contract
+        contract = contract_of(read)
         assert contract["parameters"][0]["default_source"] is None
         assert contract["signature"] == "(value=...)"
 
@@ -284,26 +310,28 @@ def test_default_inspection_budget_and_nonliteral_values_use_placeholders():
         def read(value=default):
             """Read a value with a bounded inspection representation."""
 
-        contract = vis.Symbol(read).contract
+        contract = contract_of(read)
         assert contract["parameters"][0]["default_source"] is None
         assert contract["signature"] == "(value=...)"
 
     def read(value="x" * 4094):
         """Read a value at the inspection budget."""
 
-    assert len(vis.Symbol(read).contract["parameters"][0]["default_source"]) == 4096
+    assert len(contract_of(read)["parameters"][0]["default_source"]) == 4096
     for default in (deep[0], deep_empty[0]):
 
         def read(value=default):
             """Read a value at the nesting budget."""
 
-        source = vis.Symbol(read).contract["parameters"][0]["default_source"]
+        source = contract_of(read)["parameters"][0]["default_source"]
         assert ast.literal_eval(source) == default
 
 
 def test_nested_namespace_contract_uses_public_names_and_method_tags():
+    ext = extension()
+
     class Items:
-        @vis.extension.method(tag="mutation")
+        @ext.method(tag="mutation")
         def put(self, *, value: str) -> bool:
             """Store a value. Replaces the previous value."""
             pytest.fail("method ran")
@@ -312,7 +340,7 @@ def test_nested_namespace_contract_uses_public_names_and_method_tags():
         def __init__(self):
             self.items = Items()
 
-    contract = vis.Symbol(Tools(), name="store").contract
+    contract = contract_of(Tools(), name="store", ext=ext)
     assert contract["name"] == "store"
     method = contract["members"][0]
     assert method["name"] == "store.items.put"
@@ -324,27 +352,30 @@ def test_nested_namespace_contract_uses_public_names_and_method_tags():
 def test_method_tags_cover_checks_and_work_beyond_the_session(tag):
     from blockether.vis import _contracts
 
+    ext = extension()
+
     class Tools:
-        @vis.extension.method(tag=tag)
+        @ext.method(tag=tag)
         def act(self) -> bool:
             """Run one tagged action."""
             return True
 
-    contract = vis.Symbol(Tools(), name="tools").contract
+    contract = contract_of(Tools(), name="tools", ext=ext)
     assert contract["members"][0]["tag"] == tag
     assert _contracts.validate("symbol", "declaration", contract) == contract
     tags = _contracts.definition("symbol", "callable")["properties"]["tag"]["enum"]
-    assert list(get_args(get_type_hints(vis.extension.method)["tag"])) == tags
+    assert list(get_args(ToolTag)) == tags
     with pytest.raises(
         ValueError, match="observation, mutation, verification, external"
     ):
-        vis.extension.method(tag="write")
+        ext.method(Tools.act, tag="write")
+        ext.to_declaration()
 
 
 def test_contract_matches_the_canonical_schema():
     from blockether.vis import _contracts
 
-    value = vis.Symbol(measure).contract
+    value = contract_of(measure)
     assert _contracts.validate("symbol", "declaration", value) == value
     value["parameters"][0]["kind"] = "unknown"
     with pytest.raises(ValueError):
@@ -367,9 +398,9 @@ def test_registration_adapters_do_not_evaluate_deferred_annotations():
         ),
         namespace,
     )
-    symbol = vis.Symbol(namespace["deferred"])
+    _, symbol = declare(namespace["deferred"])
     assert calls == []
-    assert symbol.contract["parameters"][0]["type"]["kind"] == "unresolved"
+    assert symbol["contract"]["parameters"][0]["type"]["kind"] == "unresolved"
     assert calls == []
     # #179: inspect follows wrappers too; unwrapping must precede deferred detection.
     from functools import wraps
@@ -378,8 +409,8 @@ def test_registration_adapters_do_not_evaluate_deferred_annotations():
     def wrapped(*args, **kwargs):
         return namespace["deferred"](*args, **kwargs)
 
-    wrapped_symbol = vis.Symbol(wrapped)
-    assert wrapped_symbol.contract["parameters"][0]["type"]["kind"] == "unresolved"
+    _, wrapped_symbol = declare(wrapped)
+    assert wrapped_symbol["contract"]["parameters"][0]["type"]["kind"] == "unresolved"
     assert calls == []
 
 
@@ -389,7 +420,7 @@ def test_future_annotations_and_recursive_records_are_portable():
         'from __future__ import annotations\nfrom typing import Annotated\ndef read(*, delay: Annotated[float | None, "Seconds."] = None) -> list[Reading]:\n    "Read a measurement."\n',
         namespace,
     )
-    contract = vis.Symbol(namespace["read"]).contract
+    contract = contract_of(namespace["read"])
     assert contract["parameters"][0]["type"]["description"] == "Seconds."
     assert contract["returns"]["arguments"][0]["kind"] == "record"
 
@@ -402,11 +433,8 @@ def test_quoted_composites_and_recursive_string_aliases_are_bounded():
         'def recursive() -> Recursive:\n    "Read recursive results."\n',
         namespace,
     )
-    assert (
-        vis.Symbol(namespace["read"]).contract["returns"]["arguments"][0]["kind"]
-        == "record"
-    )
-    recursive = vis.Symbol(namespace["recursive"]).contract["returns"]
+    assert contract_of(namespace["read"])["returns"]["arguments"][0]["kind"] == "record"
+    recursive = contract_of(namespace["recursive"])["returns"]
     assert recursive["arguments"][0]["kind"] == "reference"
 
 
@@ -414,7 +442,7 @@ def test_result_field_docs_include_records_in_containers():
     def readings() -> list[Reading]:
         """Read results."""
 
-    doc = vis.Symbol(readings)._spec()["doc"]
+    doc = declare(readings)[1]["doc"]
     assert "elapsed_s" in doc
     assert "Seconds" in doc
 
@@ -431,13 +459,14 @@ def test_cross_module_wraps_resolves_original_namespace(bound):
     )
     models = ModuleType("contract_models")
     models.Reading = Reading
-    namespace = {"wrap": decorators.wrap, "models": models, "vis": vis}
+    ext = extension()
+    namespace = {"wrap": decorators.wrap, "models": models, "ext": ext}
     exec(
-        'from __future__ import annotations\nclass Tools:\n    @wrap\n    @vis.extension.method(tag="mutation")\n    @wrap\n    def read(self, value: models.Reading) -> tuple[models.Reading, ...]:\n        "Read records."\n        return (value,)\n',
+        'from __future__ import annotations\nclass Tools:\n    @wrap\n    @ext.method(tag="mutation")\n    @wrap\n    def read(self, value: models.Reading) -> tuple[models.Reading, ...]:\n        "Read records."\n        return (value,)\n',
         namespace,
     )
     tool = namespace["Tools"]().read if bound else namespace["Tools"].read
-    contract = vis.Symbol(tool).contract
+    contract = contract_of(tool)
     assert contract["parameters"][-1]["type"]["kind"] == "record"
     result = contract["returns"]
     assert result["kind"] == "generic"
@@ -445,10 +474,10 @@ def test_cross_module_wraps_resolves_original_namespace(bound):
     assert len(result["arguments"]) == 1
     assert result["arguments"][0]["fields"][0]["name"] == "elapsed_s"
     if bound:
-        member = vis.Symbol(namespace["Tools"](), name="tools").contract["members"][0]
+        member = contract_of(namespace["Tools"](), name="tools", ext=ext)["members"][0]
         assert member["tag"] == "mutation"
         assert [p["name"] for p in member["parameters"]] == ["value"]
-    assert "tuple[Reading, ...]" in vis.Symbol(tool)._spec()["doc"]
+    assert "tuple[Reading, ...]" in declare(tool)[1]["doc"]
 
 
 @pytest.mark.parametrize("annotation", [tuple[str, ...], "tuple[str, ...]"])
@@ -459,7 +488,7 @@ def test_variadic_tuple_contract(annotation):
         """Read values."""
 
     values.__annotations__ = {"return": annotation}
-    contract = vis.Symbol(values).contract
+    contract = contract_of(values)
     assert contract["returns"] == {
         "kind": "generic",
         "name": "tuple",
@@ -471,7 +500,7 @@ def test_variadic_tuple_contract(annotation):
     with pytest.raises(ValueError):
         _contracts.validate("symbol", "declaration", contract)
     values.__annotations__ = {"return": tuple[str, int]}
-    fixed = vis.Symbol(values).contract
+    fixed = contract_of(values)
     assert "variadic" not in fixed["returns"]
     assert len(fixed["returns"]["arguments"]) == 2
     assert _contracts.validate("symbol", "declaration", fixed) == fixed
@@ -488,7 +517,7 @@ def test_wrapper_cycles_are_rejected_without_calling_the_tool(bound):
     Tools.read.__wrapped__ = Tools.read
     tool = Tools().read if bound else Tools.read
     with pytest.raises(ValueError, match="wrapper loop"):
-        vis.Symbol(tool)
+        declare(tool)
 
 
 @pytest.mark.parametrize(
@@ -506,7 +535,7 @@ def test_incomplete_types_are_visible_in_docs(annotation, rendered):
         """Read values."""
 
     values.__annotations__ = {"value": annotation, "return": annotation}
-    document = vis.Symbol(values)._spec()["doc"]
+    document = declare(values)[1]["doc"]
     assert f"- value: {rendered}" in document
     assert f"Returns: {rendered}" in document
 
@@ -517,19 +546,19 @@ def test_incomplete_types_are_visible_in_docs(annotation, rendered):
 @pytest.mark.parametrize("bound", [False, True])
 def test_postponed_pathlike_contract(annotation, bound):
     # #198: resolve stdlib generics statically, including namespace methods.
-    namespace = {}
+    ext = extension()
+    namespace = {"ext": ext}
     exec(
         "from __future__ import annotations\nimport os\nfrom os import PathLike\n"
-        "import blockether.vis.extension as vis\n"
         f'def describe(path: {annotation}) -> str:\n    """Describe a path."""\n    return str(path)\n'
-        "class Tools:\n    @vis.extension.method()\n"
+        "class Tools:\n    @ext.method()\n"
         f'    def describe(self, path: {annotation}) -> str:\n        """Describe a path."""\n        return str(path)\n',
         namespace,
     )
-    symbol = vis.Symbol(
-        namespace["Tools"]() if bound else namespace["describe"], name="paths"
+    spec = contract_of(
+        namespace["Tools"]() if bound else namespace["describe"], name="paths", ext=ext
     )
-    contract = symbol.contract["members"][0] if bound else symbol.contract
+    contract = spec["members"][0] if bound else spec
     actual = contract["parameters"][0]["type"]
     pathlike = {
         "kind": "generic",
@@ -585,7 +614,7 @@ class DocRight:
     left: DocLeft | None
 
 
-def schema_symbol(annotation):
+def schema_symbol(annotation, *, name=None, description=None, parameter=None):
     """Inspect a typed result without executing its function."""
 
     def values(*, limit: int | None = None):
@@ -593,37 +622,40 @@ def schema_symbol(annotation):
         pytest.fail("discovery executed the tool")
 
     values.__annotations__["return"] = annotation
-    return vis.Symbol(values)
+    if description is not None:
+        values.__doc__ = description
+    if parameter is not None:
+        values.__annotations__["limit"] = parameter
+    return declare(values, name)
 
 
 def test_doc_deduplicates_scalar_or_sequence_union_without_changing_the_contract():
     # #234: the same element schema formerly appeared once per union branch.
-    symbol = schema_symbol(DocTool | tuple[DocTool, ...])
-    before = symbol.contract
-    document = symbol._spec()["doc"]
+    ext, symbol = schema_symbol(DocTool | tuple[DocTool, ...])
+    before = symbol["contract"]
+    document = symbol["doc"]
     assert "Returns: DocTool | tuple[DocTool, ...]" in document
     assert "Sandbox sequences are list-like, not Python tuples" in document
-    assert "Sandbox sequences" not in schema_symbol(int)._spec()["doc"]
+    assert "Sandbox sequences" not in schema_symbol(int)[1]["doc"]
     assert document.count("- name: str") == 1
     assert document.count("- verb: str") == 1
     assert "One supported command" in document
-    assert symbol.contract == before
+    assert symbol["contract"] == before
     assert before["returns"]["arguments"][1]["arguments"][0]["fields"]
 
 
 def test_doc_shares_model_definitions_between_result_paths_and_parameters():
     # #234: snapshot entries and failures must reference the same model definition.
-    symbol = schema_symbol(DocWait)
-    spec = symbol._spec()
+    ext, symbol = schema_symbol(DocWait)
+    spec = symbol
     document = spec["doc"]
     assert "- snapshot: DocSnapshot" in document
     assert "- failures: tuple[DocTool, ...]" in document
     assert document.count("- name: str") == 1
     assert document.count("- verb: str") == 1
     assert "Retries after the first attempt." in document
-    contract = spec["contract"]
-    contract["parameters"][0]["type"] = contract["returns"]
-    document = vis._contract_doc(contract)
+    _, both = schema_symbol(DocWait, parameter=DocWait)
+    document = both["doc"]
     assert document.count("- name: str") == 1
     assert "Effect: observation" in document
     assert "keyword_only; default None" in document
@@ -632,7 +664,7 @@ def test_doc_shares_model_definitions_between_result_paths_and_parameters():
 
 def test_doc_recursive_models_are_defined_once_across_union_branches():
     # #234: a reference and a fuller occurrence describe the same recursive model.
-    document = schema_symbol(DocLeft | DocRight)._spec()["doc"]
+    document = schema_symbol(DocLeft | DocRight)[1]["doc"]
     assert document.count("- right: DocRight | None") == 1
     assert document.count("- left: DocLeft | None") == 1
 
@@ -648,20 +680,20 @@ def test_doc_bounds_deep_schema_but_retains_full_nested_contract():
         model = make_dataclass(
             f"Layer{level}", [("child", model), ("sample_count", int), ("source", str)]
         )
-    symbol = schema_symbol(model)
-    contract = symbol.contract
-    document = symbol._spec()["doc"]
+    ext, symbol = schema_symbol(model)
+    contract = symbol["contract"]
+    document = symbol["doc"]
     assert "Microseconds at source." not in document
     assert "values.contract" in document
     assert "2048" in document
     assert len(document.split("Model schemas:\n", 1)[1]) <= 2048
-    assert document == symbol._spec()["doc"]
-    assert contract == symbol.contract
+    assert document == symbol["doc"]
+    assert contract == symbol["contract"]
     deepest = contract["returns"]
     for _ in range(40):
         deepest = deepest["fields"][0]["type"]
     assert deepest["fields"][0]["type"]["description"] == "Microseconds at source."
-    catalog = vis.Catalog([symbol])
+    catalog = Catalog(ext)
     assert document in catalog.help("values").text
     deepest_spec = catalog.spec("values").returns
     for _ in range(40):
@@ -683,7 +715,7 @@ def test_doc_preserves_usage_notes_and_distinguishes_same_named_models():
             ("right", right),
         ],
     )
-    document = schema_symbol(pair)._spec()["doc"]
+    document = schema_symbol(pair)[1]["doc"]
     assert document.count("- count: int") == 1
     assert document.count("- label: str") == 1
     assert "Current count." in document and "Previous count." in document
@@ -697,9 +729,10 @@ def test_doc_schema_budget_does_not_truncate_the_callable_semantics():
     model = make_dataclass(
         "Large", [("value", Annotated[str, "Large field note. " * 300])]
     )
-    contract = schema_symbol(model).contract
-    contract["description"] = "Required safety condition. " * 150
-    document = vis._contract_doc(contract)
+    description = ("Required safety condition. " * 150).strip()
+    _, spec = schema_symbol(model, description=description)
+    document = spec["doc"]
+    contract = spec["contract"]
     assert document.startswith(contract["description"])
     assert "Effect: observation" in document
     assert "Returns: Large" in document
@@ -716,18 +749,18 @@ def test_abbreviation_points_to_the_full_nested_callable_attribute():
     model = make_dataclass("Large", [("value", Annotated[str, "Detail. " * 300])])
 
     class Inner:
-        values = staticmethod(schema_symbol(model).fn)
+        values = staticmethod(schema_symbol(model)[1]["fn"])
 
     class Outer:
         tools = Inner()
 
-    symbol = vis.Symbol(Outer(), name="nested")
-    method = symbol._spec()["methods"][0]
+    ext, symbol = declare(Outer(), name="nested")
+    method = symbol["methods"][0]
     assert method["contract"]["name"] == "nested.tools.values"
     assert "nested.tools.values.contract (dictionary, not a doc topic)" in method["doc"]
     assert "Traverse/filter ['parameters'] or ['returns'] in Python" in method["doc"]
     assert "print only matching leaf fields, never whole branches" in method["doc"]
-    assert method["doc"] in vis.Catalog([symbol]).help("nested.tools.values").text
+    assert method["doc"] in Catalog(ext).help("nested.tools.values").text
 
 
 def test_schema_budget_includes_an_abbreviation_with_a_long_callable_name():
@@ -735,8 +768,7 @@ def test_schema_budget_includes_an_abbreviation_with_a_long_callable_name():
     from dataclasses import make_dataclass
 
     model = make_dataclass("Large", [("value", Annotated[str, "Detail. " * 300])])
-    contract = schema_symbol(model).contract
-    contract["name"] = "v" * 2048
-    document = vis._contract_doc(contract)
+    _, spec = schema_symbol(model, name="v" * 2048)
+    document = spec["doc"]
     assert len("Model schemas:" + document.split("Model schemas:", 1)[1]) <= 2048
     assert ".contract" in document

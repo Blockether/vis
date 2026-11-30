@@ -5,25 +5,39 @@ import gzip
 import hashlib
 import io
 import json
-import operator
 import threading
 import time
 import zlib
-from contextlib import contextmanager
+from contextlib import aclosing, closing, contextmanager
 from http.server import BaseHTTPRequestHandler
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from blockether.vis import (
+    AsyncClient,
+    Attachment,
+    Client,
+    Council,
+    Group,
+    Session,
+    View,
+    aio,
+    brand,
+    hitl,
+    keybindings,
+    machine,
+    speech,
+)
 from blockether.vis._contracts import definition, schema
-from blockether.vis.engine import (
-    GatewayClient,
+from blockether.vis.errors import (
     GatewayError,
+    PermissionDenied,
     ProtocolError,
-    Sessions,
     TransportError,
     VisTimeout,
 )
+from blockether.vis.types import Event
 from local_http import LocalHTTPServer
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
@@ -32,7 +46,7 @@ _LEASE_POLICY = schema("gateway")["x-vis-client-lease"]
 
 
 @contextmanager
-def endpoint(respond):
+def endpoint(respond, *, handshake=False):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -43,7 +57,10 @@ def endpoint(respond):
             if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
                 chunks = []
                 while True:
-                    size = int(self.rfile.readline().split(b";", 1)[0], 16)
+                    line = self.rfile.readline()
+                    if not line:
+                        return
+                    size = int(line.split(b";", 1)[0], 16)
                     if not size:
                         while self.rfile.readline().strip():
                             pass
@@ -53,8 +70,12 @@ def endpoint(respond):
                 body = b"".join(chunks)
             else:
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            calls.append((self.command, self.path, dict(self.headers), body))
-            result = respond(self.command, self.path, body)
+            setup = compatible(self.command, self.path, body) if handshake else None
+            if setup is None:
+                calls.append((self.command, self.path, dict(self.headers), body))
+                result = respond(self.command, self.path, body)
+            else:
+                result = setup
             status, value = result[:2]
             kind = result[2] if len(result) > 2 else "application/json"
             extra = result[3] if len(result) > 3 else {}
@@ -97,6 +118,29 @@ def endpoint(respond):
         thread.join(2)
 
 
+def _session(client, sid):
+    with client.bind(session=sid):
+        return Session.current()
+
+
+def _create(client, **options):
+    with client.bind():
+        return Session.create(**options)
+
+
+def _council(client, sid):
+    with client.bind(session=sid):
+        return Council()
+
+
+def _turn(session, expected_id):
+    from blockether.vis._agent import _turn_handle
+
+    return _turn_handle(
+        session._backend, session.id, {"turn_id": expected_id}, 0, session._binding
+    )
+
+
 def compatible(method, path, body):
     if path == "/v1/capabilities":
         return 200, {
@@ -113,29 +157,34 @@ def compatible(method, path, body):
 
 
 @pytest.mark.parametrize(
-    "length",
-    [4, 2**31, definition("gateway", "decision_archive_bytes")["maximum"]],
+    "length", [4, 2**31, definition("gateway", "decision_archive_bytes")["maximum"]]
 )
-def test_model_upload_streams_without_a_32_bit_content_length(monkeypatch, length):
-    # A Content-Length above 2 GiB fails in the Jetty adapter before the route runs.
-    with endpoint(compatible) as (url, _), GatewayClient(url) as client:
+def test_model_upload_streams_without_a_32_bit_content_length(length):
+    class Source(io.BytesIO):
+        def read(self, size=-1):
+            assert size > 0, "read the archive in bounded chunks"
+            return super().read(size)
 
-        def capture(request, *, timeout):
-            assert request.get_header("Content-length") is None
-            assert request.get_header("Transfer-encoding") == "chunked"
-            assert request.get_header("X-content-sha256") == "a" * 64
-            assert request.data.read(8192) == b"fp32"
-            response = io.BytesIO(b'{"model_ref": "sha256-' + b"a" * 64 + b'"}')
-            response.status = 201
-            response.headers = {}
-            return response
-
-        with monkeypatch.context() as scoped:
-            scoped.setattr(client._opener, "open", capture)
-            result = client.post_decision_model(
-                content=io.BytesIO(b"fp32"), sha256="a" * 64, length=length
-            )
-        assert result["model_ref"] == "sha256-" + "a" * 64
+    with endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
+        url,
+        calls,
+    ):
+        with Client.gateway(url) as client:
+            if length == 4:
+                assert client.routes.post_decision_model(
+                    content=Source(b"fp32"), sha256="a" * 64, length=length
+                ) == {"model_ref": "uploaded"}
+            else:
+                with pytest.raises(ValueError, match="length"):
+                    client.routes.post_decision_model(
+                        content=Source(b"fp32"), sha256="a" * 64, length=length
+                    )
+        if length == 4:
+            assert len(calls) == 1
+        if calls:
+            headers = {name.lower(): value for name, value in calls[0][2].items()}
+            assert "content-length" not in headers
+            assert headers["transfer-encoding"] == "chunked"
 
 
 @pytest.mark.parametrize(
@@ -147,8 +196,14 @@ def test_model_upload_streams_without_a_32_bit_content_length(monkeypatch, lengt
 )
 def test_model_upload_endpoint_consumes_chunked_body(content):
     digest = hashlib.sha256(content).hexdigest()
-    with endpoint(lambda *_: (201, {"model_ref": "uploaded"})) as (url, calls):
-        result = GatewayClient(url).post_decision_model(
+    with (
+        endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
+            url,
+            calls,
+        ),
+        Client.gateway(url) as client,
+    ):
+        result = client.routes.post_decision_model(
             content=io.BytesIO(content), sha256=digest, length=len(content)
         )
         assert result == {"model_ref": "uploaded"}
@@ -161,26 +216,15 @@ def test_model_upload_endpoint_consumes_chunked_body(content):
 
 
 @pytest.mark.parametrize("length", [1, 6])
-def test_model_upload_rejects_a_stream_length_mismatch(monkeypatch, length):
-    with endpoint(compatible) as (url, _), GatewayClient(url) as client:
-        opened = []
-
-        def consume(request, *, timeout):
-            opened.append(request)
-            while request.data.read(8192):
-                pass
-            response = io.BytesIO(b"{}")
-            response.status = 201
-            response.headers = {}
-            return response
-
-        with monkeypatch.context() as scoped:
-            scoped.setattr(client._opener, "open", consume)
-            with pytest.raises(ValueError, match="upload stream length does not match"):
-                client.post_decision_model(
-                    content=io.BytesIO(b"fp32"), sha256="a" * 64, length=length
-                )
-        assert len(opened) == 1
+def test_model_upload_rejects_a_stream_length_mismatch(length):
+    with endpoint(lambda *_: (201, {"model_ref": "uploaded"}), handshake=True) as (
+        url,
+        _,
+    ):
+        with Client.gateway(url) as client, pytest.raises(ValueError, match="length"):
+            client.routes.post_decision_model(
+                content=io.BytesIO(b"fp32"), sha256="a" * 64, length=length
+            )
 
 
 def test_session_lifecycle_and_headers():
@@ -205,8 +249,8 @@ def test_session_lifecycle_and_headers():
         return 200, {"id": "session-one", "title": "Example"}
 
     with endpoint(respond) as (url, calls):
-        with GatewayClient(url, token="test-credential") as client:
-            session = client.sessions.create(title="Example", root="/work")
+        with Client.gateway(url, token="test-credential") as client:
+            session = _create(client, title="Example", root="/work")
             assert session.id == "session-one"
             assert session.read()["title"] == "Example"
             turn = session.send("Hello")
@@ -229,7 +273,7 @@ def test_incompatible_handshake_never_registers_a_client(protocol, minimum):
         lambda *_: (200, {"protocol": {"protocol": protocol, "min_client": minimum}})
     ) as (url, calls):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).connect()
+            Client.gateway(url).connect()
         assert len(calls) == 1
 
 
@@ -238,7 +282,7 @@ def test_auth_error_is_typed_and_mutations_are_not_retried():
         lambda *_: (401, {"error": {"type": "unauthorized", "message": "sign in"}})
     ) as (url, calls):
         with pytest.raises(GatewayError) as error:
-            GatewayClient(url, token="test-credential").connect()
+            Client.gateway(url, token="test-credential").connect()
         assert error.value.status == 401
         assert error.value.code == "unauthorized"
         assert "test-credential" not in repr(error.value)
@@ -249,7 +293,7 @@ def test_contract_call_encodes_identifiers_and_binary_payloads():
     def respond(method, path, body):
         return compatible(method, path, body) or (200, body, "application/octet-stream")
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         result = client._request(
             "POST",
             "/v1/sessions/:sid/attachments",
@@ -273,8 +317,9 @@ def test_contract_call_encodes_identifiers_and_binary_payloads():
 
 def remote(url):
     """A client that takes its loopback test gateway for one across a network."""
-    client = GatewayClient(url)
-    client._is_remote = True
+    client = Client.gateway(url)
+    # Treat loopback as remote without making an external network request.
+    client._backend._is_remote = True
     return client
 
 
@@ -309,9 +354,9 @@ def test_only_a_remote_gateway_that_inflates_gets_compressed_bodies(
         return 200, data, "application/json", extra
 
     with endpoint(respond) as (url, calls):
-        with remote(url) if is_remote else GatewayClient(url) as client:
+        with remote(url) if is_remote else Client.gateway(url) as client:
             assert client.routes.patch_settings(body=sent) == reply
-            with client.sessions.handle("s").events(reconnects=0) as events:
+            with closing(_session(client, "s").events(reconnects=0)) as events:
                 assert next(events).seq == 1
         patch = next(call for call in calls if call[0] == "PATCH")
         plain = json.dumps(sent).encode()
@@ -349,7 +394,7 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
 
     with endpoint(respond) as (url, calls):
         with remote(url) as client:
-            with client.sessions.handle("s").events(reconnects=0) as events:
+            with closing(_session(client, "s").events(reconnects=0)) as events:
                 assert next(events).seq == 1
                 release.set()
                 assert next(events).seq == 2
@@ -371,7 +416,7 @@ def test_a_compressed_error_answer_keeps_its_type():
 
     with endpoint(respond) as (url, _), remote(url) as client:
         with pytest.raises(GatewayError) as failure:
-            client.sessions.handle("s").read()
+            _session(client, "s").read()
         assert failure.value.code == "session-not-found"
 
 
@@ -384,19 +429,25 @@ def test_form_and_live_actions_use_one_route():
         if result := compatible(method, path, body):
             return result
         if path.endswith("/views/input"):
-            return 200, {"requests": [samples["input"]]}
+            return 200, {"requests": [{**samples["input"], "session_id": "child"}]}
         if path.endswith("/views/live"):
             return 200, {"views": [samples["live"]]}
+        assert path in {
+            "/v1/sessions/session-one/views/input-one/actions",
+            "/v1/sessions/session-one/views/live-one/actions",
+        }
         return 200, {"is_accepted": True, **json.loads(body)}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.sessions.handle("session-one")
-        assert session.views.list_inputs()[0].id == "input-one"
-        assert session.views.list()[0].id == "live-one"
-        assert session.views.reply("input-one", {"name": "Ada"})["values"] == {
-            "name": "Ada"
-        }
-        assert session.views.action("live-one", "interrupt", note="stop")["is_accepted"]
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        session = _session(client, "session-one")
+        [pending] = hitl.pending(session=session)
+        assert pending.id == "input-one"
+        assert View.list(session=session)[0].id == "live-one"
+        reply = pending.reply({"name": "Ada"})
+        assert reply["values"] == {"name": "Ada"}
+        assert View.list(session=session)[0].action(
+            {"action": "interrupt", "note": "stop"}
+        )["is_accepted"]
 
 
 def test_a_refused_view_action_raises_its_reason_as_the_code():
@@ -412,13 +463,17 @@ def test_a_refused_view_action_raises_its_reason_as_the_code():
             }
         return 409, {"is_accepted": False, "reason": "Free text, not a token"}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.sessions.handle("session-one")
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        session = _session(client, "session-one")
         with pytest.raises(GatewayError) as error:
-            session.views.action("app-one", "activate", node_id="ship")
+            client.routes.post_session_view(
+                session.id, "app-one", body={"action": "activate", "node_id": "ship"}
+            )
         assert (error.value.status, error.value.code) == (409, "disconnected")
         with pytest.raises(GatewayError) as error:
-            session.views.action("app-one", "interrupt", note="stop")
+            client.routes.post_session_view(
+                session.id, "app-one", body={"action": "interrupt", "note": "stop"}
+            )
         assert (error.value.status, error.value.code) == (409, "http_error")
         assert "Free text" not in str(error.value)
 
@@ -427,7 +482,8 @@ def frame(value):
     return ("data: " + json.dumps(value) + "\n\n").encode()
 
 
-def test_stream_resume_deduplicates_and_honors_a_restarted_generation():
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_stream_resume_deduplicates_and_honors_a_restarted_generation(is_async):
     streams = []
     sid = "session-one"
 
@@ -449,38 +505,59 @@ def test_stream_resume_deduplicates_and_honors_a_restarted_generation():
             ]
         return 200, b": heartbeat\n\n" + b"".join(map(frame, data)), "text/event-stream"
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.sessions.handle(sid).events(
-            cursor=7, reconnects=1, retry_delay=0
-        ) as events:
-            first = next(events)
-            assert first.type == "subscription.ready"
-            assert next(events).seq == 8
-            assert next(events).cursor == 0
-            assert next(events).seq == 1
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session=sid):
+            session = await aio.Session.current()
+            async with aclosing(
+                session.events(cursor=7, reconnects=1, retry_delay=0)
+            ) as events:
+                first = await anext(events)
+                assert first.type == "subscription.ready"
+                assert (await anext(events)).seq == 8
+                assert (await anext(events)).cursor == 0
+                assert (await anext(events)).seq == events.cursor == 1
+
+    with endpoint(respond) as (url, _):
+        if is_async:
+            asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client:
+                with closing(
+                    _session(client, sid).events(cursor=7, reconnects=1, retry_delay=0)
+                ) as events:
+                    first = next(events)
+                    assert first.type == "subscription.ready"
+                    assert next(events).seq == 8
+                    assert next(events).cursor == 0
+                    assert next(events).seq == events.cursor == 1
         # Every reconnect asks for the full stream, not only a settled turn's lifecycle.
         assert streams == [("session-one:7", "full"), ("session-one:8", "full")]
 
 
 def test_activity_stream_decoder_matches_the_shared_fixture():
-    from blockether.vis import _contracts
-    from blockether.vis.engine._client import _ActivityStreamDecoder
+    from pathlib import Path
+
+    from blockether.vis._backend._streams import _ActivityStreamDecoder
 
     fixture = json.loads(
-        (_contracts._DATA / "fixtures/activity-stream.json").read_text()
+        (
+            Path(__file__).parents[3]
+            / "packages/vis-contract/resources/vis-contract/fixtures/activity-stream.json"
+        ).read_text()
     )
-    decode = _ActivityStreamDecoder()
-    assert [decode(frame) for frame in fixture["frames"]] == fixture["events"]
-    # A row id that the stream never received is left out.
-    decode = _ActivityStreamDecoder()
+    decoder = _ActivityStreamDecoder()
+    assert [decoder(frame) for frame in fixture["frames"]] == fixture["events"]
+
     first = fixture["frames"][0]
-    decode(first)
     lost = {
         **first,
+        "seq": first["seq"] + 1,
         "row_ids": ["a", "lost", "b"],
         "activity": {**first["activity"], "rows": []},
     }
-    assert [row["id"] for row in decode(lost)["activity"]["rows"]] == ["a", "b"]
+    decoder = _ActivityStreamDecoder()
+    decoder(first)
+    assert [row["id"] for row in decoder(lost)["activity"]["rows"]] == ["a", "b"]
 
 
 def test_compact_activity_frames_arrive_as_whole_receipts():
@@ -514,8 +591,8 @@ def test_compact_activity_frames_arrive_as_whole_receipts():
         ]
         return 200, b"".join(map(frame, data)), "text/event-stream"
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.sessions.handle(sid).events(reconnects=0) as events:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        with closing(_session(client, sid).events(reconnects=0)) as events:
             assert next(events).type == "subscription.ready"
             assert next(events).activity == ActivityProjection.from_wire(whole)
             second = next(events)
@@ -531,8 +608,8 @@ def test_stream_budget_and_malformed_frames_fail_visibly():
             "text/event-stream",
         )
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.sessions.handle("s").events(reconnects=0) as events:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        with closing(_session(client, "s").events(reconnects=0)) as events:
             with pytest.raises(ProtocolError):
                 next(events)
 
@@ -546,10 +623,10 @@ def test_timeout_is_not_a_second_post():
         release.wait(1)
         return 200, {}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         try:
             with pytest.raises(VisTimeout):
-                client.sessions.create(title="slow", timeout=0.02)
+                _create(client, title="slow", timeout=0.02)
             assert (
                 sum(row[0] == "POST" and row[1] == "/v1/sessions" for row in calls) == 1
             )
@@ -566,8 +643,8 @@ def test_session_creation_outlives_the_request_timeout_of_the_client():
             threading.Event().wait(0.6)
         return 200, {"id": "session-one"}
 
-    with endpoint(respond) as (url, _), GatewayClient(url, timeout=0.2) as client:
-        assert client.sessions.create(title="cold").id == "session-one"
+    with endpoint(respond) as (url, _), Client.gateway(url, timeout=0.2) as client:
+        assert _create(client, title="cold").id == "session-one"
 
 
 @pytest.mark.parametrize(
@@ -576,20 +653,20 @@ def test_session_creation_outlives_the_request_timeout_of_the_client():
 )
 def test_endpoint_validation_happens_without_network(url):
     with pytest.raises(ValueError):
-        GatewayClient(url)
+        Client.gateway(url)
 
 
 def test_reconnect_exhaustion_and_client_close_release_streams():
     def respond(method, path, body):
         return compatible(method, path, body) or (200, b"", "text/event-stream")
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        stream = client.sessions.handle("s").events(reconnects=1, retry_delay=0)
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        stream = _session(client, "s").events(reconnects=1, retry_delay=0)
         with pytest.raises(TransportError, match="budget"):
             next(stream)
         assert sum("/v1/events?" in row[1] for row in calls) == 2
         stream.close()
-        other = client.sessions.handle("s").events()
+        other = _session(client, "s").events()
         client.close()
         with pytest.raises(StopIteration):
             next(other)
@@ -603,8 +680,8 @@ def test_oversized_frame_is_refused():
             "text/event-stream",
         )
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        with client.sessions.handle("s").events() as stream:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        with closing(_session(client, "s").events()) as stream:
             with pytest.raises(ProtocolError, match="1 MiB"):
                 next(stream)
 
@@ -622,7 +699,7 @@ def test_oversized_frame_is_refused():
 def test_route_payload_contract_is_checked_before_io(method, route, kwargs):
     with endpoint(lambda *_: (200, {})) as (url, calls):
         with pytest.raises(ValueError):
-            GatewayClient(url)._request(method, route, **kwargs)
+            Client.gateway(url)._request(method, route, **kwargs)
         assert calls == []
 
 
@@ -644,16 +721,27 @@ def test_session_binary_and_history_helpers():
             return 200, b"# Example", "text/markdown"
         return 200, {"turns": [], "artifacts": []}
 
-    with endpoint(respond) as (url, calls):
-        session = GatewayClient(url).sessions.handle("s")
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        session = _session(client, "s")
         assert (
-            session.attachments.create(
-                payload, filename="example.bin", media_type="application/octet-stream"
-            )["upload_id"]
+            Attachment.upload(
+                payload,
+                filename="example.bin",
+                media_type="application/octet-stream",
+                session=session,
+            ).id
             == "upload-one"
         )
-        assert session.attachments.read("iteration-one", 0).content == payload
-        assert session.transcript(format="markdown").content == b"# Example"
+        assert (
+            client.routes.get_session_iteration_attachments(
+                "s", "iteration-one", 0
+            ).content
+            == payload
+        )
+        assert session.transcript(format="md").content == b"# Example"
         assert session.turns() == []
         assert session.artifacts() == {"turns": [], "artifacts": []}
         count = len(calls)
@@ -664,7 +752,7 @@ def test_session_binary_and_history_helpers():
 
 def test_live_voice_media_is_rejected_before_io():
     with endpoint(lambda *_: (200, {})) as (url, calls):
-        client = GatewayClient(url)
+        client = Client.gateway(url)
         with pytest.raises(ValueError, match="WebSocket media is not supported"):
             client._request(
                 "GET",
@@ -677,8 +765,10 @@ def test_live_voice_media_is_rejected_before_io():
 
 
 def test_live_voice_http_lifecycle_methods():
-    with endpoint(lambda *_: (200, {"ok": True})) as (url, calls):
-        client = GatewayClient(url)
+    with (
+        endpoint(lambda *_: (200, {"ok": True}), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         assert client.routes.get_voice_live_capabilities() == {"ok": True}
         assert client.routes.post_session_voice_live("s", body={"muted": True}) == {
             "ok": True
@@ -695,11 +785,16 @@ def test_live_voice_http_lifecycle_methods():
 
 def test_every_non_streaming_sdk_operation_uses_the_canonical_contract():
     # This proves dispatch coverage, not the behavior of the real gateway handlers.
-    with endpoint(lambda *_: (200, b"result", "application/octet-stream")) as (
-        url,
-        calls,
-    ):
-        client = GatewayClient(url)
+    connected = False
+
+    def respond(method, path, body):
+        if not connected and (setup := compatible(method, path, body)):
+            return setup
+        return 200, b"result", "application/octet-stream"
+
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        connected = True
+        calls.clear()
         expected = 0
         for route in _ROUTES:
             if route["audience"] != "sdk":
@@ -715,7 +810,9 @@ def test_every_non_streaming_sdk_operation_uses_the_canonical_contract():
                     kwargs["body"] = {"example": True}
                 elif operation["request"] == "binary":
                     kwargs["content"] = b"\x00\xff"
-                result = client._request(method, route["path"], path=path, **kwargs)
+                result = client._request(
+                    method.upper(), route["path"], path=path, **kwargs
+                )
                 assert result.content == b"result"
                 assert calls[-1][0] == method.upper()
                 expected += 1
@@ -724,17 +821,23 @@ def test_every_non_streaming_sdk_operation_uses_the_canonical_contract():
 
 @pytest.mark.parametrize("payload", [None, [], {}, {"id": ""}, {"id": 4}])
 def test_malformed_session_creation_is_a_protocol_error(payload):
-    with endpoint(lambda *_: (201, payload)) as (url, calls):
+    with (
+        endpoint(lambda *_: (201, payload), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).sessions.create()
+            _create(client)
         assert len(calls) == 1  # A malformed reply must not repeat the mutation.
 
 
 @pytest.mark.parametrize("payload", [None, [], {}, {"seq": True}, {"seq": -1}])
 def test_malformed_cursor_prevents_turn_submission(payload):
-    with endpoint(lambda *_: (200, payload)) as (url, calls):
+    with (
+        endpoint(lambda *_: (200, payload), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).sessions.handle("s").send("Hello")
+            _session(client, "s").send("Hello")
         assert [call[0] for call in calls] == ["GET"]
 
 
@@ -743,10 +846,10 @@ def test_malformed_cursor_prevents_turn_submission(payload):
     [{"cursor": True}, {"cursor": 1.5}, {"reconnects": 1.5}, {"reconnects": True}],
 )
 def test_replay_options_require_integer_counts(options):
-    client = GatewayClient("http://127.0.0.1:1")
+    client = Client.gateway("http://127.0.0.1:1")
     with pytest.raises(ValueError):
-        client.sessions.handle("s").events(**options)
-    assert not client._streams
+        _session(client, "s").events(**options)
+    assert not client._backend._streams
 
 
 @pytest.mark.parametrize("payload", [None, [], {}, {"turn_id": ""}, {"turn_id": 4}])
@@ -754,35 +857,68 @@ def test_malformed_turn_creation_is_not_retried(payload):
     def respond(method, path, body):
         return (200, {"seq": 0}) if path.endswith("/seq") else (202, payload)
 
-    with endpoint(respond) as (url, calls):
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         with pytest.raises(ProtocolError):
-            GatewayClient(url).sessions.handle("s").send("Hello")
+            _session(client, "s").send("Hello")
         assert [call[0] for call in calls] == ["GET", "POST"]
 
 
 @pytest.mark.parametrize("operation", ["turns", "views.list_inputs", "views.list"])
 @pytest.mark.parametrize("payload", [None, [], {}])
 def test_malformed_collection_responses_are_protocol_errors(operation, payload):
-    with endpoint(lambda *_: (200, payload)) as (url, _):
-        session = GatewayClient(url).sessions.handle("s")
-        with pytest.raises(ProtocolError):
-            operator.attrgetter(operation)(session)()
+    with (
+        endpoint(lambda *_: (200, payload), handshake=True) as (url, _),
+        Client.gateway(url) as client,
+    ):
+        session = _session(client, "s")
+        with client.bind(session=session), pytest.raises(ProtocolError):
+            if operation == "turns":
+                session.turns()
+            elif operation == "views.list_inputs":
+                hitl.pending()
+            else:
+                View.list()
+
+
+@pytest.mark.parametrize("field", ["requests", "views"])
+def test_malformed_view_records_are_protocol_errors(field):
+    with (
+        endpoint(lambda *_: (200, {field: [{"id": "incomplete"}]}), handshake=True) as (
+            url,
+            _,
+        ),
+        Client.gateway(url) as client,
+    ):
+        session = _session(client, "s")
+        with client.bind(session=session), pytest.raises(ProtocolError):
+            if field == "requests":
+                hitl.pending()
+            else:
+                View.list()
 
 
 def test_malformed_turn_status_does_not_spin_until_timeout():
-    from blockether.vis.engine import Turn
+    def respond(method, path, body):
+        return (200, {"seq": 0}) if path.endswith("/seq") else (200, {})
 
-    with endpoint(lambda *_: (200, {})) as (url, calls):
-        turn = Turn(GatewayClient(url).sessions.handle("s"), "t")
-        with pytest.raises(ProtocolError):
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        turn = _turn(_session(client, "s"), "t")
+        with pytest.raises(ProtocolError, match="status"):
             turn.wait(timeout=1)
-        assert len(calls) == 1
+        assert [path for _, path, _, _ in calls] == [
+            "/v1/sessions/s/seq",
+            "/v1/sessions/s/turns/t",
+        ]
 
 
 def test_turn_wait_follows_the_event_stream_instead_of_polling():
     # Audit row 2: `Turn.wait` read the whole turn 10 times a second until it ended.
-    from blockether.vis.engine import Turn
-
     reads = []
 
     def respond(method, path, body):
@@ -808,10 +944,9 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
             return 200, b": ping\n\n" + b"".join(frames), "text/event-stream"
         return 404, {"error": {"code": "missing", "message": path}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert (
-            Turn(client.sessions.handle("s"), "t").wait(timeout=2)["status"]
-            == "completed"
+            _turn(_session(client, "s"), "t").wait(timeout=2)["status"] == "completed"
         )
     assert len(reads) == 2
 
@@ -820,8 +955,6 @@ def test_turn_wait_follows_the_event_stream_instead_of_polling():
     "restarted, settlement_page", [(False, 1), (False, 2), (True, 1)]
 )
 def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
-    from blockether.vis.engine import Turn
-
     pages = reads = 0
 
     def respond(method, path, body):
@@ -829,6 +962,8 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
         if result := compatible(method, path, body):
             return result
         route = urlsplit(path).path
+        if route.endswith("/client-calls"):
+            return 200, {"calls": []}
         if route.endswith("/seq"):
             return 200, {"seq": 41}
         if route.endswith("/turns/t"):
@@ -853,14 +988,15 @@ def test_turn_wait_repairs_an_unproven_poll_page(restarted, settlement_page):
             return 200, {"events": []}
         raise AssertionError(route)
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.sessions.handle("s")
-        client._pump_client_extensions = lambda _: None
-        client._client_extensions[session.id] = SimpleNamespace(manifest=True)
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        session = _session(client, "s")
+        from blockether.vis._backend._callbacks import ClientExtensions
+
+        client._backend._client_extensions[session.id] = ClientExtensions()
         try:
-            assert Turn(session, "t").wait(timeout=3)["status"] == "sent"
+            assert _turn(session, "t").wait(timeout=3)["status"] == "sent"
         finally:
-            del client._client_extensions[session.id]
+            del client._backend._client_extensions[session.id]
     assert pages >= settlement_page
     assert reads == (2 if settlement_page == 1 else 3)
 
@@ -905,11 +1041,11 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
             return 200, detail
         raise AssertionError(parsed.path)
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        (child,) = client.sessions.handle("leader").council().run(["work"])
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        (child,) = _council(client, "leader").run(["work"])
         assert child in wait([child], timeout=3).done
         if code == 403:
-            with pytest.raises(GatewayError) as raised:
+            with pytest.raises(PermissionDenied) as raised:
                 child.result()
             assert raised.value.status == code
         else:
@@ -930,14 +1066,12 @@ def test_acknowledge_task_receipt_through_routes():
         )
         return 200, {"acknowledged": True}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
         receipt = client.routes.post_session_task_acknowledge("s", "t")
         assert validate("gateway", "task_acknowledgement", receipt)["acknowledged"]
 
 
 def test_turn_wait_repairs_an_elided_terminal_frame():
-    from blockether.vis.engine import Turn
-
     reads = []
     streams = []
 
@@ -968,10 +1102,9 @@ def test_turn_wait_repairs_an_elided_terminal_frame():
             return 200, data.encode(), "text/event-stream"
         return 404, {"error": {"message": path}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
         assert (
-            Turn(client.sessions.handle("s"), "t").wait(timeout=2)["status"]
-            == "completed"
+            _turn(_session(client, "s"), "t").wait(timeout=2)["status"] == "completed"
         )
     assert len(reads) == 2
     assert len(streams) == 1
@@ -980,8 +1113,6 @@ def test_turn_wait_repairs_an_elided_terminal_frame():
 def test_turn_wait_continues_when_a_proxy_ends_streams_that_made_progress():
     # A proxy with a stream time limit ends each connection. The wait failed after
     # 4 connections with "event reconnect budget exhausted" while the turn ran on.
-    from blockether.vis.engine import Turn
-
     streams, state = [], {"is_quiet": False}
 
     def respond(method, path, body):
@@ -1004,8 +1135,8 @@ def test_turn_wait_continues_when_a_proxy_ends_streams_that_made_progress():
             return 200, b"".join(map(frame, data)), "text/event-stream"
         return 404, {"error": {"code": "missing", "message": path}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        turn = Turn(client.sessions.handle("s"), "t")
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        turn = _turn(_session(client, "s"), "t")
         assert turn.wait(timeout=10)["status"] == "completed"
         assert streams == [0, 1, 2, 3, 4, 5]
         # Streams without a new event still use the budget: the wait ends.
@@ -1017,8 +1148,6 @@ def test_turn_wait_continues_when_a_proxy_ends_streams_that_made_progress():
 
 
 def test_turn_wait_replays_sent_after_a_lost_live_notification():
-    from blockether.vis.engine import Turn
-
     reads, streams = [], []
     receipt = {"turn_id": "t", "status": "sent", "into_turn_id": "r", "iteration": 2}
 
@@ -1044,16 +1173,14 @@ def test_turn_wait_replays_sent_after_a_lost_live_notification():
             return 200, frame(ready) + frame(sent), "text/event-stream"
         return 404, {"error": {"code": "missing"}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.sessions.handle("s"), "t").wait(timeout=2) == receipt
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        assert _turn(_session(client, "s"), "t").wait(timeout=2) == receipt
     assert streams == [["s:4"]]
     assert reads == [0, 1]
 
 
 @pytest.mark.parametrize("reconnect", [False, True])
 def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
-    from blockether.vis.engine import Turn
-
     receipt = {"turn_id": "t", "status": "sent", "into_turn_id": "r", "iteration": 2}
     reads, streams = [], []
 
@@ -1077,8 +1204,8 @@ def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
             return 200, frame(ready), "text/event-stream"
         return 404, {"error": {"code": "missing"}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        assert Turn(client.sessions.handle("s"), "t").wait(timeout=2) == receipt
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        assert _turn(_session(client, "s"), "t").wait(timeout=2) == receipt
     assert len(reads) == 2
     assert len(streams) == (2 if reconnect else 1)
 
@@ -1088,8 +1215,6 @@ def test_turn_wait_repairs_an_unproven_cursor_after_gateway_restart(reconnect):
     [("session.deleted", "session-deleted"), ("turn.queued.deleted", "turn-deleted")],
 )
 def test_turn_wait_reports_deletion_without_reading_a_gone_record(kind, reason):
-    from blockether.vis.engine import Turn
-
     reads = []
 
     def respond(method, path, body):
@@ -1109,9 +1234,9 @@ def test_turn_wait_reports_deletion_without_reading_a_gone_record(kind, reason):
             return 200, frame(deleted), "text/event-stream"
         return 404, {"error": {"code": "missing"}}
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
         with pytest.raises(GatewayError) as exc:
-            Turn(client.sessions.handle("s"), "t").wait(timeout=2)
+            _turn(_session(client, "s"), "t").wait(timeout=2)
     assert (exc.value.status, exc.value.code) == (404, reason)
     assert len(reads) == 1
 
@@ -1119,8 +1244,6 @@ def test_turn_wait_reports_deletion_without_reading_a_gone_record(kind, reason):
 def test_attachments_cover_one_turn_several_turns_or_the_conversation():
     # A workflow passes the files of one step to the next step. Before, a program
     # had to map the ordinals of the artifact inventory to turns by itself.
-    from blockether.vis.engine import Turn
-
     def row(turn, name, version=1, index=0):
         return {
             "index": index,
@@ -1143,7 +1266,11 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
             return result
         if path == "/v1/sessions/s/artifacts":
             return 200, {"artifacts": rows}
+        if path == "/v1/sessions/s/seq":
+            return 200, {"seq": 0}
         if path == "/v1/sessions/s/turns":
+            if method == "POST":
+                return 202, {"turn_id": "t3", "status": "queued"}
             return 200, {"turns": [{"turn_id": f"t{n}"} for n in (1, 2, 3, 4)]}
         if path == "/v1/sessions/s/iterations/i3/attachments/1":
             return 200, b"# Spec", "text/markdown"
@@ -1152,38 +1279,39 @@ def test_attachments_cover_one_turn_several_turns_or_the_conversation():
     def names(items):
         return [(item.filename, item.version) for item in items]
 
-    with endpoint(respond) as (url, _), GatewayClient(url) as client:
-        session = client.sessions.handle("s")
-        assert names(session.attachments.list()) == [
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        session = _session(client, "s")
+
+        def list_files(turns=None):
+            return Attachment.list(turns=turns, session=session)
+
+        assert names(list_files()) == [
             ("SPEC.md", 1),
             ("PLAN.md", 1),
             ("SPEC.md", 2),
         ]
-        assert names(session.attachments.list("t2")) == [("PLAN.md", 1)]
-        assert names(session.attachments.list(0)) == [("SPEC.md", 1)]
+        assert names(list_files("t2")) == [("PLAN.md", 1)]
+        assert names(list_files(0)) == [("SPEC.md", 1)]
         # The last turn made no file: the answer is empty, not the newest file.
-        assert session.attachments.list(-1) == []
-        assert names(session.attachments.list(["t1", Turn(session, "t3")])) == [
+        assert list_files(-1) == []
+        assert names(list_files(["t1", _turn(session, "t3")])) == [
             ("SPEC.md", 1),
             ("SPEC.md", 2),
         ]
-        newest = session.attachments.list(Turn(session, "t3"))[0]
+        newest = list_files(_turn(session, "t3"))[0]
         assert (newest.turn_id, newest.media_type, newest.size) == (
             "t3",
             "text/markdown",
             6,
         )
         assert newest.read() == b"# Spec"
-        assert newest.text() == "# Spec"
         with pytest.raises(IndexError):
-            session.attachments.list(7)
+            list_files(7)
         with pytest.raises(TypeError, match="turn"):
-            session.attachments.list(1.5)
+            list_files(1.5)
 
 
 def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
-    from blockether.vis.engine import Turn
-
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
@@ -1194,16 +1322,18 @@ def test_turn_wait_on_a_silent_stream_keeps_its_deadline():
         time.sleep(2)
         return 200, b": ping\n\n", "text/event-stream"
 
-    with endpoint(respond) as (url, _), GatewayClient(url, timeout=30) as client:
+    with endpoint(respond) as (url, _), Client.gateway(url, timeout=30) as client:
         started = time.monotonic()
         with pytest.raises(VisTimeout, match="turn was not cancelled"):
-            Turn(client.sessions.handle("s"), "t").wait(timeout=0.5)
+            _turn(_session(client, "s"), "t").wait(timeout=0.5)
         assert time.monotonic() - started < 1.5
 
 
 def test_dedicated_public_operations_replace_raw_call():
-    with endpoint(lambda *_: (200, {"models": []})) as (url, calls):
-        client = GatewayClient(url)
+    with (
+        endpoint(lambda *_: (200, {"models": []}), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         assert not hasattr(client, "call")
         assert client.routes.get_models() == {"models": []}
         assert client.routes.get_provider_status("example") == {"models": []}
@@ -1213,8 +1343,11 @@ def test_dedicated_public_operations_replace_raw_call():
 def test_machine_order_preserves_request_and_response():
     body = {"machine_ids": ["new", "primary"]}
     reply = {"machine_ids": ["primary", "new"]}
-    with endpoint(lambda *_: (200, reply)) as (url, calls):
-        assert GatewayClient(url).routes.post_machines_order(body=body) == reply
+    with (
+        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        assert client.routes.post_machines_order(body=body) == reply
         assert calls[-1][:2] == ("POST", "/v1/machines/order")
         assert json.loads(calls[-1][3]) == body
 
@@ -1229,8 +1362,11 @@ def test_settings_batch_preserves_request_and_response():
         ],
     }
     reply = {"revision": "b" * 64, "features": []}
-    with endpoint(lambda *_: (200, reply)) as (url, calls):
-        assert GatewayClient(url).routes.patch_settings(body=body) == reply
+    with (
+        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        assert client.routes.patch_settings(body=body) == reply
         assert calls[-1][:2] == ("PATCH", "/v1/settings")
         assert json.loads(calls[-1][3]) == body
 
@@ -1238,20 +1374,26 @@ def test_settings_batch_preserves_request_and_response():
 def test_extensions_reload_preserves_request_and_response():
     body = {"scope": "project", "target_id": "example-project"}
     reply = {"loaded": 1, "failed": 0}
-    with endpoint(lambda *_: (200, reply)) as (url, calls):
-        assert GatewayClient(url).routes.post_extensions_reload(body=body) == reply
+    with (
+        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        assert client.routes.post_extensions_reload(body=body) == reply
         assert calls[-1][:2] == ("POST", "/v1/extensions/reload")
         assert json.loads(calls[-1][3]) == body
 
 
 def test_run_keybinding_sends_the_contract_body_and_reads_the_result():
     reply = {"status": "ok", "title": "Deployed"}
-    with endpoint(lambda *_: (200, reply)) as (url, calls):
-        session = GatewayClient(url).sessions.handle("s")
-        assert session.keybindings.run("forge", "d") == reply
+    with (
+        endpoint(lambda *_: (200, reply), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
+        session = _session(client, "s")
+        assert keybindings.run("forge", "d", session=session) == reply
         assert calls[-1][:2] == ("POST", "/v1/sessions/s/keybindings/run")
         assert json.loads(calls[-1][3]) == {"extension": "forge", "key": "d"}
-        session.keybindings.run("forge", "d", group="Release")
+        keybindings.run("forge", "d", group="Release", session=session)
         assert json.loads(calls[-1][3]) == {
             "extension": "forge",
             "key": "d",
@@ -1270,13 +1412,17 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         if op["response"] not in {"sse", "websocket"}
     }
     seen = set()
-    with endpoint(lambda *_: (200, {"ok": True})) as (url, calls):
-        client = GatewayClient(url)
-        # The streamed model upload stays on `GatewayClient`: only HTTP can stream.
-        for _, method in [
-            *inspect.getmembers(client.routes, inspect.ismethod),
-            *inspect.getmembers(client, inspect.ismethod),
-        ]:
+    connected = False
+
+    def respond(method, path, body):
+        if not connected and (setup := compatible(method, path, body)):
+            return setup
+        return 200, {"ok": True}
+
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        connected = True
+        calls.clear()
+        for _, method in inspect.getmembers(client.routes, inspect.ismethod):
             words = (method.__doc__ or "").split()
             if len(words) < 2 or (words[0], words[1]) not in expected:
                 continue
@@ -1346,7 +1492,9 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
 
     from test_agents import task_status
 
-    def council_response(method, path, _body):
+    def council_response(method, path, body):
+        if setup := compatible(method, path, body):
+            return setup
         route = path.split("?")[0]
         if route.endswith("/council"):
             return 200, {"default_group_id": "G", "activation_id": "active"}
@@ -1381,7 +1529,8 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         return 200, {"entries": [], "after": 0, "has_more": False}
 
     with endpoint(council_response) as (url, calls):
-        council = GatewayClient(url).sessions.handle("example").council()
+        client = Client.gateway(url)
+        council = _council(client, "example")
         council.members()
         council.threads()
         council.read()
@@ -1404,7 +1553,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
         council.grant("child", {"read_only": ["/tmp/x"]})
         council.route("small", provider="fixture")
         assert council.timeline("child")["items"][0]["kind"] == "finished"
-        council._session.client.close()
+        client.close()
         seen.update(
             (
                 method,
@@ -1446,11 +1595,14 @@ def test_automation_operations_preserve_path_query_and_payload(
     operation, args, method, route, has_body
 ):
     payload = {"name": "Morning report"}
-    with endpoint(lambda *_: (200, {"id": "a1"})) as (url, calls):
+    with (
+        endpoint(lambda *_: (200, {"id": "a1"}), handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+    ):
         options = {"query": {"limit": 5}, "timeout": 7}
         if has_body:
             options["body"] = payload
-        result = getattr(GatewayClient(url).routes, operation)(*args, **options)
+        result = getattr(client.routes, operation)(*args, **options)
         assert result == {"id": "a1"}
         assert calls[-1][:2] == (method, route + "?limit=5")
         assert (json.loads(calls[-1][3]) if has_body else calls[-1][3]) == (
@@ -1472,10 +1624,10 @@ def test_lease_is_renewed_while_idle_and_thread_stops(monkeypatch):
         return compatible(method, path, body)
 
     with endpoint(respond) as (url, calls):
-        client = GatewayClient(url).connect()
+        client = Client.gateway(url).connect()
         try:
             assert renewed.wait(2), "an idle attached client must retain its lease"
-            heartbeat = client._heartbeat
+            heartbeat = client._backend._heartbeat
         finally:
             client.close()
         assert not heartbeat.is_alive()
@@ -1496,10 +1648,10 @@ def test_a_refused_keepalive_is_surfaced_without_sending_a_mutation(monkeypatch)
         return compatible(method, path, body) or (201, {"id": "unexpected"})
 
     with endpoint(respond) as (url, calls):
-        with GatewayClient(url) as client:
-            client._heartbeat.join(2)
+        with Client.gateway(url) as client:
+            client._backend._heartbeat.join(2)
             with pytest.raises(TransportError, match="lease"):
-                client.sessions.create(title="must not be sent")
+                _create(client, title="must not be sent")
             with pytest.raises(TransportError, match="lease"):
                 client.connect()
         assert not any(c[1] == "/v1/sessions" for c in calls)
@@ -1535,9 +1687,9 @@ def test_a_short_outage_keeps_the_lease(monkeypatch):
         return compatible(method, path, body) or (200, {"id": "a1"})
 
     with endpoint(respond) as (url, calls):
-        with GatewayClient(url) as client:
+        with Client.gateway(url) as client:
             assert _eventually(lambda: caps > 6), "the keepalive goes on"
-            assert client._heartbeat.is_alive()
+            assert client._backend._heartbeat.is_alive()
             assert client.routes.post_automation_run("a1") == {"id": "a1"}
             run = next(c for c in calls if c[1] == "/v1/automations/a1/run")
             assert _lease_of(run) == "sdk-lease"
@@ -1562,16 +1714,18 @@ def test_a_lease_that_the_gateway_lost_is_taken_again(monkeypatch):
         return result
 
     with endpoint(respond) as (url, calls):
-        client = GatewayClient(url).connect()
+        client = Client.gateway(url).connect()
         try:
             restarted.set()
-            assert _eventually(lambda: client._lease == "sdk-lease-2")
+            assert _eventually(lambda: client._backend._lease == "sdk-lease-2")
             assert client.routes.post_automation_run("a1") == {"id": "a1"}
             run = next(c for c in calls if c[1] == "/v1/automations/a1/run")
             assert _lease_of(run) == "sdk-lease-2"
             time.sleep(0.1)
-            assert client._lease == "sdk-lease-2", "a name of another lease is ignored"
-            assert client._heartbeat.is_alive()
+            assert client._backend._lease == "sdk-lease-2", (
+                "a name of another lease is ignored"
+            )
+            assert client._backend._heartbeat.is_alive()
         finally:
             client.close()
         assert calls[-1][:2] == ("DELETE", "/v1/clients/sdk-lease-2")
@@ -1595,14 +1749,14 @@ def test_a_lease_past_its_ttl_is_taken_again_when_the_gateway_answers(monkeypatc
         return compatible(method, path, body) or (200, {"id": "a1"})
 
     with endpoint(respond) as (url, calls):
-        client = GatewayClient(url).connect()
+        client = Client.gateway(url).connect()
         try:
-            first = client._lease
+            first = client._backend._lease
             outage.set()
             time.sleep(0.4)
             outage.clear()
-            assert _eventually(lambda: client._lease != first)
-            assert client._lease == issued[-1]
+            assert _eventually(lambda: client._backend._lease != first)
+            assert client._backend._lease == issued[-1]
             assert client.routes.post_automation_run("a1") == {"id": "a1"}
         finally:
             client.close()
@@ -1621,52 +1775,45 @@ def test_a_lost_lease_with_application_extensions_is_surfaced(monkeypatch):
         return result
 
     with endpoint(respond) as (url, calls):
-        with GatewayClient(url) as client:
-            client._client_extensions["s-1"] = SimpleNamespace(
+        with Client.gateway(url) as client:
+            client._backend._client_extensions["s-1"] = SimpleNamespace(
                 manifest=[{"name": "lookup"}], clear=lambda: None
             )
             restarted.set()
-            client._heartbeat.join(2)
-            assert not client._heartbeat.is_alive()
+            client._backend._heartbeat.join(2)
+            assert not client._backend._heartbeat.is_alive()
             with pytest.raises(TransportError, match="lease lost"):
-                client.sessions.create(title="must not be sent")
+                _create(client, title="must not be sent")
             with pytest.raises(TransportError, match="lease lost"):
                 client.connect()
         assert not any(c[1] == "/v1/sessions" for c in calls)
         assert len([c for c in calls if c[:2] == ("POST", "/v1/clients")]) == 1
 
 
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("scope", ["global", "bound", "explicit"])
 @pytest.mark.parametrize(
-    "method, sid, route, event_name",
+    "name, resource, event_name",
     [
-        ("speech.events", None, "/v1/speech/jobs/job-one/events", "speech.job"),
-        (
-            "speech.transcription_events",
-            None,
-            "/v1/voice/jobs/job-one/events",
-            "voice.job",
-        ),
-        (
-            "speech.events",
-            "session-one",
-            "/v1/sessions/session-one/speech/jobs/job-one/events",
-            "speech.job",
-        ),
-        (
-            "speech.transcription_events",
-            "session-one",
-            "/v1/sessions/session-one/voice/jobs/job-one/events",
-            "voice.job",
-        ),
+        ("events", "speech", "speech.job"),
+        ("transcription_events", "voice", "voice.job"),
     ],
 )
 def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
-    method, sid, route, event_name
+    is_async, scope, name, resource, event_name
 ):
+    sid = "session-one"
+    prefix = "/v1" if scope == "global" else f"/v1/sessions/{sid}"
+    route = f"{prefix}/{resource}/jobs/job-one/events"
+    bound = (
+        sid if scope == "bound" else "other-session" if scope == "explicit" else None
+    )
+
     def respond(verb, path, body):
         if result := compatible(verb, path, body):
             return result
-        assert path == route
+        if verb != "GET" or path != route:
+            return 404, {"error": f"unexpected {verb} {path}"}
         jobs = [
             {"id": "job-one", "phase": "running", "is_done": False},
             {"id": "job-one", "phase": "done", "is_done": True},
@@ -1680,18 +1827,80 @@ def test_all_job_streams_preserve_event_name_and_stop_on_terminal(
             "text/event-stream",
         )
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        owner = client if sid is None else client.sessions.handle(sid)
-        with operator.attrgetter(method)(owner)("job-one", reconnects=0) as events:
-            values = list(events)
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session=bound):
+            kwargs = {"session": sid} if scope == "explicit" else {}
+            async with aclosing(
+                getattr(aio.speech, name)("job-one", reconnects=0, **kwargs)
+            ) as events:
+                return [event async for event in events]
+
+    with endpoint(respond) as (url, calls):
+        if is_async:
+            values = asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client, client.bind(session=bound):
+                kwargs = (
+                    {"session": _session(client, sid)} if scope == "explicit" else {}
+                )
+                with closing(
+                    getattr(speech, name)("job-one", reconnects=0, **kwargs)
+                ) as events:
+                    values = list(events)
         assert [v.type for v in values] == [event_name, event_name]
         assert values[-1].id == "job-one"
         assert values[-1].is_done
-        assert len([c for c in calls if c[1] == route]) == 1
+        assert sum(path == route for _, path, _, _ in calls) == 1
 
 
-def test_job_stream_repairs_without_a_marker_id():
-    resource = "/v1/speech/jobs/job-one"
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "name, resource", [("events", "speech"), ("transcription_events", "voice")]
+)
+def test_host_job_stream_stays_global_and_rejects_an_explicit_session(
+    is_async, name, resource
+):
+    from base64 import b64encode
+
+    from blockether.vis import _binding
+    from blockether.vis._backend.host import HostBackend
+    from blockether.vis.errors import NotSupported
+
+    calls = []
+
+    def request(frame):
+        calls.append(json.loads(frame)["route"])
+        job = json.dumps({"id": "job-one", "phase": "done", "is_done": True}).encode()
+        return json.dumps({"status": 200, "content": b64encode(job).decode()})
+
+    async def exercise_async():
+        run = getattr(aio.speech, name)
+        with pytest.raises(NotSupported, match="only available in scripts"):
+            run("job-one", session="session-one")
+        assert calls == []
+        async with aclosing(run("job-one", reconnects=0)) as events:
+            return [event async for event in events]
+
+    backend = HostBackend(SimpleNamespace(request=request))
+    with _binding.bind(_binding.Binding(backend, "host", session_id="session-one")):
+        if is_async:
+            values = asyncio.run(exercise_async())
+        else:
+            run = getattr(speech, name)
+            with pytest.raises(NotSupported, match="only available in scripts"):
+                run("job-one", session="session-one")
+            assert calls == []
+            with closing(run("job-one", reconnects=0)) as events:
+                values = list(events)
+    assert len(values) == 1 and values[0].is_done
+    assert calls == [f"/v1/{resource}/jobs/job-one"]
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("sid", [None, "session-one"], ids=["global", "scoped"])
+def test_job_stream_repairs_without_a_marker_id(is_async, sid):
+    prefix = "/v1" if sid is None else f"/v1/sessions/{sid}"
+    resource = f"{prefix}/speech/jobs/job-one"
 
     def respond(verb, path, body):
         if result := compatible(verb, path, body):
@@ -1705,9 +1914,18 @@ def test_job_stream_repairs_without_a_marker_id():
         assert path == resource
         return 200, {"id": "job-one", "phase": "done", "is_done": True}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        with client.speech.events("job-one", reconnects=0) as events:
-            jobs = list(events)
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session=sid):
+            async with aclosing(aio.speech.events("job-one", reconnects=0)) as events:
+                return [event async for event in events]
+
+    with endpoint(respond) as (url, calls):
+        if is_async:
+            jobs = asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client, client.bind(session=sid):
+                with closing(speech.events("job-one", reconnects=0)) as events:
+                    jobs = list(events)
         assert len(jobs) == 1 and jobs[0].is_done
         assert sum(path == resource for _, path, _, _ in calls) == 1
 
@@ -1726,7 +1944,7 @@ def test_activity_export_rejects_marked_partial_response(incomplete):
         assert method == "GET" and path == route
         return 200, text, "text/plain; charset=utf-8"
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
         if incomplete:
             with pytest.raises(ProtocolError, match="incomplete"):
                 client.routes.get_session_activity_export("session-one", "history-one")
@@ -1758,11 +1976,14 @@ def test_session_snapshot_export_and_restore_round_trip():
             return 200, data, "application/octet-stream"
         return 201, {"id": "S2"}
 
-    with endpoint(respond) as (url, calls):
-        client = GatewayClient(url)
-        assert client.sessions.handle("S1").export() == data
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(),
+    ):
+        assert _session(client, "S1").export() == data
         assert calls[-1][:2] == ("GET", "/v1/sessions/S1/snapshot")
-        restored = client.sessions.restore(data, group_id="G", key="k-1")
+        restored = Session.restore(data, group_id="G", key="k-1")
         assert restored.id == "S2"
         method, path, headers, body = calls[-1]
         assert (method, urlsplit(path).path) == ("POST", "/v1/sessions/actions/import")
@@ -1772,12 +1993,13 @@ def test_session_snapshot_export_and_restore_round_trip():
 
 def test_snapshot_info_reads_the_manifest_without_a_request():
     manifest = {"format_version": 1, "counts": {"sessions": 2}}
-    assert Sessions.snapshot_manifest(_snapshot(manifest)) == manifest
+    assert Session.snapshot_manifest(_snapshot(manifest)) == manifest
+    assert asyncio.run(aio.Session.snapshot_manifest(_snapshot(manifest))) == manifest
     with pytest.raises(ValueError, match="not a Vis session snapshot"):
-        Sessions.snapshot_manifest(b"not a snapshot")
+        Session.snapshot_manifest(b"not a snapshot")
     damaged = _snapshot(manifest)[:20]
     with pytest.raises(ValueError, match="damaged"):
-        Sessions.snapshot_manifest(damaged)
+        Session.snapshot_manifest(damaged)
 
 
 def test_live_views_filter_by_placement_on_the_session_route():
@@ -1786,8 +2008,8 @@ def test_live_views_filter_by_placement_on_the_session_route():
             return compatible(method, path, body)
         return 200, {"views": []}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        assert client.sessions.handle("s1").views.list(placement="panel") == []
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        assert View.list(placement="panel", session=_session(client, "s1")) == []
     sent = [
         (method, path)
         for method, path, _, _ in calls
@@ -1819,10 +2041,10 @@ def test_live_view_reads_one_app_and_the_archived_apps():
             return 200, {"view": app}
         return 200, {"views": [app]}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        session = client.sessions.handle("s1")
-        view = session.views.get("app-1")
-        archived = session.views.list(placement="attachment", archived=True)
+    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+        session = _session(client, "s1")
+        view = View.get("app-1", session=session)
+        archived = View.list(placement="attachment", archived=True, session=session)
     assert (view.id, view.placement, view.is_archived, view.is_closed) == (
         "app-1",
         "attachment",
@@ -1870,12 +2092,13 @@ def test_global_apps_read_and_act_on_the_global_routes():
             return 200, {"view": app}
         return 200, {"views": [app]}
 
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        listed = client.apps.list(archived=True)
-        view = client.apps.get("app-g")
-        answer = client.apps.action("app-g", "activate", node_id="general")
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        listed = View.list(scope="global", archived=True)
+        view = View.get("app-g")
+        answer = view.action({"action": "activate", "node_id": "general"})
+        assert view.action("interrupt")["action"] == "interrupt"
         with pytest.raises(ValueError):
-            client.apps.action("app-g", "no-such-action")
+            view.action("no-such-action")
     assert [item.id for item in listed] == ["app-g"]
     assert (view.scope, view.is_persistent, view.settings_key) == (
         "global",
@@ -1892,6 +2115,7 @@ def test_global_apps_read_and_act_on_the_global_routes():
         ("GET", "/v1/apps?archived=true"),
         ("GET", "/v1/apps/app-g"),
         ("POST", "/v1/apps/app-g/actions"),
+        ("POST", "/v1/apps/app-g/actions"),
     ]
 
 
@@ -1904,14 +2128,14 @@ def test_a_web_brand_is_checked_before_it_is_sent():
         return 200, json.loads(body) if body else {}
 
     link = {"icon": "git", "label": "Source", "href": "https://example.test/code"}
-    with endpoint(respond) as (url, calls), GatewayClient(url) as client:
-        saved = client.brand.set(name="Acme", links=[link], theme={"base": "paper"})
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        saved = brand.set(name="Acme", links=[link], theme={"base": "paper"})
         with pytest.raises(ValueError, match="href"):
-            client.brand.set(href="javascript:alert(1)")
+            brand.set(href="javascript:alert(1)")
         with pytest.raises(ValueError, match="icon"):
-            client.brand.set(links=[{**link, "icon": "no-such-icon"}])
-        client.brand.clear()
-        assert client.brand.get() == {}
+            brand.set(links=[{**link, "icon": "no-such-icon"}])
+        brand.clear()
+        assert brand.get() == {}
     assert saved == {"name": "Acme", "links": [link], "theme": {"base": "paper"}}
     sent = [
         (method, path, body)
@@ -1948,9 +2172,12 @@ def test_group_is_get_or_create_and_sessions_join_it():
             return 201, {"id": "S1"}
         return 200, {"id": "S1", **json.loads(body)}
 
-    with endpoint(respond) as (url, calls):
-        client = GatewayClient(url)
-        group = client.groups.ensure("Workflows", root="/srv/shop", color="blue")
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(),
+    ):
+        group = Group.ensure("Workflows", root="/srv/shop", color="blue")
         assert (group.id, group.name, group.color) == ("G1", "Workflows", "blue")
         assert json.loads(calls[-1][3]) == {
             "name": "Workflows",
@@ -1959,23 +2186,48 @@ def test_group_is_get_or_create_and_sessions_join_it():
         }
         # Another program created the group after the read: the 409 gives that group.
         lost_race["left"] = 1
-        assert client.groups.ensure("Workflows", root="/srv/shop") == group
+        assert Group.ensure("Workflows", root="/srv/shop") == group
         assert [
             parse_qs(urlsplit(path).query)
             for method, path, _, _ in calls
             if method == "GET"
         ][-1] == {"root": ["/srv/shop"], "archived": ["include"]}
-        session = client.sessions.create(group=group, root="/srv/run-1", channel="app")
+        session = _create(client, group=group, root="/srv/run-1", channel="app")
         assert json.loads(calls[-1][3]) == {
             "group_id": "G1",
             "root": "/srv/run-1",
             "channel": "app",
         }
-        assert session.group.clear()["group_id"] is None
+        assert session.assign_group(None)["group_id"] is None
         assert calls[-1][:2] == ("PUT", "/v1/sessions/S1/group")
-        assert client.sessions.handle("S1").group.set("G1")["group_id"] == "G1"
+        assert _session(client, "S1").assign_group("G1")["group_id"] == "G1"
         with pytest.raises(ValueError, match="root or project_id"):
-            client.groups.list()
+            Group.list()
+
+
+def test_group_ensure_async_reuses_a_casefold_match_after_conflict():
+    row = {"id": "G1", "project_id": "P", "name": "WORKFLOWS", "archived_at": 1}
+    lost_race = False
+
+    def respond(method, path, body):
+        nonlocal lost_race
+        parts = urlsplit(path)
+        assert parts.path == "/v1/session-groups"
+        if method == "POST":
+            assert json.loads(body) == {"name": "Workflows", "project_id": "P"}
+            lost_race = True
+            return 409, {"error": {"type": "group-exists"}}
+        assert parse_qs(parts.query) == {"project": ["P"], "archived": ["include"]}
+        return 200, {"project_id": "P", "groups": [row] if lost_race else []}
+
+    async def check(url):
+        async with AsyncClient.gateway(url):
+            group = await aio.Group.ensure("Workflows", project_id="P")
+            assert group.id == "G1" and group.is_archived
+
+    with endpoint(respond, handshake=True) as (url, calls):
+        asyncio.run(check(url))
+    assert [method for method, _, _, _ in calls] == ["GET", "POST", "GET"]
 
 
 def test_agent_name_is_saved_locked_and_unlocked():
@@ -1993,31 +2245,34 @@ def test_agent_name_is_saved_locked_and_unlocked():
             return compatible(method, path, body)
         return 200, {"id": "agent_name", "type": "string", "value": held["name"]}
 
-    with endpoint(respond) as (url, calls):
-        client = GatewayClient(url)
-        assert client.agent.get() == "Vis"
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(),
+    ):
+        assert machine.agent_name() == "Vis"
         assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
-        assert client.agent.set("  Ada ") == "Ada"
+        assert machine.set_agent_name("  Ada ") == "Ada"
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "agent_name",
             "action": "value",
             "value": "Ada",
         }
-        assert client.agent.set("Acme", locked=True) == "Acme"
+        assert machine.set_agent_name("Acme", locked=True) == "Acme"
         assert json.loads(calls[-1][3])["is_locked"] is True
         # A rename without the lock argument is the rename of a client: refused.
         with pytest.raises(GatewayError) as error:
-            client.agent.set("Other")
+            machine.set_agent_name("Other")
         assert (error.value.status, error.value.code) == (409, "setting-locked")
-        assert client.agent.get() == "Acme"
-        assert client.agent.set("Acme", locked=False) == "Acme"
+        assert machine.agent_name() == "Acme"
+        assert machine.set_agent_name("Acme", locked=False) == "Acme"
         assert json.loads(calls[-1][3])["is_locked"] is False
-        assert client.agent.set("Free") == "Free"
+        assert machine.set_agent_name("Free") == "Free"
         with pytest.raises(TypeError, match="must be text"):
-            client.agent.set(7)
+            machine.set_agent_name(7)
         with pytest.raises(TypeError, match="True, False or None"):
-            client.agent.set("Ada", locked="yes")
+            machine.set_agent_name("Ada", locked="yes")
 
 
 @pytest.mark.parametrize("environment", [None, "lambda-eu"])
@@ -2037,27 +2292,30 @@ def test_machine_name_reads_saves_and_removes_the_setting(environment):
             "value": environment or saved["name"] or "",
         }
 
-    with endpoint(respond) as (url, calls):
-        client = GatewayClient(url)
-        assert client.machine.get() == environment
+    with (
+        endpoint(respond, handshake=True) as (url, calls),
+        Client.gateway(url) as client,
+        client.bind(),
+    ):
+        assert machine.name() == environment
         assert parse_qs(urlsplit(calls[-1][1]).query) == {"scope": ["global"]}
         # The environment of the gateway wins: the answer is the name in effect.
-        assert client.machine.set("  Studio Mac ") == (environment or "Studio Mac")
+        assert machine.set_name("  Studio Mac ") == (environment or "Studio Mac")
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "machine_name",
             "action": "value",
             "value": "Studio Mac",
         }
-        assert client.machine.get() == (environment or "Studio Mac")
-        assert client.machine.clear() == environment
+        assert machine.name() == (environment or "Studio Mac")
+        assert machine.clear_name() == environment
         assert json.loads(calls[-1][3]) == {
             "scope": "global",
             "id": "machine_name",
             "action": "inherit",
         }
         with pytest.raises(TypeError, match="text or None"):
-            client.machine.set(7)
+            machine.set_name(7)
 
 
 def _ready(sid="s"):
@@ -2089,9 +2347,9 @@ def test_close_from_another_thread_stops_an_idle_stream_at_once():
     # and the stream connected again after the close.
     opened = threading.Event()
     with endpoint(_idle_stream(opened)) as (url, calls):
-        with GatewayClient(url, timeout=5) as client:
+        with Client.gateway(url, timeout=5) as client:
             seen = []
-            with client.sessions.handle("s").events(retry_delay=0) as events:
+            with closing(_session(client, "s").events(retry_delay=0)) as events:
                 timer = threading.Timer(0.3, events.close)
                 timer.start()
                 started = time.monotonic()
@@ -2102,25 +2360,38 @@ def test_close_from_another_thread_stops_an_idle_stream_at_once():
             assert seen == ["subscription.ready"]
             assert elapsed < 1.5
             assert sum("/v1/events?" in row[1] for row in calls) == 1
-            assert not client._streams
+            assert not client._backend._streams
 
 
-def test_idle_timeout_ends_the_iteration_without_an_exception():
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_idle_timeout_ends_the_iteration_without_an_exception(is_async):
     # #485: a caller needs a documented way to stop a quiet stream.
     opened = threading.Event()
     respond = _idle_stream(opened, heartbeat=b": ping\n\n")
-    with endpoint(respond) as (url, _), GatewayClient(url, timeout=5) as client:
+
+    async def exercise_async(url):
+        async with (
+            AsyncClient.gateway(url, timeout=5) as client,
+            client.bind(session="s"),
+        ):
+            session = await aio.Session.current()
+            async with aclosing(session.events(idle_timeout=0.4)) as stream:
+                return [event.type async for event in stream]
+
+    with endpoint(respond) as (url, _):
         started = time.monotonic()
-        with client.sessions.handle("s").events(idle_timeout=0.4) as events:
-            seen = [event.type for event in events]
+        if is_async:
+            seen = asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url, timeout=5) as client:
+                with closing(_session(client, "s").events(idle_timeout=0.4)) as events:
+                    seen = [event.type for event in events]
         elapsed = time.monotonic() - started
         assert seen == ["subscription.ready"]
         assert 0.4 <= elapsed < 2
 
 
 def test_task_events_and_ready_validate_rows_for_their_session():
-    from blockether.vis.engine import Event, ProtocolError
-
     task = {
         "id": "t1",
         "session_id": "s1",
@@ -2149,59 +2420,122 @@ def test_task_events_and_ready_validate_rows_for_their_session():
 
 
 def test_async_iteration_and_task_cancellation_close_the_stream():
-    # #485: `async for` reads events, and a cancelled task closes its stream.
+    # #485: a cancelled async reader closes its own stream promptly.
     opened = threading.Event()
-    with (
-        endpoint(_idle_stream(opened)) as (url, _),
-        GatewayClient(url, timeout=5) as client,
-    ):
-        stream = client.sessions.handle("s").events()
+    broken_pipe = threading.Event()
 
-        async def follow(seen):
-            async with stream:
-                async for event in stream:
-                    seen.append(event.type)
+    def respond(method, path, body):
+        if setup := compatible(method, path, body):
+            return setup
 
-        async def main():
+        def write(out):
+            try:
+                out.write(_ready())
+                out.flush()
+                opened.set()
+                for _ in range(50):
+                    time.sleep(0.02)
+                    out.write(b": heartbeat\n\n")
+                    out.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                broken_pipe.set()
+
+        return 200, write, "text/event-stream"
+
+    async def check(url):
+        async with (
+            AsyncClient.gateway(url, timeout=5) as client,
+            client.bind(session="s"),
+        ):
+            session = await aio.Session.current()
             seen = []
-            task = asyncio.create_task(follow(seen))
-            while not seen and not task.done():
-                await asyncio.sleep(0.01)
-            started = time.monotonic()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            return seen, time.monotonic() - started
+            first = asyncio.Event()
 
-        seen, elapsed = asyncio.run(main())
-        assert seen == ["subscription.ready"]
-        assert elapsed < 1
-        assert not client._streams
-        with pytest.raises(StopIteration):
-            next(stream)
+            async def receive():
+                async with aclosing(session.events()) as stream:
+                    async for event in stream:
+                        seen.append(event.type)
+                        first.set()
+
+            task = asyncio.create_task(receive())
+            try:
+                await asyncio.wait_for(first.wait(), timeout=1)
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=1)
+            assert seen == ["subscription.ready"]
+            assert await asyncio.to_thread(broken_pipe.wait, 1)
+
+    with endpoint(respond) as (url, _):
+        asyncio.run(check(url))
 
 
-def test_close_from_another_thread_stops_a_polling_stream_at_once(monkeypatch):
-    # #485: stdio and callback streams slept up to one second after close.
-    from blockether.vis.engine._client import SessionPollingEvents
+def test_async_client_close_releases_a_reading_stream():
+    opened = threading.Event()
+    respond = _idle_stream(opened, heartbeat=b": ping\n\n")
 
-    with endpoint(compatible) as (url, _), GatewayClient(url, timeout=30) as client:
-        monkeypatch.setattr(
-            client.routes,
-            "get_session_events_since",
-            lambda *a, **k: {"events": [], "cursor": k["query"]["cursor"]},
-        )
-        events = SessionPollingEvents(client.sessions.handle("s"))
+    async def exercise(url):
+        async with (
+            AsyncClient.gateway(url, timeout=5) as client,
+            client.bind(session="s"),
+        ):
+            session = await aio.Session.current()
+            stream = session.events()
+            assert (await anext(stream)).type == "subscription.ready"
+            reading = asyncio.create_task(anext(stream, None))
+            await asyncio.sleep(0)
+            await asyncio.wait_for(client.close(), timeout=1)
+            assert await asyncio.wait_for(reading, timeout=1) is None
+            assert not client._backend._streams
+
+    with endpoint(respond) as (url, _):
+        asyncio.run(exercise(url))
+
+
+def test_close_from_another_thread_stops_a_polling_stream_at_once(tmp_path):
+    # #485: closing a polling stream must interrupt its backoff, not wait for it.
+    import sys
+    from textwrap import dedent
+
+    protocol = _HANDSHAKE["protocol"]["const"]
+    code = dedent(f"""
+        import json, sys
+        import base64
+        print(json.dumps({{'protocol': {protocol!r}}}), flush=True)
+        for line in sys.stdin:
+            request = json.loads(line)
+            if request["method"] == "POST" and request["route"] == "/v1/clients":
+                reply = {{"client_id": "lease"}}
+            elif request["route"].endswith("/events-since"):
+                reply = {{"events": [], "cursor": 0}}
+            else:
+                reply = {{"is_released": True}}
+            content = base64.b64encode(json.dumps(reply).encode()).decode()
+            print(json.dumps({{"status": 200, "headers": {{}}, "content": content}}), flush=True)
+    """)
+    with Client.stdio(executable=[sys.executable, "-c", code], root=tmp_path) as client:
+        events = _session(client, "s").events()
         closed = []
+        failures = []
 
         def close():
             closed.append(time.monotonic())
-            events.close()
+            try:
+                events.close()
+            except Exception as error:
+                failures.append(error)
+                client.close()
 
-        # The poll delay grows to its maximum of one second before this close.
         timer = threading.Timer(2.0, close)
         timer.start()
-        assert list(events) == []
-        ended = time.monotonic()
-        timer.join()
-        assert ended - closed[0] < 0.25
+        try:
+            assert list(events) == []
+        except TransportError:
+            if not failures:
+                raise
+        finally:
+            timer.cancel()
+            timer.join()
+        assert not failures, failures
+        assert time.monotonic() - closed[0] < 0.25

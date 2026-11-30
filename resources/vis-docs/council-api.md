@@ -20,9 +20,9 @@ To learn how Council works in chat, read [Council](council.md).
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as in [Connect to a gateway and run a
+Connect with `Client.gateway()` as in [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client` and `session`, a
-`Session` from `client.sessions.handle(session_id)`.
+`Session` from `Session.get(session_id)`. For async work, use `AsyncClient` and `await aio.Council(session=session)`.
 
 </div>
 
@@ -44,13 +44,13 @@ Typed calls check the answers and return records.
 
 | Task | Typed call |
 |---|---|
-| Bind to a group | `session.council()` |
+| Bind to a group | `Council(session=session)` |
 | List active sessions | `council.members()` |
 | Publish a message | `council.publish(...)` |
-| List threads | `council.threads(...)` |
-| Read messages | `council.read(...)` |
-| Read one message and its replies | `council.get(entry_id)` |
-| Wake a session | `council.wake(...)` |
+| List threads | `client.routes.get_session_council_threads(session_id, query=...)` |
+| Read messages | `client.routes.get_session_council_entries(session_id, query=...)` |
+| Read one message and its replies | `client.routes.get_session_council_entry(session_id, entry_id)` |
+| Wake a session | `client.routes.post_session_council_wake(session_id, body=...)` |
 
 </div>
 
@@ -73,11 +73,14 @@ Typed calls check the answers and return records.
 <div data-variant="python">
 
 ```python
-council = session.council()
+from blockether.vis import Council, Session
+
+session = Session.get(session_id)
+council = Council(session=session)
 print(council.group_id)
 ```
 
-The handle uses the default Council group of the session. A `StdioEngineClient` session has the same
+The handle uses the default Council group of the session. A `Client.stdio()` session has the same
 handle. To publish, get the handle while the session is active. The handle stays bound to that group
 and to the active run. A read needs no active run.
 
@@ -191,19 +194,23 @@ notification. Required reply states show their current values. Keys are scoped t
 <div data-variant="python">
 
 ```python
-for thread in council.threads().entries:
-    print(thread.thread_id, thread.title)
-
+threads = council.threads()
 page = council.read(thread_id=entry.thread_id)
 for message in page.entries:
-    print(message.entry_id, message.author_session_id, message.content)
+    print(message.entry_id, message.content)
 
-for reply in council.get(entry.entry_id).replies:
-    print(reply.session_id, reply.state, reply.reply_entry_id)
+record = council.get(entry.entry_id)
+for reply in record.replies:
+    print(reply.session_id, reply.state)
 ```
 
-`threads` lists the first message of each thread in ID order. `read` returns the messages of the
-group, or of one thread. A page has at most 50 entries.
+`Council.threads` lists the first message of each thread. `Council.read` can filter by thread ID.
+`Council.get` reads one complete message. A page has at most 50 entries.
+With `AsyncClient`, use `await` for these calls on an `aio.Council`.
+
+Both lists return a `types.CouncilPage`. Its entries are `types.CouncilThread` or `types.CouncilEntry`
+records. A message can include a `types.CouncilSource` and a list of `types.CouncilReply` records.
+`Council.members` returns records of type `types.CouncilMember`.
 
 </div>
 
@@ -233,10 +240,15 @@ In `replies`, a state is `pending`, `delivered`, `replied`, `unavailable`, or `i
 <div data-variant="python">
 
 ```python
-council.wake("The nightly build failed. Check the parser tests.", title="Nightly build")
+council.wake(
+    "The nightly build failed. Check the parser tests.",
+    title="Nightly build",
+    idempotency_key="nightly-build-1",
+)
 ```
 
-`wake` notifies the bound session, also after the active run of the handle ended.
+`Council.wake` notifies the bound session, also after a run ends.
+With `AsyncClient`, use `await council.wake(...)`.
 
 </div>
 
@@ -273,11 +285,28 @@ and an `entry_id`. Read the entry and reply. Pass the cursor to
 waiting without cancelling a child. The child Task and its views can continue
 while you answer.
 
+## Manage child sessions
+
+| Operation | Result |
+|---|---|
+| `Council.members` | List active sessions in the group. |
+| `Council.publish` | Send a message or reply. |
+| `Council.spawn` | Start one child session for a task. |
+| `Council.run` | Start a set of child tasks. |
+| `Council.wait` | Wait for a selected child session to report a change. |
+| `Council.changed` | Watch requests after a cursor. |
+| `Council.timeline` | Read an account of a child session's work. |
+| `Council.answer` | Answer a child session's question. |
+| `Council.extend` | Add iterations to a child session's budget. |
+| `Council.deny` | Refuse more iterations. |
+| `Council.grant` | Grant a child file access. |
+| `Council.route` | Select a provider and model for a child. |
+
 ## Handle errors
 
 <div data-variant="python">
 
-A failed call raises `GatewayError` with the HTTP `status` and the error `code`.
+A failed gateway request raises `errors.GatewayError` with the HTTP `status` and the error `code`.
 
 </div>
 

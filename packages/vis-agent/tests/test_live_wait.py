@@ -3,25 +3,19 @@
 import asyncio
 import json
 import threading
-from concurrent.futures import InvalidStateError, wait
+from concurrent.futures import wait
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 import pytest
-from blockether.vis import _outside
 
 
-@pytest.fixture(params=["outside", "recorder"])
-def live_host(monkeypatch, request):
-    host = (
-        _outside.host
-        if request.param == "outside"
-        else vis.testing.LiveRecorder(vis._host)
-    )
-    monkeypatch.setattr(vis, "_host", host)
-    return host
+@pytest.fixture
+def live_host():
+    with vis.testing.LocalBackend() as host, host.bind(session_id="test"):
+        yield host
 
 
-def test_live_validator_rejects_async_function_before_open():
+def test_live_validator_rejects_async_function_before_open(live_host):
     async def check(value):
         return None
 
@@ -31,16 +25,15 @@ def test_live_validator_rejects_async_function_before_open():
 
     for validator in (check, Validator()):
         with pytest.raises(TypeError, match="synchronous"):
-            vis.views.open(
+            vis.View.open(
                 "Validate",
-                [vis.ui.plaintext("answer", label="Answer", validate=validator)],
+                *[vis.ui.plaintext("answer", label="Answer", validate=validator)],
             )
 
 
-def test_recorder_activation_settles_an_armed_watch_as_an_event(monkeypatch):
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    with vis.views.open("Watch", [vis.ui.button("go", "Go")]) as view:
+def test_recorder_activation_settles_an_armed_watch_as_an_event(live_host):
+    with vis.View.open("Watch", *[vis.ui.button("go", "Go")]) as view:
+        recorder = live_host.live_view(view.id)
         watch = view.changed()
         assert not watch.done()
         recorder.activate("go")
@@ -51,134 +44,72 @@ def test_recorder_activation_settles_an_armed_watch_as_an_event(monkeypatch):
         ]
 
 
-def test_pending_task_reads_do_not_wait():
-    task = vis.HostFuture()
-    guard = threading.Timer(0.15, task.set_result, args=("too late",))
-    guard.start()
-    try:
-        with pytest.raises(InvalidStateError):
-            task.result()
-        with pytest.raises(InvalidStateError):
-            task.exception()
-    finally:
-        guard.cancel()
-        guard.join()
-
-
-def test_cancelling_direct_await_does_not_wait_for_owned_work_to_end():
-    requested = threading.Event()
-
-    class OwnedTask(vis.HostFuture):
-        _vis_cancel_on_await = True
-
-        def cancel(self, msg=None):
-            requested.set()
-            return True
-
-    async def check():
-        task = OwnedTask()
-
-        async def observe():
-            await task
-
-        waiter = asyncio.create_task(observe())
-        await asyncio.sleep(0)
-        waiter.cancel()
-        try:
-            assert await asyncio.to_thread(requested.wait, 1)
-            done, pending = await asyncio.wait([waiter], timeout=0.1)
-            assert (done, pending) == ({waiter}, set())
-            assert waiter.cancelled()
-            assert not task.done()
-        finally:
-            task.set_result("ended")
-            await asyncio.gather(waiter, return_exceptions=True)
-
-    asyncio.run(check())
-
-
 @pytest.mark.parametrize("timeout", [0, 0.02])
 def test_attached_shell_wait_for_does_not_request_cancellation(timeout):
-    ended = threading.Event()
-    cancelled = threading.Event()
-
-    def call(token, op, options):
-        if op == "cancel":
-            cancelled.set()
-            return True
-        assert op == "_task_await_batch"
-        return [{"state": "missing" if ended.is_set() else "running"} for _ in options]
-
     async def check():
-        task = vis.ShellFuture(
-            {
-                "token": "held",
-                "snapshot": {
-                    "id": "held",
-                    "status": "running",
-                    "already_running": True,
-                },
-            },
-            call,
-        )
-        try:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(task, timeout=timeout)
-            assert not task.done()
-            assert not cancelled.is_set()
-        finally:
-            ended.set()
-        assert await asyncio.wait([task], timeout=1) == ({task}, set())
-        with pytest.raises(RuntimeError, match="missing"):
-            await asyncio.wait_for(task, timeout=0)
+        with (
+            vis.testing.LocalBackend() as backend,
+            backend.bind(session_id="test", flavor="async"),
+        ):
+            shell = vis.aio.Shell("cat", stdin="tty")
+            assert await shell.poll() is None
+            attached = await vis.aio.Shell.attach(shell.id)
+            try:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(attached.wait(), timeout=timeout)
+                assert await shell.poll() is None
+            finally:
+                await shell.stop()
+            assert (await attached.wait(timeout=1)).id == shell.id
 
-    asyncio.run(check())
+    asyncio.run(asyncio.wait_for(check(), 3))
 
 
-# The observer waits 20 ms to 250 ms between ticks, so a 205 ms window holds 1 to 4 ticks.
-# One door call for each task gives 32 calls or more.
+# The count must stay bounded independently of the number of idle watchers.
 _TICK_SPREAD = 4
 
 
 def test_idle_shell_door_calls_do_not_grow_with_task_count():
-    import time
+    async def measure(size):
+        class CountingBackend(vis.testing.LocalBackend):
+            reads = 0
+            ended = False
 
-    def measure(size):
-        observed = threading.Event()
-        ended = threading.Event()
-        reads = []
+            def call(self, op, args, binding):
+                if op == "Shell":
+                    return {"id": args["command"], "status": "running"}
+                if op == "Shell.poll":
+                    if self.ended:
+                        return {"id": args["self"]["id"], "status": "exited"}
+                    return None
+                return super().call(op, args, binding)
 
-        def door(_token, op, requests):
-            assert op == "_task_await_batch"
-            reads.append(len(requests))
-            if len(requests) == size:
-                observed.set()
-            return [
-                {"state": "done", "value": {"id": token, "status": "exited"}}
-                if ended.is_set()
-                else {"state": "running"}
-                for token, _ in requests
-            ]
+            def _poll_shells(self, requests):
+                self.reads += 1
+                return super()._poll_shells(requests)
 
-        handles = [
-            vis.ShellFuture(
-                {"token": i, "snapshot": {"id": i, "status": "running"}}, door
-            )
-            for i in range(size)
-        ]
-        try:
-            assert observed.wait(1)
-            reads.clear()
-            time.sleep(0.205)
-            count = len(reads)
-            assert not any(handle.done() for handle in handles)
-        finally:
-            ended.set()
-        assert wait(handles, timeout=1).done == set(handles)
-        assert [handle.result()["id"] for handle in handles] == list(range(size))
-        return count
+        with (
+            CountingBackend() as backend,
+            backend.bind(session_id="test", flavor="async"),
+        ):
+            handles = [vis.aio.Shell(str(i)) for i in range(size)]
+            tasks = [asyncio.create_task(handle.wait()) for handle in handles]
+            try:
+                await asyncio.sleep(0.05)
+                before = backend.reads
+                await asyncio.sleep(0.205)
+                reads = backend.reads - before
+                assert not any(task.done() for task in tasks)
+            finally:
+                backend.ended = True
+                results = await asyncio.wait_for(asyncio.gather(*tasks), 1)
+            assert [result.id for result in results] == [str(i) for i in range(size)]
+            return reads
 
-    counts = [measure(size) for size in (1, 8, 32)]
+    async def check():
+        return [await measure(size) for size in (1, 8, 32)]
+
+    counts = asyncio.run(check())
     assert min(counts) > 0 and max(counts) - min(counts) <= _TICK_SPREAD, counts
 
 
@@ -188,18 +119,29 @@ def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
     def measure(size):
         observed = threading.Event()
         reads = []
-        original = _outside.host.live
+        with (
+            vis.testing.LocalBackend() as backend,
+            backend.bind(session_id="test"),
+            monkeypatch.context() as patch,
+        ):
+            view = vis.View.open("Idle", vis.ui.status("now", "Ready"))
+            recorder = backend.live_view(view.id)
+            original = recorder.live
 
-        def counted(text, listener=None):
-            if json.loads(text)["op"] in ("watch-result", "_task_await_batch"):
-                reads.append(1)
-                observed.set()
-            return original(text, listener)
+            def counted(text, listener=None):
+                request = json.loads(text)
+                if (
+                    request["op"] in ("watch-result", "_task_await_batch")
+                    or request.get("timeout_ms", 0) > 0
+                ):
+                    reads.append(1)
+                    observed.set()
+                    if "timeout_ms" in request:
+                        request["timeout_ms"] = 0
+                        text = json.dumps(request)
+                return original(text, listener)
 
-        with monkeypatch.context() as patch:
-            patch.setattr(_outside.host, "live", counted)
-            patch.setattr(vis, "_host", _outside.host)
-            view = vis.views.open("Idle", [vis.ui.status("now", "Ready")])
+            patch.setattr(recorder, "live", counted)
             watches = [view.changed() for _ in range(size)]
             try:
                 assert observed.wait(1)
@@ -229,12 +171,12 @@ def test_changed_waits_without_cancelling_and_keeps_the_first_transition(live_ho
         assert await asyncio.wait_for(watch, timeout=1) == "changed"
         assert await view.changed() == "closed"
 
-    with vis.views.open("Idle", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
+    with vis.View.open("Idle", *[vis.ui.status("now", "Ready")], flush_ms=0) as view:
         asyncio.run(exercise(view))
 
 
 def test_cancelling_unsubscribes_and_does_not_close(live_host):
-    with vis.views.open("Waiting", [vis.ui.status("now", "Ready")]) as view:
+    with vis.View.open("Waiting", *[vis.ui.status("now", "Ready")]) as view:
         watch = view.changed()
         assert wait([watch], timeout=0.01).not_done == {watch}
         assert watch.cancel()
@@ -247,10 +189,9 @@ def test_cancelling_unsubscribes_and_does_not_close(live_host):
         assert next_watch.result() == "closed"
 
 
-def test_unread_patch_is_not_hidden_by_an_owner_patch(monkeypatch):
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    with vis.views.open("Changes", [vis.ui.status("now", "Ready")], flush_ms=0) as view:
+def test_unread_patch_is_not_hidden_by_an_owner_patch(live_host):
+    with vis.View.open("Changes", *[vis.ui.status("now", "Ready")], flush_ms=0) as view:
+        recorder = live_host.live_view(view.id)
         view["now"].set(text="Running")
         watch = view.changed()
         assert not watch.done()
@@ -275,60 +216,44 @@ def test_unread_patch_is_not_hidden_by_an_owner_patch(monkeypatch):
 
 
 def test_removed_live_wait_methods_name_the_async_replacement(live_host):
-    with vis.views.open("Wait", [vis.ui.status("now", "Ready")]) as view:
+    with vis.View.open("Wait", *[vis.ui.status("now", "Ready")]) as view:
         with pytest.raises(AttributeError, match=r"asyncio\.wait\(\[view\.changed"):
             getattr(view, "sleep")  # noqa: B009
         with pytest.raises(TypeError, match=r"asyncio\.wait\(\[view\.changed"):
             view.events(timeout=1)
 
 
-def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch):
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    send = recorder.live
-    unwatch_sent = threading.Event()
-    release_unwatch = threading.Event()
-    unwatch_timed_out = threading.Event()
+def test_sdk_cancel_does_not_wait_for_unwatch(monkeypatch, live_host):
+    with vis.View.open("Wait", vis.ui.status("now", "Ready")) as view:
+        recorder = live_host.live_view(view.id)
+        send = recorder.live
+        unwatch_sent = threading.Event()
+        release = threading.Event()
+        timed_out = threading.Event()
 
-    def delayed_door(raw, listener=None):
-        if json.loads(raw).get("op") == "unwatch":
-            unwatch_sent.set()
-            if not release_unwatch.wait(2):
-                unwatch_timed_out.set()
-        return send(raw, listener)
+        def delayed_door(raw, listener=None):
+            if json.loads(raw).get("op") == "unwatch":
+                unwatch_sent.set()
+                if not release.wait(2):
+                    timed_out.set()
+            return send(raw, listener)
 
-    monkeypatch.setattr(recorder, "live", delayed_door)
-
-    async def exercise(view):
+        monkeypatch.setattr(recorder, "live", delayed_door)
         watch = view.changed()
-        watch.cancel()
-        assert watch.cancelled()
-        # Let the event loop release the door. A synchronous cancellation would
-        # hold this thread until the door's timeout instead.
-        assert await asyncio.to_thread(unwatch_sent.wait, 1)
-        assert not unwatch_timed_out.is_set()
-        release_unwatch.set()
-        done, pending = await asyncio.wait([watch], timeout=0)
-        assert (done, pending) == ({watch}, set())
-
-    with vis.views.open("Wait", [vis.ui.status("now", "Ready")]) as view:
-        # A second wait timeout guards the test while the fake door is blocked.
-        async def check():
-            async with asyncio.timeout(1):
-                await exercise(view)
-
         try:
-            asyncio.run(check())
+            assert watch.cancel()
+            assert watch.cancelled()
+            assert unwatch_sent.wait(1)
+            assert not timed_out.is_set()
         finally:
-            release_unwatch.set()
+            release.set()
 
 
-def test_closed_watch_updates_interrupted_before_the_next_read(monkeypatch):
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
-    with vis.views.open(
-        "Wait", [vis.ui.status("now", "Ready")], flush_ms=60_000
+def test_closed_watch_updates_interrupted_before_the_next_read(live_host):
+    with vis.View.open(
+        "Wait", *[vis.ui.status("now", "Ready")], flush_ms=60_000
     ) as view:
+        recorder = live_host.live_view(view.id)
         assert view.is_interrupted is False
         watch = view.changed()
         recorder.close(reason="interrupted")

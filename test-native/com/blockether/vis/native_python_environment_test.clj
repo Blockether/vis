@@ -251,16 +251,14 @@
           (str
             "# /// script\n# dependencies = []\n# [tool.vis]\n"
             "# project = '../../project'\n# ///\n" "import os, sys\n"
-            "import blockether.vis.extension as vis\n"
+            "from blockether import vis\n"
             ;; All extensions of a session share one worker, so a module that a shared
             ;; hook imported first stays. The project's own paths must still come first.
             "def at(tail):\n"
             "    return next(i for i, p in enumerate(sys.path) if p.endswith(tail))\n"
             "assert at(os.sep + 'project' + os.sep + 'editable-code') < at(os.sep + 'shared'), sys.path\n"
             "import vis_cli_fixture\nassert vis_cli_fixture.VALUE == 42\n"
-            "vis.extension.register(vis.Extension(\n"
-            "    name='native-project-isolated',\n"
-            "    description='Verified project environment and bundled SDK'))\n"))
+            "ext = vis.Extension(name='native-project-isolated', description='Verified project environment and bundled SDK')\n"))
         (let [lock-before
               (slurp (io/file project "uv.lock"))
 

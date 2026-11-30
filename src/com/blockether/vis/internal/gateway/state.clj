@@ -11160,7 +11160,7 @@
     (when-not held? (append-event! sid "notification" notice {:store? false}))))
 
 (defn- broadcast-notification!
-  "Send one `vis.notice`. A global notice goes live to every open session with one
+  "Send one `vis.notify`. A global notice goes live to every open session with one
    `notice_id`, so a client that shows several sessions keeps one toast. A session notice
    goes to the clients of its session, or waits until a client opens it. The replay ring
    and a reconnect never show a notice again."

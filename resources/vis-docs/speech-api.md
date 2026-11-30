@@ -23,9 +23,8 @@ To learn what each engine does and how to record a good voice, read [Speech and 
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as in [Connect to a gateway and run a
-task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client` and its
-`speech` property.
+Connect with `Client.gateway()` as in [Connect to a gateway and run a
+task](python-sdk.md#connect-to-a-gateway-and-run-a-task). Run the examples inside the client context.
 
 </div>
 
@@ -48,13 +47,13 @@ request and returns its answer.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| List the voices | `client.speech.voices.list(engine)` | `client.routes.get_speech_voices(query=...)` |
-| Add a voice | `client.speech.voices.create(recording, name, ...)` | `client.routes.post_speech_voices(content=..., query=...)` |
-| Change a voice | `client.speech.voices.update(voice_id, ...)` | `client.routes.patch_speech_voice(voice_id, body=...)` |
-| Remove a voice | `client.speech.voices.delete(voice_id)` | `client.routes.delete_speech_voice(voice_id)` |
-| Speak text | `client.speech.speak(text, ...)` | `client.routes.post_speech(body=...)`, `client.routes.get_speech_job(job_id)`, `client.routes.get_speech_job_audio(job_id)` |
-| Transcribe audio | `client.speech.transcribe(audio, ...)` | `client.routes.post_voice(content=...)`, `client.routes.get_voice_job(job_id)` |
-| Prepare an engine | `client.speech.model(engine, prepare=True)` | `client.routes.post_speech_model(query=...)` |
+| List the voices | `Voice.list()` | `client.routes.get_speech_voices(query=...)` |
+| Add a voice | `Voice.create(recording, name, ...)` | `client.routes.post_speech_voices(content=..., query=...)` |
+| Change a voice | `Voice.get(voice_id).update(...)` | `client.routes.patch_speech_voice(voice_id, body=...)` |
+| Remove a voice | `Voice.get(voice_id).delete()` | `client.routes.delete_speech_voice(voice_id)` |
+| Speak text | `speech.speak(text, ...)` | `client.routes.post_speech(body=...)`, `client.routes.get_speech_job(job_id)`, `client.routes.get_speech_job_audio(job_id)` |
+| Transcribe audio | `speech.transcribe(audio, ...)` | `client.routes.post_voice(content=...)`, `client.routes.get_voice_job(job_id)` |
+| Prepare an engine | `speech.model(engine, prepare=True)` | `client.routes.post_speech_model(query=...)` |
 
 </div>
 
@@ -79,14 +78,16 @@ Each route takes an optional `engine` query parameter, for example `?engine=pock
 <div data-variant="python">
 
 ```python
-audio = client.speech.speak(
+from blockether.vis import Voice, speech
+
+audio = speech.speak(
     "The Great Wall is not one wall.", voice="emma", engine="vibevoice-local", seed=7
 )
 audio.save("out/line.wav")
 ```
 
 The call returns a `SpeechAudio` record with the `content` bytes and their `media_type`. The same
-`seed` gives the same take again. The call raises `VisTimeout` after `timeout` seconds.
+`seed` gives the same take again. The call raises `errors.VisTimeout` after `timeout` seconds.
 
 </div>
 
@@ -108,7 +109,7 @@ Short text gets status 200 and the audio. Longer text gets status 202 and a job.
 <div data-variant="python">
 
 ```python
-for voice in client.speech.voices.list("pocket-tts-local"):
+for voice in Voice.list():
     print(voice.id, voice.label, voice.language, voice.is_imported)
 ```
 
@@ -132,13 +133,13 @@ The answer has the `engine` and its `voices`. A voice that you added has `is_imp
 <div data-variant="python">
 
 ```python
-voice = client.speech.voices.create(
+voice = Voice.create(
     "recordings/anna.wav", "Anna", language="en", transcript="Hello, this is Anna."
 )
 print(voice.id)
 ```
 
-The recording is a path or bytes. A recording that the engine cannot use raises `GatewayError` with
+The recording is a path or bytes. A recording that the engine cannot use raises `errors.GatewayError` with
 status 400. If a voice has the same ID, the call replaces the voice and its audio.
 
 </div>
@@ -160,11 +161,11 @@ has the new `voice`. A recording that the engine cannot use gets status 400.
 <div data-variant="python">
 
 ```python
-voice = client.speech.voices.update("anna", name="Anna (studio)", transcript=None)
+voice = Voice.get("anna").update(name="Anna (studio)")
 ```
 
 An argument that you omit keeps its value. `None` or an empty string removes the value. The ID
-stays the same. A voice that you did not add raises `GatewayError` with status 404.
+stays the same. A voice that you did not add raises `errors.GatewayError` with status 404.
 
 </div>
 
@@ -185,7 +186,7 @@ removes it. A voice that you did not add gets status 404.
 <div data-variant="python">
 
 ```python
-removed = client.speech.voices.delete("anna")
+removed = Voice.get("anna").delete()
 ```
 
 The call returns false when the engine has no voice with this ID.
@@ -207,7 +208,7 @@ A voice that does not exist gets status 404.
 <div data-variant="python">
 
 ```python
-transcript = client.speech.transcribe("out/line.wav", engine="parakeet-local")
+transcript = speech.transcribe("out/line.wav", engine="parakeet-local")
 print(transcript.text)
 ```
 
@@ -232,16 +233,16 @@ The answer has status 202 and a job. Read the job with `GET /v1/voice/jobs/{job_
 <div data-variant="python">
 
 ```python
-from blockether.vis import extension as vis
+from blockether.vis import speech
 
 
 class Narrator:
     def say(self, text: str, path: str) -> str:
         """Speak `text` and save the audio at `path`."""
-        return str(vis.speech.speak(text, voice="emma").save(path))
+        return str(speech.speak(text, voice="emma").save(path))
 ```
 
-`vis.speech` has the same methods as `client.speech`. Add, change, or remove voices only while a
+The `speech` module works in a script and in an extension. Add, change, or remove voices only while a
 tool call runs. Background work of an extension can list voices, speak, and transcribe.
 A call that speaks, transcribes, prepares a model, or changes a voice needs a bound session.
 Without one, the host refuses it.
@@ -250,9 +251,17 @@ Without one, the host refuses it.
 
 <div data-variant="http">
 
-An extension uses the Python `vis.speech` object.
+An extension uses the Python `speech` module.
 
 </div>
+
+## Follow a speech job
+
+Use `speech.events(job_id)` to track a speech job. Use `speech.transcription_events(job_id)`
+for a transcription job. Use `Voice.sample` to read the audio of a voice. `Voice.get` looks up a voice by ID.
+`Voice.list`, `Voice.create`, `Voice.update`, and `Voice.delete` manage voices.
+
+For async code, use `await aio.speech.speak(...)` or read `aio.speech.events(...)` with `async for`.
 
 ## See also
 

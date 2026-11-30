@@ -2742,8 +2742,7 @@
 (defonce ^:private save-due (atom false))
 
 (defonce ^:private ended-owned
-  ;; View id -> session id of each owned view that closed in this process, so a
-  ;; late push still reads its verdict. An owned view has no ambient session.
+  ;; Keep the owner and session so a late request can read its verdict.
   (atom {}))
 
 (defn- owned-pictures
@@ -4029,7 +4028,7 @@
                (notify-change-watches! entry)
                (.notifyAll ^Object cell)
                (when (or (:owned-key entry) (:is-app entry))
-                 (swap! ended-owned assoc view-id (:session-id entry)))
+                 (swap! ended-owned assoc view-id (select-keys @cell [:session-id :extension])))
                (when (:owned-key entry) (save-owned-soon!))
                (publish! (:channel-ids entry)
                          (lifecycle-event :view/close entry {:result artifact-result}))
@@ -5518,6 +5517,73 @@
              :msg "Human-input request refused: this session may not ask the person"})
   {:is-submitted false :reason "undeliverable" :request-id (:id entry)})
 
+(defn- open-input!
+  [request]
+  (let [entry
+        (assoc (normalize-request request)
+          :kind :input
+          :promise (promise)
+          :created-at (util/now-ms))
+
+        request-id
+        (:id entry)]
+
+    (when-not (trimmed (:session-id entry))
+      (invalid-request! (str "request " request-id
+                             " names no session — set :session-id, or raise it "
+                             "from an extension environment that carries one")))
+    (if-not (may-ask? (:session-id entry))
+      (deliver (:promise entry) (refused entry))
+      (do
+        ;; One step: two calls with the same id never share a registry entry.
+        (when (contains? (first (swap-vals!
+                                  pending
+                                  #(if (contains? % request-id) % (assoc % request-id entry))))
+                         request-id)
+          (invalid-request! (str "request id " request-id " is already pending")))
+        (tel/log! {:level :debug
+                   :id ::request-opened
+                   :data {:request-id request-id
+                          :fields (mapv :id (input-fields (:nodes entry)))
+                          :timeout-ms (:timeout-ms entry)}
+                   :msg "Human-input request opened"})
+        (if (zero? (long (publish!
+                           (:channel-ids entry)
+                           (lifecycle-event :view/open entry {:view (request->view entry)}))))
+          (do (tel/log! {:level :error
+                         :id ::request-undeliverable
+                         :data {:request-id request-id
+                                :title (:title entry)
+                                :channel-ids (:channel-ids entry)
+                                :session-id (:session-id entry)}
+                         :msg (str "Human-input request reached no channel — nothing is mounted on "
+                                   (pr-str (:channel-ids entry))
+                                   ", so no dialog can be drawn and nobody can answer")})
+              (settle! request-id
+                       {:is-submitted false :reason "undeliverable" :request-id request-id})
+              ;; `settle!` delivered, unless a racing submit! got there first.
+              nil)
+          nil)))
+    entry))
+
+(defn start-input!
+  "Open an input form and return a receipt that can be read without blocking."
+  [request]
+  (let [{:keys [id timeout-ms] signal :promise :as entry} (open-input! (spec<-json request))]
+    (when (and (not (realized? signal)) (not (indefinite-timeout? timeout-ms)))
+      (.schedule ^ScheduledExecutorService @owned-saver
+                 ^Runnable (fn []
+                             (when (identical? signal (:promise (get @pending id)))
+                               (force-cancel! id "timeout")))
+                 (long timeout-ms) TimeUnit/MILLISECONDS))
+    (select-keys entry [:id :promise])))
+
+(defn stop-input!
+  "End a gateway-owned form when its caller leaves."
+  [{:keys [id] signal :promise}]
+  (when (identical? signal (:promise (get @pending id)))
+    (force-cancel! id "interrupted")))
+
 (defn request!
   "Ask the operator for typed values and BLOCK until they answer.
 
@@ -5567,80 +5633,23 @@
    to go, so only a surface mounted in this very process could ever answer it.
    That is refused here, before anything blocks."
   [request]
-  (let [entry
-        (assoc (normalize-request request)
-          :kind :input
-          :promise (promise)
-          :created-at (util/now-ms))
-
-        request-id
-        (:id entry)]
-
-    (when-not (trimmed (:session-id entry))
-      (invalid-request! (str "request " request-id
-                             " names no session — set :session-id, or raise it "
-                             "from an extension environment that carries one")))
-    (if-not (may-ask? (:session-id entry))
-      (refused entry)
-      (do
-        ;; One step: two calls with the same id never share a registry entry.
-        (when (contains? (first (swap-vals!
-                                  pending
-                                  #(if (contains? % request-id) % (assoc % request-id entry))))
-                         request-id)
-          (invalid-request! (str "request id " request-id " is already pending")))
-        (tel/log! {:level :debug
-                   :id ::request-opened
-                   :data {:request-id request-id
-                          :fields (mapv :id (input-fields (:nodes entry)))
-                          :timeout-ms (:timeout-ms entry)}
-                   :msg "Human-input request opened"})
-        (if (zero? (long (publish!
-                           (:channel-ids entry)
-                           (lifecycle-event :view/open entry {:view (request->view entry)}))))
-          (do (tel/log! {:level :error
-                         :id ::request-undeliverable
-                         :data {:request-id request-id
-                                :title (:title entry)
-                                :channel-ids (:channel-ids entry)
-                                :session-id (:session-id entry)}
-                         :msg (str "Human-input request reached no channel — nothing is mounted on "
-                                   (pr-str (:channel-ids entry))
-                                   ", so no dialog can be drawn and nobody can answer")})
-              (settle! request-id
-                       {:is-submitted false :reason "undeliverable" :request-id request-id})
-              ;; `settle!` delivered, unless a racing submit! got there first.
-              @(:promise entry))
-          (let [timeout-ms
-                (:timeout-ms entry)
-
-                result
-                ;; Waiting on a human is NOT wall-clock work an enclosing timeout may
-                ;; bill: park the Python evaluation watchdog for as long as the operator
-                ;; wall kills the thread at `Timeout` with the dialog still up.
-                (rt/park-blocking-wall (fn []
-                                         (try (if (indefinite-timeout? timeout-ms)
-                                                ;; No deadline at all: only an answer, a cancel or an
-                                                ;; interrupt gets this thread back.
-                                                @(:promise entry)
-                                                (deref (:promise entry) timeout-ms ::timeout))
-                                              (catch Throwable t
-                                                ;; Interrupt/cancel of the surrounding turn: release the entry
-                                                ;; and close the dialog, never leave a zombie pending request.
-                                                (force-cancel! request-id "interrupted")
-                                                (throw t)))))]
-
-            (if (identical? ::timeout result)
-              (do (tel/log!
-                    {:level :warn
-                     :id ::request-timed-out
+  (let [{request-id :id :keys [timeout-ms] signal :promise :as entry} (open-input! request)
+        result (rt/park-blocking-wall
+                 (fn []
+                   (try (if (indefinite-timeout? timeout-ms)
+                          @signal
+                          (deref signal timeout-ms ::timeout))
+                        (catch Throwable t
+                          (stop-input! entry)
+                          (throw t)))))]
+    (if (identical? ::timeout result)
+      (do (tel/log! {:level :warn :id ::request-timed-out
                      :data {:request-id request-id :title (:title entry) :timeout-ms timeout-ms}
                      :msg "Human-input request timed out — nobody answered, resuming without one"})
-                  (settle! request-id
-                           {:is-submitted false :reason "timeout" :request-id request-id})
-                  ;; `settle!` delivered, or a submit! that won the race already did.
-                  @(:promise entry))
-              result)))))))
+          (when (identical? signal (:promise (get @pending request-id)))
+            (force-cancel! request-id "timeout"))
+          @signal)
+      result)))
 
 ;; Strings-only boundary — what a Python extension actually calls
 
@@ -5761,7 +5770,7 @@
 
         sid
         (cond closed (:session-id closed)
-              (contains? @ended-owned view-id) (get @ended-owned view-id)
+              (contains? @ended-owned view-id) (get-in @ended-owned [view-id :session-id])
               :else (ambient-session-id))
 
         result
@@ -5815,7 +5824,7 @@
   [view-id]
   (when-not (or (contains? @pending view-id) (contains? @closed-apps view-id))
     (let [sid
-          (or (get @ended-owned view-id) (ambient-session-id))
+          (or (get-in @ended-owned [view-id :session-id]) (ambient-session-id))
 
           own
           (when sid (sink/view-file sid view-id))
@@ -5826,6 +5835,13 @@
       (when file
         (let [dir (.getName (.getParentFile ^java.io.File file))]
           (restore-app! (when-not (= sink/machine-dir dir) dir) view-id))))))
+
+(defn owned-live-in?
+  "True when `owner` drives this view in session `sid`, including after close."
+  [sid owner view-id]
+  (recorded-app! view-id)
+  (let [view (or (live-view view-id) (get @closed-apps view-id) (get @ended-owned view-id))]
+    (and view (= sid (:session-id view)) (= owner (:extension view)))))
 
 (defn- owned-app
   "App `view-id` that the current owner drives, open or closed. nil for a view
@@ -6026,7 +6042,13 @@
           (let [cell (:view entry)]
             (locking cell
               (if (live-entry view-id)
-                (let [patched (patch-live! view-id (spec<-json (get opts "patch")))]
+                (let [patch (if-let [nodes (get opts "nodes")]
+                              {"ops" (into (mapv (fn [{:keys [id]}] {"op" "remove-node" "node_id" id})
+                                             (:nodes @cell))
+                                      (map (fn [node] {"op" "add-node" "node_spec" node}))
+                                      nodes)}
+                              (get opts "patch"))
+                      patched (patch-live! view-id (spec<-json patch))]
                   ;; Validators follow the node tree: a patch declares new ones.
                   (declare-validators! view-id ids (:nodes patched))
                   {:view-id view-id :is-open true :seq (:seq patched)})

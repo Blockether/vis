@@ -7,7 +7,7 @@
 # filesystem roots raises the normal sandbox error.
 #
 # The five verbs are the verbs of the SDK (`_attachment_verbs` in
-# `blockether/vis/extension.py`), bound to the bridges of this sandbox. This file
+# `blockether.vis._attachments`), bound to the bridges of this sandbox. This file
 # owns only what an extension does not have: the preview that a block prints.
 
 
@@ -16,10 +16,14 @@ def __vis_install_attach__():
     import types as _types
 
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
-    # which `vis.attachments.create` of an extension also uses. This shim gives it the host
+    # which `Attachment.publish` of an extension also uses. This shim gives it the host
     # doors of this session, prints the transcript fence of a stored artifact and
     # holds the `doc()` pages.
-    __vis_sdk = _importlib.import_module("blockether.vis.extension")
+    from blockether.vis import _binding, errors
+    from blockether.vis._attachments import _attachment_verbs, _app_media_type
+    from blockether.vis._backend.host import HostBackend
+    from blockether.vis._entities.view import View, _strip_validators
+    from blockether.vis._wire import to_wire
 
     def __vis_human_bytes(n):
         n = float(n)
@@ -213,7 +217,7 @@ def __vis_install_attach__():
         show_attachment=__vis_bridge("__vis_reinspect_attachment__", "show_attachment"),
     )
 
-    __vis_app_door = __vis_bridge("__vis_live_app__", "attach")
+    _app_door = __vis_bridge("__vis_live_app__", "attach")
     __vis_app_start_watch = __vis_bridge("__vis_live_app_changed__", "attach")
 
     from weakref import WeakValueDictionary
@@ -226,12 +230,12 @@ def __vis_install_attach__():
             return None
         ready = reply["readiness"]
         if ready == "closed" and view is not None:
-            view._change_ready(ready, reply.get("result"))
+            view._watch_ready(reply)
         return ready
 
     globals()["__vis_view_ready__"] = __vis_view_ready
 
-    def __vis_app_changed(view, envelope):
+    def _app_changed(view, envelope):
         import json
 
         task = __vis_task_handle__(
@@ -244,14 +248,62 @@ def __vis_install_attach__():
 
             async def judge():
                 while not task.done():
-                    view._pull_validations()
+                    view._judge_pending()
                     await _importlib.import_module("asyncio").sleep(0.02)
 
             poller = loop.create_task(judge())
             task.add_done_callback(lambda _: poller.cancel())
         return task
 
-    __vis_app_door.changed = __vis_app_changed
+    class _SandboxApps(HostBackend):
+        def call(self, op, args, binding):
+            return json.loads(_app_door(self._view_request(op, args, binding)))
+
+    import json
+
+    backend = _SandboxApps(None)
+    binding = _binding.Binding(backend, "sync", session_id="sandbox")
+
+    class _SandboxView(View):
+        def changed(self):
+            try:
+                self.flush()
+            except errors.ViewClosed:
+                pass
+            return _app_changed(self, {
+                "op": "watch", "view_id": self.id,
+                "after": self._cursor, "after_seq": self._watch_seq,
+            })
+
+        def _judge_pending(self):
+            answer = json.loads(_app_door(json.dumps({
+                "op": "events", "view_id": self.id, "after": self._cursor,
+                "timeout_ms": 0, "validation_only": True,
+            })))
+            for event in answer.get("events", ()):
+                if event.get("type") == "validate":
+                    self._judge(event)
+
+    def __vis_open_app(source):
+        if source.get("media_type") == _app_media_type():
+            view_id = str(source.get("view_id") or "").strip()
+            if not view_id:
+                raise ValueError("this app attachment row has no view_id")
+            envelope = {"op": "state", "view_id": view_id}
+            validators = {}
+            flush_ms = None
+        else:
+            view = dict(source)
+            flush_ms = view.pop("flush_ms", None)
+            view["nodes"], validators = _strip_validators(view["nodes"])
+            envelope = {"op": "open", "view": to_wire(view), "validators": list(validators)}
+        raw = json.loads(_app_door(json.dumps(envelope)))
+        handle = _SandboxView._from_wire({
+            "view_id": envelope.get("view_id"), "session_id": binding.session_id,
+            "placement": "attachment", "_flush_ms": flush_ms, **raw,
+        }, binding)
+        handle._validators = validators
+        return handle
 
     (
         attach,
@@ -259,10 +311,10 @@ def __vis_install_attach__():
         get_attachment,
         read_attachment,
         show_attachment,
-    ) = __vis_sdk._attachment_verbs(
+    ) = _attachment_verbs(
         lambda: __vis_door,
         present=__vis_present,
-        app_door=__vis_app_door,
+        open_app=__vis_open_app,
     )
 
     # ONE page per callable, in the shape every documented Vis verb wears: the
@@ -329,13 +381,13 @@ def __vis_install_attach__():
             "artifact in a reply, write [label](attachment://<id>) with that id. People "
             "click the link to open it. A sandbox: or /mnt/data link opens nothing."
             "\n\nAPPS: attach(ui.app(title, *nodes)) opens an app, after "
-            "`from blockether.vis.extension import ui`. An app is a live view that "
+            "`from blockether.vis import ui`. An app is a live view that "
             "stays in this session. It uses the same ui components, plus ui.diff and "
             "ui.thread. ui.scene(node_id, width, height, objects=[ui.scene.object(...)]) "
             "draws a 3D world from shapes, places and colors. "
             "ui.canvas(node_id, [ui.canvas.card(card_id, title, after=[...])]) draws "
             "a board with arrows that people can pan and zoom. People save drafts and "
-            "send comments in the TUI and the Companion app.\n\nattach returns a LiveAttachment handle. Its submissions() "
+            "send comments in the TUI and the Companion app.\n\nattach returns a View handle. Its submissions() "
             "reads the Send receipts, and reply(node_id, body, thread_id=, anchor=, item_id=, "
             "submission_id=) answers them. set_status(submission_id, status) moves a "
             "receipt, and archive() or close() ends the app. A Send reaches this "

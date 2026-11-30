@@ -1,70 +1,76 @@
-"""`vis.sessions.inspect` and `vis.sessions.list` use the canonical host session reads."""
+"""Session inspection preserves the gateway record and request options."""
 
-from __future__ import annotations
+from urllib.parse import parse_qs, urlsplit
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _outside
+from blockether.vis import Client, Session, errors, testing
+from test_client import compatible, endpoint
 
 
-def test_answers_the_host_read_as_one_string_keyed_dict(monkeypatch):
-    targets = []
+def test_answers_the_host_read_as_one_string_keyed_dict():
+    requests = []
     data = {
         "session": {"id": "6fccb4a2-bf20-448c-ac4f-9d170983c0f3"},
         "transcript": {"turns": [{"position": 1, "user_request": "Fix the typo."}]},
     }
 
-    def read_session(target):
-        targets.append(target)
-        return data
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        url = urlsplit(path)
+        if url.path.endswith("/inspect"):
+            requests.append((url.path, parse_qs(url.query)))
+            return 200, data
+        return 200, {"id": data["session"]["id"]}
 
-    monkeypatch.setattr(vis._host, "read_session", read_session)
-    assert vis.sessions.inspect() == data
-    assert vis.sessions.inspect("vis_session_id#6fccb4a2") == data
-    vis.sessions.inspect(
-        view="blocks", turn=2, iteration=4, block=1, offset=2, limit=3, search="typo"
-    )
-    assert [options["target"] for options in targets[:2]] == [
-        None,
-        "vis_session_id#6fccb4a2",
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        session = Session.get(data["session"]["id"])
+        assert session.inspect() == data
+        session.inspect(
+            view="blocks",
+            turn=2,
+            iteration=4,
+            block=1,
+            offset=2,
+            limit=3,
+            search="typo",
+        )
+    route = f"/v1/sessions/{data['session']['id']}/inspect"
+    assert requests == [
+        (route, {"view": ["index"]}),
+        (
+            route,
+            {
+                "view": ["blocks"],
+                "turn": ["2"],
+                "iteration": ["4"],
+                "block": ["1"],
+                "offset": ["2"],
+                "limit": ["3"],
+                "search": ["typo"],
+            },
+        ),
     ]
-    assert targets[2] == {
-        "target": None,
-        "view": "blocks",
-        "turn": 2,
-        "iteration": 4,
-        "block": 1,
-        "offset": 2,
-        "limit": 3,
-        "search": "typo",
-    }
 
 
-@pytest.mark.parametrize(
-    "call, message",
-    [
-        (vis.sessions.inspect, "vis.sessions.inspect needs a bound Vis session"),
-    ],
-)
-def test_refuses_outside_a_vis_session(call, message):
-    with pytest.raises(_outside.Refused, match=message):
-        call()
+def test_refuses_outside_a_vis_session():
+    with testing.LocalBackend().bind(), pytest.raises(errors.NoSession):
+        Session.current().inspect()
 
 
-@pytest.mark.parametrize(
-    "answer, status",
-    [
-        ({"session": None}, 404),
-        ({"session": {"id": "S"}, "error": "Unknown session selector: x"}, 400),
-    ],
-)
-def test_refuses_what_the_gateway_route_refuses(monkeypatch, answer, status):
-    # The host read gave an unknown session or a bad selector as a normal answer,
-    # while `GET /v1/sessions/:sid/inspect` refuses both.
-    from blockether.vis.engine import GatewayError
+@pytest.mark.parametrize("status", [404, 400])
+def test_refuses_what_the_gateway_route_refuses(status):
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        if urlsplit(path).path.endswith("/inspect"):
+            return status, {
+                "error": {"code": "bad-selector", "message": "Unknown selector"}
+            }
+        return 200, {"id": "S"}
 
-    monkeypatch.setattr(vis._host, "read_session", lambda options: answer)
-    monkeypatch.setattr(vis, "_LAYER", [])
-    with pytest.raises(GatewayError) as refused:
-        vis.sessions.inspect("S")
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        session = Session.get("S")
+        with pytest.raises(errors.GatewayError) as refused:
+            session.inspect()
     assert refused.value.status == status

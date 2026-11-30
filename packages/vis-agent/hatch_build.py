@@ -38,7 +38,7 @@ class ContractResources(BuildHookInterface):
         written = Path(tempfile.mkdtemp(prefix="vis-sdk-tag-")) / "release-tag"
         written.write_text(f"{tag}\n", encoding="utf-8")
         destination = (
-            "blockether/vis/engine/release-tag"
+            "blockether/vis/release-tag"
             if self.target_name == "wheel"
             else "release-tag"
         )

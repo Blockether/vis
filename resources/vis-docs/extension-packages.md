@@ -244,7 +244,7 @@ an error that names both files.
 
 Each extension also gets its own project root, the nearest directory above its file that holds a
 `.vis` directory. In the example, that directory is `repositories/<name>`. Extension code reads it
-with [`vis.ctx.project.root()`](extension-api.md#project-root). So the same file works in the workspace
+with [`context.project_root()`](extension-api.md#project-root). So the same file works in the workspace
 and in a session that opens the repository directly.
 
 When a nested extension is active, the project rules of the session list the `AGENTS.md` or
@@ -544,14 +544,14 @@ A failed `/reload` shows the affected files and causes in chat. The report stays
 and enters the next model request, so the agent can repair the extension. Current failures stay in the context of the agent
 until recovery.
 
-`vis.state` survives a reload and a restart. A failed reload keeps the last working code,
+`state` survives a reload and a restart. A failed reload keeps the last working code,
 contracts, docs, and package skills. It marks them stale with the failure reason and the loaded and
 requested source fingerprints. The reload result, `vis-agent doctor`, and the assistant context
 show them. Read [Old code or documentation after an
 edit](extension-troubleshooting.md#old-code-or-documentation-after-an-edit).
 
 Vis runs admitted copies of entries and declared source roots. A write beside those files changes a
-private copy, not durable project data, so use `vis.state` for persistence. An editable project
+private copy, not durable project data, so use `state` for persistence. An editable project
 imports its live checkout. A reload does not replace the running gateway binary or its startup
 environment, and it does not reload native libraries.
 
@@ -696,24 +696,18 @@ project/
 # [tool.vis]
 # source_paths = ["../../einmal/src"]
 # ///
-import blockether.vis.extension as vis
+from blockether.vis import Extension, activity
 from einmal import status
 
 def status_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation("Check integration status", f"Status: {result[:160]}")
+    return activity.ActivityPresentation("Check integration status", f"Status: {result[:160]}")
 
 
-vis.extension.register(vis.Extension(
-    name="einmal",
-    description="Company tools.",
-    alias="einmal",
-    symbols=[vis.Symbol(
-        status, activity=vis.Activity(
-            label="Check integration status", show_start=False, render=status_activity
-        )
-    )],
+ext = Extension("einmal", description="Company tools.", alias="einmal")
+ext.tool(status, activity=activity.Activity(
+    label="Check integration status", show_start=False, render=status_activity
 ))
 ```
 

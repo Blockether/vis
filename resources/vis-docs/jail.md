@@ -48,10 +48,9 @@ processes.
 | `py3` | CPython filesystem, process, and socket guards while the jail is enabled. HTTP then uses the gateway policy |
 | Python extension code and its ordinary `subprocess` calls | Trusted host code, outside the session jail |
 
-A trusted extension can start a jailed child with `vis.shells.start_jailed(...)`. That call reads the
-merged configuration at each spawn. The `allow_read_write` and `unix_connect` options give the child exact paths in addition to the session roots. An extension
-declares its fixed toolchain paths, such as a JDK or a package cache, as `vis.Grant` values. Vis
-gives those paths only to the jailed children of that extension. Read [Toolchain
+A trusted extension can start a jailed child with `Shell(command, is_jailed=True)`. Vis reads the
+merged configuration at each spawn. Use `ext.grant(...)` to grant access to fixed toolchain paths,
+such as a JDK or a package cache. Vis gives those paths only to the jailed children of that extension. Read [Toolchain
 grants](extension-api.md#toolchain-grants) in the Extension API.
 
 Project extension files are executable plugins. Review them as you review build scripts.

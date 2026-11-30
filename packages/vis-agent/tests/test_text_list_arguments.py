@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
-import blockether.vis.extension as vis
+from blockether.vis._symbols import _call_arguments
 
 
 class Tools:
@@ -23,7 +23,7 @@ class Tools:
 
 
 def rebuilt(fn, *args, **kwargs):
-    return vis._call_arguments(fn, list(args), kwargs)
+    return _call_arguments(fn, list(args), kwargs)
 
 
 def test_bare_string_for_a_string_sequence_is_one_item():

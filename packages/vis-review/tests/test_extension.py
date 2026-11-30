@@ -5,8 +5,8 @@ import os
 import time
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 from vis_lang_interface.tree import walked
 
 from vis_review.recorder import Recorder
@@ -14,7 +14,7 @@ from vis_review.recorder import Recorder
 _SPEC = importlib.util.spec_from_file_location(
     "vis_review_door", Path(__file__).resolve().parents[1] / "extension.py"
 )
-# The extension registers itself once per process.
+# The module makes one extension declaration.
 DOOR = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(DOOR)
 
@@ -37,7 +37,7 @@ def door(tmp_path, monkeypatch):
     (root / "base.py").write_text("b\n")
     monkeypatch.setattr(module, "RECORDER", Recorder(tmp_path / "base", files=walked))
     monkeypatch.setattr(module, "_KEYS", {})
-    monkeypatch.setattr(vis.ctx.workspace, "root", lambda: root)
+    monkeypatch.setattr(vis.context, "workspace_root", lambda: root)
     opened = []
 
     class App:
@@ -67,7 +67,7 @@ def door(tmp_path, monkeypatch):
 
 def step(door, monkeypatch, session_id, record, rel=None):
     """One block of `session_id` and its after hook."""
-    monkeypatch.setitem(vis.__dict__, "session", Session(session_id, record))
+    monkeypatch.setattr(vis.Session, "current", lambda: Session(session_id, record))
     start = time.time()
     if rel:
         path = door.root / rel
@@ -138,14 +138,14 @@ def test_a_session_of_the_ai_review_records_nothing(door, monkeypatch):
 
 
 def test_a_subagent_does_not_open_a_review_app_that_it_saved_before(door, monkeypatch):
-    monkeypatch.setitem(vis.__dict__, "session", Session("S", SUBAGENT))
+    monkeypatch.setattr(vis.Session, "current", lambda: Session("S", SUBAGENT))
     door.open_review({"session_id": "S", "key": "review"})
     door.reopen({"session_id": "S", "key": "review"})
     assert door.opened == []
 
 
 def test_auto_open_leaves_a_newer_edit_for_the_next_hook(door, monkeypatch):
-    monkeypatch.setitem(vis.__dict__, "session", Session("L", LEADER))
+    monkeypatch.setattr(vis.Session, "current", lambda: Session("L", LEADER))
     path = door.root / "base.py"
     os.utime(path, (11, 11))
     door.after_step({"session_id": "L", "started_at": 1, "ended_at": 2})

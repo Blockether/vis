@@ -5,7 +5,7 @@ makes at each start. Its model provider is the broker of this worker, so the gat
 never holds a provider key. Its environment has no AWS credentials.
 
 The worker calls the gateway with the Vis SDK: `Gateway.client` gives the
-`GatewayClient` of the calling thread. Two routes are not in the SDK, because they are
+`Client` of the calling thread. Two routes are not in the SDK, because they are
 not for an application: the health check and the drain. `Gateway.call` is for them.
 The relay sends the calls of the browser to the gateway as they are (see `vis/relay.py`).
 """
@@ -21,7 +21,8 @@ import threading
 import time
 from typing import Any
 
-from blockether.vis.engine import GatewayClient, GatewayError
+from blockether.vis import Client
+from blockether.vis.errors import GatewayError
 
 from durable import shards
 from durable.helpers import log, private, write_secret
@@ -141,7 +142,7 @@ class Gateway:
 
     # -- the two ways to call the gateway -----------------------------------------
 
-    def client(self) -> GatewayClient:
+    def client(self) -> Client:
         """Return the SDK client of the calling thread.
 
         A client takes a lease in the gateway only for a live app, so it needs no
@@ -149,7 +150,7 @@ class Gateway:
         """
         found = getattr(self._clients, "client", None)
         if found is None:
-            found = self._clients.client = GatewayClient(GATEWAY_URL, token=self.token)
+            found = self._clients.client = Client.gateway(GATEWAY_URL, token=self.token, name="durable")
         return found
 
     def headers(self) -> dict[str, str]:
@@ -195,11 +196,11 @@ class Gateway:
         rows: dict[str, dict[str, Any]] = {}
         query = {"limit": 200, "archived": "include", **query}
         while True:
-            page = self.client().sessions.list(**query)
+            page = self.client().routes.get_sessions(query=query)
             rows.update((row["id"], row) for row in (page.get("sessions") or []) + (page.get("awaiting") or []))
             if not page.get("has_more") or not page.get("next_cursor"):
                 return list(rows.values())
-            query["after"] = page["next_cursor"]
+            query["cursor"] = page["next_cursor"]
 
     def publish(self, shard: str, is_full: bool = True) -> None:
         """Record the shard and the list row of each session that the gateway got. `is_full` also records the texts.
@@ -270,7 +271,7 @@ class Gateway:
         end, first = None, max(0, known - 1)
         while end is None or end > first:
             window = {} if end is None else {"offset": max(first, end - TEXT_TURNS), "limit": end - max(first, end - TEXT_TURNS)}
-            page = self.client().get_session_transcript(session, query={"limit": TEXT_TURNS, "iteration_limit": TEXT_STEPS, **window})
+            page = self.client().routes.get_session_transcript(session, query={"limit": TEXT_TURNS, "iteration_limit": TEXT_STEPS, **window})
             if not page.get("turns"):
                 break
             found, end = page["turns"] + found, page.get("offset") or 0
@@ -314,7 +315,7 @@ class Gateway:
 
     def children(self, leader: str) -> list[str]:
         """Return the subagent sessions of a leader. The list of the sessions does not have them."""
-        turns = self.client().get_session_transcript(leader).get("turns") or []
+        turns = self.client().routes.get_session_transcript(leader).get("turns") or []
         return [agent["session_id"] for turn in turns for agent in turn.get("agents") or []]
 
     def roots(self) -> set[str]:
@@ -324,14 +325,14 @@ class Gateway:
     def soul(self, session: str) -> dict[str, Any] | None:
         """Return a session, or None when the gateway does not give it."""
         try:
-            return self.client().get_session(session)
+            return self.client().routes.get_session(session)
         except GatewayError:
             return None
 
     def is_gone(self, session: str) -> bool:
         """Return True when the gateway says that it does not have a session."""
         try:
-            self.client().get_session(session)
+            self.client().routes.get_session(session)
         except GatewayError as failure:
             return failure.status == 404
         return False
@@ -346,7 +347,7 @@ class Gateway:
         turn = (self.soul(session) or {}).get("current_turn_id")
         if turn:
             try:
-                self.client().post_session_turn_cancel(session, turn)
+                self.client().routes.post_session_turn_cancel(session, turn)
             except GatewayError as failure:  # the turn ended before the call
                 log("no cancel of the turn", session, repr(failure))
 
@@ -355,9 +356,9 @@ class Gateway:
     def group(self, root: str, name: str) -> str:
         """Return the id of a session group of the project. Make the group when the project does not have it."""
         client = self.client()
-        listed = client.get_session_groups(query={"archived": "include", "root": root})
+        listed = client.routes.get_session_groups(query={"archived": "include", "root": root})
         found = next((row["id"] for row in (listed or {}).get("groups") or [] if row["name"] == name), None)
-        return found or client.post_session_groups(body={"name": name, "root": root})["id"]
+        return found or client.routes.post_session_groups(body={"name": name, "root": root})["id"]
 
     def organize(self, root: str, name: str) -> str:
         """Make the one project and its group of workflow runs. Return the id of the group.
@@ -368,9 +369,9 @@ class Gateway:
         moves to the project directory. A project that has no session left goes.
         """
         client = self.client()
-        client.post_projects_ensure(body={"root": root, "name": name})
+        client.routes.post_projects_ensure(body={"root": root, "name": name})
         group = self.group(root, RUNS_GROUP)
-        for project in (client.get_projects() or {}).get("projects") or []:
+        for project in (client.routes.get_projects() or {}).get("projects") or []:
             folder, parent = os.path.basename(str(project.get("workspace_root"))), os.path.dirname(str(project.get("workspace_root")))
             is_run = bool(RUN_DIR.fullmatch(folder))
             if parent != WORK or not (is_run or RELEASE_DIR.fullmatch(folder)):
@@ -378,14 +379,14 @@ class Gateway:
             try:
                 for session in self.sessions(project_id=project["id"]):
                     if is_run:
-                        client.put_session_group(session["id"], body={"group_id": group})
+                        client.routes.put_session_group(session["id"], body={"group_id": group})
                         continue
                     # The gateway answers 200 also when it did not move the session, so read the answer.
-                    moved = client.patch_session_workspace_root(session["id"], body={"path": root})
+                    moved = client.routes.patch_session_workspace_root(session["id"], body={"path": root})
                     if ((moved or {}).get("workspace") or {}).get("root") != root:
                         log("session stays in its earlier project", session["id"])
                 if not self.sessions(project_id=project["id"]):
-                    client.delete_project(project["id"])
+                    client.routes.delete_project(project["id"])
             except GatewayError as failure:
                 # The project stays, so the next worker tries again.
                 log("an earlier project stays", project["id"], repr(failure))
@@ -404,7 +405,7 @@ class Gateway:
     def next_due(self) -> float | None:
         """Return the time of the next scheduled automation, or None."""
         try:
-            page = self.client().get_automations()
+            page = self.client().routes.get_automations()
         except GatewayError as failure:
             log("no list of the automations", repr(failure))
             return None

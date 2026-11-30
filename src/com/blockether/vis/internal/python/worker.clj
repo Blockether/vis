@@ -56,7 +56,7 @@
     (java.io File FileOutputStream IOException)
     (java.lang ProcessHandle)
     (java.lang.management ManagementFactory)
-    (java.net StandardProtocolFamily UnixDomainSocketAddress)
+    (java.net JarURLConnection StandardProtocolFamily UnixDomainSocketAddress URL)
     (java.nio.channels SelectionKey Selector ServerSocketChannel SocketChannel)
     (java.nio.charset StandardCharsets)
     (java.nio.file CopyOption FileAlreadyExistsException Files LinkOption Path StandardCopyOption)
@@ -68,7 +68,8 @@
                           ThreadFactory
                           ThreadPoolExecutor
                           TimeUnit)
-    (java.util.concurrent.locks ReentrantLock)))
+    (java.util.concurrent.locks ReentrantLock)
+    (java.util.jar JarEntry)))
 
 (set! *warn-on-reflection* true)
 
@@ -121,25 +122,45 @@
                  (finally (Files/deleteIfExists staged)))))))
     (.getCanonicalPath dir)))
 
+(defn- resource-tree
+  "List resource paths under `prefix` on the build classpath."
+  [prefix anchor]
+  (let [^URL url (or (io/resource (str prefix anchor))
+                     (throw (ex-info "Missing resource tree" {:prefix prefix :anchor anchor})))]
+    (case (.getProtocol url)
+      "file"
+      (let [^File dir (.getParentFile (io/file (.toURI url)))
+            ^Path base (.toPath dir)]
+        (into []
+              (comp (filter (fn [^File f] (.isFile f)))
+                    (map (fn [^File f]
+                           (str prefix (str/replace (str (.relativize base (.toPath f))) "\\" "/")))))
+              (file-seq dir)))
+      "jar"
+      (let [^JarURLConnection connection (.openConnection url)]
+        (.setUseCaches connection false)
+        (with-open [jar (.getJarFile connection)]
+          (into []
+                (comp (map (fn [^JarEntry entry] (.getName entry)))
+                      (filter #(str/starts-with? % prefix)))
+                (enumeration-seq (.entries jar)))))
+      (throw (ex-info "Unsupported build classpath resource" {:url (str url)})))))
+
+(defmacro ^:private sdk-source-map
+  "Index the SDK at compile time; a native image cannot list its resources."
+  []
+  (into (sorted-map)
+        (concat
+          (for [path (resource-tree "blockether/vis/" "_contracts.py")
+                :when (str/ends-with? path ".py")]
+            [(str "vis_engine/" path) path])
+          (for [path (resource-tree "vis-contract/schema/" "gateway.json")
+                :when (str/ends-with? path ".json")]
+            [(str "vis_engine/blockether/vis/_data/schema/" (subs path (count "vis-contract/schema/"))) path]))))
+
 (def ^:no-doc engine-sources
-  "SDK files that `blockether.vis.engine` needs in an extension context, as
-   `{guest path classpath resource}`. They go under `vis_engine/`, and
-   `vis_sdk.install` adds that tree to a new `blockether.vis` package."
-  (into {}
-        (concat (map (fn [path]
-                       [(str "vis_engine/blockether/vis/" path) (str "blockether/vis/" path)])
-                     ["_contracts.py" "_task_future.py" "_wire.py" "activity.py" "engine/__init__.py"
-                      "engine/_agent.py" "engine/_agents.py" "engine/_client.py"
-                      "engine/_council.py" "engine/_extensions.py" "engine/_groups.py"
-                      "engine/_host.py" "engine/_install.py" "engine/_local.py" "engine/_models.py"
-                      "engine/_proxy.py" "engine/_routes.py" "engine/_service.py"
-                      "engine/_sounds.py" "engine/_speech.py" "engine/_task_observer.py" "engine/types.py"
-                      "engine/_views.py"])
-                (map (fn [schema]
-                       [(str "vis_engine/blockether/vis/_data/schema/" schema ".json")
-                        (str "vis-contract/schema/" schema ".json")])
-                     ["activity" "agents" "automations" "common" "config" "content" "council" "diff"
-                      "evals" "gateway" "keymap" "provider" "shell-result" "symbol" "task" "toggle" "view" "voice"]))))
+  "SDK files and schemas exposed to the worker as one Python package."
+  (sdk-source-map))
 
 (defonce ^:private guest-sources
   (delay (into {}
@@ -186,10 +207,11 @@
 (def ^:private guest-thread-doors
   "The host doors that a thread of a trusted extension can call. The request door
    allows reads, Council and the sessions that the extension created. The live door
-   drives only the views that the extension already owns. State and the log stay
-   in the extension's own storage."
+   drives only the views that the extension already owns. State, logs and event
+   streams stay in the extension's namespace."
   #{"__vis_host_request__" "__vis_host_live__" "__vis_host_state_get__" "__vis_host_state_put__"
     "__vis_host_state_del__" "__vis_host_state_keys__" "__vis_host_log__"
+    "__vis_host_stream_open__" "__vis_host_stream_poll__" "__vis_host_stream_close__"
     ;; #507: answers nil to a thread, so the thread never reads the provider of a call.
     "__vis_host_tool_call_provider__"
     ;; The shell door accepts only a process capability admitted by this binding.

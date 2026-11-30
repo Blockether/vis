@@ -2,7 +2,7 @@
 
 import json
 
-import blockether.vis.extension as vis
+import blockether.vis as vis
 import pytest
 
 
@@ -11,7 +11,7 @@ def test_live_recorder_isolates_extension_output_from_surface_actions():
     # actions alter the same materialized state without pretending the extension said them.
     LiveRecorder = vis.testing.LiveRecorder
 
-    recorder = LiveRecorder(vis._host)
+    recorder = LiveRecorder()
     opened = json.loads(
         recorder.live(
             json.dumps(
@@ -61,7 +61,7 @@ def test_live_recorder_returns_the_terminal_materialized_picture():
     LiveRecorder = vis.testing.LiveRecorder
     assert_tree = vis.testing.assert_tree
 
-    recorder = LiveRecorder(vis._host)
+    recorder = LiveRecorder()
     opened = json.loads(
         recorder.live(
             json.dumps(
@@ -98,7 +98,7 @@ def test_live_recorder_returns_the_terminal_materialized_picture():
 def test_live_recorder_starts_a_cleared_log_record_over():
     LiveRecorder = vis.testing.LiveRecorder
 
-    recorder = LiveRecorder(vis._host)
+    recorder = LiveRecorder()
     opened = json.loads(
         recorder.live(
             json.dumps(
@@ -156,7 +156,6 @@ class _Watch:
 def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
     # The example previously omitted conclusion from the query and skipped final rows.
     import re
-    from concurrent.futures import Future
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -166,8 +165,6 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
     ).group(1)
     namespace = {}
     exec(compile(example, str(document), "exec"), namespace)
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
     requests = []
     polled_at = []
     now = [0.0]
@@ -203,22 +200,19 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
         ]
     )
 
-    def shell(command):
+    def shell(command, *, timeout):
+        assert timeout == 60
         requests.append(command)
         polled_at.append(now[0])
         fields = command.split("--json ")[1].split(",")
         snapshot = next(replies)
-        handle = Future()
-        handle.set_result(
-            SimpleNamespace(out=json.dumps({key: snapshot[key] for key in fields}))
+        return SimpleNamespace(
+            wait=lambda: SimpleNamespace(
+                exit=0, out=json.dumps({key: snapshot[key] for key in fields})
+            )
         )
-        return handle
 
     def wait(handles, timeout):
-        from concurrent.futures import wait as std_wait
-
-        if all(isinstance(handle, Future) for handle in handles):
-            return std_wait(handles, timeout=0)
         # A local event wakes early; the next GitHub request still waits five seconds.
         waits.append(timeout)
         if len(waits) == 1:
@@ -227,11 +221,14 @@ def test_live_view_documentation_renders_terminal_jobs(monkeypatch):
         now[0] += timeout
         return set(), set(handles)
 
-    monkeypatch.setattr(vis.shells, "start", shell)
+    monkeypatch.setitem(namespace, "Shell", shell)
     monkeypatch.setattr(namespace["time"], "monotonic", lambda: now[0])
-    monkeypatch.setattr(vis.LiveView, "changed", lambda view: _Watch("event"))
+    monkeypatch.setattr(vis.View, "changed", lambda view: _Watch("event"))
     monkeypatch.setitem(namespace, "wait", wait)
-    result = namespace["watch_run"](1)
+    with vis.testing.LocalBackend() as backend, backend.bind(session_id="test"):
+        result = namespace["watch_run"](1)
+        [view] = vis.View.list()
+        recorder = backend.live_view(view.id)
     assert len(requests) == 2
     assert polled_at == [0.0, 5.0]
     assert len(waits) == 2
@@ -262,10 +259,8 @@ def test_live_view_documentation_handles_queued_and_growing_job_lists(
         now[0] += timeout
         return set(), set(handles)
 
-    monkeypatch.setattr(vis.LiveView, "changed", lambda view: _Watch("event"))
+    monkeypatch.setattr(vis.View, "changed", lambda view: _Watch("event"))
     monkeypatch.setitem(namespace, "wait", wait)
-    recorder = vis.testing.LiveRecorder(vis._host)
-    monkeypatch.setattr(vis, "_host", recorder)
     snapshots = iter(
         {
             "status": "completed" if index == len(counts) - 1 else "in_progress",
@@ -284,7 +279,10 @@ def test_live_view_documentation_handles_queued_and_growing_job_lists(
         for index, count in enumerate(counts)
     )
     namespace["poll"] = lambda _: next(snapshots)
-    result = namespace["watch_run"](1)
+    with vis.testing.LocalBackend() as backend, backend.bind(session_id="test"):
+        result = namespace["watch_run"](1)
+        [view] = vis.View.list()
+        recorder = backend.live_view(view.id)
     assert result["summary"] == "Run result: success"
     progress = recorder.node("progress")
     if counts[-1]:

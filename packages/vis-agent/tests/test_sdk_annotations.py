@@ -6,8 +6,9 @@ from functools import cached_property
 from pathlib import Path
 from typing import get_type_hints
 
+import blockether.vis as vis
 import pytest
-from blockether.vis import activity, engine, evals, extension
+from blockether.vis import activity, aio, evals, types, ui
 
 
 def _members(obj):
@@ -42,7 +43,7 @@ def _public_callables(module):
                             yield f"{name}.{member_name}.{child_name}", child
 
 
-@pytest.mark.parametrize("module", [activity, engine, evals, extension])
+@pytest.mark.parametrize("module", [vis, activity, aio, evals, types, ui])
 def test_public_annotations_resolve_at_runtime(module):
     failures = {}
     for name, obj in _public_callables(module):
@@ -53,7 +54,7 @@ def test_public_annotations_resolve_at_runtime(module):
     assert not failures
 
 
-@pytest.mark.parametrize("module", [activity, extension])
+@pytest.mark.parametrize("module", [vis, activity, aio, types, ui])
 def test_wildcard_import_does_not_require_an_extension_host(module):
     namespace = {}
     exec(f"from {module.__name__} import *", namespace)
@@ -78,7 +79,7 @@ def _class_annotations(cls):
 def test_class_annotations_do_not_name_a_member_of_the_class():
     # A method `list` hides the builtin in the class scope: pdoc and Python 3.14
     # then read `list[X]` as the method, and the reference loses the type.
-    source = Path(extension.__file__).parent
+    source = Path(vis.__file__).parent
     shadowed = []
     for path in sorted(source.rglob("*.py")):
         for cls in ast.walk(ast.parse(path.read_text())):

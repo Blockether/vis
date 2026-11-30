@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from blockether.vis.engine import GatewayError
+from blockether.vis.errors import GatewayError
 
 from durable import aws, shards, wire
 from durable.app import Api

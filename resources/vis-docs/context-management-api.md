@@ -21,9 +21,9 @@ To learn how Vis keeps the context small, read [Context management](context-mana
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as in
+Connect with `Client.gateway()` as in
 [Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
-examples use `client` and `session`, a `Session` from `client.sessions.handle(session_id)`.
+examples use `client` and `session`, a `Session` from `Session.get(session_id)`.
 
 </div>
 

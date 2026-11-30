@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 _CONNECT_TIMEOUT_S = 15
 _MAX_CAPTURE_BYTES = 256 * 1024
@@ -355,7 +355,7 @@ def _command_activity(*, phase, result, **_):
         else f"Exit code {result.exit_code}"
     )
     content = [
-        vis.ActivityCode(
+        vis.activity.ActivityCode(
             result.command.encode()[:2000].decode(errors="ignore"), language="bash"
         )
     ]
@@ -363,8 +363,8 @@ def _command_activity(*, phase, result, **_):
         if text:
             content.extend(
                 (
-                    vis.ActivityHeading(label),
-                    vis.ActivityCode(text.encode()[:6000].decode(errors="ignore")),
+                    vis.activity.ActivityHeading(label),
+                    vis.activity.ActivityCode(text.encode()[:6000].decode(errors="ignore")),
                 )
             )
     if (
@@ -373,17 +373,17 @@ def _command_activity(*, phase, result, **_):
         or len(result.stderr.encode()) > 6000
     ):
         content.append(
-            vis.ActivityText(
+            vis.activity.ActivityText(
                 "Output excerpt; inspect the tool result for retained output."
             )
         )
-    return vis.ActivityPresentation("Run remote command", status, tuple(content))
+    return vis.activity.ActivityPresentation("Run remote command", status, tuple(content))
 
 
 def _service_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "Check service",
         f"{result.unit[:60]} · {result.active_state[:30]} / {result.sub_state[:30]}",
     )
@@ -397,11 +397,11 @@ def _health_activity(*, phase, result, **_):
         if result.status_code is not None
         else "No HTTP response"
     )
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "Check service health",
         status,
         (
-            vis.ActivityText(
+            vis.activity.ActivityText(
                 result.error or result.body_excerpt or "Empty response body"
             ),
         ),
@@ -411,11 +411,11 @@ def _health_activity(*, phase, result, **_):
 def _info_activity(*, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         "Inspect server",
         (result.hostname or "Hostname unavailable")[:100],
         (
-            vis.ActivityTable(
+            vis.activity.ActivityTable(
                 ("System", "Value"),
                 (
                     ("Kernel", (result.kernel or "Unavailable")[:256]),
@@ -440,11 +440,11 @@ def _info_activity(*, phase, result, **_):
 def _transfer_activity(headline, *, phase, result, **_):
     if phase != "success":
         return None
-    return vis.ActivityPresentation(
+    return vis.activity.ActivityPresentation(
         headline,
         f"{result.size_bytes} bytes transferred",
         (
-            vis.ActivityTable(
+            vis.activity.ActivityTable(
                 ("Location", "Path"),
                 (
                     ("Local", result.local_path[:256]),
@@ -463,6 +463,26 @@ def _download_activity(**kwargs):
     return _transfer_activity("Download file", **kwargs)
 
 
+PROMPT = """uplink surface active — one administered server over SSH:
+  uplink.run(command, timeout_s=60)        run a remote shell command
+  uplink.service(unit)                     systemd unit state
+  uplink.health(port, path="/healthz")     loopback HTTP from the server itself
+  uplink.info()                            host, uptime, memory
+  uplink.put(local, remote) / uplink.get(remote, local)   copy files
+Results are typed frozen objects (CommandResult, ServiceStatus, ...)."""
+
+
+ext = vis.Extension(
+    "uplink",
+    description="Run commands and transfer files on one administered server over SSH.",
+    version="0.1.0",
+    kind="integration",
+    alias="uplink",
+    prompt=PROMPT,
+    env=["UPLINK_HOST", "UPLINK_PORT", "UPLINK_PASSWORD"],
+)
+
+
 class Uplink:
     """The administered server: run, inspect and move files over one ssh
     door.
@@ -473,9 +493,9 @@ class Uplink:
     command says, as the configured remote user.
     """
 
-    @vis.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Run remote command", show_start=True, render=_command_activity
         ),
     )
@@ -489,9 +509,9 @@ class Uplink:
         """
         return _execute(command, timeout_s=timeout_s)
 
-    @vis.extension.method(
+    @ext.method(
         tag="observation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Check service", show_start=True, render=_service_activity
         ),
     )
@@ -524,9 +544,9 @@ class Uplink:
             main_pid=_to_int(fields.get("MainPID")) or None,
         )
 
-    @vis.extension.method(
+    @ext.method(
         tag="observation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Check service health", show_start=True, render=_health_activity
         ),
     )
@@ -568,9 +588,9 @@ class Uplink:
             error=None,
         )
 
-    @vis.extension.method(
+    @ext.method(
         tag="observation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Inspect server", show_start=True, render=_info_activity
         ),
     )
@@ -612,9 +632,9 @@ class Uplink:
             mem_available_mb=megabytes("mem_available_kb"),
         )
 
-    @vis.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Upload file", show_start=True, render=_upload_activity
         ),
     )
@@ -655,9 +675,9 @@ class Uplink:
             duration_ms=int((time.monotonic() - started) * 1000),
         )
 
-    @vis.extension.method(
+    @ext.method(
         tag="observation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Download file", show_start=True, render=_download_activity
         ),
     )
@@ -706,15 +726,11 @@ class Uplink:
 
 uplink = Uplink()
 
-PROMPT = """uplink surface active — one administered server over SSH:
-  uplink.run(command, timeout_s=60)        run a remote shell command
-  uplink.service(unit)                     systemd unit state
-  uplink.health(port, path="/healthz")     loopback HTTP from the server itself
-  uplink.info()                            host, uptime, memory
-  uplink.put(local, remote) / uplink.get(remote, local)   copy files
-Results are typed frozen objects (CommandResult, ServiceStatus, ...)."""
-
-
+@ext.slash(
+    "uplink-host",
+    description="Set or show the administered server.",
+    usage="/uplink-host user@host [port]",
+)
 def _slash_host(ctx: dict) -> dict:
     args = ctx.get("args") or []
     if not args:
@@ -730,30 +746,9 @@ def _slash_host(ctx: dict) -> dict:
     port = args[1] if len(args) > 1 else vis.state.get("port") or 22
     if not str(port).isdigit():
         return vis.slash.error(f"port must be numeric, got {port!r}")
-    vis.state["host"] = target
-    vis.state["port"] = int(port)
+    vis.state.set("host", target)
+    vis.state.set("port", int(port))
     return vis.slash.ok(f"remote server set: {target} port {port}")
 
 
-vis.extension.register(
-    vis.Extension(
-        name="uplink",
-        description=(
-            "One administered server over SSH: run, service, health, info, put, get."
-        ),
-        version="0.1.0",
-        kind="integration",
-        alias="uplink",
-        symbols=[vis.Symbol(uplink, name="uplink", tag="observation")],
-        prompt=PROMPT,
-        slash_commands=[
-            vis.SlashCommand(
-                "uplink-host",
-                _slash_host,
-                doc="Set or show the administered server.",
-                usage="/uplink-host user@host [port]",
-            )
-        ],
-        env=["UPLINK_HOST", "UPLINK_PORT", "UPLINK_PASSWORD"],
-    )
-)
+ext.expose(uplink, name="uplink")

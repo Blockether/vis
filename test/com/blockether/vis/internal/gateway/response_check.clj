@@ -101,7 +101,6 @@
    [:get "/v1/speech/jobs/:job-id"] "needs a local speech or voice model and a running job"
    [:get "/v1/voice/jobs/:job-id"] "needs a local speech or voice model and a running job"
    [:patch "/v1/speech/voices/:voice-id"] "needs a local speech or voice model and a running job"
-   [:post "/v1/apps/:view-id/actions"] "needs a live app view from an extension"
    [:post "/v1/automations/:automation-id/run"] "needs a saved automation and an engine run"
    [:post "/v1/devices"] "needs the push relay and a paired device"
    [:post "/v1/devices/actions/test"] "needs the push relay and a paired device"
@@ -120,8 +119,6 @@
    [:post "/v1/sessions/:sid/agents/extend"] "needs a running engine turn with subagents"
    [:post "/v1/sessions/:sid/agents/grant"] "needs a running engine turn with subagents"
    [:post "/v1/sessions/:sid/client-calls/:call_id/activity"]
-   "needs a registered client extension with a pending engine call"
-   [:post "/v1/sessions/:sid/client-calls/:call_id/result"]
    "needs a registered client extension with a pending engine call"
    [:post "/v1/sessions/:sid/speech"] "needs a local speech or voice model and a running job"
    [:post "/v1/sessions/:sid/voice"] "needs a local speech or voice model and a running job"

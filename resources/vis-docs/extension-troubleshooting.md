@@ -25,8 +25,7 @@ If Vis fails and not your extension, read [Reporting a bug](reporting-bugs.md).
 
 1. Run `vis-agent extension list` and `vis-agent doctor` in the project where the tool must
    load. The entry must be in a [loaded location](extension-packages.md#where-extensions-load).
-2. Run `/reload`, then look for the tool on the next turn. `Symbol.name` sets the public tool
-   name. `Extension.alias` does not prefix it.
+2. Run `/reload`, then look for the tool on the next turn. `@ext.tool(name=...)` sets the public tool name. `Extension.alias` does not prefix it.
 3. Search for the public name, for example `apropos(r"^greet\.")`.
    [Discovery](extension-api.md#prompts-and-discovery) explains what `apropos()` matches.
 4. Check `is_hidden` and the `activation` callback of the extension.
@@ -36,7 +35,7 @@ If Vis fails and not your extension, read [Reporting a bug](reporting-bugs.md).
    of signatures.
 
 A prompt is instruction text, and a skill describes a procedure. Neither runs code. To run
-Python, register the operation with `Symbol`.
+Python, declare the operation with `@ext.tool`.
 
 ## Old code or documentation after an edit
 
@@ -58,13 +57,12 @@ check the Vis version before you suspect your extension.
 
 ## Already registered
 
-The error `vis.extension.register() may only be called once per file` names the extension that
-registered first. Keep one registration, in the entrypoint. If the import of a tool causes the
-error, look for a filename collision. For example, an entry named `demo.py` can shadow an
-imported `demo` package. Rename the entry to `demo_tools.py`.
+Vis can load one `Extension` object from an entry module. If the loader reports `errors.AmbiguousExtension`,
+keep one declaration in the entry module. If the loader reports `errors.ExtensionNotFound`, add a declaration
+or check the `vis.extensions` entry point.
 
-Do not import an entrypoint from domain code, ignore a second registration, or change `sys.path`
-to hide a collision. Read [entrypoint design](extension-design.md#keep-the-entrypoint-small).
+Do not import an entry module from implementation code. If a filename shadows an imported package,
+rename the entry module. For example, rename `demo.py` to `demo_tools.py` if it imports a package named `demo`.
 
 ## Imports or dependency preparation fail
 

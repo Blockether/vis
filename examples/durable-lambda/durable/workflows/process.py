@@ -12,7 +12,8 @@ import traceback
 import types
 from collections.abc import Callable
 
-from blockether.vis.engine import GatewayClient, GatewayError, Session
+from blockether.vis import Client, Session
+from blockether.vis.errors import GatewayError
 
 from durable.settings import GATEWAY_URL, PROVIDER, RUN_GROUP, TOKEN_FILE
 from durable.workflows.client import Durable
@@ -42,38 +43,39 @@ def main(run_id: str) -> int:
     try:
         function, about = load(run["workflow"], run["source"])
         with open(TOKEN_FILE, encoding="utf-8") as file:
-            client = GatewayClient(GATEWAY_URL, token=file.read().strip())
+            client = Client.gateway(GATEWAY_URL, token=file.read().strip())
 
-        def fresh() -> Session:
-            """Make a session for the run. The run works in its own directory. Its session is in the group of the runs, in the one project."""
-            session = client.sessions.create(provider=PROVIDER if about.model else None, model=about.model, group=RUN_GROUP or None, **client.sessions.options(os.getcwd()))
-            session.update(title=f"{run['title']} · run {run_id[:8]}")
-            return session
+        with client:
+            def fresh() -> Session:
+                """Make a session for the run. The run works in its own directory. Its session is in the group of the runs, in the one project."""
+                session = Session.create(provider=PROVIDER if about.model else None, model=about.model, group=RUN_GROUP or None, **Session.options(os.getcwd()))
+                session.update(title=f"{run['title']} · run {run_id[:8]}")
+                return session
 
-        def opened(known: str) -> tuple[Session, int]:
-            """Return the session of the run and the number of its turns.
+            def opened(known: str) -> tuple[Session, int]:
+                """Return the session of the run and the number of its turns.
 
-            A worker that stops before its first checkpoint takes a new session with it.
-            The run then has no transcript: it starts again in a new session.
-            """
-            session = client.sessions.handle(known)
-            try:
-                return session, len(session.turns())
-            except GatewayError as failure:
-                if failure.status != 404 or not run.get("own"):
-                    raise
-                return fresh(), 0
+                A worker that stops before its first checkpoint takes a new session with it.
+                The run then has no transcript: it starts again in a new session.
+                """
+                try:
+                    session = Session.get(known)
+                    return session, len(session.turns())
+                except GatewayError as failure:
+                    if failure.status != 404 or not run.get("own"):
+                        raise
+                    return fresh(), 0
 
-        # An earlier process of this run made the session, or a person selected it.
-        known = run.get("session_id")
-        session, turns = opened(known) if known else (fresh(), 0)
-        base = run.get("base")
-        if base is None:  # the turns that the session had before the run are not the transcript of the run
-            base = run["base"] = turns
-        api.event(run_id, "started", session_id=session.id, base=base)
-        result = function(Context(run, session, api, fresh, about.activities, about.requests), **run["input"])
-        api.event(run_id, "completed", result=encode(result))
-        return 0
+            # An earlier process of this run made the session, or a person selected it.
+            known = run.get("session_id")
+            session, turns = opened(known) if known else (fresh(), 0)
+            base = run.get("base")
+            if base is None:  # the turns that the session had before the run are not the transcript of the run
+                base = run["base"] = turns
+            api.event(run_id, "started", session_id=session.id, base=base)
+            result = function(Context(run, session, api, fresh, about.activities, about.requests, client=client), **run["input"])
+            api.event(run_id, "completed", result=encode(result))
+            return 0
     except Waiting:  # the API has the event: this process ends and a new one continues the run
         return 0
     except Exception as failure:

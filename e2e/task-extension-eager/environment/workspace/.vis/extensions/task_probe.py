@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 LOG = Path(__file__).resolve().parents[1] / "calls" / "tasks.jsonl"
 
@@ -74,11 +74,11 @@ class TaskProbe:
         return True
 
 
-vis.extension.register(
-    vis.Extension(
-        name="task-probe",
-        description="Local Task lifecycle probe.",
-        alias="task_probe",
-        symbols=[vis.Symbol(TaskProbe(), name="task_probe")],
-    )
+ext = vis.Extension(
+    name="task-probe",
+    description="Local Task lifecycle probe.",
+    alias="task_probe",
 )
+
+
+ext.expose(TaskProbe(), name='task_probe')

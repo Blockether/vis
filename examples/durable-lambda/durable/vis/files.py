@@ -12,7 +12,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from blockether.vis.engine import GatewayError, Session, TransportError
+from blockether.vis import Attachment, Client, Session
+from blockether.vis.errors import GatewayError, TransportError
 
 from durable import aws
 from durable.domain import FILE, SESSION, Answer, Refused, need, relative
@@ -27,7 +28,7 @@ class Files:
         """Start without a gateway and without a known copy."""
         self.attach, self.touch = attach, touch
         # The worker sets this after the gateway starts: open a session with the SDK.
-        self.open: Callable[[str], Session] | None = None
+        self.client: Callable[[], Client] | None = None
         # The copy that S3 has of each attached file: (session, name) -> its turn and version.
         self.copied: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -50,13 +51,14 @@ class Files:
         Vis keeps the attached files of a session. S3 has a copy, so the pages read all
         documents from one place.
         """
-        if self.open is None:
+        if self.client is None:
             return
         try:
-            files = [file for file in self.open(session).attachments.list() if file.filename and FILE.fullmatch(file.filename)]
+            with self.client().bind():
+                files = [file for file in Attachment.list(session=Session.get(session)) if file.filename and FILE.fullmatch(file.filename)]
             newest = {file.filename: file for file in sorted(files, key=lambda file: file.version)}
             for name, file in newest.items():
-                if self.stored(session, name)["version"] < file.version and file.size <= ATTACHED_LIMIT:
+                if file.size is not None and file.size <= ATTACHED_LIMIT and self.stored(session, name)["version"] < file.version:
                     about = {"turn": file.turn_id, "version": file.version}
                     aws.put(f"attached/{session}/{name}", file.read(), ContentType="text/plain; charset=utf-8", Metadata={key: str(value) for key, value in about.items() if value is not None})
                     self.copied[session, name] = about

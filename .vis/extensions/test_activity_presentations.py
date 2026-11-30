@@ -4,9 +4,8 @@ import importlib.util
 import re
 from pathlib import Path
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis import _contracts
+from blockether.vis import activity, contracts
 
 
 def _load_extension(monkeypatch, filename):
@@ -17,18 +16,16 @@ def _load_extension(monkeypatch, filename):
     import sys
 
     monkeypatch.setitem(sys.modules, spec.name, module)
-    monkeypatch.setattr(vis, "_registration", {"spec": None})
     spec.loader.exec_module(module)
     return module
 
 
-@pytest.mark.parametrize("filename, instance", [("gh", "gh"), ("uplink", "uplink")])
+@pytest.mark.parametrize("filename", ["gh", "uplink"])
 def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
-    monkeypatch, filename, instance
+    monkeypatch, filename
 ):
     module = _load_extension(monkeypatch, filename)
-    tools = getattr(module, instance)
-    exported = vis._registration["spec"]["symbols"][0]["methods"]
+    exported = module.ext.to_declaration()["symbols"][0]["methods"]
     assert exported
     if filename == "gh":
         samples = {
@@ -53,31 +50,39 @@ def test_every_bundled_tool_declares_a_bounded_natural_language_activity(
             "put": module.TransferResult("local.txt", "remote.txt", 42, 1),
             "get": module.TransferResult("local.txt", "remote.txt", 42, 1),
         }
+    renderers = (
+        {"login": module._login_activity, "runs": module._runs_activity, "watch": module._watch_activity}
+        if filename == "gh"
+        else {
+            "run": module._command_activity, "service": module._service_activity,
+            "health": module._health_activity, "info": module._info_activity,
+            "put": module._upload_activity, "get": module._download_activity,
+        }
+    )
     assert {entry["name"] for entry in exported} == set(samples)
     for entry in exported:
-        declaration = getattr(tools, entry["name"]).__vis_symbol_activity__
-        assert re.fullmatch(r"[A-Z][A-Za-z ]+", declaration.label)
+        declaration = entry["activity"]
+        render = renderers[entry["name"]]
+        assert re.fullmatch(r"[A-Z][A-Za-z ]+", declaration["label"])
         # These bundled tools perform network IO or verification, so show live progress.
-        assert declaration.show_start is True
         assert entry["activity"]["show_start"] is True
-        assert callable(declaration.render)
         for phase in ("start", "failure"):
             assert (
-                declaration.render(
+                render(
                     phase=phase, result=None, args=(), kwargs={}, error=None
                 )
                 is None
             )
-        presentation = declaration.render(
+        presentation = render(
             phase="success",
             result=samples[entry["name"]],
             args=(),
             kwargs={},
             error=None,
         )
-        assert isinstance(presentation, vis.ActivityPresentation)
-        assert presentation.headline == declaration.label
-        assert _contracts.validate("activity", "presentation", presentation.to_wire())
+        assert isinstance(presentation, activity.ActivityPresentation)
+        assert presentation.headline == declaration["label"]
+        assert contracts.validate("activity", presentation.to_wire(), definition="presentation")
         if entry["name"] == "run":
             assert "Timed out" in presentation.summary
             assert any(
@@ -95,10 +100,10 @@ def test_runs_activity_shows_short_commit_sha(monkeypatch):
         ),
         module.RunSummary(2, "CI", "main", "", "Checks", "push", "queued", "", "", ""),
     )
-    render = module.gh.runs.__vis_symbol_activity__.render
+    render = module._runs_activity
     view = render(phase="success", result=runs)
     table = next(
-        block for block in view.content if isinstance(block, vis.ActivityTable)
+        block for block in view.content if isinstance(block, activity.ActivityTable)
     )
     assert view.summary == "2 runs · showing 2"
     assert table.columns == ("Workflow", "Branch", "Commit SHA", "Status")
@@ -140,7 +145,7 @@ def test_watch_activity_reports_the_actual_outcome_without_prior_progress(
         error="Connection unavailable" if ending == "poll_failure" else None,
     )
     # A successful tool return must not hide a failed or incomplete workflow.
-    view = module.gh.watch.__vis_symbol_activity__.render(
+    view = module._watch_activity(
         phase="success", result=outcome
     )
     assert verdict in view.summary
@@ -166,11 +171,11 @@ def test_watch_activity_labels_partial_job_lists(monkeypatch):
     outcome = module.WatchOutcome(
         1, "Checks", "main", "completed", "success", "", "completed", jobs, ()
     )
-    view = module.gh.watch.__vis_symbol_activity__.render(
+    view = module._watch_activity(
         phase="success", result=outcome
     )
     table = next(
-        block for block in view.content if isinstance(block, vis.ActivityTable)
+        block for block in view.content if isinstance(block, activity.ActivityTable)
     )
     assert len(table.rows) == 20
     assert "21 jobs" in view.summary
@@ -198,7 +203,7 @@ def test_watch_activity_names_the_runs_newer_work_replaced(monkeypatch, left, te
         (),
         superseded_run_ids=left,
     )
-    view = module.gh.watch.__vis_symbol_activity__.render(
+    view = module._watch_activity(
         phase="success", result=outcome
     )
     # The verdict is the newest run's; the runs it replaced stay visible beside it.
@@ -262,7 +267,7 @@ def test_bundled_activities_keep_unicode_within_portable_limits(monkeypatch, fil
         ]
     for render, result in samples:
         view = render(phase="success", result=result)
-        assert _contracts.validate("activity", "presentation", view.to_wire())
+        assert contracts.validate("activity", view.to_wire(), definition="presentation")
         if filename == "gh" and render == module._watch_activity:
             assert any(
                 "Watch error excerpt" == getattr(block, "text", "")

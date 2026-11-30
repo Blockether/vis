@@ -1366,9 +1366,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
          (catch Throwable _ nil))))
 
 (def ^:private sandbox-sdk-python
-  (str "__import__('vis_sdk').install("
-       (python-string-literal (slurp (io/resource "blockether/vis/extension.py")))
-       ")"))
+  "__import__('vis_sdk').load()")
 
 (defn- shim-python
   "Python that executes the source of `shim` in the session globals. `vis_code`

@@ -7,12 +7,26 @@ import types
 import typing
 from pathlib import Path
 
-import blockether.vis.extension as vis
+import blockether.vis as sdk
 import pytest
-from blockether.vis import _contracts, _outside
+from blockether.vis import (
+    Agent,
+    Client,
+    Extension,
+    Session,
+    View,
+    _contracts,
+    _outside,
+    providers,
+    python,
+    testing,
+    ui,
+)
+from blockether.vis import activity as vis
+from blockether.vis import types as sdk_types
 from blockether.vis.activity import ActivityProjection
-from blockether.vis.engine import GatewayClient
-from blockether.vis.engine._extensions import ClientExtensions
+from test_agent_extension_lifecycle import gateway as gateway
+from test_client import compatible, endpoint
 
 
 def _add_input(monkeypatch, kind, *, like):
@@ -54,54 +68,53 @@ def test_the_sdk_import_reads_no_schema(monkeypatch):
 
     monkeypatch.setattr(_contracts, "definition", refuse)
     monkeypatch.setattr(_contracts, "schema", refuse)
-    source = Path(vis.__file__)
+    source = Path(sdk.__file__)
     module = types.ModuleType("blockether.vis._import_probe")
     module.__package__ = "blockether.vis"
     module.__file__ = str(source)
-    module.__dict__["_host"] = object()
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), vars(module))
-    assert module.Catalog.spec.__vis_symbol_activity__.label == "Inspect tool catalog"
+    module.__name__ = sdk.__name__
+    ext = module.Extension("example", description="Declare one tool.")
+
+    @ext.tool(activity=module.activity.Activity())
+    def check():
+        """Check one component."""
 
 
 def test_each_activity_that_the_sdk_declares_passes_the_schema_checks():
-    declared = [
-        member.__vis_symbol_activity__
-        for owner in vars(vis).values()
-        if isinstance(owner, type)
-        for member in vars(owner).values()
-        if getattr(member, "__vis_symbol_activity__", None) is not None
-    ]
-    assert declared
-    for activity in declared:
-        assert activity == vis.Activity(
-            presenter=activity.presenter,
-            label=activity.label,
-            render=activity.render,
-            show_start=activity.show_start,
-        )
+    ext = Extension("example", description="Declare one tool.")
+
+    @ext.tool(activity=vis.Activity(presenter="tests", label="Run tests"))
+    def check():
+        """Check one component."""
+
+    declared = ext.to_declaration()["symbols"][0]["activity"]
+    assert _contracts.validate("activity", "declaration", declared) == declared
 
 
 def test_an_app_row_is_known_by_the_media_type_of_the_schema(monkeypatch):
     row = _contracts.definition("view", "app_attachment")
-    assert vis._APP_MEDIA_TYPE == row["contentMediaType"]
     monkeypatch.setitem(row, "contentMediaType", "application/x-next-app+json")
-    with pytest.raises(ValueError, match="no view_id"):
-        vis.LiveAttachment._from({"media_type": "application/x-next-app+json"})
+    with testing.LocalBackend() as backend, backend.bind(session_id="s"):
+        view = View.attach(ui.app("Review", ui.thread("notes"), key="review"))
+        assert view.id
+        assert View.list(placement="attachment")[0].id == view.id
 
 
 def test_a_view_reads_each_input_type_of_the_schema(monkeypatch):
     _add_input(monkeypatch, "color", like="plaintext")
     _add_input(monkeypatch, "pin", like="password")
-    view = vis.LiveView.__new__(vis.LiveView)
-    view._nodes = {"tint": "color"}
-    nodes = [
-        {"type": "color", "id": "tint", "value": "red", "is_secret": False},
-        {"type": "pin", "id": "code", "value": "1234", "is_secret": True},
-    ]
-    view.state = lambda: {"nodes": nodes}
-    assert view.values() == {"tint": "red"}
-    assert isinstance(view.node("tint"), vis.Input)
+    with testing.LocalBackend() as backend, backend.bind(session_id="s"):
+        view = View.open("Inputs", ui.plaintext("tint", label="Tint", value="red"))
+        view.state = lambda: {
+            "nodes": [
+                {"type": "color", "id": "tint", "value": "red", "is_secret": False},
+                {"type": "pin", "id": "code", "value": "1234", "is_secret": True},
+            ]
+        }
+        assert view.values() == {"tint": "red"}
+        assert isinstance(view.node("tint"), ui.Input)
     assert _contracts.secret_input_types() == {"otp", "password", "pin"}
 
 
@@ -131,8 +144,8 @@ def test_each_schema_component_has_a_live_handle():
         branch["properties"]["type"]["const"]
         for branch in _contracts.definition("view", "component")["oneOf"]
     }
-    assert set(vis._LIVE_NODES) | _contracts.input_types() | layout == known
-    assert not set(vis._LIVE_NODES) & _contracts.input_types()
+    assert set(ui._LIVE_NODES) | _contracts.input_types() | layout == known
+    assert not set(ui._LIVE_NODES) & _contracts.input_types()
 
 
 def _content_line_stream():
@@ -149,32 +162,35 @@ def _content_line_stream():
 @pytest.mark.parametrize(
     ("literal", "rule"),
     [
-        (lambda: vis._ActivityStream, _content_line_stream),
         (
-            lambda: vis._ActivitySummaryFormat,
+            lambda: typing.get_type_hints(vis.ActivityTerminalLine)["stream"],
+            _content_line_stream,
+        ),
+        (
+            lambda: typing.get_type_hints(vis.ActivitySection)["summary_format"],
             lambda: _contracts.definition("activity", "text_format"),
         ),
         (
-            lambda: vis._ActivityVerdict,
+            lambda: typing.get_type_hints(vis.ActivityPresentation)["verdict"],
             lambda: _contracts.definition("activity", "verdict"),
         ),
-        (lambda: vis.LogTone, lambda: _contracts.definition("view", "tone")),
+        (lambda: ui.LogTone, lambda: _contracts.definition("view", "tone")),
         (
-            lambda: typing.get_type_hints(vis.TypeSpec)["kind"],
+            lambda: typing.get_type_hints(sdk_types.TypeSpec)["kind"],
             lambda: _contracts.definition("symbol", "type")["properties"]["kind"],
         ),
         (
-            lambda: typing.get_type_hints(vis.ParameterSpec)["kind"],
+            lambda: typing.get_type_hints(sdk_types.ParameterSpec)["kind"],
             lambda: _contracts.definition("symbol", "parameter")["properties"]["kind"],
         ),
         (
-            lambda: typing.get_type_hints(vis.python.environment)["return"],
+            lambda: typing.get_type_hints(python.environment)["return"],
             lambda: _contracts.definition("config", "python")["properties"][
                 "environment"
             ],
         ),
         (
-            lambda: typing.get_type_hints(vis.python.dependency_sync)["return"],
+            lambda: typing.get_type_hints(python.dependency_sync)["return"],
             lambda: _contracts.definition("config", "python")["properties"][
                 "dependency_sync"
             ],
@@ -182,14 +198,18 @@ def _content_line_stream():
     ],
 )
 def test_a_literal_type_names_the_values_of_its_schema(literal, rule):
-    assert set(typing.get_args(literal())) == set(rule()["enum"])
+    def values(hint):
+        options = typing.get_args(hint)
+        if typing.get_origin(hint) is typing.Literal:
+            return set(options)
+        return set().union(*(values(option) for option in options))
+
+    assert values(literal()) == set(rule()["enum"])
 
 
 def test_a_symbol_tag_literal_names_the_values_of_its_schema():
     tags = _contracts.definition("symbol", "callable")["properties"]["tag"]["enum"]
-    assert set(typing.get_args(vis.SymbolTag)) == set(tags)
-    assert vis._DEFAULT_SYMBOL_TAG in tags
-    assert vis._SYMBOL_TAGS == tuple(tags)
+    assert set(typing.get_args(sdk_types.ToolTag)) == set(tags)
 
 
 def _more(monkeypatch, rule, *names):
@@ -228,20 +248,34 @@ def test_a_tool_takes_each_tag_of_the_schema(monkeypatch):
         _contracts.definition("symbol", "callable")["properties"]["tag"],
         "audit",
     )
-    assert "audit" in vis._SYMBOL_TAGS
-    assert vis.Symbol(check, tag="audit")._spec()["tag"] == "audit"
-    assert vis.extension.method(tag="audit")(check).__vis_symbol_tag__ == "audit"
-    with pytest.raises(ValueError, match="verification, external, audit, got 'nope'"):
-        vis.extension.method(tag="nope")
+    ext = Extension("checks", description="Check one component.")
+    ext.tool(check, tag="audit")
+    assert ext.to_declaration()["symbols"][0]["tag"] == "audit"
+    invalid = Extension("invalid", description="Check one component.")
+    invalid.tool(check, tag="nope")
+    with pytest.raises((TypeError, ValueError), match="audit"):
+        invalid.to_declaration()
 
 
 def test_a_log_takes_each_tone_of_the_schema(monkeypatch):
     _more(monkeypatch, _contracts.definition("view", "tone"), "muted")
-    monkeypatch.setattr(vis.Log, "_op", lambda self, op, **fields: fields)
-    log = vis.Log.__new__(vis.Log)
-    assert log.write("line", tone="muted") == {"lines": ["line"], "tone": "muted"}
-    with pytest.raises(ValueError, match="running, warn or muted"):
-        log.write("line", tone="nope")
+
+    class OutputBackend(testing.LocalBackend):
+        def call(self, op, args, binding):
+            if op == "View.flush":
+                self.patch = args["ops"]
+                return {"is_open": True}
+            return super().call(op, args, binding)
+
+    with OutputBackend() as backend, backend.bind(session_id="s"):
+        view = View.open("Log", ui.output("log"))
+        log = view.node("log")
+        log.write("line", tone="muted")
+        assert backend.patch == [
+            {"lines": ["line"], "tone": "muted", "op": "append", "node_id": "log"}
+        ]
+        with pytest.raises(ValueError, match="running, warn.*muted"):
+            log.write("line", tone="nope")
 
 
 def test_a_provider_value_takes_each_name_of_the_schemas(monkeypatch):
@@ -250,12 +284,14 @@ def test_a_provider_value_takes_each_name_of_the_schemas(monkeypatch):
     _more(
         monkeypatch, _contracts.definition("config", "apiStyle")["oneOf"][0], "wire-9"
     )
-    assert vis.ProviderLimitWindow("rolling", unit="decade", size=1).unit == "decade"
-    assert vis.ProviderPreset(api_style="wire-9").api_style == "wire-9"
+    assert (
+        providers.ProviderLimitWindow("rolling", unit="decade", size=1).unit == "decade"
+    )
+    assert providers.ProviderPreset(api_style="wire-9").api_style == "wire-9"
     with pytest.raises(ValueError):
-        vis.ProviderLimitWindow("rolling", unit="nope", size=1)
+        providers.ProviderLimitWindow("rolling", unit="nope", size=1)
     with pytest.raises(ValueError):
-        vis.ProviderPreset(api_style="nope")
+        providers.ProviderPreset(api_style="nope")
 
 
 def _block(kind, *path):
@@ -431,27 +467,30 @@ def test_a_goal_is_checked_by_the_bounds_of_the_schema_before_the_network(monkey
     rules = _contracts.definition("gateway", "session_goal")["properties"]
     monkeypatch.setitem(rules["objective"], "maxLength", 10)
     monkeypatch.setitem(rules["iteration_budget"], "maximum", 7)
-    client = GatewayClient("http://127.0.0.1:1")
-    try:
-        session = client.sessions.handle("s1")
-        with pytest.raises(ValueError, match="objective must contain 1–10 characters"):
+
+    def respond(method, path, body):
+        return compatible(method, path, body) or (200, {"id": "s1"})
+
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        session = Session.get("s1")
+        sent = len(calls)
+        with pytest.raises(ValueError, match="goal objective length"):
             session.goal("x" * 11)
-        with pytest.raises(ValueError, match="an integer from 1 to 7"):
+        with pytest.raises(ValueError, match="goal iteration budget"):
             session.goal("work", iteration_budget=8)
-    finally:
-        client.close()
+        assert len(calls) == sent
 
 
 def test_each_view_event_of_the_gateway_has_a_view_definition():
-    from blockether.vis.engine._views import EVENT_DEFINITIONS
-
     events = {
         branch["const"]
         for branch in _contracts.definition("gateway", "session_event_type")["oneOf"]
         if branch["const"].startswith("view.")
     }
-    assert set(EVENT_DEFINITIONS) == events
-    assert set(EVENT_DEFINITIONS.values()) <= set(_contracts.schema("view")["$defs"])
+    assert {f"view.{name}" for name in ("open", "patch", "close")} == events
+    view = _contracts.schema("view")["$defs"]
+    for event in events:
+        assert f"{event.split('.')[1]}_event" in view
 
 
 def test_an_agent_takes_the_count_of_extensions_of_the_schema(monkeypatch):
@@ -463,44 +502,46 @@ def test_an_agent_takes_the_count_of_extensions_of_the_schema(monkeypatch):
         "gateway", "client_extensions", "properties", "extensions"
     )
     monkeypatch.setitem(manifest, "maxItems", 1)
-    two = [
-        vis.Extension(
-            name=name,
-            description="Application-owned tools.",
-            alias=name,
-            symbols=[vis.Symbol(read, name=name, activity=vis.Activity(label="Read"))],
-        )
-        for name in ("one", "two")
-    ]
+    two = []
+    for name in ("one", "two"):
+        ext = Extension(name, description="Application-owned tools.", alias=name)
+        ext.tool(read, name=name, activity=vis.Activity(label="Read"))
+        two.append(ext)
 
-    ClientExtensions(two[:1])
+    client = Client.gateway("http://127.0.0.1:1")
+    Agent("/work", client=client, extensions=two[:1]).close()
     with pytest.raises(ValueError, match="limited to 1 extensions"):
-        ClientExtensions(two)
+        Agent("/work", client=client, extensions=two)
 
 
-def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch):
+def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gateway):
     def read() -> list:
         """Read the state."""
         return []
 
     def declaration(audience):
-        return vis.Extension(
-            name="one",
+        ext = Extension(
+            "one",
             description="Application-owned tools.",
             alias="one",
             prompt="Read the state first.",
             prompt_audience=audience,
-            symbols=[vis.Symbol(read, activity=vis.Activity(label="Read"))],
         )
+        ext.tool(read, activity=vis.Activity(label="Read"))
+        return ext
 
     audiences = _contracts.rule(
         "gateway", "client_extensions", "properties", "extensions", "items"
     )["properties"]["prompt_audience"]
     # The engine reads this field of the manifest. Without it, each session gets the prompt.
-    for audience in ("leader", "subagent"):
-        manifest = ClientExtensions([declaration(audience)]).manifest[0]
-        assert manifest["prompt_audience"] == audience
-    assert "prompt_audience" not in ClientExtensions([declaration("all")]).manifest[0]
+    client, server, _ = gateway
+    for audience in ("leader", "subagent", "all"):
+        with Agent("/work", client=client, extensions=[declaration(audience)]) as agent:
+            manifest = server["manifests"][agent.session.id][0]
+            if audience == "all":
+                assert "prompt_audience" not in manifest
+            else:
+                assert manifest["prompt_audience"] == audience
     monkeypatch.setitem(audiences, "enum", ["all"])
     with pytest.raises(ValueError, match="prompt_audience must be one of: all$"):
-        declaration("leader")
+        declaration("leader").to_declaration()

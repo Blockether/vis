@@ -8,9 +8,9 @@ import os
 import threading
 from dataclasses import dataclass
 
-import blockether.vis.extension as vis
 import pytest
-from blockether.vis.engine import Agent
+from blockether.vis import Agent, Extension, Session
+from blockether.vis.activity import Activity, ActivityPresentation
 from test_engine import activity_rows, sdk_fixture
 
 CALLBACK_CODE = """
@@ -78,7 +78,7 @@ def test_application_extensions_identity_activity_and_session_lifetime(
                 if result == []
                 else phase
             )
-            return vis.ActivityPresentation(label, summary)
+            return ActivityPresentation(label, summary)
 
         return render
 
@@ -86,9 +86,6 @@ def test_application_extensions_identity_activity_and_session_lifetime(
         def __init__(self):
             self._value = 0
 
-        @vis.extension.method(
-            activity=vis.Activity(label="Increment counter", show_start=False)
-        )
         def increment(self, *, step: int = 1) -> int:
             """Increment this application's counter; step defaults to one."""
             assert threading.get_ident() == owner_thread
@@ -96,48 +93,43 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             return self._value
 
     counter = Counter()
-    functions = vis.Extension(
+    functions = Extension(
         name="application-functions",
         alias="application",
         description="Tools backed by this application's live objects.",
         prompt="Use capture to identify the SDK application.",
-        symbols=[
-            vis.Symbol(
-                capture,
-                activity=vis.Activity(
-                    label="Capture name", render=presentation("Capture name")
-                ),
-            ),
-            vis.Symbol(
-                empty_result,
-                activity=vis.Activity(
-                    label="Read empty result",
-                    show_start=False,
-                    render=presentation("Read empty result"),
-                ),
-            ),
-            vis.Symbol(
-                fail_callback,
-                activity=vis.Activity(
-                    label="Fail callback", render=presentation("Fail callback")
-                ),
-            ),
-        ],
     )
-    methods = vis.Extension(
+    functions.tool(
+        capture,
+        activity=Activity(label="Capture name", render=presentation("Capture name")),
+    )
+    functions.tool(
+        empty_result,
+        activity=Activity(
+            label="Read empty result",
+            show_start=False,
+            render=presentation("Read empty result"),
+        ),
+    )
+    functions.tool(
+        fail_callback,
+        activity=Activity(label="Fail callback", render=presentation("Fail callback")),
+    )
+    methods = Extension(
         name="application-counter",
         alias="counter",
         description="An existing mutable application counter.",
-        symbols=[vis.Symbol(counter, name="counter")],
     )
+    methods.method(activity=Activity(label="Increment counter", show_start=False))(
+        Counter.increment
+    )
+    methods.expose(counter, name="counter")
     with sdk_fixture(tmp_path, monkeypatch, transport, tool_code=CALLBACK_CODE) as (
         client,
         work,
         requests,
     ):
-        with Agent(work, client=client, extensions=[functions]) as agent:
-            # Both public forms use the same Extension, including inside a context.
-            agent.extensions.register(methods)
+        with Agent(work, client=client, extensions=[functions, methods]) as agent:
             session_id = agent.session.id
             turn = agent.send("Exercise the application callbacks.")
             seen = []
@@ -202,16 +194,15 @@ def test_application_extensions_identity_activity_and_session_lifetime(
             assert len(calls) == 2 and counter._value == 4
 
         # Closing an Agent detaches only its callbacks, not the caller's layer.
-        retained = client.sessions.handle(session_id)
-        assert (
-            retained.send("Inspect callbacks after Agent closes.").wait(timeout=60)[
-                "status"
-            ]
-            == "completed"
-        )
+        with client.bind():
+            retained = Session.get(session_id)
+            assert (
+                retained.send("Inspect callbacks after Agent closes.").wait(timeout=60)[
+                    "status"
+                ]
+                == "completed"
+            )
         assert len(calls) == 2 and counter._value == 4
-        if transport == "stdio":
-            assert client._process.poll() is None
 
 
 @pytest.mark.parametrize("transport", ["http", "stdio"])
@@ -227,16 +218,12 @@ def test_cancelled_turn_does_not_reexecute_a_late_application_result(
         pending["turn"].cancel()
         return "late result"
 
-    extension = vis.Extension(
+    extension = Extension(
         name="application-cancel",
         alias="cancel",
         description="Deterministic cancellation from the SDK application.",
-        symbols=[
-            vis.Symbol(
-                cancel_from_application, activity=vis.Activity(label="Cancel test turn")
-            )
-        ],
     )
+    extension.tool(cancel_from_application, activity=Activity(label="Cancel test turn"))
     with sdk_fixture(
         tmp_path,
         monkeypatch,

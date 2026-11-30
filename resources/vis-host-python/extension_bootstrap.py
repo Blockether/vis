@@ -1,23 +1,4 @@
-"""Injector — build the `blockether.vis.extension` module for ONE extension context.
-
-The module BODY is `packages/vis-agent/src/blockether/vis/extension.py`, the same file
-that PyPI ships as `vis-agent`. `internal.python-extensions/bootstrap-python` reads it
-from the classpath and prepends it here as `_vis_body`. So the repository holds exactly
-one copy of the extension API, and the sandbox runs the code that an author can `pip
-install` and read.
-
-This fragment does only what the package cannot do for itself:
-
-- It seeds `_host` with the host callables that the engine installed into this session.
-- It executes the body into a module dict of its own, so the globals of the extension
-  file stay clean.
-- It registers the module in `sys.modules`, so `import blockether.vis.extension as vis`
-  works.
-
-`_host` has one attribute per callable that the engine installed. The outside host
-implements the same interface in `blockether.vis._outside`. Boundary tests compare the
-actual implementations, without a separate operation catalog.
-"""
+"""Bind the shared SDK to one extension namespace and seal its callbacks."""
 
 # ── The host's handle on this extension's Python callables ───────────────────
 #
@@ -28,88 +9,75 @@ actual implementations, without a separate operation catalog.
 # callables inside dicts and lists (a provider's `auth_fn`, a symbol's `fn`).
 
 import asyncio as _vis_asyncio
-import dataclasses as _vis_dataclasses
 import inspect as _vis_inspect
 import json as _vis_json
 import types as _vis_types
+from dataclasses import replace as _vis_replace
 
 import vis_sdk as _vis_sdk
 
-# The host prepends _vis_body with the canonical SDK source.
+_vis_sdk.load()
+_vis_sdk.inherit_thread_binding()
+
+from blockether.vis import _binding as _vis_binding  # noqa: E402
+from blockether.vis import _declare as _vis_declare  # noqa: E402
+from blockether.vis import _logging as _vis_logging  # noqa: E402
+from blockether.vis import _records as _vis_records  # noqa: E402
+from blockether.vis import _symbols as _vis_symbols  # noqa: E402
+from blockether.vis import errors as _vis_errors  # noqa: E402
+from blockether.vis._backend.host import HostBackend as _VisHostBackend  # noqa: E402
+
 _vis_callables = {}
 _vis_call_seq = [0]
 
 
+def _vis_seal_callable(value):
+    _vis_call_seq[0] += 1
+    cid = f"c{_vis_call_seq[0]}"
+    _vis_callables[cid] = value
+    return {"__vis_callable__": cid}
+
+
 def __vis_seal__(value):
     """Seal callables and public result data for the process boundary."""
-    if callable(value):
-        _vis_call_seq[0] += 1
-        cid = f"c{_vis_call_seq[0]}"
-        _vis_callables[cid] = value
-        return {"__vis_callable__": cid}
-    if isinstance(value, dict):
-        sealed = {str(k): __vis_seal__(v) for k, v in value.items()}
-        name = getattr(type(value), "__vis_object__", None)
-        if not isinstance(name, str):
-            return sealed
-        # A runtime record keeps its name, its sequence field and its `str` text.
-        markers = {"__vis_object__": name, "__vis_attrs__": sealed}
-        if type(value).__vis_sequence_field__ is not None:
-            markers["__vis_sequence_field__"] = type(value).__vis_sequence_field__
-        if value.__vis_text__ is not None:
-            markers["__vis_text__"] = value.__vis_text__
-        return markers
-    if isinstance(value, (list, tuple)):
-        return [__vis_seal__(v) for v in value]
-    if isinstance(value, str):
-        return str(value)
-    if _vis_dataclasses.is_dataclass(value) and not isinstance(value, type):
-        attrs = {f.name: getattr(value, f.name) for f in _vis_dataclasses.fields(value)}
-    else:
-        attrs = getattr(value, "__dict__", None)
-    if isinstance(attrs, dict):
-        markers = {}
-        if "__vis_sequence_field__" in vars(type(value)):
-            field = vars(type(value))["__vis_sequence_field__"]
-            if (
-                not isinstance(field, str)
-                or not field.isidentifier()
-                or field.startswith("_")
-                or field not in attrs
-            ):
-                raise ValueError("sequence field must name a public serialized field")
-            if type(attrs[field]) not in (list, tuple):
-                raise TypeError(
-                    f"sequence field {field!r} must contain a built-in list or tuple"
-                )
-            markers["__vis_sequence_field__"] = field
-        sealed = {
-            str(k): __vis_seal__(v)
-            for k, v in attrs.items()
-            if not str(k).startswith("_")
-        }
-        for name in _vis_mod._derived_names(type(value)):
-            # A property that fails stays out of the record; the tool still answers.
-            try:
-                sealed[name] = __vis_seal__(getattr(value, name))
-            except Exception:
-                pass
-        # A model's own `__str__` text becomes the record's `str` in the sandbox.
-        text = _vis_mod._derived_text(value)
-        if text is not None:
-            markers["__vis_text__"] = text
-        return {
-            **markers,
-            "__vis_object__": type(value).__name__,
-            "__vis_attrs__": sealed,
-        }
-    return value
+    return _vis_records.encode(value, seal=_vis_seal_callable)
+
+
+def __vis_load_extension__(source, filename, attributes):
+    """Run the entry and discover its declaration in this host binding."""
+    global _vis_base
+    with _vis_binding.bind(
+        _vis_replace(_vis_base, session_id=_vis_host.bound_session())
+    ):
+        entry = __import__("vis_runtime").exec_module(
+            globals(),
+            "extension",
+            source,
+            filename,
+            flags=__import__("__future__").annotations.compiler_flag,
+            attributes=attributes,
+        )
+        try:
+            declaration = _vis_declare.discover(
+                entry, resolve_env=_vis_host.declare_env
+            )
+        except _vis_errors.ExtensionNotFound:
+            spec = _vis_backend.registration["spec"]
+            if spec is not None:
+                _vis_base = _vis_replace(_vis_base, owner=spec["name"])
+        else:
+            if _vis_backend.registration["spec"] is not None:
+                raise _vis_errors.AmbiguousExtension("Use one extension declaration")
+            _vis_base = _vis_replace(
+                _vis_base, owner=declaration.name, extension=declaration
+            )
+            with _vis_binding.bind(_vis_base):
+                _vis_backend.registration["spec"] = declaration.to_declaration()
 
 
 def __vis_registration__():
-    """The sealed registration spec, or None when the file registered nothing."""
-    reg = _vis_mod.__dict__.get("_registration")
-    spec = None if reg is None else reg["spec"]
+    """Return the sealed declaration, or None when the file has none."""
+    spec = _vis_backend.registration["spec"]
     if spec is None:
         return None
     # Each registration carries the door that runs an app hook by its name.
@@ -125,8 +93,8 @@ def __vis_app_hook__(app):
     app = dict(app)
     # The host runs the extension file as the module `<this namespace>__extension`.
     entry = __import__("sys").modules[__name__ + "__extension"]
-    hook = _vis_mod._app_hook_function(app.pop("hook"), vars(entry))
-    return _vis_mod._call_sync(hook, "app hook", app)
+    hook = _vis_symbols._app_hook_function(app.pop("hook"), vars(entry))
+    return hook(app)
 
 
 def __vis_unseal_host__(value):
@@ -147,6 +115,28 @@ def __vis_unseal_host__(value):
 
 
 def __vis_call__(cid, args_json, kwargs_json):
+    """Set the binding for sync callbacks and for all tasks they await."""
+    binding = _vis_replace(_vis_base, session_id=_vis_host.bound_session(), call=cid)
+    with _vis_binding.bind(binding):
+        try:
+            return __vis_bound_call__(cid, args_json, kwargs_json)
+        except ModuleNotFoundError as error:
+            from pathlib import Path
+
+            stem = Path(globals()["__file__"]).stem
+            if (error.name or "").startswith(stem + ".") and (
+                f"'{stem}' is not a package" in str(error)
+            ):
+                raise ModuleNotFoundError(
+                    f"{error}. The entrypoint {stem}.py may hide a package with "
+                    f"the same name. Rename the entrypoint to {stem}_bridge.py. "
+                    "The public alias can stay unchanged.",
+                    name=error.name,
+                ) from None
+            raise
+
+
+def __vis_bound_call__(cid, args_json, kwargs_json):
     """Invoke a sealed callable, await its completion, then seal the public result.
 
     A record argument arrives as its class name and fields; the SDK rebuilds the
@@ -156,12 +146,12 @@ def __vis_call__(cid, args_json, kwargs_json):
     """
     fn = _vis_callables[cid]
     try:
-        args, kwargs = _vis_mod._call_arguments(
+        args, kwargs = _vis_symbols._call_arguments(
             fn,
             __vis_unseal_host__(_vis_json.loads(args_json)),
             __vis_unseal_host__(_vis_json.loads(kwargs_json)),
         )
-    except _vis_mod._ArgumentMismatch as error:
+    except _vis_symbols._ArgumentMismatch as error:
         # Name the loaded source, so a caller can tell stale code from a bad value.
         source = globals().get("__vis_source_sha__") or "unknown"
         raise TypeError(f"{error} (extension source sha256 {source[:12]})") from None
@@ -237,7 +227,8 @@ def __vis_session_result__(call):
 
 _vis_host.read_session = __vis_session_result__(_vis_host.read_session)
 __import__("vis_results").install(globals())
-_vis_mod = _vis_sdk.install(
-    _vis_body,  # noqa: F821 — supplied by the host with the canonical SDK source.
-    _vis_host,
+_vis_backend = _VisHostBackend(_vis_host)
+_vis_base = _vis_binding.Binding(
+    _vis_backend, "host", owner=globals().get("__vis_extension_label__")
 )
+_vis_logging.install()

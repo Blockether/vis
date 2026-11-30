@@ -19,7 +19,7 @@ To learn what each key does and where the brand shows, read [White label](white-
 
 <div data-variant="python">
 
-Connect a `GatewayClient` as in [Connect to a gateway and run a
+Connect with `Client.gateway()` as in [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`.
 
 </div>
@@ -37,9 +37,9 @@ examples use it.
 
 | Task | Typed call | Generated method |
 |---|---|---|
-| Read the brand | `client.brand.get()` | `client.routes.get_web_brand()` |
-| Set the brand | `client.brand.set(...)` | `client.routes.put_web_brand(body=...)` |
-| Remove the brand | `client.brand.clear()` | `client.routes.delete_web_brand()` |
+| Read the brand | `brand.get()` | `client.routes.get_web_brand()` |
+| Set the brand | `brand.set(...)` | `client.routes.put_web_brand(body=...)` |
+| Remove the brand | `brand.clear()` | `client.routes.delete_web_brand()` |
 
 </div>
 
@@ -60,7 +60,9 @@ A set replaces the whole brand. A key that you omit goes back to the Vis default
 <div data-variant="python">
 
 ```python
-brand = client.brand.set(
+from blockether.vis import brand
+
+saved = brand.set(
     name="Acme",
     logo="https://acme.example/logo.svg",
     href="https://acme.example",
@@ -74,7 +76,7 @@ brand = client.brand.set(
         "colors": {"--bg": "#101010", "--primary": "#e11d48"},
     },
 )
-print(brand["name"])
+print(saved["name"])
 ```
 
 `set_web_brand()` returns the saved brand. A value that breaks a rule raises `ValueError` before
@@ -107,9 +109,9 @@ theme does not have.
 <div data-variant="python">
 
 ```python
-brand = client.brand.get()
-links = [*brand.get("links", []), {"icon": "globe", "label": "Status", "href": "https://status.acme.example"}]
-client.brand.set(**{**brand, "links": links})
+saved = brand.get()
+links = [*saved.get("links", []), {"icon": "globe", "label": "Status", "href": "https://status.acme.example"}]
+brand.set(**{**saved, "links": links})
 ```
 
 `web_brand()` returns a dictionary with only the keys that are set. An empty dictionary means the
@@ -132,7 +134,7 @@ The answer has only the keys that are set. `{}` means the Vis look. This request
 <div data-variant="python">
 
 ```python
-client.brand.clear()
+brand.clear()
 ```
 
 </div>

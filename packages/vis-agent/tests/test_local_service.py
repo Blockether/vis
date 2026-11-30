@@ -1,4 +1,4 @@
-"""The shared local gateway of `HttpLocalEngineClient` (#489); real-engine coverage is explicitly selected."""
+"""The shared local gateway of `Client.local()` (#489); real-engine coverage is explicitly selected."""
 
 import contextlib
 import json
@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 
 import pytest
+from blockether.vis import Client, Session, errors
 from blockether.vis._contracts import definition
-from blockether.vis.engine import GatewayClient, HttpLocalEngineClient, TransportError
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
 _SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -115,7 +115,7 @@ def gateway(tmp_path):
     script.write_text(_FAKE_GATEWAY)
     home = tmp_path / "service"
     yield [sys.executable, str(script)], home
-    HttpLocalEngineClient(home=home).shutdown()
+    Client.local(home=home).shutdown()
 
 
 def _starts(home):
@@ -139,24 +139,23 @@ def _alive(pid):
 
 def test_second_ensure_reuses_the_running_gateway_fast(gateway):
     command, home = gateway
-    with HttpLocalEngineClient(executable=command, home=home) as first:
-        assert isinstance(first, GatewayClient)
+    with Client.local(executable=command, home=home) as first:
         assert first.routes.get_capabilities()["protocol"]["protocol"] > 0
         started = time.monotonic()
-        with HttpLocalEngineClient(executable=command, home=home) as second:
+        with Client.local(executable=command, home=home) as second:
             assert time.monotonic() - started < 1
-            assert second._url == first._url
+            assert second.routes.get_capabilities() == first.routes.get_capabilities()
     assert len(_starts(home)) == 1
 
 
 def test_gateway_stops_after_its_last_client_and_starts_again(gateway):
     # A forgotten gateway must not run forever: it stops when the last lease ends.
     command, home = gateway
-    with HttpLocalEngineClient(executable=command, home=home):
+    with Client.local(executable=command, home=home):
         pid = json.loads((home / "gateway.json").read_text())["pid"]
     _wait_exit(pid)
     assert not _alive(pid)
-    with HttpLocalEngineClient(executable=command, home=home):
+    with Client.local(executable=command, home=home):
         assert json.loads((home / "gateway.json").read_text())["pid"] != pid
     assert len(_starts(home)) == 2
 
@@ -175,19 +174,20 @@ def test_gateway_keeps_push_state_and_logs_in_its_home(gateway, tmp_path):
         path.chmod(0o755)
     # An argument list runs a JVM; a pinned launcher runs the native engine.
     for executable in (command, [str(launcher)]):
-        with HttpLocalEngineClient(executable=executable, home=home):
+        with Client.local(executable=executable, home=home):
             folder = home.resolve()
             properties = json.loads((home / "properties").read_text())
             assert f"-Dvis.push.home={folder / 'push'}" in properties
             assert f"-Dvis.logs.dir={folder / 'logs'}" in properties
-        HttpLocalEngineClient(home=home).shutdown()
+        Client.local(home=home).shutdown()
 
 
 def test_concurrent_ensure_starts_one_gateway(gateway):
     command, home = gateway
     code = (
-        "import sys; from blockether.vis.engine import HttpLocalEngineClient as C; "
-        f"print(C(executable={command!r}, home={str(home)!r}).connect()._url)"
+        "from pathlib import Path; from blockether.vis import Client; "
+        f"client = Client.local(executable={command!r}, home={str(home)!r}); "
+        f"client.connect(); print((Path({str(home)!r}) / 'gateway.json').read_text())"
     )
     env = {**os.environ, "PYTHONPATH": _SRC}
     callers = [
@@ -221,12 +221,12 @@ def test_a_stale_record_is_replaced_without_ending_its_process(gateway):
                 }
             )
         )
-        client = HttpLocalEngineClient(executable=command, home=home)
+        client = Client.local(executable=command, home=home)
         with client:
             pass
         record = json.loads((home / "gateway.json").read_text())
         assert record["pid"] != stranger.pid
-        assert client._url == record["url"] != "http://127.0.0.1:9"
+        assert record["url"] != "http://127.0.0.1:9"
         assert stranger.poll() is None
     finally:
         stranger.kill()
@@ -235,18 +235,18 @@ def test_a_stale_record_is_replaced_without_ending_its_process(gateway):
 
 def test_shutdown_ends_the_gateway_and_closes_its_client(gateway):
     command, home = gateway
-    other = HttpLocalEngineClient(executable=command, home=home).connect()
-    client = HttpLocalEngineClient(executable=command, home=home).connect()
+    other = Client.local(executable=command, home=home).connect()
+    client = Client.local(executable=command, home=home).connect()
     pid = json.loads((home / "gateway.json").read_text())["pid"]
     # An explicit shutdown ends the gateway while clients still hold leases.
     with client:
         assert client.shutdown() is True
     _wait_exit(pid)
     assert not _alive(pid)
-    with contextlib.suppress(TransportError):
+    with contextlib.suppress(errors.TransportError):
         other.close()
     assert not (home / "gateway.json").exists()
-    assert HttpLocalEngineClient(home=home).shutdown() is False
+    assert Client.local(home=home).shutdown() is False
 
 
 def test_real_local_service(tmp_path, monkeypatch):
@@ -264,28 +264,25 @@ def test_real_local_service(tmp_path, monkeypatch):
     project.mkdir()
     argv = shlex.split(command)
     try:
-        with HttpLocalEngineClient(
-            executable=argv, home=home, startup_timeout=180
-        ) as layer:
-            session = layer.sessions.create(**layer.sessions.options(project))
+        with Client.local(executable=argv, home=home, startup_timeout=180) as layer:
+            session_id = layer.routes.post_sessions(body=Session.options(project))["id"]
+            session = Session.get(session_id)
             assert session.read()["id"] == session.id
             assert session.turns() == []
             pid = json.loads((home / "gateway.json").read_text())["pid"]
             started = time.monotonic()
-            with HttpLocalEngineClient(executable=argv, home=home):
+            with Client.local(executable=argv, home=home):
                 assert time.monotonic() - started < 5
         # The managed gateway stops by itself after the last lease ends.
         _wait_exit(pid, 30)
         assert not _alive(pid)
-        with HttpLocalEngineClient(
-            executable=argv, home=home, startup_timeout=180
-        ) as layer:
-            rows = layer.sessions.list(include_empty=True)["sessions"]
-            assert any(row["id"] == session.id for row in rows)
+        with Client.local(executable=argv, home=home, startup_timeout=180):
+            rows = Session.list()["sessions"]
+            assert any(row.id == session.id for row in rows)
         # Push state and logs stay out of the user's VIS_HOME.
         assert (home / "push" / "web-push").is_dir()
         assert not (user / ".vis" / "web-push").exists()
         assert not [log for log in (user / ".vis").glob("logs/**/*") if log.is_file()]
         assert any((home / "logs").glob("*/gateway-*.log"))
     finally:
-        HttpLocalEngineClient(home=home).shutdown()
+        Client.local(home=home).shutdown()

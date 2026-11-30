@@ -541,6 +541,73 @@ vis_api -X POST "$VIS_GATEWAY_URL/v1/evals/report" \
 | 400 | `invalid-evals-request` | The body is not a JSON object, or a field has the wrong type. The message names the field. |
 | 500 | `evals-failed` | The evaluation code stopped with an error. Report it with the request body. |
 
+## Python names by task
+
+Import these names from `blockether.vis.evals`. Use the functions in the examples above for complete workflows.
+Use the record types in annotations when you pass results between Python modules.
+
+### Failure causes and notes
+
+`evals.CAUSES`, `evals.EARLY_STOP_SHARE`, `evals.NEAR_MISS_RATIO`, `evals.NOTE_LIMIT`,
+`evals.BenchReport`, `evals.Diagnosis`, `evals.Finding`, `evals.OutcomeCount`, `evals.TaskNote`,
+`evals.TrialLabel`, `evals.agent_limits`, `evals.attempt_cause`, `evals.attempt_outcome`,
+`evals.bench_report`, `evals.cause_check`, `evals.diagnose`, `evals.find_trial`,
+`evals.latest_trials`, `evals.load_labels`, `evals.save_label`, `evals.summary_attempts`,
+`evals.task_note`.
+
+### Compare cases
+
+`evals.CaseChange`, `evals.CaseComparison`, `evals.RouteTest`, `evals.compare_cases`.
+
+### Harbor tasks and trials
+
+`evals.HarborTask`, `evals.HarborTrial`, `evals.RunSummary`, `evals.case_results`,
+`evals.read_tasks`, `evals.read_trial`, `evals.read_trials`, `evals.run_tasks`,
+`evals.seal_digest`, `evals.seal_round`, `evals.seal_rows`, `evals.split_turns`,
+`evals.summarize`, `evals.task_problems`, `evals.write_task`.
+
+### Cause labels and agreement
+
+`evals.ALPHA_RELIABLE`, `evals.ALPHA_TENTATIVE`, `evals.KAPPA_REVIEW`, `evals.KAPPA_TRUST`,
+`evals.MIN_LABELS`, `evals.STAGES`, `evals.Agreement`, `evals.agreement`, `evals.alpha_advice`,
+`evals.kappa_advice`, `evals.majority`, `evals.sample_agreement`, `evals.sample_alpha`.
+
+### Leaderboard
+
+`evals.LEADERBOARD_URL`, `evals.Leaderboard`, `evals.LeaderboardRow`, `evals.VisStanding`,
+`evals.leaderboard_row`, `evals.read_leaderboard`, `evals.standing`.
+
+### Repeated attempts
+
+`evals.RepeatStats`, `evals.repeat_stats`, `evals.task_attempts`.
+
+### Reports
+
+`evals.REPORT_FILE`, `evals.RepeatRow`, `evals.RoundReport`, `evals.render_report`,
+`evals.round_report`, `evals.write_report`.
+
+### Round summaries
+
+`evals.RoundSummary`, `evals.UsageTotals`, `evals.round_summary`.
+
+### Stage labels
+
+`evals.StageAgreement`, `evals.StageLabel`, `evals.judge_errors`, `evals.judged_samples`,
+`evals.load_stage_labels`, `evals.save_stage_label`, `evals.stage_agreement`.
+
+### Statistics
+
+`evals.benjamini_hochberg`, `evals.cluster_interval`, `evals.cohen_kappa`,
+`evals.detectable_change`, `evals.effective_size`, `evals.krippendorff_alpha`,
+`evals.mcnemar_exact`, `evals.paired_change`, `evals.pass_all_k`, `evals.pass_at_k`,
+`evals.wilson_interval`.
+
+### Trajectories
+
+`evals.FunctionCall`, `evals.Step`, `evals.StepMetrics`, `evals.ToolCall`, `evals.Trajectory`,
+`evals.TrajectoryMetrics`, `evals.load_trajectory`, `evals.merge_trajectories`,
+`evals.parse_trajectory`.
+
 ## See also
 
 - For the steps by hand and the meaning of the scores, causes, and verdicts, read

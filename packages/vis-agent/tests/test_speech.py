@@ -1,10 +1,11 @@
 """The Speech API: voices, synthesis and transcription over the canonical routes."""
 
+import asyncio
 import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from blockether.vis.engine import GatewayClient, GatewayError, Speech, Voice
+from blockether.vis import AsyncClient, Client, Voice, aio, errors, speech
 from test_client import compatible, endpoint
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt "
@@ -85,23 +86,23 @@ def respond(method, path, raw):
 
 
 def test_voices_are_listed_with_their_engine():
-    with endpoint(respond) as (url, calls):
-        speech = GatewayClient(url).speech
-        assert isinstance(speech, Speech)
-        voices = speech.voices.list("pocket-tts-local")
-        assert voices[0] == Voice("alba", "Alba (English)", "pocket-tts-local", "en")
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        voices = Voice.list()
+        assert (
+            voices[0].id,
+            voices[0].label,
+            voices[0].engine,
+            voices[0].language,
+        ) == ("alba", "Alba (English)", "piper-local", "en")
         assert voices[1].is_imported
-        assert calls[-1][1] == "/v1/speech/voices?engine=pocket-tts-local"
+        assert calls[-1][1] == "/v1/speech/voices"
 
 
 def test_a_voice_is_added_updated_and_removed(tmp_path):
     clip = tmp_path / "anna.wav"
     clip.write_bytes(WAV)
-    with endpoint(respond) as (url, calls):
-        speech = GatewayClient(url).speech
-        voice = speech.voices.create(
-            clip, "Anna", language="en", transcript="Hi, I am Anna."
-        )
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        voice = Voice.create(clip, "Anna", language="en", transcript="Hi, I am Anna.")
         assert (voice.id, voice.label, voice.clip_text) == (
             "anna",
             "Anna",
@@ -109,40 +110,39 @@ def test_a_voice_is_added_updated_and_removed(tmp_path):
         )
         assert voice.engine == "pocket-tts-local"
         assert "engine=pocket-tts-local" in calls[-1][1]
-        assert speech.voices.update("anna", name="Anna B").label == "Anna B"
+        assert voice.update(name="Anna B").label == "Anna B"
         assert json.loads(calls[-1][3]) == {"name": "Anna B"}
-        speech.voices.update("anna", language=None)
+        voice.update(language=None)
         assert json.loads(calls[-1][3]) == {"language": None}
-        assert speech.voices.delete("anna") is True
-        assert speech.voices.delete("ghost") is False
-    with pytest.raises(ValueError):
-        speech.voices.update("anna")
-    with pytest.raises(ValueError):
-        speech.voices.create(WAV, " ")
+        assert voice.delete() is True
+        with pytest.raises(ValueError):
+            voice.update()
+        with pytest.raises(ValueError):
+            Voice.create(WAV, " ")
 
 
 def test_speak_returns_inline_audio_and_waits_for_a_job():
-    with endpoint(respond) as (url, calls):
-        speech = GatewayClient(url).speech
+    with endpoint(respond) as (url, calls), Client.gateway(url):
         short = speech.speak("Hi.", voice="emma", engine="vibevoice-local", seed=7)
         assert (short.content, short.media_type, short.seed) == (WAV, "audio/wav", 7)
         assert json.loads(calls[-1][3]) == {"text": "Hi.", "voice": "emma", "seed": 7}
         long = speech.speak("A longer line that becomes a gateway job.", voice="emma")
         assert long.content == WAV + b"long"
         assert long.engine == "vibevoice-local"
-    with pytest.raises(ValueError):
-        speech.speak("Hi.", seed=-1)
+        with pytest.raises(ValueError):
+            speech.speak("Hi.", seed=-1)
 
 
 def test_transcribe_waits_for_the_job(tmp_path):
-    with endpoint(respond) as (url, calls):
-        heard = GatewayClient(url).speech.transcribe(WAV, engine="parakeet-local")
+    with endpoint(respond) as (url, calls), Client.gateway(url):
+        heard = speech.transcribe(WAV, engine="parakeet-local")
         assert (heard.text, heard.engine) == ("Hello there.", "parakeet-local")
-        assert calls[0][1] == "/v1/voice?engine=parakeet-local"
+        assert any(call[1] == "/v1/voice?engine=parakeet-local" for call in calls)
 
 
 @pytest.mark.parametrize("direction", ["speech", "voice"])
-def test_a_job_wait_follows_the_job_stream(direction):
+@pytest.mark.parametrize("flavor", ["sync", "async"])
+def test_a_job_wait_follows_the_job_stream(direction, flavor):
     # Audit row 6: a job wait read the job every 250 ms until it was done.
     from blockether.vis._contracts import definition
 
@@ -172,18 +172,33 @@ def test_a_job_wait_follows_the_job_stream(direction):
             return 200, WAV, "audio/wav"
         return 404, {"error": {"code": "missing", "message": "missing"}}
 
+    async def arun(url):
+        async with AsyncClient.gateway(url):
+            if direction == "speech":
+                assert (
+                    await aio.speech.speak("A sentence long enough.")
+                ).engine == "vibevoice-local"
+            else:
+                assert (await aio.speech.transcribe(WAV)).text == "Hi there."
+
     with endpoint(stream) as (url, calls):
-        speech = GatewayClient(url).speech
-        if direction == "speech":
-            assert speech.speak("A sentence long enough.").engine == "vibevoice-local"
+        if flavor == "async":
+            asyncio.run(arun(url))
         else:
-            assert speech.transcribe(WAV).text == "Hi there."
+            with Client.gateway(url):
+                if direction == "speech":
+                    assert (
+                        speech.speak("A sentence long enough.").engine
+                        == "vibevoice-local"
+                    )
+                else:
+                    assert speech.transcribe(WAV).text == "Hi there."
         assert f"/v1/{direction}/jobs/vj_3" not in [c[1] for c in calls]
 
 
 def test_saved_audio_creates_its_directory(tmp_path):
-    with endpoint(respond) as (url, _):
-        audio = GatewayClient(url).speech.speak("Hi.")
+    with endpoint(respond) as (url, _), Client.gateway(url):
+        audio = speech.speak("Hi.")
     target = audio.save(tmp_path / "out" / "hi.wav")
     assert target.read_bytes() == WAV
 
@@ -194,7 +209,7 @@ def test_gateway_refusals_keep_their_status():
             return result
         return 409, {"error": {"code": "voice-import-unsupported", "message": "no"}}
 
-    with endpoint(refuse) as (url, _):
-        with pytest.raises(GatewayError) as caught:
-            GatewayClient(url).speech.voices.create(WAV, "Anna", engine="piper-local")
+    with endpoint(refuse) as (url, _), Client.gateway(url):
+        with pytest.raises(errors.GatewayError) as caught:
+            Voice.create(WAV, "Anna", engine="piper-local")
     assert caught.value.status == 409

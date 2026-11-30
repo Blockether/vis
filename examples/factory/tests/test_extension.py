@@ -8,8 +8,8 @@ from pathlib import Path
 from runpy import run_path
 from threading import Thread
 
-import blockether.vis.extension as vis
 import pytest
+from blockether import vis
 
 from factory.models import RunRef, Suggestion
 
@@ -31,17 +31,10 @@ RUN = {"id": "run-id", "workflow": "review", "title": "Review", "status": "queue
 
 
 @pytest.fixture
-def tools(monkeypatch):
-    """Load the extension through the Vis registration function."""
-
-    def declare_env(names):
-        """Check the requested environment names, without supplying credentials yet."""
-        assert set(json.loads(names)) == {"FACTORY_URL", "FACTORY_TOKEN"}
-        return "{}"
-
-    monkeypatch.setitem(vis._registration, "spec", None)
-    monkeypatch.setattr(vis._host, "declare_env", declare_env)
+def tools():
+    """Load the module and check which environment names it declares."""
     loaded = run_path(str(Path(__file__).resolve().parents[1] / "extension" / "factory.py"))
+    assert set(loaded["ext"].env) == {"FACTORY_URL", "FACTORY_TOKEN"}
     return loaded["Factory"]()
 
 
@@ -129,7 +122,14 @@ def test_digest_excludes_tool_output_and_incomplete_turns(tools, monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(vis.sessions, "inspect", read_session)
+    class Session:
+        def __init__(self, id):
+            self.id = id
+
+        def inspect(self, **options):
+            return read_session(self.id, **options)
+
+    monkeypatch.setattr(vis.Session, "get", Session)
     assert tools.transcript("session-id", limit=4)["turns"] == [{"request": "A", "answer": "Answer A"}, {"request": "B" * 160, "answer": "Answer B"}]
     with pytest.raises(ValueError, match="between 1 and 20"):
         tools.transcript("session-id", limit=21)

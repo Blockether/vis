@@ -2,11 +2,13 @@
 
 `vis-contract/fixtures/shell-handle.json` holds the calls and the engine answers.
 The engine test `shell-handle-contract-test` runs the same cases in a real worker.
+
+The shared runner exercises the private host shell and its log pages.
 """
 
 import json
 
-import blockether.vis.extension as vis
+import _shell_runtime
 import pytest
 from blockether.vis import _contracts
 
@@ -24,7 +26,7 @@ def test_the_outside_shell_gives_the_engine_answer(case, tmp_path, monkeypatch):
     # A named exception holds the answer of this host; each other case holds the
     # answer of the engine.
     expect = case.get("outside", case)["expect"]
-    assert RUNNER["drive"](vis._shell, case) == expect
+    assert RUNNER["drive"](_shell_runtime.start, case) == expect
 
 
 def test_each_exception_names_its_reason_and_is_a_real_difference():

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated
 
-import blockether.vis.extension as vis
+from blockether import vis
 
 
 @dataclass(frozen=True)
@@ -28,17 +28,17 @@ class Status:
 
 def record_activity(*, phase, result, **_):
     if phase == "success":
-        return vis.ActivityPresentation(
+        return vis.activity.ActivityPresentation(
             "Record local copies",
             f"{result.copies} copies; {result.total} total",
-            (vis.ActivityText(f"{result.person}: {result.bucket}"),),
+            (vis.activity.ActivityText(f"{result.person}: {result.bucket}"),),
         )
     return None
 
 
 def status_activity(*, phase, result, **_):
     if phase == "success":
-        return vis.ActivityPresentation(
+        return vis.activity.ActivityPresentation(
             "Read local totals", f"{result.records} records; {result.total} copies"
         )
     return None
@@ -53,6 +53,13 @@ def journal_call(operation, arguments):
         )
 
 
+ext = vis.Extension(
+    name="contract-probe",
+    description="Record local copies and inspect their totals.",
+    alias="contract_probe",
+)
+
+
 class ContractProbe:
     def __init__(self) -> None:
         self._records = 0
@@ -61,9 +68,9 @@ class ContractProbe:
             Path(__file__).resolve().parents[1] / "calls" / "contract-receipts.jsonl"
         )
 
-    @vis.extension.method(
+    @ext.method(
         tag="mutation",
-        activity=vis.Activity(
+        activity=vis.activity.Activity(
             label="Record local copies", show_start=False, render=record_activity
         ),
     )
@@ -95,8 +102,8 @@ class ContractProbe:
             ledger.write(json.dumps(asdict(receipt), sort_keys=True) + "\n")
         return receipt
 
-    @vis.extension.method(
-        activity=vis.Activity(
+    @ext.method(
+        activity=vis.activity.Activity(
             label="Read local totals", show_start=False, render=status_activity
         )
     )
@@ -106,11 +113,4 @@ class ContractProbe:
         return Status(self._records, self._total)
 
 
-vis.extension.register(
-    vis.Extension(
-        name="contract-probe",
-        description="Record local copies and inspect their totals.",
-        alias="contract_probe",
-        symbols=[vis.Symbol(ContractProbe(), name="contract_probe")],
-    )
-)
+ext.expose(ContractProbe(), name='contract_probe')

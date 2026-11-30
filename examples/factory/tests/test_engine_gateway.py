@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from blockether.vis import Group, Model, Session
 
 from factory import settings
 from factory.gateway import Gateway, provider_of
@@ -35,11 +36,11 @@ def test_session_of_a_run_gets_the_provider_that_has_its_model(monkeypatch):
     """A model without a provider uses the first provider of the gateway that has it, and no session starts for an unknown model."""
     created = []
     offered = (SimpleNamespace(provider="first", name="small"), SimpleNamespace(provider="second", name="large"), SimpleNamespace(provider="third", name="large"))
-    client = SimpleNamespace(
-        models=SimpleNamespace(list=lambda is_available: offered),
-        groups=SimpleNamespace(ensure=lambda name, root: name),
-        sessions=SimpleNamespace(options=lambda root: {}, create=lambda **fields: created.append((fields["provider"], fields["model"]))),
-    )
+    monkeypatch.setattr(Model, "list", lambda is_available: offered)
+    monkeypatch.setattr(Group, "ensure", lambda name, root: name)
+    monkeypatch.setattr(Session, "options", lambda root: {})
+    monkeypatch.setattr(Session, "create", lambda **fields: created.append((fields["provider"], fields["model"])))
+    client = SimpleNamespace()
     monkeypatch.setattr(settings, "PROVIDER", "")
     gateway = Gateway()
     gateway.create(client, group="runs", key="key", title="Run", uses={"provider": None, "model": "large"})

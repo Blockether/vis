@@ -7,7 +7,8 @@ from dataclasses import fields, is_dataclass
 from importlib.resources import files
 
 import pytest
-from blockether.vis.engine import Event, ProtocolError, Response, Session, Turn
+from blockether.vis.errors import ProtocolError
+from blockether.vis.types import Event, Response
 
 
 def test_namespace_coexists_with_unrelated_modules(monkeypatch):
@@ -17,12 +18,9 @@ def test_namespace_coexists_with_unrelated_modules(monkeypatch):
     monkeypatch.setitem(sys.modules, "blockether.unrelated", sibling)
     parent = importlib.import_module("blockether")
     sdk = importlib.import_module("blockether.vis")
-    contract = importlib.import_module("blockether.vis._contracts")
     assert parent.__spec__.origin is None
     assert sdk.__name__ == "blockether.vis"
-    assert contract.schema("gateway")["x-vis-routes"]
     assert files(sdk).joinpath("py.typed").is_file()
-    assert contract._DATA.joinpath("schema/gateway.json").is_file()
     assert sys.modules["vis"] is unrelated
     assert sys.modules["blockether.unrelated"] is sibling
 
@@ -34,19 +32,15 @@ def test_engine_import_does_not_initialize_extension_host(tmp_path):
     code = """
 import sys
 import blockether.vis
-assert 'blockether.vis.extension' not in sys.modules
 assert 'blockether.vis._outside' not in sys.modules
-from blockether.vis.engine import EngineClient, GatewayClient, HttpLocalEngineClient, StdioEngineClient
-assert issubclass(GatewayClient, EngineClient)
-assert issubclass(StdioEngineClient, EngineClient)
-assert issubclass(HttpLocalEngineClient, GatewayClient)
-assert GatewayClient.__name__ == 'GatewayClient'
-assert 'blockether.vis.extension' not in sys.modules
+from blockether.vis import AsyncClient, Client, Extension, Session, state
+from blockether.vis.types import Event, Response, Turn
+assert callable(Client.stdio) and callable(AsyncClient.gateway)
+assert callable(Session.get) and callable(state.get)
+assert callable(Extension) and callable(Event.from_wire)
+assert callable(Response) and callable(Turn)
 assert 'blockether.vis._outside' not in sys.modules
 assert not hasattr(blockether.vis, '_host')
-assert not hasattr(blockether.vis, 'state')
-import blockether.vis.extension as vis
-assert vis._registration['spec'] is None
 """
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -59,22 +53,28 @@ assert vis._registration['spec'] is None
     assert result.returncode == 0, result.stderr
 
 
-def test_extension_is_the_api_module_not_a_facade():
-    extension = importlib.import_module("blockether.vis.extension")
-    assert isinstance(extension, types.ModuleType)
-    assert extension.Extension.__module__ == extension.__name__
-    assert extension.extension.register.__module__ == extension.__name__
+def test_extension_is_available_from_the_sdk_namespace():
+    from blockether.vis import Extension
+
+    assert Extension is importlib.import_module("blockether.vis").Extension
 
 
 @pytest.mark.parametrize(
-    "name", ["blockether.vis.client", "blockether.vis.local", "blockether.vis_contract"]
+    "name",
+    [
+        *(
+            f"blockether.vis.{name}"
+            for name in ("client", "local", "engine", "extension")
+        ),
+        "blockether.vis_contract",
+    ],
 )
 def test_retired_import_paths_are_not_installed(name):
     assert importlib.util.find_spec(name) is None
 
 
 def test_sdk_records_are_frozen_slotted_dataclasses():
-    for cls in (Event, Response, Session, Turn):
+    for cls in (Event, Response):
         assert is_dataclass(cls)
         assert cls.__dataclass_params__.frozen
         assert "__dict__" not in cls.__dict__

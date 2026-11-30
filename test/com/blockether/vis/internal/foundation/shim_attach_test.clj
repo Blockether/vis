@@ -1523,23 +1523,23 @@
 
                        out
                        (app-block sid
-                                  (str "from blockether.vis.extension import ui\n"
+                                  (str "from blockether.vis import View, ui\n"
                                        "app = attach(ui.app('Review', ui.thread('general')))\n"
                                        "app.reply('general', 'Done.')\n"
-                                       "print(type(app).__name__, app.state()['session_id'] == '"
+                                       "print(isinstance(app, View), app.state()['session_id'] == '"
                                        sid
                                        "')\n"
                                        "print([m['body'] for m in app['general'].messages])\n"
                                        "app.close()\n"))]
 
                    (expect (nil? (:error out)))
-                   (expect (re-find #"LiveAttachment True" (str (:stdout out))))
+                   (expect (re-find #"True True" (str (:stdout out))))
                    (expect (re-find #"\['Done\.'\]" (str (:stdout out))))))
              (it "refuses file arguments for an app"
                  (let [out (app-block
                              (str (random-uuid))
                              (str
-                               "from blockether.vis.extension import ui\n"
+                               "from blockether.vis import ui\n"
                                "try:\n"
                                "    attach(ui.app('Review', ui.thread('general')), 'review.json')\n"
                                "except TypeError as e:\n" "    print('refused:', e)\n"))]

@@ -2851,7 +2851,7 @@
                "\n"
                ["  Agent() and StdioEngineClient start this command for you, select a private"
                 "  session database, and stop the process when their context closes." ""
-                "  from blockether.vis.engine import Agent" "  with Agent(project=\".\") as agent:"
+                "  from blockether.vis import Agent" "  with Agent(project=\".\") as agent:"
                 "      print(agent.run(\"Summarize this project\")[\"status\"])" ""
                 "  Install the Python SDK and a compatible Vis executable separately."
                 "  A task can incur provider charges and access project files." ""])}
