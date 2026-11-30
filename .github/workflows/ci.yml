@@ -21,12 +21,8 @@ jobs:
   # so tests use the build JDK from .graalvm-version
   # via ./.github/actions/setup-graalvm-25, i.e. the exact JDK the
   # native binary is built with. JVM users may use any JDK 25+ distribution.
-  # fail-fast false so each OS reports independently. Windows is not supported.
-  #
-  # Linux is the slowest runner, so four Linux jobs share the suite. `VIS_TEST_PART`
-  # selects the part of each job; `test_selection.clj` has the parts and their times.
-  # macOS runs all in one job: a hosted runner in one JVM, our own Mac in two JVMs
-  # at the same time, because its one runner cannot share a job matrix.
+  # Linux runs six shards, each in one JVM on its own runner.
+  # macOS runs the full suite in one JVM. Windows is not supported.
   #
   # Only main pushes use the local Mac; all pull requests stay on hosted runners.
   tests:
@@ -197,20 +193,41 @@ jobs:
           VIS_REQUIRE_LINUX_SANDBOX_E2E: ${{ runner.os == 'Linux' && '1' || '0' }}
           # Every runner needs an explicit heap: GitHub's hosted macOS image has
           # less memory than Linux, whose default quarter-RAM heap also exhausted.
-          # Our own Apple-silicon runner has 36 GiB for four JVMs, so it takes the same size.
           JAVA_TOOL_OPTIONS: ${{ env.JAVA_TOOL_OPTIONS }} ${{ runner.os == 'macOS' && '-Xmx5g' || '-Xmx10g' }}
           VIS_TEST_PART: ${{ matrix.part }}
           VIS_TEST_BASE: ${{ steps.green.outputs.sha }}
-          # Our Apple-silicon runner has the cores for four JVMs at the same time.
-          VIS_TEST_PARTS: ${{ (runner.os == 'macOS' && runner.environment == 'self-hosted') && 'python-cli,python-uv python-ext,python core other' || '' }}
-        # One JVM runs every namespace of its part in turn.
+        run: clojure -M:test
+      - name: Check gateway idle threads
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        timeout-minutes: 3
+        env:
+          VIS_HOME: ${{ runner.temp }}/vis-ci-home/gateway-thread-check
+          VIS_DECISION_WARMUP: 'off'
+        # 56 entries in jcmd Thread.print on the M4 Max with GraalVM CE 25.1.3,
+        # measured at baf502194, 3 seconds after startup. JVM service threads vary by host.
         run: |
-          if [ -n "$VIS_TEST_PARTS" ]; then
-            read -r -a parts <<< "$VIS_TEST_PARTS"
-            bin/test-parts "${parts[@]}"
-          else
-            clojure -M:test
+          unset VIS_GATEWAY_URL VIS_GATEWAY_TOKEN VIS_GATEWAY_BIND VIS_GATEWAY_PORT VIS_DB_PATH
+          clojure -J-XX:+IgnoreUnrecognizedVMOptions -J--enable-native-access=ALL-UNNAMED \
+            -J--enable-preview -J-XX:+G1PeriodicGCInvokesConcurrent -J-XX:G1PeriodicGCInterval=60000 \
+            -J-Xmx5g -J-XX:+UseStringDeduplication -M bin/check-idle-threads.clj 56
+
+  thread-diff:
+    name: threads / source diff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check for new concurrency primitives
+        env:
+          THREAD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+            THREAD_BASE="$(git merge-base "$THREAD_BASE" HEAD)"
+          elif [ -z "$THREAD_BASE" ] || [ "$THREAD_BASE" = 0000000000000000000000000000000000000000 ]; then
+            THREAD_BASE="$(git rev-parse HEAD^)"
           fi
+          python3 bin/check-thread-diff.py "$THREAD_BASE" HEAD
 
   # The TUI is its own project and never loads the engine, so its suite has its own job
   # and does not wait for the engine suite.

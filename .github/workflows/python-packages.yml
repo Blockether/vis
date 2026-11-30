@@ -34,12 +34,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - name: Hash the SDK inputs
+      - name: Hash the SDK and engine inputs
         id: inputs
         run: |
           set -euo pipefail
-          # Paths that the wheel build and its installed tests read.
-          tree="$(git ls-tree HEAD -- packages resources test/resources bin README.md VIS_VERSION \
+          # A cache hit also skips the macOS real engine test. Include its inputs.
+          tree="$(git ls-tree HEAD -- src deps.edn packages resources test/resources bin \
+            README.md VIS_VERSION .graalvm-version .github/actions \
             .github/workflows/python-packages.yml | git hash-object --stdin)"
           echo "key=python-sdk-verified-$(date -u +%F)-$tree" >> "$GITHUB_OUTPUT"
       - name: Look up SDK inputs that passed every interpreter
@@ -94,7 +95,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install build and test tools
-        run: python -m pip install build twine pytest pytest-xdist ruff pyright==1.1.414
+        run: python -m pip install build twine pytest ruff
       # Source lint is interpreter-independent; installed tests still run on every matrix leg.
       - name: Lint and format
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
@@ -153,8 +154,7 @@ jobs:
           from blockether.vis._backend import _install
           assert _install._sdk_tag() == (os.environ.get('EXPECTED_TAG') or f'v{expected}'), _install._sdk_tag()
           PY
-          # One pytest worker for each CPU: the suite passes when its tests run at the same time.
-          VIS_TEST_INSTALLED=1 python -m pytest "$GITHUB_WORKSPACE/packages/vis-agent/tests" -q -n auto --durations=15
+          VIS_TEST_INSTALLED=1 python -m pytest "$GITHUB_WORKSPACE/packages/vis-agent/tests" -q --durations=15
       - uses: actions/upload-artifact@v6
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         with:
@@ -194,7 +194,7 @@ jobs:
   # Release recovery requires every job of the release run to pass, so this job runs
   # whenever the full matrix ran; only its steps depend on the missing marker.
   record:
-    needs: [interpreters, distribution]
+    needs: [interpreters, distribution, engine]
     if: needs.interpreters.outputs.exclude == '[]'
     name: Record verified SDK inputs
     runs-on: ubuntu-latest
@@ -243,12 +243,12 @@ jobs:
           name: python-sdk-distributions
           path: dist
       - name: Install tested wheels
-        run: python -m pip install pytest pytest-xdist dist/*.whl
+        run: python -m pip install pytest dist/*.whl
       - name: Exercise real HTTP and stdio engines with an isolated model double
         run: |
           clojure -X:deps prep
           python - <<'PY'
-          import os, shlex, subprocess, sys
+          import os, shlex, subprocess
           from pathlib import Path
           root = Path.cwd()
           cp = subprocess.check_output(['clojure', '-Spath', '-A:vis'], text=True).strip()
@@ -256,10 +256,7 @@ jobs:
           env = {**os.environ, 'VIS_TEST_INSTALLED': '1', 'VIS_TEST_LOCAL_COMMAND': shlex.join([
               'java', '--enable-native-access=ALL-UNNAMED', '--enable-preview', '-Xmx2g',
               '-cp', cp, 'clojure.main', '-m', 'com.blockether.vis.core'])}
-          # Each test starts its own engine, and an engine start uses more than one CPU.
-          # Two workers are faster on the Linux runner and slower on the macOS runner.
-          workers = '2' if sys.platform == 'linux' else '0'
           subprocess.run(['python', '-m', 'pytest', str(root / 'packages/vis-agent/tests/test_engine.py'),
-                          str(root / 'packages/vis-agent/tests/test_local.py'), '-q', '-n', workers],
+                          str(root / 'packages/vis-agent/tests/test_local.py'), '-q'],
                          cwd=os.environ['RUNNER_TEMP'], env=env, check=True)
           PY

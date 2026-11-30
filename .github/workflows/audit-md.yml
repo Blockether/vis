@@ -8,7 +8,7 @@ name: Audit doc (audit/README.md)
 # document.
 #
 #   Fail-only mode: this workflow NEVER commits to the repo. On every trigger it
-#   regenerates audit/README.md and FAILS if the committed copy drifted, so a
+#   checks audit/README.md and fails if the committed copy is out of date, so a
 #   human regenerates it and commits it in their own PR. No bot ever writes to
 #   main (satisfies a "no bot commits on protected branch" org policy).
 
@@ -40,7 +40,7 @@ permissions:
 
 jobs:
   audit-md:
-    name: regenerate AUDIT.md
+    name: Check audit/README.md
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -55,16 +55,5 @@ jobs:
           key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
           restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Regenerate audit/README.md
-        run: clojure -M:audit
-
-      # Fail-only: never push. If the committed doc drifted from what the
-      # generator produces, fail and point the author at the one fix command.
-      - name: Fail if audit/README.md drifted
-        run: |
-          if ! git diff --quiet -- audit/README.md; then
-            echo '::error::audit/README.md is out of date. Run `clojure -M:audit` and commit the result.'
-            git --no-pager diff -- audit/README.md
-            exit 1
-          fi
-          echo 'audit/README.md is up to date.'
+      - name: Check audit/README.md
+        run: clojure -M:audit --check

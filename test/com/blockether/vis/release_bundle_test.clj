@@ -4340,11 +4340,12 @@
           inputs
           ["packages/vis-agent/src/blockether/vis/__init__.py" "resources/vis-docs/index.md"
            "test/resources/mcp/fake_mcp_server.py" "bin/stage-release-bundle" "README.md"
-           "VIS_VERSION" ".github/workflows/python-packages.yml"]
+           "VIS_VERSION" ".github/workflows/python-packages.yml" "src/com/blockether/vis/core.clj"
+           "deps.edn" ".graalvm-version"]
 
           unrelated
-          ["src/com/blockether/vis/core.clj" "apps/vis-companion/src/App.tsx"
-           "test/com/blockether/vis/core_test.clj" ".github/workflows/ci.yml" "deps.edn"]
+          ["apps/vis-companion/src/App.tsx" "test/com/blockether/vis/core_test.clj"
+           ".github/workflows/ci.yml"]
 
           commit!
           (fn [paths]

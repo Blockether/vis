@@ -4,7 +4,7 @@
    it leaves out `release-bundle-test` when no file that it runs or reads has changed.
    CI and `VIS_TEST_ALL=1` run it. CI with `VIS_TEST_BASE`, the last green commit,
    leaves it out in the same way. `VIS_TEST_PART` runs one part of the suite, or some
-   parts with commas between them, so parallel CI jobs share it. A `--namespace` or
+   parts with commas between them, for local checks and Linux CI. A `--namespace` or
    `--var` selection runs as given."
   (:require [clojure.java.io :as io]
             [clojure.java.shell :as sh]
