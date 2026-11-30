@@ -1531,6 +1531,24 @@
         (expect (= [:observation :observation] (mapv :classification @events)))
         (expect (= 1 (count (set (map :invocation-id @events)))))
         (expect (true? (:succeeded (second @events))))))
+  (it "does not record Activity for a symbol that opts out"
+      (doseq [[opts phases] [[{:record-activity? false} []]
+                             [{} [:start :terminal]]]]
+        (let [events
+              (atom [])
+
+              sym
+              (extension/symbol #'activity-success-probe (assoc opts :tag :observation))
+
+              ext
+              {:ext/name "test.activity" :ext/engine {:ext.engine/symbols [sym]}}
+
+              result
+              (binding [extension/*tool-event-sink* #(swap! events conj %)]
+                (extension/invoke-symbol-wrapper ext sym [{}] {}))]
+
+          (expect (true? (:ok result)))
+          (expect (= phases (mapv :phase @events))))))
   (it "emits one failed terminal while preserving the thrown exception"
       (let [events
             (atom [])

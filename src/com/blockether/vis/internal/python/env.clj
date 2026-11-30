@@ -1177,6 +1177,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   [sym f]
   (let [entry {:ext.symbol/symbol sym
                :ext.symbol/tag :observation
+               :ext.symbol/record-activity? false
                :ext.symbol/fn (fn [& args]
                                 (extension/success {:result (apply f args)}))
                :ext.symbol/on-error-fn
@@ -1191,13 +1192,10 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                           (.getDescription ^java.util.regex.PatternSyntaxException err)
                           "."))))}]
     (fn [& args]
-      ;; Preserve discovery's existing presentation, without duplicating whole
-      ;; documents or the introspection catalog in tool Activity.
-      (binding [extension/*tool-event-sink* nil]
-        (extension/invoke-symbol-wrapper {:ext/name "foundation-introspection"}
-                                         entry
-                                         args
-                                         extension/*current-environment*)))))
+      (extension/invoke-symbol-wrapper {:ext/name "foundation-introspection"}
+                                       entry
+                                       args
+                                       extension/*current-environment*))))
 
 (defn- install-introspection!
   "Wire `apropos` and `doc` into `session` and seed the contracts of the five

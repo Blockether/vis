@@ -211,7 +211,7 @@ def _usage(usage):
     return lines
 
 
-_EVENT_HIDDEN = ("seq", "type", "ts", "session_id", "turn_id", "started_at", "detached")
+_EVENT_HIDDEN = ("seq", "type", "ts", "turn_id", "started_at", "detached")
 
 
 def _events(result):
@@ -247,7 +247,7 @@ def _blocks(transcript):
         chars = block.get("stdout_chars", len(block.get("stdout") or ""))
         lines.append(
             f"t{turn.get('position')}/i{step.get('position')}/b{number} "
-            f"{block.get('tool_name') or 'block'} {state}; stdout {chars} chars"
+            f"{state}; stdout {chars} chars"
         )
         if block.get("error"):
             lines.append("error: " + _one_line(block["error"], 160))

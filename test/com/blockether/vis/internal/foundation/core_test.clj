@@ -16,7 +16,8 @@
                  (let [entries (for [ext [foundation/vis-extension mcp/vis-extension]
                                      entry (get-in ext [:ext/engine :ext.engine/symbols])
                                      :when (and (:ext.symbol/fn entry)
-                                                (not (:ext.symbol/raw? entry)))]
+                                                (not (:ext.symbol/raw? entry))
+                                                (not (false? (:ext.symbol/record-activity? entry))))]
 
                                  entry)]
                    (doseq [entry entries

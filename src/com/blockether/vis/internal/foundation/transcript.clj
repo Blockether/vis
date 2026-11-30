@@ -153,21 +153,9 @@
 
    Degrades silently to `[]` so the renderer never throws on a
    partial DB."
-  [db-info iter]
-  (let [forms
-        (or (:forms iter) [])
-
-        blocks
-        (vec (map-indexed form-envelope->block forms))
-
-        attachments
-        (mapv attachment-descriptor
-              ;; METADATA lister: this projection drops `:base64` anyway, and
-              ;; reading it first made every transcript page pay for (and
-              ;; base64-encode) every figure the conversation ever produced.
-              (try (persistance/db-list-iteration-attachments-meta db-info (:id iter))
-                   (catch Throwable _ [])))]
-
+  [attachments iter]
+  (let [blocks (mapv form-envelope->block (range) (:forms iter))
+        attachments (mapv attachment-descriptor attachments)]
     (cond-> (-> iter
                 (update :thinking visible-thinking)
                 (assoc :blocks blocks)
@@ -195,11 +183,8 @@
 (defn- build-turn
   "Pure projection: one session_turn_soul row + its iterations -> the
    turn-shaped data map the public `transcript` returns."
-  [db-info turn raw-iters]
-  (let [iters
-        (mapv (partial enrich-iteration db-info) raw-iters)
-
-        totals
+  [turn iters]
+  (let [totals
         (iteration-rollup iters)
 
         provider
@@ -237,15 +222,20 @@
   (try (persistance/db-list-session-turn-iterations db-info (:id turn))
        (catch Throwable _ [])))
 
-(defn build-model-turn
-  "Build block and attachment data only for the requested iteration."
-  [db-info position turn]
-  (let [tid (:id turn)
-        metadata (get (persistance/db-list-session-turns-iterations-meta db-info [tid]) (str tid))
-        ids (into [] (comp (filter #(or (nil? position) (= position (:position %)))) (map :id)) metadata)
-        iterations (persistance/db-list-iterations db-info ids {:request-health? false})]
-    (assoc (build-turn db-info turn (keep #(get iterations (str %)) ids))
-      :iteration-count (count metadata))))
+(defn build-model-turns
+  "Project the selected iteration rows and their attachment metadata for the model."
+  [db-info turns rows-by-turn counts-by-turn]
+  (let [ids (mapcat (partial map :id) (vals rows-by-turn))
+        attachments (try (into {} (map #(persistance/db-list-iterations-attachments-meta db-info %))
+                               (partition-all 500 ids))
+                         (catch Throwable _ {}))]
+    (mapv (fn [turn]
+            (let [tid (str (:id turn))
+                  rows (get rows-by-turn tid)
+                  iterations (mapv #(enrich-iteration (get attachments (str (:id %))) %) rows)]
+              (assoc (build-turn turn iterations)
+                :iteration-count (get counts-by-turn tid (count iterations)))))
+          turns)))
 
 (defn- session-totals
   "Sum tokens + cost + iteration counts across every turn."
@@ -389,7 +379,16 @@
                             (catch Throwable _ nil))]
       (let [turn-rows (try (persistance/db-list-session-turns db-info resolved-id)
                            (catch Throwable _ []))
-            turns (mapv #(build-turn db-info % (turn-iterations db-info %)) turn-rows)
+            turns (mapv (fn [turn]
+                           (build-turn turn
+                                       (mapv (fn [iteration]
+                                               (enrich-iteration
+                                                 (try (persistance/db-list-iteration-attachments-meta
+                                                        db-info (:id iteration))
+                                                      (catch Throwable _ []))
+                                                 iteration))
+                                             (turn-iterations db-info turn))))
+                         turn-rows)
             totals (session-totals turns)]
 
         {:session (cond-> {:id resolved-id

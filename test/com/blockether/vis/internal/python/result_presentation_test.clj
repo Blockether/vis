@@ -165,7 +165,7 @@
           block (show {"view" "blocks"
                        "transcript" {"turns" [{"position" 2
                                                "iterations" [{"position" 3
-                                                              "blocks" [{"position" 0 "tool_name" "py3"
+                                                              "blocks" [{"position" 0
                                                                          "stdout" "Code: GLASS-713\n"
                                                                          "stdout_chars" 16
                                                                          "stdout_next_offset" nil}]}]}]}})
@@ -179,7 +179,7 @@
       (expect (str/includes? usage "Tokens: input 1500 (cached 300, uncached 1200), output 120"))
       (expect (str/includes? usage "Fallback: openai/demo-large -> anthropic/demo-mini x3"))
       (expect (str/includes? events "2 turn.progress progress=provider-wait silent_ms=18000 iteration=2"))
-      (expect (str/includes? block "t2/i3/b1 py3 ok; stdout 16 chars\nCode: GLASS-713"))
+      (expect (str/includes? block "t2/i3/b1 ok; stdout 16 chars\nCode: GLASS-713"))
       (expect (str/includes? turn "Request: Council #11 from peer: \"Begin.\""))
       (expect (str/includes? turn "Route: selected openai/demo-large, actual anthropic/demo-mini (fallback)"))
       ;; Paid bench for #520: the model read the events of one turn a second time, because

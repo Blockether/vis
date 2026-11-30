@@ -84,6 +84,9 @@
                                             ["?view=blocks&turn=1&iteration=1&block=1&limit=3"
                                              {"view" "blocks" "turn" 1 "iteration" 1 "block" 1 "limit" 3}]
                                             ["?search=probe" {"search" "probe"}]
+                                             ["?view=diagnosis&turn=1" {"view" "diagnosis" "turn" 1}]
+                                             ["?view=usage&turn=1" {"view" "usage" "turn" 1}]
+                                             ["?view=full&turn=1" {"view" "full" "turn" 1}]
                                             ["?view=blocks&search=ready&limit=1"
                                              {"view" "blocks" "search" "ready" "limit" 1}]]
                                           (map (fn [view] [(str "?view=" view) {"view" view}]))

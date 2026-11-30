@@ -193,7 +193,7 @@
   (db-list-session-turn-iterations [db-info session-turn-ref])
   (db-list-session-turns-iterations [db-info session-turn-ids]
                                     [db-info session-turn-ids opts]
-    "Latest-state iterations of many turns by string turn id. `opts` takes `:request-health?`.")
+    "Latest-state iterations of many turns by string turn id. `opts` takes `:request-health?`, `:activity?`, and `:usage-only?`.")
   (db-list-session-turns-iterations-meta [db-info session-turn-ids])
   (db-list-iterations [db-info iteration-ids]
                       [db-info iteration-ids opts])
@@ -346,9 +346,18 @@
     "Write `compacted`, `{:bytes :codec :size}`, for one taken attachment. The row changes
      only while it still holds the `stored` bytes `raw`."))
 
+(defprotocol SessionReadStore
+  "Session read operations of a persistence backend, with the `Store` dispatch. They
+   are a separate protocol for the same JVM method-size limit as `AutomationStore`."
+  (db-list-session-turns-council-inputs [db-info session-turn-ids position]
+    "Read only `{:position :council-input}` of the latest iterations with Council input,
+     keyed by turn id. A non-nil `position` selects one iteration position.")
+  (db-council-get-many [db-info ids]
+    "Read the Council entries with these ids and their reply states."))
+
 (defmacro store-implementation
   "Expand, inside a backend namespace, to its op map for `Store`, `AutomationStore`,
-   `QueueStore`, `AgentStore`, `SnapshotStore` and `AttachmentStore`: every op keyed to the
+   `QueueStore`, `AgentStore`, `SnapshotStore`, `AttachmentStore` and `SessionReadStore`: every op keyed to the
    backend's own fn of the same name. A backend missing an op fails to compile instead of
    failing at its first call."
   []
@@ -360,7 +369,8 @@
                      (:sigs QueueStore)
                      (:sigs AgentStore)
                      (:sigs SnapshotStore)
-                     (:sigs AttachmentStore)))))
+                     (:sigs AttachmentStore)
+                     (:sigs SessionReadStore)))))
 
 ;; Turn outcome
 
@@ -504,6 +514,10 @@
   "Every `AttachmentStore` op forwarded to the backend."
   (into {} (map (juxt identity forward)) (keys (:sigs AttachmentStore))))
 
+(def ^:private session-read-ops
+  "Every `SessionReadStore` op forwarded to the backend."
+  (into {} (map (juxt identity forward)) (keys (:sigs SessionReadStore))))
+
 ;; Extended once, while this namespace loads: re-exports copy the protocol fns,
 ;; and a later `extend` would rebind them behind those copies.
 (extend nil
@@ -518,7 +532,9 @@
     SnapshotStore
     snapshot-ops
     AttachmentStore
-    attachment-ops)
+    attachment-ops
+    SessionReadStore
+    session-read-ops)
 
 (extend Object
   Store
@@ -532,7 +548,9 @@
     SnapshotStore
     snapshot-ops
     AttachmentStore
-    attachment-ops)
+    attachment-ops
+    SessionReadStore
+    session-read-ops)
 
 ;; Connection lifecycle
 

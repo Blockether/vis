@@ -434,6 +434,7 @@
                      #(and (map? %) (every? (fn [k] (fn? (get % k))) [:names :argv :call])))
     (optional-field? x :ext.symbol/tag op-tags)
     (optional-field? x :ext.symbol/presenter keyword?)
+    (optional-field? x :ext.symbol/record-activity? boolean?)
     (optional-field? x
                      :ext.symbol/activity
                      #(and (map? %)
@@ -865,6 +866,9 @@
           (:tag opts)
           (assoc :ext.symbol/tag (:tag opts))
 
+          (contains? opts :record-activity?)
+          (assoc :ext.symbol/record-activity? (:record-activity? opts))
+
           (:activity opts)
           (assoc :ext.symbol/activity (:activity opts))
 
@@ -927,8 +931,8 @@
    `:arglists` (read from var metadata - i.e. the underlying defn's
    docstring + arglists). Pass it as `#'my-tool`.
 
-   Observed tools return canonical internal envelope maps. Declare `:activity`
-   beside every observed binding: `{:headline \"Read file\" :show-start false :render callback}`.
+   Observed tools return canonical internal envelope maps. To show Activity, declare
+   `:activity {:headline \"Read file\" :show-start false :render callback}`.
    Activity is for people: use understandable sentence-case English, not identifiers
    or all-caps sentences. Quick reads and patches use `:show-start false` to show only
    the end result; slow operations keep the default true to show running progress.
@@ -946,6 +950,8 @@
      :doc-fn      - compute doc lazily from `(sym v)` when the var
                     lacks a docstring (third-party vars only).
      :raw?        - true for plain composable helpers.
+     :record-activity? - false to omit Activity for this call. Hooks and result
+                         validation still run.
      :tag         - REQUIRED `:observation | :mutation` for observed
                     tools (unless `:raw? true`).
      :params      - options-dict key vocabulary `[{:name \"paths\" :required? true}
@@ -2536,7 +2542,7 @@
       (cancellation/cancellation? t)))
 
 (defn invoke-symbol-wrapper
-  "Run one observed tool invocation and emit paired Activity lifecycle events.
+  "Run an observed tool invocation. Emit paired Activity events unless disabled.
 
    Identity and wrapper-entry order are allocated before hooks. The terminal is
    emitted only after recovery, hooks, envelope validation, and public-value
@@ -2547,8 +2553,9 @@
   [ext sym-entry args env]
   (rt/park-blocking-wall
     (fn []
-      (if-not *tool-event-sink*
-        (binding [*op-hook-context* (op-context env nil (util/now-ms))]
+      (if (or (not *tool-event-sink*) (false? (:ext.symbol/record-activity? sym-entry)))
+        (binding [*op-hook-context* (op-context env nil (util/now-ms))
+                  *activity-content-sink* nil]
           (invoke-symbol-wrapper* ext sym-entry args env))
         (let [ctx
               (or *tool-event-context* (activity-event/context))

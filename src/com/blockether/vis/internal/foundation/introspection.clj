@@ -5,7 +5,6 @@
             [clojure.java.io :as io]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.contract.gateway :as gateway-contract]
-            [com.blockether.vis.internal.activity.presenter :as presenter]
             [clojure.string :as str]
             [com.blockether.vis.internal.foundation.transcript :as transcript]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -18,7 +17,8 @@
             [com.blockether.vis.internal.provider.error :as perr]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.model :as session-model]
-            [com.blockether.vis.internal.util :as util]))
+            [com.blockether.vis.internal.util :as util])
+  (:import (com.fasterxml.jackson.core JsonFactory JsonParser JsonToken)))
 
 ;; ---------------------------------------------------------------------------
 ;; Helpers - derive ids, deref atoms, normalize sym args.
@@ -34,10 +34,16 @@
   [a b]
   (and a b (= (str a) (str b))))
 
+(def ^:private model-iteration-options {:request-health? false :activity? false})
+
+(defn- model-iteration-rows [db-info turns]
+  (persistance/db-list-session-turns-iterations db-info (mapv :id turns) model-iteration-options))
+
 (defn- iteration-rows
   "Fetch the iteration rows for `session-turn-id`; returns [] on any failure."
   [db-info session-turn-id]
-  (try (persistance/db-list-session-turn-iterations db-info session-turn-id)
+  (try (get (persistance/db-list-session-turns-iterations db-info [session-turn-id] model-iteration-options)
+            (str session-turn-id))
        (catch Throwable _ [])))
 
 ;; ---------------------------------------------------------------------------
@@ -649,13 +655,12 @@
     []))
 
 (defn- failures-for-turns
-  [env turns]
-  (vec (mapcat (fn [turn]
-                 (let [iterations (iteration-rows (:db-info env) (:id turn))]
-                   (mapv #(into (assoc % :turn-id (:id turn))
-                                (transcript/request-fields turn (:user-request turn)))
-                         (failures-from-iterations iterations))))
-               turns)))
+  [rows-by-turn turns]
+  (into []
+        (mapcat (fn [{:keys [id]}]
+                  (map #(assoc % :turn-id id)
+                       (failures-from-iterations (get rows-by-turn (str id))))))
+        turns))
 
 (defn- classification-counts
   [failures]
@@ -760,13 +765,10 @@
         :else nil))
 
 (defn- last-progress-ms
-  "Wall-clock time of the newest iteration of `turn`, else its start."
-  [db-info turn]
-  (let [iterations (try (iteration-rows db-info (:id turn)) (catch Throwable _ []))]
-    (or (some->> (keep (comp epoch-ms :created-at) iterations)
-                 seq
-                 (apply max))
-        (epoch-ms (:created-at turn)))))
+  "Wall-clock time of the newest loaded iteration of the turn, or its start."
+  [turn iterations]
+  (or (some->> (keep (comp epoch-ms :created-at) iterations) seq (apply max))
+      (epoch-ms (:created-at turn))))
 
 (defn- turn-error-message
   [turn]
@@ -781,12 +783,12 @@
    iteration for [[STALE_RUNNING_TURN_MS]]. A Python block that still runs is
    work, such as a 30-minute shell wait: its turn qualifies only after the eval
    watchdog ceiling plus that time. The caller's own live turn is skipped."
-  [env session-id turns position]
+  [env session-id latest-turn-id turns rows-by-turn]
   (let [reports
         (group-by :turn-id (gateway-diagnostics/session-reports session-id))
 
         own-turn
-        (when (same-uuid? session-id (current-session-id env)) (:id (last turns)))
+        (when (same-uuid? session-id (current-session-id env)) latest-turn-id)
 
         now
         (util/now-ms)]
@@ -806,7 +808,7 @@
 
                     idle-ms
                     (when watched?
-                      (some->> (or block-since (last-progress-ms (:db-info env) turn))
+                      (some->> (or block-since (last-progress-ms turn (get rows-by-turn (str (:id turn)))))
                                (- now)))
 
                     stale-ms
@@ -818,11 +820,10 @@
                     (boolean (and idle-ms (>= (long idle-ms) stale-ms)))]
 
                 (when (or (seq turn-reports) stale?)
-                  (cond-> (assoc (present-request-fields turn (preview (:user-request turn) 120))
-                            :turn-id (:id turn)
+                  (cond-> {:turn-id (:id turn)
                             :status (:status turn)
                             :signal (if (seq turn-reports) :hang-report :no-progress)
-                            :iteration-count (:iteration-count turn))
+                            :iteration-count (:iteration-count turn)}
 
                     stale?
                     (assoc :idle-ms idle-ms)
@@ -832,7 +833,7 @@
 
                     (turn-error-message turn)
                     (assoc :error (turn-error-message turn)))))))
-          (if position (filter #(= position (:position %)) turns) turns))))
+          turns)))
 
 (defn- foundation-diagnose
   "Compact current-turn diagnosis built from failure data. Returns a
@@ -868,28 +869,25 @@
        :repetition-clusters clusters
        :failures failures
        :next-actions (next-actions failures clusters))))
-  ([env session-id]
-   (let [turns (when (and (:db-info env) session-id)
-                 (session-turn-rows (:db-info env) session-id))]
-     (foundation-diagnose env session-id turns nil)))
-  ([env session-id turns position]
-   (let [selected (if position (filterv #(= position (:position %)) turns) turns)
-         failures (failures-for-turns env selected)
+  ([env session-id turns selected rows-by-turn]
+   (let [failures (failures-for-turns rows-by-turn selected)
          clusters (repetition-clusters failures)
          hung (if (and (:db-info env) session-id)
-                (hung-turns env session-id turns position)
-                [])]
-
-     {:session-id session-id
-      :failure-count (count failures)
+                (hung-turns env session-id (:id (last turns)) selected rows-by-turn)
+                [])
+         affected (into #{} (map :turn-id) (concat failures hung))]
+     {:failure-count (count failures)
       :by-classification (classification-counts failures)
       :repetition-loop? (boolean (seq clusters))
       :repetition-clusters clusters
       :failures failures
       :hung-turns hung
+      :requests (into []
+                      (comp (filter (comp affected :id))
+                            (map #(assoc (transcript/request-fields % (:user-request %)) :turn-id (:id %))))
+                      selected)
       :next-actions (cond-> (next-actions failures clusters)
-                      (seq hung)
-                      (conj HUNG_TURN_ACTION))})))
+                      (seq hung) (conj HUNG_TURN_ACTION))})))
 
 (declare safe-call session-envelope)
 
@@ -1146,7 +1144,6 @@
      :status (:status iteration)
      :tokens (usage-tokens iteration)
      :cost-usd (double (or (:cost-usd iteration) 0.0))
-     :tools (vec (distinct (map :tool calls)))
      :tool-calls (mapv :tool calls)
      :tool-call-count (count calls)
      :tool-error-count (count (filter tool-failure? calls))
@@ -1190,56 +1187,31 @@
          vec)))
 
 (defn- foundation-usage-data
-  "Compact token/cost, tool-outcome, and provider-routing ledger. It deliberately
-   omits messages, code, results, and raw provider payloads."
-  ([env session-id]
-   (let [target-id (or session-id (:session-id env))]
-     (foundation-usage-data env
-                            target-id
-                            (safe-call #(transcript/transcript (:db-info env) target-id) nil))))
-  ([env target-id data] (foundation-usage-data env target-id data nil))
-  ([env target-id data position]
-   (let [switches (when-not position (manual-model-switches (:db-info env) target-id))
-         empty-routing (merge (usage-routing []) switches)]
-     (if-not data
-       {:schema-version 1
-        :scope :session-usage
-        :session-id target-id
-        :session nil
-        :totals (assoc (merge (empty-usage) (empty-tool-usage)) :turns 0)
-        :turns []
-        :tools []
-        :tool-errors []
-        :tool-errors-truncated? false
-        :routing empty-routing}
-       (let [turns (mapv (fn [turn]
-                           (let [iterations (mapv (partial usage-iteration turn) (:iterations turn))
-                                 totals (usage-total iterations)]
-
-                             {:position (:position turn)
-                              :status (:status turn)
-                              :iteration-count (count iterations)
-                              :tokens (:tokens totals)
-                              :cost-usd (:cost-usd totals)
-                              :tool-calls (:tool-calls totals)
-                              :tool-errors (:tool-errors totals)
-                              :tool-outcomes (:tool-outcomes totals)
-                              :iterations iterations}))
-                         (:turns data))
-             iterations (vec (mapcat :iterations turns))
-             {:keys [tool-errors tool-errors-truncated?]} (usage-tool-errors iterations)
-             routing (merge (usage-routing iterations) switches)]
-
-         {:schema-version 1
-          :scope :session-usage
-          :session-id (get-in data [:session :id])
-          :session (select-keys (:session data) [:id :title :channel :provider :model])
-          :totals (assoc (usage-total iterations) :turns (count turns))
-          :turns (mapv #(update % :iterations (partial mapv public-usage-iteration)) turns)
-          :tools (usage-tools iterations)
-          :tool-errors tool-errors
-          :tool-errors-truncated? tool-errors-truncated?
-          :routing routing})))))
+  "Compact token, cost, tool-outcome, and provider-routing ledger."
+  [env target-id turns rows-by-turn position]
+  (let [switches (when-not position (manual-model-switches (:db-info env) target-id))
+        turns (mapv (fn [turn]
+                      (let [iterations (mapv (partial usage-iteration turn)
+                                             (get rows-by-turn (str (:id turn))))
+                            totals (usage-total iterations)]
+                        {:position (:position turn)
+                         :status (:status turn)
+                         :iteration-count (count iterations)
+                         :tokens (:tokens totals)
+                         :cost-usd (:cost-usd totals)
+                         :tool-calls (:tool-calls totals)
+                         :tool-errors (:tool-errors totals)
+                         :tool-outcomes (:tool-outcomes totals)
+                         :iterations iterations}))
+                    turns)
+        iterations (vec (mapcat :iterations turns))
+        {:keys [tool-errors tool-errors-truncated?]} (usage-tool-errors iterations)]
+    {:totals (assoc (usage-total iterations) :turns (count turns))
+     :turns (mapv #(update % :iterations (partial mapv public-usage-iteration)) turns)
+     :tools (usage-tools iterations)
+     :tool-errors tool-errors
+     :tool-errors-truncated? tool-errors-truncated?
+     :routing (merge (usage-routing iterations) switches)}))
 
 (defn- safe-call
   [f default]
@@ -1293,7 +1265,7 @@
         blocks (into []
                      (comp (map-indexed
                              (fn [idx block]
-                               (merge (dissoc (get forms idx) :src :op :activity)
+                               (merge (dissoc (get forms idx) :src :op :activity :llm-model :vis-tool-name :vis/tool-name)
                                       (dissoc block :op :activity))))
                            (filter #(or (nil? (get opts "block"))
                                         (= (get opts "block") (inc (long (:position %))))))
@@ -1309,14 +1281,14 @@
   (or (nil? position) (= position (:position row))))
 
 (defn- model-transcript
-  [opts {:keys [turns]}]
-  {:turns (mapv (fn [turn]
-                  (cond-> (update turn :iterations
-                                   #(into [] (comp (filter (partial at-position? (get opts "iteration")))
-                                                   (map (partial model-iteration opts))) %))
-                    (get opts "iteration") (dissoc :tokens :cost-usd :failure-count
-                                                    :provider :model)))
-                turns)})
+  [opts turns]
+  (let [exact? (and (= "blocks" (get opts "view"))
+                    (every? #(get opts %) ["turn" "iteration" "block"]))]
+    {:turns (mapv (fn [turn]
+                    (cond-> (update turn :iterations (partial mapv (partial model-iteration opts)))
+                      (get opts "iteration") (dissoc :tokens :cost-usd :failure-count :provider :model)
+                      exact? (select-keys [:id :position :iterations])))
+                  turns)}))
 
 (defn- saved-answer [turn]
   (let [blocks (map (fn [block]
@@ -1346,7 +1318,7 @@
 (defn- turn-detail
   [db opts turn]
   (let [tid (:id turn)
-        rows (get (persistance/db-list-session-turns-iterations db [tid] {:request-health? false})
+        rows (get (persistance/db-list-session-turns-iterations db [tid] model-iteration-options)
                   (str tid))
         answer (saved-answer turn)
         slice (when answer (text-slice answer (page-offset opts) (page-limit opts 4096 65536)))]
@@ -1372,24 +1344,28 @@
                               rows)})))
 
 (defn- session-read-index
-  [env target-id opts turns]
-  (if-let [position (get opts "turn")]
-    (if-let [turn (first (filter (partial at-position? position) turns))]
-      {:turn (turn-detail (:db-info env) opts turn)}
-      {:error (str "Turn " position " does not exist.")})
-    (let [offset (page-offset opts)
-          limit (page-limit opts 6 50)
-          page (into [] (comp (drop offset) (take limit)) (rseq (vec turns)))
-          metadata (safe-call #(persistance/db-list-session-turns-iterations-meta
-                                 (:db-info env) (mapv :id page)) {})
-          latest (peek (vec turns))]
-      {:turns (mapv (partial index-turn metadata) page)
-       :current-turn (when latest
-                       (cond-> (assoc (select-keys latest [:id :position :status])
-                                 :cost (turn-cost-summary latest))
-                         (same-uuid? target-id (current-session-id env))
-                         (assoc :iteration (iteration-pointer env))))
-       :next-offset (when (< (+ offset limit) (count turns)) (+ offset limit))})))
+  [env target-id opts turn-meta selected-meta]
+  (let [db (:db-info env)]
+    (if-let [position (get opts "turn")]
+      (if-let [turn (some->> (first selected-meta) :id (persistance/db-read-session-turn db target-id))]
+        {:turn (turn-detail db opts turn)}
+        {:error (str "Turn " position " does not exist.")})
+      (let [offset (page-offset opts)
+            limit (page-limit opts 6 50)
+            page (into [] (comp (drop offset) (take limit)) (rseq turn-meta))
+            latest-id (:id (peek turn-meta))
+            ids (cond-> (mapv :id page) latest-id (conj latest-id))
+            rows (persistance/db-read-session-turns db target-id ids)
+            turns (into [] (keep #(get rows (str (:id %)))) page)
+            iterations (safe-call #(persistance/db-list-session-turns-iterations-meta db (mapv :id turns)) {})
+            latest (get rows (str latest-id))]
+        {:turns (mapv (partial index-turn iterations) turns)
+         :current-turn (when latest
+                         (cond-> (assoc (select-keys latest [:id :position :status])
+                                   :cost (turn-cost-summary latest))
+                           (same-uuid? target-id (current-session-id env))
+                           (assoc :iteration (iteration-pointer env))))
+         :next-offset (when (< (+ offset limit) (count turn-meta)) (+ offset limit))}))))
 
 (def ^:private search-piece-chars 300)
 
@@ -1432,13 +1408,11 @@
 (defn- search-sources
   "The texts of `turn` that a search reads, as `[fields text]` pairs: the request and the final
    answer, or with `blocks?` the code, the output and the error of each block."
-  [db blocks? turn]
+  [rows-by-turn blocks? turn]
   (let [at {:turn (:position turn)}
         tid (:id turn)]
     (if blocks?
-      (for [iteration (get (persistance/db-list-session-turns-iterations
-                             db [tid] {:request-health? false})
-                           (str tid))
+      (for [iteration (get rows-by-turn (str tid))
             [idx form] (map-indexed vector (:forms iteration))
             [part text] [[:code (:src form)] [:stdout (:stdout form)]
                          [:error (error-text (:error form))]]
@@ -1458,6 +1432,7 @@
   [db opts turns]
   (let [words (search-words (get opts "search"))
         blocks? (= "blocks" (get opts "view"))
+        rows-by-turn (when blocks? (model-iteration-rows db turns))
         offset (long (page-offset opts))
         end (+ offset (long (page-limit opts 10 50)))
         best (reduce (fn [best hit]
@@ -1469,7 +1444,7 @@
                                        (< (count (:rows best)) end) (update :rows conj hit)))))
                      {:score 0 :rows [] :total 0}
                      (for [turn (rseq (vec turns))
-                           [fields text] (search-sources db blocks? turn)
+                           [fields text] (search-sources rows-by-turn blocks? turn)
                            hit (search-hits words fields text)]
                        hit))]
     {:search {:words words :matched-words (:score best) :turns (count turns)}
@@ -1491,9 +1466,7 @@
 (defn- lean-current-turn
   [env target-id turns]
   (when-let [turn (peek (vec turns))]
-    (cond-> (merge (select-keys turn [:id :position :status])
-                   (present-request-fields turn (:user-request turn))
-                   {:cost (turn-cost-summary turn)})
+    (cond-> (assoc (select-keys turn [:id :position :status]) :cost (turn-cost-summary turn))
       (same-uuid? target-id (current-session-id env)) (assoc :iteration (iteration-pointer env))
       (elapsed-ms turn) (assoc :elapsed-ms (elapsed-ms turn)))))
 
@@ -1512,7 +1485,7 @@
 (defn- event-row
   [event]
   (when-let [fields (get event-payload-fields (get event "type"))]
-    (let [header (select-keys event ["type" "seq" "ts" "session_id" "turn_id" "scope" "iteration"])]
+    (let [header (select-keys event ["type" "seq" "ts" "turn_id" "scope" "iteration"])]
       (if-let [task (get event "task")]
         (merge header (select-keys task fields)
                (select-keys (get task "origin") ["turn" "iteration"]))
@@ -1520,10 +1493,35 @@
           (string? (get event "stdout")) (update "stdout" preview 512)
           (string? (get event "error")) (update "error" preview 512))))))
 
+(def ^:private ^JsonFactory event-json-factory (JsonFactory.))
+
+(defn- event-header
+  "Read a journal header without constructing nested payload data."
+  [^String line]
+  (with-open [^JsonParser parser (.createParser event-json-factory line)]
+    (when (= JsonToken/START_OBJECT (.nextToken parser))
+      (loop [header {}]
+        (let [token (.nextToken parser)]
+          (cond
+            (= JsonToken/END_OBJECT token) (when (nil? (.nextToken parser)) header)
+            (= JsonToken/FIELD_NAME token)
+            (let [key (.currentName parser)
+                  value-token (.nextToken parser)
+                  value (case key
+                          "seq" (when (= JsonToken/VALUE_NUMBER_INT value-token) (.getNumberValue parser))
+                          ("type" "session_id") (when (= JsonToken/VALUE_STRING value-token) (.getText parser))
+                          nil)]
+              (.skipChildren parser)
+              (recur (cond-> header (some? value) (assoc key value))))))))))
+
+(defn- read-journal-event [^String line]
+  (let [header (when (str/includes? line "\"block.activity\"") (event-header line))]
+    (if (= "block.activity" (get header "type")) header (json/read-json line))))
+
 (defn- scan-session-events
   [lines target-id tid turn offset limit]
   (reduce (fn [{:keys [last-seq matching] :as scan} line]
-            (let [event (safe-call #(json/read-json line) nil)
+            (let [event (safe-call #(read-journal-event line) nil)
                   n (get event "seq")]
               (if-not (and (integer? n) (same-uuid? target-id (get event "session_id")))
                 (assoc scan :is-complete false)
@@ -1567,13 +1565,11 @@
 
 (defn- council-refs
   [db turns opts]
-  (let [selected (filterv (partial at-position? (get opts "turn")) turns)
-        iterations (safe-call #(persistance/db-list-session-turns-iterations
-                                 db (mapv :id selected) {:request-health? false}) {})]
+  (let [position (get opts "iteration")
+        iterations (safe-call #(persistance/db-list-session-turns-council-inputs db (mapv :id turns) position) {})]
     (into []
           (comp (mapcat (fn [turn]
-                          (let [rows (filter (partial at-position? (get opts "iteration"))
-                                             (get iterations (str (:id turn))))]
+                          (let [rows (get iterations (str (:id turn)))]
                             (concat (when-not (get opts "iteration")
                                       (map #(vector (:position turn) nil %) (attributed-entries (:council turn))))
                                     (for [row rows
@@ -1582,7 +1578,7 @@
                 (filter (fn [[_ _ entry]] (or (:entry-id entry) (:entry_id entry))))
                 (drop (page-offset opts))
                 (take (inc (page-limit opts 50 100))))
-          selected)))
+          turns)))
 
 (defn- council-read-entry
   [target-id rows [turn iteration input]]
@@ -1606,7 +1602,8 @@
         limit (page-limit opts 50 100)
         page (take limit refs)
         ids (into #{} (map (fn [[_ _ row]] (or (:entry-id row) (:entry_id row)))) page)
-        rows (into {} (map #(vector % (safe-call (fn [] (persistance/db-council-get db %)) nil))) ids)]
+        rows (into {} (map (juxt :entry_id identity))
+                   (safe-call #(persistance/db-council-get-many db ids) []))]
     {:council {:entries (mapv (partial council-read-entry target-id rows) page)}
      :next-offset (when (> (count refs) limit) (+ (page-offset opts) limit))}))
 
@@ -1640,6 +1637,20 @@
             "offset must be a non-negative integer."))
     "Unknown session view. See doc(read_session)."))
 
+(defn- selected-iterations
+  [db position turns]
+  (if-not position
+    {:rows (model-iteration-rows db turns)}
+    (let [ids (mapv :id turns)
+          metadata (persistance/db-list-session-turns-iterations-meta db ids)
+          selected (update-vals metadata #(filterv (fn [row] (= position (:position row))) %))
+          rows (persistance/db-list-iterations db (map :id (mapcat val selected)) model-iteration-options)]
+      {:rows (update-vals selected #(into [] (keep (fn [row] (get rows (str (:id row))))) %))
+       :counts (update-vals metadata count)})))
+
+(defn- read-turns-by-id [db target-id turn-meta]
+  (safe-call #(persistance/db-read-session-turns db target-id (mapv :id turn-meta)) {}))
+
 (defn- foundation-inspect-data
   "Build only the requested model-facing view. Human exports are independent."
   ([env session-id] (foundation-inspect-data env session-id {}))
@@ -1652,51 +1663,58 @@
          position (get opts "turn")
          search (get opts "search")
          error (selector-error view opts)
-         turns (when (and target-id (not error)
-                          (or position (contains? #{"index" "blocks" "full" "council"} view)))
-                 (session-turn-rows db target-id))
-         selected (when position (filterv (partial at-position? position) turns))
-         turn-count (if turns (count turns)
-                        (or (:turn-count (when session (safe-call #(persistance/db-session-turn-stats db target-id) nil))) 0))
+         turn-meta (if (and session (not error))
+                     (safe-call #(persistance/db-list-session-turns-meta db target-id) [])
+                     [])
+         selected-meta (if position (filterv (partial at-position? position) turn-meta) turn-meta)
+         turn-count (if error
+                      (or (:turn-count (when session (safe-call #(persistance/db-session-turn-stats db target-id) nil))) 0)
+                      (count turn-meta))
          result {:schema-version 3
                  :scope :session
                  :view view
                  :session-id (or target-id wanted)
                  :session (when session (session-summary db session turn-count))}
-         children (when (and (not error) (not search) (or (= "council" view) (= "index" view)))
+         children (when (and (not error) (not search)
+                             (or (= "council" view) (and (= "index" view) (not position))))
                     (session-children db target-id))]
      (merge result
-            (when (and (seq selected) (or search (not= "index" view))) {:selected-turn position})
+            (when (and position (seq selected-meta) (or search (not= "index" view))) {:selected-turn position})
             (when (or (seq children) (= "council" view)) {:children (or children [])})
             (cond
               error {:error error}
-              (and target-id position (empty? selected)) {:error (str "Turn " position " does not exist.")}
+              (and target-id position (empty? selected-meta)) {:error (str "Turn " position " does not exist.")}
               :else
               (let [opts (assoc opts "view" view)
-                    history (fn [] (if position
-                                     {:session (:session result)
-                                      :turns (mapv (partial transcript/build-model-turn db nil) selected)}
-                                     (safe-call #(transcript/transcript db target-id) nil)))
-                    diagnose (fn [] (safe-call #(if position
-                                                   (foundation-diagnose env target-id turns position)
-                                                   (foundation-diagnose env target-id)) {}))
-                    usage (fn [data] (safe-call #(foundation-usage-data env (or target-id wanted) data position) {}))]
+                    read-selected (fn []
+                                    (if position
+                                      (let [rows (read-turns-by-id db target-id selected-meta)]
+                                        (into [] (keep #(get rows (str (:id %)))) selected-meta))
+                                      (when session (session-turn-rows db target-id))))
+                    usage (fn [turns rows] (foundation-usage-data env (or target-id wanted) turns rows position))
+                    diagnose (fn [turns rows] (foundation-diagnose env target-id turn-meta turns rows))]
                 (if search
-                  (session-search db opts (or selected turns))
+                  (session-search db opts (if (= "blocks" view) selected-meta (read-selected)))
                   (case view
-                    "index" (session-read-index env target-id opts turns)
-                    "blocks" {:transcript (model-transcript opts
-                                                            {:turns (mapv (partial transcript/build-model-turn db (get opts "iteration"))
-                                                                          (or selected turns))})}
-                    "diagnosis" {:diagnosis (diagnose)}
-                    "usage" {:usage (usage (when target-id (history)))}
-                    "events" (session-read-events target-id opts turns)
-                    "council" (session-read-council db target-id opts turns)
-                    "full" (let [data (history)]
-                             (cond-> {:diagnosis (diagnose)
-                                      :turn-retries (safe-call #(retries-by-turn env (or selected turns)) {})
-                                      :usage (usage data)
-                                      :transcript (model-transcript opts data)}
+                    "index" (session-read-index env target-id opts turn-meta selected-meta)
+                    "blocks" (let [exact? (every? #(get opts %) ["turn" "iteration" "block"])
+                                   turns (if exact? selected-meta (read-selected))
+                                   {:keys [rows counts]} (selected-iterations db (get opts "iteration") turns)]
+                               {:transcript (model-transcript opts (transcript/build-model-turns db turns rows counts))})
+                    "diagnosis" (let [turns (read-selected)]
+                                  {:diagnosis (diagnose turns (model-iteration-rows db turns))})
+                    "usage" {:usage (usage selected-meta
+                                           (persistance/db-list-session-turns-iterations
+                                             db (mapv :id selected-meta)
+                                             (assoc model-iteration-options :usage-only? true)))}
+                    "events" (session-read-events target-id opts selected-meta)
+                    "council" (session-read-council db target-id opts (read-selected))
+                    "full" (let [turns (read-selected)
+                                 rows (model-iteration-rows db turns)]
+                             (cond-> {:diagnosis (dissoc (diagnose turns rows) :requests)
+                                      :turn-retries (safe-call #(retries-by-turn env turns) {})
+                                      :usage (usage turns rows)
+                                      :transcript (model-transcript opts (transcript/build-model-turns db turns rows nil))}
                                (not position) (assoc :current-turn (lean-current-turn env target-id turns)
                                                      :session-forks (safe-call #(foundation-session-forks env target-id) []))))))))))))
 
@@ -1792,16 +1810,6 @@
      (session-envelope :list-sessions
                        (into [] (take (page-limit opts 50 200)) (if cursor (rest at-cursor) rows))))))
 
-;; Removed extra workflow surfaces.
-
-;; ---------------------------------------------------------------------------
-;; Session-read IR render helpers
-;;
-;; Symbol introspection is not a foundation `v/` tool: the engine owns it
-;; as the bare `doc` / `apropos` system calls wired into the Python
-;; sandbox, since those describe the sandbox itself.
-;; ---------------------------------------------------------------------------
-
 ;; -- public, doc-bearing aliases -----------------------------------------------
 ;; The underlying defs (`foundation-inspect`, `foundation-get-session`,
 ;; `foundation-sessions`) are private and named for clarity inside this ns.
@@ -1842,7 +1850,7 @@
 (def read-session-symbol
   (extension/symbol
     #'read-session
-    {:activity (presenter/for-tool :read_session)
+    {:record-activity? false
      :inject-env? true
      :tag :observation
      :call {:opt-pos ["target"] :rest :auto}
@@ -1864,7 +1872,7 @@
           "holds every word, the lines with the most words match (`search.matched_words`). "
           "`search.turns` is the number of turns that the search read. "
           "`match_count` counts all matches, and `offset` and `limit` page them (10 by default). "
-          "Read around a match with `turn=N, offset=K`. "
+          "Use the match coordinates to read its source. For stdout, pass its `offset` to a block read. "
           "`blocks` reads `transcript.turns[].iterations[].blocks[]`. Select one block with "
           "`turn=N, iteration=K, block=B`. Use `limit=stdout_chars` to read all stdout into a "
           "variable, then filter it or write it to a file. Do not print large output. "
@@ -1875,14 +1883,15 @@
           "Use `offset` and `limit` for index, Council, and event pages. `next_offset` is None "
           "on the last page. All views accept `turn`; a view other than `index` then gives "
           "`selected_turn`. Only `blocks` and `council` accept `iteration`. "
-          "Only `blocks` accepts `block`. `diagnosis` gives failures. `usage` tool rows overlap. "
+          "Only `blocks` accepts `block`. `diagnosis` gives failures and affected requests by turn ID. "
+           "`usage` tool rows overlap. "
           "`full` gives history, diagnosis, usage, forks, and retries. It uses stdout slice limits. "
           "A session read does not restore folded steps.")}))
 
 (def get-session-symbol
   (extension/symbol
     #'get-session
-    {:activity (presenter/for-tool :get_session)
+    {:record-activity? false
      :inject-env? true
      :tag :observation
      :call {:opt-pos ["target"]}
@@ -1906,7 +1915,7 @@
 (def list-sessions-symbol
   (extension/symbol
     #'list-sessions
-    {:activity (presenter/for-tool :list_sessions)
+    {:record-activity? false
      :inject-env? true
      :tag :observation
      :call {:opt-pos ["search"] :rest :auto}

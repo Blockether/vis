@@ -7850,9 +7850,12 @@
   at most two SQL reads are needed regardless of the number of requested turns.
 
   `opts` `:request-health? false` leaves out `:request-health`. A transcript does not
-  show it, and its decode was half the cost of mapping the rows."
+  show it, and its decode was half the cost of mapping the rows.
+  `:activity? false` leaves out the separate Activity history read.
+  `:usage-only? true` reads only counters, tool calls, and routing."
   ([db-info session-turn-ids] (db-list-session-turns-iterations db-info session-turn-ids nil))
-  ([db-info session-turn-ids {:keys [request-health?] :or {request-health? true}}]
+  ([db-info session-turn-ids {:keys [request-health? activity? usage-only?]
+                              :or {request-health? true activity? true}}]
    (let [ids (into [] (comp (keep ->ref) (distinct)) session-turn-ids)]
      (if (and (ds db-info) (seq ids))
        (let [where-sql (str " WHERE s.session_turn_soul_id IN ("
@@ -7862,7 +7865,15 @@
                             "WHERE latest.session_turn_soul_id = s.session_turn_soul_id)")
              rows (query-sql! db-info
                               (into [(str
-                                       "SELECT i.*, s.session_turn_soul_id AS turn_id "
+                                       "SELECT "
+                                       (if usage-only?
+                                         (str "i.id, i.position, i.status, i.tool_calls, "
+                                              "i.input_tokens, i.input_cache_write_tokens, i.input_cache_read_tokens, "
+                                              "i.output_tokens, i.output_reasoning_tokens, i.cost_usd, "
+                                              "i.llm_selected_provider, i.llm_selected_model, "
+                                              "i.llm_actual_provider, i.llm_actual_model, i.is_llm_fallback")
+                                         "i.*")
+                                       ", s.session_turn_soul_id AS turn_id "
                                        "FROM session_turn_iteration i "
                                        "JOIN session_turn_state s ON s.id = i.session_turn_state_id"
                                        where-sql
@@ -7896,15 +7907,14 @@
                       rows
                       (with-request-roots
                         db-info
-                        (with-activity-rows
-                          db-info
-                          (mapv (fn [row]
-                                  (attach-routing (row->iteration (cond-> row
-                                                                    (not request-health?)
-                                                                    (dissoc :request_health)))
-                                                  (row-routing-summary row
-                                                                       (get traces (:id row) []))))
-                                rows))))))
+                        (cond->> (mapv (fn [row]
+                                         (attach-routing (row->iteration (cond-> row
+                                                                           (not request-health?)
+                                                                           (dissoc :request_health)))
+                                                         (row-routing-summary row
+                                                                              (get traces (:id row) []))))
+                                       rows)
+                          activity? (with-activity-rows db-info))))))
        {}))))
 
 (def ^:private iteration-read-batch-size
@@ -7960,6 +7970,32 @@
               (partition-all iteration-read-batch-size ids))
       {})))
 
+(defn db-list-session-turns-council-inputs
+  "Read only the saved Council input from the latest iterations of these turns."
+  [db-info session-turn-ids position]
+  (let [ids (into [] (comp (keep ->ref) (distinct)) session-turn-ids)]
+    (when (ds db-info)
+      (reduce (fn [result batch]
+                (reduce (fn [m row]
+                          (update m (:turn_id row) (fnil conj [])
+                                  {:position (:position row)
+                                   :council-input (<-blob (:council_input row))}))
+                        result
+                        (query! db-info
+                                {:select [:i.position :i.council_input [:s.session_turn_soul_id :turn_id]]
+                                 :from [[:session_turn_iteration :i]]
+                                 :join [[:session_turn_state :s] [:= :s.id :i.session_turn_state_id]]
+                                 :where (cond-> [:and [:in :s.session_turn_soul_id (vec batch)]
+                                                 [:is-not :i.council_input nil]
+                                                 [:= :s.version {:select [[[:max :latest.version]]]
+                                                                  :from [[:session_turn_state :latest]]
+                                                                  :where [:= :latest.session_turn_soul_id
+                                                                          :s.session_turn_soul_id]}]]
+                                          position (conj [:= :i.position position]))
+                                 :order-by [:i.position]})))
+              {}
+              (partition-all iteration-read-batch-size ids)))))
+
 (defn db-list-iterations
   "Load only the explicitly selected iteration payloads, keyed by string ID.
 
@@ -7969,13 +8005,15 @@
    query binds at most 500 IDs. Select metadata before calling this reader.
    `:activity? false` leaves out the separate Activity history read."
   ([db-info iteration-ids] (db-list-iterations db-info iteration-ids nil))
-  ([db-info iteration-ids {:keys [activity?] :or {activity? true}}]
+  ([db-info iteration-ids {:keys [activity? request-health?] :or {activity? true request-health? true}}]
    (let [ids (into [] (comp (keep ->ref) (distinct)) iteration-ids)]
      (if (and (ds db-info) (seq ids))
        (let [by-id (reduce (fn [result batch]
                              (reduce
                                (fn [result row]
-                                 (assoc result (:id row) (row->iteration row)))
+                                 (assoc result (:id row) (row->iteration (cond-> row
+                                                                           (not request-health?)
+                                                                           (dissoc :request_health)))))
                                result
                                (query-sql!
                                  db-info
@@ -8565,6 +8603,12 @@
 (defn db-council-get
   [db id]
   (first (council-rows db (query! db {:select [:*] :from [:council_entry] :where [:= :id id]}))))
+
+(defn db-council-get-many
+  "Read a page of Council entries and their reply states in two queries."
+  [db ids]
+  (when (seq ids)
+    (council-rows db (query! db {:select [:*] :from [:council_entry] :where [:in :id (vec ids)]}))))
 
 (defn db-council-replay
   [db sid key]

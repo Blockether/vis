@@ -100,7 +100,8 @@
                               (keys (:sigs persistance/QueueStore))
                               (keys (:sigs persistance/AgentStore))
                               (keys (:sigs persistance/SnapshotStore))
-                              (keys (:sigs persistance/AttachmentStore))))
+                              (keys (:sigs persistance/AttachmentStore))
+                              (keys (:sigs persistance/SessionReadStore))))
                  (set (keys (:implementation sqlite/backend)))))
       (expect (every? fn? (vals (:implementation sqlite/backend)))))
   (it "refuses an unknown backend"

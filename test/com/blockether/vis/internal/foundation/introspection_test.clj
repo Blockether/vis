@@ -2,8 +2,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [com.blockether.vis.contract.activity :as activity-contract]
-            [com.blockether.vis.internal.activity.core :as activity]
+            [com.blockether.vis.internal.activity.event :as event]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.foundation.transcript :as transcript]
@@ -21,7 +20,8 @@
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.diagnostics :as gateway-diagnostics]
             [com.blockether.vis.internal.paths :as paths]
-            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
+            [next.jdbc :as jdbc])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -300,15 +300,17 @@
                               "cancel_reason" "user"}}))]
         (try
           (io/make-parents file)
-          (spit file (str (row 1 "task.started") "\n" (row 3 "task.ended") "\n"))
+          (spit file (str (row 1 "task.started") "\n" (json/write-json-str {"seq" 2 "session_id" (str sid) "type" "block.activity"
+                                         "activity" {"rows" [{"id" "large-hidden-row"}]}})
+                          "\n" (row 3 "task.ended") "\n" (row 5 "task.started") "\n"))
           (with-redefs [paths/vis-home (constantly (str root))]
             (let [data (:result (introspection/read-session
                                   {:db-info db :session-id sid} {"view" "events" "turn" 1 "offset" 1 "limit" 1}))
                   other (:result (introspection/read-session
                                    {:db-info db :session-id sid} {"view" "events" "turn" 2}))]
-              (expect (= {"first_retained_seq" 1 "last_retained_seq" 3 "is_complete" false}
+              (expect (= {"first_retained_seq" 1 "last_retained_seq" 5 "is_complete" false}
                          (get data "coverage")))
-              (expect (= {"type" "task.ended" "seq" 3 "ts" 42 "session_id" (str sid)
+              (expect (= {"type" "task.ended" "seq" 3 "ts" 42
                           "id" "task-1" "kind" "shell" "name" "Check" "state" "cancelled"
                           "cancel_reason" "user" "detached" true "started_at" 40
                           "turn" 1 "iteration" 2}
@@ -399,7 +401,6 @@
               transition (first (get routing "transitions"))
               manual-switch (first (get routing "manual_switches"))]
 
-          (expect (= "session_usage" (get ledger "scope")))
           (expect (= 1 (get-in ledger ["totals" "turns"])))
           (expect (= 2 (get-in ledger ["totals" "iterations"])))
           (expect (= 180 (get-in ledger ["totals" "tokens" "input"])))
@@ -479,7 +480,6 @@
           (expect (= [] (get missing-ledger "tools")))
           (expect (= [] (get missing-ledger "tool_errors")))
           (expect (false? (get missing-ledger "tool_errors_truncated")))
-          (expect (= "missing" (get foreign-ledger "session_id")))
           (expect (= 0 (get-in foreign-ledger ["totals" "tokens" "input"])))
           (expect (= [] (get foreign-ledger "turns"))))
         (finally (persistance/db-dispose-connection! s))))))
@@ -581,20 +581,18 @@
 
                (try (expect (nil? (:error result)))
                     (expect (str/includes? (:stdout result) (str "sid: " sid)))
-                    (expect (= [:read-session :read-session :shell :shell]
-                               (mapv :operation @events)))
-                    (expect (= [:start :terminal :start :terminal]
-                               (mapv :phase @events)))
+                    (expect (= [:shell :shell] (mapv :operation @events)))
+                    (expect (= [:start :terminal] (mapv :phase @events)))
                     (finally (resources/stop-all! (str sid))
                              (env-python/dispose-python-context! python-context))))
              (finally (persistance/db-dispose-connection! s))))))
 
 (defdescribe
   read-session-activity-boundary-test
-  ;; Regression #230: the real observed read must preserve numeric usage and
+  ;; Regression #230: the Python read must preserve numeric usage and
   ;; complete evidence without expanding or duplicating it in the overview.
   (it
-    "projects a stored multi-turn Python read into compact Activity sections"
+    "reads saved evidence without recording Activity"
     (let [s (persistance/db-create-connection! :memory)]
       (try
         (let [sid (h/store-session! s {:channel :tui :title "Read session integration"})
@@ -654,32 +652,12 @@
                                "assert 'raw transcript marker' in str(s['transcript'])\n"
                                "assert 'Complete request marker.' in str(s['transcript'])\n"
                                "assert 'Complete failure marker.' in str(s['transcript'])\n"
-                               "print('complete raw read verified')")))
-                  projection (activity/presentation (activity/replay @events))
-                  view (:presentation (first (:rows projection)))
-                  content (get view "content")
-                  sections (into {} (map (juxt #(get % "headline") identity) (get view "sections")))
-                  overview (pr-str content)
-                  usage (pr-str (get sections "Session details"))
-                  requests (pr-str (get sections "Turn details"))
-                  failures (pr-str (get sections "Failure details"))]
-
+                               "assert await get_session()\n"
+                               "assert await list_sessions()\n"
+                               "print('complete raw read verified')")))]
               (expect (nil? (:error result)))
               (expect (= "complete raw read verified\n" (:stdout result)))
-              (expect (= [:start :terminal] (mapv :phase @events)))
-              (expect (activity-contract/valid-projection? projection))
-              (expect (= "Read session" (get view "headline")))
-              (expect (= ["Current turn" "Usage" "Diagnosis" "Turns"]
-                         (mapv #(get % "text") (filter #(= "heading" (get % "type")) content))))
-              (expect (str/includes? overview "3600"))
-              (expect (str/includes? overview "2100"))
-              (expect (str/includes? usage "1200"))
-              (expect (not (str/includes? usage "[REDACTED]")))
-              (expect (not (str/includes? overview "Complete request marker.")))
-              (expect (not (str/includes? overview "Complete failure marker.")))
-              (expect (str/includes? requests "Complete request marker."))
-              (expect (str/includes? failures code))
-              (expect (= 1 (count (re-seq #"Complete failure marker\." (pr-str view))))))
+              (expect (empty? @events)))
             (finally (resources/stop-all! (str sid))
                      (env-python/dispose-python-context! python-context))))
         (finally (persistance/db-dispose-connection! s))))))
@@ -859,7 +837,6 @@
                 current (get data "current_turn")]
 
             (expect (map? current))
-            (expect (= "their finished request" (get current "user_request")))
             (expect (= (str other-turn) (str (get current "id"))))
             ;; the live iteration pointer is env-local runtime state:
             ;; it describes the caller, so it must not ride along.
@@ -881,7 +858,7 @@
               env {:session-id cid :db-info s :turn-state-atom (atom {:iteration {:position 3}})}
               current (get (:result (@#'introspection/foundation-inspect env cid {"view" "full"})) "current_turn")]
 
-          (expect (= "my own live request" (get current "user_request")))
+          (expect (= (str turn) (str (get current "id"))))
           (expect (= 3 (get-in current ["iteration" "current"]))))
         (finally (persistance/db-dispose-connection! s))))))
 
@@ -1351,86 +1328,68 @@
         (finally (persistance/db-dispose-connection! s))))))
 
 (defdescribe
-  read-session-single-projection-test
+  read-session-ignores-activity-history-test
   (it
-    "reads one transcript without querying the global index or duplicating content"
-    (let [index-reads
-          (atom 0)
+    "keeps block output, usage, and failures when stored Activity cannot be read"
+    (let [s (persistance/db-create-connection! :memory)]
+      (try
+        (let [sid (h/store-session! s {})
+              tid (persistance/db-store-session-turn! s {:parent-session-id sid :user-request "Check output"})
+              aid (str (random-uuid))
+              ctx (event/context)
+              inv (event/invocation ctx nil)
+              details {:operation :shell :presenter :generic :activity {:headline "Run a command"}}]
+          (persistance/db-activity-apply! s sid aid (event/start-event ctx inv details))
+          (h/store-iteration! s {:session-turn-id tid :code "print('marker')"
+                                 :forms [{:src "print('marker')" :stdout "marker\n"
+                                          :vis/tool-name "py3" :error {:message "Failure marker"}
+                                          :activity {:history {:id aid} :rows []}}]
+                                 :tokens {"input" 12}
+                                  :council-input {:entries [{:entry-id 24 :thread-id 24
+                                                             :author-session-id (str sid) :content "Council marker"}]}})
+          (jdbc/execute! (:datasource s) ["UPDATE activity_invocation SET payload = X'00' WHERE history_id = ?" aid])
+          (expect (try (persistance/db-activity-page s sid aid {})
+                       false
+                       (catch Exception _ true)))
+          (let [read-view (fn [view] (:result (introspection/read-session {:session-id sid :db-info s} {"view" view})))
+                blocks (read-view "blocks")
+                full (read-view "full")
+                usage (read-view "usage")
+                diagnosis (read-view "diagnosis")
+                council (read-view "council")]
+            (expect (= ["Council marker"]
+                       (mapv #(get % "content") (get-in council ["council" "entries"]))))
+            (doseq [result [blocks full]]
+              (expect (= "marker\n" (get-in result ["transcript" "turns" 0 "iterations" 0 "blocks" 0 "stdout"]))))
+            (doseq [result [usage full]]
+              (expect (= 12 (get-in result ["usage" "totals" "tokens" "input"]))))
+            (doseq [result [diagnosis full]]
+              (expect (= 1 (get-in result ["diagnosis" "failure_count"]))))))
+        (finally (persistance/db-dispose-connection! s))))))
 
-          transcript-reads
-          (atom 0)
-
-          form
-          {:src "print('value')"
-           :stdout "value\n"
-           :duration-ms 12
-           :svar-tool-call-id "call-fixture"
-           :vis-tool-name "py3"
-           :scope "t1/i1"
-           :error {:message "diagnostic"}
-           :op "shell"}
-
-          source
-          {:session {:id "fixture"}
-           :totals {}
-           :dialog [{:content "duplicate"}]
-           :timeline [{:code (:src form)}]
-           :turns [{:id "turn"
-                    :position 1
-                    :user-request "inspect"
-                    :iterations [{:id "iteration"
-                                  :position 1
-                                  :forms [form]
-                                  :thinking "reasoning"
-                                  :assistant-prose "reply"
-                                  :blocks [{:code (:src form)
-                                            :stdout (:stdout form)
-                                            :scope (:scope form)
-                                            :error (:error form)
-                                            :position 0
-                                            :op "shell"}]}]}]}
-
-          data
-          (with-redefs-fn {#'introspection/foundation-sessions-data (fn [& _]
-                                                                      (swap! index-reads inc)
-                                                                      [])
-                           #'transcript/transcript (fn [& _]
-                                                     (swap! transcript-reads inc)
-                                                     source)}
-            #(:result (introspection/read-session {:session-id "fixture" :db-info nil} {"view" "full"})))
-
-          model
-          (get data "transcript")
-
-          iteration
-          (get-in model ["turns" 0 "iterations" 0])
-
-          block
-          (get-in iteration ["blocks" 0])]
-
-      (expect (zero? @index-reads))
-      (expect (= 1 @transcript-reads))
-      (expect (not (contains? data "session_index")))
-      (expect (= 3 (get data "schema_version")))
-      (expect (= #{"turns"} (set (keys model))))
-      (expect (not (contains? iteration "forms")))
-      (expect (= "reasoning" (get iteration "thinking")))
-      (expect (= "reply" (get iteration "assistant_prose")))
-      (expect (= {"code" "print('value')"
-                  "stdout" "value\n"
-                   "stdout_chars" 6
-                   "stdout_offset" 0
-                   "stdout_next_offset" nil
-                  "duration_ms" 12
-                  "svar_tool_call_id" "call-fixture"
-                  "vis_tool_name" "py3"
-                  "scope" "t1/i1"
-                  "error" {"message" "diagnostic"}
-                  "position" 0}
-                 block))
-      (expect (= 1 (count (get-in data ["usage" "turns"]))))
-      (expect (contains? source :dialog))
-      (expect (= [form] (get-in source [:turns 0 :iterations 0 :forms]))))))
+(defdescribe read-session-single-projection-test
+  (it "returns one copy of code and preserves the coordinates needed to read stdout"
+      (let [s (persistance/db-create-connection! :memory)]
+        (try
+          (let [sid (h/store-session! s {})
+                tid (persistance/db-store-session-turn! s {:parent-session-id sid :user-request "Inspect"})
+                code "print('value')"]
+            (h/store-iteration! s {:session-turn-id tid :code code
+                                   :forms [{:src code :stdout "value\n" :scope "t1/i1"
+                                            :svar/tool-call-id "call-fixture" :vis/tool-name "py3"}]})
+            (let [env {:session-id sid :db-info s}
+                  full (:result (introspection/read-session env {"view" "full"}))
+                  exact (:result (introspection/read-session env {"view" "blocks" "turn" 1 "iteration" 1 "block" 1}))
+                  turn (get-in exact ["transcript" "turns" 0])
+                  iteration (get-in full ["transcript" "turns" 0 "iterations" 0])
+                  block (get-in turn ["iterations" 0 "blocks" 0])]
+              (expect (not (contains? turn "content")))
+              (expect (not (contains? turn "user_request")))
+              (expect (= 1 (count (re-seq #"print\('value'\)" (pr-str iteration)))))
+              (expect (= {"stdout" "value\n" "svar_tool_call_id" "call-fixture" "scope" "t1/i1"}
+                         (select-keys block ["stdout" "svar_tool_call_id" "scope"])))
+              (expect (not (contains? block "vis_tool_name")))))
+          (finally (persistance/db-dispose-connection! s))))))
 
 (defdescribe
   compacted-stdout-read-back-test
@@ -1545,7 +1504,7 @@
                 (get foreign "hung_turns")]
 
             (expect (= ["wedged turn" "silent turn"]
-                       (mapv #(get % "user_request") (get foreign "hung_turns"))))
+                       (mapv #(get % "user_request") (get foreign "requests"))))
             (expect (= "hang_report" (get reported "signal")))
             (expect (= ["turn-stall"] (mapv #(get % "reason") (get reported "reports"))))
             (expect (= "prompt" (get-in reported ["reports" 0 "phase"])))
@@ -1554,7 +1513,7 @@
             (expect (some #(str/includes? % "hung in the gateway") (get foreign "next_actions")))
             ;; The caller's own live turn is running, not hung.
             (expect (= ["wedged turn"]
-                       (mapv #(get % "user_request") (get (diagnose cid) "hung_turns"))))))
+                       (mapv #(get % "user_request") (get (diagnose cid) "requests"))))))
         (finally (persistance/db-dispose-connection! s)
                  (doseq [^java.io.File file (reverse (file-seq dir))]
                    (.delete file)))))))
@@ -1618,7 +1577,7 @@
                              (get-in (:result (@#'introspection/foundation-inspect
                                                {:session-id "other-session" :db-info s}
                                                cid {"view" "diagnosis"}))
-                                     ["diagnosis" "hung_turns"]))))))
+                                     ["diagnosis" "requests"]))))))
         (finally (introspection/install-block-clock! clock)
                  (persistance/db-dispose-connection! s)
                  (.delete journal))))))
@@ -1684,14 +1643,16 @@
             council-row (atom {:request-kind :council :council council})
             ;; Supply the batch at the persistence read boundary so this test covers the views.
             read-turns persistance/db-list-session-turns
+            read-page persistance/db-read-session-turns
+            add-council #(if (= turn (:id %)) (merge % @council-row) %)
             env {:session-id sid :db-info s}]
         (try
           (with-redefs [persistance/db-list-session-turns
                         (fn [db id]
-                          (mapv #(if (= turn (:id %))
-                                   (merge % @council-row)
-                                   %)
-                                (read-turns db id)))
+                          (mapv add-council (read-turns db id)))
+                        persistance/db-read-session-turns
+                        (fn [db id ids]
+                          (update-vals (read-page db id ids) add-council))
                         gateway-diagnostics/session-reports
                         (constantly [{:turn-id (str turn) :reason :turn-stall}])]
             (let [result (:result (introspection/read-session env {"view" "full"}))
@@ -1704,9 +1665,8 @@
               (expect (= {:role :user :turn-id human :content "Human request"}
                          (first (:dialog data))))
               (doseq [view [(get-in result ["transcript" "turns" 1])
-                            (get result "current_turn")
-                            (first (get-in result ["diagnosis" "failures"]))
-                            (first (get-in result ["diagnosis" "hung_turns"]))
+                            (first (get-in (:result (introspection/read-session env {"view" "diagnosis"}))
+                                           ["diagnosis" "requests"]))
                             (get descriptor "last_turn")]]
                 (expect (= "council" (get view "request_kind")))
                 (expect (not (contains? view "user_request")))
