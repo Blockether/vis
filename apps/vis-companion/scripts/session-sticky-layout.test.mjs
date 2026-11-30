@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { ProjectGroup } from './screens/sessions/SessionProjectGroups';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT, STORY_PROJECT_CLIENT, storyFleetFetch } from './dev/story-data';
 import { machineKey } from './lib/fleet';
-import { projectFoldKey, writeProjectFold } from './lib/project-fold';
+import { groupFoldKey, projectFoldKey, writeProjectFold } from './lib/project-fold';
 import { applyTheme, resolveTheme } from './lib/theme';
 import './index.css';
 
@@ -43,7 +43,12 @@ const context = {
     deletion: { target: null, isBusy: false, error: null, confirm: noop, cancel: noop },
   },
 };
-for (const project of projects) writeProjectFold(projectFoldKey(machineKey(conn), project.root), true);
+for (const project of projects) {
+  const machine = machineKey(conn);
+  writeProjectFold(projectFoldKey(machine, project.root), true);
+  // Open the groups so the test can scroll through their rows.
+  for (const group of project.groups) writeProjectFold(groupFoldKey(machine, project.root, group.id), true);
+}
 createRoot(document.getElementById('root')!).render(
   <div className="flex h-dvh flex-col bg-page">
     <div style={{ height: 48, flexShrink: 0 }} aria-label="Session toolbar">Sessions</div>
