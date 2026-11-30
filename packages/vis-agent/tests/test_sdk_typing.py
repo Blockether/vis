@@ -286,6 +286,30 @@ def test_setting_value_has_the_type_of_its_default(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+_ROUTES_FIXTURE = """from blockether.vis import AsyncClient, Client
+
+
+def sync_routes(client: Client) -> None:
+    voice = client.routes.post_voice_model()
+    status = client.routes.delete_apps("view")
+    print(voice["status"], status)
+
+
+async def async_routes(client: AsyncClient) -> None:
+    voice = await client.routes.post_voice_model()
+    status = await client.routes.delete_apps("view")
+    print(voice["status"], status)
+"""
+
+
+def test_every_low_level_route_has_a_known_type_under_pyright_strict(tmp_path):
+    # Routes added with setattr were unknown attributes to type checkers (#527).
+    fixture = tmp_path / "routes.py"
+    fixture.write_text(_ROUTES_FIXTURE)
+    result = _pyright(tmp_path, fixture, mode="strict")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_session_calls_have_known_types_under_pyright_strict(tmp_path):
     # `sessions.create(**layer.sessions.options(project))` is the documented call.
     # It and the turn calls of a session must have no unknown type for a strict

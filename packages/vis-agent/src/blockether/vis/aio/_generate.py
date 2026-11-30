@@ -7,6 +7,7 @@ import builtins
 import inspect
 import subprocess
 import sys
+import textwrap
 from argparse import ArgumentParser
 from pathlib import Path
 from types import ModuleType
@@ -314,6 +315,78 @@ def stubs() -> dict[str, str]:
     return files
 
 
+def _route_annotation(value: Any, routes: ModuleType) -> Any:
+    if value is _EMPTY or isinstance(value, str):
+        return value
+    if value is routes.Query:
+        return "Query"
+    if value is routes.JSONValue:
+        return "JSONValue"
+    if isinstance(value, type):
+        return value.__name__
+    return inspect.formatannotation(value)
+
+
+def _route_methods(cls: type, routes: ModuleType, prefix: str) -> list[str]:
+    body = []
+    for name, method in sorted(vars(cls).items()):
+        if name.startswith("_") or not callable(method):
+            continue
+        sig = inspect.signature(method)
+        parameters = [
+            parameter.replace(
+                annotation=_route_annotation(parameter.annotation, routes),
+                default=_Ellipsis() if parameter.default is not _EMPTY else _EMPTY,
+            )
+            for parameter in sig.parameters.values()
+        ]
+        returns = _route_annotation(sig.return_annotation, routes)
+        signature = sig.replace(parameters=parameters, return_annotation=returns)
+        body.append(f"    {prefix}def {name}{_format(signature)}: ...")
+    return body
+
+
+def _docstring(cls: type) -> str:
+    doc = inspect.cleandoc(cls.__doc__ or "")
+    assert '"""' not in doc
+    closing = "\n" if "\n" in doc else ""
+    return textwrap.indent(f'"""{doc}{closing}"""', "    ")
+
+
+def routes_stub() -> str:
+    """Return the typing stub of the low-level routes, including generated ones."""
+    from blockether.vis._backend import _route_methods as routes
+
+    imports = {
+        "from collections.abc import Mapping",
+        "from typing import Any, BinaryIO, Literal, Protocol, TypeAlias",
+        "from blockether.vis import _types_generated as _types",
+        "from blockether.vis._backend import _transport as _client",
+        "from blockether.vis._types_generated import JSONValue",
+    }
+    body = [
+        "Query: TypeAlias = Mapping[str, str | int | float | bool | None]",
+        "",
+        "class _RouteClient(Protocol):",
+        "    def _request(self, *args: Any, **kwargs: Any) -> _client.Response: ...",
+        "",
+        "class _AsyncRouteClient(Protocol):",
+        "    async def _arequest(self, *args: Any, **kwargs: Any)"
+        " -> _client.Response: ...",
+        "",
+        "class Routes:",
+        _docstring(routes.Routes),
+        "    def __init__(self, client: _RouteClient) -> None: ...",
+        *_route_methods(routes.Routes, routes, ""),
+        "",
+        "class AsyncRoutes:",
+        _docstring(routes.AsyncRoutes),
+        "    def __init__(self, client: _AsyncRouteClient) -> None: ...",
+        *_route_methods(routes.AsyncRoutes, routes, "async "),
+    ]
+    return _write(imports, body)
+
+
 def _modules() -> dict[str, str]:
     return {
         f"{name}.py": _HEADER
@@ -347,6 +420,8 @@ def _main() -> None:
         name: _formatted(directory / name, contents)
         for name, contents in (stubs() | _modules()).items()
     }
+    route_stub = directory.parent / "_backend" / "_route_methods.pyi"
+    route_contents = _formatted(route_stub, routes_stub())
     existing = {item.name for item in directory.glob("*.pyi")}
     existing.update(
         item.name
@@ -360,6 +435,8 @@ def _main() -> None:
             for name in existing & expected.keys()
             if (directory / name).read_text() != expected[name]
         )
+        if not route_stub.is_file() or route_stub.read_text() != route_contents:
+            stale.add(str(route_stub.relative_to(directory.parent)))
         if stale:
             raise SystemExit(f"Stale aio files: {', '.join(sorted(stale))}")
         return
@@ -367,6 +444,7 @@ def _main() -> None:
         (directory / name).unlink()
     for name, contents in expected.items():
         (directory / name).write_text(contents)
+    route_stub.write_text(route_contents)
 
 
 if __name__ == "__main__":
