@@ -378,12 +378,12 @@
   [_ds]
   nil)
 
-(defn- form-without-activity-rows
-  "`form` without the Activity rows that its durable history already holds.
-   `row->iteration` reads them back from `activity_invocation`."
+(defn- form-with-activity-reference
+  "`form` with only the id of its durable Activity history. The history holds the
+   state, counts, and rows; [[with-activity-pages]] reads them back."
   [form]
-  (if (and (map? form) (some? (get-in form [:activity :history :id])))
-    (update form :activity dissoc :rows)
+  (if-let [aid (and (map? form) (get-in form [:activity :history :id]))]
+    (assoc form :activity {:history {:id aid}})
     form))
 
 (defn- forms-without-code-source
@@ -473,8 +473,8 @@
             row_number() OVER (PARTITION BY history_id ORDER BY sequence) AS n
      FROM activity_invocation WHERE visible = 1 AND history_id IN (")
 
-(defn- activity-first-rows
-  "The first-page Activity rows of each history id in `aids`, keyed by id. Two queries
+(defn- activity-first-pages
+  "The first Activity page of each history id in `aids`, keyed by id. Two queries
    for each 500 ids, so a long transcript does not pay one query for each form."
   [db-info aids]
   (reduce
@@ -498,34 +498,37 @@
 
         (reduce (fn [result history]
                   (assoc result
-                    (:id history) (:rows (activity-page-projection
-                                           history
-                                           (mapv #(<-blob (:payload %)) (get records (:id history)))
-                                           0
-                                           activity-contract/page-row-limit))))
+                    (:id history) (activity-page-projection
+                                    history
+                                    (mapv #(<-blob (:payload %)) (get records (:id history)))
+                                    0
+                                    activity-contract/page-row-limit)))
                 result
                 histories)))
     {}
     (partition-all 500 aids)))
 
-(defn- activity-rows-needed
+(defn- activity-page-needed
   "The history id of `form` when its Activity rows live only in that history."
   [form]
   (when (and (map? form) (map? (:activity form)) (not (contains? (:activity form) :rows)))
     (some-> (get-in form [:activity :history :id])
             str)))
 
-(defn- with-activity-rows
-  "`iterations` with the Activity rows that `form-without-activity-rows` left in their
-   histories. A settled history no longer changes, so its first page is the form's snapshot."
+(defn- with-activity-pages
+  "`iterations` with the Activity that [[form-with-activity-reference]] left in its
+   history. A settled history no longer changes, so its first page is the form's snapshot.
+   A form whose history is gone has no Activity: a projection needs its state and counts."
   [db-info iterations]
-  (let [aids (into [] (comp (mapcat :forms) (keep activity-rows-needed) (distinct)) iterations)]
+  (let [aids (into [] (comp (mapcat :forms) (keep activity-page-needed) (distinct)) iterations)]
     (if (empty? aids)
       (vec iterations)
-      (let [rows-by-aid (activity-first-rows db-info aids)
+      (let [pages (activity-first-pages db-info aids)
             hydrate (fn [form]
-                      (if-let [aid (activity-rows-needed form)]
-                        (assoc-in form [:activity :rows] (get rows-by-aid aid []))
+                      (if-let [aid (activity-page-needed form)]
+                        (if-let [page (get pages aid)]
+                          (assoc form :activity page)
+                          (dissoc form :activity))
                         form))]
 
         (mapv (fn [iteration]
@@ -566,13 +569,13 @@
         (when (seq rows)
           (let [decoded (mapv #(assoc % :forms (<-blob (:tool_calls %))) rows)
                 aids (into [] (comp (mapcat :forms) (keep stored-aid) (distinct)) decoded)
-                first-rows (if (seq aids) (activity-first-rows db-info aids) {})
+                pages (if (seq aids) (activity-first-pages db-info aids) {})
                 replayable (fn [form]
                              (let [aid (stored-aid form)]
                                (if (and aid
-                                        (contains? first-rows aid)
-                                        (= (get-in form [:activity :rows]) (get first-rows aid)))
-                                 (form-without-activity-rows form)
+                                        (contains? pages aid)
+                                        (= (get-in form [:activity :rows]) (:rows (get pages aid))))
+                                 (form-with-activity-reference form)
                                  form)))
                 changed (keep (fn [{:keys [row_id tool_calls forms]}]
                                 (let [kept (mapv replayable forms)]
@@ -5466,7 +5469,7 @@
 
       (seq forms)
       (assoc :tool_calls
-        (->blob (freeze-safe (mapv form-without-activity-rows
+        (->blob (freeze-safe (mapv form-with-activity-reference
                                    (forms-without-code-source forms code-out)))))
 
       (some? duration-ms)
@@ -7833,7 +7836,7 @@
         (when (seq rows) (routing-events-for-state db-info state-id-s))]
 
     (with-request-roots db-info
-                        (with-activity-rows db-info
+                        (with-activity-pages db-info
                                             (mapv (fn [row]
                                                     (let [trace
                                                           (get traces (:id row) [])
@@ -7926,7 +7929,7 @@
                                                          (row-routing-summary row
                                                                               (get traces (:id row) []))))
                                        rows)
-                          activity? (with-activity-rows db-info))))))
+                          activity? (with-activity-pages db-info))))))
        {}))))
 
 (def ^:private iteration-read-batch-size
@@ -8040,7 +8043,7 @@
                  (with-request-roots db-info
                                      (cond->> (vals by-id)
                                        activity?
-                                       (with-activity-rows db-info)))))
+                                       (with-activity-pages db-info)))))
        {}))))
 
 (defn db-latest-turn-request-usage

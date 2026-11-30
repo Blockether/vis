@@ -2053,10 +2053,10 @@
 
 (defdescribe
   iteration-activity-rows-test
-  ;; Every iteration kept a second copy of its Activity rows: a third of the
-  ;; tool-call bytes of one real store. The history holds the only copy now.
+  ;; Every iteration kept a second copy of its Activity: a third of the tool-call
+  ;; bytes of one real store. The history holds the only copy now.
   (it
-    "keeps one copy of Activity rows and reads the same snapshot back"
+    "keeps only the history id in tool calls and reads the same snapshot back"
     (let [s
           (h/store)
 
@@ -2076,11 +2076,11 @@
           (stored-activities s)]
 
       (expect (seq (:rows snapshot)))
-      (expect (not (contains? saved :rows)))
-      (expect (= (dissoc snapshot :rows) saved))
-      (expect (= snapshot
-                 (:activity
-                   (first (:forms (first (persistance/db-list-session-turn-iterations s tid)))))))
+      (expect (= {:history {:id aid}} saved))
+      (let [[form orphan-form] (:forms (first (persistance/db-list-session-turn-iterations s tid)))]
+        (expect (= snapshot (:activity form)))
+        ;; A projection without its history has no state or counts.
+        (expect (not (contains? orphan-form :activity))))
       ;; Every iteration reader gives back the same rows.
       (let [[iteration] (get (persistance/db-list-session-turns-iterations s [tid]) (str tid))]
         (expect (= snapshot (:activity (first (:forms iteration)))))
@@ -2122,7 +2122,7 @@
       (jdbc/execute! (:datasource s) ["PRAGMA user_version = 1"])
       (rewrite-older-store! (:datasource s))
       (expect (= (rewrite-count) (user-version s)))
-      (expect (= [(dissoc snapshot :rows) orphan grouped] (stored-activities s)))
+      (expect (= [{:history {:id aid}} orphan grouped] (stored-activities s)))
       (expect (= [snapshot orphan grouped]
                  (mapv :activity
                        (:forms (first (persistance/db-list-session-turn-iterations s tid)))))))))
