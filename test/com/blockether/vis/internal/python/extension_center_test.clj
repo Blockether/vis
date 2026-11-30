@@ -336,6 +336,45 @@
                     (io/file directory "vis-release-fixture" "current" "extension.py"))))))))))))
 
 (defdescribe
+  explicit-update-keeps-a-machine-pin
+  (it
+    "moves a state.yml pin and names a hand-written pin that sync restores (#526)"
+    (let [home
+          (.toFile (Files/createTempDirectory "vis-pin" (make-array FileAttribute 0)))
+
+          global
+          (doto (io/file home "global") .mkdirs)
+
+          extensions
+          (io/file global "extensions")
+
+          state
+          (io/file global "state.yml")
+
+          selected
+          (fn [name]
+            {"name" name "version" "0.2.0" "revision" (apply str (repeat 40 "b")) "next" "Done."})]
+
+      (spit state
+            "extensions:\n  vis-saved:\n    source: https://github.com/example/saved\n    version: 0.1.40\n")
+      (spit (io/file global "config.yml")
+            "extensions:\n  vis-written:\n    source: https://github.com/example/written\n    version: 0.1.0\n")
+      (with-redefs [workspace/cwd (constantly (str home))
+                    config/config-dir (constantly (str global))
+                    config/global-extensions-dir (constantly extensions)]
+        (with-redefs-fn {#'pyx/package-operation (fn [_ {:keys [source]}] (selected source))}
+          (fn []
+            (expect (= "Done." (get (pyx/update-package! "vis-saved" {:directory (str extensions)}) "next")))
+            (expect (= "0.2.0"
+                       (get-in (first (filter #(= "global" (:scope %)) (config/extension-package-scopes)))
+                               [:packages "vis-saved" "version"])))
+            (expect (str/includes? (get (pyx/rollback-package! "vis-written" {:directory (str extensions)})
+                                        "next")
+                                   "pins version 0.1.0, so the next extension sync restores it"))
+            (expect (str/includes? (slurp (io/file global "config.yml")) "version: 0.1.0")
+                    "A hand-written pin stays as the person wrote it")))))))
+
+(defdescribe
   install-save-project-and-sync-roundtrip
   (it
     "install save project and sync roundtrip"

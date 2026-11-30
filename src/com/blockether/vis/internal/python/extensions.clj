@@ -3946,27 +3946,76 @@
   [source {:keys [subdirectory directory]}]
   (package-operation "versions" {:source source :subdirectory subdirectory :directory directory}))
 
+(defn- declared-pin
+  "The pinned field of a declaration and the value that `result` activated, or nil
+   when the declaration follows the latest release."
+  [spec result]
+  (cond (some? (get spec "revision")) ["revision" (get result "revision")]
+        (not (contains? #{nil "latest"} (some-> (get spec "version") str))) ["version"
+                                                                               (get result "version")]))
+
+(defn- stale-pin
+  "The pin of `spec` that differs from the release in `result`, or nil."
+  [spec result]
+  (when-let [[field value] (declared-pin spec result)]
+    (when (and value (not= (str (get spec field)) value)) [field value])))
+
+(defn- follow-declared-pin!
+  "Keep an explicit update or rollback after the next sync, which restores each
+   declared pin (#526). Vis owns a global pin in state.yml, so it moves to the
+   activated release. A pin in a hand-written file stays, and `next` tells the person
+   to change it."
+  [directory result]
+  (let [name
+        (get result "name")
+
+        canonical
+        #(.getCanonicalPath (io/file (str %)))
+
+        directory
+        (canonical directory)]
+
+    (when (and name (= directory (canonical (config/global-extensions-dir))))
+      (config/update-machine-config!
+        (fn [raw]
+          (when-let [[field value] (stale-pin (get-in raw ["extensions" name]) result)]
+            (assoc-in raw ["extensions" name field] value)))))
+    (let [declared (some #(when (= directory (canonical (:directory %))) (get-in % [:packages name]))
+                         (config/extension-package-scopes))]
+      (if-let [[field] (stale-pin declared result)]
+        (update result
+                "next"
+                str
+                " Its YAML declaration pins "
+                field
+                " "
+                (get declared field)
+                ", so the next extension sync restores it. Change that pin to keep this release.")
+        result))))
+
 (defn update-package!
   "Explicitly activate a newer approved source snapshot; dependencies prepare on reload."
   [source {:keys [trust subdirectory version directory]}]
-  (package-operation "update"
-                     {:source source
-                      :subdirectory subdirectory
-                      :directory directory
-                      :trust (boolean trust)
-                      :version version
-                      :vis_version (package-version)}))
+  (follow-declared-pin! directory
+                        (package-operation "update"
+                                           {:source source
+                                            :subdirectory subdirectory
+                                            :directory directory
+                                            :trust (boolean trust)
+                                            :version version
+                                            :vis_version (package-version)})))
 
 (defn rollback-package!
   "Restore a previous pinned source or an explicitly selected older approved release."
   [source {:keys [trust subdirectory version directory]}]
-  (package-operation "rollback"
-                     {:source source
-                      :subdirectory subdirectory
-                      :directory directory
-                      :trust (boolean trust)
-                      :version version
-                      :vis_version (package-version)}))
+  (follow-declared-pin! directory
+                        (package-operation "rollback"
+                                           {:source source
+                                            :subdirectory subdirectory
+                                            :directory directory
+                                            :trust (boolean trust)
+                                            :version version
+                                            :vis_version (package-version)})))
 
 (def ^:private ^:dynamic *background-load?*
   "True while this thread prepares a project that no session waits for."
