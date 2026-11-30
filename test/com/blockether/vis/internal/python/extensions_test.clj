@@ -5244,9 +5244,9 @@ ext.network_filter(_resp)
       (worker/prestart-worker! worker/shared-key @#'pyx/spare-warmup-python)
       (with-fresh-loaded
         {"blockether/nsfix_portion/__init__.py" "ANSWER = 'ns-portion'\n"
-         "nsfix.py" (str "import blockether.vis.extension as vis\n"
+         "nsfix.py" (str "from blockether import vis\n"
                          "from blockether.nsfix_portion import ANSWER\n"
-                         "vis.extension.register(vis.Extension(name=ANSWER, description='Portion'))\n")}
+                         "ext = vis.Extension(name=ANSWER, description='Portion')\n")}
         (fn [result {:keys [ext-dir]}]
           (expect (= 0 (:failed result)) (pr-str (pyx/load-failures)))
           (expect (some? (registered "ns-portion")))
@@ -5268,7 +5268,7 @@ ext.network_filter(_resp)
         (expect (= 1 (:loaded result)))
         (expect (= 1 (:failed result)))
         (expect (some? (registered "healthy-sibling")))
-        (expect (str/includes? (:error (first (pyx/load-failures))) "first import failed")))))
+        (expect (str/includes? (:error (first (pyx/load-failures nil))) "first import failed")))))
   (it
     "registration failures also leave later siblings loadable"
     (doseq

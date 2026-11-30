@@ -136,9 +136,8 @@ jobs:
           import os
           import re
           from pathlib import Path
-          import blockether.vis.extension as vis
-          from blockether.vis.engine import GatewayClient, HttpLocalEngineClient, StdioEngineClient
-          from blockether.vis import _contracts
+          from blockether import vis
+          from blockether.vis import AsyncClient, Client, _contracts
           version = (Path(os.environ['GITHUB_WORKSPACE']) / 'VIS_VERSION').read_text().strip()
           expected = os.environ.get('EXPECTED_VERSION') or version
           # bin/sdk-version: a beta follows VIS_VERSION X.Y.Z with X.Y.(Z+1).devN.
@@ -148,7 +147,7 @@ jobs:
           assert not str(Path(vis.__file__).resolve()).startswith(os.environ['GITHUB_WORKSPACE'])
           assert _contracts.schema('gateway')['$defs']['handshake']['required']
           # The installed SDK downloads exactly the engine of its own release.
-          from blockether.vis.engine import _install
+          from blockether.vis._backend import _install
           assert _install._sdk_tag() == (os.environ.get('EXPECTED_TAG') or f'v{expected}'), _install._sdk_tag()
           PY
           # One pytest worker for each CPU: the suite passes when its tests run at the same time.

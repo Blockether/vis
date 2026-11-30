@@ -30,7 +30,7 @@
    (tool, activation, prompt, slash, op hook) are serialized with `locking` on its
    session name, the same proven pattern as the printer context.
 
-   The file's top-level `vis.extension.register(vis.Extension(...))` call registers through the
+   The file's top-level `vis.Extension(...)` object registers through the
    ordinary `register-extension!` — from the registry's perspective a
    Python extension is indistinguishable from a Clojure one (activation,
    prompt assembly, slash dispatch, `vis-agent extension list` all just work).
@@ -2492,7 +2492,7 @@
            nil))))
 
 (defn- ctx-adapter
-  "`:ext/ctx-fn` for a Python `vis.extension.register(vis.Extension(ctx=...))` callable. Runs per turn
+  "`:ext/ctx-fn` for a Python `vis.Extension(ctx=...)` callable. Runs per turn
    during ctx render: hands the Python fn the `slim-env` dict and folds the
    dict it returns into the model's `session` bag (deep-merged with every
    other extension's slice). The returned map MUST be STRING-keyed all the way
@@ -3360,7 +3360,7 @@
 (declare close-context!)
 
 (defn- registration->spec
-  "`reg` is the dict handed to Python `vis.extension.register(...)` — STRING keys."
+  "`reg` is the registration dict of one Python `vis.Extension` — STRING keys."
   [ctx reg]
   (let [ext-name
         (str (get reg "name"))

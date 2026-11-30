@@ -1482,7 +1482,7 @@ class Symbol:
             raise TypeError("vis.Symbol detachable must be a boolean")
         if type(self.is_hidden) is not bool:
             raise TypeError("vis.Symbol is_hidden must be a boolean")
-        self._spec()  # Pure validation; vis.extension.register() installs adapters.
+        self._spec()  # Pure validation; extension registration installs adapters.
 
     @property
     def contract(self) -> dict[str, Any]:
