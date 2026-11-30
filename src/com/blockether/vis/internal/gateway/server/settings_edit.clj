@@ -28,17 +28,22 @@
             [:value :own-value :inherited-value])
     row))
 
-(defn revision
-  "Content revision includes ancestors and explicit values, not volatile service state."
-  [db target]
+(defn rows-revision
+  "Content revision for resolved rows. It includes ancestors and explicit values."
+  [target toggles access]
   (util/sha256-hex (util/content-str
                      (walk/postwalk #(if (map? %) (into (sorted-map) %) %)
                                     {:target target
-                                     :toggles (mapv digest-secrets (scoped/settings db target))
-                                     :access (policy/settings db target)
+                                     :toggles (mapv digest-secrets toggles)
+                                     :access access
                                      :agent (when (= "global" (:scope target)) (config/agent-name))
                                      :machine (when (= "global" (:scope target))
                                                 (:saved (config/machine-name-state)))}))))
+
+(defn revision
+  "Resolve fresh rows to check the revision before a write."
+  [db target]
+  (rows-revision target (scoped/settings db target) (policy/settings db target)))
 
 (defn- prepare-edit
   [target {:strs [id action value]}]

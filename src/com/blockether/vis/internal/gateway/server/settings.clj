@@ -145,12 +145,10 @@
 (defn- resource-inventory
   [target]
   (binding [workspace/*workspace-root* (:root target)]
-    (let [skills (cond->> (filter harness/own-setting? (harness/all-skills))
-                   (= "global" (:scope target))
-                   (remove :project-root))
+    (let [skills (harness/all-skills (if (= "global" (:scope target)) :global :project))
           servers (mcp/definitions (lp/db-info) target)]
 
-      (set (concat (map #(scoped/register-resource! :skills (:name %)) skills)
+      (set (concat (map #(scoped/resource-id :skills (:name %)) (filter harness/own-setting? skills))
                    (map #(scoped/register-resource! :mcp (:name %)) servers))))))
 
 (def ^:private sections
@@ -374,10 +372,10 @@
 
 (defn- access-settings
   "The access rows of `target`. A tool list row also suggests the tools that it can name."
-  [target]
-  (let [names (delay (vec (or (scoped-policy/tool-names target) [])))]
-    (mapv #(cond-> % (= "tools" (:editor %)) (assoc :suggestions @names))
-          (scoped-policy/settings (lp/db-info) target))))
+  ([target] (access-settings target (scoped-policy/settings (lp/db-info) target)))
+  ([target rows]
+   (let [names (delay (vec (or (scoped-policy/tool-names target) [])))]
+     (mapv #(cond-> % (= "tools" (:editor %)) (assoc :suggestions @names)) rows))))
 
 (defn- settings-catalog
   "The settings of `target`. `change-errors` maps a setting id to the message of its
@@ -401,6 +399,15 @@
 
         project-extension-note
         (when-not local? (project-extensions request))
+
+        db
+        (lp/db-info)
+
+        toggle-rows
+        (scoped/settings db target)
+
+        access-rows
+        (scoped-policy/settings db target)
 
         ;; MCP rows stay out: every scope's MCP servers section owns each server's switch.
         ;; An inherited extension row shows read-only where an ancestor scope decides it (#373).
@@ -433,7 +440,7 @@
 
                    (not (some #{(:scope target)} (:scopes row)))
                    (assoc :decided-in (decided-in target lineage row))))
-               (one-thinking-control (scoped/settings (lp/db-info) target))))
+               (one-thinking-control toggle-rows)))
 
         ;; Everything an extension contributes is configured in that extension's section.
         section
@@ -458,7 +465,7 @@
     (cond-> {:scope (:scope target)
              :target-id (:target-id target)
              :label (:label target)
-             :revision (settings-edit/revision (lp/db-info) target)
+             :revision (settings-edit/rows-revision target toggle-rows access-rows)
              :lineage lineage
              :groups
              (let [vis
@@ -489,7 +496,7 @@
                        (when-not local? (mapcat rows groups))
 
                        :permissions
-                       (concat (access-settings target) (rows :sandbox))
+                       (concat (access-settings target access-rows) (rows :sandbox))
 
                        (mapcat rows groups)))
 

@@ -1300,9 +1300,6 @@
         (try (with-redefs [lp/db-info
                            (constantly db)
 
-                           discovery/all-skills
-                           (constantly (:ext/skills ext))
-
                            extension/registered-extensions
                            (constantly [ext])]
 

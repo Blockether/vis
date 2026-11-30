@@ -482,11 +482,12 @@
                            #'workspace/cwd (constantly project)
                            #'lp/db-info h/store}
             (fn []
-              (expect (not (visible?)))
-              (spit global "Global skill")
-              (expect (visible?))
-              (.delete global)
-              (expect (not (visible?)))))))))
+              (try (expect (not (visible?)))
+                   (spit global "Global skill")
+                   (expect (visible?))
+                   (.delete global)
+                   (expect (not (visible?)))
+                   (finally (toggles/unregister-toggle! skill-id)))))))))
 
 ;; Regression for #373: session settings hid the settings that an extension declares for a
 ;; wider scope. They show read-only and name the settings that decide them.

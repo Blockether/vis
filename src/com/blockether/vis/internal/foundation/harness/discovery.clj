@@ -133,14 +133,22 @@
    binding). `:rel` sources resolve against this, NOT the process cwd —
    they must follow the session's workspace."
   ^java.io.File []
-  (try (.getCanonicalFile (workspace/cwd))
-       (catch Throwable _ (io/file (System/getProperty "user.dir")))))
+  (let [cwd (workspace/cwd)]
+    (util/scope-cached [::project-root cwd]
+                       []
+                       #(try (.getCanonicalFile cwd)
+                             (catch Throwable _ (io/file (System/getProperty "user.dir")))))))
+
+(defn- ancestor-roots
+  []
+  (let [root (project-root)]
+    (util/scope-cached [::ancestor-roots root] [] #(workspace/ancestor-roots root))))
 
 (defn- walk-dirs
   "`<d>/<parts…>` for the active workspace and its project ancestors, nearest
    first, bounded by `workspace/ancestor-roots`."
   [parts]
-  (mapv #(apply dir % parts) (workspace/ancestor-roots (project-root))))
+  (mapv #(apply dir % parts) (ancestor-roots)))
 
 (defn- plugin-leaf-dirs
   "Every `<cache>/<plugin>/<version>/<leaf>` directory that exists under the
@@ -318,8 +326,9 @@
     entries))
 
 (defn- registered-package-skills
-  []
-  (vec (mapcat :ext/skills (sort-by :ext/name (extension/registered-extensions)))))
+  ([] (registered-package-skills (workspace/cwd-root)))
+  ([root]
+   (vec (mapcat :ext/skills (sort-by :ext/name (extension/registered-extensions root))))))
 
 ;; Discovery (filesystem → deduped entries)
 
@@ -345,7 +354,7 @@
 (defn- repository-root
   "Nearest Git root for the active workspace, or nil outside a repository."
   ^java.io.File []
-  (when-let [^java.io.File root (last (workspace/ancestor-roots (project-root)))]
+  (when-let [^java.io.File root (last (ancestor-roots))]
     (let [^java.io.File canonical-root (.getCanonicalFile root)]
       (when (.exists (io/file canonical-root ".git")) canonical-root))))
 
@@ -459,26 +468,27 @@
   "Ordered `[tool SKILL.md]` candidates. Active/ancestor project definitions win,
    then descendant projects when the session is at the Git root, then user/plugin
    definitions."
-  []
-  (let [project?
-        #(= :rel-walk (second %))
+  ([] (skill-candidates false))
+  ([global?]
+   (let [project?
+         #(#{:rel :rel-walk} (second %))
 
-        files-for
-        (fn [specs]
-          (for [spec
-                specs
+         files-for
+         (fn [specs]
+           (for [spec
+                 specs
 
-                [tool ^java.io.File d]
-                (resolve-source spec)
+                 [tool ^java.io.File d]
+                 (resolve-source spec)
 
-                ^java.io.File f
-                (skill-md-files d)]
+                 ^java.io.File f
+                 (skill-md-files d)]
 
-            [tool f]))]
+             [tool f]))]
 
-    (concat (files-for (filter project? skill-sources))
-            (nested-skill-files)
-            (files-for (remove project? skill-sources)))))
+     (concat (when-not global?
+               (concat (files-for (filter project? skill-sources)) (nested-skill-files)))
+             (files-for (remove project? skill-sources))))))
 
 (defn- skill-project-root
   "Owning project for a repository-local skill file. The skill directory sits at
@@ -508,22 +518,17 @@
                  (.startsWith owner-path repo-path))
         (.getPath owner)))))
 
-(defn discover-skills
-  "Parse every project, nested-project, user, and plugin SKILL.md in precedence
-   order, then registered package skills. First name wins, including explicit
-   local overrides of qualified package/skill names. Repository-local skills carry
-   `:project-root`, which
-   makes their slash-expanded turn execute from the project that owns the skill."
-  []
+(defn- parse-skills
+  [candidates package-skills global?]
   (dedup-by-name
     (concat (for [[tool ^java.io.File f]
-                  (skill-candidates)
+                  candidates
 
                   :let [sdir
                         (.getParentFile f)
 
                         project-root
-                        (skill-project-root f)
+                        (when-not global? (skill-project-root f))
 
                         e
                         (try (some-> (parse-skill-meta (slurp f)
@@ -539,7 +544,13 @@
                   :when e]
 
               e)
-            (registered-package-skills))))
+            package-skills)))
+
+(defn discover-skills
+  "Parse project, nested-project, user and plugin skills in precedence order, then package
+   skills. First name wins. Repository skills name the project that runs their turns."
+  []
+  (parse-skills (skill-candidates) (registered-package-skills) false))
 
 (defn discover-commands
   "Parse every command markdown across `command-dirs`, first-name-wins, tagged by
@@ -590,6 +601,19 @@
                         (md-files d)]
 
                     [tool (file-mark f)]))})
+
+(defn- global-skills
+  "Read only machine skills, without scanning a gateway workspace or parsing agents."
+  []
+  (let [candidates (vec (skill-candidates true))
+        packages (registered-package-skills nil)
+        marker [(mapv (fn [[tool file]] [tool (file-mark file)]) candidates) packages]
+        entry (get @cache ::global-skills)]
+    (if (= marker (:marker entry))
+      (:skills entry)
+      (let [skills (parse-skills candidates packages true)]
+        (swap! cache assoc ::global-skills {:marker marker :skills skills})
+        skills))))
 
 (defn- ensure!
   []
@@ -659,13 +683,14 @@
                                 (extension/registered-extensions)))))))
 
 (defn all-skills
-  "Discovered skills before availability filtering, for human settings only. Registers
-   the settings switch of each skill that has one."
-  []
-  (let [skills (:skills (ensure!))]
-    (doseq [skill (filter own-setting? skills)]
-      (scoped/register-resource! :skills (:name skill)))
-    skills))
+  "Discovered skills before availability filtering. Registers each skill's switch.
+   Use `:global` to exclude project skills before names are deduplicated."
+  ([] (all-skills :project))
+  ([scope]
+   (let [skills (if (= :global scope) (global-skills) (:skills (ensure!)))]
+     (doseq [skill (filter own-setting? skills)]
+       (scoped/register-resource! :skills (:name skill)))
+     skills)))
 
 (defn skills
   "Only skills available to this callback's session, including exact-name doc reads."
