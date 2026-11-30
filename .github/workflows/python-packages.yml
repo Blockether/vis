@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: error
 
   # The extension packages of this repository import the SDK from its source, so they
-  # run against packages/vis-agent and its lock, not against a released wheel. Each test
+  # run against packages/vis-agent, not against a released wheel. Each test
   # file of .vis/extensions registers its own extension, so each file runs in its own process.
   extensions:
     name: extension packages
@@ -178,7 +178,7 @@ jobs:
           status=0
           for suite in ../vis-board ../../.vis/extensions/test_*.py; do
             echo "::group::$suite"
-            uv run --locked --python 3.12 --with pytest python -m pytest "$suite" -q -p no:cacheprovider || status=1
+            uv run --python 3.12 --with pytest python -m pytest "$suite" -q -p no:cacheprovider || status=1
             echo "::endgroup::"
           done
           exit "$status"
