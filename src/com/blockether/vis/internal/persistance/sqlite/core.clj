@@ -6888,7 +6888,8 @@
    `session_turn_state`, that state's `session_turn_iteration` rows, and the
    turn's `session_attachment` rows (ids remapped). The SOURCE session is left
    completely untouched; the fork is a separate tab/session whose history is
-   exactly those turns and which continues fresh from there. A copied turn that still
+   exactly those turns and which continues fresh from there. It keeps the session
+   settings and the routing lock of the source. A copied turn that still
    runs in the source is settled as interrupted: the fork runs nothing. The fork keeps
    the source session and its last copied turn as its origin.
 
@@ -7021,6 +7022,17 @@
 
                                     prompt-cache-blob
                                     (assoc :prompt_cache_state prompt-cache-blob))]})
+              ;; An ordinary fork keeps the session settings and the routing lock of its source.
+              (doseq [[table owner]
+                      {:session_setting :owner_id :session_routing_policy :session_id}
+
+                      :let [rows (when-not agent
+                                   (query! tx-info
+                                           {:select [:*] :from table :where [:= owner soul-id-s]}))]
+                      :when (seq rows)]
+
+                (execute! tx-info
+                          {:insert-into table :values (mapv #(assoc % owner new-soul-id) rows)}))
               ;; Deep-copy each source turn into the fork's root state. A child gets the handoff.
               (doseq [[idx turn] (map-indexed vector (when-not agent cut))]
                 (insert-turn-copy! tx-info

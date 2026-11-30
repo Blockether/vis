@@ -3708,6 +3708,34 @@
       (expect (= {:provider "anthropic" :model "claude"}
                  (persistance/db-get-session-model-pref s whole)
                  (persistance/db-get-session-model-pref s earlier)))))
+  ;; Regression, user report: a fork lost the session settings and the routing lock, so it
+  ;; ran in another environment than its source.
+  (it "fork-at-turn keeps the session settings and the routing lock"
+      (let [s
+            (h/store)
+
+            cid
+            (h/store-session! s {:channel :tui :title "Src"})
+
+            t1
+            (persistance/db-store-session-turn!
+              s
+              {:parent-session-id cid :user-request "Q1" :status :done})
+
+            _
+            (persistance/db-set-scoped-setting! s "session" cid "jail.enabled" false)
+
+            _
+            (persistance/db-lock-routing! s cid true)
+
+            fork-id
+            (h/fork-session-at-turn! s cid {:through-turn-id t1})]
+
+        (expect (= {"jail.enabled" false} (persistance/db-scoped-settings s "session" fork-id)))
+        (expect (persistance/db-routing-locked? s fork-id))
+        ;; The fork owns its copy: a change in the fork leaves the source as it was.
+        (persistance/db-set-scoped-setting! s "session" fork-id "jail.enabled" true)
+        (expect (= {"jail.enabled" false} (persistance/db-scoped-settings s "session" cid)))))
   (it "returns nil instead of throwing when there is no state to fork"
       (let [s (h/store)]
         (expect (nil? (h/fork-session! s (random-uuid) {}))))))

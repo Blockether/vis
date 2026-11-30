@@ -287,7 +287,7 @@
           (expect (false? (get (scoped/values db sid) id)))
           (expect (= (str (:id project))
                      (:target-id (scoped/target db "project" "/tmp/scoped-project"))))))))
-  (it "keeps own overrides through moves and never copies them into forks"
+  (it "keeps own overrides through moves and copies them into forks"
       (with-empty-config
         (let [db
               (h/store)
@@ -310,8 +310,16 @@
           (toggles/register-toggle! {:id id :label "Move" :default true :scopes contract/scopes})
           (store/db-set-session-group! db sid (:id a))
           (scoped/set-setting! db (scoped/target db "session" sid) id "value" false)
-          (let [fork (h/fork-session! db sid {:title "Fork"})]
-            (expect (= {} (store/db-scoped-settings db "session" fork))))
+          (let [turn
+                (store/db-store-session-turn! db
+                                              {:parent-session-id sid
+                                               :user-request "Q"
+                                               :status :done})
+
+                fork
+                (h/fork-session-at-turn! db sid {:through-turn-id turn})]
+
+            (expect (false? (get (scoped/values db fork) id))))
           (store/db-set-session-group! db sid (:id b))
           (expect (false? (get (scoped/values db sid) id)))
           (scoped/set-setting! db (scoped/target db "session" sid) id "inherit" nil)

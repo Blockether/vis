@@ -5,8 +5,8 @@
    Missing is inheritance, false is a value. Project writes use the existing local
    YAML overlay; group/session writes belong to their durable entities and cascade
    on deletion. Moving a session changes ancestors, not its overrides. New sessions
-   and forks start without overrides. Provider administration and client preferences
-   are not session settings. Resource availability is checked at invocation time;
+   start without overrides; a fork copies the overrides of its source. Provider
+   administration and client preferences are not session settings. Resource availability is checked at invocation time;
    an already running external call is not cancelled by a settings edit."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.toggle :as contract]
