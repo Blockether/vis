@@ -55,6 +55,10 @@ def isolated(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    # A beta wheel records its own tag. The tests must not read it.
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setattr(importlib.resources, "files", lambda _: package)
     return tmp_path
 
 
