@@ -120,7 +120,7 @@ def test_swift_shortcut_actions_against_a_real_gateway(tmp_path, monkeypatch):
         with real_client("http", command, work) as client:
             env = {
                 **os.environ,
-                "VIS_SHORTCUTS_LIVE_URL": client._url,
+                "VIS_SHORTCUTS_LIVE_URL": client._backend._url,
                 "VIS_SHORTCUTS_LIVE_TOKEN": "sdk-fixture-token",
                 "VIS_SHORTCUTS_LIVE_PROTOCOL": str(protocol),
             }

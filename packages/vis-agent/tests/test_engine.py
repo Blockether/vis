@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, asynccontextmanager
+from contextvars import Context
 from pathlib import Path
 
 import pytest
@@ -83,14 +84,17 @@ def engines(tmp_path_factory):
                 # directory of the test that started it.
                 patch.setenv("VIS_OUTSIDE_HOME", str(home.parent / "outside"))
                 write_config(home, transport, council=council)
-                client = stop.enter_context(
-                    real_client(
-                        transport,
-                        command,
-                        tmp_path_factory.mktemp("engine"),
-                        on_process=processes.append,
-                    )
+                # Cached clients can close in a different order than they open.
+                # Keep their context tokens out of the test runner's context.
+                ctx = Context()
+                service = real_client(
+                    transport,
+                    command,
+                    tmp_path_factory.mktemp("engine"),
+                    on_process=processes.append,
                 )
+                client = ctx.run(service.__enter__)
+                stop.callback(ctx.run, service.__exit__, None, None, None)
             started[key] = home, client, processes[0], stop
             return home, client
 

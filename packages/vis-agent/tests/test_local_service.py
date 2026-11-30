@@ -277,7 +277,7 @@ def test_real_local_service(tmp_path, monkeypatch):
         _wait_exit(pid, 30)
         assert not _alive(pid)
         with Client.local(executable=argv, home=home, startup_timeout=180):
-            rows = Session.list()["sessions"]
+            rows = Session.list(include_empty=True)["sessions"]
             assert any(row.id == session.id for row in rows)
         # Push state and logs stay out of the user's VIS_HOME.
         assert (home / "push" / "web-push").is_dir()
