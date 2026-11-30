@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { liveViewFromWire, type LiveView } from '../lib/live-view';
 import { SessionEventsContext } from '../lib/session-events';
 import type { IterationAttachment } from '../lib/types';
 import { StoryAppHost, TODO, type WireApp } from '../dev/story-apps';
-import { AppAttachmentRow, AppSurface, SessionAppViewsContext } from './AppAttachment';
+import { AppAttachmentRow, SessionAppViewsContext } from './AppAttachment';
 import { SessionAppSlot } from './SessionAppSlot';
 
 /**
@@ -54,38 +54,6 @@ function WithHost({ over, children }: { over?: Partial<WireApp>; children: (host
   );
 }
 
-const DESK_WIDTH = 1280;
-const DESK_HEIGHT = 800;
-
-/**
- * A desk-sized session pane, scaled down to the story width. The story draws the
- * desk itself, so a direct load of its iframe in a narrow window still shows the
- * whole desk: the panel beside the chat, or the app over the whole chat.
- */
-function DeskFrame({ children }: { children: ReactNode }) {
-  const [width, setWidth] = useState(DESK_WIDTH);
-  const measure = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    setWidth(node.clientWidth || DESK_WIDTH);
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setWidth(node.clientWidth || DESK_WIDTH));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const scale = Math.min(1, width / DESK_WIDTH);
-  return (
-    <div ref={measure} className="w-full overflow-hidden" style={{ height: DESK_HEIGHT * scale }}>
-      <div
-        data-session-surface
-        className="relative flex min-w-0"
-        style={{ width: DESK_WIDTH, height: DESK_HEIGHT, transform: `scale(${scale})`, transformOrigin: 'top left' }}
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
 /** A stand-in for the transcript beside or under the app. */
 function Chat({ children }: { children?: ReactNode }) {
   return (
@@ -95,28 +63,6 @@ function Chat({ children }: { children?: ReactNode }) {
     </section>
   );
 }
-
-/** The app in the chat turn that opened it, with Full screen in its band menu. */
-export const Inline: Story = {
-  render: () => (
-    <WithHost over={{ surfaces: { inline: true, session: 'sidebar' } }}>
-      {(host) => (
-        <div data-session-surface className="relative flex h-dvh flex-col gap-3 bg-ink p-4">
-          <p className="font-mono text-meta text-muted">Make a release checklist for Friday.</p>
-          <AppSurface
-            client={host.client}
-            sid={host.sid}
-            viewId={TODO.id}
-            fallbackTitle={TODO.title}
-            isInline
-            onFullScreen={() => undefined}
-            onClose={() => undefined}
-          />
-        </div>
-      )}
-    </WithHost>
-  ),
-};
 
 /** An app without the inline surface: the turn shows only its row, which opens it full screen. */
 export const InlineOff: Story = {
@@ -160,49 +106,6 @@ export const FullScreen: Story = {
     await userEvent.keyboard('{Escape}');
     await canvas.findByRole('button', { name: 'Open app todo-list' });
   },
-};
-
-/** An app opened in the side panel next to the chat, on a desk. */
-export const Sidebar: Story = {
-  globals: { viewport: { value: 'desktop', isRotated: false } },
-  render: () => (
-    <WithHost over={{ surfaces: { inline: true, session: 'sidebar' } }}>
-      {(host) => (
-        <DeskFrame>
-          <Chat />
-          <SessionAppSlot
-            client={host.client}
-            sid={host.sid}
-            view={listed(TODO.id, TODO.title, host.view.surfaces)}
-            slot="sidebar"
-            onClose={() => undefined}
-          />
-        </DeskFrame>
-      )}
-    </WithHost>
-  ),
-};
-
-/** An app that fills the chat area, with Back to the chat. */
-export const ChatArea: Story = {
-  globals: { viewport: { value: 'desktop', isRotated: false } },
-  render: () => (
-    <WithHost over={{ surfaces: { inline: true, session: 'chat' } }}>
-      {(host) => (
-        <DeskFrame>
-          <Chat>
-            <SessionAppSlot
-              client={host.client}
-              sid={host.sid}
-              view={listed(TODO.id, TODO.title, host.view.surfaces)}
-              slot="chat"
-              onClose={() => undefined}
-            />
-          </Chat>
-        </DeskFrame>
-      )}
-    </WithHost>
-  ),
 };
 
 /** On a phone there is no room beside the chat: a side-panel app takes the whole pane. */

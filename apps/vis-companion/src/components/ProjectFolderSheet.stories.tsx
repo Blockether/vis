@@ -35,17 +35,6 @@ type Story = StoryObj<typeof meta>;
 
 const close = fn();
 
-/** A new project starts on the folder browser, and its band holds the way out. */
-export const Adding: Story = {
-  args: { onCancel: close },
-  play: async ({ args, canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await expect(page.getByText('New project')).toBeVisible();
-    await userEvent.click(page.getByRole('button', { name: 'Close new project on tower' }));
-    await expect(args.onCancel).toHaveBeenCalledOnce();
-  },
-};
-
 /** Breadcrumbs keep the platform's target height without growing their path band. */
 export const Browsing: Story = {
   args: {
@@ -58,14 +47,17 @@ export const Browsing: Story = {
 export const Creating: Story = {
   args: {
     startAt: '/home/developer/work/vis',
+    onCancel: close,
     client: browsing('/home/developer/work', '/home/developer', [
       { name: 'vis', path: '/home/developer/work/vis', entry_count: 12, is_repo: true, branch: 'main' },
       { name: 'notes', path: '/home/developer/work/notes', entry_count: 3, is_repo: false },
     ]),
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ args, canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.type(await page.findByLabelText('Filter folders or type a path'), 'fresh');
     await expect(page.getByRole('button', { name: 'Create project ~/work/fresh' })).toBeVisible();
+    await userEvent.click(page.getByRole('button', { name: 'Close new project on tower' }));
+    await expect(args.onCancel).toHaveBeenCalledOnce();
   },
 };

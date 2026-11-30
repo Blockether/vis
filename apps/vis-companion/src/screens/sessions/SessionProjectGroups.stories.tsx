@@ -67,10 +67,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
-
-export const Collapsed: Story = { args: { initiallyOpen: false } };
-
 /** The bands this project HAS. A row names one; the name and the colour live here. */
 const GROUPED_BANDS: SessionGroup[] = [
   {

@@ -200,13 +200,7 @@ export function CalendarIcon({ className }: { className?: string }) {
  * Rotate the path inside its fixed SVG viewport, not the viewport itself, so
  * the icon box stays the same size throughout the transition.
  *
- * `back` is the third state, and it exists because the two controls in this app that
- * mean "return to where you came from" — the session header's back button and a
- * menu's `MenuBack` band — both drew this glyph pointing FORWARD. A chevron is a
- * direction before it is a decoration: an arrow aimed at the rest of the app,
- * labelled "Back to sessions", tells the eye the opposite of what the button does.
- * It is a rotation rather than a second mark so the three can never drift in
- * stroke, cap or weight.
+ * `back` points left. It uses the same path as the other states.
  */
 export function ChevronIcon({
   open = false,

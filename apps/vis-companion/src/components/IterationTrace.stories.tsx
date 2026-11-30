@@ -4,7 +4,6 @@ import {
   STORY_LISTING,
   STORY_EXCHANGE_TURN,
   STORY_TURN_ITERATIONS,
-  STORY_TURN_ITERATIONS_LONG,
   STORY_TURN_ITERATIONS_SETTLED,
 } from '../dev/story-data';
 import { AssistantMessage, IterationTrace, UserMessage } from './ChatContent';
@@ -43,30 +42,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-/** The turn while it is being written: the last step is open, so the line runs past it. */
-export const Running: Story = {
-  args: { live: true },
-};
-
-/** The same turn once it has landed: every marker closed, the line stopping at the last. */
-export const Settled: Story = {
-  args: { live: false, iterations: STORY_TURN_ITERATIONS_SETTLED },
-};
-
-/**
- * THE SAME THREAD WHEN THE TURN RAN FOR AN HOUR.
- *
- * A trace paints its LAST steps and cuts the rest behind the transcript's own
- * rule, because a turn with a thousand steps in it is not a thread any more —
- * it is a distance. What to look at: the rule reads as a CUT with the count
- * standing in it, the same one earlier turns are folded behind, and the steps
- * under it are the ones the turn ENDED on. Pressing it hands the whole turn
- * back, a chunk per frame.
- */
-export const Folded: Story = {
-  args: { live: false, whole: false, iterations: STORY_TURN_ITERATIONS_LONG },
-};
 
 const forkFromAnswer = fn();
 

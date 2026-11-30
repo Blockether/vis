@@ -154,23 +154,10 @@ One test opens the production session bundle in Playwright's Chromium. It is
 too heavy for every local run, so only CI runs it. To run it yourself, use
 `CI=1 npx vitest run scripts/session-bundle.test.mjs`.
 
-### Parallel test runs
+### Serial tests
 
-Every `vitest run` of this app on one machine shares one worker budget: one
-less than the machine's CPU count. Several checkouts or drafts that test at the
-same time therefore do not compete for the same cores. Each run records the
-workers it takes in the system temporary directory and starts once at least
-half of the budget is free. While it waits, it prints
-`Waiting for test workers`. After ten minutes, it can start below half of
-the budget. It still waits until at least one worker is free. Waiting longer
-never increases the worker budget. A lease remains reserved while its
-process is alive. Leases from ended processes are removed.
-Interactive watch mode keeps Vitest's own worker count. To choose the count
-yourself, pass `--maxWorkers` or set `VITEST_MAX_WORKERS`; the run then
-neither waits nor counts against the budget.
-
-The budget covers only test runs of this app. Other work on the machine, such
-as a JVM test suite or a native build, still slows a run down. To keep a slow
+Vitest runs one test file at a time.
+To keep a slow
 run from failing, every `findBy*` query and `waitFor` call waits up to five
 seconds, and every test may take up to 15 seconds. A test that hangs therefore
 takes 15 seconds to fail.

@@ -248,38 +248,6 @@ export function MenuHeading({
 }
 
 /**
- * The same band, as the way BACK out of a step taken inside one menu: a step is
- * left the way it was entered, never out to a blank screen.
- */
-export function MenuBack({
-  label,
-  onBack,
-  cells,
-  children,
-}: {
-  label: string;
-  onBack: () => void;
-  /** The step's commit cells, welded beside the way back — see `MenuHeading`. */
-  cells?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <header className={`flex min-h-12 shrink-0 items-stretch mouse:min-h-9 ${LOUD}`}>
-      <button
-        type="button"
-        className={`${BAND} flex min-w-0 flex-1 items-center gap-2 text-left`}
-        aria-label={label}
-        onClick={onBack}
-      >
-        <ChevronIcon back className="size-3 shrink-0" aria-hidden />
-        <span className="truncate">{children}</span>
-      </button>
-      {cells}
-    </header>
-  );
-}
-
-/**
  * One row. The title carries the choice and the hint carries the CONSEQUENCE —
  * a workspace decision is unrecoverable-ish once the agent starts writing, so no
  * row is allowed to be a bare noun. `min-h-11` keeps every row a real thumb

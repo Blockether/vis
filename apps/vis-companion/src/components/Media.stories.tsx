@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { PICTURE_SUMMARY, RECORDING_TRANSCRIPT, STORY_PICTURES } from '../dev/story-data';
-import { mediaTileContentClass } from '../lib/media-frame';
-import { MediaGrid, MediaRecording, MediaTile, RecordingPlayer } from './Media';
+import { RECORDING_TRANSCRIPT } from '../dev/story-data';
+import { MediaRecording, RecordingPlayer } from './Media';
 
 /**
  * WHAT A TURN CARRIED, ON THE PAPER THE TRANSCRIPT GIVES IT.
@@ -24,19 +23,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-/** Three pictures: the names leave the tiles and come back as one line. */
-export const Grid: Story = {
-  render: () => (
-    <MediaGrid summary={PICTURE_SUMMARY}>
-      {STORY_PICTURES.map((one) => (
-        <MediaTile key={one.name}>
-          <img src={one.src} alt="" className={mediaTileContentClass} />
-        </MediaTile>
-      ))}
-    </MediaGrid>
-  ),
-};
 
 /** A memo with words: the transcription folds under the player, quoted. */
 export const Recording: Story = {

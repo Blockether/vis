@@ -1474,14 +1474,6 @@ export interface PushDeviceInput {
   bundle_id?: string;
 }
 
-/** APNs' verdict per device for `POST /v1/devices/actions/test`. */
-export interface PushSendResult {
-  token_preview: string;
-  status: number;
-  reason?: string;
-  is_delivered: boolean;
-}
-
 /** One SSE event as delivered by GET /v1/events?sids=… */
 
 export type JsonValue =

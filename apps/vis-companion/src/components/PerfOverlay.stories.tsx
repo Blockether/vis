@@ -77,8 +77,3 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Open: Story = {};
-
-/** How every launch starts: one dot, with the figures behind a click. */
-export const Minimized: Story = {
-  args: { startOpen: false },
-};

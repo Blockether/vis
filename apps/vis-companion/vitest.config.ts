@@ -5,7 +5,6 @@ import { defineConfig } from 'vitest/config';
 
 import pkg from './package.json' with { type: 'json' };
 import { companionBuildInfo } from './scripts/build-info.ts';
-import { testWorkers } from './scripts/test-workers.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const buildInfo = companionBuildInfo();
@@ -22,8 +21,8 @@ export default defineConfig({
     __VIS_APP_BUILD_COMMIT__: JSON.stringify(buildInfo.commit),
   },
   test: {
-    // Concurrent runs on one machine share its cores (`scripts/test-workers.ts`).
-    maxWorkers: await testWorkers(),
+    fileParallelism: false,
+    maxWorkers: 1,
     // A `findBy*` may wait five seconds (`src/test-setup.ts`, `.storybook/preview.tsx`),
     // and a test on a busy machine can need several. A story play that outlives its
     // test keeps typing into the next story's document.

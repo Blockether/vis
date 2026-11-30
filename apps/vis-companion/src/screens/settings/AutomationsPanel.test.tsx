@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AutomationsPanel } from './AutomationsPanel';
 import { storyAutomationsClient } from '../../dev/story-data';
@@ -11,6 +12,12 @@ describe('Automations band in machine settings', () => {
     render(<AutomationsPanel client={client} />);
     await waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(screen.queryByRole('button', { name: 'Show automations' })).toBeNull();
+  });
+
+  it('shows the automations for this machine when its band opens', async () => {
+    render(<AutomationsPanel client={storyAutomationsClient()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Show automations' }));
+    expect(await screen.findByText('Morning summary')).toBeVisible();
   });
 
   // Regression, user report: on each Settings open the band appeared a round trip

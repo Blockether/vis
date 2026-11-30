@@ -4,8 +4,6 @@ import { useState } from 'react';
 
 import {
   STORY_CANVAS_COMPLEX,
-  STORY_CANVAS_FOCUSED,
-  STORY_CANVAS_GALLERY,
   STORY_CANVAS_MARKDOWN,
   STORY_CANVAS_SHOWCASE,
 } from '../dev/canvas-stories';
@@ -28,14 +26,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-/** A real board: frames in frames, shapes, a note, two threads, a picture and media. */
-export const Showcase: Story = {};
-
-/** The camera of the view: full size, with one item in the middle. */
-export const Focused: Story = {
-  args: { view: STORY_CANVAS_FOCUSED },
-};
 
 /**
  * A board that keeps each draft as a host does, so a person can write a comment on an
@@ -70,13 +60,8 @@ function Commented({ view: first }: { view: LiveView }) {
   return <LiveViewPanel view={view} app={app} onSelect={() => {}} />;
 }
 
-/** The threads of the items, with an app: a person comments, replies and removes a draft. */
-export const Comments: Story = {
-  render: (args) => <Commented view={args.view as LiveView} />,
-};
-
 export const EmptyReply: Story = {
-  ...Comments,
+  render: (args) => <Commented view={args.view as LiveView} />,
   play: async ({ canvas }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Comments, 2 threads' }));
     await userEvent.click(canvas.getAllByRole('button', { name: 'Edit' })[0]);
@@ -95,9 +80,4 @@ export const MarkdownItems: Story = {
 /** A large board: many frames, and arrows that go around them. */
 export const Complex: Story = {
   args: { view: STORY_CANVAS_COMPLEX },
-};
-
-/** Each shape, colour, fill, border, kind, size, mark, route, motion and pattern. */
-export const Gallery: Story = {
-  args: { view: STORY_CANVAS_GALLERY },
 };

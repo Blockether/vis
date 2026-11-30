@@ -1,8 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, within } from 'storybook/test';
-import { STORY_TURN_ITERATIONS_SETTLED } from '../dev/story-data';
-import { STORY_DONE_TEAM } from '../dev/story-agents';
-import { TurnAgents } from './AgentTeam';
+import { expect, within } from 'storybook/test';
 import { AssistantMessage } from './ChatContent';
 
 const response = `## Walidacja strategii
@@ -50,63 +47,5 @@ export const Table: Story = {
     expect(scroller).toHaveFocus();
     scroller.blur();
     expect(canvas.getByText(/^Wniosek:/)).toBeVisible();
-  },
-};
-
-const listAnswer = `Both kinds of list hang from one column.
-
-- bulleted item
-- another bulleted item
-
-1. first numbered item
-2. second numbered item
-3. third numbered item
-4. fourth numbered item
-5. fifth numbered item
-6. sixth numbered item
-7. seventh numbered item
-8. eighth numbered item
-9. ninth numbered item
-10. tenth numbered item
-11. eleventh numbered item
-12. twelfth numbered item
-
-Loose items keep the marker on the first line:
-
-1. first loose item
-
-2. second loose item`;
-
-// User report (screenshot): the numbered list under a paragraph started further left than
-// the bulleted list above it, because a native marker box is sized by the engine. The
-// markers are painted from CSS now.
-export const Lists: Story = {
-  args: {
-    turn: {
-      turn_id: 'answer-lists',
-      status: 'completed',
-      iterations: [{ answer: listAnswer }],
-    },
-  },
-};
-
-// User report (screenshot): the team card stood further from the steps above it than from the
-// answer under it. Its gaps to both neighbours are the same now.
-export const Team: Story = {
-  args: {
-    turn: {
-      turn_id: 'answer-team',
-      status: 'completed',
-      iterations: [
-        ...STORY_TURN_ITERATIONS_SETTLED.slice(0, -1),
-        { ...STORY_TURN_ITERATIONS_SETTLED.at(-1), answer: 'I removed 279 low-value tests from Svar. The change is pushed and CI passed on it.' },
-      ],
-    },
-    team: (
-      <TurnAgents
-        agents={STORY_DONE_TEAM}
-        onOpen={fn()}
-      />
-    ),
   },
 };

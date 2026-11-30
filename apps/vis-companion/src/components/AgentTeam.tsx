@@ -981,6 +981,3 @@ export function useAgentTeam(
   // A person stops subagents only through their leader: the stop of a leader turn also stops them.
   return { agents: current, clocks };
 }
-
-/** What `useAgentTeam` gives its views. */
-export type AgentTeam = ReturnType<typeof useAgentTeam>;

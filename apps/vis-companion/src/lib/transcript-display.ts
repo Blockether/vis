@@ -65,7 +65,6 @@ const stepsSummarized = displaySwitch(
   true,
 );
 
-export const readStepsSummarized = stepsSummarized.read;
 export const setStepsSummarized = stepsSummarized.write;
 export const useStepsSummarized = stepsSummarized.use;
 

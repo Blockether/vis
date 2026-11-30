@@ -198,44 +198,6 @@ export function activityStatePart(
   return { text: `${count} ${state}`, short: `${count} ${STATE_SHORT[state]}`, tone };
 }
 
-/**
- * WHAT THE STEP CALLED, in the order it called it — the receipt beside the chevron.
- *
- * A reader recognises a step by its calls, not by a word for how it ended: the
- * chevron, the tone and the elapsed time already say that, and `DONE` in front of
- * every settled receipt is one word repeated down the whole transcript. Three names
- * at most, then how many are left, because past three the line stops being a glance
- * and the chronology below is the whole list anyway; a lone call also prints its own
- * subject, the one place a name like SHELL is too thin to stand by itself.
- *
- * NO STATE WORD AT ALL, not even for a step that failed: the mark on the thread
- * beside the row is a struck or crossed ring in its own ink, and `FAILED` in
- * front of the calls says it a second time while pushing the calls — the part a
- * reader actually scans for — off the front of the line. The word survives for a
- * screen reader alone, which cannot see the ring. The elapsed time is printed
- * only once it is FINAL: a number that stops moving while the run is still going
- * is worse than no number.
- */
-export function activityReceiptText(activity?: ActivityProjection, durationMs?: number): string {
-  const state = activity?.state ?? 'idle';
-  const live = state === 'running' || state === 'idle';
-  const rows = activity?.rows ?? [];
-  const shown = rows.slice(0, 3);
-  const left = rows.length - shown.length;
-  const subject = rows.length === 1 && left === 0 ? activityStepObject(rows[0]) : '';
-  const names = [...shown.map((row) => row.operation.toUpperCase()), subject]
-    .filter(Boolean)
-    .join(' · ');
-  const calls = names
-    ? `${names}${left > 0 ? ` + ${left} more` : ''}`
-    : left > 0
-      ? `${left} ${left === 1 ? 'activity' : 'activities'}`
-      : live
-        ? 'running activity'
-        : '';
-  return [calls, live ? '' : formatActivityDuration(durationMs)].filter(Boolean).join(' · ');
-}
-
 function diffLineInk(kind: ActivityDiffEvidence['lines'][number]['kind']): string {
   if (kind === 'addition') return 'bg-code-ok text-code-success';
   if (kind === 'deletion') return 'bg-code-err text-code-error';

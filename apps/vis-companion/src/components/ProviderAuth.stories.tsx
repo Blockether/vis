@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { STORY_PROVIDERS, STORY_DEVICE_AUTH, storyProviderAuth } from '../dev/story-data';
+import { STORY_DEVICE_AUTH } from '../dev/story-data';
 import { ProviderRows } from './ProviderAuth';
 
 /**
@@ -19,16 +19,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-/** The verdicts told apart: verified default, degraded fallback, never signed in. */
-export const AllStates: Story = {
-  args: { auth: storyProviderAuth() },
-};
-
-/** One provider, with no credential on this machine yet. */
-export const SignedOut: Story = {
-  args: { auth: storyProviderAuth(STORY_PROVIDERS.slice(2)) },
-};
 
 export const DeviceAuthorization: Story = {
   args: { auth: STORY_DEVICE_AUTH },

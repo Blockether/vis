@@ -3,7 +3,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   STORY_SESSION_ROW,
   STORY_SESSION_USAGE,
-  STORY_SESSION_HEALTH,
   STORY_HEALTH_USAGE,
 } from '../dev/story-data';
 import { SessionStatsPanel } from './SessionList';
@@ -30,10 +29,6 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-export const Healthy: Story = {
-  args: { usage: { ...STORY_HEALTH_USAGE, health: STORY_SESSION_HEALTH } },
-};
 
 export const OverBudget: Story = {
   args: {

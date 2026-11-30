@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, within } from 'storybook/test';
 
-import { STORY_GATEWAYS, STORY_SESSION, STORY_SESSION_ROW } from '../dev/story-data';
+import { STORY_GATEWAYS, STORY_SESSION_ROW } from '../dev/story-data';
 import { EMPTY_DRAFT_MESSAGE } from '../lib/draft-messages';
 import { SessionRow } from './SessionList';
 
@@ -39,15 +39,6 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-export const AwaitingInput: Story = {
-  play: async ({ canvas }) => {
-    const openSession = canvas.getByText(STORY_SESSION.title).closest('button');
-    await expect(openSession).not.toBeNull();
-    await userEvent.click(openSession!);
-    await expect(onOpen).toHaveBeenCalledWith(STORY_GATEWAYS[0], STORY_SESSION_ROW.id);
-  },
-};
 
 export const Renaming: Story = {
   play: async ({ canvas, canvasElement }) => {

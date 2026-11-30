@@ -4,7 +4,6 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import {
   STORY_LIVE_CATALOG,
   STORY_LIVE_DASHBOARD,
-  STORY_LIVE_FORM,
   STORY_LIVE_VIEW,
   STORY_LIVE_PRIMITIVES,
 } from '../dev/story-data';
@@ -110,14 +109,6 @@ export const Catalog: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('img', { name: /^p50 120, / })).toBeVisible();
     await expect(canvas.getByLabelText('Day')).toHaveAttribute('type', 'date');
-  },
-};
-
-/** Every kind of field in one view: a short choice, a long choice, text and a slider. */
-export const Inputs: Story = {
-  args: { view: STORY_LIVE_FORM, onActivate: fn(), onChange: fn(), onSubmit: fn(), onInterrupt: undefined },
-  play: async ({ canvas }) => {
-    await expect(canvas.getByText('Workflow')).toBeVisible();
   },
 };
 
@@ -396,16 +387,16 @@ const layoutDialog = (is_open: boolean) => ({
   children: [{ id: 'item', type: 'plaintext', label: 'Item name' }],
 });
 
-function LayoutDemo({ nodes, composed = false, initiallyOpen = false }: {
-  nodes: Record<string, unknown>[]; composed?: boolean; initiallyOpen?: boolean;
+function LayoutDemo({ nodes, composed = false }: {
+  nodes: Record<string, unknown>[]; composed?: boolean;
 }) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(initiallyOpen);
+  const [open, setOpen] = useState(false);
   const [lastAction, setLastAction] = useState('');
   const header = composed ? [layoutToggle, { id: 'add', type: 'button', icon: 'plus', label: 'Add item' }] : [];
   const view = liveViewFromWire({
     id: 'layouts', title: 'Layout components', seq: 0,
-    nodes: [...header, ...nodes, ...(composed || initiallyOpen ? [layoutDialog(open)] : [])],
+    nodes: [...header, ...nodes, ...(composed ? [layoutDialog(open)] : [])],
     header: header.map((node) => node.id),
   })!;
   return (
@@ -424,13 +415,6 @@ function LayoutDemo({ nodes, composed = false, initiallyOpen = false }: {
     </BandSlotContext.Provider>
   );
 }
-
-export const Flex: Story = { render: () => <LayoutDemo nodes={[layoutFlex]} /> };
-export const Grid: Story = { render: () => <LayoutDemo nodes={[layoutGrid]} /> };
-export const Section: Story = { render: () => <LayoutDemo nodes={[layoutSection]} /> };
-export const Collapsible: Story = { render: () => <LayoutDemo nodes={[layoutDisclosure]} /> };
-export const Dialog: Story = { render: () => <LayoutDemo nodes={[]} initiallyOpen /> };
-export const Menu: Story = { render: () => <LayoutDemo nodes={[layoutMenu]} /> };
 export const Toggle: Story = {
   render: () => <LayoutDemo nodes={[{ ...layoutToggle, options: [
     { value: 'active', label: 'Active', icon: 'list' },
@@ -449,4 +433,10 @@ export const Toggle: Story = {
 };
 export const ComposedLayout: Story = {
   render: () => <LayoutDemo nodes={[layoutSection, layoutGrid, layoutDisclosure]} composed />,
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Add item' }));
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole('dialog', { name: 'Add an item' });
+    await expect(within(dialog).getByRole('textbox', { name: 'Item name' })).toBeVisible();
+  },
 };

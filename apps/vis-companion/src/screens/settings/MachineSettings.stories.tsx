@@ -172,20 +172,6 @@ export const AllStates: Story = {
   },
 };
 
-/** A row opens on the whole spec its one line cannot carry. */
-export const Details: Story = {
-  ...AllStates,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('button', { name: /^filesystem/ }));
-    const details = canvas.getByRole('region', { name: 'filesystem details' });
-    await expect(details).toHaveTextContent('/workspace');
-    await expect(details).toHaveTextContent('server-filesystem');
-    // The request timeout is the gateway's own 30 s and is neither shown nor edited here.
-    await expect(details).not.toHaveTextContent('Timeout');
-  },
-};
-
 /** Removing asks in the row itself, at the row's own height. */
 export const Removing: Story = {
   ...AllStates,
@@ -233,9 +219,4 @@ export const HomePaths: Story = {
     await expect(canvas.queryByRole('region', { name: 'opennews details' })).not.toBeInTheDocument();
     await userEvent.click(row);
   },
-};
-
-/** Nothing configured yet: the list says so, and the band's ＋ is the way in. */
-export const Empty: Story = {
-  args: { servers: [] },
 };

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 
@@ -20,16 +19,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function InteractiveDiagnosticsPanel() {
-  const [isOpen, setOpen] = useState(false);
-  return <DiagnosticsPanel isOpen={isOpen} onToggle={() => setOpen((open) => !open)} />;
-}
-
-/** Resting: one band, nothing painted under it; pressing anywhere on it opens it. */
-export const Closed: Story = {
-  args: { isOpen: false, onToggle: () => {} },
-  render: () => <InteractiveDiagnosticsPanel />,
-};
 
 /** Open, phone: six facts keep their words while sharing three compact rows. */
 export const Open: Story = {

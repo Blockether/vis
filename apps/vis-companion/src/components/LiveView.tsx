@@ -282,22 +282,6 @@ function canvasMark(tone: LiveTone, className?: string) {
 }
 
 /**
- * A status ON ONE LINE, for the header of a frame: the mark, then the sentence, cut
- * at the edge. It is a live region, so a screen reader hears each new state.
- */
-export function StatusLine({ node }: { node: LiveStatusNode }) {
-  return (
-    <span role="status" className="flex min-w-0 items-center gap-1.5">
-      <ToneMark tone={node.tone} />
-      <span className="sr-only">{TONE_WORD[node.tone]}</span>
-      <span className={`min-w-0 truncate ${node.tone === 'error' ? 'text-err' : ''}`}>
-        <InlineMarkdown>{node.text}</InlineMarkdown>
-      </span>
-    </span>
-  );
-}
-
-/**
  * A mark ON ITS LINE. The box is one line tall in the type of the words beside it,
  * and the mark is centred in it. The mark then stands on the first line of those
  * words, however they wrap and whatever size the mark is. A padding guessed for one

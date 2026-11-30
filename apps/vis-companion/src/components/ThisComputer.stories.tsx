@@ -65,10 +65,6 @@ export const InstallFailed: Story = {
   },
 };
 
-export const Running: Story = {
-  args: { engine: { kind: 'running', version: '0.5.20', track: 'release' } },
-};
-
 /** A check found a newer release: the update is the one primary verb. */
 export const UpdateAvailable: Story = {
   args: { engine: { kind: 'running', version: '0.5.20', track: 'release', latest: '0.5.21' } },

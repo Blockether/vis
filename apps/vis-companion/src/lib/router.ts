@@ -74,31 +74,9 @@ export function parseSessionDeepLink(url: string): string | null {
   return sessionHash(sid, gw ?? undefined);
 }
 
-/**
- * The best link to hand to someone else for the session currently on screen:
- * the absolute https URL on the web, the `vis://` deep link inside the app.
- */
-export function shareableSessionLink(): string {
-  if (typeof window === 'undefined') return '';
-  const href = window.location.href;
-  if (/^https?:/i.test(href)) return href;
-  const route = parseRoute(window.location.hash);
-  return route.name === 'session' ? sessionDeepLink(route.sid, route.gw) : href;
-}
-
 /** Build the hash for a top-level tab. */
 export function tabHash(tab: 'sessions' | 'connect'): string {
   return tab === 'connect' ? '#/connect' : '#/';
-}
-
-/**
- * Absolute, shareable link to a session — the full origin + hash, so it can be
- * pasted into a message and opened by another user's app.
- */
-export function sessionShareUrl(sid: string, gatewayId?: string): string {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  return `${origin}${sessionHash(sid, gatewayId)}`;
 }
 
 /**

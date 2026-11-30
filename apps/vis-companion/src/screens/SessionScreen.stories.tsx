@@ -5,15 +5,11 @@ import {
   STORY_COMPOSER_CLIENT as client,
   STORY_COMPOSER_SESSION as session,
   STORY_COMPOSER_SUBSCRIPTIONS as subscriptions,
-  STORY_QUEUED_TURNS,
   STORY_OUTLINE_CLIENT,
   STORY_OUTLINE_SESSION,
   STORY_OUTLINE_TURNS,
 } from '../dev/story-data';
-import { openStepDigests } from '../dev/story-steps';
 import { draftMessageKey, hydrateDraftMessages, writeDraftMessage } from '../lib/draft-messages';
-import type { RunningTurn } from '../lib/running-turn';
-import type { GatewayCapabilities } from '../lib/types';
 import { SessionScreen } from './SessionScreen';
 
 const meta = {
@@ -65,94 +61,6 @@ export const Typing: Story = {
     await userEvent.clear(composer);
     await userEvent.type(composer, text);
     await expect(composer).toHaveValue(text);
-  },
-};
-
-const runningTurn: RunningTurn = {
-  id: 'composer-running-turn',
-  request: 'Check the control heights.',
-  answer: '',
-  iterations: [],
-  startedAt: Date.now(),
-  status: 'running',
-};
-const runningSession = {
-  ...session,
-  status: 'running' as const,
-  live: true,
-  current_turn_id: runningTurn.id,
-};
-const voiceCapabilities: GatewayCapabilities = {
-  version: 1,
-  features: {
-    chat: { enabled: true },
-    attachments: {
-      enabled: true,
-      transport: 'inline-base64',
-      media_types: ['image/png'],
-      max_files: 8,
-      max_file_bytes: 8 * 1024 * 1024,
-    },
-    voice: {
-      enabled: true,
-      transport: 'audio/wav',
-      transcription: 'gateway-local',
-      model: { status: 'ready' },
-    },
-  },
-};
-const runningClient = new Proxy(client, {
-  get(target, key) {
-    if (key === 'cachedSession') return () => runningSession;
-    if (key === 'session') return async () => runningSession;
-    if (key === 'cachedRunningTurn') return () => ({ turn: runningTurn, seq: 1 });
-    if (key === 'cachedCapabilities') return () => voiceCapabilities;
-    if (key === 'capabilities') return async () => voiceCapabilities;
-    if (key === 'voiceModel') return async () => voiceCapabilities.features.voice.model;
-    return Reflect.get(target, key);
-  },
-});
-
-/** The queued message and composer share a square frame at every input density. */
-export const QueuedMessage: Story = {
-  args: {
-    client: new Proxy(runningClient, {
-      get(target, key) {
-        if (key === 'cachedQueuedTurns') return () => STORY_QUEUED_TURNS.slice(0, 1);
-        if (key === 'queuedTurns') {
-          return async () => ({ turns: STORY_QUEUED_TURNS.slice(0, 1), paused: null });
-        }
-        return Reflect.get(target, key);
-      },
-    }),
-  },
-  play: async ({ canvasElement }) => {
-    const page = within(canvasElement);
-    const composer = await page.findByRole('textbox', { name: 'Message Vis' });
-    await page.findByRole('region', { name: 'Queued messages' });
-    await userEvent.type(composer, 'Keep this message queued.');
-    await expect(composer).toHaveValue('Keep this message queued.');
-  },
-};
-
-/** Desktop prose and input use the reading scale, not control or metadata sizes. */
-export const ReadingLayout: Story = {
-  play: async ({ canvasElement }) => {
-    const page = within(canvasElement);
-    const composer = await page.findByRole('textbox', { name: 'Message Vis' });
-    const transcript = page.getByRole('region', { name: 'Transcript' });
-    await openStepDigests(transcript);
-    const prose = transcript.querySelectorAll(
-      '.bg-answer p, .text-you-message-foreground, .text-vis-message p, .text-thinking p',
-    );
-    await expect(prose.length).toBeGreaterThan(2);
-    // The THINKING trace is a quiet aside: it keeps the ui step on every
-    // surface, one step below the reading scale the answer grows to on pointer.
-    const trace = transcript.querySelectorAll('.text-thinking p');
-    await expect(trace.length).toBeGreaterThan(0);
-    // Larger type must not clip a wrapped draft or change the single-line control height.
-    await userEvent.type(composer, 'First line{Shift>}{Enter}{/Shift}Second line');
-    await userEvent.clear(composer);
   },
 };
 

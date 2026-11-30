@@ -82,8 +82,3 @@ export const WithErrors: Story = {
     await expect(within(panel).getAllByRole('listitem')).toHaveLength(1);
   },
 };
-
-/** An app with an empty log: the band menu shows no Log row. */
-export const Empty: Story = {
-  render: () => <Turn over={{ log: [] }} />,
-};

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -635,26 +635,6 @@ export function onViewportRotation(listener: (phase: RotationPhase) => void): ()
   return () => {
     rotationListeners.delete(listener);
   };
-}
-
-/**
- * True for the whole rotation window.
- *
- * The intermediate frames are real layout — two font sizes, two column widths,
- * a scroller that has not been re-anchored yet — so there is nothing to animate
- * between: any transition on them would interpolate boxes that never existed,
- * which is exactly the floating/resizing wobble. So consumers freeze motion for
- * the window (`[data-rotating]` in index.css) and let the settled layout simply
- * appear.
- *
- * Do NOT hide the shell for this window: the page background is the theme's
- * `--ink`, and the default theme is LIGHT, so fading the shell out paints a
- * full white screen for as long as the rotation takes.
- */
-export function useIsViewportRotating(): boolean {
-  const [isRotating, setRotating] = useState(false);
-  useEffect(() => onViewportRotation((phase) => setRotating(phase !== 'end')), []);
-  return isRotating;
 }
 
 /**

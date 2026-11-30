@@ -215,12 +215,6 @@ export async function setActiveUrl(url: string | null): Promise<void> {
   await setRaw(ACTIVE_KEY, url ?? '');
 }
 
-export async function getActiveConnection(): Promise<GatewayConn | null> {
-  const url = await getActiveUrl();
-  if (!url) return null;
-  const conns = await loadConnections();
-  return conns.find((c) => c.url === url) ?? null;
-}
 /** The default gateway opened when the app starts. Exactly one saved gateway is primary. */
 export async function getPrimaryUrl(): Promise<string | null> {
   return getRaw(PRIMARY_KEY);

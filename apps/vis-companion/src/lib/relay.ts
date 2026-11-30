@@ -107,16 +107,6 @@ export function refusedRelayUrl(push: PushStatus | undefined, platform: string):
   return url.startsWith('https://') && !push.relay?.is_insecure ? null : url;
 }
 
-/** A relay address as a person reads it: the host, never the path. */
-export function relayHost(url: string | null | undefined): string | null {
-  if (!url) return null;
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
 /** `POST /v1/grants`: hand the relay this device's token, get back a capability. */
 export const mintGrant: MintGrant = async (relayUrl, device) => {
   const response = await fetch(`${relayUrl.replace(/\/+$/, '')}/v1/grants`, {

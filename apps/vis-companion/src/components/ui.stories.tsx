@@ -4,34 +4,25 @@ import { useRef, useState, type ReactNode } from 'react';
 import { STORY_MACHINES, STORY_SESSION } from '../dev/story-data';
 import { HUMAN_INPUT_CHOICE_MARKS } from '../lib/human-input';
 import { Markdown } from './ChatContent';
-import { CheckIcon, DownloadIcon, PlusIcon, RefreshIcon, SearchIcon, SettingsIcon } from './icons';
+import { CheckIcon, PlusIcon, RefreshIcon, SearchIcon, SettingsIcon } from './icons';
 import {
   BandButton,
-  BandLabel,
-  BandTally,
-  Banner,
   Button,
   Checkbox,
   Chip,
-  ChoiceCell,
   ChoiceList,
   ChoiceRow,
   ChoiceSegments,
   CloseButton,
   ConfirmRow,
-  CopyChip,
   DialogFrame,
-  DialogHeader,
-  Disclosure,
   HoverNote,
   IconButton,
   Input,
   KeyCap,
-  ListRow,
   LoadMore,
   Modal,
   NotifyConnectionSwitch,
-  OptionRow,
   SettingsChoiceDisclosure,
   SettingsChoiceGroup,
   SettingsDisclosure,
@@ -39,29 +30,13 @@ import {
   Spinner,
   Select,
   Switch,
-  Text,
   TextButton,
-  Toast,
-  ViewHeading,
-  ViewFlex,
-  ViewGrid,
-  ViewParagraph,
 } from './ui';
 import {
-  HeaderActions,
-  HeaderMeta,
-  HeaderTally,
-  HeaderTitle,
-  MachineGap,
   MachineProjectsButton,
   MachineSwitcher,
   MachineTab,
   NewSessionButton,
-  Pager,
-  ProjectCrumb,
-  ProjectStatusCounts,
-  RowDisclosure,
-  SectionHeader,
 } from './SessionNavigator';
 
 /**
@@ -109,34 +84,6 @@ function Sheet({ children }: { children: ReactNode }) {
   return <div className="flex flex-col gap-5 p-4">{children}</div>;
 }
 
-/** Reading roles share one family without giving every line the same emphasis. */
-export const Typography: Story = {
-  render: () => (
-    <Sheet>
-      <DialogHeader title="Settings" />
-      <Text as="h3" variant="heading">
-        Application
-      </Text>
-      <Text as="h4" variant="section">
-        Transcript
-      </Text>
-      <div className="space-y-1">
-        <Text as="p" variant="label">
-          Code mode
-        </Text>
-        <Text as="p" variant="description">
-          Show Python code and raw results before Activity. Turn off to show only Activity.
-        </Text>
-        <Text as="p" variant="meta">
-          Signed-in session · expires in 6 days
-        </Text>
-      </div>
-      <ChoiceCell title="Blockether Light" sub="Selected theme" isSelected isLeaf />
-      <ChoiceCell title="Blockether Dark" sub="Available theme" isSelected={false} isLeaf />
-    </Sheet>
-  ),
-};
-
 export const Buttons: Story = {
   render: () => (
     <Sheet>
@@ -157,6 +104,10 @@ export const Buttons: Story = {
         <Button variant="secondary" density="panel">
           Panel
         </Button>
+      </Group>
+      <Group of="Chip, a state that toggles">
+        <Chip>All</Chip>
+        <Chip isOn>Running</Chip>
       </Group>
       <Group of="The word-only verbs">
         <TextButton>Show more</TextButton>
@@ -274,41 +225,6 @@ export const CodeCopy: Story = {
   },
 };
 
-export const Chips: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="Chip, a state that toggles">
-        <Chip>All</Chip>
-        <Chip isOn>Running</Chip>
-      </Group>
-      <Group of="CopyChip, icon-only and labeled">
-        <CopyChip value="vis-agent python uv sync --project ./einmal --locked" label="Copy code" />
-        <CopyChip value="fd3c03f9" label="Copy session id">
-          fd3c03f9
-        </CopyChip>
-        <CopyChip value="fd3c03f9" label="Copy session id" density="compact">
-          fd3c03f9
-        </CopyChip>
-      </Group>
-      <Group of="CopyChip, execution-band target">
-        <div className="flex min-h-11 items-center gap-2 mouse:min-h-7">
-          <BandLabel>Activity</BandLabel>
-          <CopyChip
-            value="ACTIVITY\n\ngrep [succeeded]\n  2 matches"
-            label="Copy activity"
-            density="compact"
-            edge
-          />
-        </div>
-      </Group>
-      <Group of="Band furniture">
-        <BandLabel>Recent</BandLabel>
-        <SectionHeader>Machines</SectionHeader>
-      </Group>
-    </Sheet>
-  ),
-};
-
 function SwitchDemo() {
   const [isOn, setIsOn] = useState(true);
   return <Switch label="Notify on this machine" isOn={isOn} onClick={() => setIsOn((on) => !on)} />;
@@ -406,145 +322,6 @@ export const Fields: Story = {
   },
 };
 
-export const Rows: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="ListRow, a plane and not a control">
-        <ListRow className="w-full">A session that is not selected</ListRow>
-        <ListRow className="w-full" isSelected>
-          The selected one
-        </ListRow>
-        <ListRow className="w-full" isFramed>
-          Framed, inside a panel
-        </ListRow>
-        <ListRow className="w-full" density="compact">
-          Compact band, touch-safe
-        </ListRow>
-      </Group>
-      <Group of="ChoiceCell, with the action that belongs to the row">
-        <div className="w-full" role="group" aria-label="Voices">
-          <ChoiceCell
-            className="w-full"
-            title="Piper English"
-            sub="downloading, 42%"
-            isSelected={false}
-            leadingAction={{
-              label: 'Download Piper English',
-              icon: <DownloadIcon className="size-3" />,
-              onClick: noop,
-            }}
-          />
-          <ChoiceCell className="w-full" title="System voice" sub="ready" isSelected />
-        </div>
-      </Group>
-      <Group of="Disclosure and OptionRow">
-        <Disclosure className="w-full" isOpen={false}>
-          Thinking
-        </Disclosure>
-        <Disclosure className="w-full" isOpen={false} tone="chronology">
-          Searched · 18 matches
-        </Disclosure>
-        <Disclosure className="w-full" isOpen={false} tone="execution">
-          Read ×8 · 6 files
-        </Disclosure>
-        <Disclosure className="w-full" isOpen={false} tone="execution" inlineChevron>
-          CODE +12 more
-        </Disclosure>
-        <div className="isolate w-full">
-          <Disclosure isOpen={false} tone="execution" density="compact">
-            Read src/config.ts
-          </Disclosure>
-        </div>
-        <Disclosure className="w-full" isOpen tone="execution" inlineChevron>
-          RESULT
-        </Disclosure>
-        <Disclosure className="w-full" isOpen={false} tone="branch" alignsWithMarks>
-          native / native
-        </Disclosure>
-        <div className="w-full" role="listbox" aria-label="Reasoning effort">
-          <OptionRow className="w-full" isActive>
-            Reasoning, high
-          </OptionRow>
-        </div>
-      </Group>
-    </Sheet>
-  ),
-};
-
-export const Feedback: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="Banner, four kinds">
-        <Banner kind="neutral">The machine is paired and idle.</Banner>
-      </Group>
-      <Group of="Untitled success">
-        <Banner kind="ok">The issue was saved.</Banner>
-      </Group>
-      <Group of=" ">
-        <Banner kind="ok" title="Signed in">
-          The provider accepted the device code.
-        </Banner>
-      </Group>
-      <Group of=" ">
-        <Banner kind="warn">Quota is nearly spent on this plan.</Banner>
-      </Group>
-      <Group of=" ">
-        <Banner
-          kind="err"
-          title="Authentication rejected"
-          dismiss={{ label: 'Dismiss', onClick: noop }}
-        >
-          Sign in again to keep this provider.
-        </Banner>
-      </Group>
-      <Group of="Long unbroken text wraps inside the box">
-        <div className="w-72">
-          <Banner kind="err">
-            {
-              '"vis://gateway?url=http%3A%2F%2F100.64.0.10%3A7890&alt=http%3A%2F%2F10.0.0.5%3A7890&token=0b4202-6879f9" is not a pairing link or a machine address'
-            }
-          </Banner>
-        </div>
-      </Group>
-      <Group of="Icon-only copy">
-        <CopyChip value="done" label="Copy the id" density="compact" />
-      </Group>
-    </Sheet>
-  ),
-};
-
-const NO_TURN = { onPrevious: () => undefined, onNext: () => undefined };
-
-export const Toasts: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="One toast at a time; the bar is the time left">
-        <div className="flex w-full max-w-sm flex-col gap-3">
-          <Toast
-            kind="ok"
-            title="Deployed"
-            source="forge"
-            onDismiss={() => undefined}
-            page={{ index: 0, total: 3, ...NO_TURN }}
-            countdown={{ durationMs: 60000, remainingMs: 45000 }}
-          >
-            acme/widgets 2.4.1 is live on production.
-          </Toast>
-          <Toast kind="neutral" onDismiss={() => undefined} countdown={{ durationMs: 60000, remainingMs: 20000 }}>
-            Copied session ID
-          </Toast>
-          <Toast kind="warn" title="Quota" source="openai" onDismiss={() => undefined} page={{ index: 1, total: 2, ...NO_TURN }}>
-            90% of this month's budget is spent.
-          </Toast>
-          <Toast kind="err" title="Tests failed" source="ci" onDismiss={() => undefined}>
-            3 of 412 tests failed in vis-tui. The first failure is toast-layout-test: a card is wider than the
-            transcript at 24 columns. Open the run to see the other two.
-          </Toast>
-        </div>
-      </Group>
-    </Sheet>
-  ),
-};
 
 /** A pick that owns which one is picked, because a sheet has to show both faces. */
 function ChoiceRowDemo() {
@@ -605,6 +382,14 @@ export const Selection: Story = {
       <Group of="ChoiceList, ChoiceSegments and Checkbox — choose one or any">
         <ChoiceRowDemo />
       </Group>
+      <Group of="Selected and unavailable choices">
+        <ChoiceRow isOn mark={HUMAN_INPUT_CHOICE_MARKS.exclusiveOn} aria-pressed>
+          Use this connection
+        </ChoiceRow>
+        <ChoiceRow isOn={false} mark={HUMAN_INPUT_CHOICE_MARKS.exclusiveOff} disabled>
+          Connection unavailable
+        </ChoiceRow>
+      </Group>
       <Group of="ConfirmRow — the question, and what committing costs">
         <ConfirmRow
           question={`Delete ${STORY_SESSION.title}?`}
@@ -633,85 +418,7 @@ export const Selection: Story = {
 };
 
 /** The production header's name edits in place. */
-function HeaderRenameDemo() {
-  const [name, setName] = useState<string>(STORY_MACHINES[0].name);
-  return <HeaderTitle name={name} onRename={setName} renameLabel={`Rename ${name}`} />;
-}
 
-function PagerDemo({
-  initialPage = 1,
-  disabled = false,
-}: {
-  initialPage?: number;
-  disabled?: boolean;
-}) {
-  const [page, setPage] = useState(initialPage);
-  return (
-    <Pager page={page} pageCount={104} onPage={setPage} label="vis sessions" disabled={disabled} />
-  );
-}
-
-/**
- * WHAT A BAND SAYS ABOUT WHAT IS UNDER IT. Every one of these is INK on the band's
- * own paper — no plates, no second frame — because a header that stacks controls
- * on a coloured band reads as a second toolbar rather than as the list's own name.
- */
-export const Bands: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="A machine's own band: the name IS the rename control">
-        <HeaderTitle
-          name={STORY_MACHINES[0].name}
-          qualifier={STORY_SESSION.where}
-          qualifierTitle={STORY_SESSION.where}
-          onRename={noop}
-          renameLabel={`Rename ${STORY_MACHINES[0].name}`}
-        />
-      </Group>
-      <Group of="A project, and the fold that exposes its sessions">
-        <ProjectCrumb
-          name={STORY_SESSION.project}
-          counts={(
-            <>
-              <HeaderTally count={1928} unit="session" />
-              <ProjectStatusCounts live={5} unread={28} isAfterTotal />
-            </>
-          )}
-          disclosure={{ isOpen: true, onToggle: noop, label: 'Collapse vis' }}
-        />
-      </Group>
-      <Group of="What a band counts">
-        <HeaderMeta>
-          <HeaderTally count={STORY_SESSION.turns} unit="turn" />
-          <BandTally>42</BandTally>
-        </HeaderMeta>
-      </Group>
-      <Group of="States a project can be in, told apart">
-        <HeaderMeta>
-          <ProjectStatusCounts live={3} awaiting={1} stopped={1} unread={4} />
-          <ProjectStatusCounts live={0} />
-        </HeaderMeta>
-      </Group>
-      <Group of="The trailing cluster of a row">
-        <HeaderActions>
-          <RowDisclosure label={`Show details for ${STORY_SESSION.id}`} isOpen={false} />
-        </HeaderActions>
-      </Group>
-      <Group of="A header name that edits in place, and the step through a long list">
-        <HeaderRenameDemo />
-        <PagerDemo />
-      </Group>
-      <Group of="What separates one machine from the next, which is distance and not a line">
-        <div className="w-full">
-          <SectionHeader>Machines</SectionHeader>
-          <BandLabel>Recent</BandLabel>
-          <MachineGap />
-          <BandLabel>Another machine</BandLabel>
-        </div>
-      </Group>
-    </Sheet>
-  ),
-};
 
 /** The machine whose first read of this run has not landed: the title explains the pending check. */
 const STORY_CHECKING = STORY_MACHINES[1].name;
@@ -1048,37 +755,4 @@ export const HoverNotes: Story = {
     await userEvent.hover(canvas.getByText('TUI review: keys, sessions, speed'));
     await expect(await page.findByRole('tooltip')).toBeVisible();
   },
-};
-
-/** The same layouts serve forms and live output, including narrow nested columns. */
-export const ViewLayouts: Story = {
-  render: () => (
-    <Sheet>
-      <Group of="ViewGrid — responsive grid with a nested flex">
-        <ViewGrid columns={2} min_width="xs" className="w-full">
-          <ViewFlex>
-            <ViewHeading>Connection</ViewHeading>
-            <ViewParagraph>gateway.example.com</ViewParagraph>
-          </ViewFlex>
-          <ViewFlex direction="row" is_wrapping>
-            <ViewParagraph>Port 5432</ViewParagraph>
-            <ViewParagraph>Encrypted transport</ViewParagraph>
-          </ViewFlex>
-        </ViewGrid>
-      </Group>
-      <Group of="ChoiceRow — long, selected and disabled">
-        <ViewFlex className="w-full max-w-72">
-          <ChoiceRow isOn={false} mark={HUMAN_INPUT_CHOICE_MARKS.exclusiveOff} aria-pressed={false}>
-            Require an encrypted connection to gateway.example.com before continuing
-          </ChoiceRow>
-          <ChoiceRow isOn mark={HUMAN_INPUT_CHOICE_MARKS.exclusiveOn} aria-pressed>
-            Use this connection
-          </ChoiceRow>
-          <ChoiceRow isOn={false} mark={HUMAN_INPUT_CHOICE_MARKS.exclusiveOff} disabled>
-            Connection unavailable
-          </ChoiceRow>
-        </ViewFlex>
-      </Group>
-    </Sheet>
-  ),
 };

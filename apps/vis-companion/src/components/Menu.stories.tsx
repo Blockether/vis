@@ -12,9 +12,7 @@ import { Menu, MenuHeading, MenuItem, MenuNote } from './Menu';
  * bottom edge of it.
  *
  * A menu is a LIST OF VERBS, never a form: each row is a title, an optional fact
- * on the same line, and at most one hint under it. When a verb needs a second
- * step, the panel walks — `MenuBack` replaces the band and the same panel holds
- * the step, so nothing is stacked over the panel.
+ * on the same line, and at most one hint under it.
  */
 const meta = {
   title: 'Foundations/Menu',

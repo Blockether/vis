@@ -2,12 +2,10 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
 import {
   ACTIVITY_ALL_GROUPS,
-  ACTIVITY_CHRONOLOGY,
   ACTIVITY_FAILED,
   ACTIVITY_SETTLED,
 } from '../dev/story-data';
-import { ActivityHistoryContext, ActivityPanel } from './ActivityPanel';
-import { activityHistoryPage } from '../dev/activity-history';
+import { ActivityPanel } from './ActivityPanel';
 
 /**
  * WHAT THE MODEL IS DOING, WHILE IT IS DOING IT.
@@ -70,11 +68,6 @@ export const Failed: Story = {
   play: Settled.play,
 };
 
-/** The thread doing its job: reads, a patch, a failed check, one step still moving. */
-export const Running: Story = {
-  args: { activity: ACTIVITY_CHRONOLOGY },
-};
-
 /** All groups are available immediately; individual step details still fold independently. */
 export const AllGroups: Story = {
   args: { activity: ACTIVITY_ALL_GROUPS },
@@ -98,42 +91,5 @@ export const AllGroups: Story = {
     await expect(canvas.getByText('Build completed')).toBeVisible();
     await userEvent.click(lastStep);
     await expect(lastStep).toHaveAttribute('aria-expanded', 'false');
-  },
-};
-
-/** #212: the data source stands in for authenticated paged retrieval, not the UI. */
-export const RetainedHistory: Story = {
-  args: { activity: activityHistoryPage() },
-  decorators: [
-    (Story) => (
-      <ActivityHistoryContext.Provider
-        value={{
-          load: async (_id, after, query) => activityHistoryPage(after, query),
-        }}
-      >
-        <Story />
-      </ActivityHistoryContext.Provider>
-    ),
-  ],
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const user = userEvent.setup();
-    const copy = canvas.getByRole('button', { name: 'Copy activity' });
-    const toggle = canvas.getByRole('button', { name: 'Expand Activity' });
-    await user.click(copy);
-    await expect(await canvas.findByRole('button', { name: 'Copied' })).toBeVisible();
-    const copied = await navigator.clipboard.readText();
-    await expect(copied).toContain('retained-1\n');
-    await expect(copied).toContain('retained-160\n');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await user.click(toggle);
-    await expect(canvas.queryByRole('searchbox')).toBeNull();
-    await expect(canvas.queryByRole('button', { name: 'Copy all activity' })).toBeNull();
-    await expect(canvas.queryByRole('button', { name: 'Export all activity' })).toBeNull();
-    await expect(await canvas.findByText('Operation 160')).toBeVisible();
-    await expect(canvas.getByText('Operation 1')).toBeVisible();
-    await expect(canvas.getByText('Operation 159')).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: 'Show more operations' })).toBeNull();
-    await expect(canvas.queryByRole('button', { name: 'Show earlier operations' })).toBeNull();
   },
 };

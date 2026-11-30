@@ -59,7 +59,6 @@
     "secrets": "node scripts/secrets.mjs"
   },
   "dependencies": {
-    "@cantoo/pdf-lib": "2.11.1",
     "@capacitor/app": "8.1.2",
     "@capacitor/barcode-scanner": "3.1.4",
     "@capacitor/camera": "8.2.6",
@@ -72,9 +71,7 @@
     "@capacitor/share": "8.0.3",
     "@capawesome/capacitor-file-picker": "8.1.1",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
-    "dompurify": "3.5.0",
     "fflate": "0.8.3",
-    "html2canvas-pro": "2.6.4",
     "jsqr": "1.4.0",
     "lucide-react": "1.78.0",
     "mdast-util-from-markdown": "2.1.0",

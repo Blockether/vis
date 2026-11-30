@@ -21,9 +21,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-/** A decision with a reason and two answers. */
-export const Approval: Story = { args: { state: 'approve' } };
 /** The engine refused the answer: field errors and a sheet-level one at once. */
 export const Rejected: Story = { args: { state: 'rejected' } };
 /** A code, digit by digit, with a second field that failed validation. */

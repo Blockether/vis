@@ -35,12 +35,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** One picture: it fits the width and keeps its aspect ratio; a press opens the viewer. */
-export const Single: Story = {};
-
-/** The old and the new picture next to each other, under their labels. */
-export const CompareSideBySide: Story = { args: { view: pictures({ ...AFTER, before: BEFORE }) } };
-
 /** The swipe line over both pictures; the slider moves it with a drag or the arrow keys. */
 export const CompareSwipe: Story = {
   args: { view: pictures({ ...AFTER, before: BEFORE }) },
@@ -53,9 +47,4 @@ export const CompareSwipe: Story = {
     fireEvent.change(line, { target: { value: '30' } });
     await expect(line).toHaveAttribute('aria-valuetext', '30% before');
   },
-};
-
-/** A picture whose data the host left out: its facts in its box, no preview. */
-export const WithoutData: Story = {
-  args: { view: pictures({ media_type: 'image/png', bytes: 48211, ...CARD_SIZE }) },
 };

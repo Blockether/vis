@@ -32,9 +32,6 @@ const meta = {
 } satisfies Meta<typeof ProviderLimitReset>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-export const Available: Story = {
-};
 export const Confirmation: Story = {
   play: async ({ canvas, args, canvasElement }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Reset limits…' }));

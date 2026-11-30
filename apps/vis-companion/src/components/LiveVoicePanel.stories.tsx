@@ -44,10 +44,6 @@ const state: LiveVoiceState = {
   output: 'playing',
 };
 const speaking: LiveVoiceView = { ...listening, final: true, state };
-
-export const Ready: Story = {};
-export const Connecting: Story = { args: { connecting: true } };
-export const Listening: Story = { args: { view: listening } };
 export const Speaking: Story = {
   args: { view: speaking },
   play: async ({ canvas, args }) => {
@@ -59,7 +55,6 @@ export const Speaking: Story = {
     await expect(canvas.getByLabelText('Final transcript')).toBeVisible();
   },
 };
-export const Muted: Story = { args: { view: { ...listening, muted: true, outputMuted: true } } };
 export const Waiting: Story = {
   args: {
     view: {
@@ -85,13 +80,4 @@ export const AndroidVerification: Story = {
     await expect(args.onAllowMobileTest).toHaveBeenCalledWith(true);
     await expect(args.onStart).not.toHaveBeenCalled();
   },
-};
-export const AndroidReady: Story = {
-  args: { mobile: true, allowMobileTest: true, onAllowMobileTest: fn() },
-};
-export const IOSListening: Story = {
-  args: { view: listening },
-};
-export const MobileUnsupported: Story = {
-  args: { reason: 'Platform echo cancellation is unavailable. Use dictation or text.' },
 };

@@ -50,10 +50,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** Adjacent sections should have one continuous rule, also around Tools. */
-export const Default: Story = {
-};
-
 const engine = (name: string): Toggle => ({
   id: `engines_${name}`, label: name, description: 'Auto detects applicability; On stays active; Off denies tools.',
   type: 'enum', choices: ['auto', 'on', 'off'], value: 'auto', scopes: ['global', 'group'], source: 'global', is_override: false,

@@ -190,6 +190,7 @@ export const Split: Story = {
   args: { view: manyFiles(), app },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: 'Wrap' })).toHaveAttribute('aria-pressed', 'false');
     await userEvent.click(canvas.getByRole('button', { name: 'Split' }));
     await expect(canvas.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
     await expect(canvasElement.querySelector('[data-split="true"]')).toBeInTheDocument();
@@ -255,15 +256,6 @@ export const SplitPhone: Story = {
       }
     }
     await expect(checked).toBeGreaterThan(0);
-  },
-};
-
-/** One file scroller moves every hunk when wrapping is off, as it is by default in T3 Code. */
-export const WrapOff: Story = {
-  args: { view: review(), app },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByRole('button', { name: 'Wrap' })).toHaveAttribute('aria-pressed', 'false');
   },
 };
 
@@ -410,9 +402,6 @@ function ReviewPanelFixture({ view }: { view: LiveView }) {
   };
   return <LiveViewPanel view={{ ...view, nodes: [node] }} app={actions} onActivate={() => {}} inDialog />;
 }
-
-/** The review panel on a phone: the scope and Git menus, the base and the line counts fit one row. */
-export const ReviewPanelPhone: Story = { ...ReviewPanel, decorators: width('390px') };
 
 /** An empty selection has no file headers or line controls. */
 export const NoChanges: Story = {

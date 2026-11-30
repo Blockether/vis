@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext } from 'react';
 
 /**
  * The seam between "I drew on something" and "it is in my next message".
@@ -13,7 +13,3 @@ import { createContext, useContext } from 'react';
 export type AttachImage = (image: Blob, filename: string) => Promise<void>;
 
 export const AttachImageContext = createContext<AttachImage | null>(null);
-
-export function useAttachImage(): AttachImage | null {
-  return useContext(AttachImageContext);
-}

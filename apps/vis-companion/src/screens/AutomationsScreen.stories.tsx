@@ -46,9 +46,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const List: Story = {
-};
-
 export const Details: Story = {
   play: async ({ canvas }) => {
     await userEvent.click(await canvas.findByText('Review new pull requests'));

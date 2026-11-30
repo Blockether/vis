@@ -82,10 +82,6 @@ export function preferredModelFirst(models: string[], preferred?: string | null)
   ];
 }
 
-/** Request an external browser window; native hosts own their platform URL handling. */
-export function openProviderUrl(url: string): void {
-  openExternalUrl(url);
-}
 /**
  * THE VERDICT AS A SHAPE. Four states used to leave here as one dot in four inks
  * — and two of them were the SAME dot: verified and rejected differed by colour

@@ -107,13 +107,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Empty: Story = {
-};
-
-export const ExistingVoice: Story = {
-  args: { hasVoice: true },
-};
-
 async function startTest(canvasElement: HTMLElement) {
   const canvas = within(canvasElement);
   const input = await canvas.findByRole('textbox', {

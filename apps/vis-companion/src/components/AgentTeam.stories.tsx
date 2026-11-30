@@ -35,20 +35,3 @@ export const Dock: Story = {
     await expect([...dock.querySelectorAll('svg')].filter((mark) => !mark.closest('[aria-label="Timeline"]'))).toHaveLength(1);
   },
 };
-
-/** A finished team. A row opens the session of its agent. */
-export const Finished: Story = {};
-
-// The leader has one completed wait and one active wait.
-const LEAD_NOW = Date.now();
-const LEADER = {
-  start: LEAD_NOW - 150_000,
-  waits: [{ start: LEAD_NOW - 75_000, end: LEAD_NOW - 30_000 }, { start: LEAD_NOW - 15_000 }],
-  note: 'Five agents work. I wait for the native tests, then I read the contract result.',
-};
-
-/** Timeline keys each lane, L for the leader and A1, A2 for the agents. The legend explains each key. */
-export const LeaderChart: Story = {
-  globals: { viewport: { value: 'desktop', isRotated: false } },
-  args: { agents: STORY_LIVE_TEAM, leader: LEADER },
-};
