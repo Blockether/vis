@@ -14,10 +14,12 @@
            [ai.djl.huggingface.tokenizers.jni TokenizersLibrary]
            [ai.onnxruntime OnnxTensor OnnxValue OrtEnvironment OrtSession OrtSession$Result
             OrtSession$SessionOptions]
-           [charred JSONReader$JSONObj]
+           [charred JSONReader JSONReader$ObjReader]
+           [clojure.lang PersistentArrayMap]
            [java.io File]
            [java.math MathContext RoundingMode]
-           [java.util LinkedHashMap]))
+           [java.nio ByteBuffer ByteOrder LongBuffer]
+           [java.util Arrays List]))
 
 (set! *warn-on-reflection* true)
 
@@ -91,21 +93,36 @@
 
 (defn- invalid! [message] (throw (ex-info message {:type :decisions/invalid-request})))
 
-(defn- ordered
-  "Charred's raw JSON object retains wire order, including choices past eight keys."
-  [value]
-  (cond (instance? JSONReader$JSONObj value)
-        (let [result (LinkedHashMap.)]
-          (doseq [[k v] (partition 2 (.-data ^JSONReader$JSONObj value))]
-            (.put result k (ordered v)))
-          result)
-        (instance? java.util.List value) (mapv ordered value)
-        :else value))
+(defn- ordered-object
+  "Keep the first position and last value of each key, in linear time for large objects."
+  [^objects pairs]
+  (if (<= (alength pairs) 32)
+    (PersistentArrayMap/createAsIfByAssoc pairs)
+    (loop [i 0 size 0 positions (transient {})]
+      (if (< i (alength pairs))
+        (let [k (aget pairs i)
+              v (aget pairs (inc i))]
+          (if-let [slot (get positions k)]
+            (do (aset pairs (int slot) v)
+                (recur (+ i 2) size positions))
+            (do (aset pairs size k)
+                (aset pairs (inc size) v)
+                (recur (+ i 2) (+ size 2) (assoc! positions k (inc size))))))
+        (PersistentArrayMap. (if (= size (alength pairs)) pairs (Arrays/copyOf pairs size)))))))
+
+(def ^:private read-body
+  (let [^JSONReader$ObjReader raw JSONReader/rawObjReader]
+    (json/parse-json-fn
+      {:obj-iface (reify JSONReader$ObjReader
+                    (newObj [_] (.newObj raw))
+                    (onKV [_ obj k v] (.onKV raw obj k v))
+                    (finalizeObj [_ obj]
+                      (ordered-object (.toArray ^List obj))))})))
 
 (defn parse-body
   "Decode a decision request without losing question and criterion insertion order."
   [text]
-  (try (let [body (ordered (json/read-json text :profile :raw))]
+  (try (let [body (read-body text)]
          (when-not (instance? java.util.Map body) (invalid! "Decision body must be a JSON object"))
          body)
        (catch clojure.lang.ExceptionInfo e (throw e))
@@ -208,9 +225,20 @@
 
     (try (vec (.getTokenIds library encoding)) (finally (.deleteEncoding library encoding)))))
 
+(defn- fragment-encoder
+  "Encode each distinct fragment once in this request, without sharing state across requests."
+  [tokenizer]
+  (let [encoded (volatile! {})]
+    (fn [value]
+      (if-let [ids (get @encoded value)]
+        ids
+        (let [ids (raw-token-ids tokenizer value)]
+          (vswap! encoded assoc value ids)
+          ids)))))
+
 (defn- token-ids
-  [^HuggingFaceTokenizer tokenizer value]
-  (raw-token-ids tokenizer (str/replace value "[MASK]" " ")))
+  [encode value]
+  (encode (str/replace value "[MASK]" " ")))
 
 (defn- special-tokens
   ([^File dir] (special-tokens dir ["[PAD]" "[CLS]" "[SEP]" "[MASK]"]))
@@ -229,7 +257,7 @@
                                         {:type :decisions/invalid-bundle}))))])))))
 
 (defn- sequence-item
-  [^HuggingFaceTokenizer tokenizer special config state-ids question]
+  [encode special config state-ids question]
   (let [max-len
         (long (get config "max_len" 512))
 
@@ -241,7 +269,7 @@
 
         option-ids
         (mapv (fn [[_ option]]
-                (into [mask-id] (take 48 (token-ids tokenizer (str " " option)))))
+                (into [mask-id] (take 48 (token-ids encode (str " " option)))))
               (:options question))
 
         budget
@@ -258,7 +286,7 @@
 
         head
         (take (max 8 budget)
-              (token-ids tokenizer (str (:type question) " question: " (:instruction question))))
+              (token-ids encode (str (:type question) " question: " (:instruction question))))
 
         prefix
         (into [(get special "[CLS]")] (concat head [(get special "[SEP]")]))
@@ -295,14 +323,14 @@
   (* 2048 2048))
 
 (defn- gliner-state-token-ids
-  [tokenizer state]
+  [encode state]
   (let [value (text state)
         value (if (some #(str/ends-with? value %) ["." "!" "?"]) value (str value "."))]
-    (into [] (mapcat #(raw-token-ids tokenizer %)) (gliner-words value))))
+    (into [] (mapcat encode) (gliner-words value))))
 
 (defn- gliner-sequence-item
   "Preserve upstream structural label positions, including labels containing marker text."
-  [^HuggingFaceTokenizer tokenizer config state-ids item]
+  [encode config state-ids item]
   (let [choices
         (map second (:options item))
 
@@ -330,7 +358,7 @@
 
         [ids markers]
         (reduce (fn [[ids markers] [token label?]]
-                  (let [subwords (raw-token-ids tokenizer token)]
+                  (let [subwords (encode token)]
                     (when (and label? (empty? subwords))
                       (invalid! "GLiNER classifier marker produced no token"))
                     [(into ids subwords) (if label? (conj markers (count ids)) markers)]))
@@ -538,7 +566,7 @@
 
 (defn- decision2-sequence-item
   "Tokenize the prompt segments separately, like upstream, and mark the option endpoints."
-  [^HuggingFaceTokenizer tokenizer config state item]
+  [encode config state item]
   (let [options
         (decision2-options item)
 
@@ -553,20 +581,18 @@
 
         [ids markers]
         (reduce (fn [[ids markers] [label description]]
-                  (let [part (raw-token-ids tokenizer
-                                            (str "\n<option>\n"
-                                                 (canonical-json {"key" label
-                                                                  "description" description})
-                                                 "\n</option>"))]
+                  (let [part (encode (str "\n<option>\n"
+                                          (canonical-json {"key" label "description" description})
+                                          "\n</option>"))]
                     (when (empty? part)
                       (invalid! (str "Decision 2.0 option produced no token for " (:id item))))
                     (let [ids (into ids part)]
                       [ids (conj markers (dec (count ids)))])))
-                [(raw-token-ids tokenizer prefix) []]
+                [(encode prefix) []]
                 options)
 
         ids
-        (into ids (raw-token-ids tokenizer decision2-suffix))]
+        (into ids (encode decision2-suffix))]
 
     (check-input-length! "Decision 2.0" (count ids) config)
     (assoc item
@@ -681,33 +707,63 @@
       :options options
       :ids ids)))
 
+(defn- long-buffer
+  ^LongBuffer [size]
+  (-> (ByteBuffer/allocateDirect (* Long/BYTES (long size)))
+      (.order (ByteOrder/nativeOrder))
+      (.asLongBuffer)))
+
+(defn- put-longs!
+  [^LongBuffer values row]
+  (reduce (fn [^LongBuffer out value] (.put out (long value))) values row))
+
+(defn- put-repeat!
+  [^LongBuffer values n value]
+  (dotimes [_ n] (.put values (long value))))
+
+(defn- long-tensor
+  "Pass a shaped direct buffer so ORT does not walk and copy nested Java arrays."
+  ^OnnxTensor [^OrtEnvironment environment ^LongBuffer values ^longs shape]
+  (.flip values)
+  (OnnxTensor/createTensor environment values shape))
+
+(defn- token-tensor
+  ^OnnxTensor [environment ids]
+  (let [n (count ids)
+        values (long-buffer n)]
+    (put-longs! values ids)
+    (long-tensor environment values (long-array [1 n]))))
+
 (defn- tensor-batch
   [items pad-id]
-  (let [width
-        (apply max (map (comp count :ids) items))
+  (let [n (count items)
+        width (reduce max (map (comp count :ids) items))
+        kmax (reduce max (map (comp count :markers) items))
+        ids-buffer (long-buffer (* n width))
+        attention-buffer (long-buffer (* n width))
+        marker-buffer (long-buffer (* n kmax))]
+    (doseq [{:keys [ids markers]} items]
+      (let [tokens (count ids)]
+        (put-longs! ids-buffer ids)
+        (put-repeat! ids-buffer (- width tokens) pad-id)
+        (put-repeat! attention-buffer tokens 1)
+        (put-repeat! attention-buffer (- width tokens) 0)
+        (put-longs! marker-buffer markers)
+        (put-repeat! marker-buffer (- kmax (count markers)) 0)))
+    {:input_ids ids-buffer
+     :attention_mask attention-buffer
+     :marker_pos marker-buffer
+     :input-shape (long-array [n width])
+     :marker-shape (long-array [n kmax])}))
 
-        kmax
-        (apply max (map (comp count :markers) items))]
-
-    {:input_ids (mapv (fn [{:keys [ids]}]
-                        (long-array (concat ids (repeat (- (long width) (count ids)) pad-id))))
-                      items)
-     :attention_mask (mapv (fn [{:keys [ids]}]
-                             (long-array (concat (repeat (count ids) 1)
-                                                 (repeat (- width (count ids)) 0))))
-                           items)
-     :marker_pos (mapv (fn [{:keys [markers]}]
-                         (long-array (concat markers (repeat (- kmax (count markers)) 0))))
-                       items)
-     :marker_mask (mapv (fn [{:keys [markers]}]
-                          (boolean-array (concat (repeat (count markers) true)
-                                                 (repeat (- kmax (count markers)) false))))
-                        items)
-     :qtype (long-array (map (comp qtypes :type) items))}))
-
-(defn- tensor
-  ^OnnxTensor [^OrtEnvironment environment rows]
-  (OnnxTensor/createTensor environment ^Object (into-array (class (first rows)) rows)))
+(defn- marker-mask
+  [items kmax]
+  (into-array
+    (map (fn [{:keys [markers]}]
+           (let [mask (boolean-array kmax)]
+             (Arrays/fill mask 0 (count markers) true)
+             mask))
+         items)))
 
 (defn- softmax
   [values]
@@ -836,12 +892,15 @@
 
 (defn- run-batch
   [^OrtEnvironment environment ^OrtSession session items special config]
-  (let [batch (tensor-batch items (get special "[PAD]"))]
-    (with-open [^OnnxTensor ids (tensor environment (:input_ids batch))
-                ^OnnxTensor attention (tensor environment (:attention_mask batch))
-                ^OnnxTensor positions (tensor environment (:marker_pos batch))
-                ^OnnxTensor mask (tensor environment (:marker_mask batch))
-                ^OnnxTensor qtype (OnnxTensor/createTensor environment ^Object (:qtype batch))
+  (let [{:keys [input_ids attention_mask marker_pos input-shape marker-shape]}
+        (tensor-batch items (get special "[PAD]"))]
+    (with-open [^OnnxTensor ids (long-tensor environment input_ids input-shape)
+                ^OnnxTensor attention (long-tensor environment attention_mask input-shape)
+                ^OnnxTensor positions (long-tensor environment marker_pos marker-shape)
+                ^OnnxTensor mask (OnnxTensor/createTensor environment
+                                                         ^Object (marker-mask items (aget ^longs marker-shape 1)))
+                ^OnnxTensor qtype (OnnxTensor/createTensor environment
+                                                          ^Object (long-array (map (comp qtypes :type) items)))
                 ^OrtSession$Result outputs (.run session
                                                  {"input_ids" ids
                                                   "attention_mask" attention
@@ -861,10 +920,11 @@
 
 (defn- run-gliner-chunk
   [^OrtEnvironment environment ^OrtSession session items special]
-  (let [batch (tensor-batch items (get special "[PAD]"))]
-    (with-open [^OnnxTensor ids (tensor environment (:input_ids batch))
-                ^OnnxTensor attention (tensor environment (:attention_mask batch))
-                ^OnnxTensor markers (tensor environment (:marker_pos batch))
+  (let [{:keys [input_ids attention_mask marker_pos input-shape marker-shape]}
+        (tensor-batch items (get special "[PAD]"))]
+    (with-open [^OnnxTensor ids (long-tensor environment input_ids input-shape)
+                ^OnnxTensor attention (long-tensor environment attention_mask input-shape)
+                ^OnnxTensor markers (long-tensor environment marker_pos marker-shape)
                 ^OrtSession$Result outputs
                 (.run session {"input_ids" ids "attention_mask" attention "label_indices" markers})]
 
@@ -931,10 +991,10 @@
         (map
           (fn [{:keys [id ids markers query options] :as item}]
             (with-open [^OnnxTensor input
-                        (tensor environment [(long-array ids)])
+                        (token-tensor environment ids)
 
                         ^OnnxTensor candidates
-                        (tensor environment [(long-array markers)])
+                        (token-tensor environment markers)
 
                         ^OnnxTensor queries
                         (OnnxTensor/createTensor environment ^Object (long-array [query]))
@@ -965,7 +1025,7 @@
         (map
           (fn [{:keys [id ids options] :as item}]
             (with-open [^OnnxTensor input
-                        (tensor environment [(long-array ids)])
+                        (token-tensor environment ids)
 
                         ^OrtSession$Result outputs
                         (.run session {"input_ids" input})]
@@ -1258,21 +1318,24 @@
                                   {"type" "choice"
                                    "instructions" "Choose one option"
                                    "criteria" {"a" "First" "b" "Second"}})
+                  encode
+                  (partial raw-token-ids tokenizer)
+
                   item
                   (case family
                     :gliner
                     (gliner-sequence-item
-                      tokenizer config (delay (gliner-state-token-ids tokenizer "Decision import validation"))
+                      encode config (delay (gliner-state-token-ids encode "Decision import validation"))
                       probe)
 
                     :decision2
-                    (decision2-sequence-item tokenizer config "Decision import validation" probe)
+                    (decision2-sequence-item encode config "Decision import validation" probe)
 
                     :d3
                     (d3-sequence-item tokenizer config "Decision import validation" probe)
 
-                    (sequence-item tokenizer special config
-                                   (delay (token-ids tokenizer "Decision import validation"))
+                    (sequence-item encode special config
+                                   (delay (token-ids encode "Decision import validation"))
                                    probe))
                   answers (case family
                             :gliner
@@ -1382,19 +1445,24 @@
               #(open-model! model dir)
               (fn [{:keys [family environment session tokenizer special config score-bias
                            temperature]}]
-                (let [items (mapv (case family
+                (let [;; An imported tokenizer can use stochastic encoding, such as BPE dropout.
+                      encode (if (= model-ref (:id model))
+                               (fragment-encoder tokenizer)
+                               (partial raw-token-ids tokenizer))
+                      items (mapv (case family
                                     :gliner
-                                    (let [state-ids (delay (gliner-state-token-ids tokenizer state))]
-                                      #(gliner-sequence-item tokenizer config state-ids %))
+                                    (let [state-ids (delay (gliner-state-token-ids encode state))]
+                                      #(gliner-sequence-item encode config state-ids %))
 
                                     :decision2
-                                    #(decision2-sequence-item tokenizer config state %)
+                                    (let [payload (decision2-payload state)]
+                                      #(decision2-sequence-item encode config payload %))
 
                                     :d3
                                     #(d3-sequence-item tokenizer config state %)
 
-                                    (let [state-ids (delay (token-ids tokenizer (text state)))]
-                                      #(sequence-item tokenizer special config state-ids %)))
+                                    (let [state-ids (delay (token-ids encode (text state)))]
+                                      #(sequence-item encode special config state-ids %)))
                                   items)
                       answers (case family
                                 :gliner

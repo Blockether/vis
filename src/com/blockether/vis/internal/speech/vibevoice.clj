@@ -36,7 +36,7 @@
            [java.lang AutoCloseable]
            [java.nio ByteBuffer ByteOrder FloatBuffer LongBuffer]
            [java.nio.file Files]
-           [java.util HashMap Map Optional]
+           [java.util Map Optional]
            [java.util.concurrent.locks Lock ReentrantReadWriteLock]))
 
 (set! *warn-on-reflection* true)
@@ -148,13 +148,10 @@
          (str prefix "_" kind "_" i))))
 
 (defn- feed
-  ^HashMap [named kv]
-  (let [m (HashMap.)]
-    (doseq [[k v] named]
-      (.put m k v))
-    (doseq [[k v] (map vector (kv-names "past" (quot (count kv) 2)) kv)]
-      (.put m k v))
-    m))
+  [named kv]
+  (if (seq kv)
+    (into named (map vector (kv-names "past" (quot (count kv) 2)) kv))
+    named))
 
 (defn- presents
   [^OrtSession$Result result layers]
@@ -980,8 +977,7 @@
             (holder)
 
             empty-kv
-            (vec (repeatedly (* 2 layers)
-                             #(own! (float-tensor env (float-array 0) [1 heads 0 head-dim]))))
+            (vec (repeat (* 2 layers) (own! (float-tensor env (float-array 0) [1 heads 0 head-dim]))))
 
             no-speech
             (own! (float-tensor env (float-array hidden) [1 1 hidden]))
@@ -1121,18 +1117,18 @@
              #{(id "text_chunk_end") (id "eos")}
 
              slots
-             (holder)
+             (holder)]
 
-             empty-kv
-             (vec (repeatedly (* 2 layers)
-                              #(float-tensor env (float-array 0) [1 heads 0 head-dim])))]
-
-         (with-open [no-speech (float-tensor env (float-array hidden) [1 1 hidden])]
+         (with-open [empty-kv (float-tensor env (float-array 0) [1 heads 0 head-dim])
+                     no-speech (float-tensor env (float-array hidden) [1 1 hidden])]
            (try
              (loop [kv (presents
                          (hold! slots
                                 0
-                                (asr-step bundle (token-ids tokenizer prompt) no-speech empty-kv))
+                                (asr-step bundle
+                                          (token-ids tokenizer prompt)
+                                          no-speech
+                                          (vec (repeat (* 2 layers) empty-kv))))
                          layers)
                     start 0
                     out []]
@@ -1168,21 +1164,22 @@
                              (recur
                                (hold! slots 0 (asr-step bundle [tok] no-speech (presents r layers)))
                                (conj tokens tok)))))
-                       kv (presents
-                            (hold! slots 0 (asr-step bundle [(id "text_chunk_end")] no-speech kv))
-                            layers)
+                       next-start (+ start chunk)
+                       ;; The batch decoder only needs this state when another chunk follows.
+                       kv (when (< next-start n)
+                            (presents
+                              (hold! slots 0 (asr-step bundle [(id "text_chunk_end")] no-speech kv))
+                              layers))
                        done (inc (quot start chunk))]
 
                    (report {:phase :transcribing :progress (min 99 (long (/ (* 100 done) chunks)))})
                    (recur kv
-                          (+ start chunk)
+                          next-start
                           (conj out
                                 {:start (/ start rate)
-                                 :end (/ (min n (+ start chunk)) rate)
+                                 :end (/ (min n next-start) rate)
                                  :text (chunk-text bundle tokens)})))))
-             (finally (close-all! slots)
-                      (doseq [^OnnxTensor t empty-kv]
-                        (.close t))))))))))
+             (finally (close-all! slots)))))))))
 
 (def ^:private markup
   "What the model writes besides speech: speaker labels and bracketed tags such as

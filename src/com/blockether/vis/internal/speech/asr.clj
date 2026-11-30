@@ -141,7 +141,9 @@
         (.. (OfflineModelConfig/builder)
             (setTransducer transducer)
             (setTokens tokens)
-            (setNumThreads (max 1 (.availableProcessors (Runtime/getRuntime))))
+            ;; The encoder, decoder, and joiner each have a thread pool.
+            ;; A full CPU count in each pool slows decoding.
+            (setNumThreads (min 4 (.availableProcessors (Runtime/getRuntime))))
             (setDebug false)
             (setModelType "nemo_transducer")
             build)

@@ -41,7 +41,7 @@
             [com.blockether.vis.internal.speech.voices :as voices])
   (:import [ai.onnxruntime OnnxTensor OrtEnvironment OrtSession OrtSession$Result]
            [java.io File]
-           [java.util Arrays HashMap]))
+           [java.util Arrays]))
 
 (set! *warn-on-reflection* true)
 
@@ -285,7 +285,7 @@
   "Run a graph with one input and return its first output as floats."
   ^floats [^OrtSession session ^OnnxTensor input]
   (with-open [r (vv/run-session session
-                                (doto (HashMap.) (.put (first (input-names session)) input)))]
+                                {(first (input-names session)) input})]
     (vv/floats-of (nth-output r 0))))
 
 (defn- longs-of
@@ -413,13 +413,9 @@
                 mask
                 (vv/long-tensor env (doto (long-array total) (Arrays/fill 1)) [1 total])]
 
-      (let [m (doto (HashMap.)
-                (.put "inputs_embeds" x)
-                (.put "position_ids" pos)
-                (.put "attention_mask" mask))]
-        (doseq [[^String past-name tensor] (map vector past-names kv)]
-          (.put m past-name tensor))
-        (vv/run-session talker m)))))
+      (vv/run-session talker
+                      (into {"inputs_embeds" x "position_ids" pos "attention_mask" mask}
+                            (map vector past-names kv))))))
 
 (defn- draw
   "One token from the scores `v`: the [[top-k]] best, scaled by [[temperature]], then
@@ -533,13 +529,8 @@
 
               r
               (vv/run-session code-predictor
-                              (doto (HashMap.)
-                                (.put "talker_hidden" h)
-                                (.put "code0" c0)
-                                (.put "noise" nz)
-                                (.put "temperature" temp)
-                                (.put "top_k" k)
-                                (.put "top_p" p)))]
+                               {"talker_hidden" h "code0" c0 "noise" nz
+                                "temperature" temp "top_k" k "top_p" p})]
 
     (longs-of (vv/output r "codes"))))
 
@@ -593,10 +584,10 @@
                           head
                           (vv/long-tensor env (long-array [(dec j)]) [1])]
 
-                (let [m (doto (HashMap.) (.put "inputs_embeds" x) (.put "head" head))]
-                  (doseq [[^String past-name tensor] (map vector group-past-names kv)]
-                    (.put m past-name tensor))
-                  (vv/hold! slots 0 (vv/run-session group-step m))))
+                (vv/hold! slots 0
+                          (vv/run-session group-step
+                                          (into {"inputs_embeds" x "head" head}
+                                                (map vector group-past-names kv)))))
 
               logits
               (vv/floats-of (nth-output r 0))
@@ -618,7 +609,7 @@
 
                      (with-open [e (vv/run-session
                                      group-embed
-                                     (doto (HashMap.) (.put "codes" c) (.put "group" g)))]
+                                     {"codes" c "group" g})]
                        (vv/floats-of (nth-output e 0))))
                    (mapv #(nth-output r %) (range 1 (inc (count group-past-names))))))))
       (finally (vv/close-all! slots)
@@ -720,7 +711,7 @@
           (doseq [i (range from end)]
             (System/arraycopy ^longs (nth frames i) 0 flat (* (- (long i) from) width) width))
           (with-open [codes (vv/long-tensor env flat [1 (- end from) width])
-                      r (vv/run-session decoder (doto (HashMap.) (.put "codes" codes)))]
+                      r (vv/run-session decoder {"codes" codes})]
 
             (let [audio (vv/floats-of (vv/output r "audio"))
                   skip (* (- start from) frame-samples)
@@ -778,7 +769,7 @@
                 _ (System/arraycopy samples start window 0 (min (long encoder-window) (- n start)))
                 codes (with-open [x (vv/float-tensor env window [1 1 encoder-window])
                                   r (vv/run-session audio-encoder
-                                                    (doto (HashMap.) (.put "audio" x)))]
+                                                    {"audio" x})]
 
                         (longs-of (nth-output r 0)))
                 keep (min stride (- total first-frame))]

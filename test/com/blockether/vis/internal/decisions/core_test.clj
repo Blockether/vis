@@ -125,9 +125,10 @@
 
 (defn- gliner-item
   [tokenizer config state item]
-  (#'decisions/gliner-sequence-item tokenizer config
-                                    (delay (#'decisions/gliner-state-token-ids tokenizer state))
-                                    item))
+  (let [encode (#'decisions/fragment-encoder tokenizer)]
+    (#'decisions/gliner-sequence-item encode config
+                                      (delay (#'decisions/gliner-state-token-ids encode state))
+                                      item)))
 
 (defdescribe
   gliner-input-budget
@@ -421,7 +422,7 @@
                        (expect
                          (= (vec (.getIds
                                    (.encode tokenizer (str/replace text "[MASK]" " ") false false)))
-                            (#'decisions/token-ids tokenizer text))))))))
+                            (#'decisions/token-ids (partial #'decisions/raw-token-ids tokenizer) text))))))))
 
 (defdescribe
   local-fp32-parity-across-all-typed-heads
@@ -651,7 +652,7 @@
                                               (swap! seen conj value)
                                               [(count value)])]
         (let [item (#'decisions/decision2-sequence-item
-                    nil
+                    (partial #'decisions/raw-token-ids nil)
                     {"max_input_tokens" 4096}
                     (array-map "transfer" "pending" "requested_by" "account owner")
                     (decision2-item {"type" "noul"
@@ -673,7 +674,7 @@
         (let [item (assoc (decision2-item
                             {"type" "choice" "instructions" "Pick." "criteria" ["a" "b"]})
                      :id "private-question")
-              encode #(#'decisions/decision2-sequence-item nil {"max_input_tokens" %} "state" item)
+              encode #(#'decisions/decision2-sequence-item (partial #'decisions/raw-token-ids nil) {"max_input_tokens" %} "state" item)
               size (count (:ids (encode 4096)))
               error (try (encode (dec size)) (catch clojure.lang.ExceptionInfo e e))]
 
@@ -687,7 +688,7 @@
                                               (if (str/includes? value "<option>") [] [1]))]
         (expect (= :decisions/invalid-request
                    (error-type #(#'decisions/decision2-sequence-item
-                                  nil
+                                  (partial #'decisions/raw-token-ids nil)
                                   {"max_input_tokens" 4096}
                                   "state"
                                   (decision2-item {"type" "noul" "instructions" "Holds?"}))))))))
@@ -853,7 +854,7 @@
 
               (doseq [[state definition token-sha markers expected] cases]
                 (let [item (#'decisions/decision2-sequence-item
-                            tokenizer
+                            (partial #'decisions/raw-token-ids tokenizer)
                             {"max_input_tokens" 4096}
                             state
                             (decision2-item definition))
