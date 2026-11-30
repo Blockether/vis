@@ -229,7 +229,7 @@
                                         {:type :decisions/invalid-bundle}))))])))))
 
 (defn- sequence-item
-  [^HuggingFaceTokenizer tokenizer special config state question]
+  [^HuggingFaceTokenizer tokenizer special config state-ids question]
   (let [max-len
         (long (get config "max_len" 512))
 
@@ -275,11 +275,8 @@
         room
         (max 0 (- max-len (count prefix) 1))
 
-        state-ids
-        (take room (token-ids tokenizer (if (string? state) state (python-json state))))
-
         ids
-        (vec (take max-len (concat prefix state-ids [(get special "[SEP]")])))]
+        (vec (take max-len (concat prefix (take room @state-ids) [(get special "[SEP]")])))]
 
     (when-not (= (count markers)
                  (count (filter #(< % max-len) markers))
@@ -297,9 +294,15 @@
   "Padded attention cells in one GLiNER run: one longest question, or 16 of 512 tokens."
   (* 2048 2048))
 
+(defn- gliner-state-token-ids
+  [tokenizer state]
+  (let [value (text state)
+        value (if (some #(str/ends-with? value %) ["." "!" "?"]) value (str value "."))]
+    (into [] (mapcat #(raw-token-ids tokenizer %)) (gliner-words value))))
+
 (defn- gliner-sequence-item
   "Preserve upstream structural label positions, including labels containing marker text."
-  [^HuggingFaceTokenizer tokenizer config state item]
+  [^HuggingFaceTokenizer tokenizer config state-ids item]
   (let [choices
         (map second (:options item))
 
@@ -319,21 +322,11 @@
         [["(" false] ["[P]" false] ["action" false] ["(" false] ["[L]" true] ["act" false]
          ["[L]" true] ["escalate" false] [")" false] [")" false]]
 
-        value
-        (if (string? state) state (python-json state))
-
-        value
-        (if (some #(str/ends-with? value %) ["." "!" "?"]) value (str value "."))
-
-        words
-        (gliner-words value)
-
         tokens
         (concat decision
                 [["[SEP_STRUCT]" false]]
                 action
-                [["[SEP_TEXT]" false]]
-                (map #(vector % false) words))
+                [["[SEP_TEXT]" false]])
 
         [ids markers]
         (reduce (fn [[ids markers] [token label?]]
@@ -342,7 +335,10 @@
                       (invalid! "GLiNER classifier marker produced no token"))
                     [(into ids subwords) (if label? (conj markers (count ids)) markers)]))
                 [[] []]
-                tokens)]
+                tokens)
+
+        ids
+        (into ids @state-ids)]
 
     (let [input-tokens
           (count ids)
@@ -1265,7 +1261,9 @@
                   item
                   (case family
                     :gliner
-                    (gliner-sequence-item tokenizer config "Decision import validation" probe)
+                    (gliner-sequence-item
+                      tokenizer config (delay (gliner-state-token-ids tokenizer "Decision import validation"))
+                      probe)
 
                     :decision2
                     (decision2-sequence-item tokenizer config "Decision import validation" probe)
@@ -1273,7 +1271,9 @@
                     :d3
                     (d3-sequence-item tokenizer config "Decision import validation" probe)
 
-                    (sequence-item tokenizer special config "Decision import validation" probe))
+                    (sequence-item tokenizer special config
+                                   (delay (token-ids tokenizer "Decision import validation"))
+                                   probe))
                   answers (case family
                             :gliner
                             (:answers (run-gliner-batch environment session [item] special))
@@ -1384,7 +1384,8 @@
                            temperature]}]
                 (let [items (mapv (case family
                                     :gliner
-                                    #(gliner-sequence-item tokenizer config state %)
+                                    (let [state-ids (delay (gliner-state-token-ids tokenizer state))]
+                                      #(gliner-sequence-item tokenizer config state-ids %))
 
                                     :decision2
                                     #(decision2-sequence-item tokenizer config state %)
@@ -1392,7 +1393,8 @@
                                     :d3
                                     #(d3-sequence-item tokenizer config state %)
 
-                                    #(sequence-item tokenizer special config state %))
+                                    (let [state-ids (delay (token-ids tokenizer (text state)))]
+                                      #(sequence-item tokenizer special config state-ids %)))
                                   items)
                       answers (case family
                                 :gliner

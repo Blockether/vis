@@ -84,6 +84,52 @@
                 nil)})
 
 (defdescribe
+  request-state-token-budget
+  (it "encodes the shared state once per request and keeps each question's input"
+      (doseq [[model family state-token]
+              [["laya-typed-decisions" :laya "SharedState?"]
+               ["gliner2.5-small" :gliner "sharedstate"]]]
+        (let [calls (atom 0)
+              state "SharedState?"
+              config {"max_len" 15 "head_max_len" 24 "max_position_embeddings" 64}
+              special {"[CLS]" 1 "[SEP]" 2 "[MASK]" 3}
+              questions (array-map "short" {"type" "noul"
+                                            "instructions" "Choose."
+                                            "criteria" {"false" "no" "true" "yes"}}
+                                   "long" {"type" "choice"
+                                           "instructions" "Choose."
+                                           "criteria" ["a b c d e" "a b c d e f g h"]})
+              feeds (fn [_ _ items _ & _]
+                      (into {} (map (juxt :id #(select-keys % [:ids :markers]))) items))]
+          (with-redefs-fn
+            {#'assets/installed? (constantly true)
+             #'cache/with-resident! (fn [_ _ _ f] (f {:family family :special special :config config}))
+             #'decisions/raw-token-ids (fn [_ value]
+                                         (if (= state-token value)
+                                           (do (swap! calls inc) [99 98])
+                                           (vec (repeat (count (str/split (str/trim value) #"\s+")) 10))))
+             #'decisions/run-batch feeds
+             #'decisions/run-gliner-batch (fn [& args] {:answers (apply feeds args)})}
+            (fn []
+              (let [request {"model" model "state" state "questions" questions}
+                    together (get (decisions/infer! request) "answers")]
+                (expect (= 1 @calls) model)
+                (doseq [[id question] questions]
+                  (expect (= (get together id)
+                             (get-in (decisions/infer! (assoc request "questions" {id question}))
+                                     ["answers" id]))))
+                (expect (= 3 @calls) model)
+                (expect (some #{99} (get-in together ["short" :ids])))
+                (expect (= (= family :gliner)
+                           (boolean (some #{99} (get-in together ["long" :ids]))))))))))))
+
+(defn- gliner-item
+  [tokenizer config state item]
+  (#'decisions/gliner-sequence-item tokenizer config
+                                    (delay (#'decisions/gliner-state-token-ids tokenizer state))
+                                    item))
+
+(defdescribe
   gliner-input-budget
   ;; #295: count the full per-question sequence, not characters or state alone.
   (it "accepts the exact token limit and reports the count above it"
@@ -95,9 +141,9 @@
                     :options [["low" "low"] ["high" "high"]]}
               state (str "Example task: " (apply str (repeat 250 "alpha beta gamma ")))
               encoded
-              (#'decisions/gliner-sequence-item nil {"max_position_embeddings" 2048} state item)
+              (gliner-item nil {"max_position_embeddings" 2048} state item)
               size (count (:ids encoded))
-              error (try (#'decisions/gliner-sequence-item
+              error (try (gliner-item
                           nil
                           {"max_position_embeddings" (dec size)}
                           state
@@ -106,7 +152,7 @@
 
           (expect
             (= encoded
-               (#'decisions/gliner-sequence-item nil {"max_position_embeddings" size} state item)))
+               (gliner-item nil {"max_position_embeddings" size} state item)))
           (expect
             (= {:type :decisions/input-too-long :input-tokens size :max-input-tokens (dec size)}
                (ex-data error)))
@@ -119,7 +165,7 @@
                     :instruction "Select."
                     :options [["low" "low"] ["high" "high"]]}
               state "alpha"
-              size (count (:ids (#'decisions/gliner-sequence-item
+              size (count (:ids (gliner-item
                                  nil
                                  {"max_position_embeddings" 512}
                                  state
@@ -127,12 +173,12 @@
 
           (doseq [expanded [(assoc item :instruction "Select a label.")
                             (assoc item :options [["low" "low urgency"] ["high" "high"]])]]
-            (let [expected (count (:ids (#'decisions/gliner-sequence-item
+            (let [expected (count (:ids (gliner-item
                                          nil
                                          {"max_position_embeddings" 512}
                                          state
                                          expanded)))
-                  error (try (#'decisions/gliner-sequence-item
+                  error (try (gliner-item
                               nil
                               {"max_position_embeddings" size}
                               state
@@ -230,7 +276,7 @@
               (decisions/validate-runtime! model (io/file dir))
               (let [items (mapv (fn [example]
                                   (let [q (get example "question")]
-                                    (#'decisions/gliner-sequence-item
+                                    (gliner-item
                                      (:tokenizer loaded)
                                      (:config loaded)
                                      (get example "state")
@@ -296,7 +342,7 @@
                       "noul"
                       (expect (<= 0.0 (double (get result "noul")) 1.0) (str model-id " / " id)))))
                 (expect (= :decisions/input-too-long
-                           (:type (ex-data (try (#'decisions/gliner-sequence-item
+                           (:type (ex-data (try (gliner-item
                                                  (:tokenizer loaded)
                                                  (:config loaded)
                                                  (apply str (repeat 2500 "billing "))
