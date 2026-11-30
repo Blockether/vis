@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.1] - 2026-11-30
+
+The v0.8.0 tag has no published release. Its native binary failed the SDK file calls. Use v0.8.1.
+
+### Fixed
+
+- Gateway: the native binary runs the SDK file calls (`fs.read`, `fs.write` and others) of scripts. Before, these calls failed with `SDK request refused`, because the native build did not resolve some Java methods. The build now reports each unresolved method in every namespace.
+- Sessions: a fork keeps the settings and the routing lock of its source session.
+- Sign-in: the OAuth browser page shows the result of the sign-in.
+- TUI: provider IDs show as you wrote them.
+
+### Changed
+
+- Sessions: `read_session` and the stored tool calls keep less Activity data, so large sessions load faster.
+
 ## [v0.8.0] - 2026-11-30
 
 ### Changed
