@@ -4,6 +4,8 @@ Set VIS_TEST_LOCAL_COMMAND to the engine argv. No gateway discovery, existing
 sessions, remote models or user configuration are used. Only the model is a double.
 """
 
+import asyncio
+import inspect
 import json
 import os
 import shutil
@@ -11,11 +13,22 @@ import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 
 import pytest
-from blockether.vis import Client, Council, Session, View, errors, hitl
+from blockether import vis
+from blockether.vis import (
+    AsyncClient,
+    Client,
+    Council,
+    Session,
+    View,
+    aio,
+    errors,
+    hitl,
+    ui,
+)
 from blockether.vis.types import Event
 from sdk_fixture import PROVIDER_EXTENSION as PROVIDER_EXTENSION
 from sdk_fixture import engine_command, real_client, write_config
@@ -1022,10 +1035,6 @@ def test_real_council_managed_child_wakes_once(tmp_path, monkeypatch, transport)
 def test_real_gateway_watch_keeps_patch_before_close(
     tmp_path, monkeypatch, engines, flavor
 ):
-    import asyncio
-
-    from blockether.vis import AsyncClient, aio, ui
-
     with sdk_fixture(tmp_path, monkeypatch, "http", engines=engines) as (
         client,
         work,
@@ -1070,3 +1079,233 @@ def test_real_gateway_watch_keeps_patch_before_close(
             asyncio.run(exercise())
         finally:
             session.delete()
+
+
+async def _script_shell(api, call):
+    shell = await call(api.Shell, 'read word; printf "result:%s" "$word"', stdin="tty")
+    try:
+        await call(shell.type, "fixture\n")
+        result = await call(shell.wait, timeout=10)
+        assert result.exit == 0
+        assert "result:fixture" in (await call(shell.logs, 0))["out"]
+    finally:
+        if await call(shell.poll) is None:
+            await call(shell.stop)
+
+    shell = await call(api.Shell, "read word", stdin="tty")
+    await call(shell.stop)
+    async with asyncio.timeout(10):
+        while (result := await call(shell.poll)) is None:
+            await asyncio.sleep(0.02)
+    assert result["status"] == "stopped"
+
+
+async def _script_fs(api, call):
+    source, copy, target = (Path("files") / name for name in ("one", "two", "three"))
+    assert await call(api.fs.mkdir, source.parent)
+    assert await call(api.fs.write, source, b"first\n") == 6
+    assert await call(api.fs.read, source) == b"first\n"
+    assert await call(api.fs.read_text, source) == "first\n"
+    assert await call(api.fs.exists, source)
+    info = await call(api.fs.stat, source)
+    assert (info["kind"], info["size"]) == ("file", 6)
+    assert await call(api.fs.copy, source, copy) == 6
+    await call(api.fs.move, copy, target)
+    assert sorted(await call(api.fs.list, source.parent)) == ["one", "three"]
+    assert await call(api.fs.read, target) == b"first\n"
+    assert await call(api.fs.remove, target)
+    assert not await call(api.fs.exists, target)
+
+
+async def _script_state(api, call):
+    state = api.state
+    await call(state.set, "one", {"n": 1})
+    assert await call(state.get, "one") == {"n": 1}
+    await call(state.update, {"one": 2, "two": None, "three": False})
+    assert set(await call(state.keys)) == {"one", "two", "three"}
+    assert dict(await call(state.items)) == {"one": 2, "two": None, "three": False}
+    assert await call(state.pop, "two", "missing") is None
+    assert await call(state.pop, "two", "missing") == "missing"
+    await call(state.delete, "one")
+    assert await call(state.get, "one", "missing") == "missing"
+    await call(state.clear)
+    assert await call(state.items) == []
+
+
+async def _script_input(api, call, pending, reply):
+    async def answer_request():
+        async with asyncio.timeout(10):
+            while not (requests := await pending()):
+                await asyncio.sleep(0.02)
+        [request] = requests
+        assert request.title == "Read input"
+        assert (await reply(request, {"value": "fixture-value"}))["is_accepted"]
+        return request.id
+
+    async with asyncio.TaskGroup() as tasks:
+        ask = tasks.create_task(
+            call(api.hitl.ask, "Read input", ui.password("value"), timeout=15)
+        )
+        request = tasks.create_task(answer_request())
+    answer = ask.result()
+    assert answer and answer.request_id == request.result()
+    timeout = await call(api.hitl.ask, "No reply", ui.plaintext("value"), timeout=0.2)
+    assert not timeout and timeout.reason == "timeout"
+    assert await call(api.hitl.pending) == []
+    return answer["value"]
+
+
+async def _script_secrets(api, call, handle, work):
+    value = await call(api.secrets.reveal, handle)
+    assert value == "fixture-value"
+    private = work / "private.txt"
+    await call(api.secrets.write_file, private, value)
+    assert private.read_text() == value
+    assert private.stat().st_mode & 0o777 == 0o600
+    assert await call(api.secrets.forget, handle)
+    assert await call(api.secrets.reveal, handle) is None
+
+
+async def _script_notify(api, call, session, flavor, transport):
+    async def notices(stream):
+        seen = {}
+        for _ in range(30):
+            event = await call(next if flavor == "sync" else anext, stream)
+            if event.type == "notification":
+                seen[event.data["text"]] = event.data["level"]
+                if len(seen) == 4:
+                    return seen
+        pytest.fail("Missing script notifications")
+
+    levels = ("info", "success", "warn", "error")
+    for level in levels:
+        await call(getattr(api.notify, level), f"SDK {level}")
+    # The gateway sends held notices to the next live listener, not the replay log.
+    if transport == "http":
+        stream = session.events(reconnects=0, idle_timeout=5)
+        try:
+            assert await notices(stream) == {f"SDK {level}": level for level in levels}
+        finally:
+            await call(stream.close if flavor == "sync" else stream.aclose)
+
+
+async def _script_events(api, call, flavor):
+    stream = api.events.subscribe("fixture.*")
+    read = asyncio.create_task(call(next if flavor == "sync" else anext, stream))
+    try:
+        async with asyncio.timeout(10):
+            # The first read starts delivery. Publish until the reader is live.
+            while not await call(api.events.publish, "fixture.changed", {"n": 1}):
+                await asyncio.sleep(0.02)
+            signal = await read
+            assert (signal.topic, signal.data, signal.scope) == (
+                "fixture.changed",
+                {"n": 1},
+                "session",
+            )
+    finally:
+        if not read.done():
+            # A live reader can still return after a failed assertion.
+            await call(api.events.publish, "fixture.changed")
+            await asyncio.wait_for(read, timeout=5)
+        await call(stream.close if flavor == "sync" else stream.aclose)
+
+
+async def _script_view(api, call):
+    view = await call(api.View.open, "Script view", ui.status("sdk", "Ready"))
+    try:
+        assert view.id in {row.id for row in await call(api.View.list)}
+    finally:
+        await call(view.close)
+    assert view.id not in {row.id for row in await call(api.View.list)}
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+@pytest.mark.parametrize("flavor", ["sync", "async"])
+def test_real_script_sdk_families(tmp_path, monkeypatch, transport, flavor, engines):
+    @asynccontextmanager
+    async def bind(client, session):
+        if flavor == "sync":
+            with client.bind(session=session):
+                yield
+        else:
+            async with client.bind(session=session):
+                yield
+
+    async def exercise(client, work, reply_client):
+        async def call(fn, *args, **kwargs):
+            if flavor == "async":
+                result = fn(*args, **kwargs)
+                return await result if inspect.iscoroutine(result) else result
+            return await asyncio.to_thread(fn, *args, **kwargs)
+
+        api = aio if flavor == "async" else vis
+        session = await call(api.Session.create, root=str(work))
+
+        async def pending():
+            if reply_client is None:
+                # This process is private; a second task shares its pipe.
+                return await call(api.hitl.pending)
+            with reply_client.bind(session=session.id):
+                return await asyncio.to_thread(hitl.pending)
+
+        async def reply(request, values):
+            if reply_client is None:
+                return await call(request.reply, values)
+            with reply_client.bind(session=session.id):
+                return await asyncio.to_thread(request.reply, values)
+
+        try:
+            async with bind(client, session):
+                await _script_shell(api, call)
+                await _script_fs(api, call)
+                await _script_state(api, call)
+                handle = await _script_input(api, call, pending, reply)
+                await _script_secrets(api, call, handle, work)
+                await _script_events(api, call, flavor)
+                await _script_notify(api, call, session, flavor, transport)
+                await _script_view(api, call)
+        finally:
+            await call(session.delete)
+
+    if flavor == "async" and transport == "stdio":
+
+        async def private_engine(command, work):
+            async with AsyncClient.stdio(
+                executable=command, root=work, startup_timeout=180
+            ) as client:
+                await exercise(client, work, None)
+
+        with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
+            _,
+            work,
+            _,
+        ):
+            command = engine_command(monkeypatch, Path(os.environ["HOME"]))
+            asyncio.run(private_engine(command, work))
+        return
+
+    with sdk_fixture(tmp_path, monkeypatch, transport, engines=engines) as (
+        client,
+        work,
+        _,
+    ):
+        if transport == "stdio":
+            asyncio.run(exercise(client, work, None))
+            return
+        url = client._backend._url
+        if flavor == "sync":
+            with (
+                Client.gateway(url, token="sdk-fixture-token") as responder,
+                client.bind(),
+            ):
+                asyncio.run(exercise(client, work, responder))
+        else:
+
+            async def async_gateway():
+                async with AsyncClient.gateway(
+                    url, token="sdk-fixture-token"
+                ) as async_client:
+                    await exercise(async_client, work, client)
+
+            asyncio.run(async_gateway())

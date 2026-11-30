@@ -5976,8 +5976,9 @@
         "nodes": {
           "type": "array",
           "items": {
-            "$ref": "view.json#/$defs/form_component"
-          }
+            "type": "object"
+          },
+          "minItems": 1
         },
         "submit_label": {
           "$ref": "common.json#/$defs/non_blank_string"
