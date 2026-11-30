@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-11-30
+
+### Changed
+
+- Python SDK (breaking change): one Python API serves extensions, scripts and programs. `from blockether import vis` gives `Client` and `AsyncClient` with the same operations and results. `Client.gateway()`, `Client.local()` and `Client.stdio()` replace `GatewayClient`, `HttpLocalEngineClient` and `StdioEngineClient`. `blockether.vis.aio` has the async form of each operation. The old `blockether.vis.engine` package and the `blockether.vis.extension` module are removed. An extension makes a `vis.Extension(...)` object.
+- Python SDK (breaking change): new names. `notice` is `notify`, `bus` is `events`, `ctx` is `context` and `views` is `hitl` and `ui`. `context.workspace_root` replaces `ctx.workspace.root`. One `vis.Shell` class replaces the shell futures: `vis.Shell("command")` starts a command. Extensions log with `logging.getLogger`, not `vis.log`. `x-vis-sdk.legacy` in `sdk.json` maps each v0.7 name to its v0.8 name.
+- Python SDK: `Session.read`, `Session.update`, and `Session.assign_group` return typed session handles. `Shell.logs(offset=...)` returns a log page. In async code, await the log reader on an async shell result. Use `InputRequest.cancel()` to close a form without values. Use `Attachment.filename` for the file name and the flat preset functions in `sounds`.
+- Python SDK: `AsyncClient.stdio()` sends many requests at the same time on one pipe. When you cancel a request or close a stream, the engine continues to run and the client stays usable. `aio.context.run_in_thread` is awaitable and does not stop the event loop.
+- Gateway: scripts can use `fs`, `state`, `secrets`, `notify`, `events`, `hitl.ask`, and `View.open` through new gateway routes. `secrets.write_file` writes to the caller's machine.
+- Extensions: these versions require `vis-agent` 0.8.0: `vis-lang-interface` 5.0.0, `vis-lang-python` 2.0.0, `vis-lang-clojure` 2.0.0, `vis-lang-javascript` 0.3.0, `vis-spel` 0.2.0, `vis-decisions` 0.7.0, `vis-optmem` 0.8.0, `vis-graphify` 0.19.0, `vis-reel` 0.2.0 and `vis-podcaster` 0.4.0. An extension that uses the v0.7 API does not load. Update it, or keep Vis 0.7.3.
+
 ## [v0.7.3] - 2026-11-30
 
 ### Fixed
