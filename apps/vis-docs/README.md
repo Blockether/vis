@@ -31,13 +31,10 @@ an SDK runtime dependency. The generated HTML and search index are published at
 [/python-sdk-api/](https://vis.blockether.com/python-sdk-api/). They follow `main`,
 so the reference can include APIs not yet released on PyPI.
 
-`python-api.mjs` documents public modules, including the engine's re-exported API,
-and excludes private implementation modules. The template in `pdoc/` generates
-module and class/member indexes from pdoc's public API inventory and uses the manual's
-typography. Public methods inherited from private SDK bases are rendered on the public
-class, rather than silently omitted. Experimental APIs are omitted from pages,
-navigation and search by the template's `is_public` macro. pdoc owns signatures
-and cross-references.
+The build uses the public exports of `blockether.vis` to select the reference pages.
+The `blockether.vis.aio` page shows async entity methods. Use the sync module pages
+for operation parameters and return values. The template in `pdoc/` uses pdoc to
+build the module and symbol indexes. Public classes show methods from private bases.
 
 Inline CSS and JavaScript are extracted into content-addressed assets to preserve
 the site's Content Security Policy. No engine, gateway or model call is needed.

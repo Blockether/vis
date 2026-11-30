@@ -48,7 +48,7 @@ export async function verifyDeployment(hostname) {
         ['/', 'class="center-link" href="/extensions/"'],
         ['/extending.html', 'Extending Vis'],
         ['/extensions/', 'id="catalog-data"'],
-        ['/python-sdk-api/blockether/vis/engine.html', 'id="Agent"'],
+        ['/python-sdk-api/blockether/vis.html', 'id="Client"'],
         ['/python-sdk-api/search.js', 'pdocSearch'],
         ['/assets/theme.css', ':root'],
         ['/assets/prism.min.js', 'Prism'],
@@ -106,7 +106,7 @@ export async function verifyDeployment(hostname) {
       await verifyHTTPS(origin, [
         '/',
         '/extensions/',
-        '/python-sdk-api/blockether/vis/engine.html',
+        '/python-sdk-api/blockether/vis.html',
         '/assets/theme.css',
         '/api/extensions',
         '/extensions/a%2Fb?check=1&value=x%2Fy',

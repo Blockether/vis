@@ -430,7 +430,7 @@ test.each([
     'Description',
   ],
   ['missing Python requirement', 'manifest', 'requires-python = ">=3.12"', 'requires-python'],
-  ['missing SDK dependency', 'manifest', 'dependencies = ["vis-agent>=0.1.45"]', 'dependencies'],
+  ['missing SDK dependency', 'manifest', /^dependencies\s*=.*$/m, 'dependencies'],
   ['invalid category', 'append', 'category = "other"', 'category'],
   ['source paths are not an array', 'append', 'source_paths = false', 'source_paths'],
   ['skills are not an array', 'append', 'skills = false', 'skills'],
@@ -471,10 +471,11 @@ test.each([
 ])(
   'both review steps reject %s without saving a submission',
   async (_name, kind, value, message) => {
-    if (kind === 'manifest')
-      fixture.controls.manifest =
-        value === '[project' ? value : fixture.controls.manifest.replace(value, '');
-    else if (kind === 'append')
+    if (kind === 'manifest') {
+      const original = fixture.controls.manifest;
+      fixture.controls.manifest = value === '[project' ? value : original.replace(value, '');
+      expect(fixture.controls.manifest).not.toBe(original);
+    } else if (kind === 'append')
       fixture.controls.manifest = fixture.controls.manifest.replace(
         'category = "tools"',
         value.startsWith('category') ? value : 'category = "tools"\n' + value,

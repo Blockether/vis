@@ -1,7 +1,5 @@
 import { expect, test } from 'vitest';
-import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const directory = 'dist/python-sdk-api/';
@@ -96,77 +94,36 @@ test.each([false, true])('symbol labels stay beside native chevrons (touch: %s)'
   }
 });
 
-test('inherited public methods link to one definition instead of repeating it', () => {
-  const dom = page('blockether/vis/engine.html');
+test('an inherited public field links to its definition', () => {
+  const dom = page('blockether/vis/types.html');
   try {
     const document = dom.window.document;
-    const description = 'create, handle, list, inspect and restore sessions.';
-    expect(document.getElementById('EngineClient.sessions').textContent).toContain(description);
-    for (const name of ['GatewayClient', 'StdioEngineClient', 'HttpLocalEngineClient']) {
-      const member = document.getElementById(name + '.sessions');
-      expect(member.querySelector('a[href="#EngineClient.sessions"]')).not.toBeNull();
-      expect(member.textContent).not.toContain(description);
-      expect(member.querySelector('.attr')).toBeNull();
-    }
-    for (const name of ['Events', 'JobEvents']) {
-      expect(
-        document.getElementById(name + '.close').querySelector('.docstring').textContent,
-      ).toContain('Release this event subscription');
-    }
+    expect(document.getElementById('FieldSpec.name').querySelector('.attr')).not.toBeNull();
+    const member = document.getElementById('ParameterSpec.name');
+    expect(member.querySelector('a[href="#FieldSpec.name"]')).not.toBeNull();
+    expect(member.querySelector('.attr')).toBeNull();
   } finally {
     dom.window.close();
   }
 });
 
-test('public engine methods remain documented when their implementation base is private', () => {
-  const methods = JSON.parse(
-    execFileSync(
-      process.env.PYTHON || 'python3',
-      [
-        '-c',
-        `
-import inspect, json
-import blockether.vis.engine as engine
-methods = []
-for name in engine.__all__:
-    cls = getattr(engine, name)
-    if inspect.isclass(cls):
-        for method, value in inspect.getmembers(cls):
-            if (not method.startswith('_')
-                    and (inspect.isfunction(value) or inspect.ismethod(value))
-                    and value.__module__.startswith('blockether.vis')):
-                methods.append(name + '.' + method)
-print(json.dumps(methods))
-`,
-      ],
-      {
-        env: {
-          ...process.env,
-          PYTHONPATH: fileURLToPath(new URL('../../packages/vis-agent/src/', import.meta.url)),
-        },
-        encoding: 'utf8',
-      },
-    ),
-  );
-  const dom = page('blockether/vis/engine.html');
+test('public client factories inherited from a private base keep their documentation', () => {
+  const dom = page('blockether/vis.html');
   try {
-    const document = dom.window.document;
-    expect(methods).toContain('Events.close');
-    expect(methods).toContain('Sessions.create');
-    const experimental =
-      /^Subagent(?:Record|Task)?\.|^Council\.(?:spawn|run|wait|cancel|resume|extend|deny|answer|grant|route|wake|timeline)$/;
-    for (const name of methods.filter((name) => !experimental.test(name)))
-      expect(document.getElementById(name), name).not.toBeNull();
-    for (const name of ['Events.close', 'Sessions.create', 'SessionViews.attach'])
-      expect(document.getElementById(name).querySelector('.docstring'), name).not.toBeNull();
+    for (const client of ['Client', 'AsyncClient'])
+      for (const method of ['gateway', 'local', 'stdio']) {
+        const name = client + '.' + method;
+        const member = dom.window.document.getElementById(name);
+        expect(member?.querySelector('.docstring'), name).not.toBeNull();
+      }
   } finally {
     dom.window.close();
   }
 });
 
 function interactivePage(fragment = '', compact = false) {
-  const dom = page('blockether/vis/engine.html', {
-    url: 'https://vis.blockether.com/python-sdk-api/blockether/vis/engine.html' + fragment,
+  const dom = page('blockether/vis.html', {
+    url: 'https://vis.blockether.com/python-sdk-api/blockether/vis.html' + fragment,
     runScripts: 'outside-only',
   });
   const media = new dom.window.EventTarget();
@@ -195,17 +152,17 @@ test('compact navigation closes after choosing a link and reopens on a wide view
 });
 
 test('deep links reveal inherited documentation on load and hash changes', () => {
-  const { dom } = interactivePage('#GatewayClient.sessions', true);
+  const { dom } = interactivePage('#Client.gateway', true);
   try {
     const document = dom.window.document;
     const errors = [];
     dom.window.addEventListener('error', (event) => errors.push(event.message));
-    const target = document.getElementById('GatewayClient.sessions');
+    const target = document.getElementById('Client.gateway');
     expect(target.closest('.api-inherited').open).toBe(true);
-    expect(document.getElementById('Events.close').closest('.api-inherited').open).toBe(false);
-    dom.window.history.replaceState(null, '', '#Events.close');
+    expect(document.getElementById('AsyncClient.stdio').closest('.api-inherited').open).toBe(false);
+    dom.window.history.replaceState(null, '', '#AsyncClient.stdio');
     dom.window.dispatchEvent(new dom.window.HashChangeEvent('hashchange'));
-    expect(document.getElementById('Events.close').closest('.api-inherited').open).toBe(true);
+    expect(document.getElementById('AsyncClient.stdio').closest('.api-inherited').open).toBe(true);
     for (const hash of ['#missing-member', '#%invalid']) {
       dom.window.history.replaceState(null, '', hash);
       expect(() =>
@@ -219,7 +176,7 @@ test('deep links reveal inherited documentation on load and hash changes', () =>
 });
 
 test('view decoding inherited from private SDK bases remains available on each record', () => {
-  const dom = page('blockether/vis/engine.html');
+  const dom = page('blockether/vis/types.html');
   try {
     for (const name of ['InputViewRecord', 'LiveViewRecord', 'LivePatch', 'LiveResult', 'ViewSnapshot']) {
       for (const method of ['from_wire', 'to_wire']) {
@@ -262,7 +219,7 @@ test('SDK search has room around its text and readable placeholder and focus sta
 });
 
 test('module names wrap within reference headings and navigation', () => {
-  const dom = page('blockether/vis/extension_package.html');
+  const dom = page('blockether/vis/testing.html');
   try {
     const document = dom.window.document;
     loadStyles(document);

@@ -158,7 +158,7 @@ test('the manifest points to the transparent app icons with matching sizes', () 
 test('docs, SDK and catalog pages replace every cached icon URL, including the touch icon', () => {
   for (const html of [
     read('rationale.html'),
-    read('python-sdk-api/blockether/vis/engine.html'),
+    read('python-sdk-api/blockether/vis.html'),
     renderPage({ items }),
     renderPage({ items, item: items[0] }),
   ]) {

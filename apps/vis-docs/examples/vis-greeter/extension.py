@@ -1,16 +1,9 @@
-import blockether.vis.extension as vis
+from blockether.vis import Extension
+
+ext = Extension("vis-greeter", description="Small greeting tools for Vis.", alias="greeter")
 
 
+@ext.tool
 def greet(name: str) -> str:
     """Return a greeting for a name."""
     return f"Hello, {name}!"
-
-
-vis.extension.register(
-    vis.Extension(
-        name="vis-greeter",
-        description="Small greeting tools for Vis.",
-        alias="greeter",
-        symbols=[vis.Symbol(greet)],
-    )
-)

@@ -1,6 +1,6 @@
 # Greeting tools
 
-A small, runnable Extension Center example. It registers `greeter.greet(name)`.
+A small, runnable Extension Center example. It declares `greeter.greet(name)` with `@ext.tool`. Use Vis 0.8.0 or newer.
 
 From the Vis repository root, install this monorepo project:
 
@@ -14,7 +14,7 @@ example to a repository root, leave the folder empty. The catalog links to GitHu
 no separate package upload is needed.
 
 After installation, start Vis or use `/reload`. Ask the agent to call
-`greeter.greet("Ada")`; the result is `Hello, Ada!`.
+`greeter.greet("Ada")`. The result is `Hello, Ada!`.
 
 The package has no dependencies beyond the Vis SDK. Review `extension.py` before
 installing. Editing a linked source checkout takes effect after `/reload`.

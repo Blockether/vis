@@ -38,19 +38,27 @@ test('the reference build uses pdoc from the checkout, or a disposable uv enviro
 });
 
 test('pdoc documents public modules, re-exports and typed methods from the SDK checkout', () => {
-  expect(files).toContain('index.html');
-  expect(files).toContain('blockether/vis/extension.html');
-  expect(files).toContain('blockether/vis/activity.html');
-  expect(files).toContain('blockether/vis/engine.html');
-  expect(files.some((file) => /(^|\/)_[^/]+/.test(file))).toBe(false);
   const [command, ...pythonArgs] = sdkPython();
-  const exports = JSON.parse(
+  const { modules, exports, methods } = JSON.parse(
     execFileSync(
       command,
       [
         ...pythonArgs,
         '-c',
-        'import json; import blockether.vis.engine as engine; print(json.dumps(engine.__all__))',
+        `
+import inspect
+import json
+from types import ModuleType
+from blockether import vis
+values = {name: getattr(vis, name) for name in vis.__all__}
+print(json.dumps({
+    'modules': [value.__name__ for value in values.values() if isinstance(value, ModuleType)],
+    'exports': [name for name, value in values.items() if not isinstance(value, ModuleType)],
+    'methods': [f'{name}.{method}' for name, cls in values.items() if inspect.isclass(cls)
+                for method, value in inspect.getmembers(cls, inspect.isroutine)
+                if not method.startswith('_') and value.__module__.startswith('blockether.vis')],
+}))
+`,
       ],
       {
         env: {
@@ -61,28 +69,22 @@ test('pdoc documents public modules, re-exports and typed methods from the SDK c
       },
     ),
   );
-  const dom = new JSDOM(read(prefix + 'blockether/vis/engine.html'));
+  expect([...files].sort()).toEqual(
+    [
+      'index.html',
+      ...['blockether.vis', ...modules].map((name) => name.replaceAll('.', '/') + '.html'),
+    ].sort(),
+  );
+  const dom = new JSDOM(read(prefix + 'blockether/vis.html'));
   try {
     const document = dom.window.document;
-    expect(exports).toContain('Subagent');
-    expect(exports).toContain('SubagentRecord');
-    expect(exports).toContain('SubagentTask');
-    const hidden = ['Subagent', 'SubagentRecord', 'SubagentTask'];
-    for (const name of exports.filter((name) => !hidden.includes(name)))
-      expect(document.getElementById(name), name).not.toBeNull();
-    for (const name of [
-      'Agent.run',
-      'Agent.send',
-      'StdioEngineClient',
-      'HttpLocalEngineClient',
-      'HttpLocalEngineClient.shutdown',
-      'GatewayClient',
-      'EngineClient',
-    ])
+    expect(methods).toContain('Client.stdio');
+    expect(methods).toContain('AsyncClient.shutdown');
+    for (const name of [...exports, ...methods])
       expect(document.getElementById(name), name).not.toBeNull();
     const agent = document.getElementById('Agent').textContent;
     expect(agent).toContain('client:');
-    expect(agent).toContain('EngineClient');
+    expect(agent).toContain('Client');
     expect(agent).toContain('extensions: Iterable[');
     expect(document.querySelector('.view-source-button')).toBeNull();
     expect(document.body.textContent).toContain('development API');
@@ -92,17 +94,20 @@ test('pdoc documents public modules, re-exports and typed methods from the SDK c
   }
 });
 
-test('experimental APIs stay out of generated pages, navigation and search', () => {
-  // `prompt_audience="subagent"` is a stable value (#520). Only the class names are experimental.
-  const classes = /\bSubagent(?:Record)?\b/;
-  const calls =
-    /council\.spawn|subagents|council_wake|Council\.(?:spawn|run|wait|cancel|resume|extend|deny|answer|grant|route|wake|timeline)/i;
-  const experimental = { test: (text) => classes.test(text) || calls.test(text) };
-  for (const name of files) expect(experimental.test(read(prefix + name)), name).toBe(false);
-  expect(experimental.test(read(prefix + 'search.js')), 'search index').toBe(false);
-  const dom = new JSDOM(read(prefix + 'blockether/vis/extension.html'));
+test('async reference documents async methods and links to the async SDK guide', () => {
+  const dom = new JSDOM(read(prefix + 'blockether/vis/aio.html'));
   try {
-    expect(dom.window.document.getElementById('council')).toBeNull();
+    const document = dom.window.document;
+    expect(document.getElementById('Session.create')?.querySelector('.attr').textContent).toMatch(
+      /async def\s+create/,
+    );
+    expect(document.querySelector('a[href$="/python-sdk.html#use-the-async-sdk"]')).not.toBeNull();
+    const guide = new JSDOM(read('/python-sdk.html'));
+    try {
+      expect(guide.window.document.getElementById('use-the-async-sdk')).not.toBeNull();
+    } finally {
+      guide.window.close();
+    }
   } finally {
     dom.window.close();
   }
@@ -195,7 +200,7 @@ test('every local API link, anchor and asset resolves, including the landing red
   }
 });
 
-test.each(['blockether/vis.html', 'blockether/vis/engine.html'])(
+test.each(['blockether/vis.html', 'blockether/vis/testing.html'])(
   'externalized pdoc search works from %s without a remote dependency',
   async (name) => {
     const requested = [];
@@ -231,14 +236,14 @@ test.each(['blockether/vis.html', 'blockether/vis/engine.html'])(
       const document = dom.window.document;
       const input = document.querySelector('input[type="search"]');
       input.focus();
-      input.value = 'StdioEngineClient';
+      input.value = 'LocalBackend';
       input.dispatchEvent(new dom.window.Event('input'));
       await expect
         .poll(() => document.querySelectorAll('.search-result').length)
         .toBeGreaterThan(0);
       expect(
         [...document.querySelectorAll('.search-result a')].some((link) =>
-          link.href.endsWith('engine.html#StdioEngineClient'),
+          link.href.endsWith('testing.html#LocalBackend'),
         ),
       ).toBe(true);
       expect(requested).toContain(prefix + 'search.js');

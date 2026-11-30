@@ -41,7 +41,7 @@ const paths = [
   '/',
   '/extending.html',
   '/extensions/',
-  '/python-sdk-api/blockether/vis/engine.html',
+  '/python-sdk-api/blockether/vis.html',
   '/python-sdk-api/search.js',
   '/assets/theme.css',
   '/assets/prism.min.js',
@@ -71,7 +71,7 @@ const paths = [
 const redirectPaths = [
   '/',
   '/extensions/',
-  '/python-sdk-api/blockether/vis/engine.html',
+  '/python-sdk-api/blockether/vis.html',
   '/assets/theme.css',
   '/api/extensions',
   '/extensions/a%2Fb?check=1&value=x%2Fy',

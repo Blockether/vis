@@ -1,26 +1,5 @@
 {% extends "default/module.html.jinja2" %}
 
-{# Keep experimental APIs out of pages, member navigation and pdoc's search index. #}
-{% macro is_public(doc) %}
-    {% set experimental = [
-        "blockether.vis.engine.Subagent",
-        "blockether.vis.engine.SubagentRecord",
-        "blockether.vis.engine.SubagentTask",
-        "blockether.vis.engine.Council.spawn",
-        "blockether.vis.engine.Council.run",
-        "blockether.vis.engine.Council.extend",
-        "blockether.vis.engine.Council.deny",
-        "blockether.vis.engine.Council.answer",
-        "blockether.vis.engine.Council.grant",
-        "blockether.vis.engine.Council.route",
-        "blockether.vis.engine.Council.wake",
-        "blockether.vis.engine.Council.timeline",
-    ] %}
-    {% if doc.fullname not in experimental and not doc.fullname.startswith(("blockether.vis.engine.Subagent.", "blockether.vis.engine.SubagentRecord.", "blockether.vis.engine.SubagentTask.")) %}
-        {{ default_is_public(doc) }}
-    {% endif %}
-{% endmacro %}
-
 {% block head %}<link rel="stylesheet" href="/assets/theme.css">{% endblock %}
 
 {% block body %}
@@ -65,6 +44,13 @@
     <section class="module-info">
         <h1 id="api-title" tabindex="-1">{{ module.modulename }}</h1>
         {{ docstring(module) }}
+        {% if module.modulename == "blockether.vis.aio" %}
+            <p>For operation parameters and return values, use the sync module pages.
+            For examples with <code>await</code> and <code>async for</code>, read the
+            <a href="https://vis.blockether.com/python-sdk.html#use-the-async-sdk">async SDK guide</a>.</p>
+        {% elif "https://vis.blockether.com/" not in module.docstring %}
+            <p><a href="https://vis.blockether.com/python-sdk.html">Python SDK guide</a></p>
+        {% endif %}
     </section>
 {% endblock %}
 
