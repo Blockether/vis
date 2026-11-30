@@ -48,10 +48,13 @@
                       (expect (= {:loaded 3 :failed 0} (select-keys result [:loaded :failed]))
                               (pr-str (pyx/load-failures nil))))
                     (expect (and (pos-int? bound) (= bound (invoke))))
-                    (doseq [[invalid message]
+                    ;; The removed module name is split so that `bin/check-sdk` rule 10 keeps
+                    ;; flagging real embedded imports; these lines must fail to load.
+                    (doseq [:let [removed (str "blockether.vis." "extension")]
+                            [invalid message]
                             [["other = Extension('other', description='Extra declaration.')" "one extension"]
-                             ["from blockether.vis.extension import attachments" "blockether.vis.extension"]
-                             ["from blockether.vis.extension import extension" "blockether.vis.extension"]]]
+                             [(str "from " removed " import attachments") removed]
+                             [(str "from " removed " import extension") removed]]]
                       (spit entry (str source invalid "\n"))
                       (expect (= 1 (:failed (load!))))
                       (expect (:stale? (failure)))
