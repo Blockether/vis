@@ -1137,7 +1137,7 @@
               write!
               (fn [event]
                 (.write out
-                        (:bytes (sse/encode-frame ((or app-frames identity) event))))
+                        ^bytes (:bytes (sse/encode-frame ((or app-frames identity) event))))
                 (.flush out))]
 
           (track-sse! sub-id owner-pid client-id close! queue dead?)

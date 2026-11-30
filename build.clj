@@ -673,8 +673,11 @@
     (let [sfile (io/file native-class-dir "vis" "SDK_VERSION")]
       (io/make-parents sfile)
       (spit sfile @sdk-version))
-    ;; No :ns-compile: compile every namespace in the source roots.
-    (b/compile-clj {:basis basis :src-dirs srcs :class-dir native-class-dir})
+    ;; No :ns-compile: compile every namespace in the source roots. Warn on reflection
+    ;; in each namespace, so that the CI gate also sees namespaces without `set!`:
+    ;; native-image cannot resolve a reflective call at run time.
+    (b/compile-clj {:basis basis :src-dirs srcs :class-dir native-class-dir
+                    :bindings {#'clojure.core/*warn-on-reflection* true}})
     basis))
 
 (defn uber

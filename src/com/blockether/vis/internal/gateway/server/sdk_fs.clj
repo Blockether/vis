@@ -28,7 +28,7 @@
                          workspace/*filesystem-roots* []]
                  (try (workspace/resolve-file-path (str target))
                       (catch clojure.lang.ExceptionInfo _ (sdk/refuse! 403 :permission-denied))))
-          path (.toPath file)
+          path (.toPath ^java.io.File file)
           spelling (str path)]
       (when (or (not (.startsWith path root))
                 (and (= operation "file-write") (= path root))
@@ -38,8 +38,9 @@
         (sdk/refuse! 403 :permission-denied))
       path)))
 
-(def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-(def ^:private replace-file (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))
+(def ^:private ^"[Ljava.nio.file.LinkOption;" no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+(def ^:private ^"[Ljava.nio.file.CopyOption;" replace-file
+  (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))
 (def ^:private max-read-bytes (* 16 1024 1024))
 
 (defn- bytes-of ^bytes [^Path path]
@@ -75,8 +76,8 @@
                         :write (let [^bytes bytes (if (= "base64" encoding)
                                                   (.decode (Base64/getDecoder) ^String data)
                                                   (.getBytes ^String data StandardCharsets/UTF_8))]
-                                 (Files/write (write-path path) bytes
-                                              (into-array OpenOption
+                                 (Files/write ^Path (write-path path) bytes
+                                              ^"[Ljava.nio.file.OpenOption;" (into-array OpenOption
                                                           [StandardOpenOption/CREATE StandardOpenOption/WRITE
                                                            LinkOption/NOFOLLOW_LINKS
                                                            (if append StandardOpenOption/APPEND
