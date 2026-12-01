@@ -270,7 +270,8 @@
                                               nil))]
         (expect (str/includes? boundary "session[\"turn\"] = 7"))
         (expect (str/includes? boundary "session[\"utilization\"]"))
-        (expect (str/includes? boundary "\"latest_measured_input_tokens\": 1200"))
+        ;; The step is a twentieth of 8000, at least 1000 tokens.
+        (expect (str/includes? boundary "\"latest_measured_input_tokens\": 1000"))
         (expect (str/includes? boundary "\"auto_compress_above\": 8000"))
         (expect (not (str/includes? boundary "\"saturation\"")))))
   ;; Regression: `/goal` persists ~13 ms AFTER the frozen standing block was
@@ -382,7 +383,9 @@
     (it "sends only three measured budget fields in every model-facing context surface"
         (expect (= expected (get (ctx-engine/session-view ctx) "session_utilization")))
         (expect (= expected (get (cr/project-ctx (ctx-engine/session-view ctx)) "utilization")))
-        (expect (= expected (get (cr/ctx-delta-map {:ctx ctx}) "utilization")))
+        ;; The context text rounds to steps of 10000, a twentieth of the soft budget.
+        (expect (= (assoc expected "latest_measured_input_tokens" 30000)
+                   (get (cr/ctx-delta-map {:ctx ctx}) "utilization")))
         (let [boundary
               (:text (cr/turn-boundary {:ctx ctx} nil))
 
@@ -396,7 +399,14 @@
                            "saturation" "headroom_tokens" "fold_count" "prompt_cache" "now"
                            "fold_measurement"]]
             (expect (not (str/includes? boundary (str "\"" removed "\""))))
-            (expect (not (str/includes? delta (str "\"" removed "\"")))))))))
+            (expect (not (str/includes? delta (str "\"" removed "\"")))))))
+    (it "sends no utilization delta after a request that grows the input less than one step"
+        (let [grown (assoc-in ctx ["engine_utilization" "last_request_tokens"] 33500)]
+          (expect (= (cr/ctx-delta-map {:ctx ctx}) (cr/ctx-delta-map {:ctx grown})))
+          (expect (not= (cr/ctx-delta-map {:ctx ctx})
+                        (cr/ctx-delta-map {:ctx (assoc-in ctx
+                                                  ["engine_utilization" "last_request_tokens"]
+                                                  41000)})))))))
 
 (defdescribe
   freeze-semantics-test

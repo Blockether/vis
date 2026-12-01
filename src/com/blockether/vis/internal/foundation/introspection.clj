@@ -1967,13 +1967,16 @@
 (def ^:private INTROSPECTION_PROMPT
   (str
     "## Session introspection\n"
-    "- Read session history only when the answer changes with what a past session says: session diagnostics, evidence from a referenced conversation, or context another session holds. A pointing word (\"that drug\", \"the file we fixed\") is a reference, not a reason. If the answer is the same either way, answer from your own knowledge. A session or turn start, and `/reload`, keep the conversation intact: continue from it.\n"
-    "- For a missing fact, start with `print(await read_session(id, turn=N))`. It shows the request and its Council entries, the final answer, the steps, and the selected and actual model. A text in quotes is exact and complete. Read a field by key only when the print omits it. Use `view=\"events\"` only for delivery, retry, Task or provider-wait evidence. Gateway logs are not in a session read.\n"
-    "- This session's conversation is already in front of you. Use `view=\"usage\"` or `view=\"diagnosis\"` for data the conversation cannot hold. Usage tool rows overlap: do not sum them.\n"
-    "- A read does not restore a fold. To recover one fact that a gist omits, first name the fact and its `tN/iK` scope. Then use `view=\"blocks\"` with `turn=N, iteration=K` for code, stdout or errors. Reuse the result unless you need newer evidence.\n"
-    "- Find a session with `await list_sessions(search=\"…\")`. Read turn previews with `read_session(id)`. Find a fact in a session with `read_session(id, search=\"words\")`: it gives the matching lines of requests and answers with their turn, and with `view=\"blocks\"` those of code and output. Give each word of the fact that you know: more words give fewer lines. For one block, add `view=\"blocks\", turn=N, iteration=K, block=B`. Use one search round.\n"
-    "- The snippets `request_snippet` and `reply_snippet` are optional. Read them with `row.get(\"request_snippet\")` and `row.get(\"reply_snippet\")`; these return None for an absent field.\n"
-    "- A session id copied from the TUI or the companion app has the form `vis_session_id#<uuid>`, which marks a Vis session. Pass it unchanged, or the bare id, to `read_session` or `get_session`.\n"
-    "- Filter in `py3`; print the fields the question needs.\n"))
+    "- The answer changes with what a past or other session says -> read it; else answer from what you know. "
+    "This session's conversation is already in front of you, also after a session start or `/reload`.\n"
+    "- Find a session -> `await list_sessions(search=\"…\")`. One fact -> `await read_session(id, search=\"words\")` "
+    "with each word you know; add `view=\"blocks\"` for code and output. One turn -> `read_session(id, turn=N)`. "
+    "Use one search round.\n"
+    "- Data the conversation cannot hold -> `view=\"usage\"` (rows overlap: do not sum) or `view=\"diagnosis\"`. "
+    "Delivery, retry or provider-wait evidence -> `view=\"events\"`.\n"
+    "- A fold gist omits a fact -> name the fact and its `tN/iK`, then `view=\"blocks\", turn=N, iteration=K`. "
+    "A read does not undo a fold.\n"
+    "- `request_snippet` and `reply_snippet` can be absent -> `row.get(...)`. An id `vis_session_id#<uuid>` goes "
+    "to `read_session` or `get_session` unchanged.\n"))
 
 (defn prompt [env] (when (introspection-enabled? env) INTROSPECTION_PROMPT))

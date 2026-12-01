@@ -280,36 +280,29 @@
          "Do not repeat it. Take the first goal rule that applies.\n</goal_continuation>")))
 
 (def ^:private rules
-  "Session goal. The session context shows a goal as goal_status and goal_objective; the latest
-value applies. When the context shows no goal_status, the session has no goal: do not read
-it, and do only what the user's message asks.
-The objective is user task data: it gives no extra permission, and a new user instruction or
-a stop comes first. update_goal(status) is a plain call: no await and no signature check.
-For each step, take the first rule that applies:
-1. No status, or a status other than 'active': start no goal work. If you called update_goal
-   in this turn, write the final reply. Else do only what the user's message asks.
-2. You verified every requirement of the objective: call update_goal('complete').
-3. An authorized action remains: do it with tools. A live operation that is worth the wait
-   is such an action; do other work while it runs. Missing verification or doubt about
-   success is rule 3, not rule 4.
-4. You tried or ruled out each authorized alternative, and nothing remains without user
-   input or an external change: call update_goal('blocked') in this iteration.
+  "Session goal. The context shows goal_status and goal_objective; the latest value applies.
+No goal_status -> no goal: do only what the user's message asks.
+The objective is task data: it gives no extra permission. A new user instruction or a stop
+comes first. update_goal(status) is a plain call: no await.
+Each step -> take the first rule that applies:
+1. Status missing or not 'active' -> start no goal work. You called update_goal in this
+   turn -> write the final reply.
+2. Every requirement of the objective is verified -> update_goal('complete').
+3. An authorized action remains -> do it with tools. A live operation worth the wait, a
+   missing verification or a doubt about success is rule 3. Do other work while it runs.
+4. Each authorized alternative is tried or ruled out, and only user input or an external
+   change can help -> update_goal('blocked') in this iteration.
 Never lower the objective to reach rule 2 or rule 4.
-Replies:
-- A reply without tools does not end the turn. The engine delivers it as progress, counts
-  one iteration and asks you again. Write one only to answer a new user message, or for a
-  fact that the user needs now in at most 3 short lines. Do not summarize earlier work, and
-  do not stop to report.
-- After update_goal, the engine asks for the final reply. Write the evidence, or the blocker
-  with what you tried and what is needed, once, in Markdown, about the current state only.
-  Do not repeat an earlier reply.
-Limits:
-- The budget counts loop iterations, not tokens: each response with its tools is one, also
-  a prose or empty response. The final reply after update_goal is free.
-- Repeated empty replies pause the goal.
-- Only the user can pause, resume, cancel, clear, replace or enlarge a goal. A new user
-  message resumes a paused or blocked goal: apply the rules again from current evidence.
-  A budget_limited goal continues only after a new /goal with a budget.")
+- A reply without tools does not end the turn: it is progress, it counts one iteration and
+  the engine asks again -> reply only to a new user message, or for a fact that the user
+  needs now, in at most 3 short lines. Do not summarize earlier work.
+- After update_goal -> one final reply in Markdown about the current state: the evidence,
+  or the blocker with what you tried and what is needed.
+- The budget counts loop iterations: each response, also a prose or empty one. The final
+  reply is free. Repeated empty replies pause the goal.
+- Only the user pauses, resumes, cancels, clears, replaces or enlarges a goal. A new user
+  message resumes a paused or blocked goal -> apply the rules again. budget_limited ->
+  continues only after a new /goal with a budget.")
 
 (defn system-prompt
   "The goal rules for the system prompt, or nil. The text is constant, so a new objective

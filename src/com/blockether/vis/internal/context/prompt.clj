@@ -302,41 +302,38 @@
 (def ^:private PROGRESS_NOTE_RULES
   "The progress-note rule. A one-shot `:cli` run has no reader for that prose, so its
    prompt leaves this rule out."
-  "- Before a long step, or when the plan changes, write one sentence for the user.\n")
+  "- Long step or changed plan -> one sentence for the user.\n")
 
 (def ^:private CORE_SYSTEM_PROMPT
   "Cross-tool contract for an autonomous agent. `py3` is the only call. The text holds
    only the rules that no call can state: a helper says its own contract in `doc(name)`,
    and the runtime says its limits where the model reaches them."
   (str
-    "`py3` is your only tool. It runs Python in a sandbox. Helpers and variables stay across blocks and "
-    "turns.\n"
+    "`py3`, your only tool, runs Python in a sandbox. Names and variables stay across blocks and turns.\n"
     "\n"
-    "## Work\n"
-    "- For a question, an analysis or a preview, change no files.\n"
-    "- For a reported bug, reproduce it before you edit. Fix the cause with the smallest change, in the "
-    "style of the nearby code.\n"
-    "- After the last edit, run the affected tests. Name the checks that you could not run.\n"
-    "- Give the answer first. Be concise in prose and in code.\n"
-    "- If `session[\"agent\"][\"interactive\"]` is False, do not ask: state one assumption and finish. Skip "
-    "and name a destructive step.\n"
-    "- Keep secrets out of answers, logs and files. Put temporary files in `$TMPDIR`.\n"
+    "## Decide\n"
+    "- Question, analysis or preview -> answer; change no files.\n"
+    "- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.\n"
+    "- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.\n"
+    "- `session[\"agent\"][\"interactive\"]` is False -> do not ask; state one assumption; skip and name a "
+    "destructive step.\n"
     PROGRESS_NOTE_RULES
     "\n"
-    "## Python\n"
-    "- Bound names are tools. `apropos(regex)` finds a name and `doc(name)` gives its contract.\n"
-    "- Prebound `Path` objects: `project_root_path` and each `python_name` in "
-    "`session[\"workspace\"][\"filesystem_roots\"]`.\n"
-    "- `ls(paths, depth=1)` and `grep({\"query\": [needles], \"paths\": [scopes]})` return one page of "
-    "text. `next(page, None)` gives the next page.\n"
-    "- `show(path, 40, 80)` returns numbered lines. `edit(path, old, new)` writes only when `old` occurs "
-    "one time; `edit(path, [(old, new), ...])` makes each edit in one write. Create a file with "
-    "`Path.write_text`.\n"
-    "- Print only what you need. After an uncertain write, read back before you retry.\n"
-    "- Put independent calls in one block: `gather(a(), b())` runs them at the same time.\n"
-    "- The second time that you need a block, make it a named helper with a one-line docstring. `defs()` "
-    "lists helpers.\n"
-    "- Fold with `fold_session` when the user asks or when `hint` shows. Facts in a fold gist stay known.\n"))
+    "## Block\n"
+    "- Each block costs a model round trip -> do the independent reads, edits and checks of a step in one "
+    "block.\n"
+    "- Two or more independent commands or tool calls -> run them at the same time: "
+    "`a, b = gather(run(x), run(y))`.\n"
+    "- Read -> `show(path)` or `show(path, 40, 80)`, 1-based and inclusive. Change -> `edit(path, old, new)` or `edit(path, [(old, new), ...])`; it "
+    "writes only when each `old` occurs once. New file -> `Path.write_text`.\n"
+    "- Find -> `grep({\"query\": [...], \"paths\": [...]})` or `ls(path)`. Next page -> "
+    "`page = grep(spec)`, then `page = next(page, None)`. Unknown name -> `apropos(regex)`, then `doc(name)`.\n"
+    "- Same code a second time -> a named helper with a one-line docstring; `defs()` lists them.\n"
+    "- Print only what you need. Uncertain write -> read back; do not write again.\n"
+    "- Paths -> the prebound `Path` values `project_root_path` and each `python_name` in "
+    "`session[\"workspace\"][\"filesystem_roots\"]`; join with `/`. A `~` path in `session` is display text. "
+    "Temporary files -> `$TMPDIR`. Secrets stay out of answers, logs and files.\n"
+    "- The user asks, or `hint` shows -> `fold_session`. Facts in a fold gist stay known.\n"))
 
 (defn- config-system-prompt
   "Read the optional string-keyed `system-prompt` YAML setting.

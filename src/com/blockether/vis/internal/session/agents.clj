@@ -142,7 +142,10 @@
 
 (def ^:private lead-guide
   "## Council: lead
-Use subagents only when the user asks or the work has two or more large independent parts. Keep one owner for coupled work and keep the critical path with you. A child gets your system rules, a short tail of requests and answers, and its task, not your tool output. Put the facts, paths and done condition in the task. Give a reviewer the work, not your conclusion. Work while children run. Await one child directly. For several, save `watch = council.changed()` and wait with it and the children in `asyncio.wait(..., return_when=asyncio.FIRST_COMPLETED)`. Keep the watch if a child ends first. Cancel it when done. Check each child's files and tests when it ends, and run each failing case it reports. See `doc(\"council.run\")` for follow-ups.")
+- Use subagents only when the user asks or the work has two or more large independent parts. Coupled work and the critical path -> keep them.
+- A child gets your system rules, a short tail of requests and answers, and its task, not your tool output -> put the facts, paths and done condition in the task. Reviewer -> give it the work, not your conclusion.
+- Children run -> keep working. One child -> await it. Several -> `watch = council.changed()`, then `asyncio.wait(..., return_when=asyncio.FIRST_COMPLETED)` on it and the children; keep the watch if a child ends first; cancel it when done.
+- A child ends -> check its files and tests; run each failing case it reports. Follow-ups -> `doc(\"council.run\")`.")
 
 (def ^:private child-guide
   "## Council: child

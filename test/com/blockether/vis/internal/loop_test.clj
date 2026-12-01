@@ -850,6 +850,7 @@
                                  [:health :fold-measurement]))))
          (expect (str/includes? wire "sandbox-fold-count: None"))
          (expect (str/includes? wire "sandbox-fold-measurement: None"))
+         ;; The context text rounds 15614 to a step of 10000: the fresh value, not 157843.
          {:latest-input (some-> readings
                                 last
                                 second
@@ -889,22 +890,22 @@
   ;; Regression: a successful fold looked ineffective because the next request
   ;; still carried pre-fold usage, and an unprinted receipt counted as zero folds.
   (it "keeps fresh provider usage and counts a fold without its printed receipt"
-      (expect (= {:latest-input 15614 :folds 1}
+      (expect (= {:latest-input 20000 :folds 1}
                  (fold-usage-scenario
                    "fold_session('-t1/i1', 'evidence retained')\nprint('folded')"))))
   (it "counts folds invoked when the Python block prints nothing"
-      (expect (= {:latest-input 15614 :folds 1}
+      (expect (= {:latest-input 20000 :folds 1}
                  (fold-usage-scenario "fold_session('-t1/i1', 'silent checkpoint')"))))
   (it "seeds resumed fold statistics before the first request"
-      (expect (= {:latest-input 15614 :folds 4}
+      (expect (= {:latest-input 20000 :folds 4}
                  (fold-usage-scenario "fold_session('-t2/i1', 'resumed checkpoint')" 3))))
   (it "counts folds invoked through a helper even when a later statement fails"
-      (expect (= {:latest-input 15614 :folds 2}
+      (expect (= {:latest-input 20000 :folds 2}
                  (fold-usage-scenario (str
                                         "def compact():\n    fold_session('-t1/i1', 'checkpoint')\n"
                                         "compact()\ncompact()\nraise ValueError('after folds')")))))
   (it "does not count fabricated receipts or a refused live-step fold"
-      (expect (= {:latest-input 15614 :folds 0}
+      (expect (= {:latest-input 20000 :folds 0}
                  (fold-usage-scenario
                    (str "example = \"fold_session('-t1/i1', 'unused')\"\n"
                         "print('folded through t1/i1')\nfold_session('t1/i2', 'live')"))))))

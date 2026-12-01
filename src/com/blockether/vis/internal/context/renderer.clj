@@ -155,8 +155,7 @@
   [m]
   (when (seq m)
     (str SESSION_CONTEXT_HEADER
-         "# The host keeps it current; mid-session changes arrive as later\n"
-         "# `session[...] = …` / `del session[...]` lines.\n"
+         "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
          "session = " (session-literal m)
          "\n" "```")))
 
@@ -176,6 +175,17 @@
    Utilization-free so the cached system prefix never churns."
   [{:keys [ctx warnings]}]
   (project-ctx-static (eng/session-view ctx warnings)))
+
+(defn- coarse-utilization
+  "Utilization for the context text. `latest_measured_input_tokens` moves in steps of a
+   twentieth of `auto_compress_above`, at least 1000 tokens. Then a delta line comes when
+   the input grows by a step or the hint changes, not after each request. The live sandbox
+   `session` keeps the exact value."
+  [util]
+  (if-let [n (get util "latest_measured_input_tokens")]
+    (let [step (max 1000 (quot (long (or (get util "auto_compress_above") 0)) 20))]
+      (assoc util "latest_measured_input_tokens" (* step (Math/round (/ (double n) (double step))))))
+    util))
 
 (defn ctx-delta-map
   "Per-iteration CURRENT map for the structural ctx delta: `ctx-static-map`
@@ -200,7 +210,7 @@
       (assoc "apps" (get view "session_apps"))
 
       (get view "session_utilization")
-      (assoc "utilization" (get view "session_utilization")))))
+      (assoc "utilization" (coarse-utilization (get view "session_utilization"))))))
 
 (defn turn-boundary
   "The append-only turn boundary placed on every current user message, as
@@ -227,7 +237,7 @@
         (get view "session_turn")
 
         utilization
-        (get view "session_utilization")
+        (coarse-utilization (get view "session_utilization"))
 
         goal-status
         (get view "session_goal_status")

@@ -117,6 +117,10 @@ two iterations. The refusal names the key for every earlier turn.
 | `model_input_limit` | The hard input limit for each request |
 | `hint` | A request to fold. It is absent below 75% of the soft budget |
 
+The context that the model reads rounds `latest_measured_input_tokens` to steps of one twentieth of
+the soft budget, and of at least 1,000 tokens. A new value goes to the model only when the input
+changes by a step. The `session` object in Python keeps the exact value.
+
 From 90% of the soft budget, the `hint` asks for a fold before the next answer. Above 100%, it
 requires a fold while the pressure remains. After the first turn, it gives the exact key that
 folds every earlier turn that is not folded yet, so your earlier gists stay. A fold that covers an

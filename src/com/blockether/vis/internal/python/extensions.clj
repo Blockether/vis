@@ -3615,25 +3615,30 @@
   ([root] (filterv #(or (nil? (:project-root %)) (= root (:project-root %))) @failures)))
 
 (defn- failure-summary
-  [{:keys [file error extension stale? loaded-fingerprint requested-fingerprint]}]
-  (paths/compact-path-text
-    nil
-    (util/redact-secret-text
-      (-> (str "Python extension "
-               (or extension file)
-               (when (and extension file) (str " (" file ")"))
-               ": reload failed; "
-               (if stale? "last-known-good tools and docs are stale" "not loaded")
-               (when loaded-fingerprint (str "; loaded fingerprint " loaded-fingerprint))
-               (when requested-fingerprint (str "; requested fingerprint " requested-fingerprint))
-               ". "
-               error
-               " Fix the extension or its configuration, then run /reload to retry.")
-          (str/replace #"\u001b\[[0-?]*[ -/]*[@-~]" "")
-          (str/replace #"[\p{Cntrl}&&[^\n\t]]" ""))
-      (keep (fn [[key value]]
-              (when (util/secret-key? key) value))
-            (System/getenv)))))
+  "One line for a load failure. The prompt omits the source fingerprints: the model
+   cannot act on them, and the user notice and the doctor check keep them."
+  ([failure] (failure-summary failure true))
+  ([{:keys [file error extension stale? loaded-fingerprint requested-fingerprint]} fingerprints?]
+    (paths/compact-path-text
+      nil
+      (util/redact-secret-text
+        (-> (str "Python extension "
+                 (or extension file)
+                 (when (and extension file) (str " (" file ")"))
+                 ": reload failed; "
+                 (if stale? "last-known-good tools and docs are stale" "not loaded")
+                 (when (and fingerprints? loaded-fingerprint)
+                   (str "; loaded fingerprint " loaded-fingerprint))
+                 (when (and fingerprints? requested-fingerprint)
+                   (str "; requested fingerprint " requested-fingerprint))
+                 ". "
+                 error
+                 " Fix the extension or its configuration, then run /reload to retry.")
+            (str/replace #"\u001b\[[0-?]*[ -/]*[@-~]" "")
+            (str/replace #"[\p{Cntrl}&&[^\n\t]]" ""))
+        (keep (fn [[key value]]
+                (when (util/secret-key? key) value))
+              (System/getenv))))))
 
 (defn loaded-python-extensions
   "Snapshot of the effective Python extensions in a project, the current one by
@@ -6425,7 +6430,7 @@ __import__('vis_sdk').load()
        :ext/kind "host"
        :ext/source-nses ['com.blockether.vis.internal.python.extensions]
        :ext/prompt-fn (fn [_]
-                        (when-let [visible (seq (concat (map failure-summary (load-failures))
+                        (when-let [visible (seq (concat (map #(failure-summary % false) (load-failures))
                                                         (kept-package-summaries)))]
                           (str/join "\n" visible)))
        :ext/slash-commands
