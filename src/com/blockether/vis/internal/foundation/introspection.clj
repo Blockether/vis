@@ -594,9 +594,9 @@
          (or target (current-session-id env))
 
          session-id
-         (or (try (persistance/db-resolve-session-id db wanted) (catch Throwable _ nil)) wanted)]
+         (when db (try (transcript/resolve-session-ref db wanted) (catch Throwable _ nil)))]
 
-     (when (and db session-id)
+     (when session-id
        (try (when-let [session (persistance/db-get-session db session-id)]
               (let [turns (session-turn-rows db (:id session))
                     last-turn (last turns)

@@ -1214,6 +1214,21 @@
                (expect (nil? (@#'introspection/foundation-session-descriptor
                               env
                               "00000000-0000-0000-0000-000000000000"))))
+             (finally (persistance/db-dispose-connection! s)))))
+  (it "resolves a short id prefix on every channel, for get and read alike"
+      ;; A prefix of a web or acp session answered "not found": the prefix scan read
+      ;; only the tui, cli and api lists, and get_session did not expand a prefix.
+      (let [s (persistance/db-create-connection! :memory)]
+        (try (doseq [channel [:web :acp :tui]]
+               (let [cid (h/store-session! s {:channel channel :title (str "Prefix " (name channel))})
+                     prefix (subs (str cid) 0 8)
+                     env {:db-info s :session-id nil}]
+
+                 (expect (= (str cid)
+                            (str (:id (@#'introspection/foundation-session-descriptor env prefix)))))
+                 (expect (= (str cid)
+                            (str (get-in (@#'introspection/foundation-inspect-data env prefix {})
+                                         [:session :id]))))))
              (finally (persistance/db-dispose-connection! s))))))
 
 (defdescribe session-verb-keyword-argument-test

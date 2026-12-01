@@ -255,13 +255,6 @@
            :cost-usd 0.0}
           turns))
 
-(def ^:private transcript-known-channels
-  ;; Channels scanned when resolving a session by short PREFIX (full UUIDs and
-  ;; `db-resolve-session-id` hits don't need this). MUST include every channel
-  ;; that persists sessions, or a prefix on a missing channel silently resolves
-  ;; to nothing — e.g. `:api` (the gateway channel) must be included.
-  [:tui :cli :api])
-
 (defn resolve-session-ref
   "Resolve one transcript/session reference to the canonical UUID.
 
@@ -283,8 +276,9 @@
           :else (let [s (str session-ref)]
                   (or (existing-id (try (persistance/db-resolve-session-id db-info s)
                                         (catch Throwable _ nil)))
-                      (let [matches (->> transcript-known-channels
-                                         (mapcat #(or (persistance/db-list-sessions db-info %) []))
+                      ;; `:all` is the cross-channel list: a fixed channel list missed
+                      ;; web, acp and app sessions.
+                      (let [matches (->> (or (persistance/db-list-sessions db-info :all) [])
                                          (filter (fn [session]
                                                    (str/starts-with? (str (:id session)) s)))
                                          vec)]
