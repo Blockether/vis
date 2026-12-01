@@ -66,10 +66,9 @@ import {
   CloseIcon,
   CopyIcon,
   ImageIcon,
-  KeyArrowIcon,
   SidebarIcon,
 } from './icons';
-import { shortcutArrow, shortcutGlyph } from '../lib/app-shortcuts';
+import { shortcutGlyph } from '../lib/app-shortcuts';
 
 /**
  * Shared reading roles for settings, lists and forms. Size, weight and quiet ink
@@ -263,8 +262,9 @@ export const Button = forwardRef<
 });
 
 /**
- * One key of a keyboard shortcut, as a small framed cap. The cap is decorative:
- * the control that it labels carries `aria-keyshortcuts` for a screen reader.
+ * One key of a keyboard shortcut, as bold text in the page ink, as the TUI hint bar
+ * writes it. The key is decorative: the control that it labels carries
+ * `aria-keyshortcuts` for a screen reader.
  */
 export function KeyCap({
   keyName,
@@ -275,27 +275,26 @@ export function KeyCap({
 }: {
   /** The key, as a `KeyboardEvent.key` name such as `ArrowUp`, `Enter` or `q`. */
   keyName: string;
-  /** The key was just pressed: the cap echoes it in the accent. */
+  /** The key was just pressed: the key echoes it in the accent. */
   isLit?: boolean;
-  /** A touch screen has no keys: the cap shows only under a pointer. */
+  /** A touch screen has no keys: the key shows only under a pointer. */
   isPointerOnly?: boolean;
   /**
-   * `chip` is the small cap beside a control. `text` takes the size of the text around it,
+   * `chip` is the small key beside a control. `text` takes the size of the text around it,
    * for a list where the key is the thing to read, such as the C-x band.
    */
   size?: 'chip' | 'text';
   className?: string;
 }) {
-  const ink = isLit ? 'border-accent text-accent-ink' : 'border-field-edge text-dialog-foreground';
+  const ink = isLit ? 'text-accent-ink' : 'text-dialog-foreground';
   // One display utility, so Tailwind's emission order never decides between two.
-  const display = isPointerOnly ? 'hidden mouse:inline-flex' : 'inline-flex';
-  const arrow = shortcutArrow(keyName);
+  const display = isPointerOnly ? 'hidden mouse:inline' : 'inline';
   return (
     <kbd
       aria-hidden="true"
-      className={`${display} h-[1.4em] min-w-[1.4em] shrink-0 items-center justify-center border bg-panel px-1 font-mono ${size === 'chip' ? 'text-chip' : ''} font-normal normal-case tracking-normal ${ink} ${className}`}
+      className={`${display} shrink-0 whitespace-nowrap font-mono ${size === 'chip' ? 'text-chip' : ''} font-bold normal-case tracking-normal ${ink} ${className}`}
     >
-      {arrow ? <KeyArrowIcon direction={arrow} className="size-3" /> : shortcutGlyph(keyName)}
+      {shortcutGlyph(keyName)}
     </kbd>
   );
 }

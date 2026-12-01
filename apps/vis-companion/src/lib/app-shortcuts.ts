@@ -64,7 +64,11 @@ export function matchShortcut(
 }
 
 const GLYPHS: Record<string, string> = {
-  Enter: '↵',
+  Enter: 'Enter',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
   Space: 'Space',
   Backspace: '⌫',
   Delete: 'Del',

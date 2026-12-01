@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
@@ -260,20 +260,24 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
             </div>
             {confirming && (
               <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
-                <Button variant="quiet" density="inline" className="gap-1 px-0" onClick={stopAll}>
-                  <span className="hidden mouse:inline-flex"><KeyCap keyName="Enter" /></span><span className="text-err-ink underline underline-offset-2">yes</span>
+                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={stopAll}>
+                  <KeyCap keyName="Enter" isPointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
                 </Button>
-                <Button variant="quiet" density="inline" className="gap-1 px-0" onClick={() => setConfirming(false)}>
-                  <span className="hidden mouse:inline-flex"><KeyCap keyName="Escape" /></span><span className="underline underline-offset-2">no</span>
+                <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
+                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={() => setConfirming(false)}>
+                  <KeyCap keyName="Escape" isPointerOnly size="text" /><span className="underline underline-offset-2">no</span>
                 </Button>
               </div>
             )}
-            {!confirming && <p className="hidden flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
-              {KEYS.map(([key, action]) => (
-                <span key={key} className="inline-flex items-center gap-1 whitespace-nowrap">
-                  {key === 'ArrowDown' ? <><KeyCap keyName="ArrowUp" /><KeyCap keyName="ArrowDown" /></> : <KeyCap keyName={key} />}
-                  <span className="italic">{action}</span>
-                </span>
+            {!confirming && <p className="hidden flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1 border-t border-edge-strong px-3 py-2 font-mono text-meta text-dialog-hint mouse:flex">
+              {KEYS.map(([key, action], index) => (
+                <Fragment key={key}>
+                  {index > 0 && <span aria-hidden="true">·</span>}
+                  <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                    {key === 'ArrowDown' ? <span><KeyCap keyName="ArrowUp" size="text" /><KeyCap keyName="ArrowDown" size="text" /></span> : <KeyCap keyName={key} size="text" />}
+                    <span className="italic">{action}</span>
+                  </span>
+                </Fragment>
               ))}
             </p>}
           </div>
