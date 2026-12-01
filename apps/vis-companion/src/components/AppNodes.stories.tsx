@@ -7,6 +7,8 @@ import { LiveViewPanel } from './LiveView';
 import { REVIEW_PATCH } from '../dev/review-patch';
 import { sameAnchor } from '../lib/app-diff';
 import { DiffNodeView, type AppNodeActions } from './AppNodes';
+import { ChevronIcon } from './icons';
+import { BandButton, BandSlotContext, PaneHeader } from './ui';
 import type { LiveDiffNode } from '../lib/live-view';
 
 /**
@@ -400,7 +402,20 @@ function ReviewPanelFixture({ view }: { view: LiveView }) {
       return { status: 'saved', seq: 4 };
     },
   };
-  return <LiveViewPanel view={{ ...view, nodes: [node] }} app={actions} onActivate={() => {}} inDialog />;
+  // The pane header of the app frame: its band holds the scope and Git menus.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return (
+    <section className="app-header-container flex min-w-0 flex-col bg-panel">
+      <PaneHeader
+        title="Review"
+        leading={<BandButton label="Back" onClick={() => {}}><ChevronIcon back className="size-4" /></BandButton>}
+        actions={<span ref={setSlot} className="contents" />}
+      />
+      <BandSlotContext value={slot}>
+        <LiveViewPanel view={{ ...view, nodes: [node] }} app={actions} onActivate={() => {}} inDialog />
+      </BandSlotContext>
+    </section>
+  );
 }
 
 /** An empty selection has no file headers or line controls. */

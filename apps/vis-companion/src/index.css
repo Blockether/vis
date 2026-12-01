@@ -1217,13 +1217,13 @@ ol.markdown-list > li::before {
 }
 /* A pane header draws its verbs as the 28px squares of the T3 Code tab bar, and keeps
    44px touch targets on a touch screen. */
-.pane-header button:not([data-app-header] button) {
+.pane-header button:not([data-app-header] button, [data-diff-band] button) {
   align-self: center;
   width: 44px;
   height: 44px;
   color: var(--dialog-hint);
 }
-.pane-header button:not([data-app-header] button):hover:not(:disabled) {
+.pane-header button:not([data-app-header] button, [data-diff-band] button):hover:not(:disabled) {
   background: var(--hover);
   color: var(--fg);
 }
@@ -1306,7 +1306,7 @@ ol.markdown-list > li::before {
     min-height: 28px;
   }
   .diff-toolbar button:not(:where(.sr-only, [data-view-control] button)),
-  .pane-header button:not([data-app-header] button) {
+  .pane-header button:not([data-app-header] button, [data-diff-band] button) {
     width: 28px;
     height: 28px;
   }
@@ -1645,13 +1645,56 @@ ol.markdown-list > li::before {
   align-items: center;
 }
 /* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
-.diff-toolbar [data-view-control] > button[aria-haspopup='menu'] {
+:is(.diff-toolbar, [data-diff-band]) [data-view-control] > button[aria-haspopup='menu'] {
   min-height: var(--diff-control-height, 32px);
   border-color: transparent;
 }
 @media (width >= 40rem) and (pointer: fine) {
-  .diff-toolbar {
+  .diff-toolbar,
+  [data-diff-band] {
     --diff-control-height: 28px;
+  }
+}
+.diff-commands > .diff-base {
+  margin-left: 6px;
+}
+/* In the app header the menus stand right of the app's name and give up width first. */
+[data-diff-band] {
+  flex: 0 1 auto;
+  margin-right: auto;
+  font-size: 12px;
+  line-height: 16px;
+}
+.pane-header:has([data-diff-band]) > .pane-header-spacer {
+  display: none;
+}
+.pane-header:has([data-diff-band]) > h2.pane-header-title {
+  flex-shrink: 0;
+}
+[data-diff-band] [data-view-control] > button[aria-haspopup='menu'] {
+  gap: 4px;
+  padding-inline: 6px;
+}
+.diff-toolbar-controls > [data-view-control] {
+  flex-shrink: 0;
+}
+@container app-header (width < 40rem) {
+  [data-diff-band] .diff-base {
+    display: none;
+  }
+}
+/* Without a summary row the counts end the row of controls. */
+.diff-toolbar-controls {
+  margin-left: auto;
+}
+.diff-toolbar-controls > .diff-stat {
+  margin-left: auto;
+  padding-inline: 4px;
+}
+/* A narrow pane stacks the rows: an auto margin would stop the stretch to its width. */
+@variant narrow-pane {
+  .diff-toolbar-controls {
+    margin-left: 0;
   }
 }
 @variant narrow-pane {

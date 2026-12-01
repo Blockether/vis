@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppActionResult } from '../lib/app-actions';
 import type { LiveDiffNode } from '../lib/live-view';
 import { DiffNodeView, DraftEditor, type AppNodeActions } from './AppNodes';
+import { BandSlotContext } from './ui';
 
 afterEach(cleanup);
 
@@ -274,6 +275,30 @@ describe('DiffNodeView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(onActivate).toHaveBeenLastCalledWith('refresh'));
     expect(onActivate).toHaveBeenCalledTimes(2);
+  });
+
+  // User report: on a phone the scope menu took a row of its own below the app's name.
+  it('puts the text menus in the app band and keeps the counts in the toolbar', () => {
+    const band = document.createElement('div');
+    document.body.append(band);
+    const node: LiveDiffNode = {
+      ...DIFF,
+      children: [{ id: 'scope', type: 'menu', label: 'This session', children: [] }],
+    };
+    try {
+      render(
+        <BandSlotContext value={band}>
+          <DiffNodeView node={node} commands={{ onActivate: vi.fn(), isSettled: false }} />
+        </BandSlotContext>,
+      );
+      expect(within(band).getByRole('button', { name: 'This session' })).toBeInTheDocument();
+      const toolbar = screen.getByRole('toolbar', { name: 'Diff display' });
+      expect(within(toolbar).queryByRole('button', { name: 'This session' })).toBeNull();
+      expect(toolbar.querySelector('.diff-toolbar-summary')).toBeNull();
+      expect(toolbar.querySelector('.diff-toolbar-controls > .diff-stat')).not.toBeNull();
+    } finally {
+      band.remove();
+    }
   });
 
   // User report 2026-11-09: the review toolbar must work like the T3 Code diff panel.

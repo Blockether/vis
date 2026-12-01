@@ -4,8 +4,8 @@
  * `draft` action. Without an app the threads are read only.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 
 import {
   APP_ACTION_WORDS,
@@ -72,7 +72,7 @@ import { DiffSearch, useDiffSearch } from './AppDiffSearch';
 import { ImageNodeView } from './AppImage';
 import { MediaNodeView } from './AppMedia';
 import { ariaShortcut } from '../lib/app-shortcuts';
-import { Button, CopyChip, DropdownMenu, Fold, type DropdownItem } from './ui';
+import { BandSlotContext, Button, CopyChip, DropdownMenu, Fold, type DropdownItem } from './ui';
 import { useReviewPref, useReviewState } from '../lib/review-memory';
 import { CODE_DEFAULT_CLASS, highlightSegments, languageOfPath, type SyntaxSegment } from '../lib/syntax';
 
@@ -1819,28 +1819,38 @@ function DiffToolbar({
     watch.observe(node);
     return () => watch.disconnect();
   }, []);
+  // In an app frame the menus stand in its header, right of the app's name, so the
+  // toolbar keeps one row of controls (user report: the menus took a row of their own).
+  const band = useContext(BandSlotContext);
+  const isInBand = band !== null && menus.length > 0;
+  const reviewCommands = menus.length > 0 && (
+    <span className="diff-commands" data-diff-band={isInBand || undefined} role="group" aria-label="Review commands">
+      {menus.map((node) => (
+        <DiffCommand key={node.id} node={node} commands={commands} />
+      ))}
+      {base && (
+        <span className="diff-base min-w-0 truncate" title={`Compared with ${base}`}>
+          vs {base}
+        </span>
+      )}
+    </span>
+  );
+  const stat = (total.additions > 0 || total.deletions > 0) && <DiffStat {...total} />;
+  const hasSummary = !isInBand || heading != null;
   return (
     <div ref={bar} className="diff-toolbar" role="toolbar" aria-label="Diff display">
-      <span className="diff-toolbar-summary">
-        {heading}
-        {menus.length > 0 ? (
-          <span className="diff-commands" role="group" aria-label="Review commands">
-            {menus.map((node) => (
-              <DiffCommand key={node.id} node={node} commands={commands} />
-            ))}
-          </span>
-        ) : (
-          <span className="shrink-0">
-            {count} {count === 1 ? 'file' : 'files'}
-          </span>
-        )}
-        {menus.length > 0 && base && (
-          <span className="diff-base min-w-0 truncate" title={`Compared with ${base}`}>
-            vs {base}
-          </span>
-        )}
-        {(total.additions > 0 || total.deletions > 0) && <DiffStat {...total} />}
-      </span>
+      {isInBand && createPortal(reviewCommands, band)}
+      {hasSummary && (
+        <span className="diff-toolbar-summary">
+          {heading}
+          {isInBand ? null : reviewCommands || (
+            <span className="shrink-0">
+              {count} {count === 1 ? 'file' : 'files'}
+            </span>
+          )}
+          {stat}
+        </span>
+      )}
       <div className="diff-toolbar-controls">
         <button
           type="button"
@@ -1928,6 +1938,7 @@ function DiffToolbar({
         {iconMenus.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
+        {!hasSummary && stat}
       </div>
     </div>
   );
