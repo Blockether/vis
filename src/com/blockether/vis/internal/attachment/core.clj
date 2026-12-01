@@ -69,9 +69,10 @@
   "Per-recording byte cap. A recording never reaches a provider at all --
    it is stored, played back by the human, and NAMED to the model
    ([[model-blind-media-type?]]) -- so this bounds the original the session
-   keeps and the memory one drop can cost, nothing on any wire. The same 32MB
-   ceiling a clip answers to covers a long voice memo or an interview take."
-  (* 32 1024 1024))
+   keeps and the memory one drop can cost, nothing on any wire. A 64MB ceiling,
+   the same as [[max-stored-attachment-bytes]], covers a recording of more than an
+   hour, such as an M4A shared from a phone."
+  (* 64 1024 1024))
 
 (def max-image-count
   "Attachment count cap per user message. Guards against a pathological

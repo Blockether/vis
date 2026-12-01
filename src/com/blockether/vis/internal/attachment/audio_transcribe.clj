@@ -84,10 +84,11 @@
    duration is the whole price — and a recording longer than the sitting it came
    from left the single worker busy while every later turn asked again and was
    handed `pending` forever. An hour of speech-grade audio is around 30 MB; the
-   cap sits at 48 MiB so an hour recorded at a generous bitrate is never refused
-   for its bitrate, and anything past it settles as `unavailable` with a reason
-   the log can name instead of waiting for a transcript nobody will see."
-  (* 48 1024 1024))
+   cap is 64 MiB, the intake cap of a recording (`attachment.core/max-audio-bytes`),
+   so each recording that the gateway accepts is also transcribed. Anything past it
+   settles as `unavailable` with a reason the log can name instead of waiting for a
+   transcript nobody will see."
+  (* 64 1024 1024))
 
 (defn enabled? "Whether attachment transcription may run at all." [] (toggles/enabled? TOGGLE_ID))
 

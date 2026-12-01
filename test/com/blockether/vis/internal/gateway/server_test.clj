@@ -1529,7 +1529,7 @@
           (expect (= ["audio/aac" "audio/aiff" "audio/amr" "audio/flac" "audio/mp4" "audio/mpeg"
                       "audio/ogg" "audio/wav" "audio/x-caf"]
                      (get-in body ["features" "attachments" "audio_media_types"])))
-          (expect (= (* 32 1024 1024) (get-in body ["features" "attachments" "max_audio_bytes"])))
+          (expect (= (* 64 1024 1024) (get-in body ["features" "attachments" "max_audio_bytes"])))
           (expect (= (* 32 1024 1024) (get-in body ["features" "attachments" "max_video_bytes"])))
           (expect (false? (get-in body ["features" "voice" "enabled"])))
           (expect (= "unavailable" (get-in body ["features" "voice" "model" "status"])))

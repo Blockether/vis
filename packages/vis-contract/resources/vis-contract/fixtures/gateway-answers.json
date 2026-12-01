@@ -110,7 +110,7 @@
         },
         "attachments": {
           "transport": "inline-base64",
-          "max_audio_bytes": 33554432,
+          "max_audio_bytes": 67108864,
           "audio_media_types": [
             "audio/aac",
             "audio/aiff",

@@ -93,9 +93,9 @@ const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 // A clip is megabytes where a screenshot is kilobytes; the gateway advertises
 // its own ceiling (`max_video_bytes`) and this only backstops an older one.
 const DEFAULT_MAX_VIDEO_BYTES = 32 * 1024 * 1024;
-// A recording answers to the clip's ceiling rather than the still's: minutes of
-// speech weigh what a screen recording does, and neither ever ships verbatim.
-const DEFAULT_MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+// A recording has its own ceiling, above the clip's: an hour of speech is tens of
+// megabytes, and it never ships verbatim. `max_audio_bytes` from the handshake wins.
+const DEFAULT_MAX_AUDIO_BYTES = 64 * 1024 * 1024;
 
 /** Playable-not-still: the ONE test both the size limit and the preview key off. */
 export function isVideoMediaType(media: string | null | undefined): boolean {
