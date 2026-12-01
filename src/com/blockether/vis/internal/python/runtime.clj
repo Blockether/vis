@@ -134,8 +134,6 @@
     (with-open [in ^java.io.InputStream body]
       (io/copy in dest))))
 
-(defonce ^:private library-provisioning-lock (Object.))
-
 (defn- store-version-dir
   "The `<vis-home>/python/<kind>/<version>` tree `path` belongs to, or nil when it
    sits outside this machine's store — a staged native distribution or a built
@@ -149,58 +147,45 @@
                             (some-> path
                                     io/file))))
 
-(defn- claim-store-trees!
-  "Claim the interpreter and source trees this process boots from, so cleanup in
-   another Vis process can tell an older install that still serves somebody from
-   one nothing runs against any more. Best effort, and the claim is the ONLY
-   liveness signal there is: an install's age says nothing, because a daemon
-   that has served one for a month never touches its files. Answers `library`."
-  [library]
-  (doseq [[kind path] [["runtime" library] ["sources" (Locations/sourcesDir)]]]
-    (when-let [dir (store-version-dir kind path)]
-      (when (.isDirectory dir) (paths/claim-dir! dir))))
-  library)
+(defn- resolve-or-install-library!
+  []
+  (or (resolved-library)
+      (let [version runtime/version
+            platform (runtime/platform)
+            home (io/file (Locations/runtimeDir version platform))
+            library (io/file home (runtime/library-name platform))]
+        (when-not (.isFile library)
+          (let [url (archive-url version platform)
+                archive (io/file (str (.getAbsolutePath home) ".tar.gz." (.pid (ProcessHandle/current))))]
+            (tel/log! {:level :info :id ::fetching-runtime :url url :home (str home)})
+            (try (download! url archive)
+                 (install-archive! archive home)
+                 (finally (.delete archive)))))
+        (when-not (.isFile library)
+          (throw (ex-info "The embedded CPython installation holds no runtime library."
+                          {:home (str home) :platform platform :version version})))
+        (.getAbsolutePath library))))
 
 (defn ensure-library!
-  "Make the interpreter for this platform resolvable, answering the library path.
-
-   A no-op when the runtime already resolves one. Otherwise the cached
-   installation is used, or the platform archive is fetched into it first. Concurrent
-   cold callers share one installation and recheck resolution after acquiring the lock."
+  "Resolve or install the interpreter, claiming a cached version before it can
+   be loaded. Cleanup uses the same store lock and never sees a partial install."
   []
-  (claim-store-trees!
-    (or (resolved-library)
-        (locking library-provisioning-lock
-          (or (resolved-library)
-              (let [version
-                    runtime/version
-
-                    platform
-                    (runtime/platform)
-
-                    home
-                    (io/file (Locations/runtimeDir version platform))
-
-                    library
-                    (io/file home (runtime/library-name platform))]
-
-                (when-not (.isFile library)
-                  (let [url
-                        (archive-url version platform)
-
-                        archive
-                        (io/file
-                          (str (.getAbsolutePath home) ".tar.gz." (.pid (ProcessHandle/current))))]
-
-                    (tel/log! {:level :info :id ::fetching-runtime :url url :home (str home)})
-                    (try (download! url archive)
-                         (install-archive! archive home)
-                         (finally (.delete archive)))))
-                (when-not (.isFile library)
-                  (throw (ex-info "The embedded CPython installation holds no runtime library."
-                                  {:home (str home) :platform platform :version version})))
-                (runtime/use-library! (str home))
-                (.getAbsolutePath library)))))))
+  (let [root (io/file (Locations/stateRoot))
+        library (paths/with-claim-lock (io/file root "runtime")
+                  (fn []
+                    (let [library (resolve-or-install-library!)]
+                      (when-let [dir (store-version-dir "runtime" library)]
+                        (when-not (.isFile (io/file library))
+                          (throw (ex-info "The cached interpreter is missing" {:type :vis/library-missing})))
+                        (paths/claim-dir-required! dir))
+                      library)))]
+    (paths/with-claim-lock (io/file root "sources")
+      (fn []
+        (when-let [dir (store-version-dir "sources" (Locations/sourcesDir))]
+          (when (.isDirectory dir) (paths/claim-dir-required! dir)))))
+    (when-not (= library (resolved-library))
+      (runtime/use-library! (.getParent (io/file library))))
+    library))
 
 (defn- configured-index-url
   []

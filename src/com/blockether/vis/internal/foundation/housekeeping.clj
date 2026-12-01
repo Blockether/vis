@@ -706,7 +706,7 @@
                 (reduce (fn [acc candidate]
                           (let [^File dir (io/file (:root candidate))]
                             (if-let [counts (and (.isDirectory dir)
-                                                 (reclaim-unused! nil dir cutoff canon))]
+                                                 (reclaim-unused! (io/file root) dir cutoff canon))]
                               (add-counts acc counts)
                               acc)))
                         {:deleted 0 :bytes 0}

@@ -486,25 +486,33 @@
 
        (f)))))
 
-(defn claim-dir!
-  "Claim `dir` as in use by this process for as long as it runs, so cleanup in
-   another process can tell a directory that is still served from one a dead
-   process left behind. Idempotent per directory and never throws: a directory
-   that cannot be claimed is simply left to be judged by age. Answers `dir`."
+(defn claim-dir-required!
+  "Take a process-lifetime claim or throw. The caller holds the store claim lock."
   ^File [^File dir]
   (let [path (.getAbsolutePath dir)]
     (when-not (contains? @held-claims path)
-      (try (let [channel (FileChannel/open (.toPath (claim-file dir))
-                                           (into-array OpenOption
-                                                       [StandardOpenOption/CREATE
-                                                        StandardOpenOption/READ
-                                                        StandardOpenOption/WRITE]))]
-             (if-let [^FileLock lock (.tryLock channel 0 Long/MAX_VALUE true)]
-               (do (swap! held-claims assoc path [channel lock])
-                   (hold-files! [::claim path] [(claim-file dir)]))
-               (.close channel)))
-           (catch Throwable _ nil)))
+      (let [file (claim-file dir)
+            failure #(ex-info "Could not claim the artifact directory"
+                              {:type :vis/claim-unavailable :path path} %)]
+        (try
+          (let [channel (FileChannel/open (.toPath file)
+                                         (into-array OpenOption
+                                                     [StandardOpenOption/CREATE
+                                                      StandardOpenOption/READ
+                                                      StandardOpenOption/WRITE]))]
+            (try
+              (if-let [^FileLock lock (.tryLock channel 0 Long/MAX_VALUE true)]
+                (do (hold-files! [::claim path] [file])
+                    (swap! held-claims assoc path [channel lock]))
+                (throw (failure nil)))
+              (catch Throwable t (.close channel) (throw t))))
+          (catch java.io.IOException e (throw (failure e))))))
     dir))
+
+(defn claim-dir!
+  "Best-effort process-lifetime claim for stores that can fall back to age."
+  ^File [^File dir]
+  (try (claim-dir-required! dir) (catch Throwable _ dir)))
 
 (defn claim-state
   "How `dir`'s in-use claim stands right now: `:held` while some process still

@@ -210,6 +210,21 @@
       (expect (= library (python-runtime/ensure-library!)))
       (expect (= library (:path (runtime/resolve-library)))))))
 
+(defdescribe runtime-claim-test
+  (it "refuses to return a cached interpreter when it cannot acquire its claim"
+      (let [dir (temp-dir "vis-python-claim")
+            library (io/file dir "libvispython.fixture")]
+        (try
+          (spit library "fixture")
+          (.mkdir (io/file dir ".vis-live"))
+          (with-redefs-fn {#'python-runtime/resolved-library (constantly (str library))
+                           #'python-runtime/store-version-dir (fn [kind _] (when (= "runtime" kind) dir))
+                           #'paths/with-claim-lock (fn [_ f] (f))}
+            #(expect (= :vis/claim-unavailable
+                        (try (python-runtime/ensure-library!)
+                             (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+          (finally (#'python-runtime/delete-tree! dir))))))
+
 (defdescribe
   pip-index-from-vis-yaml-test
   (it
