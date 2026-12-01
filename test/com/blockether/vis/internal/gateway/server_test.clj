@@ -43,8 +43,7 @@
     [com.blockether.vis.internal.gateway.state :as state]
     [com.blockether.vis.internal.gateway.view :as gw-view]
     [com.blockether.vis.internal.gateway.wiring :as wiring]
-    [com.blockether.vis-python-runtime :as python-runtime]
-    [com.blockether.vis.internal.python.runtime :as vis-python-runtime]
+    [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
     [com.blockether.vis.contract.wire :as wire]
     [com.blockether.vis.internal.gateway.server.transport.sse :as sse]
@@ -2735,7 +2734,7 @@
                                #'state/soul (constantly {"id" (str sid)})
                                #'state/hydrate-foreign-turn! (constantly nil)
                                #'journal/publish! (constantly nil)
-                               #'journal/note-unjournaled! (constantly nil)
+                               #'journal/next-seq! (fn [_ previous] (inc (long previous)))
                                #'journal/sync-watching! (constantly nil)
                                #'state/team-subscribed! (constantly nil)
                                #'state/subscribe-replay! (fn [& args]
@@ -4531,8 +4530,7 @@
   (it
     "a connection that a jailed process opens is closed; an unjailed client is served"
     (when (= "Mac OS X" (System/getProperty "os.name"))
-      ;; As at gateway start: the check needs the runtime library.
-      (vis-python-runtime/ensure-library!)
+      (jail-native/verify-library!)
       (let [server
             (jetty/run-jetty (constantly {:status 200 :headers {} :body "ok"})
                              {:port 0
@@ -4551,7 +4549,7 @@
             jailed-status
             (fn [owner]
               (let [^Process p
-                    (python-runtime/spawn-process!
+                    (jail-native/spawn-process!
                       ["/usr/bin/curl" "-s" "-o" "/dev/null" "-w" "%{http_code}" "-m" "10"
                        (str "http://127.0.0.1:" port "/")]
                       {:environment {"PATH" "/usr/bin:/bin" "HOME" (str root) "TMPDIR" (str root)}

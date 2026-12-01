@@ -176,7 +176,7 @@ jobs:
             "https://repo.clojars.org/com/blockether/vis/$VERSION/vis-$VERSION.jar")
           case "$STATUS" in
             200) echo "Version $VERSION already deployed; resuming draft publication" ;;
-            404) clojure -X:deps prep && clojure -T:build deploy ;;
+            404) bin/prepare-jvm :all true && clojure -T:build deploy ;;
             *) echo "Cannot verify Clojars version (HTTP $STATUS)" >&2; exit 1 ;;
           esac
       # Installers verify every download against this file (#332).

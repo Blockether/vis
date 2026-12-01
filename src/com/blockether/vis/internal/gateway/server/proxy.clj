@@ -123,32 +123,37 @@
 
 (defn- start-listener!
   [host wanted-port gateway-port]
-  (let [server
-        (doto (ServerSocket.)
-          (.setReuseAddress true)
-          (.bind (InetSocketAddress. (InetAddress/getByName host) (int wanted-port))))
+  (let [server (ServerSocket.)]
+    (try
+      (doto server
+        (.setReuseAddress true)
+        (.bind (InetSocketAddress. (InetAddress/getByName host) (int wanted-port))))
+      (let [port
+            (.getLocalPort server)
 
-        port
-        (.getLocalPort server)
+            _
+            (gateway-sandbox/set-reserved-ports! (filterv some? [gateway-port port]))
 
-        {:keys [stop!]}
-        (egress/start!
-          {:server server
-           :policy-fn
-           (fn [token]
-             ;; The egress proxy reads a failure here as a nil policy, which opens every
-             ;; host. So a failure refuses the connection.
-             (try
-               (policy (global-settings) token (:token @instance/server-state) [gateway-port port])
-               (catch Throwable e
-                 (tel/log! {:level :warn :id ::policy-failed :error e}
-                           "The gateway proxy refused a connection after an error")
-                 {:deny-all? true :reason "vis: the gateway proxy failed"})))
-           :on-log log-decision!})]
+            {:keys [stop!]}
+            (egress/start!
+              {:server server
+               :policy-fn
+               (fn [token]
+                 ;; A policy error must refuse the connection.
+                 (try
+                   (policy (global-settings) token (:token @instance/server-state) [gateway-port port])
+                   (catch Throwable e
+                     (tel/log! {:level :warn :id ::policy-failed :error e}
+                               "The gateway proxy refused a connection after an error")
+                     {:deny-all? true :reason "vis: the gateway proxy failed"})))
+               :on-log log-decision!})]
 
-    (tel/log! {:level :info :id ::listening :data {:host host :port port}}
-              "The gateway proxy listens")
-    {:host host :wanted-port wanted-port :port port :stop! stop!}))
+        (tel/log! {:level :info :id ::listening :data {:host host :port port}}
+                  "The gateway proxy listens")
+        {:host host :wanted-port wanted-port :port port :stop! stop!})
+      (catch Throwable e
+        (try (.close server) (catch Exception _ nil))
+        (throw e)))))
 
 (defn sync!
   "Make the listener match `gateway.proxy`: start it, move it to a new port, or stop it.

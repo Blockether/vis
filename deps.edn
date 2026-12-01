@@ -3,7 +3,7 @@
 ;; order is hand-kept: this tree's own projects first, then third party, then aliases, alphabetical.
 {;; "packages/vis-agent/src" is a resource root, not Clojure source: it holds the `vis` Python
  ;; module PyPI ships as `vis-agent`, which the engine execs into every extension context.
- :paths ["src" "resources" "packages/vis-agent/src"]
+ :paths ["src" "resources" "packages/vis-agent/src" "target/vis-jail"]
  ;; JitPack hosts sherpa-onnx. tools.deps reads :mvn/repos only from the project it is invoked on.
  :mvn/repos {"jitpack" {:url "https://jitpack.io"}}
  :deps {com.blockether/vis-contract {:local/root "packages/vis-contract"}

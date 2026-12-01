@@ -203,12 +203,12 @@ jobs:
           free -h
       # On Linux the JNI needs an unversioned libonnxruntime.so in its directory.
       # Exercise both Java bindings before spending hours compiling the image.
-      - name: Verify shared ONNX Runtime JNI (Linux)
+      - name: Prepare the runtime and verify shared ONNX Runtime JNI (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          clojure -X:deps prep
+          bin/prepare-jvm
           clojure -M:test --namespace com.blockether.vis.internal.speech.sherpa-test
       - name: Build native image
         env:
@@ -229,7 +229,7 @@ jobs:
           set -euo pipefail
           log_dir="$RUNNER_TEMP/vis-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$log_dir"
-          (clojure -X:deps prep && clojure -T:build native) 2>&1 | tee "$log_dir/engine.log"
+          clojure -T:build native 2>&1 | tee "$log_dir/engine.log"
       # ONE definition of a release bundle, shared with `bin/release-native` so a
       # locally built asset and a CI asset cannot drift. It also fails hard when
       # the language-resources sidecar is missing — the image no longer embeds
@@ -516,7 +516,7 @@ jobs:
           set -euo pipefail
           log_dir="$RUNNER_TEMP/vis-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$log_dir"
-          (clojure -X:deps prep && clojure -T:build native) 2>&1 | tee "$log_dir/engine.log"
+          (bin/prepare-jvm && clojure -T:build native) 2>&1 | tee "$log_dir/engine.log"
       - name: Sign the macOS runtime
         env:
           VIS_MACOS_P12: ${{ secrets.VIS_DESKTOP_P12 }}

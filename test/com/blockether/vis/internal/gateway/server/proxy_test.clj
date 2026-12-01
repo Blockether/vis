@@ -10,8 +10,8 @@
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.sandbox.gateway :as gateway-sandbox]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
-            [lazytest.core :refer [defdescribe expect it throws?]])
-  (:import (java.io InputStream)
+            [lazytest.core :refer [around-each defdescribe expect it throws?]])
+  (:import (java.io IOException InputStream)
            (java.net ConnectException InetSocketAddress ServerSocket Socket URI)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
@@ -122,6 +122,33 @@
   "The JSON answer of `GET /v1/proxy`."
   []
   (wire/parse-json (:body ((get proxy/handlers [:get "/v1/proxy"]) {:request-method :get}))))
+
+(defdescribe proxy-publishes-before-serving
+  (around-each [run]
+    (let [dir (.toFile (Files/createTempDirectory "vis-proxy-publish" (make-array FileAttribute 0)))]
+      (try (with-redefs-fn {#'gateway-sandbox/live-ports-dir (constantly dir)
+                            #'gateway-sandbox/extra-reserved-ports (atom #{})}
+             run)
+           (finally (doseq [file (reverse (file-seq dir))]
+                      (io/delete-file file true))))))
+  (it "publishes the new port with the gateway port before the HTTP proxy serves"
+      (let [file (io/file (#'gateway-sandbox/live-ports-dir) (process-jail/claim-owner!))
+            observed (atom nil)]
+        (with-redefs [egress/start! (fn [{:keys [^ServerSocket server]}]
+                                      (reset! observed (when (.isFile file) (set (edn/read-string (slurp file)))))
+                                      {:stop! #(.close server)})]
+          (let [{:keys [port stop!]} (#'proxy/start-listener! "127.0.0.1" 0 4711)]
+            (try (expect (= #{4711 port} @observed))
+                 (finally (stop!)))))))
+  (it "does not serve if the HTTP proxy port cannot be published"
+      (let [started (atom nil)]
+        (with-redefs [gateway-sandbox/set-reserved-ports! (fn [_] (throw (IOException. "fixture write failure")))
+                      egress/start! (fn [{:keys [server]}]
+                                      (reset! started server)
+                                      {})]
+          (try (expect (throws? IOException #(#'proxy/start-listener! "127.0.0.1" 0 4711)))
+               (expect (nil? @started))
+               (finally (when-let [^ServerSocket server @started] (.close server))))))))
 
 (defdescribe
   proxy-listener

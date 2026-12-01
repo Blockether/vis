@@ -19,7 +19,8 @@
      clojure -T:build deploy  :package vis-contract
 
    The `:package` selector matches `:lib` short name (after the slash)."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.tools.build.api :as b]
             [deps-deploy.deps-deploy :as dd]))
@@ -262,6 +263,183 @@
                 :src-dirs [(str dir "/src")]
                 :pom-data (build-pom-data lib)}))
 
+(def ^:private jail-classes "target/vis-jail")
+
+(def ^:private jail-platforms
+  {"darwin-arm64" ["libvisjail.dylib"]
+   "darwin-x64" ["libvisjail.dylib"]
+   "linux-arm64" ["libvisjail.so"]
+   "linux-x64" ["libvisjail.so"]
+   "windows-x64" ["visjail.dll" "visjail-ui.exe"]})
+
+(defn- jail-platform []
+  (let [os (str/lower-case (System/getProperty "os.name"))
+        arch (str/lower-case (System/getProperty "os.arch"))
+        platform (cond (str/includes? os "mac") "darwin"
+                       (str/includes? os "linux") "linux"
+                       (str/includes? os "windows") "windows")
+        machine (cond (#{"aarch64" "arm64"} arch) "arm64"
+                      (#{"amd64" "x86_64" "x64"} arch) "x64")
+        token (str platform "-" machine)]
+    (when-not (contains? jail-platforms token)
+      (throw (ex-info "No jail prebuild for this host." {:os os :arch arch})))
+    token))
+
+(def ^:private jail-lock-file (io/file "resources/vis-jail/release.edn"))
+
+(defn- jail-lock []
+  (let [{:keys [commit] :as lock} (edn/read-string (slurp jail-lock-file))]
+    (when-not (and (string? commit) (re-matches #"[0-9a-f]{40}" commit))
+      (throw (ex-info "No source commit is pinned for vis-jail." {})))
+    lock))
+
+(defn- jail-prebuild-dir [platform]
+  (io/file jail-classes "vis-jail" "prebuilds" platform))
+
+(defn- sha256-file [f]
+  (.formatHex (java.util.HexFormat/of)
+              (.digest (java.security.MessageDigest/getInstance "SHA-256")
+                       (java.nio.file.Files/readAllBytes (.toPath ^java.io.File f)))))
+
+(defn- compile-jail! [basis]
+  (b/javac {:basis basis :src-dirs ["src/java"] :class-dir jail-classes
+            :javac-opts ["--release" "22" "-Xlint:all,-restricted"]}))
+
+(defn- check-jail-prebuild! [platform]
+  (let [dir (jail-prebuild-dir platform)
+        pin (io/file dir "release-lock.sha256")]
+    (when-not (and (.isFile pin) (= (sha256-file jail-lock-file) (str/trim (slurp pin))))
+      (throw (ex-info "Missing or out-of-date jail prebuild. Run clojure -T:build jail-prebuild."
+                      {:platform platform})))
+    (doseq [name (jail-platforms platform)]
+      (let [file (io/file dir name)
+            digest (io/file dir (str name ".sha256"))]
+        (when-not (and (.isFile file) (.isFile digest)
+                       (= (sha256-file file) (str/trim (slurp digest))))
+          (throw (ex-info "Missing or invalid jail prebuild. Run clojure -T:build jail-prebuild."
+                          {:file (str file)})))))))
+
+(defn- run-jail-command! [args]
+  (let [{:keys [exit]} (b/process {:command-args args})]
+    (when-not (zero? exit)
+      (throw (ex-info "vis-jail command failed." {:program (first args) :exit exit})))))
+
+(defn- extract-jail-release! [archive platform dir]
+  ;; Read only the release files Vis ships. Do not follow links or unpack paths
+  ;; chosen by the archive. The Linux source archives are copied as files.
+  (let [windows? (str/starts-with? platform "windows-")
+        names (set (conj (jail-platforms platform) "LICENSE"))]
+    (with-open [raw (io/input-stream archive)
+                ^org.apache.commons.compress.archivers.ArchiveInputStream stream
+                (if windows?
+                  (org.apache.commons.compress.archivers.zip.ZipArchiveInputStream. raw)
+                  (org.apache.commons.compress.archivers.tar.TarArchiveInputStream.
+                    (java.util.zip.GZIPInputStream. raw)))]
+      (loop [seen #{}]
+        (when-let [^org.apache.commons.compress.archivers.ArchiveEntry entry (.getNextEntry stream)]
+          (let [name (.getName entry)
+                wanted? (or (names name)
+                            (and (str/starts-with? platform "linux-")
+                                 (re-matches #"(?:licenses|sources)/[a-zA-Z0-9._-]+" name)))
+                file? (if windows?
+                        (not (.isUnixSymlink ^org.apache.commons.compress.archivers.zip.ZipArchiveEntry entry))
+                        (.isFile ^org.apache.commons.compress.archivers.tar.TarArchiveEntry entry))]
+            (if (and wanted? (not (.isDirectory entry)))
+              (let [file (io/file dir name)]
+                (when (or (not file?) (seen name) (#{"." ".."} (.getName file)))
+                  (throw (ex-info "Unexpected jail archive entry." {:entry name})))
+                (io/make-parents file)
+                (with-open [out (io/output-stream file)]
+                  (io/copy stream out))
+                (recur (conj seen name)))
+              (recur seen))))))))
+
+(defn- jail-release-input! [{:keys [tag sha256]} platform tmp archive]
+  (let [expected (get sha256 platform)
+        asset (str "vis-jail-" platform (if (str/starts-with? platform "windows-") ".zip" ".tar.gz"))
+        file (io/file (or archive (io/file tmp asset)))
+        input (io/file tmp "archive")]
+    (when-not (and (string? tag) (re-matches #"v[0-9]+\.[0-9]+\.[0-9]+" tag)
+                   (string? expected) (re-matches #"[0-9a-f]{64}" expected))
+      (throw (ex-info "No release digest is pinned for this jail archive."
+                      {:tag tag :platform platform})))
+    (when-not archive
+      (let [url (str "https://github.com/Blockether/vis-jail/releases/download/" tag "/" asset)]
+        (println "-> fetching" url)
+        (run-jail-command! ["curl" "--fail" "--silent" "--show-error" "--location"
+                            "--retry" "3" "--output" (str file) url])))
+    (when-not (= expected (sha256-file file))
+      (throw (ex-info "Jail release archive failed SHA-256 verification."
+                      {:tag tag :platform platform :archive (str file)})))
+    (extract-jail-release! file platform input)
+    input))
+
+(defn- jail-source-input! [commit platform source tmp]
+  (let [checkout (io/file (if (true? source)
+                            (io/file (System/getProperty "user.home") "vis-jail")
+                            source))
+        git (fn [& args]
+              (b/git-process {:dir (str checkout) :git-args (vec args)}))
+        head (git "rev-parse" "HEAD")
+        windows? (str/starts-with? platform "windows-")
+        script (.getAbsolutePath (io/file checkout (if windows? "build.ps1" "build.sh")))]
+    (when-not (and (= commit head) (str/blank? (git "status" "--porcelain")))
+      (throw (ex-info "Expected a clean checkout of the pinned vis-jail commit."
+                      {:checkout (str checkout) :expected commit :actual head})))
+    (run-jail-command! (if windows?
+                         ["pwsh" "-NoProfile" "-File" script "-OutputDirectory" (str tmp)]
+                         ["bash" script (str tmp)]))
+    (io/copy (io/file checkout "LICENSE") (io/file tmp "LICENSE"))
+    tmp))
+
+(defn- stage-jail! [lock-sha256 platform input]
+  (let [dir (jail-prebuild-dir platform)
+        files (jail-platforms platform)]
+    (doseq [name (cond-> (conj files "LICENSE")
+                   (str/starts-with? platform "linux-")
+                   (into ["licenses/bubblewrap-LGPL-2.1-or-later.txt" "licenses/libcap-license.txt"]))]
+      (when-not (.isFile (io/file input name))
+        (throw (ex-info "Incomplete jail prebuild." {:file (str (io/file input name))}))))
+    (when (and (str/starts-with? platform "linux-")
+               (not= 2 (count (filter #(.isFile ^java.io.File %) (.listFiles (io/file input "sources"))))))
+      (throw (ex-info "Missing Linux jail source archives." {:platform platform})))
+    (b/delete {:path (str dir)})
+    (.mkdirs dir)
+    (doseq [name (conj files "LICENSE")]
+      (io/copy (io/file input name) (io/file dir name)))
+    (doseq [name files]
+      (spit (io/file dir (str name ".sha256")) (str (sha256-file (io/file dir name)) "\n")))
+    (doseq [name ["licenses" "sources"]
+            :let [from (io/file input name)]
+            :when (.isDirectory from)]
+      (b/copy-dir {:src-dirs [(str from)] :target-dir (str (io/file dir name))}))
+    (spit (io/file dir "release-lock.sha256") (str lock-sha256 "\n"))))
+
+(defn jail-prebuild
+  "Verify and stage the pinned vis-jail release for this host. Use :all true to
+   stage all release platforms for the JVM distribution. Use :archive to stage
+   a local copy of the pinned host archive. Use :source true for a clean, pinned
+   ~/vis-jail checkout, or give :source an explicit path. Use :artifact-dir for
+   an extracted host archive that the caller has already verified. Use
+   :reuse true to keep a valid local prebuild and update the Java classes."
+  [{:keys [source archive artifact-dir all reuse]}]
+  (when (< 1 (count (filter identity [source archive artifact-dir all reuse])))
+    (throw (ex-info "Select only one jail prebuild option." {})))
+  (when-not (and reuse (try (check-jail-prebuild! (jail-platform)) true
+                           (catch clojure.lang.ExceptionInfo _ false)))
+    (let [lock-sha256 (sha256-file jail-lock-file)
+          {:keys [commit] :as lock} (jail-lock)]
+      (doseq [platform (if all (sort (keys jail-platforms)) [(jail-platform)])]
+        (let [tmp (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-jail-build-" (make-array java.nio.file.attribute.FileAttribute 0)))]
+          (try
+            (stage-jail! lock-sha256 platform (cond source (jail-source-input! commit platform source tmp)
+                                               artifact-dir (io/file artifact-dir)
+                                               :else (jail-release-input! lock platform tmp archive)))
+            (finally (b/delete {:path (str tmp)})))))))
+  (check-jail-prebuild! (jail-platform))
+  (compile-jail! (b/create-basis {:project "deps.edn"})))
+
 (defn- build-one!
   [{:keys [lib] :as pkg}]
   (let [{:keys [class-dir jar-file]}
@@ -278,6 +456,9 @@
               (vals (:libs basis)))]
 
     (b/delete {:path (str "target/" (name lib))})
+    (when (= lib 'com.blockether/vis)
+      (check-jail-prebuild! (jail-platform))
+      (compile-jail! basis))
     (write-package-pom! pkg class-dir basis)
     (b/copy-dir {:src-dirs srcs :target-dir class-dir})
     (b/jar {:class-dir class-dir :jar-file jar-file})
@@ -325,7 +506,11 @@
   has been installed locally so a fresh release can resolve same-version sibling
   artifacts before they exist on Clojars."
   [opts]
-  (let [built (doall (for [pkg (deploy-build-order (selected-packages opts))]
+  (let [ordered (deploy-build-order (selected-packages opts))
+        _ (when (some #(= 'com.blockether/vis (:lib %)) ordered)
+            (doseq [platform (sort (keys jail-platforms))]
+              (check-jail-prebuild! platform)))
+        built (doall (for [pkg ordered]
                        (do (println "[" (name (:lib pkg)) "] build") (build-one! pkg))))]
     (doseq [{:keys [pkg lib class-dir jar-file]} built]
       (println "[" (name lib) "] deploy")
@@ -640,6 +825,8 @@
         srcs
         (all-source-roots)]
 
+    (check-jail-prebuild! (jail-platform))
+    (compile-jail! basis)
     (println "AOT compiling every ns across" (count srcs) "source roots…")
     ;; copy source resources, including the one closed Vis manifest
     (b/copy-dir {:src-dirs srcs :target-dir native-class-dir})

@@ -24,9 +24,8 @@
    `ensure-ca!` — a gateway that never jails a shell child opens neither."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [com.blockether.vis-python-runtime :as python-runtime]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
-            [com.blockether.vis.internal.python.runtime :as vis-python-runtime]
+            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.tls-mitm :as tls-mitm]
             [taoensso.telemere :as tel])
@@ -98,35 +97,21 @@
 
 (defn- publish-ports!
   "Write the reserved ports of this process for the other Vis processes. The file is
-   replaced whole, so a reader never sees a part of it."
-  []
-  (locking live-ports-lock
-    (try (let [dir
-               (live-ports-dir)
-
-               ports
-               (vec (sort (own-reserved-ports)))
-
-               file
-               (io/file dir (process-jail/claim-owner!))]
-
-           (if (empty? ports)
-             (.delete file)
-             (let [_
-                   (.mkdirs dir)
-
-                   tmp
-                   (File/createTempFile ".ports" ".tmp" dir)]
-
-               (spit tmp (pr-str ports))
-               (Files/move (.toPath tmp)
-                           (.toPath file)
-                           (into-array CopyOption
-                                       [StandardCopyOption/ATOMIC_MOVE
-                                        StandardCopyOption/REPLACE_EXISTING])))))
-         (catch Exception e
-           (tel/log! {:level :warn :id ::live-ports-publish-failed :error e}
-                     "Vis could not publish its gateway ports to other Vis processes")))))
+   replaced whole, so a reader never sees a part of it. Hold `live-ports-lock`."
+  [ports]
+  (let [dir (live-ports-dir)
+        file (io/file dir (process-jail/claim-owner!))]
+    (if (empty? ports)
+      (.delete file)
+      (do (.mkdirs dir)
+          (let [tmp (File/createTempFile ".ports" ".tmp" dir)]
+            (try (spit tmp (pr-str (vec (sort ports))))
+                 (Files/move (.toPath tmp)
+                             (.toPath file)
+                             (into-array CopyOption
+                                         [StandardCopyOption/ATOMIC_MOVE
+                                          StandardCopyOption/REPLACE_EXISTING]))
+                 (finally (.delete tmp))))))))
 
 (defn- unpublish-ports!
   []
@@ -144,8 +129,9 @@
           (comp (filter #(re-matches #"\d+-\d+" (.getName ^File %)))
                 (remove #(= own (.getName ^File %)))
                 (filter (fn [^File file]
-                          (or (process-jail/live-owner? (.getName file))
-                              (do (.delete file) false))))
+                          (if (= :ended (process-jail/owner-state (.getName file)))
+                            (do (.delete file) false)
+                            true)))
                 (mapcat (fn [^File file]
                           (try (edn/read-string (slurp file))
                                (catch Exception e
@@ -163,8 +149,9 @@
    plane) even though loopback is allowed by default. The shared proxy's own port is
    reserved automatically. Idempotent."
   [ports]
-  (reset! extra-reserved-ports (set (filter integer? ports)))
-  (publish-ports!)
+  (locking live-ports-lock
+    (reset! extra-reserved-ports (set (filter integer? ports)))
+    (publish-ports! (own-reserved-ports)))
   nil)
 
 (defn- reserved-loopback-ports
@@ -173,7 +160,7 @@
    and of each other live Vis process. A proxy can therefore never pivot into another
    proxy listener, and a child never reaches another gateway (#473)."
   []
-  (into (own-reserved-ports) (other-process-ports)))
+  (into (locking live-ports-lock (own-reserved-ports)) (other-process-ports)))
 
 (defn register-session!
   "Register `policy-fn` (0-arg → the session's compiled policy value or nil) under
@@ -210,8 +197,10 @@
    unregistered (FAIL-CLOSED — an unattributable request reaches nothing)."
   [token]
   (if-let [pf (and token (:policy-fn (get @registry token)))]
-    (try (let [p (pf)]
-           (assoc (if (map? p) p {}) :reserved-loopback-ports (reserved-loopback-ports)))
+    (try (let [p (pf)
+               policy (assoc (if (map? p) p {}) :reserved-loopback-ports (reserved-loopback-ports))]
+           ;; Recheck at address validation, not only when the request reads its policy.
+           (vary-meta policy assoc ::egress/reserved-loopback-ports-fn reserved-loopback-ports))
          (catch Throwable _ {:deny-all? true :reason "vis-agent: session policy error"}))
     {:deny-all? true
      :proxy-auth-required? true
@@ -257,13 +246,20 @@
   (or (:port @proxy-state)
       (locking proxy-lock
         (or (:port @proxy-state)
-            (let [srv (egress/start! {:policy-fn resolve-policy
-                                      :on-log log-egress-decision!
-                                      :mitm (fn []
-                                              @ca-state)})]
-              (reset! proxy-state srv)
-              (publish-ports!)
-              (:port srv))))))
+            (let [server (egress/bind-loopback!)]
+              (try
+                (locking live-ports-lock
+                  (publish-ports! (conj (own-reserved-ports) (.getLocalPort server)))
+                  (let [srv (egress/start! {:server server
+                                            :policy-fn resolve-policy
+                                            :on-log log-egress-decision!
+                                            :mitm (fn []
+                                                    @ca-state)})]
+                    (reset! proxy-state srv)
+                    (:port srv)))
+                (catch Throwable e
+                  (.close server)
+                  (throw e))))))))
 
 ;; A door attributes a request by its port, and loopback has no authentication by default.
 ;; So both must know who connects: a jailed child of another Vis process must reach neither
@@ -274,7 +270,7 @@
    owner), holds the client end of the loopback connection from `peer-port` to `server-port`.
    `fallback` when the runtime cannot tell."
   [server-port peer-port owner fallback]
-  (try (python-runtime/loopback-peer-confined? server-port peer-port owner)
+  (try (jail-native/loopback-peer-confined? server-port peer-port owner)
        (catch Throwable e
          (tel/log! {:level :warn
                     :id ::peer-check-failed
@@ -301,9 +297,7 @@
    of its owner, and fails closed while it has none."
   []
   (let [server
-        (doto (java.net.ServerSocket.)
-          (.setReuseAddress true)
-          (.bind (java.net.InetSocketAddress. (java.net.InetAddress/getByName "127.0.0.1") 0)))
+        (egress/bind-loopback!)
 
         tokens
         (atom [])]
@@ -327,22 +321,27 @@
 
 (defn- ensure-front-doors!
   "Reserve every front-door port at once, before any child can read the deny list. The
-   runtime library comes first: without it a door cannot tell who connects and refuses."
+   jail library comes first: without it a door cannot tell who connects and refuses."
   []
   (or @front-doors
       (locking session-proxy-lock
         (or @front-doors
             (let [_
-                  (try (vis-python-runtime/ensure-library!)
+                  (try (jail-native/verify-library!)
                        (catch Throwable e
-                         (tel/log! {:level :warn :id ::runtime-library-missing :error e}
-                                   "Vis has no runtime library, so its front doors refuse")))
+                         (tel/log! {:level :warn :id ::jail-library-missing :error e}
+                                   "Vis has no jail library, so its front doors refuse")))
 
                   slots
-                  (reset! front-doors (vec (repeatedly front-door-count front-door)))]
+                  (vec (repeatedly front-door-count front-door))]
 
-              (publish-ports!)
-              slots)))))
+              (try (locking live-ports-lock
+                     (publish-ports! (into (own-reserved-ports) (map :port slots)))
+                     (reset! front-doors slots))
+                   (catch Throwable e
+                     (doseq [{:keys [^java.net.ServerSocket server]} slots]
+                       (try (.close server) (catch Exception _ nil)))
+                     (throw e))))))))
 
 (defn ensure-session-proxy!
   "Give `token` of session `owner` a session-attributed compatibility front door for

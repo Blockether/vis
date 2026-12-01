@@ -6,7 +6,7 @@
    is denied at the wire with no external network."
   (:require [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]]
-            [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.sandbox.egress-proxy :as ep]
             [com.blockether.vis.internal.sandbox.tls-mitm :as tls])
   (:import (java.io BufferedReader InputStreamReader)

@@ -1,0 +1,22 @@
+{
+  "foreign": {
+    "downcalls": [
+      {"returnType": "jint", "parameterTypes": []},
+      {"returnType": "void*", "parameterTypes": []},
+      {"returnType": "jint", "parameterTypes": ["void*", "jint", "void*", "jint", "void*", "void*", "jint", "jint", "jint", "jint", "jint", "void*", "void*", "jint"]},
+      {"returnType": "jint", "parameterTypes": ["jint", "void*", "jint"]},
+      {"returnType": "jint", "parameterTypes": ["jint"]},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint"]},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint", "void*"]},
+      {"returnType": "jint", "parameterTypes": ["void*"]},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint", "void*", "void*"]},
+      {"returnType": "jint", "parameterTypes": ["void*", "void*", "jint"]},
+      {"returnType": "jint", "parameterTypes": ["jint", "void*", "void*", "void*", "jint"]},
+      {"returnType": "void*", "parameterTypes": ["void*", "void*", "jint"]}
+    ]
+  },
+  "resources": [
+    {"glob": "vis-jail/prebuilds/*/libvisjail.*"},
+    {"glob": "vis-jail/prebuilds/*/visjail*"}
+  ]
+}

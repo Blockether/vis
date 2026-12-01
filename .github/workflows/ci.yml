@@ -155,7 +155,7 @@ jobs:
       # One JVM does all of this: each JVM start costs about 15 seconds on a hosted runner.
       - name: Prepare git dependencies and provision native runtimes and vis-agent packages
         run: |
-          clojure -X:deps prep
+          bin/prepare-jvm
           clojure -M -e "(require '[com.blockether.vis.internal.speech.sherpa :as sherpa] '[com.blockether.vis.internal.python.runtime :as python-runtime]) (prn (sherpa/ensure-native!)) (prn (python-runtime/ensure-library!)) (let [r (python-runtime/pip-install! [\"jsonschema>=4.23,<5\" \"pydantic==2.14.1\" \"referencing>=0.28.4\"])] (println (:out r)) (System/exit (int (:exit r))))"
       - uses: astral-sh/setup-uv@v7
         with:
@@ -451,7 +451,7 @@ jobs:
           key: deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CLOJURE_CLI_VERSION }}-${{ hashFiles('deps.edn', 'apps/**/deps.edn', 'packages/**/deps.edn') }}
           restore-keys: deps-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Run the MCP client conformance suite
-        run: clojure -X:deps prep && bin/mcp-conformance
+        run: bin/prepare-jvm && bin/mcp-conformance
   # AOT gate: compile EVERY namespace (core + every extension) exactly as the
   # native build's prepare-native-classes! does. This is what catches compile
   # errors (e.g. an unresolved symbol in an extension) BEFORE the slow, gated
@@ -488,7 +488,7 @@ jobs:
         # here or it reaches a published binary.
         run: |
           set -o pipefail
-          clojure -X:deps prep
+          bin/prepare-jvm
           clojure -T:build uber 2>&1 | tee aot.log
           if grep -E 'Reflection warning|Boxed math warning' aot.log; then
             echo "::error::AOT emitted reflection or boxed-math warnings (listed above)"

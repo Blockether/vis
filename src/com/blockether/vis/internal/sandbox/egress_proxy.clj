@@ -311,7 +311,11 @@
    control plane. (Cloud metadata / link-local / any-local are a SEPARATE always-on
    floor; the internal LAN stays behind `:allow-private`.)"
   [policy port]
-  (not (contains? (set (:reserved-loopback-ports policy)) port)))
+  (and (not (contains? (set (:reserved-loopback-ports policy)) port))
+       (if-let [current-ports (::reserved-loopback-ports-fn (meta policy))]
+         (try (not (contains? (current-ports) port))
+              (catch Exception _ false))
+         true)))
 
 (defn- denied-address-set
   "Resolve every CONCRETE (non-glob) `:denied-domains` entry to its IP set — the
@@ -1281,6 +1285,17 @@
 
 ;; Lifecycle
 
+(defn bind-loopback!
+  "Bind a loopback socket. The proxy does not serve it until [[start!]]."
+  ^ServerSocket []
+  (let [server (ServerSocket.)]
+    (try (doto server
+           (.setReuseAddress true)
+           (.bind (InetSocketAddress. (InetAddress/getByName "127.0.0.1") 0)))
+         (catch Throwable e
+           (.close server)
+           (throw e)))))
+
 (defn start!
   "Start a loopback egress proxy. `policy-fn` is a 1-arg fn `(fn [token] policy)` — it
    receives the per-connection session TOKEN (from `Proxy-Authorization`, nil when
@@ -1306,10 +1321,7 @@
               nil))
 
         ^ServerSocket server
-        (or server
-            (doto (ServerSocket.)
-              (.setReuseAddress true)
-              (.bind (InetSocketAddress. (InetAddress/getByName "127.0.0.1") 0))))
+        (or server (bind-loopback!))
 
         port
         (.getLocalPort server)

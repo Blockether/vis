@@ -123,7 +123,7 @@ build_macos_arm64() {
   say "building macos-arm64 (clojure -T:build native)"
   # build.clj sizes the builder heap from this machine's RAM and re-execs under
   # the pinned GraalVM CE by itself; nothing to tune here.
-  clojure -X:deps prep
+  bin/prepare-jvm
   VIS_RELEASE_TRACK="$track" clojure -T:build native
   # Sign and notarize BEFORE staging: the smoke tests below and the published
   # asset have to be the exact bytes a user's Gatekeeper and Application

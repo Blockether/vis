@@ -254,7 +254,7 @@ jobs:
         run: python -m pip install pytest dist/*.whl
       - name: Exercise real HTTP and stdio engines with an isolated model double
         run: |
-          clojure -X:deps prep
+          bin/prepare-jvm
           python - <<'PY'
           import os, shlex, subprocess
           from pathlib import Path

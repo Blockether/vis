@@ -3,12 +3,12 @@
    proxy endpoint become ONE platform-neutral policy VALUE plus the complete
    child environment, and — on a host that can enforce — a real wrapped `bash`
    proves containment end to end. HOW that value is enforced is the runtime's
-   (`com.blockether/vis-python-runtime`); nothing here spells an enforcement
+   (`jail-native`); nothing here spells an enforcement
    dialect, and a scan keeps it that way."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it throws-with-msg? throws?]]
-            [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.python.env :as env]

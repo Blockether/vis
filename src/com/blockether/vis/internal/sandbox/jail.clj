@@ -39,37 +39,27 @@
    This namespace owns WHAT a session's child may do: it turns the session's
    configuration, live roots, proxy endpoint and call environment into one
    platform-neutral policy value and the complete child environment. HOW the
-   operating system enforces that value belongs to `com.blockether/vis-python-runtime`
+   operating system enforces that value belongs to `com.blockether.vis.internal.sandbox.jail-native`
    (`spawn-process!` with `:policy`): the per-platform enforcement, the
    already-confined marker and the refusal on a host that cannot enforce all live
    there, beside the process launcher, so no enforcement text is assembled here."
   (:require [clojure.string :as str]
-            [com.blockether.vis-python-runtime :as python-runtime]
-            [com.blockether.vis.internal.python.runtime :as vis-python-runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
-  (:import (java.io File)
+  (:import (java.io File IOException)
            (java.lang ProcessHandle)
-           (java.nio.file FileSystems Path PathMatcher Paths)
+           (java.nio.file DirectoryIteratorException FileSystems Files LinkOption Path PathMatcher Paths)
            (java.time Instant)
            (java.util HashMap)))
 
 (defn unenforceable-reason
-  "Nil when this host can confine a child, else the runtime's explanation of the
-   platform gap.
-
-   The runtime answers from `libvisjail`, which THIS process may not have resolved
-   yet — one that never started an interpreter has not, and a missing library reads
-   exactly like a platform that cannot enforce. So that answer is taken again with
-   the library in place, and a host that does confine is never mistaken for one
-   that cannot (#263)."
+  "Nil when this host can confine a child, else the native provider's explanation."
   []
-  (when (python-runtime/jail-unsupported-reason)
-    (try (vis-python-runtime/ensure-library!) (catch Throwable _ nil))
-    (python-runtime/jail-unsupported-reason)))
+  (jail-native/jail-unsupported-reason))
 
 (defn supported? "True when this host can confine a child at all." [] (nil? (unenforceable-reason)))
 
@@ -79,7 +69,7 @@
   []
   (when (and (str/starts-with? (str (System/getProperty "os.name")) "Linux")
              (supported?)
-             (not (python-runtime/jail-signal-scoped?)))
+             (not (jail-native/jail-signal-scoped?)))
     (str "this Linux kernel has no Landlock signal scope (ABI 6, kernel 6.12), so a jailed"
          " process can signal every process of this user")))
 
@@ -88,7 +78,7 @@
    process is itself already confined (the child inherits) or the host can
    confine. Decides whether the child gets the scrubbed environment."
   [policy]
-  (boolean (and policy (not (:disabled? policy)) (or (python-runtime/jailed?) (supported?)))))
+  (boolean (and policy (not (:disabled? policy)) (or (jail-native/jailed?) (supported?)))))
 
 (defn- inbound-ports
   "Distinct integers in the legal TCP range; nil, junk and out-of-range values are
@@ -249,12 +239,17 @@
   (when-let [^Instant start (.orElse (.startInstant (.info handle)) nil)]
     (str (.pid handle) "-" (.toEpochMilli start))))
 
-(defn live-owner?
-  "True while the process that `owner` names runs."
+(defn owner-state
+  "Whether `owner` is live, ended, or unknown because its PID has no start time."
   [owner]
-  (let [^ProcessHandle handle
-        (.orElse (ProcessHandle/of (parse-long (first (str/split owner #"-")))) nil)]
-    (boolean (and handle (.isAlive handle) (= owner (process-owner handle))))))
+  (if-let [pid (parse-long (first (str/split owner #"-")))]
+    (let [^ProcessHandle handle (.orElse (ProcessHandle/of pid) nil)]
+      (if (and handle (.isAlive handle))
+        (if-let [actual (process-owner handle)]
+          (if (= owner actual) :live :ended)
+          :unknown)
+        :ended))
+    :unknown))
 
 (defn claim-owner!
   "This process as the owner of what it confines, recorded at the first use, so that a
@@ -271,12 +266,10 @@
                   (or (process-owner (ProcessHandle/current))
                       (throw (ex-info "This process has no start time to name its jail owner" {})))]
 
-              ;; Without the record the mark still works: a gateway stop ends them.
-              ;; The record holds the task runtime directory, where the sweep of a
-              ;; later start finds the socket directories of this process.
-              (try (.mkdirs dir)
-                   (spit (File. ^File dir ^String own) (str (paths/runtime-dir-setting)))
-                   (catch java.io.IOException _ nil))
+              ;; A launch must have a record. It holds the root where a later sweep
+              ;; finds this process's socket directories.
+              (.mkdirs dir)
+              (spit (File. ^File dir ^String own) (str (paths/runtime-dir-setting)))
               (reset! run-owner own))))))
 
 (defn- socket-dir
@@ -294,7 +287,33 @@
 (defn- recorded-runtime-dir
   "The task runtime directory in the owner record `file`, or nil when it had none."
   [^File file]
-  (try (not-empty (str/trim (slurp file))) (catch java.io.IOException _ nil)))
+  (not-empty (str/trim (slurp file))))
+
+(defn- sockets-cleared?
+  "The runtime sweep can return before deletion. Confirm that no matching entry stays."
+  [owner parent]
+  (let [^String path (or parent "/tmp")
+        root (.toPath (File. path))
+        ;; Match SocketDirectory's owner prefix.
+        prefix (str "vis-" owner "@")]
+    (try
+      (or (Files/notExists root (make-array LinkOption 0))
+          (with-open [entries (Files/newDirectoryStream root)]
+            (not-any? #(.startsWith (str (.getFileName ^Path %)) prefix) entries)))
+      (catch IOException _ false)
+      (catch DirectoryIteratorException _ false))))
+
+(defn- sweep-ended-owner!
+  [^File file]
+  (let [owner (.getName file)
+        ;; nil means the record specified the default root, not that the read failed.
+        parent (try (recorded-runtime-dir file) (catch IOException _ ::unreadable))]
+    (if (= ::unreadable parent)
+      0
+      (let [ended (jail-native/end-confined-processes! owner (socket-dir parent))]
+        (when (sockets-cleared? owner parent)
+          (.delete file))
+        ended))))
 
 (defn start-owner-run!
   "Mark each process that this gateway confines from now on, and end the processes of
@@ -302,17 +321,14 @@
    ended process goes after its sweep, so an interrupted start sweeps it again.
    Returns how many processes ended."
   []
-  (let [dir (owners-dir)]
-    (claim-owner!)
-    (try (vis-python-runtime/ensure-library!) (catch Throwable _ nil))
-    (transduce (comp (filter #(re-matches #"\d+-\d+" (.getName ^File %)))
-                     (remove #(live-owner? (.getName ^File %)))
-                     (map (fn [^File file]
-                            (let [ended (python-runtime/end-confined-processes!
-                                          (.getName file)
-                                          (socket-dir (recorded-runtime-dir file)))]
-                              (.delete file)
-                              ended))))
+  (let [dir (owners-dir)
+        own (claim-owner!)]
+    (transduce (comp (filter (fn [^File file]
+                               (let [owner (.getName file)]
+                                 (and (re-matches #"\d+-\d+" owner)
+                                      (not= own owner)
+                                      (= :ended (owner-state owner))))))
+                     (map sweep-ended-owner!))
                +
                0
                (.listFiles dir))))
@@ -324,10 +340,10 @@
   []
   ;; The setting, not the checked directory: a sweep must not fail with the directory.
   (some-> @run-owner
-          (python-runtime/end-confined-processes! (socket-dir (paths/runtime-dir-setting)))))
+          (jail-native/end-confined-processes! (socket-dir (paths/runtime-dir-setting)))))
 
 (defn runtime-policy
-  "The platform-neutral confinement VALUE the runtime compiles, from a session
+  "The platform-neutral confinement value that the process jail compiles, from a session
    policy: the LIVE session roots via `:roots-fn` plus `:allow-read-write` are
    read-write, `:allow-read` read-only, the deny lists win, `:unix-connect` names
    exact local control sockets, egress is the session proxy when one is up (plus direct
@@ -676,7 +692,7 @@
 
 (defn spawn!
   "Spawn `argv` through the runtime-owned process boundary. An enabled policy
-   becomes a [[runtime-policy]] value the runtime enforces (it refuses the spawn
+   becomes a [[runtime-policy]] value the native jail enforces (it refuses the spawn
    on a host that cannot); a disabled policy, or a process that is itself already
    confined, still gets libvisjail's detached process group, PTY and lifecycle
    implementation with no second layer. A confined child also gets its own
@@ -686,16 +702,11 @@
    `:extra-environment`, `:pty?`, `:merge-stderr?`, `:rows`, and `:columns`."
   ([argv directory policy] (spawn! argv directory policy nil))
   ([argv directory policy {:keys [environment extra-environment pty? merge-stderr? rows columns]}]
-   (let [confined? (and policy (not (:disabled? policy)) (not (python-runtime/jailed?)))
+   (let [confined? (and policy (not (:disabled? policy)) (not (jail-native/jailed?)))
          release! (paths/retain-session-scratch! (:session/scratch policy))]
      (try
-       ;; The spawn itself is the runtime library's (`Jail/spawn`), so the cdylib
-       ;; has to be resolvable HERE — in the process doing the spawning, which is
-       ;; not necessarily one that ever started an interpreter. Ensuring is a no-op
-       ;; once it resolves.
-       (try (vis-python-runtime/ensure-library!) (catch Throwable _ nil))
        (let [^Process process
-             (python-runtime/spawn-process!
+             (jail-native/spawn-process!
                (mapv str argv)
                {:environment (or environment (process-environment policy extra-environment))
                 :directory (some-> directory

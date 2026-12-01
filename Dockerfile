@@ -163,7 +163,7 @@ RUN bin/require-graalvm --check-pins
 
 # Git dependencies can compile Java in :deps/prep-lib. Prepping the copied checkout
 # before AOT is required on a clean builder (vis-python-runtime.HostFunction).
-RUN clojure -X:deps prep
+RUN bin/prepare-jvm
 
 # `native` honours VIS_ORACLE_NATIVE_IMAGE / VIS_NATIVE_EXTRA_ARGS from the env.
 #

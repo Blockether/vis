@@ -12,7 +12,7 @@
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.loop.turn :as turn]
-            [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.gateway.resources :as resources]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
@@ -2065,7 +2065,7 @@
   (it "keeps PTY/send/attach while nested shells inherit the filesystem denial"
       {:skip (or (not (str/starts-with? (System/getProperty "os.name" "") "Mac"))
                  (not (process-jail/supported?))
-                 (runtime/jailed?))}
+                 (jail-native/jailed?))}
       (let [ws
             (doto (io/file (System/getProperty "java.io.tmpdir")
                            (str "vis-pty-e2e-" (System/nanoTime)))
@@ -2114,7 +2114,7 @@
     "signals its own child and reaches its own listener, but not a gateway port (#469, #470)"
     {:skip (or (not (str/starts-with? (System/getProperty "os.name" "") "Mac"))
                (not (process-jail/supported?))
-               (runtime/jailed?)
+               (jail-native/jailed?)
                (not (.canExecute (io/file "/usr/bin/nc"))))}
     (let [ws
           (doto (io/file (System/getProperty "java.io.tmpdir")

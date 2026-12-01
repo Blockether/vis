@@ -8,7 +8,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]]
-            [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.sandbox.egress-proxy :as ep]
             [com.blockether.vis.internal.sandbox.gateway :as gs]
             [com.blockether.vis.internal.sandbox.jail :as process-jail])
