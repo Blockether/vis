@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.2] - 2026-12-01
+
+### Fixed
+
+- Council: a ping that was saved but not delivered before a stop or a crash now wakes its recipient when the gateway starts again. Before, the recipient never got it.
+- Shell: a command that runs past its deadline stops before it can print more output. The launcher gets the stop signal before its child processes.
+- Extensions: `vis-agent extension update` moves the version pin in `state.yml`, so the next sync keeps the new version.
+- Python SDK: type checkers see the type of each low-level route method and each public attribute.
+- Wire: an ambiguous wire key causes an error, and JSON numbers keep their exact value.
+- Docs, Companion and relay: `cross-spawn` 7.1.2 removes a critical security advisory.
+
+### Changed
+
+- Gateway: `GET /v1/settings` reads the global skills and the toggle rows once for each request. A global settings read is about 5 times faster.
+- Gateway: transcripts, usage and event replay use fewer database reads.
+- Decision and speech models make fewer native calls. Parakeet uses four threads.
+- Dependencies: svar 0.7.253 selects providers in one pass. fff 0.12.24 releases its overlay lock before a grep scan.
+- CI: a minimum line coverage gate (engine 85%, Python SDK 88%), and each test JVM runs its tests one at a time.
+
 ## [v0.8.1] - 2026-11-30
 
 The v0.8.0 tag has no published release. Its native binary failed the SDK file calls. Use v0.8.1.
