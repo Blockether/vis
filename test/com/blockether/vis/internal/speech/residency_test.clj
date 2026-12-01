@@ -5,7 +5,9 @@
             [com.blockether.vis.internal.speech.residency :as residency]
             [com.blockether.vis.internal.speech.vibevoice :as vv]
             [lazytest.core :refer [defdescribe expect it]])
-  (:import [java.io File]
+  (:import [ai.onnxruntime OrtSession$RunOptions]
+           [java.io File]
+           [java.lang AutoCloseable]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -101,37 +103,37 @@
                (binding [residency/*registry* (atom {})]
                  (let [dir (.toFile (Files/createTempDirectory "vis-live-lease"
                                                                (make-array FileAttribute 0)))
-                       tensors (atom 0)
+                       run-options (atom nil)
                        closed (atom 0)
                        meta {"sample_rate" 24000
                              "layers" 1
                              "kv_heads" 1
                              "head_dim" 1
-                             "hidden" 1
-                             "samples_per_frame" 480
-                             "chunk_frames" 1
-                             "lookahead_frames" 0
-                             "acoustic_noise_std" 0.0
-                             "ids" {"text_chunk_end" 1 "eos" 2}}
+                             "hidden" 1}
                        sweep #(residency/sweep! {:limit nil :idle-ms 0})]
 
                    (try (with-redefs-fn {#'vv/open-asr (fn [_ _]
-                                                         {:meta meta})
-                                         #'vv/float-tensor (fn [& _]
-                                                             (swap! tensors inc)
-                                                             (reify
-                                                               java.lang.AutoCloseable
-                                                                 (close [_] (swap! closed inc))))}
+                                                         {:meta meta :chunk 480 :window 480})
+                                         #'vv/open-live-stream (fn [_ options]
+                                                                (reset! run-options options)
+                                                                (reify AutoCloseable
+                                                                  (close [_] (swap! closed inc))))}
                           (fn []
-                            (let [decoder (vv/open-live-asr! dir)]
+                            (let [decoder (vv/open-live-asr! dir)
+                                  ^OrtSession$RunOptions options @run-options]
                               (try (expect (true? (get-in (residency/status) [:models 0 :in_use])))
                                    (expect (false? ((get-in @residency/*registry*
                                                             ["vibevoice-asr" :release!]))))
                                    (expect (= [] (sweep)))
+                                   (expect (zero? @closed))
+                                   (.setTerminate options false)
                                    (let [finished (future ((:close! decoder)) true)]
                                      (expect (= true (deref finished 3000 :timeout))))
                                    ((:close! decoder))
-                                   (expect (= @tensors @closed))
+                                   (expect (= 1 @closed))
+                                   (expect (try (.setTerminate options false)
+                                                false
+                                                (catch IllegalStateException _ true)))
                                    (expect (= ["vibevoice-asr"] (sweep)))
                                    (finally ((:close! decoder)))))))
                         (finally (sweep) (.delete ^File dir))))))

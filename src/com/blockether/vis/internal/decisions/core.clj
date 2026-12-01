@@ -3,7 +3,6 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.decisions.assets :as assets]
             [com.blockether.vis.internal.decisions.cache :as cache]
             [com.blockether.vis.internal.decisions.openai :as openai]
@@ -11,15 +10,11 @@
             [com.blockether.vis.internal.inference.runtime :as runtime]
             [com.blockether.vis.internal.util :as util])
   (:import [ai.djl.huggingface.tokenizers HuggingFaceTokenizer]
-           [ai.djl.huggingface.tokenizers.jni TokenizersLibrary]
-           [ai.onnxruntime OnnxTensor OnnxValue OrtEnvironment OrtSession OrtSession$Result
-            OrtSession$SessionOptions]
-           [charred JSONReader JSONReader$ObjReader]
-           [clojure.lang PersistentArrayMap]
+           [ai.onnxruntime OrtEnvironment OrtSession]
+           [com.blockether.vis.inference.decisions DecisionJson DecisionRunner DecisionRunner$Row
+            DecisionSession DecisionTokens DecisionTokens$Fragments]
            [java.io File]
-           [java.math MathContext RoundingMode]
-           [java.nio ByteBuffer ByteOrder LongBuffer]
-           [java.util Arrays List]))
+           [java.math MathContext RoundingMode]))
 
 (set! *warn-on-reflection* true)
 
@@ -93,36 +88,11 @@
 
 (defn- invalid! [message] (throw (ex-info message {:type :decisions/invalid-request})))
 
-(defn- ordered-object
-  "Keep the first position and last value of each key, in linear time for large objects."
-  [^objects pairs]
-  (if (<= (alength pairs) 32)
-    (PersistentArrayMap/createAsIfByAssoc pairs)
-    (loop [i 0 size 0 positions (transient {})]
-      (if (< i (alength pairs))
-        (let [k (aget pairs i)
-              v (aget pairs (inc i))]
-          (if-let [slot (get positions k)]
-            (do (aset pairs (int slot) v)
-                (recur (+ i 2) size positions))
-            (do (aset pairs size k)
-                (aset pairs (inc size) v)
-                (recur (+ i 2) (+ size 2) (assoc! positions k (inc size))))))
-        (PersistentArrayMap. (if (= size (alength pairs)) pairs (Arrays/copyOf pairs size)))))))
-
-(def ^:private read-body
-  (let [^JSONReader$ObjReader raw JSONReader/rawObjReader]
-    (json/parse-json-fn
-      {:obj-iface (reify JSONReader$ObjReader
-                    (newObj [_] (.newObj raw))
-                    (onKV [_ obj k v] (.onKV raw obj k v))
-                    (finalizeObj [_ obj]
-                      (ordered-object (.toArray ^List obj))))})))
 
 (defn parse-body
   "Decode a decision request without losing question and criterion insertion order."
   [text]
-  (try (let [body (read-body text)]
+  (try (let [body (DecisionJson/read text)]
          (when-not (instance? java.util.Map body) (invalid! "Decision body must be a JSON object"))
          body)
        (catch clojure.lang.ExceptionInfo e (throw e))
@@ -215,26 +185,14 @@
      :options (options type criteria)}))
 
 (defn- raw-token-ids
-  [^HuggingFaceTokenizer tokenizer value]
-  ;; DJL Encoding requests unused Rust JNI character spans and fails in native-image.
-  (let [^TokenizersLibrary library
-        TokenizersLibrary/LIB
-
-        encoding
-        (.encode library (long (.getHandle tokenizer)) value false)]
-
-    (try (vec (.getTokenIds library encoding)) (finally (.deleteEncoding library encoding)))))
+  [^HuggingFaceTokenizer tokenizer ^String value]
+  (vec (DecisionTokens/encode tokenizer value)))
 
 (defn- fragment-encoder
   "Encode each distinct fragment once in this request, without sharing state across requests."
-  [tokenizer]
-  (let [encoded (volatile! {})]
-    (fn [value]
-      (if-let [ids (get @encoded value)]
-        ids
-        (let [ids (raw-token-ids tokenizer value)]
-          (vswap! encoded assoc value ids)
-          ids)))))
+  [^HuggingFaceTokenizer tokenizer]
+  (let [fragments (DecisionTokens$Fragments. tokenizer)]
+    (fn [value] (.get fragments value))))
 
 (defn- token-ids
   [encode value]
@@ -244,7 +202,7 @@
   ([^File dir] (special-tokens dir ["[PAD]" "[CLS]" "[SEP]" "[MASK]"]))
   ([^File dir labels]
    (let [tokens
-         (get (wire/parse-json (slurp (io/file dir "tokenizer/tokenizer.json"))) "added_tokens")
+         (get (DecisionJson/readFile (.toPath (io/file dir "tokenizer/tokenizer.json"))) "added_tokens")
 
          lookup
          (into {} (map (juxt #(get % "content") #(get % "id")) tokens))]
@@ -588,7 +546,7 @@
                       (invalid! (str "Decision 2.0 option produced no token for " (:id item))))
                     (let [ids (into ids part)]
                       [ids (conj markers (dec (count ids)))])))
-                [(encode prefix) []]
+                [(into [] (encode prefix)) []]
                 options)
 
         ids
@@ -707,63 +665,11 @@
       :options options
       :ids ids)))
 
-(defn- long-buffer
-  ^LongBuffer [size]
-  (-> (ByteBuffer/allocateDirect (* Long/BYTES (long size)))
-      (.order (ByteOrder/nativeOrder))
-      (.asLongBuffer)))
-
-(defn- put-longs!
-  [^LongBuffer values row]
-  (reduce (fn [^LongBuffer out value] (.put out (long value))) values row))
-
-(defn- put-repeat!
-  [^LongBuffer values n value]
-  (dotimes [_ n] (.put values (long value))))
-
-(defn- long-tensor
-  "Pass a shaped direct buffer so ORT does not walk and copy nested Java arrays."
-  ^OnnxTensor [^OrtEnvironment environment ^LongBuffer values ^longs shape]
-  (.flip values)
-  (OnnxTensor/createTensor environment values shape))
-
-(defn- token-tensor
-  ^OnnxTensor [environment ids]
-  (let [n (count ids)
-        values (long-buffer n)]
-    (put-longs! values ids)
-    (long-tensor environment values (long-array [1 n]))))
-
-(defn- tensor-batch
-  [items pad-id]
-  (let [n (count items)
-        width (reduce max (map (comp count :ids) items))
-        kmax (reduce max (map (comp count :markers) items))
-        ids-buffer (long-buffer (* n width))
-        attention-buffer (long-buffer (* n width))
-        marker-buffer (long-buffer (* n kmax))]
-    (doseq [{:keys [ids markers]} items]
-      (let [tokens (count ids)]
-        (put-longs! ids-buffer ids)
-        (put-repeat! ids-buffer (- width tokens) pad-id)
-        (put-repeat! attention-buffer tokens 1)
-        (put-repeat! attention-buffer (- width tokens) 0)
-        (put-longs! marker-buffer markers)
-        (put-repeat! marker-buffer (- kmax (count markers)) 0)))
-    {:input_ids ids-buffer
-     :attention_mask attention-buffer
-     :marker_pos marker-buffer
-     :input-shape (long-array [n width])
-     :marker-shape (long-array [n kmax])}))
-
-(defn- marker-mask
-  [items kmax]
-  (into-array
-    (map (fn [{:keys [markers]}]
-           (let [mask (boolean-array kmax)]
-             (Arrays/fill mask 0 (count markers) true)
-             mask))
-         items)))
+(defn- decision-rows
+  [items code]
+  (mapv (fn [{:keys [ids markers] :as item}]
+          (DecisionRunner$Row. ids markers (long (code item))))
+        items))
 
 (defn- softmax
   [values]
@@ -892,90 +798,51 @@
 
 (defn- run-batch
   [^OrtEnvironment environment ^OrtSession session items special config]
-  (let [{:keys [input_ids attention_mask marker_pos input-shape marker-shape]}
-        (tensor-batch items (get special "[PAD]"))]
-    (with-open [^OnnxTensor ids (long-tensor environment input_ids input-shape)
-                ^OnnxTensor attention (long-tensor environment attention_mask input-shape)
-                ^OnnxTensor positions (long-tensor environment marker_pos marker-shape)
-                ^OnnxTensor mask (OnnxTensor/createTensor environment
-                                                         ^Object (marker-mask items (aget ^longs marker-shape 1)))
-                ^OnnxTensor qtype (OnnxTensor/createTensor environment
-                                                          ^Object (long-array (map (comp qtypes :type) items)))
-                ^OrtSession$Result outputs (.run session
-                                                 {"input_ids" ids
-                                                  "attention_mask" attention
-                                                  "marker_pos" positions
-                                                  "marker_mask" mask
-                                                  "qtype" qtype})]
-
-      (let [^"[[F" logits (.getValue ^OnnxValue (.get ^java.util.Optional (.get outputs "logits")))
-            ^"[[F" actions (.getValue ^OnnxValue
-                                      (.get ^java.util.Optional (.get outputs "act_logits")))]
-
-        (into {}
-              (map-indexed (fn [i item]
-                             [(:id item)
-                              (answer item (vec (aget logits i)) (vec (aget actions i)) config)])
-                           items))))))
+  (let [heads (DecisionRunner/laya environment session (decision-rows items (comp qtypes :type))
+                                   (long (get special "[PAD]")))
+        ^"[[F" logits (.logits heads)
+        ^"[[F" actions (.actions heads)]
+    (into {}
+          (map-indexed (fn [i item]
+                         [(:id item) (answer item (aget logits i) (aget actions i) config)])
+                       items))))
 
 (defn- run-gliner-chunk
   [^OrtEnvironment environment ^OrtSession session items special]
-  (let [{:keys [input_ids attention_mask marker_pos input-shape marker-shape]}
-        (tensor-batch items (get special "[PAD]"))]
-    (with-open [^OnnxTensor ids (long-tensor environment input_ids input-shape)
-                ^OnnxTensor attention (long-tensor environment attention_mask input-shape)
-                ^OnnxTensor markers (long-tensor environment marker_pos marker-shape)
-                ^OrtSession$Result outputs
-                (.run session {"input_ids" ids "attention_mask" attention "label_indices" markers})]
-
-      (let [^"[[F" logits (.getValue ^OnnxValue (.get ^java.util.Optional (.get outputs "logits")))
-            rows (mapv (fn [i item]
-                         (let [k (count (:options item))
-                               values (vec (aget logits i))]
-
-                           (when-not (and (<= (+ k 2) (count values))
-                                          (every? #(Double/isFinite (double %)) values))
-                             (throw (ex-info "GLiNER graph returned invalid classification logits"
-                                             {:type :decisions/invalid-bundle})))
-                           (let [head (subvec values 0 (+ k 2))]
-                             [(:id item)
-                              {:logits head
-                               :answer
-                               (answer item (subvec head 0 k) (subvec head k (+ k 2)) {})}])))
-                       (range (count items))
-                       items)]
-
-        {:answers (into {}
-                        (map (fn [[id value]]
-                               [id (:answer value)])
-                             rows))
-         :logits (into {}
-                       (map (fn [[id value]]
-                              [id (:logits value)])
-                            rows))}))))
+  (let [^"[[F" logits (DecisionRunner/gliner environment session (decision-rows items (constantly 0))
+                                            (long (get special "[PAD]")))
+        rows (mapv (fn [i item]
+                     (let [k (count (:options item))
+                           values (vec (aget logits i))]
+                       (when-not (and (<= (+ k 2) (count values))
+                                      (every? #(Double/isFinite (double %)) values))
+                         (throw (ex-info "GLiNER graph returned invalid classification logits"
+                                         {:type :decisions/invalid-bundle})))
+                       (let [head (subvec values 0 (+ k 2))]
+                         [(:id item)
+                          {:logits head
+                           :answer (answer item (subvec head 0 k) (subvec head k (+ k 2)) {})}])))
+                   (range (count items))
+                   items)]
+    {:answers (into {} (map (fn [[id value]] [id (:answer value)])) rows)
+     :logits (into {} (map (fn [[id value]] [id (:logits value)])) rows)}))
 
 (defn- run-gliner-batch
-  "Run questions in order, in groups that keep padded attention within one longest question."
+  "Batch similar token lengths to limit padding, and cap attention cells per run."
   [environment session items special]
-  (let [groups
-        (reduce (fn [groups item]
-                  (let [group
-                        (conj (peek groups) item)
-
-                        width
-                        (long (apply max (map (comp count :ids) group)))]
-
-                    (if (and (next group)
-                             (> (* (count group) width width) (long max-attention-cells)))
-                      (conj groups [item])
-                      (conj (pop groups) group))))
-                [[]]
-                items)
-
-        results
-        (mapv #(run-gliner-chunk environment session % special) groups)]
-
-    {:answers (into {} (map :answers) results) :logits (into {} (map :logits) results)}))
+  (let [groups (->> items
+                    (sort-by (comp count :ids))
+                    (partition-by #(quot (count (:ids %)) 128))
+                    (mapcat (fn [band]
+                              (let [width (long (count (:ids (last band))))
+                                    size (max 1 (quot max-attention-cells (* width width)))]
+                                (partition-all size band)))))
+        results (mapv #(run-gliner-chunk environment session % special) groups)
+        ids (mapv :id items)
+        in-request-order (fn [key]
+                           (let [values (into {} (map key) results)]
+                             (into {} (map (fn [id] [id (get values id)])) ids)))]
+    {:answers (in-request-order :answers) :logits (in-request-order :logits)}))
 
 (defn- score-logits
   "Add the upstream offsets for this level count to Score logits. Other questions stay unchanged."
@@ -985,76 +852,56 @@
     logits))
 
 (defn- run-decision2
-  "Run each question alone: causal layers need no padding mask, and memory stays bounded."
   [^OrtEnvironment environment ^OrtSession session score-bias items]
-  (into {}
-        (map
-          (fn [{:keys [id ids markers query options] :as item}]
-            (with-open [^OnnxTensor input
-                        (token-tensor environment ids)
-
-                        ^OnnxTensor candidates
-                        (token-tensor environment markers)
-
-                        ^OnnxTensor queries
-                        (OnnxTensor/createTensor environment ^Object (long-array [query]))
-
-                        ^OrtSession$Result outputs
-                        (.run session
-                              {"input_ids" input
-                               "candidate_positions" candidates
-                               "query_positions" queries})]
-
-              (let [^"[[F" logits
-                    (.getValue ^OnnxValue (.get ^java.util.Optional (.get outputs "logits")))
-
-                    values
-                    (vec (aget logits 0))]
-
+  (let [^"[[F" logits (DecisionRunner/causal environment session (decision-rows items :query) true)]
+    (into {}
+          (map-indexed
+            (fn [i {:keys [id options] :as item}]
+              (let [values (vec (aget logits i))]
                 (when-not (and (= (count options) (count values))
                                (every? #(Double/isFinite (double %)) values))
                   (throw (ex-info "Decision 2.0 graph returned invalid option logits"
                                   {:type :decisions/invalid-bundle})))
-                [id (decision2-answer item (score-logits score-bias item values))]))))
-        items))
+                [id (decision2-answer item (score-logits score-bias item values))]))
+            items))))
 
 (defn- run-d3
-  "Run each question alone and read the first option codes of the 255-code readout."
   [^OrtEnvironment environment ^OrtSession session temperature items]
-  (into {}
-        (map
-          (fn [{:keys [id ids options] :as item}]
-            (with-open [^OnnxTensor input
-                        (token-tensor environment ids)
-
-                        ^OrtSession$Result outputs
-                        (.run session {"input_ids" input})]
-
-              (let [^"[[F" logits
-                    (.getValue ^OnnxValue (.get ^java.util.Optional (.get outputs "logits")))
-
-                    values
-                    (vec (aget logits 0))]
-
-                (when-not (and (<= (count options) (count values))
+  (let [^"[[F" logits (DecisionRunner/causal environment session (decision-rows items (constantly 0)) false)]
+    (into {}
+          (map-indexed
+            (fn [i {:keys [id options] :as item}]
+              (let [^floats values (aget logits i)]
+                (when-not (and (<= (count options) (alength values))
                                (every? #(Double/isFinite (double %)) values))
                   (throw (ex-info "D3 graph returned invalid code logits"
                                   {:type :decisions/invalid-bundle})))
                 [id
                  (decision2-answer item
                                    (mapv #(/ (double %) (double temperature))
-                                         (subvec values 0 (count options))))]))))
-        items))
+                                         (take (count options) values)))]))
+            items))))
 
 (def ^:private session-threads 4)
+
+(defn- open-onnx-session!
+  "Open the bundle's tokenizer and FP32 graph, and put them in the resident model state."
+  [^File dir model-state full-prompt?]
+  (runtime/ensure-ort!)
+  (let [model (DecisionSession/open (.toPath dir) session-threads full-prompt?)]
+    (assoc model-state
+      :environment (.environment model)
+      :session (.session model)
+      :tokenizer (.tokenizer model)
+      :close #(.close model))))
 
 (defn- open-laya-model!
   [model ^File dir]
   (let [config
-        (wire/parse-json (slurp (io/file dir "rl_agent_config.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "rl_agent_config.json")))
 
         provenance
-        (wire/parse-json (slurp (io/file dir "PROVENANCE.json")))]
+        (DecisionJson/readFile (.toPath (io/file dir "PROVENANCE.json")))]
 
     (when-not (and (= "onnx" (get provenance "format"))
                    (= "fp32" (get provenance "precision"))
@@ -1064,42 +911,18 @@
                    (<= 128 (long (get config "max_len" 0)) 2048))
       (throw (ex-info "Decision bundle is not a compatible FP32 export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
-    (let [special
-          (special-tokens dir)
-
-          _
-          (runtime/ensure-ort!)
-
-          ^OrtEnvironment environment
-          (OrtEnvironment/getEnvironment)
-
-          ^HuggingFaceTokenizer tokenizer
-          (HuggingFaceTokenizer/newInstance (.toPath (io/file dir "tokenizer/tokenizer.json")))]
-
-      (try (with-open [^OrtSession$SessionOptions options
-                       (doto (OrtSession$SessionOptions.) (.setIntraOpNumThreads session-threads))]
-             (let [^OrtSession session (.createSession environment
-                                                       (.getAbsolutePath (io/file dir "model.onnx"))
-                                                       options)]
-               {:environment environment
-                :session session
-                :tokenizer tokenizer
-                :special special
-                :config config
-                :close (fn []
-                         (try (.close session) (finally (.close tokenizer))))}))
-           (catch Throwable e (.close tokenizer) (throw e))))))
+    (open-onnx-session! dir {:special (special-tokens dir) :config config} false)))
 
 (defn- open-gliner-model!
   [model ^File dir]
   (let [config
-        (wire/parse-json (slurp (io/file dir "config.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "config.json")))
 
         encoder-config
-        (wire/parse-json (slurp (io/file dir "encoder_config/config.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "encoder_config/config.json")))
 
         provenance
-        (wire/parse-json (slurp (io/file dir "PROVENANCE.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "PROVENANCE.json")))
 
         limit
         (get encoder-config "max_position_embeddings")]
@@ -1116,32 +939,11 @@
                    (<= 128 (long limit)))
       (throw (ex-info "GLiNER decision bundle is not a compatible FP32 export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
-    (let [special
-          (special-tokens dir ["[PAD]" "[P]" "[L]" "[SEP_STRUCT]" "[SEP_TEXT]"])
-
-          _
-          (runtime/ensure-ort!)
-
-          ^OrtEnvironment environment
-          (OrtEnvironment/getEnvironment)
-
-          ^HuggingFaceTokenizer tokenizer
-          (HuggingFaceTokenizer/newInstance (.toPath (io/file dir "tokenizer/tokenizer.json")))]
-
-      (try (with-open [^OrtSession$SessionOptions options
-                       (doto (OrtSession$SessionOptions.) (.setIntraOpNumThreads session-threads))]
-             (let [^OrtSession session (.createSession environment
-                                                       (.getAbsolutePath (io/file dir "model.onnx"))
-                                                       options)]
-               {:family :gliner
-                :environment environment
-                :session session
-                :tokenizer tokenizer
-                :special special
-                :config {"max_position_embeddings" (min (long limit) max-gliner-input-tokens)}
-                :close (fn []
-                         (try (.close session) (finally (.close tokenizer))))}))
-           (catch Throwable e (.close tokenizer) (throw e))))))
+    (open-onnx-session! dir
+                        {:family :gliner
+                         :special (special-tokens dir ["[PAD]" "[P]" "[L]" "[SEP_STRUCT]" "[SEP_TEXT]"])
+                         :config {"max_position_embeddings" (min (long limit) max-gliner-input-tokens)}}
+                        false)))
 
 (defn- decision2-score-bias
   "Read optional upstream Score offsets: each level count from 2 to 255 has that many finite numbers."
@@ -1167,41 +969,13 @@
                  [(parse-long level) (mapv double offsets)]))
           value)))
 
-(defn- decision2-tokenizer
-  "Open the bundle tokenizer without DJL's default 512-token truncation, so the limit check sees all input."
-  ^HuggingFaceTokenizer [^File dir]
-  (HuggingFaceTokenizer/newInstance (.toPath (io/file dir "tokenizer/tokenizer.json"))
-                                    {"truncation" "false"}))
-
-(defn- open-onnx-session!
-  "Open the bundle tokenizer and its FP32 graph, and add them to `model-state`."
-  [^File dir model-state]
-  (runtime/ensure-ort!)
-  (let [^OrtEnvironment environment
-        (OrtEnvironment/getEnvironment)
-
-        ^HuggingFaceTokenizer tokenizer
-        (decision2-tokenizer dir)]
-
-    (try (with-open [^OrtSession$SessionOptions options (doto (OrtSession$SessionOptions.)
-                                                          (.setIntraOpNumThreads session-threads))]
-           (let [^OrtSession session
-                 (.createSession environment (.getAbsolutePath (io/file dir "model.onnx")) options)]
-             (assoc model-state
-               :environment environment
-               :session session
-               :tokenizer tokenizer
-               :close (fn []
-                        (try (.close session) (finally (.close tokenizer)))))))
-         (catch Throwable e (.close tokenizer) (throw e)))))
-
 (defn- open-decision2-model!
   [model ^File dir]
   (let [provenance
-        (wire/parse-json (slurp (io/file dir "PROVENANCE.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "PROVENANCE.json")))
 
         decision-config
-        (wire/parse-json (slurp (io/file dir "decision_config.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "decision_config.json")))
 
         limit
         (get provenance "max_input_tokens")
@@ -1227,15 +1001,16 @@
     (open-onnx-session! dir
                         {:family :decision2
                          :config {"max_input_tokens" (min (long limit) max-decision2-input-tokens)}
-                         :score-bias score-bias})))
+                         :score-bias score-bias}
+                        true)))
 
 (defn- open-d3-model!
   [model ^File dir]
   (let [provenance
-        (wire/parse-json (slurp (io/file dir "PROVENANCE.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "PROVENANCE.json")))
 
         decision-config
-        (wire/parse-json (slurp (io/file dir "decision_config.json")))
+        (DecisionJson/readFile (.toPath (io/file dir "decision_config.json")))
 
         limit
         (get provenance "max_input_tokens")
@@ -1270,7 +1045,8 @@
                         {:family :d3
                          :config {"max_input_tokens" (min (long limit) max-d3-input-tokens)
                                   "codes" (vec codes)}
-                         :temperature (double temperature)})))
+                         :temperature (double temperature)}
+                        true)))
 
 (defn- open-model!
   [model ^File dir]

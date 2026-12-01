@@ -9,8 +9,8 @@
             [com.blockether.vis.internal.speech.sherpa :as sherpa]
             [com.blockether.vis.internal.paths :as paths]
             [taoensso.telemere :as tel])
-  (:import [com.k2fsa.sherpa.onnx OfflineModelConfig OfflineRecognizer OfflineRecognizerConfig
-            OfflineRecognizerResult OfflineStream OfflineTransducerModelConfig WaveReader]
+  (:import [com.blockether.vis.inference.parakeet Parakeet Parakeet$Audio Parakeet$Chunk]
+           [com.k2fsa.sherpa.onnx OfflineRecognizer]
            [java.io File]
            [java.util.concurrent.locks Lock ReentrantReadWriteLock]))
 
@@ -130,31 +130,7 @@
 
 (defn- recognizer
   [{:keys [encoder decoder joiner tokens]}]
-  (let [transducer
-        (.. (OfflineTransducerModelConfig/builder)
-            (setEncoder encoder)
-            (setDecoder decoder)
-            (setJoiner joiner)
-            build)
-
-        model
-        (.. (OfflineModelConfig/builder)
-            (setTransducer transducer)
-            (setTokens tokens)
-            ;; The encoder, decoder, and joiner each have a thread pool.
-            ;; A full CPU count in each pool slows decoding.
-            (setNumThreads (min 4 (.availableProcessors (Runtime/getRuntime))))
-            (setDebug false)
-            (setModelType "nemo_transducer")
-            build)
-
-        config
-        (.. (OfflineRecognizerConfig/builder)
-            (setOfflineModelConfig model)
-            (setDecodingMethod "greedy_search")
-            build)]
-
-    (OfflineRecognizer. config)))
+  (Parakeet/open encoder decoder joiner tokens))
 
 ;; ONE loaded recognizer, reused by every clip. Building one READS THE WHOLE
 ;; ~640 MB model, so a recognizer per recording made a three-second dictation
@@ -358,28 +334,17 @@
    shape errors, so reject them before inference."
   1.0)
 
-(defn- audio-stats
-  [^WaveReader reader]
-  (let [samples
-        (alength ^floats (.getSamples reader))
-
-        sample-rate
-        (.getSampleRate reader)
-
-        duration
-        (if (pos? sample-rate) (/ samples (double sample-rate)) 0.0)]
-
-    {:samples samples :sample-rate sample-rate :duration-seconds duration}))
-
 (defn- assert-audio-long-enough!
-  [audio-path ^WaveReader reader]
-  (let [{:keys [duration-seconds] :as stats} (audio-stats reader)]
-    (when (< (double duration-seconds) (double min-audio-seconds))
+  [audio-path samples sample-rate]
+  (let [duration (if (pos? (long sample-rate)) (/ (long samples) (double sample-rate)) 0.0)]
+    (when (< duration (double min-audio-seconds))
       (throw (ex-info "Voice recording too short - try again"
-                      (assoc stats
-                        :type :voice-asr/audio-too-short
-                        :path (str audio-path)
-                        :min-duration-seconds min-audio-seconds))))))
+                      {:type :voice-asr/audio-too-short
+                       :path (str audio-path)
+                       :samples samples
+                       :sample-rate sample-rate
+                       :duration-seconds duration
+                       :min-duration-seconds min-audio-seconds})))))
 
 (def ^:const default-chunk-seconds
   "Audio longer than this is decoded in pieces so PROGRESS is a measurement and
@@ -502,31 +467,12 @@
           (range (count words)))))
 
 (defn- decode-chunk!
-  "One `[start end]` range through its own stream, as `{:text :words}`. A stream is
-   single-use, so a fresh one per chunk is the API's own contract, not a precaution.
-
-   Sherpa times every token from the start of the audio IT WAS GIVEN, so a chunk's
-   timestamps are relative to that chunk. Each word is shifted by where the chunk
-   begins in the recording — without it the second half of a long memo highlights
-   the first half's sentences."
-  ;; NO primitive hints on the numbers: five arguments is one past the four a
-  ;; primitive-taking fn may have, and the ints are cast at the call below anyway.
-  [^OfflineRecognizer r ^floats samples sample-rate start end]
-  (let [^OfflineStream stream (.createStream r)]
-    (try
-      (.acceptWaveform stream
-                       (java.util.Arrays/copyOfRange samples (int start) (int end))
-                       (int sample-rate))
-      (.decode r stream)
-      (let [^OfflineRecognizerResult result (.getResult r stream)
-            offset (if (pos? (long sample-rate))
-                     (/ (double (long start)) (double (long sample-rate)))
-                     0.0)]
-
-        {:text (str/trim (.getText result))
-         :words
-         (tokens->words (.getTokens result) (.getTimestamps result) (.getDurations result) offset)})
-      (finally (try (.release stream) (catch Throwable _))))))
+  "Decode the range and shift its word times to the start of the recording."
+  [^OfflineRecognizer r ^Parakeet$Audio audio sample-rate start end]
+  (let [^Parakeet$Chunk chunk (Parakeet/decode r audio (int start) (int end))
+        offset (if (pos? (long sample-rate)) (/ (double start) (double sample-rate)) 0.0)]
+    {:text (str/trim (.text chunk))
+     :words (tokens->words (.tokens chunk) (.timestamps chunk) (.durations chunk) offset)}))
 
 (defn transcribe-file!
   "Transcribe `audio-path` with local Parakeet TDT int8 through the sherpa-onnx
@@ -563,23 +509,17 @@
        (throw (ex-info (str "Missing audio file: " audio-path)
                        {:type :voice-asr/missing-audio-file :path (str audio-path)})))
      (validate-wav-file! audio-path)
-     ;; every interop call below is TYPE-HINTED: reflective calls in a native
-     ;; image only work when reflection metadata happens to cover them — the
-     ;; hot path must not depend on that.
-     (let [reader
-           (WaveReader. (str audio-file))
-
-           _
-           (assert-audio-long-enough! audio-path reader)
-
-           ^floats samples
-           (.getSamples reader)
+     (let [^Parakeet$Audio audio
+           (Parakeet/readWav (str audio-file))
 
            sample-rate
-           (long (.getSampleRate reader))
+           (long (.sampleRate audio))
 
            total
-           (long (alength samples))
+           (long (.sampleCount audio))
+
+           _
+           (assert-audio-long-enough! audio-path total sample-rate)
 
            plan
            (chunk-plan total sample-rate (double (or chunk-seconds default-chunk-seconds)))]
@@ -601,7 +541,7 @@
 
                  decoded
                  (mapv (fn [[start end]]
-                         (let [chunk (decode-chunk! r samples sample-rate start end)]
+                         (let [chunk (decode-chunk! r audio sample-rate start end)]
                            (report {:phase :transcribing
                                     :progress (min 100 (/ (* 100.0 (long end)) (max 1 total)))})
                            chunk))

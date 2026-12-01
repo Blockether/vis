@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.speech.files :as files]
             [com.blockether.vis.internal.util :as util])
   (:import [ai.djl.huggingface.tokenizers HuggingFaceTokenizer]
+           [com.blockether.vis.inference.decisions DecisionSession]
            [java.io File FileInputStream]
            [java.security MessageDigest]))
 
@@ -32,7 +33,16 @@
             (get (decisions/parse-body input) "questions")]
 
         (expect (= ["first" "second"] (vec (keys questions))))
-        (expect (= labels (vec (keys (get-in questions ["first" "criteria"]))))))))
+        (expect (= labels (vec (keys (get-in questions ["first" "criteria"])))))))
+
+  (it "keeps the first key position and the last value in a wide object"
+      (let [keys-in-order (mapv #(str "k" %) (range 40))
+            entries (mapv #(str "\"" % "\":null") keys-in-order)
+            text (str "{\"state\": [{" (str/join "," entries) ",\"k1\":0,\"k7\":false}]}")
+            object (get-in (decisions/parse-body text) ["state" 0])]
+        (expect (= keys-in-order (vec (keys object))))
+        (expect (= 0 (get object "k1")))
+        (expect (= false (get object "k7"))))))
 
 (defdescribe
   model-selection-refuses-unknown-and-uninstalled-bundles
@@ -42,10 +52,10 @@
         (expect (= :decisions/unknown-model
                    (:type (ex-data (try (decisions/infer! request)
                                         (catch clojure.lang.ExceptionInfo e e))))))
-        (expect (= :decisions/model-not-installed
-                   (:type (ex-data (try (decisions/infer! (assoc (into {} request)
-                                                            "model" "laya-typed-decisions"))
-                                        (catch clojure.lang.ExceptionInfo e e)))))))))
+        (with-redefs [assets/installed? (constantly false)]
+          (expect (= :decisions/model-not-installed
+                     (:type (ex-data (try (decisions/infer! (assoc request "model" "laya-typed-decisions"))
+                                          (catch clojure.lang.ExceptionInfo e e))))))))))
 
 (defdescribe
   gliner-empty-request-routes-to-explicit-family
@@ -104,10 +114,12 @@
           (with-redefs-fn
             {#'assets/installed? (constantly true)
              #'cache/with-resident! (fn [_ _ _ f] (f {:family family :special special :config config}))
-             #'decisions/raw-token-ids (fn [_ value]
-                                         (if (= state-token value)
-                                           (do (swap! calls inc) [99 98])
-                                           (vec (repeat (count (str/split (str/trim value) #"\s+")) 10))))
+             #'decisions/fragment-encoder
+             (fn [_]
+               (memoize (fn [value]
+                          (if (= state-token value)
+                            (do (swap! calls inc) [99 98])
+                            (vec (repeat (count (str/split (str/trim value) #"\s+")) 10))))))
              #'decisions/run-batch feeds
              #'decisions/run-gliner-batch (fn [& args] {:answers (apply feeds args)})}
             (fn []
@@ -125,7 +137,9 @@
 
 (defn- gliner-item
   [tokenizer config state item]
-  (let [encode (#'decisions/fragment-encoder tokenizer)]
+  (let [encode (if tokenizer
+                 (#'decisions/fragment-encoder tokenizer)
+                 (fn [value] (vec (repeat (count (str/split value #"\s+")) 1))))]
     (#'decisions/gliner-sequence-item encode config
                                       (delay (#'decisions/gliner-state-token-ids encode state))
                                       item)))
@@ -134,67 +148,63 @@
   gliner-input-budget
   ;; #295: count the full per-question sequence, not characters or state alone.
   (it "accepts the exact token limit and reports the count above it"
-      (with-redefs [decisions/raw-token-ids (fn [_ value]
-                                              (vec (repeat (count (str/split value #"\s+")) 1)))]
-        (let [item {:id "private-question"
-                    :type "choice"
-                    :instruction "Select a label."
-                    :options [["low" "low"] ["high" "high"]]}
-              state (str "Example task: " (apply str (repeat 250 "alpha beta gamma ")))
-              encoded
-              (gliner-item nil {"max_position_embeddings" 2048} state item)
-              size (count (:ids encoded))
-              error (try (gliner-item
-                          nil
-                          {"max_position_embeddings" (dec size)}
-                          state
-                          item)
-                         (catch clojure.lang.ExceptionInfo e e))]
+      (let [item {:id "private-question"
+                  :type "choice"
+                  :instruction "Select a label."
+                  :options [["low" "low"] ["high" "high"]]}
+            state (str "Example task: " (apply str (repeat 250 "alpha beta gamma ")))
+            encoded
+            (gliner-item nil {"max_position_embeddings" 2048} state item)
+            size (count (:ids encoded))
+            error (try (gliner-item
+                        nil
+                        {"max_position_embeddings" (dec size)}
+                        state
+                        item)
+                       (catch clojure.lang.ExceptionInfo e e))]
 
-          (expect
-            (= encoded
-               (gliner-item nil {"max_position_embeddings" size} state item)))
-          (expect
-            (= {:type :decisions/input-too-long :input-tokens size :max-input-tokens (dec size)}
-               (ex-data error)))
-          (expect (not (str/includes? (ex-message error) "private-question"))))))
+        (expect
+          (= encoded
+             (gliner-item nil {"max_position_embeddings" size} state item)))
+        (expect
+          (= {:type :decisions/input-too-long :input-tokens size :max-input-tokens (dec size)}
+             (ex-data error)))
+        (expect (not (str/includes? (ex-message error) "private-question")))))
   (it "includes instructions and criteria in the same budget without truncating"
-      (with-redefs [decisions/raw-token-ids (fn [_ value]
-                                              (vec (repeat (count (str/split value #"\s+")) 1)))]
-        (let [item {:id "priority"
-                    :type "choice"
-                    :instruction "Select."
-                    :options [["low" "low"] ["high" "high"]]}
-              state "alpha"
-              size (count (:ids (gliner-item
-                                 nil
-                                 {"max_position_embeddings" 512}
-                                 state
-                                 item)))]
+      (let [item {:id "priority"
+                  :type "choice"
+                  :instruction "Select."
+                  :options [["low" "low"] ["high" "high"]]}
+            state "alpha"
+            size (count (:ids (gliner-item
+                               nil
+                               {"max_position_embeddings" 512}
+                               state
+                               item)))]
 
-          (doseq [expanded [(assoc item :instruction "Select a label.")
-                            (assoc item :options [["low" "low urgency"] ["high" "high"]])]]
-            (let [expected (count (:ids (gliner-item
-                                         nil
-                                         {"max_position_embeddings" 512}
-                                         state
-                                         expanded)))
-                  error (try (gliner-item
-                              nil
-                              {"max_position_embeddings" size}
-                              state
-                              expanded)
-                             (catch clojure.lang.ExceptionInfo e e))]
+        (doseq [expanded [(assoc item :instruction "Select a label.")
+                          (assoc item :options [["low" "low urgency"] ["high" "high"]])]]
+          (let [expected (count (:ids (gliner-item
+                                       nil
+                                       {"max_position_embeddings" 512}
+                                       state
+                                       expanded)))
+                error (try (gliner-item
+                            nil
+                            {"max_position_embeddings" size}
+                            state
+                            expanded)
+                           (catch clojure.lang.ExceptionInfo e e))]
 
-              (expect (> expected size))
-              (expect
-                (= {:type :decisions/input-too-long :input-tokens expected :max-input-tokens size}
-                   (ex-data error)))))))))
+            (expect (> expected size))
+            (expect
+              (= {:type :decisions/input-too-long :input-tokens expected :max-input-tokens size}
+                 (ex-data error))))))))
 
 (defdescribe
   gliner-batches-bound-attention-memory
   (it
-    "keeps 16 questions of 512 tokens together and splits longer questions in order"
+    "keeps questions of similar length together within the attention limit"
     (let [runs
           (atom [])
 
@@ -223,12 +233,12 @@
             (expect (= 16 (count (:answers result)))))
           (reset! runs [])
           (let [items
-                [(item "a" 2048) (item "b" 10) (item "c" 1000) (item "d" 1000) (item "e" 1449)]
+                [(item "a" 2048) (item "b" 10) (item "c" 1000) (item "d" 1000) (item "e" 2048)]
 
                 result
                 (#'decisions/run-gliner-batch nil nil items nil)]
 
-            (expect (= [["a"] ["b" "c" "d"] ["e"]] @runs))
+            (expect (= [["b"] ["c" "d"] ["a"] ["e"]] @runs))
             (expect (= {"a" "a" "b" "b" "c" "c" "d" "d" "e" "e"} (:answers result)))
             (expect (= 5 (count (:logits result))))))))))
 
@@ -782,7 +792,7 @@
                    "post_processor" nil
                    "decoder" nil
                    "model" {"type" "WordLevel" "vocab" {"word" 0 "[UNK]" 1} "unk_token" "[UNK]"}}))
-          (with-open [^HuggingFaceTokenizer tokenizer (#'decisions/decision2-tokenizer dir)]
+          (with-open [^HuggingFaceTokenizer tokenizer (DecisionSession/openTokenizer (.toPath ^File dir) true)]
             (expect
               (= 600
                  (count (#'decisions/raw-token-ids tokenizer (str/join " " (repeat 600 "word")))))))
@@ -844,8 +854,8 @@
         (expect (seq cases))
         (try
           (decisions/validate-runtime! model (io/file dir))
-          (with-open [^HuggingFaceTokenizer tokenizer (#'decisions/decision2-tokenizer
-                                                       (io/file dir))]
+          (with-open [^HuggingFaceTokenizer tokenizer (DecisionSession/openTokenizer
+                                                        (.toPath (io/file dir)) true)]
             (with-redefs [assets/manifest (constantly [model])
                           assets/install-dir (fn [& _]
                                                dir)
@@ -1040,7 +1050,7 @@
                   (wire/json-str {"format_id" @#'decisions/d3-prompt-version
                                   "codes" (mapv #(str "c" %) (range 255))
                                   "temperature" 1.0}))
-            (with-redefs [decisions/open-onnx-session! (fn [_ state]
+            (with-redefs [decisions/open-onnx-session! (fn [_ state _]
                                                          (reset! opened state))]
               (#'decisions/open-d3-model! model dir))
             (get-in @opened [:config "max_input_tokens"]))]
@@ -1090,8 +1100,8 @@
         (expect (seq expected))
         (try
           (decisions/validate-runtime! model (io/file dir))
-          (with-open [^HuggingFaceTokenizer tokenizer (#'decisions/decision2-tokenizer
-                                                       (io/file dir))]
+          (with-open [^HuggingFaceTokenizer tokenizer (DecisionSession/openTokenizer
+                                                        (.toPath (io/file dir)) true)]
             (with-redefs [assets/manifest (constantly [model])
                           assets/install-dir (fn [& _]
                                                dir)

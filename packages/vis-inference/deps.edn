@@ -1,0 +1,17 @@
+;; Model inference for Vis in plain Java: the runners fill ONNX Runtime tensors, run the
+;; sessions, read the outputs and parse model JSON with charred, so Clojure only sees the
+;; results. The classes compile into `target/classes` when a consumer runs
+;; `clojure -X:deps prep`.
+;;
+;; The :ensure marker is named after a digest of `src/java`, as in vis-presentation. The
+;; package prep test reports the digest to write here.
+{:paths ["target/classes"]
+ ;; JitPack hosts sherpa-onnx. tools.deps reads :mvn/repos only from the project it is invoked on.
+ :mvn/repos {"jitpack" {:url "https://jitpack.io"}}
+ :deps {ai.djl.huggingface/tokenizers {:mvn/version "0.38.0"}
+        com.cnuernber/charred {:mvn/version "1.042"}
+        com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm {:mvn/version "v1.13.8"}
+        com.microsoft.onnxruntime/onnxruntime {:mvn/version "1.30.0"}}
+ :deps/prep-lib {:alias :build :ensure "target/prepared/c9d284a1c17ec9c9" :fn javac}
+ :aliases {:build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.14"}}
+                   :ns-default build}}}

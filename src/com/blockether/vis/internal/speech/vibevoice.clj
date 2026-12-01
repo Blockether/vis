@@ -17,8 +17,7 @@
    The KV caches stay in native memory: each step feeds the tensors of the previous
    `OrtSession$Result` back in, and that result closes only after its replacement
    exists."
-  (:require [charred.api :as json]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.inference.runtime :as runtime]
             [com.blockether.vis.internal.paths :as paths]
@@ -29,14 +28,14 @@
             [com.blockether.vis.internal.speech.transcode :as transcode]
             [com.blockether.vis.internal.speech.tts :as tts])
   (:import [ai.djl.huggingface.tokenizers HuggingFaceTokenizer]
-           [ai.djl.huggingface.tokenizers.jni TokenizersLibrary]
-           [ai.onnxruntime OnnxTensor OrtEnvironment OrtSession OrtSession$Result
-            OrtSession$SessionOptions OrtSession$RunOptions TensorInfo]
-           [java.io File FileOutputStream RandomAccessFile]
+           [ai.onnxruntime OrtEnvironment OrtSession OrtSession$RunOptions]
+           [com.blockether.vis.inference.vibevoice AsrModel AsrModel$ContextLimit AsrModel$Stream
+            Noise TtsModel VoicePrompts VoiceRuntime]
+           [java.io File FileOutputStream]
            [java.lang AutoCloseable]
-           [java.nio ByteBuffer ByteOrder FloatBuffer LongBuffer]
+           [java.nio ByteBuffer ByteOrder]
            [java.nio.file Files]
-           [java.util Map Optional]
+           [java.util.function IntConsumer]
            [java.util.concurrent.locks Lock ReentrantReadWriteLock]))
 
 (set! *warn-on-reflection* true)
@@ -59,123 +58,16 @@
    the same audio."
   7)
 
-;; Portable noise - SplitMix64 uniforms and Box-Muller pairs, as in the reference
-;; runner. The constants are the unsigned SplitMix64 constants as signed longs.
-
-(defn noise-state "A fresh noise generator for `seed`." ^longs [seed] (long-array [(long seed)]))
-
-(defn- next-u64
-  ^long [^longs state]
-  (let [s
-        (unchecked-add (aget state 0) -7046029254386353131)
-
-        _
-        (aset state 0 s)
-
-        z
-        (unchecked-multiply (bit-xor s (unsigned-bit-shift-right s 30)) -4658895280553007687)
-
-        z
-        (unchecked-multiply (bit-xor z (unsigned-bit-shift-right z 27)) -7723592293110705685)]
-
-    (bit-xor z (unsigned-bit-shift-right z 31))))
-
-(defn uniform
-  ^double [^longs state]
-  (* (double (unsigned-bit-shift-right (next-u64 state) 11)) (/ 1.0 9007199254740992.0)))
+(defn noise-state "A fresh noise generator for `seed`." ^longs [seed] (Noise/state (long seed)))
 
 (defn gaussian
-  "`n` standard normal values. Each pair uses two uniforms; an odd `n` drops the
-   last sine value, as the reference does."
+  "`n` standard normal values. For odd `n`, discard the last sine value."
   ^floats [^longs state ^long n]
-  (let [out (float-array n)]
-    (loop [i 0]
-      (when (< i n)
-        (let [r (Math/sqrt (* -2.0 (Math/log (- 1.0 (uniform state)))))
-              a (* 2.0 Math/PI (uniform state))]
-
-          (aset out i (float (* r (Math/cos a))))
-          (when (< (inc i) n) (aset out (inc i) (float (* r (Math/sin a)))))
-          (recur (+ i 2)))))
-    out))
-
-;; ONNX Runtime
+  (Noise/gaussian state (Math/toIntExact n)))
 
 (defn environment ^OrtEnvironment [] (runtime/ensure-ort!) (OrtEnvironment/getEnvironment))
 
-(defn float-tensor
-  ^OnnxTensor [^OrtEnvironment env ^floats data shape]
-  (OnnxTensor/createTensor env (FloatBuffer/wrap data) (long-array shape)))
-
-(defn long-tensor
-  ^OnnxTensor [^OrtEnvironment env ^longs data shape]
-  (OnnxTensor/createTensor env (LongBuffer/wrap data) (long-array shape)))
-
-(defn output
-  ^OnnxTensor [^OrtSession$Result result ^String output-name]
-  (.get ^Optional (.get result output-name)))
-
-(defn- tensor-shape ^longs [^OnnxTensor tensor] (.getShape ^TensorInfo (.getInfo tensor)))
-
-(defn floats-of
-  ^floats [^OnnxTensor tensor]
-  (let [b
-        (.getFloatBuffer tensor)
-
-        a
-        (float-array (.remaining b))]
-
-    (.get b a)
-    a))
-
 (def ^:dynamic *run-options* nil)
-
-(defn run-session
-  ^OrtSession$Result [^OrtSession session ^Map inputs]
-  (if *run-options*
-    (.run session inputs ^OrtSession$RunOptions *run-options*)
-    (.run session inputs)))
-
-(defn- kv-names
-  "`past_key_0 past_value_0 …` (or `present_…`) for `layers` layers, in feed order."
-  [prefix layers]
-  (vec (for [i
-             (range layers)
-
-             kind
-             ["key" "value"]]
-
-         (str prefix "_" kind "_" i))))
-
-(defn- feed
-  [named kv]
-  (if (seq kv)
-    (into named (map vector (kv-names "past" (quot (count kv) 2)) kv))
-    named))
-
-(defn- presents
-  [^OrtSession$Result result layers]
-  (mapv #(output result %) (kv-names "present" layers)))
-
-(defn holder
-  "Three result slots: storing a result closes the one it replaces, and
-   `close-all!` closes what is left."
-  []
-  (object-array 3))
-
-(defn hold!
-  ^OrtSession$Result [^objects slots ^long i ^OrtSession$Result result]
-  (when-let [old (aget slots i)]
-    (.close ^OrtSession$Result old))
-  (aset slots i result)
-  result)
-
-(defn close-all!
-  [^objects slots]
-  (dotimes [i (alength slots)]
-    (when-let [r (aget slots i)]
-      (.close ^OrtSession$Result r)
-      (aset slots i nil))))
 
 ;; Loaded bundles - one per install dir. Each bundle has a read-write lock: a
 ;; request holds the read lock while it runs, and a release takes the write lock,
@@ -187,7 +79,7 @@
   "While a bundle opens, an atom that counts the bytes of the graphs it opens."
   nil)
 
-(defn read-json [^File f] (json/read-json (slurp f)))
+(defn read-json [^File f] (VoiceRuntime/readJson f))
 
 (defn open-session
   "A session that does not spin its threads after a run. Each session has its own
@@ -195,9 +87,7 @@
    clone pipeline ran two times slower with spinning."
   ^OrtSession [^OrtEnvironment env ^File file]
   (when *opened-bytes* (swap! *opened-bytes* + (.length file)))
-  (with-open [options (doto (OrtSession$SessionOptions.)
-                        (.addConfigEntry "session.intra_op.allow_spinning" "0"))]
-    (.createSession env (.getAbsolutePath file) options)))
+  (VoiceRuntime/openSession env file 0))
 
 (defn open-tokenizer
   ^HuggingFaceTokenizer [^File file]
@@ -215,14 +105,24 @@
 
     (name kind)))
 
+(defn- close-owned!
+  [resources]
+  (let [failure (atom nil)]
+    (doseq [^AutoCloseable resource (reverse resources)]
+      (try (.close resource)
+           (catch Throwable e
+             (if-let [^Throwable prior @failure]
+               (.addSuppressed prior e)
+               (reset! failure e)))))
+    (when-let [error @failure]
+      (throw error))))
+
 (defn- close-bundle!
   [bundle]
-  (doseq [v
-          (vals bundle)
-
-          :when (or (instance? OrtSession v) (instance? HuggingFaceTokenizer v))]
-
-    (.close ^AutoCloseable v)))
+  (close-owned!
+    (concat (filter #(or (instance? OrtSession %) (instance? HuggingFaceTokenizer %)) (vals bundle))
+            (when-let [voices (:voice-tensors bundle)]
+              (mapcat vals (vals @voices))))))
 
 (defn- drop-entry!
   "Remove `entry` from the loaded bundles and close its sessions. The caller holds
@@ -333,13 +233,7 @@
   "Token ids of `text` without special tokens. DJL `Encoding` requests character
    spans that fail in native-image, so this reads the ids straight from the library."
   [^HuggingFaceTokenizer tokenizer ^String text]
-  (let [^TokenizersLibrary library
-        TokenizersLibrary/LIB
-
-        encoding
-        (.encode library (long (.getHandle tokenizer)) text false)]
-
-    (try (vec (.getTokenIds library encoding)) (finally (.deleteEncoding library encoding)))))
+  (vec (VoiceRuntime/tokenIds tokenizer text)))
 
 ;; WAV
 
@@ -480,173 +374,53 @@
   []
   (mapv #(select-keys % [:id :label :language :gender]) (:voices (tts-asset))))
 
-(defn- bf16-floats
-  ^floats [^RandomAccessFile raf ^long offset ^long n-bytes]
-  (let [raw
-        (byte-array n-bytes)
-
-        out
-        (float-array (quot n-bytes 2))]
-
-    (.seek raf offset)
-    (.readFully raf raw)
-    (dotimes [i (alength out)]
-      (let [lo (bit-and (long (aget raw (* 2 i))) 0xff)
-            hi (bit-and (long (aget raw (inc (* 2 i)))) 0xff)]
-
-        (aset out
-              i
-              (Float/intBitsToFloat (unchecked-int (bit-shift-left (bit-or lo (bit-shift-left hi 8))
-                                                                   16))))))
-    out))
-
 (defn- open-tts
   [^OrtEnvironment env ^File dir]
-  (let [f #(io/file dir %)]
-    {:env env
-     :meta (read-json (f "vibevoice.json"))
-     :index (read-json (f "voices.json"))
-     :voices (atom {})
-     :tokenizer (open-tokenizer (f "tokenizer.json"))
-     :base (open-session env (f "base_lm.onnx"))
-     :tts (open-session env (f "tts_lm.onnx"))
-     :diffusion (open-session env (f "diffusion.onnx"))
-     :decoder (open-session env (f "acoustic_decoder.onnx"))
-     :dir dir}))
+  (let [f #(io/file dir %)
+        owned (atom [])
+        own! (fn [value] (swap! owned conj value) value)]
+    (try
+      (let [meta (read-json (f "vibevoice.json"))
+            index (read-json (f "voices.json"))
+            tokenizer (own! (open-tokenizer (f "tokenizer.json")))
+            base (own! (open-session env (f "base_lm.onnx")))
+            tts (own! (open-session env (f "tts_lm.onnx")))
+            diffusion (own! (open-session env (f "diffusion.onnx")))
+            decoder (own! (open-session env (f "acoustic_decoder.onnx")))]
+        {:env env
+         :meta meta
+         :index index
+         :voice-tensors (atom {})
+         :tokenizer tokenizer
+         :base base
+         :tts tts
+         :diffusion diffusion
+         :decoder decoder
+         :model (TtsModel. env base tts diffusion decoder
+                           (int (get meta "base_layers")) (int (get meta "tts_layers"))
+                           (int (get meta "text_window")) (int (get meta "speech_window"))
+                           max-positions (float cfg-scale))
+         :dir dir})
+      (catch Throwable e
+        (try (close-owned! @owned) (catch Throwable close-error (.addSuppressed e close-error)))
+        (throw e)))))
 
 (defn- voice-tensors
-  "The prompt state of `voice-id` as tensors, read once and kept: they are only
-   ever inputs."
-  [{:keys [^OrtEnvironment env index voices ^File dir]} voice-id]
-  (or (get @voices voice-id)
-      (let [voice
-            (or (first (filter #(= voice-id (get % "id")) (get index "voices")))
-                (throw (ex-info (str "No VibeVoice voice named " (pr-str voice-id))
-                                {:type :speech-tts/unknown-voice
-                                 :family :vibevoice
-                                 :voice-id voice-id
-                                 :known (mapv #(get % "id") (get index "voices"))})))
-
-            tensors
-            (with-open [raf (RandomAccessFile. (io/file dir "voices.bin") "r")]
-              (into {}
-                    (map (fn [t]
-                           [(get t "name")
-                            (float-tensor
-                              env
-                              (bf16-floats raf (long (get t "offset")) (long (get t "bytes")))
-                              (get t "shape"))]))
-                    (get voice "tensors")))]
-
-        (swap! voices assoc voice-id tensors)
-        tensors)))
-
-(defn- voice-kv
-  [tensors prefix layers]
-  (mapv #(get tensors (str prefix "." %)) (kv-names "past" layers)))
-
-(defn- tts-step
-  "One TTS language-model step over `hidden` with every position of `type-id`."
-  ^OrtSession$Result [{:keys [^OrtEnvironment env tts]} ^OnnxTensor hidden ^long type-id kv]
-  (let [s (aget (tensor-shape hidden) 1)]
-    (with-open [types (long-tensor env (long-array s type-id) [1 s])]
-      (run-session tts (feed {"hidden_in" hidden "type_ids" types} kv)))))
-
-(defn- latents
-  "Every acoustic latent for `ids`, as a vector of 64-float arrays."
-  [{:keys [^OrtEnvironment env meta base diffusion] :as bundle} ids tensors ^longs noise report]
-  (let [tw
-        (long (get meta "text_window"))
-
-        sw
-        (long (get meta "speech_window"))
-
-        base-layers
-        (long (get meta "base_layers"))
-
-        tts-layers
-        (long (get meta "tts_layers"))
-
-        windows
-        (max 1 (long (Math/ceil (/ (double (count ids)) tw))))
-
-        slots
-        (holder)]
-
-    (with-open [cfg (float-tensor env (float-array [cfg-scale]) [1])]
-      (try
-        (loop [w 0
-               base-kv (voice-kv tensors "base" base-layers)
-               tts-kv (voice-kv tensors "tts" tts-layers)
-               neg-kv (voice-kv tensors "neg_tts" tts-layers)
-               pos nil
-               neg (get tensors "neg_tts.hidden")
-               out []]
-
-          (let [win (subvec ids (min (count ids) (* w tw)) (min (count ids) (* (inc w) tw)))
-                [base-kv tts-kv pos]
-                (if (seq win)
-                  (let [r (hold! slots
-                                 0
-                                 (with-open [input
-                                             (long-tensor env (long-array win) [1 (count win)])]
-                                   (run-session base (feed {"input_ids" input} base-kv))))
-                        t (hold! slots 1 (tts-step bundle (output r "hidden") 1 tts-kv))]
-
-                    [(presents r base-layers) (presents t tts-layers) (output t "hidden")])
-                  [base-kv tts-kv pos])]
-
-            (report {:phase :synthesizing :progress (min 99 (long (/ (* 100 (inc w)) windows)))})
-            (let [[done? out tts-kv neg-kv pos neg]
-                  (loop [k 0
-                         out out
-                         tts-kv tts-kv
-                         neg-kv neg-kv
-                         pos pos
-                         neg neg]
-
-                    (if (= k sw)
-                      [false out tts-kv neg-kv pos neg]
-                      (let [[eos out tts-kv neg-kv pos neg]
-                            (with-open [eps (float-tensor env (gaussian noise 64) [1 64])
-                                        d (run-session diffusion
-                                                       (feed {"positive" pos
-                                                              "negative" neg
-                                                              "noise" eps
-                                                              "cfg_scale" cfg}
-                                                             []))]
-
-                              (let [embed (output d "embed")
-                                    t (hold! slots 1 (tts-step bundle embed 0 tts-kv))
-                                    m (hold! slots 2 (tts-step bundle embed 0 neg-kv))]
-
-                                [(aget (floats-of (output t "eos")) 0)
-                                 (conj out (floats-of (output d "latent"))) (presents t tts-layers)
-                                 (presents m tts-layers) (output t "hidden") (output m "hidden")]))]
-                        (if (or (> (double eos) 0.5)
-                                (>= (aget (tensor-shape (first tts-kv)) 2) max-positions))
-                          [true out tts-kv neg-kv pos neg]
-                          (recur (inc k) out tts-kv neg-kv pos neg)))))]
-              (if done? out (recur (inc w) base-kv tts-kv neg-kv pos neg out)))))
-        (finally (close-all! slots))))))
-
-(defn- decode-audio
-  ^floats [{:keys [^OrtEnvironment env decoder]} frames]
-  (let [n
-        (count frames)
-
-        flat
-        (float-array (* 64 n))]
-
-    (dotimes [i n]
-      (System/arraycopy ^floats (nth frames i) 0 flat (* 64 i) 64))
-    (with-open [input
-                (float-tensor env flat [1 n 64])
-
-                r
-                (run-session decoder (feed {"latents" input} []))]
-
-      (floats-of (output r "audio")))))
+  "The prompt state of `voice-id`. It is read once and the model only reads it."
+  [{:keys [^OrtEnvironment env index voice-tensors ^File dir]} voice-id]
+  (or (get @voice-tensors voice-id)
+      (locking voice-tensors
+        (or (get @voice-tensors voice-id)
+            (let [voices (get index "voices")
+                  voice (or (first (filter #(= voice-id (get % "id")) voices))
+                            (throw (ex-info (str "No VibeVoice voice named " (pr-str voice-id))
+                                            {:type :speech-tts/unknown-voice
+                                             :family :vibevoice
+                                             :voice-id voice-id
+                                             :known (mapv #(get % "id") voices)})))
+                  tensors (VoicePrompts/load env (io/file dir "voices.bin") (get voice "tensors"))]
+              (swap! voice-tensors assoc voice-id tensors)
+              tensors)))))
 
 (defn speak
   "Speak `text` in `voice-id` with the bundle in `dir`. Returns the mono samples
@@ -658,15 +432,13 @@
           report (fn [_])}}]
    (call-loaded
      [:tts (io/file dir) open-tts]
-     (fn [bundle]
-       (let [ids
-             (token-ids (:tokenizer bundle) (str (str/trim (str text)) "\n"))
-
-             frames
-             (latents bundle ids (voice-tensors bundle voice-id) (noise-state seed) report)]
-
-         {:samples (decode-audio bundle frames)
-          :sample-rate (long (get (:meta bundle) "sample_rate"))})))))
+     (fn [{:keys [^TtsModel model ^HuggingFaceTokenizer tokenizer meta] :as bundle}]
+       (let [ids (VoiceRuntime/tokenIds tokenizer (str (str/trim (str text)) "\n"))
+             progress (reify IntConsumer
+                        (accept [_ pct] (report {:phase :synthesizing :progress (long pct)})))]
+         {:samples (.speak model ids (voice-tensors bundle voice-id) (long seed) progress
+                           ^OrtSession$RunOptions *run-options*)
+          :sample-rate (long (get meta "sample_rate"))})))))
 
 (defn synthesize!
   "Speak `text` and return the WAV that was written, plus the facts a player
@@ -839,216 +611,95 @@
 
 (defn asr-asset [] (assets/entry asr-asset-id))
 
-(defn- close-owned!
-  [resources]
-  (let [failure (atom nil)]
-    (doseq [^AutoCloseable resource (reverse resources)]
-      (try (.close resource)
-           (catch Throwable e
-             (if-let [^Throwable prior @failure]
-               (.addSuppressed prior e)
-               (reset! failure e)))))
-    (when-let [error @failure]
-      (throw error))))
-
 (defn- open-asr
   [^OrtEnvironment env ^File dir]
-  (let [f
-        #(io/file dir %)
+  (let [f #(io/file dir %)
+        owned (atom [])
+        own! (fn [value] (swap! owned conj value) value)]
+    (try
+      (let [meta (read-json (f "vibevoice_asr.json"))
+            ids (get meta "ids")
+            frame (int (get meta "samples_per_frame"))
+            frames (+ (int (get meta "chunk_frames")) (int (get meta "lookahead_frames")))
+            window (* frame frames)
+            chunk (* frame (int (get meta "chunk_frames")))
+            tokenizer (own! (open-tokenizer (f "tokenizer.json")))
+            encoder (own! (open-session env (f "speech_encoder.onnx")))
+            decoder (own! (open-session env (f "decoder.onnx")))]
+        {:meta meta
+         :tokenizer tokenizer
+         :encoder encoder
+         :decoder decoder
+         :window window
+         :chunk chunk
+         :model (AsrModel. env encoder decoder (int (get meta "layers")) (int (get meta "kv_heads"))
+                           (int (get meta "head_dim")) (int (get meta "hidden")) frames window
+                           max-chunk-tokens (long (get ids "speech_start")) (long (get ids "speech_pad"))
+                           (long (get ids "speech_end")) (long (get ids "text_chunk_end"))
+                           (long (get ids "eos")) (double (get meta "acoustic_noise_std")))})
+      (catch Throwable e
+        (try (close-owned! @owned) (catch Throwable close-error (.addSuppressed e close-error)))
+        (throw e)))))
 
-        owned
-        (atom [])
-
-        own!
-        (fn [resource]
-          (swap! owned conj resource)
-          resource)]
-
-    (try {:env env
-          :meta (read-json (f "vibevoice_asr.json"))
-          :tokenizer (own! (open-tokenizer (f "tokenizer.json")))
-          :encoder (own! (open-session env (f "speech_encoder.onnx")))
-          :decoder (own! (open-session env (f "decoder.onnx")))}
-         (catch Throwable e
-           (try (close-owned! @owned) (catch Throwable close-error (.addSuppressed e close-error)))
-           (throw e)))))
-
-(defn- asr-step
-  ^OrtSession$Result [{:keys [^OrtEnvironment env decoder]} ids ^OnnxTensor speech kv]
-  (with-open [input (long-tensor env (long-array ids) [1 (count ids)])]
-    (run-session decoder (feed {"input_ids" input "speech" speech} kv))))
-
-(defn- token-of ^long [^OrtSession$Result r] (.get (.getLongBuffer (output r "token")) 0))
+(defn- prompt-ids
+  ^longs [{:keys [meta ^HuggingFaceTokenizer tokenizer]} context]
+  (VoiceRuntime/tokenIds tokenizer
+                        (str/replace (str (get meta "prompt"))
+                                     "{extra}"
+                                     (if context
+                                       (str/replace (str (get meta "prompt_extra")) "{context}" (str context))
+                                       ""))))
 
 (defn- chunk-text
-  [{:keys [meta ^HuggingFaceTokenizer tokenizer]} tokens]
-  (reduce #(str/replace %1 (str %2) "")
-          (.decode tokenizer (long-array tokens) true)
-          (get meta "strip_tokens")))
+  [{:keys [meta ^HuggingFaceTokenizer tokenizer]} ^longs tokens]
+  (reduce #(str/replace %1 (str %2) "") (.decode tokenizer tokens true) (get meta "strip_tokens")))
+
+(defn- open-live-stream
+  ^AsrModel$Stream [^AsrModel model ^OrtSession$RunOptions options]
+  (.newStream model default-seed options 4096))
 
 (defn open-live-asr!
   "Open a pinned ASR decoder. Each step consumes one complete, padded model window."
   [dir]
-  (let [lease
-        (lease-loaded [:asr (io/file dir) open-asr])
-
-        bundle
-        (:bundle lease)
-
-        _
-        (swap! live-pins inc)
-
-        owned
-        (atom [])
-
-        own!
-        (fn [resource]
-          (swap! owned conj resource)
-          resource)
-
-        closed?
-        (atom false)
-
-        gate
-        (Object.)
-
-        close!
-        (fn []
-          (locking gate
-            (when (compare-and-set! closed? false true)
-              (try (close-owned! @owned) (finally ((:close! lease)) (swap! live-pins dec))))))]
-
+  (let [lease (lease-loaded [:asr (io/file dir) open-asr])
+        {:keys [model meta window chunk] :as bundle} (:bundle lease)
+        _ (swap! live-pins inc)
+        owned (atom [])
+        own! (fn [resource] (swap! owned conj resource) resource)
+        closed? (atom false)
+        gate (Object.)
+        close! (fn []
+                 (locking gate
+                   (when (compare-and-set! closed? false true)
+                     (try (close-owned! @owned) (finally ((:close! lease)) (swap! live-pins dec))))))]
     (try
-      (let [{:keys [^OrtEnvironment env meta encoder tokenizer]}
-            bundle
-
-            options
-            (own! (OrtSession$RunOptions.))
-
-            ids
-            (get meta "ids")
-
-            id
-            #(long (get ids %))
-
-            layers
-            (long (get meta "layers"))
-
-            heads
-            (long (get meta "kv_heads"))
-
-            head-dim
-            (long (get meta "head_dim"))
-
-            hidden
-            (long (get meta "hidden"))
-
-            frame
-            (long (get meta "samples_per_frame"))
-
-            frames
-            (+ (long (get meta "chunk_frames")) (long (get meta "lookahead_frames")))
-
-            chunk
-            (* frame (long (get meta "chunk_frames")))
-
-            window
-            (* frame frames)
-
-            _
-            (when-not (and (= 24000 (get meta "sample_rate"))
-                           (<= 1 chunk window 240000)
-                           (<= 1 layers 128)
-                           (<= 1 heads 128)
-                           (<= 1 head-dim 512)
-                           (<= 1 hidden 16384))
-              (throw (ex-info "Unsupported live ASR metadata" {:type :speech-live/model-contract})))
-
-            std
-            (double (get meta "acoustic_noise_std"))
-
-            noise
-            (noise-state default-seed)
-
-            stop
-            #{(id "text_chunk_end") (id "eos")}
-
-            slots
-            (holder)
-
-            empty-kv
-            (vec (repeat (* 2 layers) (own! (float-tensor env (float-array 0) [1 heads 0 head-dim]))))
-
-            no-speech
-            (own! (float-tensor env (float-array hidden) [1 1 hidden]))
-
-            _
-            (own! (reify
-                    AutoCloseable
-                      (close [_] (close-all! slots))))
-
-            kv*
-            (atom nil)
-
-            positions
-            (atom 0)
-
-            step
-            (fn [tokens speech kv]
-              (when (> (swap! positions + (count tokens)) 4096)
-                (throw (ex-info "ASR context limit reached" {:type :speech-live/context-limit})))
-              (asr-step bundle tokens speech kv))]
-
+      (when-not (and (= 24000 (get meta "sample_rate"))
+                     (<= 1 chunk window 240000)
+                     (<= 1 (get meta "layers") 128)
+                     (<= 1 (get meta "kv_heads") 128)
+                     (<= 1 (get meta "head_dim") 512)
+                     (<= 1 (get meta "hidden") 16384))
+        (throw (ex-info "Unsupported live ASR metadata" {:type :speech-live/model-contract})))
+      (let [^OrtSession$RunOptions options (own! (OrtSession$RunOptions.))
+            ^AsrModel$Stream stream (own! (open-live-stream model options))]
         {:sample-rate 24000
          :window window
          :chunk chunk
          :close! close!
          :abort! (fn []
                    (locking gate
-                     (when-not @closed? (.setTerminate ^OrtSession$RunOptions options true))))
-         :step!
-         (fn [^floats seg]
-           (when-not (= window (alength seg))
-             (throw (ex-info "ASR requires one model window" {:type :speech-live/model-contract})))
-           (binding [*run-options* options]
-             (let [kv (or @kv*
-                          (presents (hold! slots
-                                           0
-                                           (step (token-ids
-                                                   tokenizer
-                                                   (str/replace (get meta "prompt") "{extra}" ""))
-                                                 no-speech
-                                                 empty-kv))
-                                    layers))
-                   scale (* std (double (aget ^floats (gaussian noise 1) 0)))
-                   eps (gaussian noise (* frames 64))
-                   r (with-open [a (float-tensor env seg [1 window])
-                                 e (float-tensor env eps [1 frames 64])
-                                 s (float-tensor env (float-array [scale]) [1])
-                                 enc (run-session encoder
-                                                  (feed {"audio" a "noise" e "noise_scale" s} []))]
-
-                       (hold! slots
-                              0
-                              (step (concat [(id "speech_start")]
-                                            (repeat frames (id "speech_pad"))
-                                            [(id "speech_end")])
-                                    (output enc "features")
-                                    kv)))
-                   [tokens kv] (loop [r r
-                                      tokens []]
-
-                                 (let [tok (token-of r)]
-                                   (if (or (stop tok) (>= (count tokens) max-chunk-tokens))
-                                     [tokens (presents r layers)]
-                                     (recur
-                                       (hold! slots 0 (step [tok] no-speech (presents r layers)))
-                                       (conj tokens tok)))))
-                   kv (presents (hold! slots 0 (step [(id "text_chunk_end")] no-speech kv)) layers)]
-
-               (reset! kv* kv)
-               (chunk-text bundle tokens))))})
-      (catch Throwable e (close!) (throw e)))))
+                     (when-not @closed? (.setTerminate options true))))
+         :step! (fn [^floats seg]
+                  (when-not (= window (alength seg))
+                    (throw (ex-info "ASR requires one model window" {:type :speech-live/model-contract})))
+                  (try
+                    (when-not (.started stream) (.start stream (prompt-ids bundle nil)))
+                    (chunk-text bundle (.step stream seg 0 true))
+                    (catch AsrModel$ContextLimit e
+                      (throw (ex-info "ASR context limit reached" {:type :speech-live/context-limit} e)))))})
+      (catch Throwable e
+        (try (close!) (catch Throwable close-error (.addSuppressed e close-error)))
+        (throw e)))))
 
 (defn transcribe-samples
   "The text of each audio chunk of 24 kHz `samples`, as `{:start :end :text}` in
@@ -1060,126 +711,25 @@
           report (fn [_])}}]
    (call-loaded
      [:asr (io/file dir) open-asr]
-     (fn [{:keys [^OrtEnvironment env meta encoder tokenizer] :as bundle}]
-       (let [ids
-             (get meta "ids")
-
-             id
-             #(long (get ids %))
-
-             layers
-             (long (get meta "layers"))
-
-             heads
-             (long (get meta "kv_heads"))
-
-             head-dim
-             (long (get meta "head_dim"))
-
-             hidden
-             (long (get meta "hidden"))
-
-             frame
-             (long (get meta "samples_per_frame"))
-
-             frames
-             (+ (long (get meta "chunk_frames")) (long (get meta "lookahead_frames")))
-
-             chunk
-             (* frame (long (get meta "chunk_frames")))
-
-             window
-             (* frame frames)
-
-             rate
-             (double (get meta "sample_rate"))
-
-             std
-             (double (get meta "acoustic_noise_std"))
-
-             noise
-             (noise-state seed)
-
-             n
-             (alength samples)
-
-             chunks
-             (max 1 (long (Math/ceil (/ (double n) chunk))))
-
-             prompt
-             (str/replace (str (get meta "prompt"))
-                          "{extra}"
-                          (if context
-                            (str/replace (str (get meta "prompt_extra")) "{context}" (str context))
-                            ""))
-
-             stop
-             #{(id "text_chunk_end") (id "eos")}
-
-             slots
-             (holder)]
-
-         (with-open [empty-kv (float-tensor env (float-array 0) [1 heads 0 head-dim])
-                     no-speech (float-tensor env (float-array hidden) [1 1 hidden])]
-           (try
-             (loop [kv (presents
-                         (hold! slots
-                                0
-                                (asr-step bundle
-                                          (token-ids tokenizer prompt)
-                                          no-speech
-                                          (vec (repeat (* 2 layers) empty-kv))))
-                         layers)
-                    start 0
-                    out []]
-
-               (if (>= start n)
-                 out
-                 (let [seg (float-array window)
-                       _ (System/arraycopy samples start seg 0 (min window (- n start)))
-                       scale (* std (double (aget ^floats (gaussian noise 1) 0)))
-                       eps (gaussian noise (* frames 64))
-                       r (with-open [a (float-tensor env seg [1 window])
-                                     e (float-tensor env eps [1 frames 64])
-                                     s (float-tensor env (float-array [scale]) [1])
-                                     enc (run-session encoder
-                                                      (feed {"audio" a "noise" e "noise_scale" s}
-                                                            []))]
-
-                           (hold! slots
-                                  0
-                                  (asr-step bundle
-                                            (concat [(id "speech_start")]
-                                                    (repeat frames (id "speech_pad"))
-                                                    [(id "speech_end")])
-                                            (output enc "features")
-                                            kv)))
-                       [tokens kv]
-                       (loop [r r
-                              tokens []]
-
-                         (let [tok (token-of r)]
-                           (if (or (stop tok) (>= (count tokens) max-chunk-tokens))
-                             [tokens (presents r layers)]
-                             (recur
-                               (hold! slots 0 (asr-step bundle [tok] no-speech (presents r layers)))
-                               (conj tokens tok)))))
-                       next-start (+ start chunk)
-                       ;; The batch decoder only needs this state when another chunk follows.
-                       kv (when (< next-start n)
-                            (presents
-                              (hold! slots 0 (asr-step bundle [(id "text_chunk_end")] no-speech kv))
-                              layers))
-                       done (inc (quot start chunk))]
-
-                   (report {:phase :transcribing :progress (min 99 (long (/ (* 100 done) chunks)))})
-                   (recur kv
-                          next-start
-                          (conj out
-                                {:start (/ start rate)
-                                 :end (/ (min n next-start) rate)
-                                 :text (chunk-text bundle tokens)})))))
-             (finally (close-all! slots)))))))))
+     (fn [{:keys [^AsrModel model meta chunk] :as bundle}]
+       (let [rate (double (get meta "sample_rate"))
+             n (alength samples)
+             chunks (max 1 (long (Math/ceil (/ (double n) chunk))))]
+         (with-open [^AsrModel$Stream stream
+                     (.newStream model (long seed) ^OrtSession$RunOptions *run-options* 0)]
+           (.start stream (prompt-ids bundle context))
+           (loop [start 0
+                  out []]
+             (if (>= start n)
+               out
+               (let [next-start (+ start (long chunk))
+                     tokens (.step stream samples start (< next-start n))
+                     done (inc (quot start chunk))]
+                 (report {:phase :transcribing :progress (min 99 (long (/ (* 100 done) chunks)))})
+                 (recur next-start
+                        (conj out {:start (/ start rate)
+                                   :end (/ (min n next-start) rate)
+                                   :text (chunk-text bundle tokens)})))))))))))
 
 (def ^:private markup
   "What the model writes besides speech: speaker labels and bracketed tags such as
@@ -1191,40 +741,29 @@
    first; each character keeps a time inside its chunk, and a word spans the times
    of its first and last character."
   [chunks]
-  (let [sb
-        (StringBuilder.)
+  (let [timed
+        (into []
+              (mapcat (fn [{:keys [start end text]}]
+                        (let [t (str text)
+                              n (double (count t))
+                              start (double start)
+                              span (- (double end) start)]
+                          (map-indexed (fn [k c] [c (+ start (* span (/ (+ (double k) 0.5) n)))]) t))))
+              chunks)
 
-        times
-        (java.util.ArrayList.)]
+        masked
+        (str/replace (apply str (map first timed)) markup #(apply str (repeat (count %) " ")))
 
-    (doseq [{:keys [start end text]}
-            chunks
+        m
+        (re-matcher #"\S+" masked)]
 
-            :let [t
-                  (str text)
-
-                  n
-                  (count t)]
-            k
-            (range n)]
-
-      (.append sb (.charAt t (int k)))
-      (.add times
-            (+ (double start)
-               (* (- (double end) (double start)) (/ (+ (double k) 0.5) (double n))))))
-    (let [masked
-          (str/replace (str sb) markup #(apply str (repeat (count %) " ")))
-
-          m
-          (re-matcher #"\S+" masked)]
-
-      (loop [words []]
-        (if (.find m)
-          (recur (conj words
-                       {:text (.group m)
-                        :start (double (.get times (.start m)))
-                        :end (double (.get times (dec (.end m))))}))
-          words)))))
+    (loop [words []]
+      (if (.find m)
+        (recur (conj words
+                     {:text (.group m)
+                      :start (double (second (timed (.start m))))
+                      :end (double (second (timed (dec (.end m)))))}))
+        words))))
 
 (defn transcribe
   "Transcribe one recording: the words, and the timed lines they fall into. The

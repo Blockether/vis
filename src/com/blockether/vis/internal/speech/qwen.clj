@@ -39,9 +39,10 @@
             [com.blockether.vis.internal.speech.tts :as tts]
             [com.blockether.vis.internal.speech.vibevoice :as vv]
             [com.blockether.vis.internal.speech.voices :as voices])
-  (:import [ai.onnxruntime OnnxTensor OrtEnvironment OrtSession OrtSession$Result]
+  (:import [ai.onnxruntime OrtEnvironment]
+           [com.blockether.vis.inference.qwen QwenAudio QwenGenerator QwenGraphs QwenPrompt QwenSampling]
            [java.io File]
-           [java.util Arrays]))
+           [java.util.function IntConsumer]))
 
 (set! *warn-on-reflection* true)
 
@@ -55,23 +56,9 @@
   "The Vis export of the Base model: its code predictor, talker and text_embed."
   "qwen3-tts-12hz-1.7b-base-vis-export")
 
-(def ^:const hidden-size 2048)
-
-(def ^:const talker-layers 28)
-
-(def ^:const kv-heads 8)
-
-(def ^:const head-dim 128)
-
 (def ^:const codec-vocab
   "Codec tokens of the talker head, with the control tokens above 2047."
   3072)
-
-(def ^:const residual-groups "Codebooks that the code predictor adds to each frame." 15)
-
-(def ^:const residual-vocab 2048)
-
-(def ^:const frame-samples "Audio samples of one 80 ms frame at 24 kHz." 1920)
 
 (def ^:const sample-rate 24000)
 
@@ -87,34 +74,12 @@
   ^long [piece]
   (min (long max-frames) (+ 75 (* 6 (count (str piece))))))
 
-(def ^:const temperature "The sampling temperature of the reference generation." 0.9)
-
-(def ^:const top-k 50)
-
-(def ^:const repetition-penalty "Applied to the first codebook only, as the reference does." 1.05)
-
-(def ^:const repetition-window 64)
-
-(def ^:const decode-window "Frames that one decoder call returns as audio." 240)
-
-(def ^:const decode-context
-  "Frames before a decoder window that the decoder hears again: the attention window
-   of the codec, so a window boundary does not change the audio."
-  72)
-
 (def ^:const chunk-chars
   "The longest text of one generation. A longer text is split at sentence ends, as
    the quality of one prefill drops on long text."
   300)
 
 (def ^:const chunk-gap-seconds "Silence between two chunks of one text." 0.2)
-
-(def ^:const encoder-window "Samples that one tok_encoder call reads: one second." 24000)
-
-(def ^:const encoder-stride
-  "Frames kept from each encoder window. A second is 12.5 frames, so a stride of 12
-   frames keeps every window on the 80 ms grid."
-  12)
 
 (def ^:const default-seed
   "Noise seed of a request without one, so the same text in the same voice gives
@@ -240,632 +205,91 @@
 
 ;; Bundle
 
-(defn- input-names [^OrtSession session] (vec (.getInputNames session)))
-
-(defn- nth-output ^OnnxTensor [^OrtSession$Result r ^long i] (.get r (int i)))
-
 (defn- open-bundle
-  "The graphs in `dir`. The two exports name their tensors differently, so a graph
-   with one input and one output is fed by position. A Base bundle takes the
-   tokenizer and the decoder from the speaker bundle in `shared`, and the code
-   predictor, the talker and text_embed from `exported`."
+  "The Qwen graphs and the tokenizer. A Base bundle uses the Vis export and shares
+   the tokenizer and decoder of the speaker bundle."
   ([env dir] (open-bundle env dir dir nil))
-  ([^OrtEnvironment env ^File dir ^File shared exported]
-   (let [f
-         #(io/file dir %)
-
-         g
-         #(io/file (or exported dir) %)
-
-         talker
-         (vv/open-session env (g "talker_cache.onnx"))
-
-         base
-         {:env env
-          :config (vv/read-json (f "config.json"))
-          :tokenizer (vv/open-tokenizer (io/file shared "tokenizer.json"))
-          :text-embed (vv/open-session env (g "text_embed.onnx"))
-          :codec-embed (vv/open-session env (f "codec_embed.onnx"))
-          :talker talker
-          :past-names (subvec (input-names talker) 3)
-          :residual-embed (vv/open-session env (f "residual_embed.onnx"))
-          :decoder (vv/open-session env (io/file shared "tok_decoder.onnx"))}]
-
-     (if exported
-       (let [step (vv/open-session env (g "code_predictor_step.onnx"))]
-         (assoc base
-           :group-step step
-           :group-past-names (subvec (input-names step) 2)
-           :group-embed (vv/open-session env (g "code_predictor_embed.onnx"))
-           :speaker-encoder (vv/open-session env (f "speaker_encoder.onnx"))
-           :audio-encoder (vv/open-session env (f "tok_encoder.onnx"))))
-       (assoc base :code-predictor (vv/open-session env (f "code_predictor_loop.onnx")))))))
-
-(defn- run-one
-  "Run a graph with one input and return its first output as floats."
-  ^floats [^OrtSession session ^OnnxTensor input]
-  (with-open [r (vv/run-session session
-                                {(first (input-names session)) input})]
-    (vv/floats-of (nth-output r 0))))
-
-(defn- longs-of
-  ^longs [^OnnxTensor tensor]
-  (let [b
-        (.getLongBuffer tensor)
-
-        a
-        (long-array (.remaining b))]
-
-    (.get b a)
-    a))
-
-(defn- embed
-  "The embedding rows of `ids` from an embedding graph, as one flat array."
-  ^floats [{:keys [^OrtEnvironment env]} ^OrtSession session ids]
-  (with-open [input (vv/long-tensor env (long-array ids) [1 (count ids)])]
-    (run-one session input)))
-
-(defn- add-row!
-  "Write row `i` of `a` plus row `j` of `b` into row `k` of `out`."
-  [^floats out k ^floats a i ^floats b j]
-  (let [h
-        (long hidden-size)
-
-        k
-        (long k)
-
-        i
-        (long i)
-
-        j
-        (long j)]
-
-    (dotimes [x h]
-      (aset out (+ (* k h) x) (+ (aget a (+ (* i h) x)) (aget b (+ (* j h) x)))))))
+  ([^OrtEnvironment env ^File dir ^File shared ^File exported]
+   (let [graphs (QwenGraphs/open env (.toPath dir) (.toPath shared) (some-> exported .toPath))]
+     (try
+       (let [tokenizer (vv/open-tokenizer (io/file shared "tokenizer.json"))]
+         (when vv/*opened-bytes* (swap! vv/*opened-bytes* + (.modelBytes graphs)))
+         ;; The residency cache closes the session and tokenizer values of the bundle.
+         (into {:graphs graphs :config (.config graphs) :tokenizer tokenizer}
+               (map-indexed vector (.sessions graphs))))
+       (catch Throwable e
+         (try (.close graphs) (catch Throwable close-error (.addSuppressed e close-error)))
+         (throw e))))))
 
 (defn prefill-embeddings
-  "The talker input of the prefill for the text token `ids` and the flat `codec`
-   prompt rows: the role, the codec prompt with the speaker, the whole text, then
-   the codec start. A clone `ref` adds the transcript of the recording before the
-   text and its frames after the codec start, as the in-context prompt of the
-   reference does. Returns the flat embeddings and the pad embedding that each
-   later step adds."
+  "The talker input of the prefill. A clone adds the transcript and codec frames of
+   its reference recording."
   ([bundle ids codec] (prefill-embeddings bundle ids codec nil))
-  ([{:keys [config text-embed] :as bundle} ids ^floats codec {:keys [text-ids ^floats steps]}]
-   (let [h
-         (long hidden-size)
-
-         text
-         (embed bundle text-embed ids)
-
-         special
-         (embed bundle
-                text-embed
-                [(get config "tts_bos_token_id") (get config "tts_eos_token_id")
-                 (get config "tts_pad_token_id")])
-
-         t
-         (count ids)
-
-         n
-         (quot (alength codec) h)
-
-         r
-         (count text-ids)
-
-         ref-text
-         (when (pos? r) (embed bundle text-embed text-ids))
-
-         m
-         (if steps (quot (alength steps) h) 0)
-
-         start
-         (+ 3 (dec n))
-
-         end
-         (+ start r (- t 8))
-
-         rows
-         (+ end 2 m)
-
-         out
-         (float-array (* rows h))]
-
-     (System/arraycopy text 0 out 0 (* 3 h))
-     ;; The codec prompt: pad text rows, then the text start, over all codec rows but the last.
-     (dotimes [j (dec n)]
-       (add-row! out (+ 3 j) special (if (< j (- n 2)) 2 0) codec j))
-     ;; The transcript of the recording and the text without its role and closing
-     ;; tokens, then the text end, over the codec pad.
-     (dotimes [i r]
-       (add-row! out (+ start i) ref-text i codec (- n 2)))
-     (dotimes [i (- t 8)]
-       (add-row! out (+ start r i) text (+ 3 i) codec (- n 2)))
-     (add-row! out end special 1 codec (- n 2))
-     (add-row! out (inc end) special 2 codec (dec n))
-     ;; The frames of the recording over the text pad.
-     (dotimes [k m]
-       (add-row! out (+ end 2 k) steps k special 2))
-     {:embeds out :rows rows :pad (Arrays/copyOfRange special (* 2 h) (* 3 h))})))
-
-(defn- talker-step
-  ^OrtSession$Result [{:keys [^OrtEnvironment env talker past-names]} ^floats embeds rows past kv]
-  (let [rows
-        (long rows)
-
-        past
-        (long past)
-
-        total
-        (+ past rows)
-
-        positions
-        (long-array (* 3 rows))]
-
-    (dotimes [i (* 3 rows)]
-      (aset positions i (+ past (rem i rows))))
-    (with-open [x
-                (vv/float-tensor env embeds [1 rows hidden-size])
-
-                pos
-                (vv/long-tensor env positions [3 1 rows])
-
-                mask
-                (vv/long-tensor env (doto (long-array total) (Arrays/fill 1)) [1 total])]
-
-      (vv/run-session talker
-                      (into {"inputs_embeds" x "position_ids" pos "attention_mask" mask}
-                            (map vector past-names kv))))))
-
-(defn- draw
-  "One token from the scores `v`: the [[top-k]] best, scaled by [[temperature]], then
-   one draw from `noise`."
-  ^long [^doubles v ^longs noise]
-  (let [n
-        (alength v)
-
-        sorted
-        (doto (aclone v) Arrays/sort)
-
-        threshold
-        (aget sorted (- n (long top-k)))
-
-        top
-        (aget sorted (dec n))
-
-        weights
-        (double-array n)]
-
-    (dotimes [i n]
-      (let [x (aget v i)]
-        (aset weights i (if (< x threshold) 0.0 (Math/exp (/ (- x top) (double temperature)))))))
-    (let [total
-          (areduce weights i acc 0.0 (+ acc (aget weights i)))
-
-          target
-          (* total (vv/uniform noise))]
-
-      (loop [i
-             0
-
-             acc
-             0.0
-
-             last-kept
-             -1]
-
-        (if (= i n)
-          last-kept
-          (let [w
-                (aget weights i)
-
-                acc
-                (+ acc w)
-
-                kept
-                (if (pos? w) i last-kept)]
-
-            (if (and (pos? w) (>= acc target)) i (recur (inc i) acc kept))))))))
+  ([{:keys [graphs config]} ids codec {:keys [text-ids steps]}]
+   (QwenPrompt/prefill graphs (long-array ids) codec
+                       (long-array [(get config "tts_bos_token_id") (get config "tts_eos_token_id")
+                                    (get config "tts_pad_token_id")])
+                       (long-array text-ids) steps vv/*run-options*)))
 
 (defn sample-first-code
-  "The first codebook of the next frame from the last row of the talker `logits`
-   at `offset`: control tokens except end of speech are blocked, recent tokens are
-   penalised, then temperature, top-k and one draw from `noise`."
+  "Draw the first code of a frame, with control tokens blocked except end of speech."
   [^floats logits offset history eos ^longs noise]
-  (let [offset
-        (long offset)
-
-        eos
-        (long eos)
-
-        v
-        (double-array codec-vocab)]
-
-    (dotimes [i codec-vocab]
-      (aset v
-            i
-            (if (and (>= i (long residual-vocab)) (not= i eos))
-              Double/NEGATIVE_INFINITY
-              (double (aget logits (+ offset i))))))
-    (doseq [token (distinct (take-last repetition-window history))]
-      (let [x (aget v (long token))]
-        (aset v
-              (long token)
-              (if (neg? x) (* x (double repetition-penalty)) (/ x (double repetition-penalty))))))
-    (draw v noise)))
-
-(defn- gumbel
-  "Gumbel noise for the in-graph sampling of the code predictor."
-  ^floats [^longs noise ^long n]
-  (let [out (float-array n)]
-    (dotimes [i n]
-      (let [u (min (- 1.0 1.0e-7) (max 1.0e-10 (vv/uniform noise)))]
-        (aset out i (float (- (Math/log (- (Math/log u))))))))
-    out))
-
-(defn- frame-codes
-  "All 16 codes of a frame: `code0` and the 15 codebooks that the code predictor
-   samples from the talker `hidden` row."
-  ^longs [{:keys [^OrtEnvironment env code-predictor]} ^floats hidden ^long code0 ^longs noise]
-  (with-open [h
-              (vv/float-tensor env hidden [1 hidden-size])
-
-              c0
-              (vv/long-tensor env (long-array [code0]) [1])
-
-              nz
-              (vv/float-tensor env
-                               (gumbel noise (* residual-groups residual-vocab))
-                               [residual-groups residual-vocab])
-
-              temp
-              (vv/float-tensor env (float-array [temperature]) [1])
-
-              k
-              (vv/long-tensor env (long-array [top-k]) [1])
-
-              p
-              (vv/float-tensor env (float-array [1.0]) [1])
-
-              r
-              (vv/run-session code-predictor
-                               {"talker_hidden" h "code0" c0 "noise" nz
-                                "temperature" temp "top_k" k "top_p" p})]
-
-    (longs-of (vv/output r "codes"))))
-
-(defn- group-frame-codes
-  "All 16 codes of a frame with the Base model. The code predictor reads the talker
-   hidden state and the first code, then one code at a time with its KV cache, and
-   gives the logits of the next codebook. Each codebook is one draw from `noise`."
-  ^longs
-  [{:keys [^OrtEnvironment env codec-embed ^OrtSession group-step group-embed group-past-names]}
-   ^floats hidden ^long code0 ^longs noise]
-  (let [width
-        (inc (long residual-groups))
-
-        h
-        (long hidden-size)
-
-        codes
-        (long-array width)
-
-        first-rows
-        (float-array (* 2 h))
-
-        empty-kv
-        (vec (repeatedly (count group-past-names)
-                         #(vv/float-tensor env (float-array 0) [1 kv-heads 0 head-dim])))
-
-        slots
-        (vv/holder)]
-
-    (aset codes 0 code0)
-    (System/arraycopy hidden 0 first-rows 0 h)
-    (with-open [c (vv/long-tensor env (long-array [code0]) [1 1])]
-      (System/arraycopy (run-one codec-embed c) 0 first-rows h h))
-    (try
-      (loop [j
-             1
-
-             ^floats rows
-             first-rows
-
-             kv
-             empty-kv]
-
-        (let [n
-              (quot (alength rows) h)
-
-              r
-              (with-open [x
-                          (vv/float-tensor env rows [1 n h])
-
-                          head
-                          (vv/long-tensor env (long-array [(dec j)]) [1])]
-
-                (vv/hold! slots 0
-                          (vv/run-session group-step
-                                          (into {"inputs_embeds" x "head" head}
-                                                (map vector group-past-names kv)))))
-
-              logits
-              (vv/floats-of (nth-output r 0))
-
-              v
-              (double-array (alength logits))]
-
-          (dotimes [i (alength logits)]
-            (aset v i (double (aget logits i))))
-          (aset codes j (draw v noise))
-          (if (= j (long residual-groups))
-            codes
-            (recur (inc j)
-                   (with-open [c
-                               (vv/long-tensor env (long-array [(aget codes j)]) [1])
-
-                               g
-                               (vv/long-tensor env (long-array [(dec j)]) [1])]
-
-                     (with-open [e (vv/run-session
-                                     group-embed
-                                     {"codes" c "group" g})]
-                       (vv/floats-of (nth-output e 0))))
-                   (mapv #(nth-output r %) (range 1 (inc (count group-past-names))))))))
-      (finally (vv/close-all! slots)
-               (doseq [^OnnxTensor t empty-kv]
-                 (.close t))))))
-
-(defn- next-input
-  ^floats [{:keys [^OrtEnvironment env residual-embed]} ^longs codes ^floats pad]
-  (with-open [c (vv/long-tensor env codes [1 (inc residual-groups)])]
-    (let [e (run-one residual-embed c)]
-      (dotimes [i hidden-size]
-        (aset e i (+ (aget e i) (aget pad i))))
-      e)))
+  (QwenSampling/first logits (int offset) (int-array history) (int eos) noise))
 
 (defn generate-frames
-  "Every frame of one text chunk as 16-code arrays, until the end-of-speech token
-   or `limit` frames, [[max-frames]] by default. `report` gets the frame count now
-   and then."
-  [{:keys [^OrtEnvironment env] :as bundle} {:keys [embeds rows pad limit] :or {limit max-frames}}
-   ^longs noise report]
-  (let [eos
-        (long (get-in bundle [:config "talker_config" "codec_eos_token_id"]))
-
-        empty-kv
-        (vec (repeatedly (* 2 (long talker-layers))
-                         #(vv/float-tensor env (float-array 0) [1 kv-heads 0 head-dim])))
-
-        slots
-        (vv/holder)]
-
-    (try
-      (loop [input
-             embeds
-
-             rows
-             (long rows)
-
-             past
-             0
-
-             kv
-             empty-kv
-
-             history
-             []
-
-             frames
-             []]
-
-        (let [r
-              (vv/hold! slots 0 (talker-step bundle input rows past kv))
-
-              logits
-              (vv/floats-of (nth-output r 0))
-
-              hidden
-              (vv/floats-of (nth-output r 1))
-
-              code0
-              (sample-first-code logits (* (dec rows) codec-vocab) history eos noise)]
-
-          (if (or (= code0 eos) (>= (count frames) (long limit)))
-            frames
-            (let [codes ((if (:group-step bundle) group-frame-codes frame-codes)
-                          bundle
-                          (Arrays/copyOfRange hidden
-                                              (int (* (dec rows) hidden-size))
-                                              (int (* rows hidden-size)))
-                          code0
-                          noise)]
-              (when (zero? (rem (count frames) 25)) (report (count frames)))
-              (recur (next-input bundle codes pad)
-                     1
-                     (+ past rows)
-                     (mapv #(nth-output r %) (range 2 (+ 2 (* 2 (long talker-layers)))))
-                     (conj history code0)
-                     (conj frames codes))))))
-      (finally (vv/close-all! slots)
-               (doseq [^OnnxTensor t empty-kv]
-                 (.close t))))))
-
-(defn- decode-all
-  "The 24 kHz samples of `frames`, decoded in windows of [[decode-window]] frames
-   with [[decode-context]] frames of context before each window."
-  ^floats [{:keys [^OrtEnvironment env decoder]} frames]
-  (let [n
-        (count frames)
-
-        out
-        (float-array (* n (long frame-samples)))]
-
-    (loop [start 0]
-      (when (< start n)
-        (let [from (max 0 (- start (long decode-context)))
-              end (min n (+ start (long decode-window)))
-              width (inc (long residual-groups))
-              flat (long-array (* (- end from) width))]
-
-          (doseq [i (range from end)]
-            (System/arraycopy ^longs (nth frames i) 0 flat (* (- (long i) from) width) width))
-          (with-open [codes (vv/long-tensor env flat [1 (- end from) width])
-                      r (vv/run-session decoder {"codes" codes})]
-
-            (let [audio (vv/floats-of (vv/output r "audio"))
-                  skip (* (- start from) frame-samples)
-                  length (min (- (alength audio) skip) (* (- end start) frame-samples))]
-
-              (System/arraycopy audio skip out (* start frame-samples) length)))
-          (recur end))))
-    out))
+  "The codec frames of one chunk, up to `limit`. Calls `report` with the frame count."
+  [{:keys [graphs config]} prompt limit noise report]
+  (QwenGenerator/generate graphs prompt
+                         (int (get-in config ["talker_config" "codec_eos_token_id"]))
+                         (int limit) noise (reify IntConsumer (accept [_ n] (report n)))
+                         vv/*run-options*))
 
 (defn decode-frames
-  "The 24 kHz samples of `frames`. The last [[decode-context]] frames of `context`,
-   the frames of a recording, are decoded before them and then dropped, so the
-   speech continues the recording as in the reference."
+  "The samples of `frames`. The decoder hears the last frames of `context` first."
   (^floats [bundle frames] (decode-frames bundle frames nil))
-  (^floats [bundle frames context]
-   (let [before
-         (vec (take-last (long decode-context) context))
-
-         ^floats audio
-         (decode-all bundle (into before frames))]
-
-     (if (seq before)
-       (Arrays/copyOfRange audio (int (* (count before) (long frame-samples))) (alength audio))
-       audio))))
+  (^floats [{:keys [graphs]} frames context]
+   (QwenAudio/decode graphs frames context vv/*run-options*)))
 
 ;; A recording as a prompt
 
 (defn encode-reference
-  "The frames of 24 kHz `samples`, one for each started 80 ms. The encoder reads one
-   second at a time, and [[encoder-stride]] frames of each window are kept."
-  [{:keys [^OrtEnvironment env audio-encoder]} ^floats samples]
-  (let [n
-        (alength samples)
-
-        total
-        (long (Math/ceil (/ (double n) (double frame-samples))))
-
-        width
-        (inc (long residual-groups))
-
-        stride
-        (long encoder-stride)]
-
-    (loop [w
-           0
-
-           frames
-           (transient [])]
-
-      (let [first-frame (* w stride)]
-        (if (>= first-frame total)
-          (persistent! frames)
-          (let [start (* first-frame (long frame-samples))
-                window (float-array encoder-window)
-                _ (System/arraycopy samples start window 0 (min (long encoder-window) (- n start)))
-                codes (with-open [x (vv/float-tensor env window [1 1 encoder-window])
-                                  r (vv/run-session audio-encoder
-                                                    {"audio" x})]
-
-                        (longs-of (nth-output r 0)))
-                keep (min stride (- total first-frame))]
-
-            (recur (inc w)
-                   (reduce (fn [acc k]
-                             (conj! acc
-                                    (Arrays/copyOfRange ^longs codes
-                                                        (int (* (long k) width))
-                                                        (int (* (inc (long k)) width)))))
-                           frames
-                           (range keep)))))))))
-
-(defn- speaker-vector
-  "The speaker vector of 24 kHz `samples`."
-  ^floats [{:keys [^OrtEnvironment env speaker-encoder]} ^floats samples]
-  (with-open [x (vv/float-tensor env samples [1 (alength samples)])]
-    (run-one speaker-encoder x)))
+  "The codec frames of 24 kHz `samples`, one for each started 80 ms."
+  [{:keys [graphs]} ^floats samples]
+  (QwenAudio/encode graphs samples vv/*run-options*))
 
 (defn reference
-  "The prompt of the imported `voice` for the Base `bundle`: the speaker vector of
-   its recording, and with a transcript also the text ids, frames and frame
-   embeddings for the in-context prompt."
-  [{:keys [^OrtEnvironment env tokenizer residual-embed] :as bundle} {:keys [clip clip-text]}]
-  (let [{rate :sample-rate recorded :samples}
-        (vv/read-wav (io/file clip))
-
-        samples
-        (vv/resample recorded (long rate) (long sample-rate))
-
-        speaker
-        (speaker-vector bundle samples)
-
-        spoken
-        (str/trim (str clip-text))]
-
+  "The speaker vector of a recording and, if it has a transcript, its text ids,
+   codec frames and frame embeddings."
+  [{:keys [graphs tokenizer] :as bundle} {:keys [clip clip-text]}]
+  (let [{rate :sample-rate recorded :samples} (vv/read-wav (io/file clip))
+        samples (vv/resample recorded (long rate) (long sample-rate))
+        speaker (QwenAudio/speaker graphs samples vv/*run-options*)
+        spoken (str/trim (str clip-text))]
     (if (str/blank? spoken)
       {:speaker speaker}
-      (let [ids
-            (vv/token-ids tokenizer (str "<|im_start|>assistant\n" spoken "<|im_end|>\n"))
-
-            frames
-            (encode-reference bundle samples)
-
-            width
-            (inc (long residual-groups))
-
-            flat
-            (long-array (* (count frames) width))]
-
-        (doseq [[k ^longs f] (map-indexed vector frames)]
-          (System/arraycopy f 0 flat (* (long k) width) width))
+      (let [ids (vv/token-ids tokenizer (str "<|im_start|>assistant\n" spoken "<|im_end|>\n"))
+            frames (encode-reference bundle samples)]
         {:speaker speaker
          :text-ids (subvec ids 3 (- (count ids) 2))
          :frames frames
-         :steps (with-open [c (vv/long-tensor env flat [(count frames) width])]
-                  (run-one residual-embed c))}))))
+         :steps (QwenPrompt/referenceSteps graphs frames vv/*run-options*)}))))
 
 (defn- chunk-prompt
-  "The text ids and the codec rows of one chunk. `speaker` is the speaker vector of
-   an imported voice, or nil for the built-in speaker `voice`."
-  [{:keys [config tokenizer codec-embed] :as bundle} voice speaker text]
-  (let [talker
-        (get config "talker_config")
-
-        ids
-        (vv/token-ids tokenizer
-                      (str "<|im_start|>assistant\n" text "<|im_end|>\n<|im_start|>assistant\n"))
-
-        language
-        (language-id config voice text)
-
-        tags
-        (if language
-          [(get talker "codec_think_id") (get talker "codec_think_bos_id") language
-           (get talker "codec_think_eos_id")]
-          [(get talker "codec_nothink_id") (get talker "codec_think_bos_id")
-           (get talker "codec_think_eos_id")])
-
-        codec
-        (embed bundle
-               codec-embed
-               (mapv long
-                     (concat
-                       tags
-                       [(if speaker (get talker "codec_pad_id") (get-in talker ["spk_id" voice]))
-                        (get talker "codec_pad_id") (get talker "codec_bos_id")])))]
-
-    ;; The speaker vector of a recording takes the row of the speaker token.
-    (when speaker
-      (System/arraycopy ^floats speaker
-                        0
-                        codec
-                        (* (count tags) (long hidden-size))
-                        (long hidden-size)))
-    {:ids ids :codec codec}))
+  "The text ids and the codec rows of one chunk. An imported `speaker`, if present,
+   replaces the row of the built-in speaker."
+  [{:keys [graphs config tokenizer]} voice speaker text]
+  (let [talker (get config "talker_config")
+        ids (vv/token-ids tokenizer
+                         (str "<|im_start|>assistant\n" text "<|im_end|>\n<|im_start|>assistant\n"))
+        language (language-id config voice text)
+        tags (if language
+               [(get talker "codec_think_id") (get talker "codec_think_bos_id") language
+                (get talker "codec_think_eos_id")]
+               [(get talker "codec_nothink_id") (get talker "codec_think_bos_id")
+                (get talker "codec_think_eos_id")])
+        codes (into tags [(if speaker (get talker "codec_pad_id") (get-in talker ["spk_id" voice]))
+                          (get talker "codec_pad_id") (get talker "codec_bos_id")])]
+    {:ids ids :codec (QwenPrompt/codec graphs (long-array codes) speaker (count tags) vv/*run-options*)}))
 
 (defn speak
   "Speak `text` in `voice` with the speaker bundle in `dir`. An imported voice uses
@@ -899,8 +323,8 @@
                                              bundle
                                              (generate-frames
                                                bundle
-                                               (assoc (prefill-embeddings bundle ids codec ref)
-                                                 :limit (frame-limit piece))
+                                               (prefill-embeddings bundle ids codec ref)
+                                               (frame-limit piece)
                                                noise
                                                #(progress i piece %))
                                              (:frames ref))))
