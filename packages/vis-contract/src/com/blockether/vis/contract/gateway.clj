@@ -18,6 +18,14 @@
   "Oldest gateway protocol accepted by this client."
   (get-in @source ["$defs" "handshake" "properties" "min_gateway" "const"]))
 
+(def decision-precisions
+  "Inference precision names from the gateway schema."
+  (set (get-in @source ["$defs" "decision_precision" "enum"])))
+
+(def default-decision-precision
+  "Default precision for a pinned decision model."
+  (get-in @source ["$defs" "decision_precision" "default"]))
+
 (def max-decision-archive-bytes
   "Largest supported decision archive, in compressed bytes."
   (get-in @source ["$defs" "decision_archive_bytes" "maximum"]))

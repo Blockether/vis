@@ -3668,6 +3668,7 @@ class SpeechVoice(TypedDict):
 
 class DecisionModelsModelsItem(TypedDict):
     model_ref: str
+    variants: NotRequired[dict[str, JSONValue]]
 
 
 class DecisionModels(TypedDict):
@@ -3699,9 +3700,13 @@ class DecisionJob(TypedDict):
     model_id: NotRequired[str]
 
 
+DecisionPrecision: TypeAlias = Literal["fp32", "int8"]
+
+
 class DecisionAnswerRouting(TypedDict):
     model: str
     model_ref: str
+    precision: NotRequired[DecisionPrecision]
 
 
 class DecisionAnswer(TypedDict):

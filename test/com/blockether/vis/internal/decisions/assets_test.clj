@@ -14,7 +14,8 @@
            [java.util.zip ZipEntry ZipOutputStream]))
 
 (defn- fixture!
-  [names]
+  ([names] (fixture! names {}))
+  ([names identity]
   (let [^File archive
         (File/createTempFile "vis-decisions-test-" ".zip")
 
@@ -25,14 +26,14 @@
               names)
 
         provenance
-        {"model" "test-model"
-         "revision" "test-revision"
-         "kind" "inference"
-         "files" (into {}
+        (merge {"model" "test-model"
+                "revision" "test-revision"
+                "kind" "inference"
+                "files" (into {}
                        (map (fn [[name data]]
                               [name
                                {"bytes" (alength ^bytes data) "sha256" (util/sha256-hex data)}]))
-                       payloads)}]
+                       payloads)} identity)]
 
     (with-open [zip (ZipOutputStream. (FileOutputStream. archive))]
       (doseq [[name data] (conj (vec payloads)
@@ -40,7 +41,7 @@
         (.putNextEntry zip (ZipEntry. name))
         (.write zip ^bytes data)
         (.closeEntry zip)))
-    archive))
+    archive)))
 
 (defn- model-for
   [^File archive]
@@ -225,3 +226,28 @@
                                  #(assets/install! model :inference dir (str (.toURI archive)))))))
              (expect (not (.exists (io/file dir))))
              (finally (files/delete-dir! (io/file dir)) (.delete archive))))))
+
+(defdescribe
+  int8-installation-test
+  (it "installs FP32 and INT8 side by side and checks the INT8 source digest"
+      (let [names ["model.onnx" "tokenizer/tokenizer.json"]
+            ^File fp32 (fixture! names)
+            model (model-for fp32)
+            ^File int8 (fixture! names {"format" "onnx" "precision" "int8"
+                                        "source_fp32_sha256" (get-in model [:artifacts :inference :sha256])})
+            int8-asset (get-in (model-for int8) [:artifacts :inference])
+            model (assoc-in model [:artifacts :inference-int8] int8-asset)
+            root (str (System/getProperty "java.io.tmpdir") "/vis-int8-" (System/nanoTime))]
+        (try (with-redefs [assets/models-root (constantly root)]
+               (let [fp32-dir (assets/install-dir model :inference)
+                     int8-dir (assets/install-dir model :inference-int8)
+                     invalid-model (assoc-in model [:artifacts :inference :sha256] "other")]
+                 (expect (= :decisions/invalid-bundle
+                            (:type (error-data #(assets/install! invalid-model :inference-int8
+                                                                  int8-dir (str (.toURI int8)))))))
+                 (assets/install! model :inference fp32-dir (str (.toURI fp32)))
+                 (assets/install! model :inference-int8 int8-dir (str (.toURI int8)))
+                 (expect (and (not= fp32-dir int8-dir)
+                              (assets/installed? (assets/artifact model :inference) fp32-dir)
+                              (assets/installed? int8-asset int8-dir)))))
+             (finally (files/delete-dir! (io/file root)) (.delete fp32) (.delete int8))))))

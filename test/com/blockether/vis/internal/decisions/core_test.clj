@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.decisions.assets :as assets]
             [com.blockether.vis.internal.decisions.cache :as cache]
             [com.blockether.vis.internal.decisions.core :as decisions]
@@ -374,7 +375,8 @@
           (= [{"model_ref" "laya-typed-decisions"
                "revision" "dd079950600224fb459af2a0cb1d74e1e57ee9cf"
                "installed" false
-               "residency" "cold"}
+               "residency" "cold"
+               "variants" {"int8" {"installed" false "residency" "cold"}}}
               {"model_ref" "gliner2.5-base"
                "revision" "7f1ae80f150e9d3e262ec1684d0d78208e2595d0"
                "installed" false
@@ -1195,3 +1197,54 @@
                                  "residency")))
                  (expect (= ref (get-in (decisions/infer! request) ["routing" "model_ref"])))))
              (finally (cache/release-idle!) (files/delete-dir! root)))))))
+
+(defdescribe
+  pinned-inference-precision
+  (it "uses the configured default, allows an override, and keeps variant sessions separate"
+      (let [model (-> (assets/entry "gliner2.5-small")
+                      (assoc-in [:artifacts :inference-int8] {:sha256 "quantized"}))
+            id (:id model)
+            request {"model" id "state" "hello"
+                     "questions" {"q" {"type" "choice" "instructions" "Choose"
+                                       "criteria" ["a" "b"]}}}
+            paths (atom [])
+            keys (atom [])]
+        (with-redefs [assets/manifest (constantly [model])
+                      assets/models-root (constantly "precision-test")
+                      config/extension-env-value (fn [key] (when (= key "VIS_DECISION_PRECISION") "int8"))
+                      assets/installed? (fn [asset dir]
+                                          (swap! paths conj [(:sha256 asset) dir])
+                                          true)
+                      cache/with-resident! (fn [key _ _ _]
+                                             (swap! keys conj key)
+                                             "runtime")]
+          (expect (= "runtime" (decisions/infer! request)))
+          (expect (= "runtime" (decisions/infer! (assoc request "precision" "fp32"))))
+          (expect (= [["quantized" (assets/install-dir model :inference-int8)]
+                      [(get-in model [:artifacts :inference :sha256])
+                       (assets/install-dir model :inference)]]
+                     @paths))
+          (expect (not= (first @keys) (second @keys))))))
+  (it "uses FP32 for a configured INT8 default when the model publishes no INT8 bundle"
+      (let [model (update (assets/entry "gliner2.5-small") :artifacts dissoc :inference-int8)
+            paths (atom [])]
+        (with-redefs [assets/manifest (constantly [model])
+                      config/extension-env-value (fn [key] (when (= key "VIS_DECISION_PRECISION") "int8"))
+                      assets/installed? (fn [asset dir] (swap! paths conj [(:sha256 asset) dir]) true)
+                      cache/with-resident! (constantly "runtime")]
+          (expect (= "runtime" (decisions/infer! {"model" "gliner2.5-small" "state" "hello"
+                                                  "questions" {"q" {"type" "choice" "instructions" "Choose"
+                                                                    "criteria" ["a" "b"]}}})))
+          (expect (= [[(get-in model [:artifacts :inference :sha256])
+                       (assets/install-dir model :inference)]]
+                     @paths)))))
+  (it "reports a missing INT8 artifact instead of falling back to FP32"
+      (let [model (update (assets/entry "gliner2.5-small") :artifacts dissoc :inference-int8)]
+        (with-redefs [assets/manifest (constantly [model])
+                      assets/installed? (fn [& _] (throw (AssertionError. "Unexpected fallback")))]
+          (let [error (try (decisions/infer! {"model" "gliner2.5-small" "precision" "int8"
+                                            "state" "hello" "questions" {}})
+                         (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+          (expect (= {:type :decisions/unknown-artifact :model "gliner2.5-small"
+                      :kind :inference-int8}
+                     error)))))))

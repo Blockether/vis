@@ -126,6 +126,7 @@
 (defn- decision-section
   [entry]
   (let [artifacts [[:inference (get-in entry [:artifacts :inference])]
+                   [:inference-int8 (get-in entry [:artifacts :inference-int8])]
                    [:training (get-in entry [:artifacts :training])]]]
     (str/join
       "\n"

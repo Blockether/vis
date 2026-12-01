@@ -15,6 +15,21 @@
         "sha256": "0ce5be63e83b7f1373f85277a514765718391c2645c7b5ebff823527abff396d",
         "url": "https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-fp32.zip"
       },
+      "inference-int8": {
+        "bytes": 366311961,
+        "file": "laya-typed-decisions-int8.zip",
+        "requires": [
+          "model.onnx",
+          "model.onnx.data",
+          "rl_agent_config.json",
+          "tokenizer/tokenizer.json",
+          "tokenizer/tokenizer_config.json",
+          "PROVENANCE.json",
+          "LICENSE.txt"
+        ],
+        "sha256": "5ffe1ffb30ff03e6fba9d6aad3141b49529e6585d85231106a0d5199050b9d2b",
+        "url": "https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-int8.zip"
+      },
       "training": {
         "bytes": 781127141,
         "file": "laya-typed-decisions-training.zip",

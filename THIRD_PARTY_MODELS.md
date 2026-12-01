@@ -259,6 +259,7 @@ Laya typed decisions by ConvAI Innovations, Apache-2.0. Full ModernBERT encoder 
 - Installs into: `~/.vis/models/decisions/laya-typed-decisions/dd079950600224fb459af2a0cb1d74e1e57ee9cf/`
 - Downloaded from the shared Vis assets-pack release (verified by SHA-256):
   - inference: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-fp32.zip> (1057 MB, SHA-256 `0ce5be63e83b7f1373f85277a514765718391c2645c7b5ebff823527abff396d`)
+  - inference-int8: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-int8.zip> (366 MB, SHA-256 `5ffe1ffb30ff03e6fba9d6aad3141b49529e6585d85231106a0d5199050b9d2b`)
   - training: <https://github.com/Blockether/vis/releases/download/assets-pack/laya-typed-decisions-training.zip> (781 MB, SHA-256 `2788bf3c2e99eb66a1a3e9338a3cbcdb20ae4316a493dbb8815ca9dec4c9e387`)
 - Training checkpoints are installed only when explicitly requested.
 - The vis-decisions extension supplies training dependencies.

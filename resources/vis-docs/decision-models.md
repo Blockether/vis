@@ -63,6 +63,22 @@ model licenses and provenance in
 Only the gateway needs the inference bundle. For a client on a different machine, use
 [a secured gateway](gateway-service.md#connect-from-another-machine).
 
+### Choose INT8 for inference
+
+Check `vis-agent decisions models status` for an `int8` entry for your model. If the entry
+exists, install that variant with `vis-agent decisions models download --model NAME --precision int8`.
+The INT8 bundle and the FP32 bundle have separate directories.
+
+Pass `precision="int8"` to `Decisions.infer` to use INT8 for one request. A request for an
+unavailable variant fails instead of using FP32. An explicit `precision="fp32"` overrides the
+gateway default.
+
+To make INT8 the gateway default, set `VIS_DECISION_PRECISION` to `int8` in the gateway
+environment. A pinned model without an INT8 bundle then uses FP32. The default is FP32.
+
+INT8 can change answers. Check the results on your data before you change precision. Training,
+model uploads, and imported versions still use FP32.
+
 ## Ask from Python
 
 Call gateway inference with `Decisions` from the vis-decisions package. Install the package in

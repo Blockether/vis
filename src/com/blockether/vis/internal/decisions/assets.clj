@@ -82,6 +82,34 @@
       (throw (ex-info (str "No " (name kind) " asset for " (:id model))
                       {:type :decisions/unknown-artifact :model (:id model) :kind kind}))))
 
+(defn precision
+  "An explicitly requested precision, or the configured default for a pinned model."
+  [value]
+  (let [value (if (nil? value)
+                (or (config/extension-env-value "VIS_DECISION_PRECISION")
+                    gateway-contract/default-decision-precision)
+                value)]
+    (when-not (contains? gateway-contract/decision-precisions value)
+      (throw (ex-info (str "Unknown decision precision: " value)
+                      {:type :decisions/invalid-request :precision value})))
+    value))
+
+(defn inference-kind
+  "Artifact kind for a validated precision."
+  [precision]
+  (case precision "fp32" :inference "int8" :inference-int8))
+
+(defn compatible-inference?
+  "Check precision and bind an INT8 export to its pinned FP32 source."
+  [model provenance]
+  (let [precision (get model :precision gateway-contract/default-decision-precision)]
+    (and (= "onnx" (get provenance "format"))
+         (= precision (get provenance "precision"))
+         (or (not= "int8" precision)
+             (and (= "inference" (get provenance "kind"))
+                  (= (:sha256 (artifact model :inference))
+                     (get provenance "source_fp32_sha256")))))))
+
 (defn install-dir
   "Stable location of an immutable revision and artifact kind."
   [model kind]
@@ -244,7 +272,11 @@
               (when (or (not= (:revision model) (get provenance "revision"))
                         (not= (:id model) (get provenance "model")))
                 (throw (ex-info "Decision archive model identity does not match"
-                                {:type :decisions/archive-identity}))))
+                                {:type :decisions/archive-identity})))
+              (when (and (= kind :inference-int8)
+                         (not (compatible-inference? (assoc model :precision "int8") provenance)))
+                (throw (ex-info "INT8 bundle does not match the pinned FP32 source"
+                                {:type :decisions/invalid-bundle :model (:id model)}))))
             (spit (io/file staging ".vis-verified") (str (:sha256 asset) "\n"))
             (.mkdirs (.getParentFile target))
             (when (and (.exists target) (not (.renameTo target backup)))
@@ -259,18 +291,13 @@
             (finally (.delete archive) (when (.exists staging) (files/delete-dir! staging))))))))
 
 (defn download-model!
-  "Install FP32 only, or FP32 plus the complete training checkpoint."
-  [id training?]
-  (let [model
-        (entry id)
-
-        kinds
-        (if training? [:inference :training] [:inference])]
-
-    (into {}
-          (map (fn [kind]
-                 [kind (install! model kind)])
-               kinds))))
+  "Install the selected inference precision and optionally the complete checkpoint."
+  ([id training?] (download-model! id training? gateway-contract/default-decision-precision))
+  ([id training? requested-precision]
+   (let [model (entry id)
+         kind (inference-kind (precision requested-precision))
+         kinds (cond-> [kind] training? (conj :training))]
+     (into {} (map (fn [kind] [kind (install! model kind)])) kinds))))
 
 (defn unpack-upload!
   "Verify and extract a bounded inference-only archive into an empty private directory.

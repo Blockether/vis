@@ -770,11 +770,11 @@
 
 (defdescribe
   decision-models-command-test
-  (it "routes the model name and optional training flag through the built-in CLI"
+  (it "routes the model name, precision, and training flag through the built-in CLI"
       (let [seen (atom [])]
         (with-redefs [config/init-cli! (constantly nil)
-                      decisions-assets/download-model! (fn [model training?]
-                                                         (swap! seen conj [model training?])
+                      decisions-assets/download-model! (fn [model training? precision]
+                                                         (swap! seen conj [model training? precision])
                                                          {:inference "/tmp/test-model"
                                                           :training "/tmp/test-training"
                                                           :wheels "/tmp/test-wheels"})]
@@ -785,7 +785,12 @@
           (commandline/dispatch! (#'main/root-command)
                                  ["vis-agent" "decisions" "models" "download" "--model"
                                   "laya-typed-decisions" "--training"])
-          (expect (= [["laya-typed-decisions" false] ["laya-typed-decisions" true]] @seen))))))
+          (commandline/dispatch! (#'main/root-command)
+                                 ["vis-agent" "decisions" "models" "download" "--model"
+                                  "laya-typed-decisions" "--precision" "int8"])
+          (expect (= [["laya-typed-decisions" false nil]
+                      ["laya-typed-decisions" true nil]
+                      ["laya-typed-decisions" false "int8"]] @seen))))))
 
 (defdescribe launcher-owned-commands-test
              (it "keeps launcher-owned commands out of the binary command tree"

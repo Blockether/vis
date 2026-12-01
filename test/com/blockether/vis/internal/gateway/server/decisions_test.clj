@@ -2,6 +2,7 @@
   (:require [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.decisions.assets :as assets]
             [com.blockether.vis.internal.decisions.core :as decisions]
             [com.blockether.vis.internal.gateway.server.decisions :as api])
   (:import [java.io ByteArrayInputStream]
@@ -44,3 +45,18 @@
                      (expect (= 409 (:status response)))
                      (expect (= "provider-unavailable" (get-in body ["error" "reason"])))
                      (expect (document/valid-json? "gateway" "error_response" body))))))
+
+(defdescribe
+  unavailable-precision-response
+  (it "returns HTTP 409 when a pinned model has no INT8 archive"
+      (let [model (update (assets/entry "gliner2.5-small") :artifacts dissoc :inference-int8)
+            request (wire/json-str {"model" (:id model) "precision" "int8"
+                                    "state" "hello" "questions" {}})]
+        (with-redefs [assets/manifest (constantly [model])]
+          (let [response ((get api/handlers [:post "/v1/systemone"])
+                          {:body (ByteArrayInputStream.
+                                   (.getBytes ^String request StandardCharsets/UTF_8))})
+                body (wire/parse-json (:body response))]
+            (expect (= 409 (:status response)))
+            (expect (= "unknown-artifact" (get-in body ["error" "reason"])))
+            (expect (document/valid-json? "gateway" "error_response" body)))))))

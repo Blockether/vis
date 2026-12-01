@@ -1,5 +1,5 @@
 (ns com.blockether.vis.internal.decisions.core
-  "Typed Laya, GLiNER and Decision 2.0 inference over verified local FP32 bundles; no downloads."
+  "Typed Laya, GLiNER and Decision 2.0 inference over verified local ONNX bundles; no downloads."
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -885,7 +885,7 @@
 (def ^:private session-threads 4)
 
 (defn- open-onnx-session!
-  "Open the bundle's tokenizer and FP32 graph, and put them in the resident model state."
+  "Open the bundle's tokenizer and ONNX graph, and put them in the resident model state."
   [^File dir model-state full-prompt?]
   (runtime/ensure-ort!)
   (let [model (DecisionSession/open (.toPath dir) session-threads full-prompt?)]
@@ -903,13 +903,12 @@
         provenance
         (DecisionJson/readFile (.toPath (io/file dir "PROVENANCE.json")))]
 
-    (when-not (and (= "onnx" (get provenance "format"))
-                   (= "fp32" (get provenance "precision"))
+    (when-not (and (assets/compatible-inference? model provenance)
                    (= (:revision model) (get provenance "revision"))
                    (= (:id model) (get provenance "model"))
                    (<= 64 (long (get config "head_max_len" 0)) 512)
                    (<= 128 (long (get config "max_len" 0)) 2048))
-      (throw (ex-info "Decision bundle is not a compatible FP32 export"
+      (throw (ex-info "Decision bundle is not a compatible ONNX export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
     (open-onnx-session! dir {:special (special-tokens dir) :config config} false)))
 
@@ -927,8 +926,7 @@
         limit
         (get encoder-config "max_position_embeddings")]
 
-    (when-not (and (= "onnx" (get provenance "format"))
-                   (= "fp32" (get provenance "precision"))
+    (when-not (and (assets/compatible-inference? model provenance)
                    (= "gliner2.5" (get provenance "family"))
                    (= (:id model) (get provenance "model"))
                    (= (:revision model) (get provenance "revision"))
@@ -937,7 +935,7 @@
                       (get config "architecture"))
                    (integer? limit)
                    (<= 128 (long limit)))
-      (throw (ex-info "GLiNER decision bundle is not a compatible FP32 export"
+      (throw (ex-info "GLiNER decision bundle is not a compatible ONNX export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
     (open-onnx-session! dir
                         {:family :gliner
@@ -983,8 +981,7 @@
         score-bias
         (decision2-score-bias (get provenance "score_bias"))]
 
-    (when-not (and (= "onnx" (get provenance "format"))
-                   (= "fp32" (get provenance "precision"))
+    (when-not (and (assets/compatible-inference? model provenance)
                    (= "decision2" (get provenance "family"))
                    (= (:id model) (get provenance "model"))
                    (= (:revision model) (get provenance "revision"))
@@ -996,7 +993,7 @@
                       (get decision-config "prompt_version"))
                    (integer? limit)
                    (<= 128 (long limit)))
-      (throw (ex-info "Decision 2.0 bundle is not a compatible FP32 export"
+      (throw (ex-info "Decision 2.0 bundle is not a compatible ONNX export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
     (open-onnx-session! dir
                         {:family :decision2
@@ -1021,8 +1018,7 @@
         temperature
         (get decision-config "temperature")]
 
-    (when-not (and (= "onnx" (get provenance "format"))
-                   (= "fp32" (get provenance "precision"))
+    (when-not (and (assets/compatible-inference? model provenance)
                    (= "d3" (get provenance "family"))
                    (= (:id model) (get provenance "model"))
                    (= (:revision model) (get provenance "revision"))
@@ -1039,7 +1035,7 @@
                    (Double/isFinite (double temperature))
                    (integer? limit)
                    (<= 128 (long limit)))
-      (throw (ex-info "D3 bundle is not a compatible FP32 export"
+      (throw (ex-info "D3 bundle is not a compatible ONNX export"
                       {:type :decisions/invalid-bundle :model (:id model)})))
     (open-onnx-session! dir
                         {:family :d3
@@ -1137,41 +1133,57 @@
       (finally (cache/release-idle!)))))
 
 (defn- selected-model
-  [name]
+  [name requested-precision]
   (if-let [model (some #(when (= name (:id %)) %) (assets/manifest))]
-    (let [artifact (assets/artifact model :inference)]
+    (let [configured (assets/precision requested-precision)
+          precision (if (or requested-precision (get-in model [:artifacts :inference-int8]))
+                      configured
+                      "fp32")
+          kind (assets/inference-kind precision)]
       {:model-ref name
-       :model model
-       :artifact artifact
-       :dir (io/file (assets/install-dir model :inference))})
-    (or (registry/resolve-model name)
-        (throw (ex-info (str "Unknown decision model: " name)
-                        {:type :decisions/unknown-model :model name})))))
+       :model (assoc model :precision precision)
+       :artifact (assets/artifact model kind)
+       :dir (io/file (assets/install-dir model kind))})
+    (if-let [model (registry/resolve-model name)]
+      (do (when (and requested-precision (not= "fp32" requested-precision))
+            (invalid! "Imported decision models only support FP32"))
+          model)
+      (throw (ex-info (str "Unknown decision model: " name)
+                      {:type :decisions/unknown-model :model name})))))
 
 (defn- model-key
   [model artifact ^File dir]
   [(:id model) (:revision model) (:sha256 artifact) (.getCanonicalPath dir) session-threads])
 
+(defn- inference-status
+  [model kind]
+  (let [artifact (assets/artifact model kind)
+        dir (io/file (assets/install-dir model kind))]
+    {"installed" (assets/installed? artifact (.getPath dir))
+     "residency" (name (cache/status (model-key model artifact dir)))}))
+
 (defn models-status
   "Report installed files separately from the in-memory session state. OpenAI rows are remote."
   []
   (-> (into (mapv (fn [model]
-                    (let [artifact
-                          (assets/artifact model :inference)
-
-                          dir
-                          (io/file (assets/install-dir model :inference))]
-
-                      {"model_ref" (:id model)
-                       "revision" (:revision model)
-                       "installed" (assets/installed? artifact (.getPath dir))
-                       "residency" (name (cache/status (model-key model artifact dir)))}))
+                    (cond-> (assoc (inference-status model :inference)
+                              "model_ref" (:id model) "revision" (:revision model))
+                      (get-in model [:artifacts :inference-int8])
+                      (assoc "variants" {"int8" (inference-status model :inference-int8)})))
                   (assets/manifest))
             (map (fn [{model-ref "model_ref" :as row}]
                    (let [{:keys [model artifact dir]} (registry/resolve-model model-ref)]
                      (assoc row "residency" (name (cache/status (model-key model artifact dir))))))
                  (registry/versions)))
       (into (openai/models-status))))
+
+(defn installed-for-default?
+  "Whether a catalog row has the precision selected by gateway configuration.
+  A row without an INT8 variant uses its FP32 bundle."
+  [row configured-precision]
+  (if (and (= "int8" configured-precision) (get-in row ["variants" "int8"]))
+    (get-in row ["variants" "int8" "installed"])
+    (get row "installed")))
 
 (defn- validated-items
   "Validate the shared request limits, then parse questions in wire order."
@@ -1196,18 +1208,28 @@
         (get request "state")
 
         questions
-        (get request "questions")]
+        (get request "questions")
+
+        requested-precision
+        (when (contains? request "precision")
+          (let [value (get request "precision")]
+            (when-not (string? value) (invalid! "Decision precision must be a string"))
+            (assets/precision value)))]
 
     (when-not (util/non-blank-string? name)
       (throw (ex-info "Decision model is required" {:type :decisions/model-required})))
     (if (openai/model? name)
-      (openai/infer! name (text state) (validated-items state questions))
-      (let [{:keys [model artifact dir model-ref]} (selected-model name)]
+      (do (when requested-precision (invalid! "OpenAI decision models do not expose precision"))
+          (openai/infer! name (text state) (validated-items state questions)))
+      (let [{:keys [model artifact dir model-ref]} (selected-model name requested-precision)]
         (when-not (assets/installed? artifact (.getPath ^File dir))
-          (throw (ex-info "Decision model is not installed"
+          (throw (ex-info (if (= "int8" (:precision model))
+                            "Decision model INT8 bundle is not installed"
+                            "Decision model is not installed")
                           {:type :decisions/model-not-installed :model name})))
         (let [items (validated-items state questions)
-              routing {"model" name "model_ref" model-ref "revision" (:revision model)}
+              routing (cond-> {"model" name "model_ref" model-ref "revision" (:revision model)}
+                        (= "int8" (:precision model)) (assoc "precision" "int8"))
               engine (if (= "laya-typed-decisions" (:id model)) "laya-rl-agent" (:id model))]
 
           (if (empty? items)
@@ -1261,9 +1283,13 @@
 (defn warm!
   "Run one synthetic question against an installed model or alias, without downloading."
   [name]
-  (let [ref (get-in (infer! {"model" name
-                             "state" "Decision model warmup"
-                             "questions" {"ready" {"type" "noul"
-                                                   "instructions" "Is this a warmup question?"}}})
-                    ["routing" "model_ref"])]
-    (some #(when (= ref (get % "model_ref")) %) (models-status))))
+  (let [{ref "model_ref" precision "precision"}
+        (get (infer! {"model" name
+                      "state" "Decision model warmup"
+                      "questions" {"ready" {"type" "noul"
+                                            "instructions" "Is this a warmup question?"}}})
+             "routing")
+        row (some #(when (= ref (get % "model_ref")) %) (models-status))]
+    (if (= "int8" precision)
+      (merge row {"precision" precision} (get-in row ["variants" precision]))
+      row)))

@@ -244,6 +244,9 @@
                          :decisions/model-not-installed
                          409
 
+                         :decisions/unknown-artifact
+                         409
+
                          :decisions/provider-unavailable
                          409
 

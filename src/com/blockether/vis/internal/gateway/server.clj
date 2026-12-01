@@ -2412,8 +2412,10 @@
     (when-not (contains? #{"false" "off" "0"}
                          (some-> enabled
                                  str/lower-case))
-      (let [installed (into #{}
-                            (keep #(when (get % "installed") (get % "model_ref")))
+      (let [precision (config/extension-env-value "VIS_DECISION_PRECISION")
+            installed (into #{}
+                            (keep #(when (decisions/installed-for-default? % precision)
+                                     (get % "model_ref")))
                             (decisions/models-status))
             extra (config/extension-env-value "VIS_DECISION_WARM_MODELS")
             requested (distinct (cons "laya-typed-decisions"

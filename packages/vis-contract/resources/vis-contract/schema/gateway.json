@@ -7398,9 +7398,17 @@
         "validation_policy"
       ]
     },
+    "decision_precision": {
+      "type": "string",
+      "enum": ["fp32", "int8"],
+      "default": "fp32"
+    },
     "decision_request": {
       "type": "object",
       "properties": {
+        "precision": {
+          "$ref": "#/$defs/decision_precision"
+        },
         "model": {
           "$ref": "common.json#/$defs/non_blank_string"
         },
@@ -13516,6 +13524,20 @@
               "model_ref": {
                 "type": "string",
                 "minLength": 1
+              },
+              "variants": {
+                "type": "object",
+                "propertyNames": {
+                  "$ref": "#/$defs/decision_precision"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "installed": {"type": "boolean"},
+                    "residency": {"type": "string"}
+                  },
+                  "required": ["installed", "residency"]
+                }
               }
             },
             "required": [
@@ -14595,6 +14617,9 @@
             },
             "model_ref": {
               "type": "string"
+            },
+            "precision": {
+              "$ref": "#/$defs/decision_precision"
             }
           },
           "required": [

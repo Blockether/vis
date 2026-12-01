@@ -7084,7 +7084,9 @@
               "true"
 
               "VIS_DECISION_WARM_MODELS"
-              "other,missing"))]
+              "other,missing"
+
+              nil))]
 
       (with-redefs [config/extension-env-value
                     env
@@ -7106,7 +7108,19 @@
                     (fn []
                       (throw (ex-info "disabled" {})))]
 
-        (expect (nil? ((rv 'preload-decision-models!))))))))
+        (expect (nil? ((rv 'preload-decision-models!)))))))
+  (it "warms the installed INT8 variant, not the installed FP32 pinned bundle"
+      (let [calls (atom [])]
+        (with-redefs [config/extension-env-value
+                      {"VIS_DECISION_PRECISION" "int8" "VIS_DECISION_WARM_MODELS" "other"}
+                      decision-core/models-status
+                      (constantly [{"model_ref" "laya-typed-decisions" "installed" true
+                                    "variants" {"int8" {"installed" false}}}
+                                   {"model_ref" "other" "installed" false
+                                    "variants" {"int8" {"installed" true}}}])
+                      decision-core/warm! #(swap! calls conj %)]
+          (expect (nil? (deref ((rv 'preload-decision-models!)) 3000 ::timeout)))
+          (expect (= ["other"] @calls))))))
 
 (defdescribe
   stopping-gateway-retires-decision-sessions-and-warmup
