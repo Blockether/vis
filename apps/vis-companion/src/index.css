@@ -1658,15 +1658,11 @@ ol.markdown-list > li::before {
 .diff-commands > .diff-base {
   margin-left: 6px;
 }
-/* In the app header the menus stand right of the app's name and give up width first. */
+/* In the app header the menus stand at the right end and give up width first. */
 [data-diff-band] {
   flex: 0 1 auto;
-  margin-right: auto;
   font-size: 12px;
   line-height: 16px;
-}
-.pane-header:has([data-diff-band]) > .pane-header-spacer {
-  display: none;
 }
 .pane-header:has([data-diff-band]) > h2.pane-header-title {
   flex-shrink: 0;

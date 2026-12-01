@@ -3845,7 +3845,7 @@ export function PaneHeader({
       {subtitle && (
         <div className="pane-header-title min-w-0 truncate px-1 text-[12px] leading-4 text-dialog-hint">{subtitle}</div>
       )}
-      <span className="pane-header-spacer flex-1" />
+      <span className="flex-1" />
       {actions}
       {onClose && closeLabel && <CloseButton label={closeLabel} onClick={onClose} />}
     </header>

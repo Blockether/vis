@@ -1819,7 +1819,7 @@ function DiffToolbar({
     watch.observe(node);
     return () => watch.disconnect();
   }, []);
-  // In an app frame the menus stand in its header, right of the app's name, so the
+  // In an app frame the menus stand at the right end of its header, so the
   // toolbar keeps one row of controls (user report: the menus took a row of their own).
   const band = useContext(BandSlotContext);
   const isInBand = band !== null && menus.length > 0;
