@@ -1138,6 +1138,11 @@
              ;; embedded CPython bridge use downcalls. A future JDK blocks them unless the
              ;; application opts in explicitly.
              "--enable-native-access=ALL-UNNAMED"
+             ;; The heap ceiling of the JVM gateway (`:vis` in deps.edn). Without it the
+             ;; Serial GC takes 80 % of RAM as the maximum heap and lets garbage grow
+             ;; toward it: 4.4 GB of a 6.2 GB gateway was garbage on a 36 GB Mac (#544).
+             ;; A runtime `-Xmx` still overrides it.
+             "-R:MaxHeapSize=5g"
              ;; Enable stack dumps and diagnostic attach without restarting the gateway.
              "--enable-monitoring=threaddump,jcmd" "-H:IncludeResources=META-INF/vis/.*"
              "-H:IncludeResources=vis-models/.*" "-H:IncludeResources=.*\\.edn$"
