@@ -662,7 +662,7 @@
               (prompt/stable-prompt-text messages)]
 
           (expect (str/includes? text "VIS-RULE"))
-          (expect (str/includes? text "~/demo — guidance: ~/demo/AGENTS.md"))
+          (expect (str/includes? text "- ~/demo/AGENTS.md"))
           (expect (not (str/includes? text "DEMO-RULE"))))))
   ;; Regression, #399: a glob-loaded extension of a nested project must bring that
   ;; project's rules, as a session opened at the project would read them.
@@ -692,7 +692,7 @@
 
               (expect (str/includes?
                         text
-                        (str (.getPath project) " — guidance: " (.getPath project) "/AGENTS.md")))
+                        (str "- " (.getPath project) "/AGENTS.md")))
               (expect (not (str/includes? text "REPO-A-RULE"))))))))
   (it "falls back to CLAUDE.md when primary AGENTS.md is absent"
       (with-redefs [agents/primary-instructions

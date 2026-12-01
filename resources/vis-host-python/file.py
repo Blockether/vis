@@ -70,7 +70,7 @@ def __vis_install_file__():
             _positive("end", end)
             if end < start:
                 raise ValueError("show: end must not be less than start")
-        path = Path(path)
+        path = Path(path).expanduser()
         rows = _lines(_decode(path.read_bytes(), path))
         return _page(path, rows, start, limit if end is None else None, end)
 
@@ -146,7 +146,7 @@ def __vis_install_file__():
             changes = old
         else:
             changes = [(old, new)]
-        path = Path(path)
+        path = Path(path).expanduser()
         with path.open("r+b") as file:
             original = _decode(file.read(), path)
             result, changed = _apply(original, _edits(original, changes))

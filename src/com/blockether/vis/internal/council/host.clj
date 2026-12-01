@@ -72,8 +72,8 @@
    acceptance criteria and progress or result in content, not in new fields. Use Markdown: one
    point per line, `-` or `1.` for lists, and backticks for code, paths and commands. Explicit IDs wake an
    idle peer of this group with its saved context, and members of a managed agent team.
-   `ping=\"all\"` selects active peers only. A peer that is already running reads the ping inside
-   its turn only with `reply_required=True`.
+   `ping=\"all\"` selects active peers only. A running peer reads a ping at its next model call;
+   `reply_required=True` also makes an answer due before its turn ends.
 
    With Subagents enabled, delegate work to owned children with `council.run` instead of treating
    project peers as subagents. See `doc(\"council\")` for the delivery and work protocols.

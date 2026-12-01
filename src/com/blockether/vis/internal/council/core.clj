@@ -934,7 +934,11 @@
       "- A request to you -> answer it before the turn ends: a question with `council.publish(text, reply_to=entry_id)`, "
       "other requests with `council.extend`, `council.grant` or `council.deny`. Any other reply -> "
       "`council.publish(text, thread_id=...)`.\n"
-      "- Missing evidence -> `council.get(entry_id)` or `council.read(thread_id=...)`. Do not poll for replies.\n"
+      "- You change what peers share (push to a shared branch, edit a shared or dirty file, break or fix a build, "
+      "start or stop a service, release), or you learn a fact that a peer works on -> tell them in one line: "
+      "`council.publish(text, ping=\"all\")`. Not your progress.\n"
+      "- Peer notice -> act only when it changes your task. Missing evidence -> `council.get(entry_id)` or "
+      "`council.read(thread_id=...)`. Do not poll for replies.\n"
       "- Wake -> continue only the related unfinished task. Ask the person only when they must decide.\n")))
 
 (defn append-input

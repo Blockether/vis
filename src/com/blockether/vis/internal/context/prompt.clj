@@ -441,6 +441,16 @@
   (let [{:keys [base extras]} (system-prompt-blocks opts)]
     (str/join "\n\n" (into [base] extras))))
 
+(defn- guidance-row
+  "A list row for a guidance file that is not loaded. The path alone names the root when the
+   file is directly in it."
+  [{:keys [root path]}]
+  (let [root (paths/abbreviate-home root)
+        path (paths/abbreviate-home path)]
+    (if (= (str root "/" (last (str/split path #"/"))) path)
+      (str "- " path)
+      (str "- " root " — guidance: " path))))
+
 (defn- project-instructions-block
   "Inline primary-workspace guidance and a metadata-only index of added-root
    guidance. Added-root file contents enter the conversation only when the model
@@ -508,29 +518,15 @@
 
              added-body
              (when (seq added)
-               (str "Added roots (guidance is not loaded yet):\n"
-                    (str/join "\n"
-                              (map (fn [{:keys [root path]}]
-                                     (str "- " (paths/abbreviate-home root)
-                                          " — guidance: " (paths/abbreviate-home path)))
-                                   added))
-                    "\nBefore any action in an added root, read its exact guidance path in "
-                    "`py3`. The read activates its rules for that root; obey them. "
-                    "Until that read, do not change files, run commands or use browser automation "
-                    "there."))
+               (str "Added roots. Before any action in one (a file change, a command, browser "
+                    "automation), read its guidance file in `py3`; the read activates its rules:\n"
+                    (str/join "\n" (map guidance-row added))))
 
              nested-body
              (when (seq nested)
-               (str
-                 "Extension projects (guidance is not loaded yet):\n"
-                 (str/join "\n"
-                           (map (fn [{:keys [root path]}]
-                                  (str "- " (paths/abbreviate-home root)
-                                       " — guidance: " (paths/abbreviate-home path)))
-                                nested))
-                 "\nThese projects supply extensions of this session. Before you use their tools "
-                 "or act in one of these projects, read its exact guidance path in "
-                 "`py3`. The read activates its rules for that project; obey them."))]
+               (str "Extension projects of this session. Before you use their tools or act in one, "
+                    "read its guidance file in `py3`; the read activates its rules:\n"
+                    (str/join "\n" (map guidance-row nested))))]
 
             {:content (prompt-block "project-instructions"
                                     (str/join "\n\n"

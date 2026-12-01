@@ -45,6 +45,24 @@
                                "None" (str (.getCanonicalPath file) "  1-4 of 4") "1│ one" "2│ two"
                                "3│ three" "4│ four"]
                               rows))))
+             (it "reads and edits a path that starts with ~, as the session view shows it"
+                 (let [ctx
+                       (tpc/context ::files)
+
+                       file
+                       (fixture "alpha")
+
+                       result
+                       (ep/run-python-block
+                         ctx
+                         (str "import os\nold = os.environ.get('HOME')\nos.environ['HOME'] = "
+                              (pr-str (.getCanonicalPath (.getParentFile file)))
+                              "\ntry:\n    edit('~/lines.txt', 'alpha', 'beta')\n"
+                              "    print(show('~/lines.txt'))\nfinally:\n    os.environ['HOME'] = old\n"))]
+
+                   (expect (nil? (:error result)))
+                   (expect (str/includes? (str (:stdout result)) "1│ beta"))
+                   (expect (= "beta" (slurp file)))))
              (it "keeps the tool after a block shadows it and permits local variables"
                  (let [ctx
                        (tpc/context ::files)
