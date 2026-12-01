@@ -39,7 +39,11 @@
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [taoensso.telemere :as tel]))
+            [com.blockether.nativeresolver :as nr]
+            [taoensso.telemere :as tel])
+  (:import [java.lang.foreign Arena Linker MemorySegment ValueLayout ValueLayout$OfInt
+            ValueLayout$OfLong]
+           [java.lang.invoke MethodHandle]))
 
 (def tool-selection-setting
   "Session setting that keeps the tool list a session was created with. The colon keeps
@@ -1312,8 +1316,80 @@
 
     (if (pos? mx) (long (/ (* 100 (- (.totalMemory rt) (.freeMemory rt))) mx)) 0)))
 
+(def ^:private system-free-floor-pct
+  "Free memory of the whole machine, in percent, below which the reaper stops idle
+   sandboxes, whatever process holds the memory. Override with `VIS_ENV_MIN_FREE_PCT`;
+   <= 0 disables this gate. Default 25: at a Jetsam event the macOS free percentage
+   was 28 %, and a kernel panic followed while Vis was below its own budget (#543).
+
+   A `delay`, never an eager read: `native-image` initializes this namespace at
+   BUILD time, so a top-level `getenv` would ship the BUILDER's answer."
+  (delay (or (some-> (System/getenv "VIS_ENV_MIN_FREE_PCT")
+                     str/trim
+                     parse-long)
+             25)))
+
+(def ^:private sysctl-by-name
+  "`sysctlbyname` of the C library on macOS, or nil. A downcall, not a `sysctl`
+   process: the reaper reads it on each sweep and after each eviction."
+  (delay (when (str/includes? (str/lower-case (System/getProperty "os.name" "")) "mac")
+           (try (nr/downcall (.defaultLookup (Linker/nativeLinker))
+                             "sysctlbyname"
+                             (nr/fd :i32 :ptr :ptr :ptr :ptr :i64))
+                (catch Throwable t (cancellation/preserve-interrupt! t) nil)))))
+
+(defn- sysctl-int
+  "The 32-bit integer value of the macOS sysctl `name`, or nil."
+  [^String name]
+  (when-let [^MethodHandle handle @sysctl-by-name]
+    (with-open [arena (Arena/ofConfined)]
+      (let [value (.allocate arena 8)
+            size (.allocate arena 8)]
+        (.set size ^ValueLayout$OfLong ValueLayout/JAVA_LONG 0 (long 4))
+        (when (zero? (int (.invokeWithArguments handle
+                                                 (object-array [(.allocateFrom arena name) value
+                                                                size MemorySegment/NULL
+                                                                (long 0)]))))
+          (long (.get value ^ValueLayout$OfInt ValueLayout/JAVA_INT 0)))))))
+
+(defn- meminfo-available-pct
+  "`MemAvailable` of `/proc/meminfo` as a percent of `MemTotal`, or nil off Linux."
+  []
+  (let [path (java.nio.file.Path/of "/proc/meminfo" (make-array String 0))]
+    (when (java.nio.file.Files/isRegularFile path (make-array java.nio.file.LinkOption 0))
+      (let [text (java.nio.file.Files/readString path)
+            kb (fn [field]
+                 (some-> (re-find (re-pattern (str "(?m)^" field ":\\s+(\\d+)\\s+kB")) text)
+                         second
+                         parse-long))
+            total (kb "MemTotal")
+            available (kb "MemAvailable")]
+        (when (and total available (pos? (long total)))
+          (quot (* 100 (long available)) (long total)))))))
+
+(defn- system-free-pct
+  "Free memory of the whole machine in percent, or nil when unknown. Never throws.
+   macOS: `kern.memorystatus_level`, the free percentage of `memory_pressure`, and 0
+   when the kernel reports a warning or critical pressure level. Linux: `MemAvailable`."
+  []
+  (try (if-let [level (sysctl-int "kern.memorystatus_level")]
+         (if (>= (long (or (sysctl-int "kern.memorystatus_vm_pressure_level") 0)) 2) 0 level)
+         (meminfo-available-pct))
+       (catch Throwable t (cancellation/preserve-interrupt! t) nil)))
+
+(defn- system-memory-pressure?
+  "True when the free memory percent `free-pct` of the machine is below
+   [[system-free-floor-pct]]. The RSS budget sees only Vis: another program can use
+   the memory, and macOS kept its pressure level normal with 12 GB in swap (#543)."
+  ([] (system-memory-pressure? (system-free-pct)))
+  ([free-pct]
+   (and (some? free-pct)
+        (pos? (long @system-free-floor-pct))
+        (< (long free-pct) (long @system-free-floor-pct)))))
+
 (defn- memory-pressure?
-  "True when gateway-plus-worker RSS crosses [[env-rss-budget-mb]].
+  "True when gateway-plus-worker RSS crosses [[env-rss-budget-mb]], or when the
+   machine is low on free memory ([[system-memory-pressure?]]).
 
    RSS is the truthful gauge here: a session's native Python heap lives in its
    worker process, outside JVM heap accounting. Evicting an idle env kills that
@@ -1327,9 +1403,11 @@
    the RAM that Vis holds now, and a budget of a third of RAM leaves room for the
    difference (#467)."
   ([] (memory-pressure? (process-rss-bytes)))
-  ([rss-bytes]
-   (and (pos? (long @env-rss-budget-mb))
-        (>= (long rss-bytes) (* (long @env-rss-budget-mb) 1024 1024)))))
+  ([rss-bytes] (memory-pressure? rss-bytes (system-free-pct)))
+  ([rss-bytes free-pct]
+   (or (and (pos? (long @env-rss-budget-mb))
+            (>= (long rss-bytes) (* (long @env-rss-budget-mb) 1024 1024)))
+       (system-memory-pressure? free-pct))))
 
 (defn- cpu-load-pct
   "Whole-process CPU load as a percent (0–100; -1 when the JVM can't sample the
@@ -1487,16 +1565,25 @@
         rss-bytes
         (process-rss-bytes)
 
+        free-pct
+        (system-free-pct)
+
         pressure?
-        (memory-pressure? rss-bytes)
+        (memory-pressure? rss-bytes free-pct)
 
         pressure-detail
         (fn [_]
-          (format (str "the gateway and its Python workers used %d MB of memory, over the %d MB"
-                       " limit (VIS_ENV_RSS_BUDGET_MB), so the gateway stopped its least recently"
-                       " used idle sandbox")
-                  (quot (long rss-bytes) 1048576)
-                  (long @env-rss-budget-mb)))
+          (if (system-memory-pressure? free-pct)
+            (format (str "the machine had %d %% free memory, below the %d %% limit"
+                         " (VIS_ENV_MIN_FREE_PCT), so the gateway stopped its least recently"
+                         " used idle sandbox")
+                    (long free-pct)
+                    (long @system-free-floor-pct))
+            (format (str "the gateway and its Python workers used %d MB of memory, over the %d MB"
+                         " limit (VIS_ENV_RSS_BUDGET_MB), so the gateway stopped its least recently"
+                         " used idle sandbox")
+                    (quot (long rss-bytes) 1048576)
+                    (long @env-rss-budget-mb))))
 
         idle-detail
         (fn [idle-ms]
@@ -1578,6 +1665,7 @@
                         :rss-budget-mb @env-rss-budget-mb
                         :cpu-proc-pct cpu
                         :memory-pressure? pressure?
+                        :system-free-pct free-pct
                         :cache-size (count @cache)}}
                 (format
                   (str
@@ -1620,7 +1708,8 @@
   (and (pos? (long @env-reaper-interval-ms))
        (or (pos? (long @env-idle-ttl-ms))
            (pos? (long @env-cache-max))
-           (pos? (long @env-rss-budget-mb)))))
+           (pos? (long @env-rss-budget-mb))
+           (pos? (long @system-free-floor-pct)))))
 
 (defn- ensure-env-reaper!
   "Start the idle-env reaper daemon thread once, lazily, on the first cache

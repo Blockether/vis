@@ -10494,6 +10494,7 @@
             ;; The gateway holds 2 GB and each sandbox 1 GB: 5 GB is over the
             ;; 4.5 GB budget, and one stop brings the total back below it.
             (with-redefs-fn {#'loop-env/env-rss-budget-mb (delay 4608)
+                             #'loop-env/system-free-pct (constantly nil)
                              #'loop-env/process-rss-bytes (fn []
                                                             (* 1024 1024 1024 (+ 2 (count (own)))))}
               (fn []
@@ -10996,7 +10997,8 @@
                    (expect (false? (with-redefs [loop-env/env-reaper-interval-ms (delay 1000)
                                                  loop-env/env-idle-ttl-ms (delay 0)
                                                  loop-env/env-cache-max (delay 0)
-                                                 loop-env/env-rss-budget-mb (delay 0)]
+                                                 loop-env/env-rss-budget-mb (delay 0)
+                                                 loop-env/system-free-floor-pct (delay 0)]
 
                                      (enabled?))))))
              (it "samples bounded runtime metrics without mutating the cache"
@@ -11011,6 +11013,38 @@
                    (expect (pos? (:process-rss-bytes snapshot)))
                    (expect (not (neg? (:jvm-gc-count-total snapshot))))
                    (expect (pos? (:jvm-thread-count snapshot))))))
+
+(defdescribe env-system-pressure-test
+             ;; Regression #543: Vis used less than its RSS budget, another program held
+             ;; the memory, and the machine panicked with 62 swap files.
+             (it "stops an idle sandbox when the machine is low on memory, below the RSS budget"
+                 (let [k "system-pressure-test/fresh"]
+                   (swap! env-cache assoc k (new-cache-entry {}))
+                   (try (with-redefs-fn {#'loop-env/env-rss-budget-mb (delay 1048576)
+                                         #'loop-env/process-rss-bytes (constantly (* 1024 1024))
+                                         #'loop-env/system-free-floor-pct (delay 25)
+                                         #'loop-env/system-free-pct (constantly 10)}
+                          (fn []
+                            (expect (pos? (reap-idle-envs!)))
+                            (expect (not (contains? @env-cache k)))))
+                        (finally (swap! env-cache dissoc k)))))
+             (it "keeps the sandbox with enough free memory or with the gate off"
+                 (let [pressure? (deref #'loop-env/memory-pressure?)]
+                   (with-redefs-fn {#'loop-env/env-rss-budget-mb (delay 1048576)
+                                    #'loop-env/system-free-floor-pct (delay 25)}
+                     (fn []
+                       (expect (true? (pressure? (* 1024 1024) 24)))
+                       (expect (false? (pressure? (* 1024 1024) 25)))
+                       (expect (false? (pressure? (* 1024 1024) nil)))))
+                   (with-redefs-fn {#'loop-env/env-rss-budget-mb (delay 1048576)
+                                    #'loop-env/system-free-floor-pct (delay 0)}
+                     (fn []
+                       (expect (false? (pressure? (* 1024 1024) 0)))))))
+             (it "reads the free percent of the machine without a process"
+                 (let [free-pct ((deref #'loop-env/system-free-pct))]
+                   (expect (or (nil? free-pct) (<= 0 (long free-pct) 100)))
+                   (when (str/includes? (str/lower-case (System/getProperty "os.name")) "mac")
+                     (expect (some? free-pct))))))
 
 (defdescribe env-rss-pressure-test
              (it "detects the native memory an embedded interpreter holds outside the JVM heap"
