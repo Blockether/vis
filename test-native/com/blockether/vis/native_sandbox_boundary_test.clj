@@ -38,7 +38,7 @@
            "assert isinstance(child, importlib.import_module('asyncio').Task)\n"
            "assert child.cancel() and not child.cancel()\n"
            "try:\n    await child\nexcept asyncio.CancelledError:\n    pass\nelse:\n    raise AssertionError('cancel did not reach the child')\n"
-           "assert child.cancelled() and child.logs().status == 'exited'\n"
+           "assert child.cancelled() and child.logs().status == 'stopped'\n"
            "await shell('printf native-result; exit 7', id='native-recovery')\n"
            "print('NATIVE_PROCESS_CLEANUP_READY')\n"
            "from pathlib import Path\n"
