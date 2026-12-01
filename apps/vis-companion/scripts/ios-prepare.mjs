@@ -716,6 +716,11 @@ final class ShareViewController: UIViewController {
 }
 `;
 
+// When the share sheet offers Vis. The dictionary form of the rule knows web
+// links, text, images, movies and file URLs only: an M4A that Google Drive
+// shares as public.mpeg-4-audio, with no file URL, matched none of them, so
+// Vis was not in the sheet. Links, text, audio, PDF, Markdown and Office files
+// all conform to public.data; up to 8 attachments, as ShareViewController.maxFiles.
 const sharePlistSource = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -743,20 +748,7 @@ const sharePlistSource = `<?xml version="1.0" encoding="UTF-8"?>
 \t\t<key>NSExtensionAttributes</key>
 \t\t<dict>
 \t\t\t<key>NSExtensionActivationRule</key>
-\t\t\t<dict>
-\t\t\t\t<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
-\t\t\t\t<integer>1</integer>
-\t\t\t\t<key>NSExtensionActivationSupportsWebPageWithMaxCount</key>
-\t\t\t\t<integer>1</integer>
-\t\t\t\t<key>NSExtensionActivationSupportsText</key>
-\t\t\t\t<true/>
-\t\t\t\t<key>NSExtensionActivationSupportsFileWithMaxCount</key>
-\t\t\t\t<integer>8</integer>
-\t\t\t\t<key>NSExtensionActivationSupportsImageWithMaxCount</key>
-\t\t\t\t<integer>8</integer>
-\t\t\t\t<key>NSExtensionActivationSupportsMovieWithMaxCount</key>
-\t\t\t\t<integer>8</integer>
-\t\t\t</dict>
+\t\t\t<string>SUBQUERY (extensionItems, $extensionItem, SUBQUERY ($extensionItem.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO &quot;public.data&quot;).@count &gt;= 1 AND SUBQUERY ($extensionItem.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO &quot;public.data&quot;).@count &lt;= 8).@count &gt;= 1</string>
 \t\t</dict>
 \t\t<key>NSExtensionPointIdentifier</key>
 \t\t<string>com.apple.share-services</string>

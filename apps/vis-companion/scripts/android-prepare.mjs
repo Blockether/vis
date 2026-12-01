@@ -1404,13 +1404,30 @@ if (
   writeFileSync(nativeSpeechPluginPath, nativeSpeechPlugin);
 }
 
-// The filters that put Vis in the system share sheet. `text/plain` is what a
-// browser, a reader and a text selection all send; the media types are the ones
-// the composer can actually carry — a memo from Messages, a picture, a clip, a
-// PDF. `*/*` would also claim every binary share we can do nothing with, and an
-// app in the sheet that refuses what it was handed is worse than one that is
-// not offered.
-const SHARE_MEDIA_TYPES = ['text/plain', 'image/*', 'audio/*', 'video/*', 'application/pdf'];
+// The filters that put Vis in the system share sheet. `text/*` is what a
+// browser, a reader and a text selection all send, and a Markdown, CSV or HTML
+// file; the other types are the ones the gateway stores (`attachments.media_types`
+// in the contract, scripts/android-share-types.test.mjs) — a memo, a picture, a
+// clip, a PDF, a Word file, an archive. `*/*` would also claim every binary share
+// we can do nothing with, and an app in the sheet that refuses what it was handed
+// is worse than one that is not offered.
+const SHARE_MEDIA_TYPES = [
+  'text/*',
+  'image/*',
+  'audio/*',
+  'video/*',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/xhtml+xml',
+  'application/csv',
+  'application/x-csv',
+  'application/x-ndjson',
+  'application/gzip',
+  'application/x-gzip',
+  'application/zip',
+  'application/x-zip',
+  'application/x-zip-compressed',
+];
 const shareFilter = (action, types) =>
   types
     .map(

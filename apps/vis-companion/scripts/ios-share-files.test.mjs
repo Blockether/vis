@@ -10,6 +10,12 @@ const methods = controller.slice(
 );
 const stagedFile = controller.match(/    private struct StagedFile \{[\s\S]*?\n    \}/)?.[0];
 const sizeLimit = controller.match(/    private static let maxFileBytes[^\n]*/)?.[0];
+const plist = prepare.match(/const sharePlistSource = `([\s\S]*?)`;/)?.[1] ?? '';
+const rule = (plist.match(/<key>NSExtensionActivationRule<\/key>\s*(?:\\t)*<string>([\s\S]*?)<\/string>/)?.[1] ?? '')
+  .replaceAll('&quot;', '"')
+  .replaceAll('&lt;', '<')
+  .replaceAll('&gt;', '>')
+  .replaceAll('&amp;', '&');
 
 describe.skipIf(process.platform !== 'darwin')('iOS share file intake', () => {
   // User regression: sharing PLAN.md back to Vis only showed a success notice.
@@ -68,5 +74,33 @@ dispatchMain()
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(result.stdout).toContain('Files preserved; selected prose stays text');
+  }, 35_000);
+
+  // User regression: an M4A shared from Google Drive did not offer Vis. Drive vends
+  // public.mpeg-4-audio without a file URL, which the dictionary rule cannot match.
+  it('offers Vis for audio, documents, links and text, and for 8 attachments at most', () => {
+    expect(rule).toContain('SUBQUERY');
+    const swift = `
+import Foundation
+let rule = NSPredicate(format: ${JSON.stringify(rule)})
+func share(_ types: [[String]]) -> [String: Any] {
+    ["extensionItems": [["attachments": types.map { ["registeredTypeIdentifiers": $0] }]]]
+}
+let offered = [
+    "public.mpeg-4-audio", "net.daringfireball.markdown", "com.adobe.pdf",
+    "org.openxmlformats.wordprocessingml.document", "public.url", "public.plain-text",
+    "public.file-url", "public.jpeg", "com.apple.quicktime-movie",
+]
+for type in offered where !rule.evaluate(with: share([[type]])) {
+    print("not offered: \\(type)"); exit(1)
+}
+if rule.evaluate(with: share(Array(repeating: ["public.jpeg"], count: 9))) {
+    print("offered for 9 attachments"); exit(1)
+}
+print("Share sheet rule holds")
+`;
+    const result = spawnSync('xcrun', ['swift', '-e', swift], { encoding: 'utf8', timeout: 30_000 });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain('Share sheet rule holds');
   }, 35_000);
 });
