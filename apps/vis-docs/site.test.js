@@ -376,6 +376,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/llms-full.txt',
       '/extending.md',
       '/oauth/mcp-client.json',
+      '/openapi.json',
     ]) {
       const response = await site.fetch(path, { redirect: 'manual' });
       expect(response.status, path).toBe(200);
@@ -393,7 +394,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         expect(response.headers.get('content-type')).toMatch(/(?:application|text)\/xml/);
       if (path.endsWith('.txt'))
         expect(response.headers.get('content-type')).toContain('text/plain');
-      // An authorization server reads the OAuth client document as JSON.
+      // An authorization server and a client generator read these documents as JSON.
       if (path.endsWith('.json'))
         expect(response.headers.get('content-type')).toContain('application/json');
     }
@@ -408,9 +409,12 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
         ['/exporting-sessions', '/sessions.html'],
         ['/exporting-sessions.html', '/sessions.html'],
         ['/exporting-sessions.md', '/sessions.md'],
-        ['/jvm-sdk', '/http-api.html'],
-        ['/jvm-sdk.html', '/http-api.html'],
-        ['/jvm-sdk.md', '/http-api.md'],
+        ['/jvm-sdk', '/'],
+        ['/jvm-sdk.html', '/'],
+        ['/jvm-sdk.md', '/index.md'],
+        ['/http-api', '/'],
+        ['/http-api.html', '/'],
+        ['/http-api.md', '/index.md'],
         ['/motivation', '/rationale.html'],
         ['/motivation.html', '/rationale.html'],
         ['/motivation.md', '/rationale.md'],

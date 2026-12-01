@@ -26,7 +26,6 @@ from blockether.vis.evals import (
     task_problems,
     write_task,
 )
-from blockether.vis.evals._gateway import handle
 from blockether.vis.evals.harbor import TURN_MARKER
 from blockether.vis.evals.report import main as report_main
 from blockether.vis.evals.reports import REPORT_FILE
@@ -440,23 +439,11 @@ def test_the_guide_steps_run_end_to_end(tmp_path, monkeypatch):
     assert comparison.verdict == "no measurable difference"
 
 
-def variant_blocks(page: str, variant: str, language: str) -> list[str]:
-    """The fenced `language` blocks inside the `variant` blocks of a docs page."""
-    blocks, fence, inside = [], None, False
-    for line in (DOCS / page).read_text().splitlines():
-        if fence is not None:
-            if line.startswith("```"):
-                blocks.append("\n".join(fence))
-                fence = None
-            else:
-                fence.append(line)
-        elif line.strip() == f'<div data-variant="{variant}">':
-            inside = True
-        elif line.strip() == "</div>":
-            inside = False
-        elif inside and line.startswith(f"```{language}"):
-            fence = []
-    return blocks
+def python_blocks(page: str) -> list[str]:
+    """The fenced Python blocks of a docs page."""
+    return re.findall(
+        r"^```python\n(.*?)\n```$", (DOCS / page).read_text(), re.M | re.S
+    )
 
 
 def section_blocks(page: str, heading: str) -> dict[str, list[str]]:
@@ -530,7 +517,7 @@ def test_the_python_examples_of_the_api_page_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(evals, "run_tasks", run_with_stub)
     monkeypatch.chdir(tmp_path)
-    blocks = variant_blocks("evals-api.md", "python", "python")
+    blocks = python_blocks("evals-api.md")
     assert len(blocks) == 11
     namespace: dict = {}
     for block in blocks:
@@ -552,18 +539,3 @@ def test_the_python_examples_of_the_api_page_run(tmp_path, monkeypatch):
     }
     # One paired task cannot show that a change stays inside a 5-point margin.
     assert namespace["comparison"].verdict == "inconclusive"
-
-
-def test_the_http_bodies_of_the_api_page_are_valid():
-    # The gateway runs `handle` for each route, so each JSON body of the page must pass.
-    bodies = 0
-    for block in variant_blocks("evals-api.md", "http", "bash"):
-        route = re.search(r"/v1/evals/([a-z]+)", block)
-        body = re.search(r"<<'EOF'\n(.*?)\nEOF", block, re.S)
-        if route and body and block.startswith("cat >"):
-            answer = handle(route[1], json.loads(body[1]))
-            assert "result" in answer, answer
-            bodies += 1
-        elif route and "--data '{}'" in block:
-            assert handle(route[1], {}) == {"error": "`summary` must be an object."}
-    assert bodies == 2

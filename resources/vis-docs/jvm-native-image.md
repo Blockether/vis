@@ -16,7 +16,7 @@ as a plugin.
   [Build behind a corporate TLS proxy](#build-behind-a-corporate-tls-proxy).
 
 A gateway, the Python SDK, and a Python extension run on a [prebuilt runtime](distributions.md)
-and need no native build. Java and Clojure programs can call the [HTTP API](http-api.md). For
+and need no native build. Java and Clojure programs can call the gateway from its [OpenAPI document](index.md#build-in-any-language). For
 Python tools, read [Extending Vis](extending.md).
 
 ## Prerequisites

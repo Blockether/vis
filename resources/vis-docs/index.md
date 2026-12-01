@@ -109,8 +109,19 @@ Vis can run a task without a chat, or run inside your own program.
 
 - [Run a prompt on a schedule or from a webhook](automations.md).
 - [Run Vis from a Python program](python-sdk.md) with the Python SDK.
-- [Call a gateway over HTTP](http-api.md) from any language.
+- [Build a client in any language](#build-in-any-language) from the OpenAPI document.
 - [Build a tool that Vis can call](extending.md) in an extension.
+
+## Build in any language
+
+Vis publishes an [OpenAPI 3.1 document](/openapi.json) for the gateway. The document describes each
+built-in route, its request, its answer, and its errors.
+
+Use the document to build a client, an extension, or an engine in any language. Most languages have
+a generator that makes a typed client from an OpenAPI document.
+
+Each gateway also serves its own copy at `GET /openapi.json`, without a token. That copy always
+matches the version of the gateway. Vis maintains the [Python SDK](python-sdk.md) as its own client.
 
 ## Run Vis for a team
 
@@ -132,7 +143,7 @@ The table compares the features of five coding agents. It uses the documentation
 | How the model uses tools | [A Python program in each step](rationale.md#python-connects-the-steps). Extensions add Python functions, which the model finds with `apropos` [when it needs them](context-management.md#discovery-instead-of-catalogs). | Tool calls | Tool calls | Tool calls | Tool calls, and an optional JavaScript `codemode` tool |
 | Extensions | [Python packages](extension-packages.md) | Plugins with skills, hooks, subagents, and MCP servers | Skills and MCP servers | JavaScript and TypeScript plugins | TypeScript extensions and packages |
 | Subagents | [Yes](council.md) | Yes | Yes | Yes | No, a package can add them |
-| Use from your own code | [Python SDK](python-sdk.md) and [HTTP API](http-api.md) | Agent SDK for Python and TypeScript | Codex SDK and app server | JavaScript SDK and HTTP server | TypeScript SDK and RPC |
+| Use from your own code | [Python SDK](python-sdk.md) and an [OpenAPI document](#build-in-any-language) | Agent SDK for Python and TypeScript | Codex SDK and app server | JavaScript SDK and HTTP server | TypeScript SDK and RPC |
 
 ## Gallery
 

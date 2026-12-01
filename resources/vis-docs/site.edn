@@ -126,11 +126,6 @@
        :page "python-sdk"
        :title "Python SDK basics"}
       {:blurb
-       "Get the OpenAPI document, authenticate requests, and handle gateway errors from any language."
-       :label "HTTP API"
-       :page "http-api"
-       :title "HTTP API basics"}
-      {:blurb
        "Score a Harbor benchmark round, find why tasks fail, and check if a change makes the agent better."
        :page "evals"
        :title "Evaluations"}

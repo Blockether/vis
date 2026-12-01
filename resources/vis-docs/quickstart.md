@@ -201,7 +201,7 @@ For access away from home or a custom pairing address, read
 
 For remote connections, tokens, and service setup, read [Running a gateway](gateway-service.md). To
 use Vis from your own code, read [Python SDK basics](python-sdk.md) or
-[HTTP API basics](http-api.md).
+[Build in any language](index.md#build-in-any-language).
 
 ## See also
 

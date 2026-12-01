@@ -10,7 +10,6 @@
  {:kind "doc" :name "jvm-native-image" :resource "vis-docs/jvm-native-image.md"}
  {:kind "doc" :name "distributions" :resource "vis-docs/distributions.md"}
  {:kind "doc" :name "python-sdk" :resource "vis-docs/python-sdk.md"}
- {:kind "doc" :name "http-api" :resource "vis-docs/http-api.md"}
  {:kind "doc" :name "sessions-api" :resource "vis-docs/sessions-api.md"}
  {:kind "doc" :name "context-management-api" :resource "vis-docs/context-management-api.md"}
  {:kind "doc" :name "project-instructions-api" :resource "vis-docs/project-instructions-api.md"}

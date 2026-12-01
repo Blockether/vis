@@ -4,7 +4,6 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.docs.core :as docs]
-            [com.blockether.vis.internal.docs.corpus :as dc]
             [com.blockether.vis.test-prose :as prose]
             [lazytest.core :refer [defdescribe expect it]]))
 
@@ -97,6 +96,10 @@
                                                      (str/replace #".html$" ""))
                                                 entries)))))
                (expect (some #(= "index.html" (:href %)) entries))
+               ;; The home page links this file for clients in other languages.
+               (let [published (json/read-json (slurp (io/file dir "openapi.json")))]
+                 (expect (= "3.1.1" (get published "openapi")))
+                 (expect (contains? (get published "paths") "/v1/sessions")))
                (doseq [{:keys [href]} entries]
                  (expect (re-find #"^[a-z0-9-]+\.html(#|$)" href)
                          (str href " is not a static page link"))))
@@ -251,32 +254,35 @@
         (expect (= {:status 301 :headers {"location" target} :body ""}
                    (docs/handle {:uri uri :headers {}}))
                 uri)))
-  (it "redirects the removed Java and Clojure SDK guide to HTTP API basics"
-      (doseq [suffix
+  (it "redirects the removed JVM SDK and HTTP API guides to the home page"
+      (doseq [page
+              ["jvm-sdk" "http-api"]
+
+              suffix
               ["" "/" ".md" ".html"]
 
               :let [uri
-                    (str "/docs/jvm-sdk" suffix)]]
+                    (str "/docs/" page suffix)]]
 
-        (expect (= {:status 301 :headers {"location" "/docs/http-api"} :body ""}
+        (expect (= {:status 301 :headers {"location" "/docs"} :body ""}
                    (docs/handle {:uri uri :headers {}}))
                 uri)))
-  (it "redirects merged Python and HTTP pages to their API page and variant"
+  (it "redirects merged Python and HTTP pages to their API page"
       (doseq [topic
               ["automations" "configuration" "context-management" "council" "project-instructions"
                "sessions"]
 
-              variant
+              old
               ["python" "http"]
 
               suffix
               ["" "/" ".md" ".html"]
 
               :let [uri
-                    (str "/docs/" variant "-" topic suffix)
+                    (str "/docs/" old "-" topic suffix)
 
                     target
-                    (str "/docs/" topic "-api?variant=" variant)]]
+                    (str "/docs/" topic "-api")]]
 
         (expect (= {:status 301 :headers {"location" target} :body ""}
                    (docs/handle {:uri uri :headers {}}))
@@ -361,69 +367,6 @@
   (let [tail (second (str/split md #"(?m)^## When to use$" 2))]
     (re-seq #"(?m)^[-*+] " (first (str/split (str tail) #"(?m)^## " 2)))))
 
-(def ^:private variant-names
-  "The variants a paired page can give, in the order a pair gives them."
-  ["python" "http"])
-
-(defn- variant-breaks
-  "PURE: every way the variant blocks of `md` break the page contract, as
-   reader-facing lines without the page name. Commonmark renders the Markdown in
-   a block only after a blank line, and a heading in a block would give one
-   variant a table-of-contents entry that the other hides."
-  [^String md]
-  (let [lines
-        (map-indexed (fn [i line]
-                       (assoc line :n (inc (long i))))
-                     (dc/variant-lines md))
-
-        body?
-        (fn [{:keys [variant tag fenced?]}]
-          (and variant (not tag) (not fenced?)))
-
-        order
-        (->> lines
-             (keep (fn [{:keys [variant tag text]}]
-                     (cond (= :open tag) variant
-                           (and (nil? variant) (not (str/blank? text))) :shared)))
-             (partition-by #{:shared})
-             (mapcat #(if (= :shared (first %)) [:shared] %)))]
-
-    (concat (for [{:keys [n tag variant]}
-                  lines
-
-                  :when (and (= :open tag) (not (some #{variant} variant-names)))]
-
-              (str "line " n " opens the unknown variant " (pr-str variant)))
-            (for [[a b]
-                  (partition 2 1 lines)
-
-                  :when (or (and (= :open (:tag a)) (not (str/blank? (:text b))))
-                            (and (= :close (:tag b)) (not (str/blank? (:text a)))))]
-
-              (str "line " (:n a) " needs a blank line between the variant tag and the Markdown"))
-            (for [{:keys [n text] :as line}
-                  lines
-
-                  :when (and (body? line) (re-matches #"#{1,6} .*" text))]
-
-              (str "line " n " is a heading inside a variant block"))
-            (for [{:keys [n text] :as line}
-                  lines
-
-                  :when (and (body? line) (str/includes? text "<div data-variant="))]
-
-              (str "line " n " opens a variant block inside another one"))
-            (let [{:keys [variant tag]} (last lines)]
-              (when (and variant (not= :close tag))
-                ["a variant block is not closed at the end of the page"]))
-            (for [[a b]
-                  (partition 2 1 (concat [:shared] order [:shared]))
-
-                  :when (or (and (= "python" a) (not= "http" b))
-                            (and (= "http" b) (not= "python" a)))]
-
-              (str "a " (pr-str a) " block is followed by " (pr-str b) ", not by its pair")))))
-
 (defn- page-canon
   "PURE: every way `page` breaks the page contract, as reader-facing lines.
    `anchors` is `{slug #{anchor-id}}` for the whole site, so a cross-page
@@ -502,7 +445,6 @@
         (say "the fence on line " line
              " declares " (if (str/blank? lang) "no language" (pr-str lang))))
       (map say (prose/breaks md))
-      (map say (variant-breaks md))
       (when (str/blank? (str blurb)) [(say "has no `:blurb` in vis-docs/site.edn")])
       (for [[_ target frag]
             (re-seq #"\]\((?!https?:|/|#)([A-Za-z0-9._-]+\.md)(#[A-Za-z0-9._-]+)?\)" md)
@@ -545,10 +487,8 @@
 
 (defdescribe
   docs-modules-test
-  "The manual groups pages by reader task and client. A Feature API page gives each
-   example in Python and as HTTP requests, so a reader changes between them with
-   one switch."
-  (it "gives each concept that a program drives one API page with both variants"
+  "The manual groups pages by reader task and client."
+  (it "gives each concept that a program drives one API page"
       (let [{:keys [pages]}
             (docs/collect)
 
@@ -559,18 +499,14 @@
             (filter #(= "Feature APIs" (:group %)) pages)]
 
         (expect (seq api-pages))
-        (doseq [{:keys [slug variants]}
+        (doseq [{:keys [slug]}
                 api-pages
 
                 :let [concept
                       (str/replace slug #"-api$" "")]]
 
           (expect (str/ends-with? slug "-api") slug)
-          (expect (= variant-names variants) slug)
-          (expect (links-to? (str (concept-md concept)) slug) concept))
-        (expect (= (set (map :slug api-pages))
-                   (set (map :slug (filter (comp seq :variants) pages))))
-                "only Feature API pages give paired variants"))))
+          (expect (links-to? (str (concept-md concept)) slug) concept)))))
 
 (defdescribe page-answer-has-no-content-coding-test
              ;; Probe of a real gateway: `/docs` with `Accept-Encoding: gzip;q=0` got gzip, and

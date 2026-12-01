@@ -11,11 +11,12 @@ Extensions and scripts use the same operation names and result types.
 - **Your program already has an event loop.** [Use the async SDK](#use-the-async-sdk).
 - **The agent needs a function from your program.** [Give the agent your functions](#give-the-agent-your-functions).
 
-For a program in another language, read [HTTP API](http-api.md).
+For a program in another language, use the [OpenAPI document](index.md#build-in-any-language).
 
 For classes, methods, signatures and type annotations, read the
 [generated Python SDK API reference](https://vis.blockether.com/python-sdk-api/). The reference
-follows `main`, so it can show APIs that the newest PyPI release does not have.
+follows `main`, so it can show APIs that the newest PyPI release does not have. Import response
+types from `blockether.vis.types` to annotate the data that your program reads.
 
 ## Install the SDK
 
@@ -254,6 +255,9 @@ Use `Client.stdio(root=".")` when one script must own a private engine instead.
 `Client.gateway`, `Client.local`, and `Client.stdio` accept a `timeout` in seconds. The default is 30.
 The `name` of a local client identifies its state and other data that the gateway stores for the client.
 
+`Client.gateway(url, name=...)` and `AsyncClient.gateway(url, name=...)` set the SDK owner name.
+Operations such as `state.set` use this name when no extension owns the call.
+
 ## List sessions and follow events
 
 Use `Session.list(limit=10)` in a connected client. The result has `sessions` and `next_cursor`.
@@ -296,4 +300,4 @@ asyncio.run(main())
 
 - To find sessions, inspect turns, or follow events, read [Sessions API](sessions-api.md).
 - To declare tools and callbacks, read [Extension API](extension-api.md).
-- To make a gateway request from another language, read [HTTP API](http-api.md).
+- To build a client in another language, read [Build in any language](index.md#build-in-any-language).

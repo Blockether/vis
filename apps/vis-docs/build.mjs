@@ -40,7 +40,7 @@ for (const page of pages) {
   );
   await writeFile(file, dom.serialize());
   dom.window.close();
-  await writeFile(new URL(page.slug + '.md', dist), page['agent-md']);
+  await writeFile(new URL(page.slug + '.md', dist), page.md);
 }
 const pythonApi = await buildPythonApi(dist);
 await writeFile(
@@ -72,7 +72,7 @@ await writeFile(
 await writeFile(
   new URL('llms-full.txt', dist),
   '# Vis documentation\n\n' +
-    pages.map((page) => `Source: ${origin}/${page.slug}.md\n\n${page['agent-md']}`).join('\n\n---\n\n') +
+    pages.map((page) => `Source: ${origin}/${page.slug}.md\n\n${page.md}`).join('\n\n---\n\n') +
     `\n\nGenerated Python SDK API reference: ${origin}/python-sdk-api/\n` +
     `\nLive extension catalog: ${origin}/extensions/llms.txt\n`,
 );
@@ -158,19 +158,19 @@ await writeFile(
 );
 // Keep / and explicit .html URLs static without spending a Worker request on the home page.
 // The app setup guide is now part of Quickstart, and the guides to control and export
-// sessions are now part of Sessions. The Java and Clojure SDK guide is removed, so its
-// bookmarks open HTTP API basics, which any JVM program can call. The motivation, token and
-// prompt pages are renamed to Rationale, Context management and Project instructions.
-// Each python-<topic> and http-<topic> pair is now one <topic>-api page with a variant
-// switch. Keep bookmarks working.
+// sessions are now part of Sessions. The Java and Clojure SDK guide and HTTP API basics are
+// removed, so their bookmarks open the home page, which links the OpenAPI document. The
+// motivation, token and prompt pages are renamed to Rationale, Context management and Project
+// instructions. Each python-<topic> and http-<topic> pair is now one <topic>-api page. Keep
+// bookmarks working.
 await writeFile(
   new URL('_redirects', dist),
   '/ /index.html 200\n/gateway /quickstart.html 301\n/gateway.html /quickstart.html 301\n/gateway.md /quickstart.md 301\n' +
     '/queue-and-cancel /sessions.html 301\n/queue-and-cancel.html /sessions.html 301\n' +
     '/queue-and-cancel.md /sessions.md 301\n/exporting-sessions /sessions.html 301\n' +
     '/exporting-sessions.html /sessions.html 301\n/exporting-sessions.md /sessions.md 301\n' +
-    '/jvm-sdk /http-api.html 301\n/jvm-sdk.html /http-api.html 301\n' +
-    '/jvm-sdk.md /http-api.md 301\n' +
+    '/jvm-sdk / 301\n/jvm-sdk.html / 301\n/jvm-sdk.md /index.md 301\n' +
+    '/http-api / 301\n/http-api.html / 301\n/http-api.md /index.md 301\n' +
     '/motivation /rationale.html 301\n/motivation.html /rationale.html 301\n' +
     '/motivation.md /rationale.md 301\n' +
     '/token-optimization /context-management.html 301\n' +

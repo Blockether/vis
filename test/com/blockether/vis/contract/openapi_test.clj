@@ -170,7 +170,13 @@
                             (slurp (io/resource
                                      "com/blockether/vis/contract/oas-3.1-schema.json"))))]
         (expect (nil? (skjema/explain meta-schema @encoded))
-                (pr-str (skjema/explain meta-schema @encoded)))))
+                (pr-str (skjema/explain meta-schema @encoded)))
+        ;; The docs site publishes this copy, so a client generator reads it too.
+        (let [published (charred/read-json (wire/json-str (openapi/published-document)))]
+          (expect (nil? (skjema/explain meta-schema published))
+                  (pr-str (skjema/explain meta-schema published)))
+          (expect (= "http://127.0.0.1:7890"
+                     (get-in published ["servers" 0 "variables" "gateway" "default"]))))))
   (it "requires a one-use ticket for media instead of inherited bearer authentication"
       (let [operation (get-in @encoded ["paths" "/v1/sessions/{sid}/voice/live/{vid}/media" "get"])]
         (expect (= [{"voice_ticket" []}] (get operation "security")))

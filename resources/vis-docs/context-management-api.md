@@ -3,8 +3,8 @@
 Your program reads the context budget, the usage, and the cache health of a session. The answers
 have the same values that the model and the session diagnostics show.
 
-The examples use the [Python SDK](python-sdk.md). For the same steps as [HTTP API](http-api.md)
-requests, select **HTTP** at the top of the page.
+The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
+the [OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -19,24 +19,11 @@ To learn how Vis keeps the context small, read [Context management](context-mana
 
 ## Before you start
 
-<div data-variant="python">
-
 Connect with `Client.gateway()` as in
 [Connect to a gateway and run a task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The
 examples use `client` and `session`, a `Session` from `Session.get(session_id)`.
 
-</div>
-
-<div data-variant="http">
-
-Define the `vis_api` function from [Authenticate requests](http-api.md#authenticate-requests). The
-examples also use `SESSION_ID`, the ID of a session that you created or found.
-
-</div>
-
 ## Operations
-
-<div data-variant="python">
 
 A generated method returns the JSON answer of one request.
 
@@ -46,38 +33,13 @@ A generated method returns the JSON answer of one request.
 | Read usage and cache health | No typed call | `client.routes.get_session_usage(session_id)` |
 | Fold settled work | `session.send(request)` | `client.routes.post_session_turns(session_id, body=...)` |
 
-</div>
-
-<div data-variant="http">
-
-| Task | Method and path |
-|---|---|
-| Read the context of a session | `GET /v1/sessions/{sid}/context` |
-| Read usage and cache health | `GET /v1/sessions/{sid}/usage` |
-| Fold settled work | `POST /v1/sessions/{sid}/turns` |
-
-</div>
-
 ## Read the context of a session
-
-<div data-variant="python">
 
 ```python
 context = client.routes.get_session_context(session.id)
 budget = context["utilization"]
 print(budget["latest_measured_input_tokens"], budget["auto_compress_above"], budget["model_input_limit"])
 ```
-
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api "$VIS_GATEWAY_URL/v1/sessions/$SESSION_ID/context" |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["utilization"])'
-```
-
-</div>
 
 The answer is the read-only `session` object that the model sees in its sandbox. It has the
 `utilization`, the `workspace`, the `access` rules, the `routing`, and the `council` state of the
@@ -88,8 +50,6 @@ session. For the budget values, read
 
 The gateway reads every step of the session for this answer. Do not request it in a fast loop.
 
-<div data-variant="python">
-
 ```python
 usage = client.routes.get_session_usage(session.id)["usage"]
 if usage:
@@ -98,18 +58,6 @@ if usage:
 ```
 
 `usage` is `None` until the session has a turn.
-
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api "$VIS_GATEWAY_URL/v1/sessions/$SESSION_ID/usage"
-```
-
-The answer has `usage`, and `usage` is `null` until the session has a turn.
-
-</div>
 
 `usage` has these values for the whole session:
 
@@ -125,24 +73,11 @@ The answer has `usage`, and `usage` is `null` until the session has a turn.
 
 ## Fold settled work
 
-<div data-variant="python">
-
 ```python
 turn = session.send("Fold the finished research before you start the implementation.")
 turn.wait(timeout=300)
 print(client.routes.get_session_usage(session.id)["usage"]["fold_count"])
 ```
-
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api -X POST "$VIS_GATEWAY_URL/v1/sessions/$SESSION_ID/turns" -H 'content-type: application/json' \
-  --data '{"request": "Fold the finished research before you start the implementation.", "idempotency_key": "fold-1"}'
-```
-
-</div>
 
 Only the agent folds its context, with `fold_session`. Your program asks for a fold in a message.
 The saved history keeps every step. To learn what a fold keeps, read
@@ -153,4 +88,4 @@ The saved history keeps every step. To learn what a fold keeps, read
 - For folds, budgets, and the helpers that keep the context small, read
   [Context management](context-management.md).
 - To install the SDK, connect a client, and handle gateway errors, read [Python SDK](python-sdk.md).
-- For authentication, the OpenAPI document, and gateway errors, read [HTTP API](http-api.md).
+- To build a client in another language, read [Build in any language](index.md#build-in-any-language).

@@ -13,7 +13,7 @@ Your project files and tools stay on the computer that runs the gateway, also fo
 - **Scripts and SDK clients need a service that always runs.**
   [Keep it running on Linux](#keep-it-running-on-linux) under a service manager.
 - **Your own program must call the gateway.** Read [Python SDK](python-sdk.md) or
-  [HTTP API](http-api.md).
+  [Build in any language](index.md#build-in-any-language).
 - **A client cannot connect, or a task makes no progress.** Read
   [Troubleshoot a connection](#troubleshoot-a-connection) and
   [Collect evidence when work stops progressing](#collect-evidence-when-work-stops-progressing).
@@ -50,7 +50,7 @@ vis-agent gateway start --host 127.0.0.1 --port 7890 --require-token
 
 The command runs in the foreground until you stop it, so keep the terminal open. In another
 terminal, run `vis-agent gateway status`. Then connect your program to `http://127.0.0.1:7890` with
-the [Python SDK](python-sdk.md) or the [HTTP API](http-api.md). If a gateway already runs, check
+the [Python SDK](python-sdk.md) or a client from the [OpenAPI document](index.md#build-in-any-language). If a gateway already runs, check
 its status and port before you start another. Do not stop a shared gateway to try an example.
 
 `--require-token` turns on authentication, also on loopback. The default token file is
@@ -86,11 +86,16 @@ To change the listening address, stop the gateway, then start it with the new ad
 ### Hand over work before a planned stop
 
 Drain a busy gateway before you stop or replace it on purpose. A drain keeps the running work and
-the queued work for the next gateway. You cannot cancel a drain. Set up `vis_api` as [Authenticate
-requests](http-api.md#authenticate-requests) shows, then drain the gateway:
+the queued work for the next gateway. You cannot cancel a drain. This command reads the protocol number
+from the public OpenAPI document, then drains the gateway. Do not print or commit the token.
 
 ```bash
-vis_api -X POST "$VIS_GATEWAY_URL/v1/admin/drain" \
+export VIS_GATEWAY_URL=http://127.0.0.1:7890
+export VIS_GATEWAY_TOKEN="$(cat "$HOME/.vis/gateway.token")"
+VIS_PROTOCOL="$(curl -sS "$VIS_GATEWAY_URL/openapi.json" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["x-vis-protocol"]["version"])')"
+curl -sS -X POST "$VIS_GATEWAY_URL/v1/admin/drain" \
+  -H "x-vis-protocol: $VIS_PROTOCOL" -H "Authorization: Bearer $VIS_GATEWAY_TOKEN" \
   -H 'content-type: application/json' --data '{"timeout_ms": 60000, "grace_ms": 10000}'
 ```
 
@@ -354,7 +359,7 @@ Review the files before you share them.
 - To work with the sessions that every connected client shows, read [Sessions](sessions.md).
 - To change the settings that the gateway reads, read [Configuration](configuration.md).
 - To connect a script or run a private local agent, read [Python SDK](python-sdk.md).
-- To authenticate requests from any language and read gateway errors, read [HTTP API](http-api.md).
+- To build a client in another language from the OpenAPI document, read [Build in any language](index.md#build-in-any-language).
 - To add Java or Clojure capabilities to the engine, read
   [Native builds for JVM extensions](jvm-native-image.md).
 - To limit what the tools of the service can access, read

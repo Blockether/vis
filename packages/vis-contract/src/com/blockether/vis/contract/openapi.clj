@@ -279,3 +279,18 @@
   "The cached OpenAPI 3.1 document for the built-in gateway routes."
   []
   @built-document)
+
+(def ^:private published-servers
+  "A static copy is not served by a gateway, so a relative server would name the
+   site that hosts the copy. The reader's own gateway replaces the default."
+  [(array-map "url" "{gateway}"
+              "description" "Your Vis gateway."
+              "variables" (array-map "gateway"
+                                     (array-map "default" "http://127.0.0.1:7890"
+                                                "description" "The base URL of the gateway.")))])
+
+(defn published-document
+  "The document for a static copy, such as the public documentation site. Only the
+   servers differ from `document`."
+  []
+  (assoc (document) "servers" published-servers))

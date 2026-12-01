@@ -3,8 +3,8 @@
 This API reads and changes the sound settings of the gateway. The values are the settings of the
 **Sounds** section in the Companion app and the TUI.
 
-The examples use the [Python SDK](python-sdk.md). To see the same steps as [HTTP API](http-api.md)
-requests, select **HTTP** at the top of the page.
+The examples use the [Python SDK](python-sdk.md). To call the gateway from another language, use
+the [OpenAPI document](index.md#build-in-any-language).
 
 ## When to use
 
@@ -18,23 +18,10 @@ To learn which events play a sound and where the sound plays, read [Sounds](soun
 
 ## Before you start
 
-<div data-variant="python">
-
 Connect with `Client.gateway()` as in [Connect to a gateway and run a
 task](python-sdk.md#connect-to-a-gateway-and-run-a-task). The examples use `client`. Extensions cannot read or change gateway sound settings.
 
-</div>
-
-<div data-variant="http">
-
-Define the `vis_api` function from [Authenticate requests](http-api.md#authenticate-requests). The
-examples use it.
-
-</div>
-
 ## Operations
-
-<div data-variant="python">
 
 The `sounds` module reads and changes the settings of the connected gateway.
 
@@ -46,18 +33,6 @@ The `sounds` module reads and changes the settings of the connected gateway.
 | Delete your own preset | `sounds.delete_preset(name)` | `client.routes.post_settings(body=...)` |
 | Preview a sound | `sounds.preview(slot, value)` | `client.routes.post_setting_preview(setting_id, body=...)` |
 
-</div>
-
-<div data-variant="http">
-
-| Task | Method and path |
-|---|---|
-| Read the presets | `GET /v1/settings/{id}?scope=global` |
-| Change sounds and presets | `POST /v1/settings` |
-| Preview a sound | `POST /v1/settings/{id}/preview` |
-
-</div>
-
 A preset has one value for each slot: `finish`, `input` for the question sound, and `error`. A slot
 value is one of these:
 
@@ -67,8 +42,6 @@ value is one of these:
 - A file path on the gateway computer.
 
 ## Read the presets
-
-<div data-variant="python">
 
 ```python
 from blockether.vis import sounds
@@ -82,23 +55,7 @@ for preset in settings.presets:
 `get()` returns a `SoundSettings` object. `presets` lists the built-in presets, then your own.
 `preset` is the active preset, and `custom` lists only your own presets.
 
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api "$VIS_GATEWAY_URL/v1/settings/sounds?scope=global"
-vis_api "$VIS_GATEWAY_URL/v1/settings/sound_presets?scope=global"
-```
-
-The `sounds` answer has `enabled`. The `sound_presets` answer has `value`, with `active` and your
-`custom` presets. Its `editor_options` list the slots and the built-in presets.
-
-</div>
-
 ## Turn on sounds and choose a preset
-
-<div data-variant="python">
 
 ```python
 settings = sounds.set(enabled=True, preset="glass")
@@ -108,25 +65,7 @@ print(settings.active)
 An argument that you omit changes nothing. A preset name matches in any case. An unknown name
 raises `ValueError` and changes nothing.
 
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api -X POST "$VIS_GATEWAY_URL/v1/settings" -H 'content-type: application/json' \
-  --data '{"scope": "global", "id": "sounds", "action": "value", "value": true}'
-vis_api -X POST "$VIS_GATEWAY_URL/v1/settings" -H 'content-type: application/json' \
-  --data '{"scope": "global", "id": "sound_presets", "action": "value",
-           "value": {"active": "glass", "custom": []}}'
-```
-
-The value replaces all presets. Send your `custom` presets again with each change.
-
-</div>
-
 ## Save your own preset
-
-<div data-variant="python">
 
 ```python
 from pathlib import Path
@@ -145,25 +84,10 @@ sounds.delete_preset("My mix")
 `sounds.save_preset()` replaces a preset that has the same name. `None` or an empty value plays no sound
 in that slot. After you delete the active preset, the first built-in preset plays.
 
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api -X POST "$VIS_GATEWAY_URL/v1/settings" -H 'content-type: application/json' \
-  --data '{"scope": "global", "id": "sound_presets", "action": "value",
-           "value": {"active": "My mix", "custom": [{"name": "My mix",
-             "slots": {"finish": "glass", "input": "~/Sounds/question.wav", "error": ""}}]}}'
-```
-
-</div>
-
 The gateway checks each file path when you save. For a path that names no file, the gateway returns
 an error with a message and saves nothing. The gateway expands a leading `~` on its own computer.
 
 ## Preview a sound
-
-<div data-variant="python">
 
 ```python
 played = sounds.preview("input", "glass")
@@ -172,19 +96,6 @@ print(played)
 
 `preview()` plays one slot value on the gateway computer and saves nothing. It returns `False`
 when the value is empty, when another sound plays, or when the computer has no sound program.
-
-</div>
-
-<div data-variant="http">
-
-```bash
-vis_api -X POST "$VIS_GATEWAY_URL/v1/settings/sound_presets/preview" \
-  -H 'content-type: application/json' --data '{"slot": "input", "value": "glass"}'
-```
-
-The answer is `{"is_played": true}` when a sound starts.
-
-</div>
 
 ## Change the active preset
 
