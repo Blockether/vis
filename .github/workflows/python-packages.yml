@@ -94,8 +94,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v7
       - name: Install build and test tools
         run: python -m pip install build twine pytest ruff pyright==1.1.414
+      - name: Install coverage tool
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: uv pip install --system --group packages/vis-agent/pyproject.toml:coverage
       # Source lint is interpreter-independent; installed tests still run on every matrix leg.
       - name: Lint and format
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
@@ -118,7 +122,6 @@ jobs:
           assert count == 1, 'pyproject.toml needs exactly one version line'
           pyproject.write_text(text)
           PY
-      - uses: astral-sh/setup-uv@v7
       - name: Check the SDK operation contract
         run: uv run --project packages/vis-agent --with jsonschema python bin/check-sdk
       - name: Build wheels from sdists
@@ -154,7 +157,12 @@ jobs:
           from blockether.vis._backend import _install
           assert _install._sdk_tag() == (os.environ.get('EXPECTED_TAG') or f'v{expected}'), _install._sdk_tag()
           PY
-          VIS_TEST_INSTALLED=1 python -m pytest "$GITHUB_WORKSPACE/packages/vis-agent/tests" -q --durations=15
+          export VIS_TEST_INSTALLED=1
+          if [ "$RUNNER_OS" = Linux ] && [ '${{ matrix.python }}' = 3.12 ]; then
+            "$GITHUB_WORKSPACE/bin/check-coverage" sdk
+          else
+            python -m pytest "$GITHUB_WORKSPACE/packages/vis-agent/tests" -q --durations=15
+          fi
       - uses: actions/upload-artifact@v6
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         with:

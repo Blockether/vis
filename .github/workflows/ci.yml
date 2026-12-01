@@ -196,7 +196,12 @@ jobs:
           JAVA_TOOL_OPTIONS: ${{ env.JAVA_TOOL_OPTIONS }} ${{ runner.os == 'macOS' && '-Xmx5g' || '-Xmx10g' }}
           VIS_TEST_PART: ${{ matrix.part }}
           VIS_TEST_BASE: ${{ steps.green.outputs.sha }}
-        run: clojure -M:test
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bin/check-coverage engine
+          else
+            clojure -M:test
+          fi
       - name: Check gateway idle threads
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         timeout-minutes: 3
@@ -329,6 +334,7 @@ jobs:
           resolve() {
             clojure -X:deps prep &&
               for alias in test lint audit vis native test-native; do clojure -P -M:"$alias" || return 1; done &&
+              clojure -P -M:test:coverage &&
               clojure -P -T:build &&
               (cd apps/vis-tui && clojure -X:deps prep && clojure -P -M:test && clojure -P -T:build)
           }

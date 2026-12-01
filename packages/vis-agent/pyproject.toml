@@ -37,6 +37,9 @@ classifiers = [
 [project.optional-dependencies]
 docs = ["pdoc==16.0.0"]
 
+[dependency-groups]
+coverage = ["coverage==7.18.0"]
+
 [project.urls]
 Homepage = "https://vis.blockether.com"
 Documentation = "https://vis.blockether.com"

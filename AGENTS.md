@@ -38,6 +38,9 @@ Run each project's tools from its own directory.
 
 ## Tests
 
+- Line coverage: `bin/check-coverage engine` or `bin/check-coverage sdk`.
+  Run the full suite to check the CI minimum.
+
 - Use only `lazytest.core` and `set-ns-context!`/`around-each`. The runner ignores `clojure.test` silently.
 - Write a test only for a defect that a person or a program would see. See it fail without the fix.
 - Do not test constants, prose, styles, markup, snapshots or delegation.

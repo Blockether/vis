@@ -104,7 +104,7 @@
   ;; The package sources are in the list. A namespace that the gate does not read keeps its
   ;; old entry in the local cache, and a caller of its new var then gets a false warning.
   :lint {:main-opts ["-m" "clj-kondo.main" "--lint" "src" "test" "dev" "packages/vis-contract/src"
-                     "packages/vis-presentation/src"]
+                     "packages/vis-presentation/src" "bin/check_coverage.clj"]
          :replace-deps {clj-kondo/clj-kondo {:mvn/version "2026.08.04"}}}
   :native {:extra-deps {com.github.clj-easy/graal-build-time {:mvn/version "1.0.6"}}}
   ;; The whole-repo suite. :extra-paths is the classpath, the bare paths after `lazytest.main` are
@@ -129,6 +129,14 @@
                      "com.blockether.vis.test-builtins/builtins" "--hook"
                      "com.blockether.vis.test-selection/selection" "--hook"
                      "com.blockether.vis.internal.gateway.response-check/answers" "test"]}
+  ;; Run the normal Lazytest suite under the coverage compiler only when requested.
+  :coverage {:classpath-overrides {org.clojure/clojure nil}
+             :extra-deps {com.github.flow-storm/clojure {:mvn/version "1.12.5-1"}
+                          com.github.flow-storm/clofidence {:mvn/version "0.5.0"}}
+             :extra-paths ["bin"]
+             :jvm-opts ["-Dclojure.storm.instrumentAutoPrefixes=false"
+                        "-Dclojure.storm.instrumentOnlyPrefixes=com.blockether.vis."
+                        "-Dclojure.storm.instrumentSkipRegex=-test$"]}
   ;; What only `target/vis` can answer, after `clojure -T:build native`; separate so it fails
   ;; loudly when the binary is missing. No network hook: the binary is a separate process.
   :test-native {:extra-deps {io.github.noahtheduke/lazytest {:mvn/version "2.1.0"}}
