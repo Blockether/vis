@@ -1,6 +1,6 @@
 # Vis — Security & Dependency Audit
 
-> Generated 2026-11-30.
+> Generated 2026-12-01.
 
 Vis is a coding agent that runs Python, uses tools to inspect and change
 projects, and stores sessions locally. The `vis-agent` wrapper starts a JVM
@@ -30,8 +30,8 @@ compliance.
 
 - **Source repository:** <https://github.com/Blockether/vis> — issues, releases, CI and the Security tab.
 - **Primary language:** Clojure 1.12 on the JVM (Java 25 / GraalVM), compiled to a native image.
-- **Direct dependency coordinates:** 52 unique, across 4 `deps.edn` modules (root + siblings).
-- **Total direct jar size:** ~108 MB; most space is used by Python and optional speech components (§8).
+- **Direct dependency coordinates:** 54 unique, across 4 `deps.edn` modules (root + siblings).
+- **Total direct jar size:** ~113 MB; most space is used by Python and optional speech components (§8).
 - **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — **copyleft exception(s) flagged in §6.**
 - **Vulnerability scans:** [clj-watson](https://github.com/clj-holmes/clj-watson) runs on dependency changes, weekly and on request. Results are published to GitHub Security (§7).
 
@@ -146,16 +146,18 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `babashka/process` | `0.6.25` | EPL-1.0 | 23 KB | 3rd-party |
 | `clj-kondo/clj-kondo` | `2026.08.04` | EPL-1.0 | 733 KB | 3rd-party |
 | `com.blockether/anomaly` | `1.0.1` | EPL-1.0 | 4 KB | Blockether (in-house) |
-| `com.blockether/fff` | `0.12.23` | MIT | 12 KB | Blockether (in-house) |
+| `com.blockether/fff` | `0.12.24` | MIT | 12 KB | Blockether (in-house) |
 | `com.blockether/imaging` | `0.1.17` | MIT | 24 KB | Blockether (in-house) |
 | `com.blockether/parinferish` | `0.2.4` | MIT | 70 KB | Blockether (in-house) |
-| `com.blockether/svar` | `0.7.252` | Apache-2.0 | 1.0 MB | Blockether (in-house) |
+| `com.blockether/svar` | `0.7.253` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
 | `com.blockether/vis-python-runtime` | `git:6f482ae09c9f40b04f20b76e5657306732d65bad` | MIT | source checkout | Blockether (in-house) |
 | `com.cnuernber/charred` | `1.042` | MIT | 49 KB | 3rd-party |
 | `com.fasterxml.jackson.core/jackson-core` | `2.22.4` | Apache-2.0 | 585 KB | 3rd-party |
 | `com.fasterxml.jackson.dataformat/jackson-dataformat-cbor` | `2.22.4` | Apache-2.0 | 72 KB | 3rd-party |
 | `com.fasterxml.jackson.dataformat/jackson-dataformat-smile` | `2.22.4` | Apache-2.0 | 98 KB | 3rd-party |
 | `com.github.clj-easy/graal-build-time` | `1.0.6` | MIT | 27 KB | 3rd-party |
+| `com.github.flow-storm/clofidence` | `0.5.0` | Public-Domain | 14 KB | 3rd-party |
+| `com.github.flow-storm/clojure` | `1.12.5-1` | EPL-1.0 | 4.1 MB | 3rd-party |
 | `com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm` | `v1.13.8` | Apache-2.0 | 183 KB | 3rd-party |
 | `com.github.liquidz/antq` | `RELEASE` | (floating) | — | 3rd-party |
 | `com.github.seancorfield/honeysql` | `2.7.1437` | EPL-2.0 | 43 KB | 3rd-party |
@@ -212,13 +214,14 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 
 | License | Count |
 |---|---|
-| EPL-1.0 | 16 |
+| EPL-1.0 | 17 |
 | Apache-2.0 | 13 |
 | MIT | 12 |
 | BSD-2-Clause | 3 |
 | EPL-2.0 | 3 |
 | Bouncy Castle Licence | 2 |
 | (floating) | 1 |
+| Public-Domain | 1 |
 | LGPL-3.0 | 1 |
 | BSD | 1 |
 
@@ -302,12 +305,13 @@ Direct artifacts of at least 1 MB:
 | `ai.djl.huggingface/tokenizers` | `0.38.0` | 17.3 MB |
 | `org.xerial/sqlite-jdbc` | `3.54.1.0` | 11.6 MB |
 | `org.bouncycastle/bcprov-jdk18on` | `1.85` | 9.8 MB |
+| `com.github.flow-storm/clojure` | `1.12.5-1` | 4.1 MB |
 | `org.clojure/clojure` | `1.12.6` | 4.0 MB |
 | `org.jcodec/jcodec` | `0.2.5` | 2.0 MB |
 | `tools.jackson.core/jackson-databind` | `3.2.4` | 1.9 MB |
+| `com.blockether/svar` | `0.7.253` | 1.4 MB |
 | `org.bouncycastle/bcpkix-jdk18on` | `1.85` | 1.3 MB |
 | `org.apache.commons/commons-compress` | `1.28.0` | 1.1 MB |
-| `com.blockether/svar` | `0.7.252` | 1.0 MB |
 
 Notes:
 - CPython is required by the core runtime and installed beside the binary (§4.2).
