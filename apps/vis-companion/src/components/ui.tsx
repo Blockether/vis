@@ -3866,6 +3866,7 @@ export function DialogHeader({
   isUnderNotch = false,
   isStacked = false,
   isCloseLeading = false,
+  isWindowTop = false,
   leading,
   className = '',
 }: {
@@ -3914,6 +3915,11 @@ export function DialogHeader({
    * where a slip of the pointer closed the file instead of sending it.
    */
   isCloseLeading?: boolean;
+  /**
+   * This band covers the app bar at the top of the window, so it takes the app bar's
+   * part on the macOS desktop: it makes room for the traffic lights and drags the window.
+   */
+  isWindowTop?: boolean;
   /** A `BandButton` cell before the title, such as Back to the chat. */
   leading?: ReactNode;
   /** Placement only; the band's own face is fixed. */
@@ -3934,15 +3940,16 @@ export function DialogHeader({
   return (
     <header
       role="presentation"
+      data-tauri-drag-region={isWindowTop || undefined}
       className={`flex min-h-12 shrink-0 items-stretch overflow-hidden bg-dialog-title text-dialog-title-foreground mouse:min-h-9 ${
         isUnderNotch ? 'box-content pt-[env(safe-area-inset-top)] sm:pt-0' : ''
-      } ${isStacked ? 'border-t border-dialog-title-foreground/20' : ''} ${wrapActions ? 'app-header-wrap' : ''} ${className}`}
+      } ${isWindowTop ? 'titlebar:pl-20' : ''} ${isStacked ? 'border-t border-dialog-title-foreground/20' : ''} ${wrapActions ? 'app-header-wrap' : ''} ${className}`}
     >
       {isCloseLeading && onClose && closeLabel && (
         <CloseButton isBand isLeading label={closeLabel} onClick={onClose} />
       )}
       {leading}
-      <div className={`min-w-0 flex-1 self-center py-1.5 ${LIST_EDGE}`}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={`min-w-0 flex-1 self-center py-1.5 ${LIST_EDGE}`}>
         {/* File names keep one row. Questions can wrap to three lines. */}
         <h2
           id={titleId}

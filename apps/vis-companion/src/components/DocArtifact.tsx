@@ -77,6 +77,7 @@ export function OverlayScreen({
     >
       <DialogHeader
         isCloseLeading
+        isWindowTop
         title={title}
         isTitleTruncated
         subtitle={subtitle}

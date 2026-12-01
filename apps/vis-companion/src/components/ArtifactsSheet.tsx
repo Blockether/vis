@@ -758,6 +758,7 @@ function DetailOverlay({
     >
       <DialogHeader
         isUnderNotch
+        isWindowTop
         isStacked
         isCloseLeading
         title={name}
@@ -1209,6 +1210,7 @@ export function ArtifactsSheet({
       <DialogHeader
         title="Artifacts"
         isUnderNotch
+        isWindowTop
         closeLabel="Close artifacts"
         onClose={onClose}
       />
