@@ -8,6 +8,7 @@ import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
+import { holdRows } from '../lib/background-rows';
 import { BackgroundTasks } from './BackgroundTasks';
 import { CommandSurface } from './CommandSurface';
 
@@ -59,6 +60,22 @@ function mount(tasks: readonly BackgroundTask[], options: {
   return { cancelTask, onOpenView, push, registry };
 }
 
+it('prepends new Tasks newest first and holds ended rows at their first end time', () => {
+  const older = row('t1', 'Older', { started_at: 20 });
+  const newer = row('t2', 'Newer', { started_at: 30 });
+  const latest = row('t3', 'Latest', { started_at: 40 });
+  const unknown = row('t4', 'Unknown start', { started_at: undefined });
+  const first = holdRows([], [older, newer], 50);
+  expect(first).toEqual([{ task: newer }, { task: older }]);
+  const updated = { ...older, label: 'Updated' };
+  const next = holdRows(first, [latest, updated, unknown], 60);
+  expect(next).toEqual([{ task: unknown }, { task: latest }, { task: newer, endedAt: 60 }, { task: updated }]);
+  expect(holdRows(next, [updated], 70)).toEqual([
+    { task: unknown, endedAt: 70 }, { task: latest, endedAt: 70 }, { task: newer, endedAt: 60 }, { task: updated },
+  ]);
+  expect(holdRows(next, [unknown, latest, newer, updated], 70)[2]).toEqual({ task: newer });
+});
+
 it('hides waited-for calls until they reach three seconds, including calls that end sooner', () => {
   vi.useFakeTimers();
   const quick = row('t1', 'ls', { detached: false });
@@ -96,9 +113,9 @@ it('does not show the chip or bind its commands for subagents alone', () => {
   expect(registry.isAvailable('background-stop-all')).toBe(false);
 });
 
-it('stops only the selected Task with x and keeps it disabled until the stream removes it', async () => {
-  const first = row('t1', 'Watch files');
-  const second = row('t2', 'List files');
+it('stops only the selected Task with x and keeps it disabled until it ends', async () => {
+  const first = row('t1', 'Watch files', { started_at: 20 });
+  const second = row('t2', 'List files', { started_at: 10 });
   let finish!: (outcome: { requested: true }) => void;
   const cancelTask = vi.fn(() => new Promise<{ requested: true }>((resolve) => { finish = resolve; }));
   const { push } = mount([first, second], { cancelTask });
@@ -112,12 +129,73 @@ it('stops only the selected Task with x and keeps it disabled until the stream r
   expect(stop('List files')).toBeDisabled();
   push({ type: 'task.ended', seq: 2, task: { ...second, state: 'cancelled' } });
   expect(within(dialog()).queryByRole('button', { name: 'Stop List files' })).toBeNull();
+  const selected = dialog().querySelector('[aria-current="true"]');
+  expect(selected).toHaveTextContent('List files');
+  expect(selected).toHaveTextContent('ended');
   expect(stop('Watch files')).toBeEnabled();
+});
+
+it('keeps ended rows in place and retains the selected Task across arrivals and endings', async () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  const view = { id: 'output', title: 'Output', nodes: [], seq: 0 };
+  const first = row('t1', 'First', { started_at: now - 2000, view_ids: [view.id] });
+  const second = row('t2', 'Second', { started_at: now - 4000 });
+  const third = row('t3', 'Third', { started_at: now });
+  const { cancelTask, onOpenView, push } = mount([first, second], { views: [view] });
+  fireEvent.click(chip());
+  const rows = () => within(dialog()).getAllByText(/^(First|Second|Third)$/);
+  const selected = () => dialog().querySelector('[aria-current="true"]');
+  const [, secondLabel] = rows();
+  key('ArrowDown');
+  expect(selected()).toContainElement(secondLabel);
+  push({ type: 'task.ended', seq: 1, task: { ...first, state: 'done' } });
+  expect(rows().map((node) => node.textContent)).toEqual(['First', 'Second']);
+  expect(selected()).toContainElement(secondLabel);
+  expect(stop('Second')).toBeEnabled();
+  expect(dialog()).toHaveTextContent('First2sended');
+  act(() => vi.advanceTimersByTime(2000));
+  expect(dialog()).toHaveTextContent('First2sended');
+  push({ type: 'task.started', seq: 2, task: third });
+  expect(rows().map((node) => node.textContent)).toEqual(['Third', 'First', 'Second']);
+  expect(selected()).toContainElement(secondLabel);
+  key('ArrowUp');
+  expect(selected()).toContainElement(screen.getByText('First'));
+  key('x');
+  key('Enter');
+  expect(cancelTask).not.toHaveBeenCalled();
+  expect(onOpenView).not.toHaveBeenCalled();
+  chord('s');
+  expect(within(dialog()).getByRole('alert')).toHaveTextContent('Stop 2 tasks?');
+  await act(async () => key('Enter'));
+  expect(cancelTask).toHaveBeenCalledTimes(2);
+  expect(cancelTask).toHaveBeenNthCalledWith(1, sid, 't3');
+  expect(cancelTask).toHaveBeenNthCalledWith(2, sid, 't2');
+  key('Escape');
+  fireEvent.click(chip());
+  expect(rows().map((node) => node.textContent)).toEqual(['Third', 'Second']);
+});
+
+it('keeps the scroll offset from the bottom when a new Task makes the list taller than its panel', () => {
+  const { push } = mount([row('t1', 'Watch files')]);
+  vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: window.innerHeight - 80 }));
+  fireEvent.click(chip());
+  const panel = dialog();
+  expect(panel.style.getPropertyValue('--menu-bottom')).not.toBe('');
+  const scroller = panel.firstElementChild!;
+  Object.defineProperties(scroller, {
+    clientHeight: { get: () => 100 },
+    scrollHeight: { get: () => within(panel).queryByText('List files') ? 140 : 100 },
+    // jsdom has no scrollTo.
+    scrollTo: { value: ({ top }: ScrollToOptions) => { scroller.scrollTop = top ?? 0; } },
+  });
+  push({ type: 'task.started', seq: 1, task: row('t2', 'List files') });
+  expect(scroller.scrollTop).toBe(40);
 });
 
 it('opens the selected Task view with Enter', () => {
   const view = { id: 'output', title: 'Output', nodes: [], seq: 0 };
-  const { onOpenView } = mount([row('t1', 'Watch files'), row('t2', 'Tests', { view_ids: [view.id] })], { views: [view] });
+  const { onOpenView } = mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10, view_ids: [view.id] })], { views: [view] });
   fireEvent.click(chip());
   key('ArrowDown');
   key('Enter');
@@ -189,6 +267,9 @@ it.each(['already_ended', 'already_requested', 'request failure'] as const)(
       expect(screen.queryByRole('alert')).toBeNull();
       expect(readTask).toHaveBeenCalledWith(sid, 't1');
       if (reason === 'already_ended') {
+        expect(dialog()).toHaveTextContent('ended');
+        expect(registry.isAvailable('background-tasks')).toBe(true);
+        key('Escape');
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(registry.isAvailable('background-tasks')).toBe(false);
       } else {
@@ -209,6 +290,10 @@ it('does not bring back a Task that ends while a refusal refresh is in flight', 
   expect(readTask).toHaveBeenCalledWith(sid, task.id);
   push({ type: 'task.ended', seq: 1, task: { ...task, state: 'cancelled' } });
   await act(async () => finish(task));
+  expect(dialog()).toHaveTextContent('ended');
+  expect(chip()).toHaveTextContent('0 in background');
+  expect(within(dialog()).getByRole('button', { name: /stop all/ })).toBeDisabled();
+  key('Escape');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText(/in background/)).toBeNull();
 });

@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { holdRows, type HeldRow } from '../lib/background-rows';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
@@ -50,6 +51,7 @@ type BackgroundProps = {
 export function BackgroundTasks(props: BackgroundProps) {
   const { subscriptions, sid } = props;
   const [now, setNow] = useState(() => Date.now());
+  const [menu, setMenu] = useState<MenuPosition | null>(null);
   const subscribe = useCallback((notify: () => void) => {
     let previous = subscriptions.tasks(sid);
     return subscriptions.subscribeSession(sid, () => {
@@ -62,45 +64,71 @@ export function BackgroundTasks(props: BackgroundProps) {
   }, [subscriptions, sid]);
   const snapshot = useCallback(() => subscriptions.tasks(sid), [subscriptions, sid]);
   const all = useSyncExternalStore(subscribe, snapshot);
-  const tasks: BackgroundTask[] = [];
-  const agents: BackgroundTask[] = [];
-  let next = Infinity;
-  for (const task of all ?? []) {
-    if (task.kind === 'subagent') {
-      if (task.state === 'running') agents.push(task);
-    } else if (task.detached) {
-      tasks.push(task);
-    } else if (task.started_at !== undefined) {
-      const ready = task.started_at + SETTLE_MS;
-      if (ready <= now) tasks.push(task);
-      else next = Math.min(ready, next);
+  const { tasks, agents, next } = useMemo(() => {
+    const tasks: BackgroundTask[] = [];
+    const agents: BackgroundTask[] = [];
+    let next = Infinity;
+    for (const task of all ?? []) {
+      if (task.kind === 'subagent') {
+        if (task.state === 'running') agents.push(task);
+      } else if (task.detached) {
+        tasks.push(task);
+      } else if (task.started_at !== undefined) {
+        const ready = task.started_at + SETTLE_MS;
+        if (ready <= now) tasks.push(task);
+        else next = Math.min(ready, next);
+      }
     }
-  }
+    return { tasks, agents, next };
+  }, [all, now]);
   useEffect(() => {
     if (!Number.isFinite(next)) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
     return () => window.clearTimeout(timer);
   }, [next]);
 
-  if (!tasks.length) return null;
-  return <BackgroundPopover {...props} tasks={tasks} agents={agents} />;
+  if (!tasks.length && !menu) return null;
+  return <BackgroundPopover {...props} tasks={tasks} agents={agents} now={now} menu={menu} setMenu={setMenu} />;
 }
 
-function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, tasks, agents }: BackgroundProps & {
+function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, menu, setMenu }: BackgroundProps & {
   tasks: readonly BackgroundTask[];
   agents: readonly BackgroundTask[];
+  now: number;
+  menu: MenuPosition | null;
+  setMenu: (menu: MenuPosition | null) => void;
 }) {
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<MenuPosition | null>(null);
   const [clock, setClock] = useState(() => Date.now());
-  const [index, setCurrent] = useState(0);
+  const [held, setHeld] = useState<readonly HeldRow[]>([]);
+  const [selectedId, setSelectedId] = useState<string>();
   const [confirming, setConfirming] = useState(false);
   const chipId = useId();
   const content = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const current = Math.min(index, tasks.length - 1);
+  const scrollFromBottom = useRef<number | null>(null);
+  const currentId = selectedId ?? held[0]?.task.id;
   const isOpen = menu !== null;
+  const running = isOpen ? held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []) : tasks;
+  const canStopAll = running.length + agents.length > 0;
+
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const scroller = content.current?.parentElement;
+    // When the panel reaches its height limit, keep the old rows in view.
+    if (menu.bottom !== undefined && scroller) {
+      scrollFromBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    }
+    setHeld((rows) => holdRows(rows, tasks, now));
+  }, [menu, tasks, now]);
+
+  useLayoutEffect(() => {
+    const scroller = content.current?.parentElement;
+    const offset = scrollFromBottom.current;
+    if (offset !== null && scroller) scroller.scrollTo({ top: scroller.scrollHeight - scroller.clientHeight - offset });
+    scrollFromBottom.current = null;
+  }, [held]);
 
   function open(confirm: boolean) {
     const chip = document.getElementById(chipId);
@@ -108,11 +136,16 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     if (!isOpen) {
       const focused = document.activeElement;
       returnFocus.current = focused instanceof HTMLElement && focused !== document.body ? focused : chip;
-      setCurrent(0);
+      const at = place(chip);
+      if (!at) return;
+      const openedAt = Date.now();
+      const rows = holdRows([], tasks, openedAt);
+      setHeld(rows);
+      setSelectedId(rows[0]?.task.id);
+      setClock(openedAt);
+      setMenu(at);
     }
-    setClock(Date.now());
     setConfirming(confirm);
-    setMenu(place(chip));
   }
 
   function dismiss() {
@@ -120,12 +153,14 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       const target = returnFocus.current?.isConnected ? returnFocus.current : document.getElementById(chipId);
       target?.focus({ preventScroll: true });
     }
+    setHeld([]);
+    setSelectedId(undefined);
     setMenu(null);
   }
 
   useCommands({
     [TOGGLE]: () => isOpen ? dismiss() : open(false),
-    [STOP_ALL]: () => open(true),
+    [STOP_ALL]: canStopAll ? () => open(true) : undefined,
   });
 
   useEffect(() => {
@@ -153,15 +188,16 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   }
 
   function stopAll() {
+    if (!canStopAll) return;
     setConfirming(false);
-    for (const task of [...tasks, ...agents]) void cancel(task);
+    for (const task of [...running, ...agents]) void cancel(task);
   }
 
   useEffect(() => {
     if (isOpen && !confirming) {
       content.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [isOpen, confirming, current, tasks[current].id]);
+  }, [isOpen, confirming, currentId]);
 
   function openView(task: BackgroundTask) {
     const view = views.find((item) => task.view_ids.includes(item.id));
@@ -170,7 +206,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     onOpenView(view);
   }
 
-  const scope = `Stop ${count(tasks.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
+  const scope = `Stop ${count(running.length, 'task')}${agents.length ? ` and ${count(agents.length, 'agent')}` : ''}?`;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -187,11 +223,15 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
         else return;
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         const step = event.key === 'ArrowDown' ? 1 : -1;
-        setCurrent((current + step + tasks.length) % tasks.length);
-      } else if (event.key === 'x') {
-        if (!event.repeat) void cancel(tasks[current]);
-      } else if (event.key === 'Enter') openView(tasks[current]);
-      else if (event.key === 'Escape') dismiss();
+        const current = held.findIndex(({ task }) => task.id === currentId);
+        if (current >= 0) setSelectedId(held[(current + step + held.length) % held.length].task.id);
+      } else if (event.key === 'x' || event.key === 'Enter') {
+        const row = held.find(({ task }) => task.id === currentId);
+        if (row && row.endedAt === undefined) {
+          if (event.key === 'Enter') openView(row.task);
+          else if (!event.repeat) void cancel(row.task);
+        }
+      } else if (event.key === 'Escape') dismiss();
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -200,7 +240,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const total = tasks.length;
+  const total = running.length;
   return (
     <>
       <MetaButton
@@ -219,32 +259,41 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       </MetaButton>
       {menu && (
         <Menu label="Background tasks" at={menu} onDismiss={dismiss}>
-          <div ref={content} tabIndex={-1} data-command-popover className="outline-none">
+          <div ref={content} tabIndex={-1} data-command-popover className="outline-none [overflow-anchor:none]">
             <MenuHeading tone="accent">
               <span className="flex justify-between gap-3"><span>Background · {total}</span><span>{toggleChord}</span></span>
             </MenuHeading>
-            {tasks.map((task, index) => {
+            {held.map(({ task, endedAt }) => {
+              const ended = endedAt !== undefined;
+              const isCurrent = !confirming && task.id === currentId;
               const cancelling = pending.has(task.id) || !!task.cancel_reason;
-              const view = views.find((item) => task.view_ids.includes(item.id));
+              const view = !ended && views.find((item) => task.view_ids.includes(item.id));
               return (
-                <MenuItem
-                  key={task.id}
-                  title={label(task)}
-                  isCurrent={!confirming && index === current}
-                  meta={elapsed(task.started_at, clock)}
-                  onSelect={view ? () => openView(task) : undefined}
-                  action={
-                    <span className="flex shrink-0 items-center gap-2">
-                      <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />
-                      <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${label(task)}`}
-                        aria-keyshortcuts={!confirming && index === current ? 'x' : undefined} disabled={cancelling} onClick={() => void cancel(task)}>
-                        <span className={`underline underline-offset-2 ${!confirming && index === current ? 'text-err-ink' : 'text-dialog-foreground'}`}>
-                          {cancelling ? 'stopping…' : 'stop'}
+                <div key={task.id} className={ended ? '[&_.truncate]:text-dialog-hint' : undefined}>
+                  <MenuItem
+                    title={label(task)}
+                    isCurrent={isCurrent}
+                    onSelect={view ? () => openView(task) : undefined}
+                    action={
+                      <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
+                        <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
+                        <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />
+                        <span className="flex w-[10ch] justify-end">
+                          {ended
+                            ? <span className="pr-px">ended</span>
+                            : (
+                              <Button variant="quiet" density="inline" className="px-0" aria-label={`Stop ${label(task)}`}
+                                aria-keyshortcuts={isCurrent ? 'x' : undefined} disabled={cancelling} onClick={() => void cancel(task)}>
+                                <span className={`underline underline-offset-2 ${isCurrent ? 'text-err-ink' : 'text-dialog-foreground'}`}>
+                                  {cancelling ? 'stopping…' : 'stop'}
+                                </span>
+                              </Button>
+                            )}
                         </span>
-                      </Button>
-                    </span>
-                  }
-                />
+                      </span>
+                    }
+                  />
+                </div>
               );
             })}
             {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
@@ -252,15 +301,15 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
               {confirming
                 ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
                 : (
-                  <Button variant="quiet" density="inline" className="gap-1.5 px-0" onClick={() => setConfirming(true)}>
-                    <span className="font-bold text-err-ink underline underline-offset-2">stop all</span>
+                  <Button variant="quiet" density="inline" className="gap-1.5 px-0" disabled={!canStopAll} onClick={() => setConfirming(true)}>
+                    <span className={canStopAll ? 'font-bold text-err-ink underline underline-offset-2' : 'font-bold text-dialog-hint'}>stop all</span>
                     <span className="hidden font-normal text-dialog-hint mouse:inline">({stopAllChord})</span>
                   </Button>
                 )}
             </div>
             {confirming && (
               <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 font-mono text-meta">
-                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" onClick={stopAll}>
+                <Button variant="quiet" density="inline" className="gap-1.5 px-0 font-normal" disabled={!canStopAll} onClick={stopAll}>
                   <KeyCap keyName="Enter" isPointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
                 </Button>
                 <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
