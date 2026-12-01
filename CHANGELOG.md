@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.4] - 2026-12-01
+
+The v0.8.3 tag has no published release. Its native Linux test failed. Use v0.8.4. It includes all v0.8.3 changes.
+
+### Added
+
+- Decision models: optional INT8 bundles for `laya-typed-decisions`, `gliner2.5-small` and `decision2.0-kai-0.6b`. They are 2.9 to 4.2 times smaller, and the first request is up to 2.4 times faster. Install one with `vis-agent decisions models download --model NAME --precision int8`, then pass `precision="int8"` or set `VIS_DECISION_PRECISION=int8`. FP32 stays the default and the training format. A request for a missing INT8 bundle fails, and never uses FP32 instead. The decision models guide gives the measured accuracy.
+
 ## [v0.8.3] - 2026-12-01
 
 The v0.8.2 tag has no published release. Its native Linux ARM64 SDK test failed. Use v0.8.3. It includes all v0.8.2 changes.
