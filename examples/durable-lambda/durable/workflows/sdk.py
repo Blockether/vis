@@ -598,8 +598,8 @@ class Context:
 
         A task is a text, or a `Task`: a dict with `task` and optional `title`, `role`
         (research, implement or verify), `model`, `provider`, `iteration_budget` and
-        `files`. A subagent has the context of the session and works in the same
-        directory. With `model`, a subagent uses that language model.
+        `files`. A task without a role gets `implement`. A subagent has the context of
+        the session and works in the same directory. With `model`, a subagent uses that language model.
 
         The session starts the subagents in one turn with a Python block that this call
         gives. The answers come from the tool output of that turn, not from the text of

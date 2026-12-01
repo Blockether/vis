@@ -23,8 +23,8 @@ import { Fold, HoverNote } from './ui';
 /** The roles of the agents contract, in its order. A role is a label: it sets no limit. */
 export const ROLES: readonly { const: string; title: string }[] = agentsSchema.$defs.role.oneOf;
 
-// The word of an agent without a role, in its row.
-const NO_ROLE = 'agent';
+// The mark of an agent without a role, in its row. An older agent can have no role.
+const NO_ROLE = '—';
 
 // The ROLE column fits the longest role word of the contract, so all teams line up.
 const ROLE_WIDTH = Math.max(NO_ROLE.length, ...ROLES.map((role) => role.const.length));

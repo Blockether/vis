@@ -22,7 +22,8 @@
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         },
         "role": {
-          "$ref": "#/$defs/role"
+          "$ref": "#/$defs/role",
+          "default": "implement"
         },
         "model": {
           "type": "string",

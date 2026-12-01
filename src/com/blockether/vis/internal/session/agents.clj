@@ -133,6 +133,8 @@
 
 (def default-iterations (get-in schema ["$defs" "spawn" "properties" "iteration_budget" "default"]))
 
+(def ^:private default-role (get-in schema ["$defs" "spawn" "properties" "role" "default"]))
+
 (def max-active-children (get schema "x-vis-max-active-children"))
 
 (def roles
@@ -144,6 +146,7 @@
   "## Council: lead
 - Use subagents only when the user asks or the work has two or more large independent parts. Coupled work and the critical path -> keep them.
 - A child gets your system rules, a short tail of requests and answers, and its task, not your tool output -> put the facts, paths and done condition in the task. Reviewer -> give it the work, not your conclusion.
+- Each new task -> give it a `role`: `research`, `implement` or `verify`.
 - Children run -> keep working. One child -> await it. Several -> `watch = council.changed()`, then `asyncio.wait(..., return_when=asyncio.FIRST_COMPLETED)` on it and the children; keep the watch if a child ends first; cancel it when done.
 - A child ends -> check its files and tests; run each failing case it reports. Follow-ups -> `doc(\"council.run\")`.")
 
@@ -974,11 +977,14 @@
     (when-let [target (:session_id opts)]
       (when-not (controls? (:db-info env) (:session-id env) target)
         (fail! :not-owner "This session does not own that subagent")))
-    (if (contains? opts :files)
-      (if-let [files (clean-files (:files opts))]
-        (assoc opts :files files)
-        (dissoc opts :files))
-      opts)))
+    (cond-> opts
+      (and (= :spawn operation) (nil? (:role opts)))
+      (assoc :role default-role)
+
+      (contains? opts :files)
+      (as-> o (if-let [files (clean-files (:files o))]
+                (assoc o :files files)
+                (dissoc o :files))))))
 
 (defn runtime-op!
   "Validate `opts` and run one gateway runtime operation: :spawn, :cancel, :route or :grant."
@@ -1673,8 +1679,9 @@
    To wait for open requests, use `council.changed()` with the child Tasks and `asyncio.wait`.
 
    A task is a string or a dict with `task` and optional `title`, `role`, `model`, `provider`,
-   `iteration_budget`, `files`, `after` and `child`. A title has at most 60 characters. The iteration
-   budget defaults to 120. Set `model` and `provider` together.
+   `iteration_budget`, `files`, `after` and `child`. Give each new task a `role`; a task without one
+   gets `implement`. A title has at most 60 characters. The iteration budget defaults to 120. Set
+   `model` and `provider` together.
 
    Use `await child` for the final record. If the wait returns `child` with a question open, answer
    the request before you await it again. If a question is already open, the await can return at once.

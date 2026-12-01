@@ -3470,3 +3470,13 @@
                       "An empty list sets no limit")
               (expect (nil? (:fallback_model (agents/info db free)))
                       "An empty list gives no fallback model"))))))))
+
+;; A leader gave no role to its tasks, and the Companion showed each child as AGENT.
+(defdescribe run-gives-a-task-without-role-the-default-role-test
+  (it "gives implement to a task without a role and keeps a given role"
+      (let [db (h/store)
+            env {:db-info db :session-id (str (h/store-session! db {:channel :api}))}]
+        (expect (= ["implement" "implement" "verify"]
+                   (mapv :role (agents/prepare-run! env ["Fix X"
+                                                         {"task" "Fix Y" "title" "Y"}
+                                                         {"task" "Check X" "role" "verify"}])))))))

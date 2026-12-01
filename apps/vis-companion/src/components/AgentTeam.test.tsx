@@ -233,6 +233,16 @@ describe('agent rows', () => {
     expect(widths[0]).toBe(widths[1]);
   });
 
+  // User report: after a gateway restart, the rows of agents without a role read AGENT, as if AGENT were a role.
+  it('marks an agent without a role with a dash, not with a role word', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('min-width: 640px'), media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }));
+    render(<TurnAgents {...props} placement="dock" agents={[child]} />);
+    const row = document.querySelector('[data-agent-row="child"]') as HTMLElement;
+    expect(row.firstElementChild?.textContent).toBe('—');
+  });
+
   // User request: the chart names each lane by a short key, L for the leader and A1, A2 for the agents,
   // and the legend under it gives each key its role, title and newest note.
   it('keys the lanes of the chart, with the leader first, and explains each key with its note in the legend', () => {
@@ -279,7 +289,7 @@ describe('agent rows', () => {
     expect(agentUpdate({ ...child, status: 'budget_limited', result: 'Read 41 of 60 files' })).toBe('Read 41 of 60 files');
     expect(agentUpdate({ ...child, status: 'failed' })).toBeUndefined();
     renderOpen(<TurnAgents {...props} agents={[{ ...child, ...asks, note: 'The bug is in tokenize' }]} />);
-    expect(rowTexts()[0]).toMatch(/^agent#1The bug is in tokenize/);
+    expect(rowTexts()[0]).toMatch(/^—#1The bug is in tokenize/);
     expect(screen.queryByText(/old API|Slow tests/)).not.toBeInTheDocument();
   });
 
@@ -288,7 +298,7 @@ describe('agent rows', () => {
       { ...child, session_id: 'late', created_at: T0 + 5, pending_input: true },
       { ...child, session_id: 'early', created_at: T0 + 1, status: 'completed' },
     ]} />);
-    expect(rowTexts()).toEqual([expect.stringMatching(/^agent#1done$/), expect.stringMatching(/^agent#2Verify the contract.*\d+[hms]running$/)]);
+    expect(rowTexts()).toEqual([expect.stringMatching(/^—#1done$/), expect.stringMatching(/^—#2Verify the contract.*\d+[hms]running$/)]);
   });
 
   // A form of a subagent opens in the form prompt of the leader session, like any
@@ -312,7 +322,7 @@ describe('agent rows', () => {
     const second = { ...child, session_id: 'second', id: 'a2', title: 'Implement' };
     const third = { ...child, session_id: 'third', id: 'a3', title: 'Verify', status: 'waiting' as const, after: ['a1', 'a2'] };
     renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[first, second, third]} />);
-    const row = screen.getByRole('button', { name: /^agentVerify/ });
+    const row = screen.getByRole('button', { name: /^—Verify/ });
     expect(row).toBeDisabled();
     fireEvent.click(row);
     expect(onOpen).not.toHaveBeenCalled();
@@ -324,7 +334,7 @@ describe('agent rows', () => {
   it('opens the session of an agent from its row, with no sheet between', () => {
     const onOpen = vi.fn();
     renderOpen(<TurnAgents {...props} onOpen={onOpen} agents={[child, { ...child, session_id: 'second' }]} />);
-    fireEvent.click(screen.getByRole('button', { name: /^agent#2/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^—#2/ }));
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('second');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -518,8 +528,8 @@ describe('leader row', () => {
     fireEvent.click(screen.getByRole('button', { expanded: false }));
     expect(tableRows()).toEqual([
       'leaderI wait for the reviews.15srunning',
-      expect.stringMatching(/^agent#1/),
-      expect.stringMatching(/^agent#1/),
+      expect.stringMatching(/^—#1/),
+      expect.stringMatching(/^—#1/),
     ]);
   });
 });
@@ -577,13 +587,13 @@ describe('agent team reader', () => {
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 1, total: 2 },
       agents: [{ ...child, session_id: 'second', status: 'queued' }] });
-    expect(rowTexts().filter((text) => text?.startsWith('agent#'))).toHaveLength(2);
+    expect(rowTexts().filter((text) => text?.startsWith('—#'))).toHaveLength(2);
     stream.emit(ready([{ ...child, status: 'completed' }]));
     expect(screen.getByText('done')).toBeInTheDocument();
-    expect(rowTexts().filter((text) => text?.startsWith('agent#'))).toHaveLength(1);
+    expect(rowTexts().filter((text) => text?.startsWith('—#'))).toHaveLength(1);
     expect(remember).toHaveBeenLastCalledWith('leader', [{ ...child, status: 'completed' }]);
     stream.emit(ready());
-    expect(screen.queryByRole('button', { name: /^agent#1/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^—#1/ })).not.toBeInTheDocument();
   });
 
   // User report 2026-11-22: the gateway gives the stored clock of each team. The ready frame
@@ -625,6 +635,6 @@ describe('agent team reader', () => {
     expect(rowTexts()).toEqual([expect.stringMatching(/running$/)]);
     stream.emit({ type: 'session.team_updated', session_id: 'leader', team: { active: 0, total: 0 },
       agents: [], removed: [child.session_id], team_clocks: [{ turn_id: 'turn-1', worked_ms: 0 }] });
-    expect(screen.queryByRole('button', { name: /^agent#1/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^—#1/ })).not.toBeInTheDocument();
   });
 });
