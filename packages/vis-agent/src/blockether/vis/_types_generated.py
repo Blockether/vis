@@ -1506,12 +1506,16 @@ class SdkFsMetadata(TypedDict):
     value: SdkFsMetadataValue1 | None
 
 
-class SdkValue(TypedDict):
-    value: JSONValue
+class SdkStateEntries(TypedDict):
+    value: dict[str, JSONValue]
 
 
 class SdkStateEntry(TypedDict):
     found: bool
+    value: JSONValue
+
+
+class SdkValue(TypedDict):
     value: JSONValue
 
 
@@ -1528,6 +1532,18 @@ class ClientCallsCallsItem(TypedDict):
 
 class ClientCalls(TypedDict):
     calls: list[ClientCallsCallsItem]
+
+
+class DocsSearchIndexPagesItem(TypedDict):
+    title: str
+    section: str
+    heading: str
+    href: str
+    text: str
+
+
+class DocsSearchIndex(TypedDict):
+    pages: list[DocsSearchIndexPagesItem]
 
 
 class Handshake(TypedDict):
@@ -1553,6 +1569,48 @@ class Health(TypedDict):
     machine_name: NotRequired[ConfigMachineName]
     require_token: NotRequired[bool]
     secret_match: NotRequired[bool]
+
+
+class GatewayMetricsAuthRefresh(TypedDict):
+    window_ms: int
+    max_per_window: int
+    refreshes_in_window: dict[str, JSONValue]
+    breaker_open: list[str]
+
+
+class GatewayMetrics(TypedDict):
+    turns_total: int
+    turns_failed: int
+    tokens_input: int
+    tokens_output: int
+    duration_ms_total: int
+    sessions_tracked: int
+    turns_running: int
+    turns_executing: int
+    turns_waiting: int
+    turns_queued: int
+    turn_concurrency_limit: int
+    replay_events_retained: int
+    env_cache_size: int
+    jvm_heap_used_bytes: int
+    process_rss_bytes: int
+    jvm_heap_committed_bytes: int
+    jvm_heap_max_bytes: int
+    jvm_gc_count_total: int
+    jvm_gc_time_ms_total: int
+    jvm_thread_count: int
+    gateway_client_leases: int
+    gateway_sse_clients: int
+    gateway_client_registrations_total: int
+    gateway_client_releases_total: int
+    gateway_client_replacements_total: int
+    gateway_client_leases_reaped_total: int
+    gateway_client_dead_reaped_total: int
+    gateway_client_duplicates_reaped_total: int
+    cost_total: float
+    env_memory_pressure: bool
+    per_session: dict[str, JSONValue]
+    auth_refresh: GatewayMetricsAuthRefresh
 
 
 class OpenapiDocument(TypedDict):
@@ -1598,6 +1656,13 @@ class GatewayDrain(TypedDict):
 
 class AppList(TypedDict):
     views: list[dict[str, JSONValue]]
+
+
+class SdkViewResult(TypedDict):
+    view_id: str
+    is_open: bool
+    events_cursor: int
+    view: ViewLiveView
 
 
 class AppViewVariant1(TypedDict):
@@ -1887,6 +1952,12 @@ class SessionGroupRecord(TypedDict):
 class ProjectList(TypedDict):
     projects: list[Project]
     session_groups: NotRequired[list[SessionGroupRecord]]
+
+
+class ProjectDeleteResult(TypedDict):
+    project_id: str
+    deleted_session_ids: list[str]
+    session_count: int
 
 
 class ProjectSessionsMoved(TypedDict):
@@ -3325,13 +3396,6 @@ class ViewRequests(TypedDict):
 
 class SdkInputCreated(TypedDict):
     request_id: str
-
-
-class SdkViewResult(TypedDict):
-    view_id: str
-    is_open: bool
-    events_cursor: int
-    view: ViewLiveView
 
 
 ViewLog: TypeAlias = dict[str, JSONValue]
@@ -5182,7 +5246,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/speech/jobs/:job-id/events": "JobEventPayload",
     "GET /v1/speech/model": "VoiceModel",
     "GET /v1/speech/voices": "SpeechVoices",
-    "GET /v1/state/:owner": "SdkValue",
+    "GET /v1/state/:owner": "SdkStateEntries",
     "GET /v1/state/:owner/:key": "SdkStateEntry",
     "GET /v1/voice/jobs/:job-id": "VoiceJob",
     "GET /v1/voice/jobs/:job-id/events": "JobEventPayload",

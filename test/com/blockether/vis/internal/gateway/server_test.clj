@@ -5264,6 +5264,34 @@
               (expect (= [[:opencode-go :gateway]] @asked))))))))
 
 (defdescribe
+  metrics-and-speech-audio-contract-test
+  (it "serves the declared JSON metrics and the default Prometheus text"
+      (let [json-answer (#'server/metrics-handler {:headers {"accept" "application/json"}})
+            text-answer (#'server/metrics-handler {:headers {}})]
+        (expect (= 200 (:status json-answer)))
+        (expect (document/valid-json? "gateway" "gateway_metrics"
+                                      (wire/parse-json (:body json-answer))))
+        (expect (= "text/plain; version=0.0.4" (get-in text-answer [:headers "Content-Type"])))
+        (expect (str/includes? (:body text-answer) "vis_turns_total"))))
+  (it "returns a typed job when synthesized audio is not ready"
+      (let [job {:id "job-1" :direction "synthesize" :is-done false}]
+        (with-redefs [speech/job (constantly job) speech/job-audio-path (constantly nil)]
+          (let [response (#'speech-api/speech-job-audio-handler
+                           {:path-params {:job-id "job-1"}})
+                body (wire/parse-json (:body response))]
+            (expect (= 425 (:status response)))
+            (expect (= (wire/->wire job) (get-in body ["error" "job"])))
+            (expect (document/valid-json? "gateway" "speech_audio_not_ready" body)))))))
+
+(defdescribe
+  docs-search-index-contract-test
+  (it "serves the search index in the declared JSON shape"
+      (let [response (#'server/docs-handler {:uri "/docs/assets/search.json" :headers {}})]
+        (expect (= 200 (:status response)))
+        (expect (document/valid-json? "gateway" "docs_search_index"
+                                      (wire/parse-json (:body response)))))))
+
+(defdescribe
   delete-project-blast-radius-is-explicit-on-the-wire-test
   (it "delete project blast radius is explicit on the wire"
       ;; The default DELETE only ever scattered members back to project-less, and no
@@ -5308,6 +5336,7 @@
 
               (expect (= 200 (:status response)))
               (expect (= [[pid {:is-recursive true}]] @calls))
+              (expect (document/valid-json? "gateway" "project_delete_result" body))
               (expect (= sids (get body "deleted_session_ids")))
               (expect (= 2 (get body "session_count")))
               (expect (= (str pid) (get body "project_id"))))

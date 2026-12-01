@@ -48,22 +48,23 @@
 
 (def route-table
   "Complete built-in gateway route table, one record per path."
-  (mapv (fn [{:strs [path audience operations]}]
-          {:path path
-           :audience (keyword audience)
-           :operations (into {}
-                             (map (fn [[method operation]]
-                                    [(keyword method)
-                                     (reduce (fn [result field]
-                                               (if-let [value (get operation field)]
-                                                 (-> result (dissoc field)
-                                                     (assoc (keyword (str/replace field "_" "-"))
-                                                       (if (str/includes? value ".json") value (keyword value))))
-                                                 result))
-                                             operation
-                                             ["request" "response" "request_schema"
-                                              "response_schema" "extension" "tag"])]))
-                             operations)})
+  (mapv (fn [{:strs [path audience operations path_parameters]}]
+          (cond-> {:path path
+                   :audience (keyword audience)
+                   :operations (into {}
+                                     (map (fn [[method operation]]
+                                            [(keyword method)
+                                             (reduce (fn [result field]
+                                                       (if-let [value (get operation field)]
+                                                         (-> result (dissoc field)
+                                                             (assoc (keyword (str/replace field "_" "-"))
+                                                               (if (str/includes? value ".json") value (keyword value))))
+                                                         result))
+                                                     operation
+                                                     ["request" "response" "request_schema"
+                                                      "response_schema" "extension" "tag"])]))
+                                     operations)}
+            path_parameters (assoc :path-parameters path_parameters)))
         (get @source "x-vis-routes")))
 
 (def ^:private route-matchers

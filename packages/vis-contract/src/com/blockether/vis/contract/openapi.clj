@@ -1,6 +1,6 @@
 (ns com.blockether.vis.contract.openapi
-  "Renders the gateway payload schemas and HTTP metadata as OpenAPI 3.1.
-   Extension routes remain in their extension-owned contracts."
+  "Renders the built-in gateway routes, their prose and their payload schemas as
+   OpenAPI 3.1. An extension declares its own routes in its own contract."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
@@ -9,7 +9,7 @@
 (def ^:private openapi-version "OpenAPI specification version this document is written to." "3.1.1")
 
 (def ^:private any-schema
-  "The empty schema: this body is JSON, and the contract does not yet say more."
+  "The empty schema. A route with a JSON body names its schema, which replaces this one."
   {})
 
 (def ^:private binary-schema {"type" "string" "format" "binary"})
@@ -48,17 +48,24 @@
                 segment)))
        (str/join "/")))
 
+(def ^:private path-parameter-descriptions
+  "One description for each path parameter name. The same name means the same thing
+   on every route."
+  (delay (get (document/schema-document "gateway") "x-vis-path-parameters")))
+
 (defn- path-parameters
-  [path]
+  "Path parameters of `path`. A route's own `path_parameters` text wins over the shared text."
+  [path own]
   (into []
         (keep (fn [segment]
                 (when-let [n (parameter-name segment)]
                   (array-map "name" n
                              "in" "path"
                              "required" true
-                             "description" (if (= \* (first segment))
-                                             "The rest of the path, slashes included."
-                                             "One path segment.")
+                             "description" (or (get own n)
+                                               (get @path-parameter-descriptions n)
+                                               (throw (ex-info "Undescribed path parameter"
+                                                               {:path path :parameter n})))
                              "schema" text-schema))))
         (str/split path #"/")))
 
@@ -86,10 +93,34 @@
   [names]
   (into (sorted-map) (map (fn [header] [header {"schema" text-schema}])) names))
 
+(def ^:private status-descriptions
+  "The description of a declared status that the route does not describe itself."
+  {"200" "The result of the call."
+   "201" "The new record."
+   "202" "The gateway accepted the work and does it in the background."
+   "204" "The call succeeded and has no body."
+   "101" "The connection is now a WebSocket."
+   "206" "The requested byte range."
+   "304" "The copy that the caller holds is current."
+   "400" "The request is not valid. The body names the reason."
+   "403" "The caller is not permitted to make this call."
+   "404" "The target does not exist."
+   "409" "The call conflicts with the current state."
+   "413" "The body is larger than the limit."
+   "416" "The byte range is outside the content."
+   "425" "The engine is not ready. Try again later."})
+
+(defn- success-status?
+  [status]
+  (contains? #{\1 \2} (first status)))
+
 (defn- responses
   [{:keys [response response-schema] :strs [statuses]}]
-  (let [statuses (or statuses
-                     {(case response :empty "204" :websocket "101" "200") {}})]
+  (let [success (case response :empty "204" :websocket "101" "200")
+        statuses (cond-> (or statuses {})
+                   ;; A route that declares only its failures still answers its success.
+                   (not-any? success-status? (keys statuses))
+                   (assoc success {}))]
     (into (sorted-map
             "4XX" {"$ref" "#/components/responses/error"}
             "5XX" {"$ref" "#/components/responses/error"}
@@ -105,7 +136,10 @@
                                                                         binary-schema)}]))
                                        media)
                                  (response-content transport))]
-                   [status (cond-> {"description" (or description "The result of the call.")}
+                   [status (cond-> {"description" (or description
+                                                      (get status-descriptions status)
+                                                      (throw (ex-info "Undescribed status"
+                                                                      {:status status})))}
                              content
                              (assoc "content" (content-with-schema content schema))
 
@@ -115,9 +149,36 @@
 
 (def ^:private gateway-security [{"bearer" []} {"gateway_secret" []}])
 
+(def ^:private protocol-header
+  {"name" "x-vis-protocol"
+   "in" "header"
+   "required" true
+   "description" "The wire protocol version that the client uses."
+   "schema" {"type" "integer"}})
+
+(def ^:private protocol-parameters
+  (array-map
+    "client_protocol" protocol-header
+    "client_protocol_or_ticket" (assoc protocol-header
+                                   "required" false
+                                   "description" "Send the client wire protocol version unless the request includes a content ticket.")
+    "minimum_gateway_protocol" {"name" "x-vis-min-gateway-protocol"
+                                "in" "header"
+                                "description" "The oldest gateway wire protocol version that the client accepts. The default is the value of x-vis-protocol."
+                                "schema" {"type" "integer"}}))
+
+(defn- protocol-parameter-refs
+  [protocol-exempt security]
+  (when-not (or protocol-exempt (= "content_ticket" security))
+    [{"$ref" (if (= "gateway_or_content_ticket" security)
+               "#/components/parameters/client_protocol_or_ticket"
+               "#/components/parameters/client_protocol")}
+     {"$ref" "#/components/parameters/minimum_gateway_protocol"}]))
+
 (defn- operation
   [method {:keys [path audience]}
-   {:keys [request response request-schema] :strs [parameters body_required request_media protocol_exempt security]
+   {:keys [request response request-schema]
+    :strs [summary description section parameters body_required request_media protocol_exempt security]
     :as declaration}]
   (let [content (if request_media
                   (into (sorted-map)
@@ -126,9 +187,14 @@
                   (request-content request))
         body (when content
                (array-map "required" (not= false body_required)
-                          "content" (content-with-schema content (some-> request-schema name))))]
+                          "content" (content-with-schema content (some-> request-schema name))))
+        protocol-refs (protocol-parameter-refs protocol_exempt security)
+        parameters (into (vec parameters) protocol-refs)]
     (cond-> (array-map "operationId" (operation-id method path)
-                       "tags" [(name audience)]
+                       "summary" summary
+                       "description" description
+                       "tags" [section]
+                       "x-vis-audience" (name audience)
                        "responses" (cond-> (responses declaration)
                                      (not protocol_exempt)
                                      (assoc "426" {"$ref" "#/components/responses/incompatible_protocol"})))
@@ -142,6 +208,9 @@
       (or (= :public audience) (= "public" security))
       (assoc "security" [])
 
+      (= "gateway_optional" security)
+      (assoc "security" (conj gateway-security {}))
+
       (= "content_ticket" security)
       (assoc "security" [{"content_ticket" []}])
 
@@ -152,12 +221,12 @@
       (assoc "security" [{"voice_ticket" []}]))))
 
 (defn- path-item
-  [{:keys [path operations] :as route}]
+  [{:keys [path operations] own-parameters :path-parameters :as route}]
   (let [item (into (sorted-map)
                    (map (fn [[method declaration]]
                           [(name method) (operation method route declaration)]))
                    operations)]
-    (if-let [parameters (seq (path-parameters path))]
+    (if-let [parameters (seq (path-parameters path own-parameters))]
       (assoc item "parameters" (vec parameters))
       item)))
 
@@ -200,6 +269,7 @@
 
 (def ^:private components
   (array-map
+    "parameters" protocol-parameters
     "securitySchemes"
     (array-map
       "bearer"
@@ -208,8 +278,9 @@
         "scheme" "bearer"
         "description"
         (str
-          "Loopback routes do not require a gateway secret. "
-          "Other binds require it outside the public audience. Live voice media requires its own ticket."))
+          "Use the gateway token when authentication is required. "
+          "Non-loopback binds require it. On loopback, the gateway can require it with --require-token. "
+          "Public routes and routes that accept a valid ticket can use their own access rules."))
       "gateway_secret" (array-map
                          "type" "apiKey"
                          "in" "header"
@@ -234,7 +305,7 @@
                           "content" {"application/json"
                                      {"schema" {"$ref" "#/components/schemas/error_response"}}})
                "incompatible_protocol"
-               (array-map "description" "The gateway does not support the caller's protocol."
+               (array-map "description" "Send a compatible Vis protocol version."
                           "content" {"application/json"
                                      {"schema" {"$ref" "#/components/schemas/incompatible_protocol"}}}))))
 
@@ -250,23 +321,23 @@
     (array-map
       "title" "Vis Gateway"
       "version" (str gateway/protocol-version)
-      "summary" "The HTTP surface every Vis client speaks."
+      "summary" "The HTTP API of a Vis gateway."
       "description"
-      (str "Built-in routes only, rendered from the Vis gateway JSON Schema and HTTP metadata.\n\n"
-           "`info.version` is the WIRE PROTOCOL version, which is what a client negotiates: "
-           "a call carries it in `x-vis-protocol"
-           "`, and a gateway that cannot "
-           "serve the caller's protocol answers 426 with its own numbers instead of the "
-           "route's result. The routes that report the gateway's own identity answer any "
-           "protocol, so a client can always read that verdict.\n\n"
-           "Request and response bodies are JSON unless the media type says otherwise. Schema "
-           "references resolve within this document.")
+      (str "Each Vis client, the Python SDK included, uses this API: sessions and their turns, "
+           "events, files, apps, voice, providers, automations and the gateway itself.\n\n"
+           "`info.version` is the wire protocol version. A client sends its own protocol in the "
+           "`x-vis-protocol` header. When the gateway cannot serve that protocol, it answers 426 "
+           "with the protocol numbers that it accepts. The routes that report the identity of "
+           "the gateway answer every protocol, so a client can always read the reason.\n\n"
+           "The response media type tells you how to read the body. "
+           "The `x-vis-audience` of an operation tells who calls it: "
+           "`public` needs no token, `sdk` is the client API and `administration` is local "
+           "lifecycle and metrics.")
       "license" (array-map "name" "MIT"))
     "servers" [(array-map "url" "/" "description" "The gateway that served this document.")]
     "security" gateway-security
-    "tags" [(array-map "name" "public" "description" "Answered without a token.")
-            (array-map "name" "sdk" "description" "The client API.")
-            (array-map "name" "administration" "description" "Local lifecycle and metrics.")]
+    "tags" (mapv (fn [{:strs [name description]}] (array-map "name" name "description" description))
+                 (get (document/schema-document "gateway") "x-vis-route-sections"))
     "x-vis-protocol" (array-map "version" gateway/protocol-version
                                 "minimum_client" gateway/minimum-client-protocol
                                 "minimum_gateway" gateway/minimum-gateway-protocol)

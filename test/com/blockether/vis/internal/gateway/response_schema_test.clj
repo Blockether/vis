@@ -185,6 +185,7 @@
    "provider_presets.presets[]" "Each provider preset adds its own fields."
    "router_fleet.providers[]" "Each provider adds its own fields to its router entry."
    "bus_signal.data" "Signal data uses the JSON shape that its publisher supplies."
+   "sdk_state_entries.value" "Each key of the owner maps to its stored JSON value."
    "sdk_state_entry.value" "State values use the JSON shape that the caller supplies."
    "sdk_value.value" "State values use the JSON shape that the caller supplies."
    "session_artifacts.artifacts[]" "Each tool writes its own artifact fields."

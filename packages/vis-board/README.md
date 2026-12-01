@@ -1,10 +1,9 @@
 # Board
 
-Board is a global app. It shows the issues of all your projects on one board.
-In the Companion app, open **Board** from its icon in the header, between Search
-and Settings. In the TUI, open it from the `C-x b o` apps list. Select a project in the filters to show only its issues. Select an
-issue to read it and change it. Move issues within a column or to a different
-column. Use the search and filter controls to show only the issues that you need.
+Track issues from all your projects on one board. In the Companion app, open
+**Board** from the header. In the TUI, open it from the `C-x b o` apps list.
+Filter by project to see its issues. Select an issue to edit it or move it to a
+different column.
 
 Each issue goes through the SDLC flow in six columns:
 
@@ -50,18 +49,36 @@ new request to the same session. A move to **Done** closes the GitHub or Linear
 issue. A tool call of an agent does not start an issue. A move in the Board
 app does.
 
-## Use the tools
+## Install
 
-Use `board.list_issues`, `board.create_issue`, `board.change_issue`,
+Use Vis 0.8.0 or later and Python 3.12 or later. Review the source, then run this command from the Vis checkout. Reload Vis.
+
+```bash
+vis-agent extension install ./packages/vis-board --global --trust
+```
+
+## Use in `py3`
+
+In `py3`, use `board.list_issues`, `board.create_issue`, `board.change_issue`,
 `board.move_issue` and `board.delete_issue` in a session. The tools change the
 board of the project folder of the session. A session in a linked git worktree
 changes the board of the main worktree. For example:
 
 ```python
-issue = board.create_issue("Check the build", values={"labels": ["build"]})
-board.move_issue(issue["key"], "implementing", 0)
+issue = await board.create_issue("Check the build", values={"labels": ["build"]})
+await board.move_issue(issue["key"], "implementing", 0)
 ```
 
 The column IDs are `backlog`, `review`, `ready`, `implementing`, `verification`
 and `done`. An issue key is unique in its project and stays the same when the
 issue moves.
+
+## From your code
+
+In a synchronous Vis extension callback, search the session's project board:
+
+```python
+from blockether import vis
+
+issues = vis.tools.board.list_issues(query="build")
+```

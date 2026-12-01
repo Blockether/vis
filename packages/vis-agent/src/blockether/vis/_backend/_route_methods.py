@@ -652,18 +652,19 @@ class Routes:
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
-    ) -> _Exchange[None]:
-        """DELETE /v1/projects/:pid — empty response."""
-        (
-            yield _request(
-                "DELETE",
-                "/v1/projects/:pid",
-                path={"pid": project_id},
-                query=query,
-                timeout=timeout,
-            )
+    ) -> _Exchange[_types.ProjectDeleteResult | None]:
+        """DELETE /v1/projects/:pid — return deleted IDs for a recursive delete."""
+        recursive = query.get("is_recursive")
+        if isinstance(recursive, bool):
+            query = {**query, "is_recursive": "true" if recursive else "false"}
+        response = yield _request(
+            "DELETE",
+            "/v1/projects/:pid",
+            path={"pid": project_id},
+            query=query,
+            timeout=timeout,
         )
-        return None
+        return None if response.status == 204 else response.json()
 
     @_sync_route
     def get_project(
@@ -2355,8 +2356,8 @@ class Routes:
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
         body: JSONValue = None,
-    ) -> _Exchange[_types.AppDoorAnswer]:
-        """POST /v1/apps — json response."""
+    ) -> _Exchange[_types.AppDoorAnswer | _types.SdkViewResult]:
+        """POST /v1/apps — answer an envelope or open a producer view."""
         response = yield _request(
             "POST", "/v1/apps", path={}, query=query, timeout=timeout, body=body
         )

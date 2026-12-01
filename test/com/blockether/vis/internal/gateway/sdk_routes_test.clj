@@ -110,7 +110,10 @@
             (expect (= [200 {"value" nil}] (a :post "/v1/state/alpha/actions/pop" {"key" "null" "default" 1})))
             (expect (= [200 {"value" {}}] (b :get "/v1/state/beta" nil)))
             (expect (= [200 {"value" nil}] (a :post "/v1/state/alpha/actions/update" {"values" {"next" true}})))
-            (expect (= [200 {"value" {"key" {"fun-name" 42} "next" true}}] (a :get "/v1/state/alpha" nil)))
+            (let [[status body] (a :get "/v1/state/alpha" nil)]
+              (expect (= 200 status))
+              (expect (= {"value" {"key" {"fun-name" 42} "next" true}} body))
+              (expect (document/valid-json? "gateway" "sdk_state_entries" body)))
             (expect (= [200 {"value" true}] (a :post "/v1/state/alpha/actions/pop" {"key" "next"})))
             (expect (= [200 {"value" nil}] (a :delete "/v1/state/alpha/key" nil)))
             (expect (= [200 {"value" nil}] (a :post "/v1/state/alpha/actions/clear" {})))

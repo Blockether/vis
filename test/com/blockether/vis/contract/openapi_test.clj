@@ -133,7 +133,6 @@
         (let [operation (get-in @encoded ["paths" path "get"])]
           (expect (= security (get operation "security")))
           (expect (contains? (get operation "responses") "426"))))
-      (expect (nil? (get-in @encoded ["paths" "/readyz" "get" "security"])))
       (expect (= [] (get-in @encoded ["paths" "/v1/web/brand" "get" "security"])))
       (expect (nil? (get-in @encoded ["paths" "/v1/web/brand" "put" "security"]))))
   (it "validates reset credit bodies by the account and idempotency key limits"
@@ -180,9 +179,42 @@
   (it "requires a one-use ticket for media instead of inherited bearer authentication"
       (let [operation (get-in @encoded ["paths" "/v1/sessions/{sid}/voice/live/{vid}/media" "get"])]
         (expect (= [{"voice_ticket" []}] (get operation "security")))
-        (expect (= #{"101" "4XX" "5XX" "default"} (set (keys (get operation "responses")))))
+        (expect (= #{"101" "401" "4XX" "5XX" "default"}
+                   (set (keys (get operation "responses")))))
+        (doseq [shape ["client_control" "server_event" "frame_header"]]
+          (expect (some? (get-in @encoded ["components" "schemas" "schema.voice" "$defs" shape]))))
         (expect (= "Sec-WebSocket-Protocol"
                    (get-in @encoded ["components" "securitySchemes" "voice_ticket" "name"])))))
+  (it "declares protocol headers on the operations checked by the gateway"
+      (let [paths (get @encoded "paths")
+            headers (get-in @encoded ["components" "parameters"])
+            refs (fn [path method]
+                   (into #{} (keep #(get % "$ref")) (get-in paths [path method "parameters"])))]
+        (expect (= {"name" "x-vis-protocol" "in" "header" "required" true}
+                   (select-keys (get headers "client_protocol") ["name" "in" "required"])))
+        (expect (= "x-vis-min-gateway-protocol" (get-in headers ["minimum_gateway_protocol" "name"])))
+        (expect (not (get-in headers ["minimum_gateway_protocol" "required"])))
+        (expect (= #{"#/components/parameters/client_protocol"
+                     "#/components/parameters/minimum_gateway_protocol"}
+                   (refs "/v1/sessions/{sid}/turns" "post")))
+        (expect (= false (get-in headers ["client_protocol_or_ticket" "required"])))
+        (expect (contains? (refs "/v1/sessions/{sid}/iterations/{iid}/attachments/{idx}" "get")
+                           "#/components/parameters/client_protocol_or_ticket"))
+        (doseq [[path method] [["/healthz" "get"] ["/readyz" "get"] ["/docs/{path}" "get"]
+                               ["/v1/sessions/{sid}/voice/live/{vid}/media" "get"]
+                               ["/v1/hooks/{automation-id}" "post"]]]
+          (expect (empty? (refs path method)) path)
+          (expect (nil? (get-in paths [path method "responses" "426"])) path))
+        (expect (empty? (refs "/v1/sessions/{sid}/fs/file/content" "get")))))
+  (it "documents the health probes and their token comparison"
+      (let [paths (get @encoded "paths")]
+        (expect (= [] (get-in paths ["/healthz" "get" "security"])))
+        (expect (= [{"bearer" []} {"gateway_secret" []} {}]
+                   (get-in paths ["/readyz" "get" "security"])))
+        (doseq [path ["/healthz" "/readyz"]]
+          (let [[header] (get-in paths [path "get" "parameters"])]
+            (expect (= "X-Vis-Gateway-Secret" (get header "name")))
+            (expect (not (get header "required")))))))
   (it "gates every audience but the public one"
       (expect (= [{"bearer" []} {"gateway_secret" []}] (get @encoded "security")))
       (expect (= [] (get-in @encoded ["paths" "/healthz" "get" "security"])))
@@ -191,9 +223,74 @@
       (expect (= "x-vis-gateway-secret"
                  (get-in @encoded ["components" "securitySchemes" "gateway_secret" "name"])))
       (expect (= (set (map (comp name :audience) contract/route-table))
-                 (set (mapcat (fn [[_ _ operation]]
-                                (get operation "tags"))
-                              (operations @encoded))))))
+                 (set (map (fn [[_ _ operation]]
+                             (get operation "x-vis-audience"))
+                           (operations @encoded))))))
+  (it "answers a success status on every operation"
+      ;; Regression: a route that declared only its failures had no success response,
+      ;; so a generated client treated each answer of 34 operations as an error.
+      (doseq [[path method operation] (operations @encoded)]
+        (expect (some #(re-matches #"[12]\d\d" %) (keys (get operation "responses")))
+                (str method " " path))))
+  (it "describes every operation, parameter and response for a client generator"
+      (let [sections (set (map #(get % "name") (get @encoded "tags")))]
+        (expect (= (count sections) (count (get @encoded "tags"))))
+        (doseq [[path method operation] (operations @encoded)
+                :let [where (str method " " path)]]
+          (expect (re-matches #"[A-Z][^.\n]{2,59}" (str (get operation "summary"))) where)
+          (expect (not (str/blank? (get operation "description"))) where)
+          (expect (= 1 (count (get operation "tags"))) where)
+          (expect (contains? sections (first (get operation "tags"))) where)
+          (doseq [parameter (concat (get operation "parameters")
+                                    (get-in @encoded ["paths" path "parameters"]))
+                  :let [parameter (if-let [ref (get parameter "$ref")]
+                                    (get-in @encoded ["components" "parameters" (last (str/split ref #"/"))])
+                                    parameter)]]
+            (expect (not (str/blank? (get parameter "description")))
+                    (str where " " (get parameter "name"))))
+          (doseq [[status response] (get operation "responses")
+                  :when (not (contains? response "$ref"))]
+            (expect (not (str/blank? (get response "description"))) (str where " " status))))
+        (let [summaries (map (fn [[_ _ operation]] (get operation "summary")) (operations @encoded))]
+          (expect (= (count summaries) (count (set summaries)))))
+        (expect (every? sections
+                        (mapcat (fn [[_ _ operation]] (get operation "tags")) (operations @encoded))))))
+  (it "exposes alternate success bodies and the documentation redirect"
+      (let [paths (get @encoded "paths")
+            responses (get-in paths ["/v1/projects/{pid}" "delete" "responses"])]
+        (expect (nil? (get-in responses ["204" "content"])))
+        (doseq [[path method status shape]
+                [["/v1/projects/{pid}" "delete" "200" "project_delete_result"]
+                 ["/v1/apps" "post" "200" "app_door_answer"]
+                 ["/v1/apps" "post" "201" "sdk_view_result"]
+                 ["/docs/{path}" "get" "200" "docs_search_index"]]]
+          (expect (= (str "#/components/schemas/" shape)
+                     (get-in paths [path method "responses" status "content"
+                                    "application/json" "schema" "$ref"]))))
+        (expect (some? (get-in paths ["/docs/{path}" "get" "responses" "301" "headers"
+                                     "Location"])))))
+  (it "describes the decision digest and the speech size refusal"
+      (let [paths (get @encoded "paths")
+            upload (get-in paths ["/v1/decisions/models" "post"])
+            digest (some #(when (= "X-Content-SHA256" (get % "name")) %) (get upload "parameters"))]
+        (expect (= "header" (get digest "in")))
+        (expect (= true (get digest "required")))
+        (doseq [path ["/v1/speech" "/v1/sessions/{sid}/speech"]]
+          (expect (= "#/components/schemas/error_response"
+                     (get-in paths [path "post" "responses" "413" "content"
+                                    "application/json" "schema" "$ref"]))))))
+  (it "types the JSON metrics and the speech audio refusal"
+      (let [paths (get @encoded "paths")]
+        (expect (= "#/components/schemas/gateway_metrics"
+                   (get-in paths ["/metrics" "get" "responses" "200" "content"
+                                  "application/json" "schema" "$ref"])))
+        (doseq [path ["/v1/speech/jobs/{job-id}/audio"
+                      "/v1/sessions/{sid}/speech/jobs/{job-id}/audio"]]
+          (let [responses (get-in paths [path "get" "responses"])]
+            (expect (= #{"Content-Length" "Cache-Control"}
+                       (set (keys (get-in responses ["200" "headers"])))))
+            (expect (= "#/components/schemas/speech_audio_not_ready"
+                       (get-in responses ["425" "content" "application/json" "schema" "$ref"])))))))
   (it "answers the error envelope the contract declares"
       (let [schema (get-in @encoded ["components" "schemas" "error_response"])]
         (expect (= ["error"] (get schema "required")))

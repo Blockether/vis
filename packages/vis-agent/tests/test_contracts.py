@@ -575,6 +575,9 @@ def render_types(gateway, documents):
             if "response_schema" in operation:
                 name = renderer.named(operation["response_schema"])
                 routes[f"{method.upper()} {route['path']}"] = name
+            for status, variant in operation.get("statuses", {}).items():
+                if status.startswith("2") and "schema" in variant:
+                    renderer.named(variant["schema"])
     renderer.named("client_call_result")
     head = (
         '"""Generated gateway wire types. Do not edit.\n\n'
@@ -788,10 +791,24 @@ def test_sdk_route_answers_follow_the_wire_contract():
             continue
         annotation = inspect.signature(method).return_annotation
         expected = "_types." + responses[key]
-        if any(
-            "media" in variant for variant in declaration.get("statuses", {}).values()
-        ):
+        variants = declaration.get("statuses", {})
+        if any("media" in variant for variant in variants.values()):
             expected = "_client.Response | " + expected
+        primary = declaration["response_schema"]
+        definition = _contracts.schema("gateway")["$defs"].get(primary, {})
+        covered = {primary} | {
+            branch["$ref"].removeprefix("#/$defs/")
+            for branch in definition.get("oneOf", [])
+            if branch.get("$ref", "").startswith("#/$defs/")
+        }
+        schemas = dict.fromkeys(
+            variant["schema"]
+            for status, variant in sorted(variants.items())
+            if status.startswith("2")
+            and "schema" in variant
+            and variant["schema"] not in covered
+        )
+        expected += "".join(" | _types." + _camel(shape) for shape in schemas)
         assert annotation == expected, key
 
 
@@ -813,6 +830,37 @@ def test_speech_route_decodes_only_a_job_as_json(route, args):
         audio = speak(*args, body={"text": "Short"})
         assert isinstance(audio, Response) and audio.content == b"RIFF"
         assert speak(*args, body={"text": "Long"}) == {"status": "running"}
+
+
+def test_delete_project_decodes_only_the_recursive_answer():
+    result = {"project_id": "p", "deleted_session_ids": ["s"], "session_count": 1}
+
+    def respond(method, path, body):
+        if answer := compatible(method, path, body):
+            return answer
+        assert method == "DELETE"
+        if path == "/v1/projects/p?is_recursive=true":
+            return 200, result
+        assert path == "/v1/projects/p"
+        return 204, b"", "application/json"
+
+    async def delete_async(url):
+        async with AsyncClient.gateway(url) as client:
+            assert await client.routes.delete_project("p") is None
+            assert (
+                await client.routes.delete_project("p", query={"is_recursive": True})
+                == result
+            )
+
+    _contracts.validate("gateway", "project_delete_result", result)
+    with endpoint(respond) as (url, _):
+        with Client.gateway(url) as client:
+            assert client.routes.delete_project("p") is None
+            assert (
+                client.routes.delete_project("p", query={"is_recursive": "true"})
+                == result
+            )
+        asyncio.run(delete_async(url))
 
 
 def test_session_create_sends_gateway_project_options():
