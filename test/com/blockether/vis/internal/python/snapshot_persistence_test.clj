@@ -6,6 +6,7 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.test-temp :as temp]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
@@ -141,7 +142,7 @@
 
   (it "reports failed snapshot copy instead of treating the fork as ready"
       (save! "copy-origin" "old")
-      (let [out (with-redefs-fn {#'env/link-file! (fn [& _] (throw (java.io.IOException. "Copy failed")))}
+      (let [out (with-redefs-fn {#'checkpoint/link-file! (fn [& _] (throw (java.io.IOException. "Copy failed")))}
                   #(try (env/fork-session-defs! "copy-origin" "copy-dest" [["turn" "copy"]] false)
                         (catch Exception _ :failed)))]
         (expect (= :failed out))))
