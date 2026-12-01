@@ -2419,8 +2419,9 @@ export function CloseButton({
   /** This close action ends a compact row rather than a title band. */
   isStandalone?: boolean;
 }) {
+  // The leading chevron is the mark of the way to the parent session (`SessionHeader`).
   const mark = isLeading ? (
-    <ChevronIcon back className="size-4" />
+    <ChevronIcon back className="size-6" />
   ) : (
     <CloseIcon className={isStandalone ? 'size-2.5' : undefined} />
   );
