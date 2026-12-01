@@ -7,9 +7,11 @@
    watcher forever. The pid-liveness gate is what tells the two apart."
   (:require [clojure.string :as str]
             [com.blockether.vis.test-temp :as test-temp]
+            [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.internal.gateway.journal :as journal]
+            [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.contract.wire :as wire]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [lazytest.core :refer [around-each defdescribe expect it]]))
 
 (defn- with-temp-journal
   "Run `f` with the bus journal dir redirected to a throwaway temp dir and the
@@ -186,34 +188,23 @@
 
 ;; An app frame skips the journal. A restart that seeded only from the journal
 ;; numbered below a client's cursor, and the client dropped the next turn.
-(defdescribe
-  unjournaled-seq-floor-test
-  (it "keeps a restart above the seq of an event that skipped the journal"
-      (with-temp-journal (fn [_capture write!]
-                           (reset! (var-get #'journal/floors) {})
-                           (write! "sid-floor" [(turn-started "prod-A" 1 "sid-floor" "T-f")])
-                           (journal/note-unjournaled! "sid-floor" 900)
-                           ;; A durable event waits for the FIFO writer, so the floor is on disk.
-                           (journal/publish! "sid-floor" {"type" "session.title_updated" "seq" 901})
-                           ;; A restart forgets the floors of this process; the file keeps them.
-                           (reset! (var-get #'journal/floors) {})
-                           (expect (< 901 (journal/journal-high-water-seq "sid-floor"))))))
-  (it "writes no floor for a frame that the last floor already covers"
-      (with-temp-journal (fn [_capture _write!]
-                           (reset! (var-get #'journal/floors) {})
-                           (journal/note-unjournaled! "sid-floor-2" 10)
-                           (journal/publish! "sid-floor-2" {"type" "session.title_updated" "seq" 11})
-                           (let [f
-                                 (#'journal/floor-file "sid-floor-2")
-
-                                 floor
-                                 (slurp f)]
-
-                             (.delete ^java.io.File f)
-                             (journal/note-unjournaled! "sid-floor-2" 12)
-                             (journal/publish! "sid-floor-2" {"type" "session.title_updated" "seq" 13})
-                             (expect (not (.exists ^java.io.File f)))
-                             (expect (< 13 (parse-long floor))))))))
+(defdescribe journal-seq-floor-test
+  (it "uses disjoint ranges for live processes and for a restart"
+      (with-temp-journal
+        (fn [_ write!]
+          (let [sid "sid-floor"
+                a (atom {})
+                b (atom {})]
+            (write! sid [(turn-started "peer" dead-pid sid "T1")])
+            (let [first-a (with-redefs-fn {#'journal/floors a}
+                            #(journal/next-seq! sid (journal/journal-high-water-seq sid)))
+                  first-b (with-redefs-fn {#'journal/floors b}
+                            #(journal/next-seq! sid (journal/journal-high-water-seq sid)))
+                  second-a (with-redefs-fn {#'journal/floors a} #(journal/next-seq! sid first-a))]
+              (expect (= 6 first-a))
+              (expect (= (inc first-a) second-a))
+              (expect (< second-a first-b))
+              (expect (< first-b (journal/journal-high-water-seq sid)))))))))
 
 (defdescribe
   tail-cursor-race-test
@@ -417,6 +408,120 @@
             (reset! capture [])
             (#'journal/drain-file! sid f)
             (expect (= ["IMPORTANT"] (mapv #(get % "text") @capture))))))))
+
+(def ^:private journal-without-tailer
+  (around-each [f]
+    (with-redefs-fn {#'journal/relevant-sids-fn (atom (constantly []))
+                    #'journal/start! (constantly nil)}
+      f)))
+
+(defn- write-as-peer!
+  [sid event opts]
+  (with-redefs [journal/producer-id (constantly "peer")
+                journal/producer-pid (constantly dead-pid)
+                journal/skip-own-bytes! (constantly nil)]
+    (#'journal/write-event! sid event opts)))
+
+(defdescribe journal-model-regressions
+  {:context [journal-without-tailer]}
+  (it "delivers a different turn started in an equal-length rewrite"
+      (with-temp-journal
+        (fn [capture write!]
+          (let [sid "equal-turn-start"
+                f (#'journal/session-file sid)]
+            (write! sid [(turn-started "peer" dead-pid sid "T1")])
+            (#'journal/drain-file! sid f)
+            (let [len (.length f)]
+              (write! sid [(turn-started "peer" dead-pid sid "T2")])
+              (expect (= len (.length f)))
+              (#'journal/drain-file! sid f)
+              (expect (= ["T1" "T2"] (mapv #(get % "turn_id") @capture))))))))
+  (it "does not reuse a delivered cursor for a recovered terminal"
+      (with-temp-journal
+        (fn [_ write!]
+          (let [sid "reconnect-after-reap"
+                restarted (atom {})
+                requested (atom nil)
+                page (atom nil)]
+            (write! sid [(assoc (turn-started "peer" dead-pid sid "T1") :seq 1)])
+            (with-redefs-fn {#'state/registry (atom {sid {:next-seq 1}})
+                             #'journal/floors (atom {})
+                             #'state/fan-out!
+                             (fn [_ event]
+                               (when (= "notification" (get event "type"))
+                                 (reset! requested (get event "seq"))
+                                 ;; Start the reader at the first possible disconnect: the
+                                 ;; producer has delivered the cursor, but has not queued anything.
+                                 (with-redefs-fn {#'state/registry restarted
+                                                  #'journal/floors (atom {})
+                                                  #'journal/deliver-fn (atom state/ingest-mirrored-event!)}
+                                   (fn []
+                                     (try (#'state/ensure-session-entry! sid)
+                                          (journal/hydrate! sid)
+                                          (reset! page (state/events-page sid @requested :full))
+                                          (finally (#'state/drop-session! sid)))))))}
+              #(state/append-event! sid "notification" {:text "Local" :level "info" :scope "session"}
+                                    {:store? false :mirror? false}))
+            (expect (some? @requested))
+            (let [{:keys [cursor events]} @page]
+              (expect (and (> (long cursor) (long @requested))
+                           (= ["event.elided" "replay_unavailable"]
+                              (mapv (first events) ["type" "reason"])))))))))
+  (it "repairs the torn suffix before confirming the recovered terminal"
+      (with-temp-journal
+        (fn [_ write!]
+          (let [sid "torn-terminal"
+                f (#'journal/session-file sid)
+                publish! journal/publish!
+                confirmed? (atom nil)]
+            (write! sid [(turn-started "peer" dead-pid sid "T1")])
+            (spit f "{\"type\":\"turn.completed\"," :append true)
+            (with-redefs [journal/publish! (fn [sid event opts]
+                                            (reset! confirmed? (publish! sid event opts)))]
+              (journal/hydrate! sid))
+            (expect (true? @confirmed?))
+            (let [terminal (wire/parse-json (last (str/split-lines (slurp f))))]
+              (expect (= ["turn.failed" "T1" "interrupted"]
+                         (mapv #(get terminal %) ["type" "turn_id" "status"])))
+              (event-check/check! "turn.failed" terminal))))))
+  (it "delivers a terminal when size rotation leaves the old offset at EOF"
+      (with-temp-journal
+        (fn [capture _]
+          (let [sid "equal-size-rotation"
+                f (#'journal/session-file sid)
+                event {"session_id" sid "turn_id" "T1" "schema" 1}
+                start (assoc event "seq" 1 "type" "turn.started")
+                first-delta (assoc event "seq" 2 "type" "content.delta" "text" "x")
+                large-delta (assoc first-delta "seq" 3 "text" (apply str (repeat (* 17 1024 1024) "x")))
+                terminal (assoc event "seq" 4 "type" "turn.completed" "text" "")]
+            (expect (true? (write-as-peer! sid start {:store? true :truncate? true})))
+            (expect (true? (write-as-peer! sid first-delta {:store? true})))
+            (#'journal/drain-file! sid f)
+            (let [len (.length f)]
+              (expect (true? (write-as-peer! sid large-delta {:store? true})))
+              (expect (true? (write-as-peer! sid terminal {:store? true})))
+              (expect (= len (.length f)))
+              (#'journal/drain-file! sid f)
+              (expect (some #(= "turn.completed" (get % "type")) @capture)))))))
+  (it "does not deliver the retained turn start twice after a shorter size rotation"
+      (with-temp-journal
+        (fn [capture _]
+          (let [sid "shorter-size-rotation"
+                f (#'journal/session-file sid)
+                event {"session_id" sid "turn_id" "T1" "schema" 1}
+                start (assoc event "seq" 1 "type" "turn.started")
+                delta (assoc event "seq" 2 "type" "content.delta"
+                             "text" (apply str (repeat (* 17 1024 1024) "x")))
+                terminal (assoc event "seq" 3 "type" "turn.completed")]
+            (expect (true? (write-as-peer! sid start {:store? true :truncate? true})))
+            (expect (true? (write-as-peer! sid delta {:store? true})))
+            (#'journal/drain-file! sid f)
+            (let [len (.length f)]
+              (expect (true? (write-as-peer! sid terminal {:store? true})))
+              (expect (< (.length f) len))
+              (#'journal/drain-file! sid f)
+              (expect (= ["turn.started" "content.delta" "turn.completed"]
+                         (mapv #(get % "type") @capture)))))))))
 
 (defdescribe
   closed-session-test

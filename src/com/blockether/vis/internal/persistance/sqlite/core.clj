@@ -6515,7 +6515,8 @@
    its end, so a task that never started adds nothing. A status that ends a task ends it now when
    the change gives no end time: a cancelled task stops at its cancel. A change with its own
    `:worked_ms` restores a row as given. A change of when the agent worked also stores the clocks
-   of its teams (`refresh-teams!`)."
+   of its teams (`refresh-teams!`). `:budget-attempt` limits the write to the same exhausted
+   attempt and status."
   [db sid changes]
   (let [end
         (when-not (contains? changes :worked_ms)
@@ -6526,6 +6527,7 @@
 
         file-change? (contains? changes :files)
         files (:files changes)
+        budget-attempt (:budget-attempt changes)
 
         changes
         (cond-> (select-keys changes
@@ -6554,7 +6556,10 @@
       (sqlite-write-tx!
         db
         (fn [tx-info]
-          (let [where [:= :session_id (str sid)]
+          (let [where (cond-> [:and [:= :session_id (str sid)]]
+                        budget-attempt
+                        (into (cons [:>= :iterations_used :iteration_budget]
+                                    (map (fn [[k v]] [:= k v]) budget-attempt))))
                 changes (if file-change?
                           (let [old (-> (query-one! tx-info {:select [:files]
                                                             :from :session_agent :where where})
@@ -6948,9 +6953,16 @@
 
    Optional `:prompt-cache-fork` takes the source's prefix checkpoint and the last
    copied turn position, and returns the fork's checkpoint or nil. Without it, the
-   fork has no checkpoint."
-  [db-info session-id {:keys [title workspace-id through-turn-id agent prompt-cache-fork]}]
-  (when-not workspace-id
+   fork has no checkpoint.
+
+   Instead of `:workspace-id`, `:create-workspace-id!` can create it inside the
+   write transaction. Optional `:before-commit!` receives that transaction, the
+   fork ID, the source and destination turn ID pairs, and a whole-fork flag.
+   If it throws, SQLite rolls back the fork and its new workspace. A SQLite
+   retry can call it again with a different fork ID."
+  [db-info session-id {:keys [title workspace-id create-workspace-id! through-turn-id
+                             agent prompt-cache-fork before-commit!]}]
+  (when-not (or workspace-id create-workspace-id!)
     (throw (ex-info "db-fork-session-at-turn! requires :workspace-id (1:1 invariant)"
                     {:type :persistance/missing-workspace-id})))
   (when-not through-turn-id
@@ -7018,7 +7030,13 @@
                   (when (= (count cut) (:position (peek cut)))
                     (some-> prompt-cache-state
                             (prompt-cache-fork (count cut))
-                            ->blob))]
+                            ->blob))
+
+                  workspace-id
+                  (or workspace-id (create-workspace-id! tx-info))
+
+                  remap
+                  (when before-commit! (volatile! []))]
 
               ;; A task that waits for others is not active yet.
               (when (and agent
@@ -7076,16 +7094,17 @@
                           {:insert-into table :values (mapv #(assoc % owner new-soul-id) rows)}))
               ;; Deep-copy each source turn into the fork's root state. A child gets the handoff.
               (doseq [[idx turn] (map-indexed vector (when-not agent cut))]
-                (insert-turn-copy! tx-info
-                                   (turn-copy-rows tx-info (:id turn))
-                                   new-state-id
-                                   (inc (long idx))
-                                   {:now now
-                                    ;; The fork notice tells people and the next turn that a
-                                    ;; fork, not a cancel, ended the copy.
-                                    :notice #(content/fork-notice (str % ":forked"))
-                                    :copy-histories!
-                                    #(fork-activity-histories! tx-info new-soul-id %)}))
+                (let [source-id (:id turn)
+                      copied-id (insert-turn-copy! tx-info
+                                                   (turn-copy-rows tx-info source-id)
+                                                   new-state-id
+                                                   (inc (long idx))
+                                                   {:now now
+                                                    ;; The notice names what ended the copy.
+                                                    :notice #(content/fork-notice (str % ":forked"))
+                                                    :copy-histories!
+                                                    #(fork-activity-histories! tx-info new-soul-id %)})]
+                  (when remap (vswap! remap conj [(str source-id) copied-id]))))
               (when agent
                 (execute! tx-info
                           {:insert-into :session_agent
@@ -7114,6 +7133,8 @@
                                                      ->json)
                                       :created_at now)]})
                 (refresh-teams! tx-info (:leader_id agent)))
+              (when before-commit!
+                (before-commit! tx-info new-soul-id @remap (= through-s (str (:id (peek turns))))))
               ;; Return the fork's soul, never a state id.
               new-soul-id)))))))
 
@@ -8965,6 +8986,44 @@
                                          [:in :state ["pending" "delivered" "interrupted"]]
                                          [:raw (str "EXISTS (SELECT 1 " council-task-outcome ")")]]}))))
 
+(defn db-task-reserve!
+  "Allocate a Task number and store its public start row in one transaction."
+  [db sid owner minimum row-for]
+  (when (ds db)
+    (sqlite-write-tx!
+      db
+      (fn [tx]
+        (when-let [number (:host_task_number
+                            (query-one! tx {:update :session_soul
+                                            :set {:host_task_number [:max [:+ :host_task_number 1] minimum]}
+                                            :where [:= :id sid]
+                                            :returning [:host_task_number]}))]
+          (let [row (row-for number)]
+            (execute! tx {:insert-into :host_task_intent
+                          :values [(merge owner {:session_id sid :task_id (:id row) :payload (->blob row)})]})
+            number))))))
+
+(defn db-task-stage-end!
+  [db sid row]
+  (execute! db {:update :host_task_intent
+                :set {:ended 1 :payload (->blob row)}
+                :where [:and [:= :session_id sid] [:= :task_id (:id row)]]})
+  nil)
+
+(defn db-task-published!
+  [db sid id ended?]
+  (let [where [:and [:= :session_id sid] [:= :task_id id]]]
+    (execute! db (if ended?
+                   {:delete-from :host_task_intent :where where}
+                   {:update :host_task_intent :set {:started 1} :where where})))
+  nil)
+
+(defn db-task-intents
+  [db]
+  (when (ds db)
+    (mapv #(update % :payload <-blob)
+          (query! db {:select [:*] :from :host_task_intent :order-by [:session_id :rowid]}))))
+
 (defn- activity-record
   [aid row]
   {:history_id aid
@@ -8978,7 +9037,7 @@
   "Persist one admitted lifecycle edge without retaining the history in heap."
   [db sid aid raw-event]
   (let [event
-        (activity-event/checked raw-event)
+        (activity-event/checked (dissoc raw-event :history-owner))
 
         aid
         (str aid)
@@ -9012,10 +9071,11 @@
           (when-not history
             (execute! tx
                       {:insert-into :activity_history
-                       :values [{:id aid
-                                 :session_soul_id sid
-                                 :revision 0
-                                 :metadata (->blob (dissoc activity/empty-state :rows))}]}))
+                       :values [(merge {:id aid
+                                        :session_soul_id sid
+                                        :revision 0
+                                        :metadata (->blob (dissoc activity/empty-state :rows))}
+                                       (select-keys (:history-owner raw-event) [:owner_pid :owner_started_at]))]}))
           (let [metadata
                 (or (<-blob (:metadata history)) (dissoc activity/empty-state :rows))
 
@@ -9090,6 +9150,18 @@
                                    :revision (inc (long (:revision history)))}
                              :where [:= :id aid]}))
                 settled))))))))
+
+(defn db-activity-running-owners
+  "Read only histories with a known process owner and an invocation to settle."
+  [db]
+  (when (ds db)
+    (query! db {:select [:h.id :h.owner_pid :h.owner_started_at]
+                :from [[:activity_history :h]]
+                :where [:and [:<> :h.owner_pid nil]
+                        [:exists {:select [:i.id]
+                                  :from [[:activity_invocation :i]]
+                                  :where [:and [:= :i.history_id :h.id]
+                                          [:= :i.state "running"]]}]]})))
 
 (defn db-activity-page
   "A session-authorized, keyset page of complete records. Search never clips retention."

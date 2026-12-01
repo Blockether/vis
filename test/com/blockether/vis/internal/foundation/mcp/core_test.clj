@@ -1942,3 +1942,199 @@
                           (expect (= 3 @connects))))
                       (finally (reset! (var-get #'mcp/auth-backoff) {})
                                (reset! (var-get #'mcp/servers-cache) {:hash ::none :value {}}))))))
+
+(defn- with-test-pools
+  [f]
+  (let [pool
+        (atom {})
+
+        session-pool
+        (atom (with-meta {} {:fixture true}))
+
+        session-specs
+        (atom {})
+
+        closed
+        (atom [])]
+
+    (with-redefs-fn {#'mcp/conns pool
+                     #'mcp/session-conns session-pool
+                     #'mcp/session-specs session-specs
+                     #'mcp/local-session-specs (constantly {})
+                     #'mcp/killed (atom #{})
+                     #'mcp/auth-backoff (atom {})
+                     #'mcp/connect-failures (atom {})
+                     #'mcp/reconcile-async! (constantly nil)
+                     #'client/connect (constantly ::new)
+                     #'client/list-tools (constantly [])
+                     #'client/alive? (constantly true)
+                     #'client/close #(swap! closed conj %)}
+      #(f pool session-pool session-specs closed))))
+
+(def ^:private old-test-spec {:transport :stdio :command "old"})
+
+(def ^:private new-test-spec {:transport :stdio :command "new"})
+
+(defn- ensure-test-server!
+  [pool spec]
+  (#'mcp/ensure-in-pool! pool "fixture" "fixture" spec (constantly true)))
+
+(defn- with-replacement-at-liveness-check
+  [pool run]
+  (let [first-check? (atom true)]
+    (reset! pool {"fixture" {:conn ::old :spec old-test-spec}})
+    (with-redefs-fn {#'mcp/configured-servers (constantly {"fixture" old-test-spec})
+                     #'client/alive? (fn [conn]
+                                       (if (= ::old conn)
+                                         (do (when (compare-and-set! first-check? true false)
+                                               (ensure-test-server! pool old-test-spec))
+                                             false)
+                                         true))}
+      run)))
+
+(defn- await-monitor
+  [^Thread thread monitor]
+  (let [mx
+        (java.lang.management.ManagementFactory/getThreadMXBean)
+
+        deadline
+        (+ (System/nanoTime) 5000000000)]
+
+    (loop []
+
+      (let [info
+            (.getThreadInfo mx (.threadId thread))
+
+            lock
+            (some-> info
+                    .getLockInfo)]
+
+        (cond (and lock (= (System/identityHashCode monitor) (.getIdentityHashCode lock))) true
+              (< (System/nanoTime) deadline) (do (Thread/onSpinWait) (recur))
+              :else false)))))
+
+(defdescribe
+  mcp-pool-ownership-test
+  (it "does not let a stale reconcile close the replacement"
+      (with-test-pools (fn [pool _ _ closed]
+                         (with-replacement-at-liveness-check pool #'mcp/reconcile!)
+                         (expect (= ::new (get-in @pool ["fixture" :conn])))
+                         (expect (= [::old] @closed)))))
+  (it "does not let a stale ensure close the replacement"
+      (with-test-pools
+        (fn [pool _ _ closed]
+          (with-replacement-at-liveness-check pool #(ensure-test-server! pool old-test-spec))
+          (expect (= ::new (get-in @pool ["fixture" :conn])))
+          (expect (= [::old] @closed)))))
+  (it "closes a candidate that dies during tool prelist without publishing it"
+      (with-test-pools (fn [pool _ _ closed]
+                         (let [alive? (atom true)]
+                           (with-redefs [client/alive? (fn [_]
+                                                         @alive?)
+                                         client/list-tools (fn [_]
+                                                             (reset! alive? false))]
+
+                             (expect (nil? (ensure-test-server! pool old-test-spec)))
+                             (expect (empty? @pool))
+                             (expect (= [::new] @closed)))))))
+  (it "does not return a chosen connection that dies while its loser closes"
+      (with-test-pools
+        (fn [pool _ _ _]
+          (let [alive? (atom true)]
+            (with-redefs [client/list-tools (fn [_]
+                                              (reset! pool {"fixture" {:conn ::old
+                                                                       :spec old-test-spec}}))
+                          client/alive? (fn [conn]
+                                          (or (not= ::old conn) @alive?))
+                          client/close (fn [conn]
+                                         (when (= ::new conn) (reset! alive? false)))]
+
+              (expect (nil? (ensure-test-server! pool old-test-spec))))))))
+  (it "does not let an empty session clear leave a connection behind"
+      (with-test-pools
+        (fn [_ pool specs closed]
+          (let [empty-pool
+                @pool
+
+                keys-orig
+                keys
+
+                snapshot?
+                (atom false)]
+
+            (reset! specs {"s" {"fixture" old-test-spec}})
+            (with-redefs [clojure.core/keys (fn [m]
+                                              (when (and (identical? empty-pool m)
+                                                         (compare-and-set! snapshot? false true))
+                                                (#'mcp/ensure-connected! "s" "fixture"))
+                                              (keys-orig m))]
+              (mcp/clear-session-servers! "s"))
+            (expect @snapshot?)
+            (expect (empty? @specs))
+            (expect (empty? @closed))
+            (expect (empty? @pool))))))
+  (it "does not adopt a live winner that has a different spec"
+      (with-test-pools (fn [pool _ _ closed]
+                         (with-redefs [client/list-tools (fn [_]
+                                                           (reset! pool {"fixture"
+                                                                         {:conn ::old
+                                                                          :spec old-test-spec}}))]
+                           (expect (= ::new (ensure-test-server! pool new-test-spec)))
+                           (expect (= {:conn ::new :spec new-test-spec} (get @pool "fixture")))
+                           (expect (= [::old] @closed))))))
+  (it
+    "serializes a config edit with the old handshake's publication"
+    (with-test-pools
+      (fn [pool _ _ _]
+        (let [store
+              (atom {"mcp" {"servers" {"fixture" {"command" "old"}}}})
+
+              sampled
+              (promise)
+
+              release-publish
+              (promise)
+
+              edit-thread
+              (promise)
+
+              stale-publication?
+              (atom false)]
+
+          (add-watch pool
+                     ::publication
+                     (fn [_ _ _ state]
+                       (when (and (= old-test-spec (get-in state ["fixture" :spec]))
+                                  (= "new" (get-in @store ["mcp" "servers" "fixture" "command"])))
+                         (reset! stale-publication? true))))
+          (with-redefs-fn {#'mcp/ensure-managed! (constantly nil)
+                           #'mcp/server-summary (constantly nil)
+                           #'config/update-machine-config! (fn [f _]
+                                                             (swap! store f))
+                           #'mcp/configured-servers
+                           (fn []
+                             (let [spec (if (= "old"
+                                               (get-in @store
+                                                       ["mcp" "servers" "fixture" "command"]))
+                                          old-test-spec
+                                          new-test-spec)]
+                               (when (and (Thread/holdsLock pool) (not (realized? sampled)))
+                                 (deliver sampled true)
+                                 (deref release-publish 5000 nil))
+                               {"fixture" spec}))}
+            (fn []
+              (let [connect
+                    (future (#'mcp/ensure-connected! "fixture"))
+
+                    edit
+                    (future (deref sampled 5000 nil)
+                            (deliver edit-thread (Thread/currentThread))
+                            (mcp/save-gateway-server! "fixture" {"command" "new"}))]
+
+                (try (expect (true? (deref sampled 5000 nil)))
+                     (when-let [thread (deref edit-thread 5000 nil)]
+                       (expect (await-monitor thread pool)))
+                     (finally (deliver release-publish true)
+                              (deref connect 5000 nil)
+                              (deref edit 5000 nil)))
+                (expect (false? @stale-publication?))))))))))

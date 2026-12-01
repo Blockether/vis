@@ -701,45 +701,66 @@
                      (when-let [^LinkedBlockingQueue inbox (.remove pending id)]
                        (.offer inbox [:reply msg])))))
      :fail-pending! (fn []
+                      ;; Stop admissions before draining the pending requests.
+                      (locking pending (reset! closed? true))
                       (doseq [k (enumeration-seq (.keys pending))]
                         (when-let [^LinkedBlockingQueue inbox (.remove pending k)]
-                          (.put inbox [:reply {"error" {"message" "server stream closed"}}]))))
+                          (.offer inbox [:reply {"error" {"message" "server stream closed"}}]))))
      :request-fn
      (fn request ([method params timeout-ms] (request method params timeout-ms nil))
-       ([method params timeout-ms opts] (when @closed? (throw (ex-info "MCP server not running"
-                                                                {:type :mcp/closed :server name})))
-        (let [id
-              (str (swap! next-id inc))
+       ([method params timeout-ms opts] (let [id
+                                              (str (swap! next-id inc))
 
-              inbox
-              (LinkedBlockingQueue.)
+                                              inbox
+                                              (LinkedBlockingQueue.)
 
-              answers
-              (when callers (answers-of opts))]
+                                              answers
+                                              (when callers (answers-of opts))]
 
-          (.put pending id inbox)
-          (when answers (swap! callers conj [inbox (:asker opts)]))
-          (try
-            (let [sent? (atom false)
-                  msg (try (check-interrupted!)
-                           (write! (cond-> {"jsonrpc" "2.0" "id" id "method" method}
-                                     (some? params) (assoc "params" params))
-                                   #(reset! sent? true))
-                           (await-reply! inbox timeout-ms answers)
-                           (catch Throwable t
-                             (if (cancellation/preserve-interrupt! t)
-                               (if (.remove pending id inbox)
-                                 (do (when @sent? (cancel-rpc! write! id)) (throw t))
-                                 ;; The reader removed this request first. Its reply owns the result.
-                                 (do (Thread/interrupted) (second (.take inbox))))
-                               (throw t))))]
-                 (cond (= msg ::timeout) (throw (ex-info
-                                                  (str "MCP " name " " method " timed out")
-                                                  {:type :mcp/timeout :server name :method method}))
-                       (get msg "error") (throw (rpc-error->ex name method (get msg "error")))
-                       :else (get msg "result")))
-               (finally (.remove pending id)
-                        (when answers (swap! callers without-caller inbox)))))))
+                                          (locking pending
+                                            (when @closed?
+                                              (throw (ex-info "MCP server not running"
+                                                              {:type :mcp/closed :server name})))
+                                            (.put pending id inbox))
+                                          (when answers (swap! callers conj [inbox (:asker opts)]))
+                                          (try
+                                            (let [sent?
+                                                  (atom false)
+
+                                                  msg
+                                                  (try (check-interrupted!)
+                                                       (write! (cond-> {"jsonrpc" "2.0"
+                                                                        "id" id
+                                                                        "method" method}
+                                                                 (some? params)
+                                                                 (assoc "params" params))
+                                                               #(reset! sent? true))
+                                                       (await-reply! inbox timeout-ms answers)
+                                                       (catch Throwable t
+                                                         (if (cancellation/preserve-interrupt! t)
+                                                           (if (.remove pending id inbox)
+                                                             (do (when @sent?
+                                                                   (cancel-rpc! write! id))
+                                                                 (throw t))
+                                                             ;; The reader removed this request first. Its reply owns the result.
+                                                             (do (Thread/interrupted)
+                                                                 (second (.take inbox))))
+                                                           (throw t))))]
+
+                                              (cond (= msg ::timeout)
+                                                    (throw
+                                                      (ex-info
+                                                        (str "MCP " name " " method " timed out")
+                                                        {:type :mcp/timeout
+                                                         :server name
+                                                         :method method}))
+                                                    (get msg "error")
+                                                    (throw
+                                                      (rpc-error->ex name method (get msg "error")))
+                                                    :else (get msg "result")))
+                                            (finally (.remove pending id)
+                                                     (when answers
+                                                       (swap! callers without-caller inbox)))))))
      :notify-fn (fn [method params]
                   (when-not @closed?
                     (write! (cond-> {"jsonrpc" "2.0" "method" method}
@@ -836,17 +857,16 @@
                                       "MCP stdio: unparseable line dropped"))))
                    (recur)))
                (catch Throwable _ nil)
-               (finally (reset! closed? true)
+               (finally (fail-pending!)
                         ;; EOF does not release runtime-owned pipe descriptors.
-                        (try (.close out) (catch Throwable _ nil))
-                        (fail-pending!))))]
+                        (try (.close out) (catch Throwable _ nil)))))]
 
     (start-stderr-drain! name (.getErrorStream proc))
     (doto (Thread. ^Runnable read-loop (str "mcp-stdio-" name)) (.setDaemon true) (.start))
     (assoc (select-keys core [:incoming :roots-atom :request-fn :notify-fn :subscribe-fn])
       :pid (try (.pid proc) (catch Throwable _ nil))
       :close-fn (fn []
-                  (reset! closed? true)
+                  (fail-pending!)
                   (stop-stdio-process! proc))
       :alive-fn (fn []
                   (and (not @closed?) (.isAlive proc))))))
@@ -1445,7 +1465,7 @@
                          (receive! msg)))
                      (recur))))
                (catch Throwable _ nil)
-               (finally (reset! closed? true) (deliver endpoint nil) (fail-pending!))))]
+               (finally (fail-pending!) (deliver endpoint nil))))]
 
     (doto (Thread. ^Runnable read-loop (str "mcp-sse-" name)) (.setDaemon true) (.start))
     (when-not (deref endpoint timeout-ms nil)

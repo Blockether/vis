@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as contract]
+            [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.server :as server]
             [com.blockether.vis.internal.gateway.state :as state]
@@ -22,7 +23,8 @@
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [next.jdbc :as jdbc]
             [reitit.core :as r])
-  (:import [java.io ByteArrayInputStream]))
+  (:import [java.io ByteArrayInputStream]
+           [java.lang.management ManagementFactory]))
 
 ;; Each published event payload must match its payload schema (#487).
 (set-ns-context! [(around-each [f] (event-check/checked f))])
@@ -119,8 +121,8 @@
                   journal/publish!
                   (fn [& _])
 
-                  journal/note-unjournaled!
-                  (fn [& _])
+                  journal/next-seq!
+                  (fn [_ previous] (inc (long previous)))
 
                   journal/events-dir
                   (constantly journal)
@@ -405,8 +407,8 @@
                     journal/publish!
                     (fn [& _])
 
-                    journal/note-unjournaled!
-                    (fn [& _])]
+                    journal/next-seq!
+                    (fn [_ previous] (inc (long previous)))]
 
         (try (expect (= {"active" 1 "total" 1} (get (state/soul leader) "team")))
              (expect (= {"active" 0 "total" 0} (get (state/soul child) "team"))
@@ -646,8 +648,8 @@
                     journal/publish!
                     (fn [& _])
 
-                    journal/note-unjournaled!
-                    (fn [& _])]
+                    journal/next-seq!
+                    (fn [_ previous] (inc (long previous)))]
 
         (try (state/add-event-tap! ::spy
                                    (fn [sid event]
@@ -1562,3 +1564,57 @@
           (drain!)
           (expect (= [working] (get (last (to-waiting)) "removed")))
           (state/unsubscribe! waiting "client-1"))))))
+
+(defdescribe leader-stop-admission-test
+  (it "orders the leader stop mark and the child follow-up write"
+      (with-team {:statuses ["cancelled"]}
+        (fn [{:keys [db leader children]}]
+          (let [[child] children
+                registry @#'state/registry
+                stop-thread (promise)
+                stop-marked (promise)
+                stop-result (promise)
+                resume! ps/db-agent-resume!
+                mark! @#'state/update-turn!
+                agent-lock @#'state/agent-lock]
+            (swap! registry assoc leader
+                   {:turns {"leader-turn" {:status "running"
+                                            :cancel-token (cancellation/cancellation-token)}}})
+            (with-redefs-fn
+              {#'council/enabled? (constantly true)
+               #'state/council-wake-eligible? (constantly true)
+               #'state/entry-wakes? (constantly true)
+               #'state/rate-limit-hold-ms (constantly nil)
+               #'state/register-agent-attempt! (fn [& _])
+               #'agents/settle-task! (fn [& _])
+               #'state/submit-turn! (fn [& _] {:status "queued"})
+               #'state/update-turn!
+               (fn [sid tid f]
+                 (mark! sid tid f)
+                 (deliver stop-marked true))
+               #'state/start-cancel-terminal-backstop! (fn [& _])
+               #'state/drop-cancelled-backlog! (fn [& _])
+               #'ps/db-agent-resume!
+               (fn [db sid turns now]
+                 (future
+                   (deliver stop-thread (Thread/currentThread))
+                   (deliver stop-result (state/cancel-turn! leader "leader-turn")))
+                 (let [^Thread stopper (deref stop-thread 3000 nil)
+                       mx (ManagementFactory/getThreadMXBean)
+                       deadline (+ (System/nanoTime) 3000000000)]
+                   (loop []
+                     (let [lock (some-> (.getThreadInfo mx (.getId stopper)) .getLockInfo)]
+                       (when-not (or (realized? stop-marked)
+                                     (and lock (= (System/identityHashCode agent-lock)
+                                                  (.getIdentityHashCode lock))))
+                         (when (> (System/nanoTime) deadline)
+                           (throw (ex-info "Stop did not reach admission" {})))
+                         (Thread/yield)
+                         (recur))))
+                   (let [row (resume! db sid turns now)]
+                     (expect (not (and (= "queued" (:status row)) (realized? stop-marked))))
+                     row)))}
+              (fn []
+                (expect (= {:status "queued"}
+                           (state/council-wake! db child {:entry_id 1 :author_session_id leader})))
+                (expect (= {:status "cancelling"} (deref stop-result 3000 nil))))))))))

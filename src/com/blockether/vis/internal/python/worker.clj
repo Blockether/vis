@@ -64,6 +64,7 @@
     (java.util.concurrent Callable
                           ExecutionException
                           ExecutorService
+                          Future
                           SynchronousQueue
                           ThreadFactory
                           ThreadPoolExecutor
@@ -243,28 +244,28 @@
         (if guest-thread?
           (try (get (json/read-json (str (get message "payload"))) "session")
                (catch Exception _ nil))
-          caller)]
+          caller)
 
-    (swap! (:serving peer) assoc id {:thread (Thread/currentThread) :call (get message "call")})
-    (let [reply (try (if (and (string? caller) (contains? @(:host-sessions peer) caller))
-                       {"value"
-                        (binding [python-host/*guest-thread?* guest-thread?
-                                  python-host/*callback-call* (get message "call")]
-                          (python-host/dispatch caller (get message "tool") (get message "payload")))}
-                       {"error" "Worker is not authorized for this host session"})
-                     (catch Exception e
-                       (tel/log! {:level :error :id ::host-callback-failed :error e}
-                                 "Python worker host callback failed")
-                       {"error" "Vis could not serve this Python host callback"}))]
-      (when (child/claim-reply! peer id) (child/send-line! peer (assoc reply "id" id))))))
+        reply
+        (try (if (and (string? caller) (contains? @(:host-sessions peer) caller))
+               {"value"
+                (binding [python-host/*guest-thread?* guest-thread?
+                          python-host/*callback-call* (get message "call")]
+                  (python-host/dispatch caller (get message "tool") (get message "payload")))}
+               {"error" "Worker is not authorized for this host session"})
+             (catch Exception e
+               (tel/log! {:level :error :id ::host-callback-failed :error e}
+                         "Python worker host callback failed")
+               {"error" "Vis could not serve this Python host callback"}))]
+    (when (child/claim-reply! peer id) (child/send-line! peer (assoc reply "id" id)))))
 
 (defn- fail-host-calls!
   "Release matching callbacks that still owe a reply."
   [peer matches? reason]
   (let [[before _] (swap-vals! (:serving peer) #(into {} (remove matches?) %))
         claimed (filter matches? before)]
-    (doseq [[id {:keys [^Thread thread]}] claimed]
-      (.interrupt thread)
+    (doseq [[id {:keys [^Future task]}] claimed]
+      (.cancel task true)
       (child/send-line! peer {"id" id "error" (str reason)}))
     (count claimed)))
 
@@ -278,6 +279,10 @@
           key is what everything not owned by a session runs in."}
   workers
   (atom {}))
+
+(defonce ^:private worker-starts
+  ;; Generation changes and worker publication share the `workers` lock.
+  (atom {:generation 0 :stopping 0}))
 
 (defonce
   ^:private
@@ -339,6 +344,39 @@
                              (some-> packages
                                      io/file
                                      .getCanonicalPath))))
+
+(defonce ^:private closed-extension-sessions
+  ;; New sandboxes have new keys. A caller can keep an old key after teardown.
+  (atom #{}))
+
+(defn extension-session-closed?
+  "True after teardown closes admission for the sandbox key `session`."
+  [session]
+  (contains? @closed-extension-sessions session))
+
+(defn close-extension-admission!
+  "Refuse new work for every trusted worker of `session`, including a caller
+   that already selected a peer. Call this before stopping any worker."
+  [session]
+  (locking closed-extension-sessions
+    (swap! closed-extension-sessions conj session))
+  nil)
+
+(defn- check-extension-admission! [k]
+  (when (and (instance? TrustedExtensionWorker k) (extension-session-closed? (:session k)))
+    (throw (ex-info "Python extension session is no longer running"
+                    {:type :vis/python-extension-session-closed :worker k}))))
+
+(defn- with-extension-admission! [k f]
+  (if (instance? TrustedExtensionWorker k)
+    (locking closed-extension-sessions
+      (check-extension-admission! k)
+      (f))
+    (f)))
+
+(defn- request-meta [k]
+  (cond-> {:task task/*task*}
+    (instance? TrustedExtensionWorker k) (assoc :admit! #(with-extension-admission! k %))))
 
 (defn- trusted-worker? [k] (or (= k shared-key) (instance? TrustedExtensionWorker k)))
 
@@ -1127,8 +1165,20 @@
   (when-let [state (get @workers k)]
     (when (alive? state) (.pid ^Process (:process state)))))
 
-(defn- publish-worker! [k state]
-  (swap! workers assoc k state)
+(defn- start-current? [generation]
+  (let [current @worker-starts]
+    (and (= generation (:generation current)) (zero? (long (:stopping current))))))
+
+(defn- worker-stopping [k]
+  (ex-info "Python worker shutdown interrupted startup"
+           {:type :vis/python-worker-stopping :worker k}))
+
+(defn- publish-worker! [k state generation]
+  (when-not (locking workers
+              (when (start-current? generation)
+                (swap! workers assoc k state)))
+    (binding [*keep-children?* false] (stop-state! state))
+    (throw (worker-stopping k)))
   (when-let [context (cond (instance? TrustedExtensionWorker k) (:session k)
                            (and (string? k) (not= k shared-key)) k)]
     (.thenRun (.onExit ^Process (:process state))
@@ -1140,16 +1190,23 @@
                       (task/sweep! (python-host/task-session context) :worker-death)))))))
   state)
 
+(defn- with-worker-start-lock [k f]
+  (let [{:keys [generation stopping]} @worker-starts]
+    (when (pos? (long stopping)) (throw (worker-stopping k)))
+    (with-worker-lock k true
+      (fn []
+        (when-not (start-current? generation) (throw (worker-stopping k)))
+        (f generation)))))
+
 (defn- live
   "Start a worker only for a new key. A dead or retired worker has lost its
    namespace and host bindings; only a rebuilt environment may replace it."
   [k]
-  (with-worker-lock
+  (with-worker-start-lock
     k
-    true
-    (fn []
+    (fn [generation]
       (let [state
-            (get @workers k)
+            (with-extension-admission! k #(get @workers k))
 
             reason
             (or (get @retired-workers k)
@@ -1164,7 +1221,7 @@
                    {:type :vis/python-worker-retired :worker k :reason reason})))
         (or state
             (let [started (or (take-spare! k) (start! k))]
-              (publish-worker! k started)))))))
+              (publish-worker! k started generation)))))))
 
 (defn start-worker!
   "Start the worker for `k` before its first request, so that independent
@@ -1181,14 +1238,13 @@
    that runs next to an extension load breaks that load. An existing worker, also a
    dead or retired one, is left as it is."
   [k warmup]
-  (with-worker-lock k
-                    true
-                    (fn []
-                      (when-not (or (get @workers k) (get @retired-workers k))
-                        (let [started (or (take-spare! k) (start! k))]
-                          (try (warm-up! (:peer started) warmup)
-                               (catch Throwable t (stop-state! started) (throw t)))
-                          (publish-worker! k started)))))
+  (with-worker-start-lock k
+    (fn [generation]
+      (when-not (with-extension-admission! k #(or (get @workers k) (get @retired-workers k)))
+        (let [started (or (take-spare! k) (start! k))]
+          (try (warm-up! (:peer started) warmup)
+               (catch Throwable t (stop-state! started) (throw t)))
+          (publish-worker! k started generation)))))
   nil)
 
 (def ^:private INTERRUPT_REPLY_MS
@@ -1217,7 +1273,7 @@
                       (with-meta (cond-> {"op" op "session" session}
                                    code (assoc "code" code)
                                    call (assoc "call" call))
-                        {:task task/*task*}))
+                        (request-meta k)))
       (catch Throwable error (when newly-assigned? (swap! sessions disj session)) (throw error)))))
 
 (defn install-runtime!
@@ -1300,9 +1356,10 @@
                             (and (or (nil? call) (= call (:call serving)))
                                  (or (nil? pending) (contains? pending id))))]
              (try
-               (child/request! peer
-                               (cond-> {"op" "interrupt" "session" session}
-                                 call (assoc "call" call "kind" (name kind))))
+                (child/request! peer
+                                (with-meta (cond-> {"op" "interrupt" "session" session}
+                                             call (assoc "call" call "kind" (name kind)))
+                                  (request-meta k)))
                (finally
                  (fail-host-calls!
                    peer matches?
@@ -1520,12 +1577,7 @@
     (.setDaemon true)
     (.start)))
 
-(defn stop!
-  "Stop every worker and every spare, in parallel, and end every process that a
-   worker started, also those that sleeping workers kept. Idempotent. A worker that
-   outlives this process exits on EOF alone and leaves its children running, so a
-   JVM shutdown hook calls this for every host."
-  []
+(defn- stop-all-workers! [worker-keys]
   (let [spare-futures
         (locking spares
           (reset! spare-warmup nil)
@@ -1538,11 +1590,10 @@
         stops
         (doall (concat (map (fn [k]
                               (stop-thread! #(binding [*keep-children?* false] (stop-worker! k))))
-                            (keys @workers))
+                            worker-keys)
+                       ;; The join deadline bounds shutdown, not the spare's cleanup owner.
                        (map (fn [spare]
-                              (stop-thread! #(when-let [state
-                                                        (try (deref spare STOP_ALL_MS nil)
-                                                             (catch Throwable _ nil))]
+                              (stop-thread! #(when-let [state @spare]
                                                (binding [*keep-children?* false]
                                                  (stop-state! state)))))
                             spare-futures)))]
@@ -1557,7 +1608,20 @@
           (filter #(.isAlive ^ProcessHandle %) kept)]
 
       (end-processes! (distinct (concat (mapcat process-tree alive) alive))
-                      (min 1000 (max 0 (- deadline (long (util/now-ms))))))))
-  (reset! worker-policy-fns {})
-  (reset! retired-workers {})
+                      (min 1000 (max 0 (- deadline (long (util/now-ms)))))))))
+
+(defn stop!
+  "Stop every worker and every spare, in parallel, and end every process that a
+   worker started, also those that sleeping workers kept. Idempotent. A worker that
+   outlives this process exits on EOF alone and leaves its children running, so a
+   JVM shutdown hook calls this for every host."
+  []
+  (let [worker-keys (locking workers
+                     (swap! worker-starts #(-> % (update :generation inc) (update :stopping inc)))
+                     (keys @workers))]
+    (try
+      (stop-all-workers! worker-keys)
+      (reset! worker-policy-fns {})
+      (reset! retired-workers {})
+      (finally (locking workers (swap! worker-starts update :stopping dec)))))
   nil)

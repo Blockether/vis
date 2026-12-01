@@ -21,6 +21,7 @@
             [com.blockether.vis.internal.gateway.view :as gateway-view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.loop.router :as router]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.provider.service :as providers]
@@ -53,6 +54,14 @@
    session never asks, and neither does a subagent whose form would show there."
   [sid]
   (not-any? automation-runner/refuse-ask! (distinct [(str sid) (gateway-view/input-home sid)])))
+
+(defn- reserve-task!
+  [sid minimum row-for]
+  (when-let [db (lp/db-info)]
+    (when-let [number (persistance/db-task-reserve! db sid (journal/process-stamp) minimum row-for)]
+      {:number number
+       :stage-end! #(persistance/db-task-stage-end! db sid %)
+       :published! #(persistance/db-task-published! db sid %1 %2)})))
 
 (defonce ^:private installed
   (delay
@@ -102,10 +111,12 @@
     ;; A sampling request of an MCP server gets its answer from the router of the loop.
     (sampling/install-model! #'router/llm-text!)
     (journal/set-relevant-sid-fn! #'state/session-known?)
+    (python-exec/set-history-owner-fn! #'journal/process-stamp)
     (journal/set-relevant-sids-fn! #'state/tracked-session-ids)
     ;; Task events go to the session journal in every process that owns the database,
     ;; also a persisted CLI run without the HTTP server.
     (task/set-publisher! #'state/publish-task!)
+    (task/set-durable-reserver! #'reserve-task!)
     ;; A native image starts the tailer on its first publish instead; see `journal/publish!`.
     (when-not (System/getProperty "org.graalvm.nativeimage.imagecode") (journal/start!))
     true))

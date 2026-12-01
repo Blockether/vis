@@ -411,24 +411,25 @@
 
 (defonce ^:private session-conns (atom {})) ; {[session-id server] {:conn :spec}}
 
-(defn- close-in-pool!
-  "Atomically drop the conn cached in `pool` at `k` (if any), then close it.
-
-   The DROP takes the pool monitor — publication uses the same monitor, so a
-   connection finishing concurrently cannot slip past a stop/config change and
-   become an untracked live process. The CLOSE runs AFTER the monitor is
-   released: tearing down an stdio tree waits up to two seconds for SIGTERM
-   before SIGKILL, and an HTTP close waits on a `DELETE` round trip. Holding the
-   daemon-wide monitor across that made one slow kill freeze every other
-   server's connect — in every session — for the same window. Once dropped the
-   conn is unreachable from the pool, so closing it late is still exclusive."
-  [pool k]
-  (let [conn (locking pool
-               (when-let [conn (get-in @pool [k :conn])]
-                 (swap! pool dissoc k)
-                 conn))]
-    (when conn (try (mcp/close conn) (catch Throwable _ nil))))
+(defn- close-connection!
+  [conn]
+  (when conn (try (mcp/close conn) (catch Throwable _ nil)))
   nil)
+
+(defn- detach-in-pool!
+  "Remove and return a connection while the caller holds the pool monitor.
+   When `observed` is supplied, leave any replacement alone."
+  [pool k observed]
+  (when-let [entry (get @pool k)]
+    (when (or (nil? observed) (identical? observed entry))
+      (swap! pool dissoc k)
+      (:conn entry))))
+
+(defn- close-in-pool!
+  "Detach under the publication monitor. Close outside it: teardown can block."
+  ([pool k] (close-in-pool! pool k nil))
+  ([pool k observed]
+   (close-connection! (locking pool (detach-in-pool! pool k observed)))))
 
 (defn- close-session-conns!
   "Close every session connection of `server`; the next call connects again."
@@ -454,8 +455,17 @@
   [pool k server spec accept?]
   (let [existing (get @pool k)]
     (cond
-      (and existing (= spec (:spec existing)) (mcp/alive? (:conn existing))) (:conn existing)
-      existing (do (close-in-pool! pool k) (recur pool k server spec accept?))
+      (and existing (= spec (:spec existing)) (mcp/alive? (:conn existing)))
+      (locking pool
+        (when (and (accept?) (identical? existing (get @pool k)) (mcp/alive? (:conn existing)))
+          (:conn existing)))
+
+      existing
+      (let [[eligible? detached] (locking pool
+                                   (when (accept?) [true (detach-in-pool! pool k existing)]))]
+        (close-connection! detached)
+        (when eligible? (recur pool k server spec accept?)))
+
       :else
       (try
         (let [conn (mcp/connect server spec)
@@ -486,19 +496,25 @@
                                     :id ::list-prelist-failed
                                     :data {:server server :method "skills/list"}
                                     :error e}))))
-              [accepted stale] (locking pool
-                                 (let [winner (get @pool k)]
-                                   (cond (not (accept?)) [nil [conn]]
-                                         (and winner (mcp/alive? (:conn winner))) [(:conn winner)
-                                                                                   [conn]]
-                                         :else (do (swap! pool assoc k {:conn conn :spec spec})
-                                                   [conn (when winner [(:conn winner)])]))))]
+              [accepted stale]
+              (locking pool
+                (let [{winner :conn winner-spec :spec} (get @pool k)]
+                  (cond
+                    (not (accept?)) [nil [conn]]
+                    (and winner (= spec winner-spec) (mcp/alive? winner)) [winner [conn]]
+                    (not (mcp/alive? conn)) [nil [conn]]
+                    :else (do (swap! pool assoc k {:conn conn :spec spec})
+                              [conn [winner]]))))]
 
-          (run! (fn [c]
-                  (try (mcp/close c) (catch Throwable _ nil)))
-                stale)
-          (when accepted (clear-connect-failure! k spec))
-          accepted)
+          (run! close-connection! stale)
+          ;; A loser can take time to close. Sample again before returning the
+          ;; winner, but the transport can still die before its first use.
+          (when (and accepted
+                     (locking pool
+                       (and (accept?) (identical? accepted (get-in @pool [k :conn]))
+                            (mcp/alive? accepted))))
+            (clear-connect-failure! k spec)
+            accepted))
         (catch Throwable t
           (when (cancellation/preserve-interrupt! t) (throw t))
           (if (oauth-required? t)
@@ -653,14 +669,14 @@
    from, so they are only reaped when DEAD."
   []
   (let [cfg (configured-servers)]
-    (doseq [[server {:keys [conn spec]}] @conns]
+    (doseq [[server {:keys [conn spec] :as entry}] @conns]
       (when (or (killed? server) (not= spec (get cfg server)) (not (mcp/alive? conn)))
-        (disconnect! server)))
+        (close-in-pool! conns server entry)))
     ;; `ensure-connected!` owns the kill brake, so this loop stays a plain
     ;; "connect what config declares" — one place decides, not two.
     (run! ensure-connected! (keys cfg))
-    (doseq [[k {:keys [conn]}] @session-conns]
-      (when-not (mcp/alive? conn) (close-in-pool! session-conns k)))
+    (doseq [[k {:keys [conn] :as entry}] @session-conns]
+      (when-not (mcp/alive? conn) (close-in-pool! session-conns k entry)))
     nil))
 
 (defn- reconcile-once!
@@ -715,15 +731,15 @@
 (defn clear-session-servers!
   "Drop and CLOSE every session-scoped server attached to `session-id`."
   [session-id]
-  (doseq [k
-          (keys @session-conns)
-
-          :when (= session-id (first k))]
-
-    (close-in-pool! session-conns k))
-  (doseq [server (keys (get @session-specs session-id))]
-    (swap! connect-failures dissoc [session-id server]))
-  (swap! session-specs dissoc session-id)
+  (let [detached (locking session-conns
+                   (let [[previous] (swap-vals! session-specs dissoc session-id)]
+                     (doseq [server (keys (get previous session-id))]
+                       (swap! connect-failures dissoc [session-id server])))
+                   (->> (keys @session-conns)
+                        (filter #(= session-id (first %)))
+                        (keep #(detach-in-pool! session-conns % nil))
+                        vec))]
+    (run! close-connection! detached))
   (swap! scoped-spec-cache #(into {}
                                   (remove (fn [[k _]]
                                             (= session-id (first k))))
@@ -867,7 +883,8 @@
 
                                [nm spec])))
                       servers)]
-    (when (seq coerced) (swap! session-specs assoc session-id coerced))
+    (when (seq coerced)
+      (locking session-conns (swap! session-specs assoc session-id coerced)))
     (reduce (fn [acc [nm spec]]
               (if (ensure-in-pool! session-conns
                                    [session-id nm]
@@ -994,24 +1011,27 @@
         (dissoc raw-spec "name")]
 
     (ensure-managed! name)
-    (let [spec (volatile! nil)]
-      ;; `update-machine-config!` is the LOCKED read-modify-write of the machine
-      ;; store — a second writer would otherwise drop this server — and the
-      ;; write boundary still validates the schema and preserves secret references.
-      (config/update-machine-config!
-        (fn [machine]
-          ;; Every write stores canonical names, which also renames an older key.
-          (let [machine (update-in machine ["mcp" "servers"] normalize-servers)
-                spec* (with-preserved-secrets (get-in machine ["mcp" "servers" name]) raw-spec)]
+    (let [spec (volatile! nil)
+          detached
+          (locking conns
+            ;; `update-machine-config!` is the LOCKED read-modify-write of the machine
+            ;; store — a second writer would otherwise drop this server — and the
+            ;; write boundary still validates the schema and preserves secret references.
+            (config/update-machine-config!
+              (fn [machine]
+                ;; Every write stores canonical names, which also renames an older key.
+                (let [machine (update-in machine ["mcp" "servers"] normalize-servers)
+                      spec* (with-preserved-secrets (get-in machine ["mcp" "servers" name]) raw-spec)]
 
-            (vreset! spec spec*)
-            (assoc-in machine ["mcp" "servers" name] spec*)))
-        :gateway-mcp)
-      (reset-server-cache!)
-      ;; Saving a server is an explicit start: never leave it pinned down by a
-      ;; kill the user has plainly moved on from.
-      (revive! name)
-      (disconnect! name)
+                  (vreset! spec spec*)
+                  (assoc-in machine ["mcp" "servers" name] spec*)))
+              :gateway-mcp)
+            (reset-server-cache!)
+            ;; Saving a server is an explicit start: never leave it pinned down by a
+            ;; kill the user has plainly moved on from.
+            (revive! name)
+            (detach-in-pool! conns name nil))]
+      (close-connection! detached)
       (reconcile-async!)
       (server-summary name @spec true))))
 
@@ -1044,21 +1064,23 @@
       ;; back on the next merge. Say so instead.
       (ensure-managed! name)
       (throw (ex-info "Unknown MCP server in gateway state" {:type :mcp/not-found :server name})))
-    (config/update-machine-config!
-      (fn [machine]
-        (let [servers
-              (dissoc (normalize-servers (get-in machine ["mcp" "servers"])) name)
+    (close-connection!
+      (locking conns
+        (config/update-machine-config!
+          (fn [machine]
+            (let [servers
+                  (dissoc (normalize-servers (get-in machine ["mcp" "servers"])) name)
 
-              machine*
-              (if (seq servers)
-                (assoc-in machine ["mcp" "servers"] servers)
-                (update machine "mcp" dissoc "servers"))]
+                  machine*
+                  (if (seq servers)
+                    (assoc-in machine ["mcp" "servers"] servers)
+                    (update machine "mcp" dissoc "servers"))]
 
-          (if (seq (get machine* "mcp")) machine* (dissoc machine* "mcp"))))
-      :gateway-mcp)
-    (reset-server-cache!)
-    (revive! name)
-    (disconnect! name)
+              (if (seq (get machine* "mcp")) machine* (dissoc machine* "mcp"))))
+          :gateway-mcp)
+        (reset-server-cache!)
+        (revive! name)
+        (detach-in-pool! conns name nil)))
     {"name" name "is_deleted" true}))
 
 (defn scoped-servers
@@ -1199,8 +1221,10 @@
         (get (raw-servers) name)]
 
     (when-not spec (throw (ex-info "Unknown MCP server" {:type :mcp/not-found :server name})))
-    (swap! killed conj name)
-    (disconnect! name)
+    (close-connection!
+      (locking conns
+        (swap! killed conj name)
+        (detach-in-pool! conns name nil)))
     (tel/log! {:level :info :id ::killed :data {:server name}} (str "MCP server killed: " name))
     (server-summary name spec (contains? (machine-servers) name))))
 

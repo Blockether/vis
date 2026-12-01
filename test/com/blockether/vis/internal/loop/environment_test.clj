@@ -9,7 +9,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [defdescribe describe expect it]]))
+            [lazytest.core :refer [around-each defdescribe describe expect it]]))
 
 (def ^:private extension-selection (deref #'loop-env/extension-selection))
 
@@ -585,3 +585,43 @@
                  (env/renew-python-sandbox! second-turn)
                  (expect (= "turn-2" (called second-turn)))))
              (finally (loop-env/dispose-environment! created))))))
+
+
+(defn- synthetic-cache-entry [sid lock]
+  {:environment {:session-id sid}
+   :lock lock
+   :last-active (java.util.concurrent.atomic.AtomicLong. 0)})
+
+(defdescribe reaper-entry-ownership-test
+  [(around-each [f]
+     (with-redefs-fn {#'loop-env/cache (atom {})} f))]
+  (it "does not dispose a successor while holding the predecessor lock"
+      (let [sid "reap-session"
+            cache @#'loop-env/cache
+            disposed (atom [])
+            successor-lock (java.util.concurrent.locks.ReentrantLock.)
+            successor (synthetic-cache-entry sid successor-lock)
+            predecessor-lock (proxy [java.util.concurrent.locks.ReentrantLock] []
+                               (tryLock []
+                                 (swap! cache assoc sid successor)
+                                 (proxy-super tryLock)))]
+        (swap! cache assoc sid (synthetic-cache-entry sid predecessor-lock))
+        (.lock successor-lock)
+        (try (with-redefs-fn {#'loop-env/dispose-environment!
+                              (fn [env & _] (swap! disposed conj env))}
+               #(expect (false? (#'loop-env/evict-if-idle! sid 0 :memory-pressure str))))
+             (expect (empty? @disposed))
+             (expect (identical? successor (get @cache sid)))
+             (finally (.unlock successor-lock)))))
+  (it "does not remove a replacement installed while it disposes the predecessor"
+      (let [sid "reap-session"
+            cache @#'loop-env/cache
+            predecessor (synthetic-cache-entry sid (java.util.concurrent.locks.ReentrantLock.))
+            successor (synthetic-cache-entry sid (java.util.concurrent.locks.ReentrantLock.))]
+        (swap! cache assoc sid predecessor)
+        (with-redefs-fn {#'loop-env/dispose-environment!
+                         (fn [env & _]
+                           (expect (identical? (:environment predecessor) env))
+                           (swap! cache assoc sid successor))}
+          #(#'loop-env/evict-if-idle! sid 0 :memory-pressure str))
+        (expect (identical? successor (get @cache sid))))))

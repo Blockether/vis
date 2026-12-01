@@ -117,7 +117,14 @@
   context-workers
   (atom {}))
 
-(defn- worker-for [sess] (get @context-workers sess pyext/shared-key))
+(def ^:private ^:dynamic *leased-worker*
+  "The context and worker captured together at call admission."
+  nil)
+
+(defn- worker-for [sess]
+  (if (and *leased-worker* (= sess (first *leased-worker*)))
+    (second *leased-worker*)
+    (get @context-workers sess pyext/shared-key)))
 
 (defonce
   ^:private
@@ -1772,11 +1779,27 @@
   ;; Guarded by session-contexts, like context retirement.
   (atom #{}))
 
+(defonce ^:private context-builds
+  ;; [sandbox-worker-key extension-name] -> build reservation, including its snapshot pin.
+  ;; Guarded by session-contexts.
+  (atom {}))
+
 (defn- delete-tree!
   [^File dir]
   (when (and dir (.exists dir))
     (doseq [^File f (reverse (file-seq dir))]
       (.delete f))))
+
+(defn- delete-unused-snapshot!
+  "Remove `snapshot` if no scan, loaded entry, context or build owns it. Call with
+   `session-contexts` held."
+  [snapshot]
+  (when (and snapshot
+             (not (contains? @loading-snapshots snapshot))
+             (not-any? #(= snapshot (:snapshot %)) (vals @loaded))
+             (not-any? #(= snapshot (:snapshot %)) (vals @context-lifecycle))
+             (not-any? #(= snapshot (:snapshot %)) (vals @context-builds)))
+    (delete-tree! (io/file snapshot))))
 
 (defn- discard-context!
   ([ctx] (discard-context! ctx true))
@@ -1802,11 +1825,7 @@
              (when (and close-in-worker? opened? (pyext/worker-live? worker))
                (try (pyext/close-session! worker ctx) (catch Throwable _ nil)))
              (stop-unused-worker! worker)
-             (when (and snapshot
-                        (not (contains? @loading-snapshots snapshot))
-                        (not-any? #(= snapshot (:snapshot %)) (vals @loaded))
-                        (not-any? #(= snapshot (:snapshot %)) (vals @context-lifecycle)))
-               (delete-tree! (io/file snapshot))))))))
+             (delete-unused-snapshot! snapshot))))))
    nil))
 
 (defn- context-retired?
@@ -2053,11 +2072,6 @@
                   @loaded))
           (distinct [root nil]))))
 
-(defonce ^:private context-builds
-  ;; `[sandbox-worker-key extension-name]` -> `{:done promise :closed? bool}` while one
-  ;; call builds that session context. Guarded by session-contexts.
-  (atom {}))
-
 (defn- mark-stale-workers!
   "Mark the trusted workers that ran the code of the `retired` registrations: the worker
    of each opened registration, and the worker of each session that realized one."
@@ -2137,8 +2151,7 @@
           old
           (get @session-contexts cache-key)]
 
-      (swap! context-builds dissoc cache-key)
-      (when closed?
+      (when (or closed? (env/python-context-disposed? (first cache-key)))
         (discard-context! (:context row) false)
         (throw (ex-info "Python extension session is no longer running" {:type ::session-closed})))
       (swap! session-contexts assoc cache-key row)
@@ -2151,16 +2164,23 @@
    The build starts a worker and loads the extension source. It runs outside
    `session-contexts`, so the extensions of one session start in parallel (#396).
    One build runs for each key. Other callers for that key wait for it."
-  [cache-key source-ctx build!]
+  [cache-key {source-ctx :context :keys [snapshot]} build!]
   (loop []
 
     (let [[step value] (locking session-contexts
+                         (when (or (env/python-context-disposed? (first cache-key))
+                                   (pyext/extension-session-closed? (first cache-key)))
+                           (throw (ex-info "Python extension session is no longer running"
+                                           {:type ::session-closed})))
                          (if-let [cached (usable-context cache-key source-ctx)]
                            [:ready cached]
                            (if-let [build (get @context-builds cache-key)]
                              [:wait (:done build)]
                              (let [done (promise)]
-                               (swap! context-builds assoc cache-key {:done done})
+                               (when (and snapshot (not (.isDirectory (io/file snapshot))))
+                                 (throw (ex-info "Python extension registration was replaced before the call started"
+                                                 {:type ::context-retired})))
+                               (swap! context-builds assoc cache-key {:done done :snapshot snapshot})
                                [:build done]))))]
       (case step
         :ready
@@ -2170,13 +2190,13 @@
         (do (perf/timed :pyext/context-wait @value) (recur))
 
         :build
-        (try (let [row (try (assoc (perf/timed :pyext/context-build (build!))
-                              :source-context source-ctx)
-                            (catch Throwable t
-                              (locking session-contexts (swap! context-builds dissoc cache-key))
-                              (throw t)))]
-               (install-built-context! cache-key row))
-             (finally (deliver value true)
+        (try (install-built-context!
+               cache-key
+               (assoc (perf/timed :pyext/context-build (build!)) :source-context source-ctx))
+             (finally (locking session-contexts
+                        (swap! context-builds dissoc cache-key)
+                        (delete-unused-snapshot! snapshot))
+                      (deliver value true)
                       ;; A build kept a stale worker busy; the caller builds again after it.
                       (when (some #(= (first cache-key) (:session %)) @stale-workers)
                         (retire-stale-workers-soon!))))))))
@@ -2279,7 +2299,7 @@
                               (source-entry ext-name source-ctx)
                              (replacement-entry ext-name effective-env))]
             (let [local (session-context! [worker ext-name]
-                                          (:context entry)
+                                          entry
                                           (context-builder worker ext-name entry effective-env))]
               [(:context local) (session-callable ext-name source-ctx site local)])
             (throw (ex-info "Python extension registration was replaced before the call started"
@@ -2323,7 +2343,7 @@
   (let [effective-env
         (or (not-empty env) extension/*current-environment*)
 
-        [call-ctx call-f]
+        [call-ctx call-f worker]
         (loop [attempt 1]
           (let [[target target-f] (session-call-target ext-name effective-env ctx f)
                 leased
@@ -2336,7 +2356,7 @@
                                     {:type ::tool-call-cycle :extension ext-name})))
                   ;; A reload can retire the target before this lease. Resolve it again.
                   (try (acquire-context! target)
-                       [target target-f]
+                       [target target-f (worker-for target)]
                        (catch clojure.lang.ExceptionInfo e
                          (when-not (and (< attempt 3) (= ::context-retired (:type (ex-data e))))
                            (throw e)))))]
@@ -2345,25 +2365,26 @@
 
     ;; A hook belongs to its Python extension, not the tool it observes. Only a
     ;; call of a tool of this extension keeps the symbol: its form names the tool.
-    (try (extension/with-context
-           {:ext {:ext/name ext-name}
-            :symbol (when (= ext-name (extension/current-extension-id)) extension/*current-symbol*)
-            :env effective-env}
-           (with-bus-gate call-ctx false
-             (fn []
-               (let [call (task/call-id)]
-                 (python-host/conveying* call-ctx call
-                   (fn []
-                     (task/install-interrupt! (pyext/call-interrupter (worker-for call-ctx) call-ctx call))
-                     (perf/timed :pyext/call (call-py call-ctx call-f args))))))))
-         (catch Throwable t
-           ;; A reload must not replay an operation which already ran and failed.
-           (throw (ex-info (ex-message t) (assoc (ex-data t) ::call-started true) t)))
-         (finally (try (release-settled-context! call-ctx)
-                       (catch Throwable _
-                         (tel/log! {:level :warn
-                                    :id ::context-cleanup-failed
-                                    :data {:extension ext-name}})))))))
+    (binding [*leased-worker* [call-ctx worker]]
+      (try (extension/with-context
+             {:ext {:ext/name ext-name}
+              :symbol (when (= ext-name (extension/current-extension-id)) extension/*current-symbol*)
+              :env effective-env}
+             (with-bus-gate call-ctx false
+               (fn []
+                 (let [call (task/call-id)]
+                   (python-host/conveying* call-ctx call
+                     (fn []
+                       (task/install-interrupt! (pyext/call-interrupter (worker-for call-ctx) call-ctx call))
+                       (perf/timed :pyext/call (call-py call-ctx call-f args))))))))
+           (catch Throwable t
+             ;; A reload must not replay an operation which already ran and failed.
+             (throw (ex-info (ex-message t) (assoc (ex-data t) ::call-started true) t)))
+           (finally (try (release-settled-context! call-ctx)
+                         (catch Throwable _
+                           (tel/log! {:level :warn
+                                      :id ::context-cleanup-failed
+                                      :data {:extension ext-name}}))))))))
 
 (defn- sctx->env
   "The environment a slash callback runs in. A turn dispatches its slash command
@@ -4723,6 +4744,7 @@
    Teardown does not enter an interpreter that may be blocked in native code."
   [worker]
   (locking session-contexts
+    (pyext/close-extension-admission! worker)
     ;; A build in progress publishes nothing for a closed session.
     (swap! context-builds (fn [builds]
                             (reduce-kv (fn [acc k build]
@@ -4757,12 +4779,7 @@
                   entry (replacement-entry ext-name env)]
             :when entry]
 
-      (future (try (when-not (env/python-context-disposed? worker)
-                     (session-context! [worker ext-name]
-                                       (:context entry)
-                                       (context-builder worker ext-name entry env))
-                     ;; A session that closed before this build started left nothing to stop it.
-                     (when (env/python-context-disposed? worker) (close-session-contexts! worker)))
+      (future (try (session-context! [worker ext-name] entry (context-builder worker ext-name entry env))
                    (catch Throwable t
                      (tel/log! {:level :debug
                                 :id ::prewarm-failed
@@ -5093,12 +5110,8 @@ __import__('vis_sdk').load()
   [snapshots old-snapshots]
   (locking session-contexts
     (swap! loading-snapshots #(apply disj % snapshots))
-    (let [live (set (concat @loading-snapshots
-                            (keep :snapshot (vals @loaded))
-                            (keep :snapshot (vals @context-lifecycle))))]
-      (doseq [snapshot (distinct (concat old-snapshots snapshots))
-              :when (not (live snapshot))]
-        (delete-tree! (io/file snapshot))))))
+    (doseq [snapshot (distinct (concat old-snapshots snapshots))]
+      (delete-unused-snapshot! snapshot))))
 
 (defn- prepare-scope-scan!
   "Pin entry paths, plan their imports and prepare each distinct root before publication."

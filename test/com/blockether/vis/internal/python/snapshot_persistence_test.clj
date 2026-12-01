@@ -1,0 +1,190 @@
+(ns com.blockether.vis.internal.python.snapshot-persistence-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.vis.internal.context.loop :as ctx-loop]
+            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.sandbox.jail :as jail]
+            [com.blockether.vis.internal.python.env :as env]
+            [com.blockether.vis.internal.util :as util]
+            [com.blockether.vis.test-temp :as temp]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
+
+(def ^:dynamic *dir* nil)
+
+(set-ns-context!
+  [(around-each [f]
+     (let [dir (temp/temp-dir "vis-snapshot-test")]
+       (binding [*dir* dir]
+         (with-redefs [paths/sandbox-defs-dir (constantly (str dir))]
+           (try (f) (finally (doseq [file (reverse (file-seq dir))]
+                               (io/delete-file file true))))))))])
+
+(defn- snapshot [revision]
+  (let [raw (util/utf8 revision)]
+    {:text (str "def helper(): return '" revision "'\n")
+     :spill [{:name "blob" :kind "str" :size (alength raw) :digest (util/sha256-hex raw)}]}))
+
+(defn- capture [revision]
+  (fn [_ expr]
+    (cond (str/includes? expr ".snapshot(") (snapshot revision)
+          (str/includes? expr "__vis_split_snapshot__(")
+          [{} {} (:text (snapshot revision)) [[1 1 "FunctionDef" ["helper"] false]]]
+          (str/includes? expr ".spill_data(") (.encodeToString (java.util.Base64/getEncoder)
+                                             (util/utf8 revision)))))
+
+(defn- save! [sid revision]
+  (with-redefs-fn {#'env/guest-value (capture revision)}
+    #(env/checkpoint-session-turn! (str sid "-worker") sid "turn")))
+
+(defn- read-back! [sid worker on-source]
+  (let [seen (atom {})]
+    (with-redefs-fn
+      {#'env/guest-value
+       (fn [_ expr]
+         (cond (str/starts-with? expr "__vis_restore_defs__(")
+               (do (swap! seen assoc :source expr) (on-source) 1)
+               (= expr "__vis_restore_report__") {:functions ["helper"] :lost {:blob "not saved"}}
+               (str/includes? expr ".unspill(") (do (swap! seen assoc :value expr) true)))}
+      #(env/restore-session-defs! worker sid))
+    @seen))
+
+(defn- old-revision? [{:keys [source value]}]
+  (and source value (str/includes? source "old") (str/includes? value "b2xk")))
+
+(defn- fail-source-write! [f]
+  (let [write! paths/spit-private!]
+    (with-redefs [paths/spit-private!
+                  (fn [file text & opts]
+                    (when (str/ends-with? (str file) ".py")
+                      (throw (java.io.IOException. "Source write failed")))
+                    (apply write! file text opts))]
+      (f))))
+
+(defdescribe snapshot-persistence-test
+  (it "keeps one live revision when the source write fails after spill capture"
+      (save! "live" "old")
+      (let [receipt (fail-source-write! #(save! "live" "new"))]
+        (expect (old-revision? (read-back! "live" "restore-live" (constantly nil))))
+        (expect (= :failed (:status receipt)))))
+
+  (it "does not checkpoint a failed save or give its spills to a fork"
+      (save! "source" "old")
+      (fail-source-write! #(save! "source" "new"))
+      (env/fork-session-defs! "source" "fork" [["turn" "copy"]] false)
+      (expect (old-revision? (read-back! "fork" "restore-fork" (constantly nil)))))
+
+  (it "pins the spill bytes before replay while a writer replaces the revision"
+      (save! "pin" "old")
+      (let [entered (promise)
+            resume (promise)
+            read-result
+            (future (read-back! "pin" "restore-pin" #(do (deliver entered true)
+                                                        (deref resume 5000 nil))))]
+        (try (expect (= true (deref entered 5000 :not-entered)))
+             (save! "pin" "new")
+             (finally (deliver resume true)))
+        (expect (old-revision? (deref read-result 5000 nil)))))
+
+  (it "reports refusal and retains the prior revision when UTF-8 bytes exceed the cap"
+      (save! "budget" "old")
+      (let [receipt (with-redefs-fn {#'env/session-defs-max-bytes 128}
+                      #(save! "budget" (apply str (repeat 50 "界"))))]
+        (expect (= :refused (:status receipt)))
+        (expect (some? (:revision receipt)))
+        (expect (old-revision? (read-back! "budget" "restore-budget" (constantly nil))))))
+
+  (it "reports a missing native source without falling back"
+      (save! "missing" "old")
+      (doseq [file (file-seq *dir*) :when (str/ends-with? (str file) ".py")]
+        (io/delete-file file))
+      (expect (empty? (read-back! "missing" "restore-missing" (constantly nil))))
+      (let [report (get @(var-get #'env/restore-reports) "restore-missing")]
+        (expect (some? (:error report)))
+        (expect (some? (get-in report [:lost "helper"])))
+        (expect (some? (get-in report [:lost "blob"])))))
+
+  (it "keeps a per-name report when a spill's bytes fail verification"
+      (save! "damaged" "old")
+      (doseq [file (file-seq *dir*) :when (str/ends-with? (str file) ".bin")]
+        (spit file "bad"))
+      (expect (nil? (:value (read-back! "damaged" "restore-damaged" (constantly nil)))))
+      (expect (some? (get-in @(var-get #'env/restore-reports) ["restore-damaged" :lost "blob"]))))
+
+  (it "does not recreate a destination after its delete fence"
+      (save! "origin" "old")
+      (env/delete-session-defs! "dead")
+      (try (env/fork-session-defs! "origin" "dead" [["turn" "copy"]] false)
+           (catch clojure.lang.ExceptionInfo _ nil))
+      (expect (empty? (read-back! "dead" "restore-dead" (constantly nil)))))
+
+  (it "does not checkpoint a timed-out invocation even when the worker unwinds"
+      (let [captures (atom 0)
+            environment {:session-id "timeout" :turn-state-atom (atom {:session-turn-id "turn"})}
+            redefs {#'env/python-context (constantly "worker")
+                    #'env/sandbox-ns (constantly nil)
+                    #'env/refresh-worker-grant! (constantly nil)
+                    #'env/prune-turn-states! (constantly nil)
+                    #'ctx-loop/session-snapshot (constantly nil)
+                    #'jail/live-jail (constantly nil)
+                    #'python-exec/retire-python-context-once! (constantly nil)
+                    #'env/renew-python-sandbox! (constantly nil)
+                    #'python-exec/run-with-timing (constantly {:timeout? true :error {:type :timeout}})
+                    #'env/guest-value (fn [sid expr] (swap! captures inc) ((capture "tainted") sid expr))}]
+        (with-redefs-fn redefs #(expect (:timeout? (python-exec/execute-code environment "pass"))))
+        (expect (zero? @captures))))
+
+  (it "reports a restore deleted while replay was in flight"
+      (save! "delete-read" "old")
+      (read-back! "delete-read" "restore-deleted" #(env/delete-session-defs! "delete-read"))
+      (expect (= :deleted (get-in @(var-get #'env/restore-reports) ["restore-deleted" :error]))))
+
+  (it "reports failed snapshot copy instead of treating the fork as ready"
+      (save! "copy-origin" "old")
+      (let [out (with-redefs-fn {#'env/link-file! (fn [& _] (throw (java.io.IOException. "Copy failed")))}
+                  #(try (env/fork-session-defs! "copy-origin" "copy-dest" [["turn" "copy"]] false)
+                        (catch Exception _ :failed)))]
+        (expect (= :failed out))))
+
+  (it "refuses a stale invocation in the same worker and retains the successor receipt"
+      (let [sid "owner"
+            worker "owner-worker"
+            old (env/begin-snapshot! worker sid "run-1")
+            current (env/begin-snapshot! worker sid "run-2")
+            publish! (fn [f] (f))]
+        (with-redefs-fn {#'env/guest-value (capture "old")}
+          #(do (expect (= :unavailable (:status (env/checkpoint-session-turn!
+                                                  worker sid "turn" old publish! true))))
+               (let [receipt (env/checkpoint-session-turn! worker sid "turn" current publish! true)]
+                 (expect (= :committed (:status receipt)))
+                 (expect (= (:revision receipt) (get (env/snapshot-receipt sid current) "revision"))))))))
+
+  (it "keeps both references when the catalog publish fails"
+      (save! "cut" "old")
+      (let [write! paths/spit-private!
+            publish (atom false)]
+        (with-redefs [paths/spit-private!
+                      (fn [file text & opts]
+                        (when (and (str/ends-with? (str file) "catalog.json") @publish)
+                          (throw (java.io.IOException. "Injected commit failure")))
+                        (apply write! file text opts))]
+          (let [guest (capture "new")]
+            (with-redefs-fn {#'env/guest-value (fn [sid expr]
+                                              (reset! publish true)
+                                              (guest sid expr))}
+              #(expect (= :failed (:status (env/checkpoint-session-turn!
+                                             "cut-worker" "cut" "turn"))))))))
+      (env/fork-session-defs! "cut" "cut-fork" [["turn" "copy"]] false)
+      (expect (old-revision? (read-back! "cut" "cut-reader" (constantly nil))))
+      (expect (old-revision? (read-back! "cut-fork" "cut-fork-reader" (constantly nil)))))
+
+  (it "restores legacy source and spills before the first new save"
+      (let [dir (io/file (paths/sandbox-spill-dir "legacy"))
+            [{:keys [name kind size digest]}] (:spill (snapshot "old"))]
+        (paths/spit-private! (paths/sandbox-defs-file "legacy") (:text (snapshot "old")))
+        (paths/spit-private! (io/file dir "index.json")
+                             (util/json-str {name {"kind" kind "size" size "digest" digest}}))
+        (paths/spit-private! (io/file dir (str digest ".bin")) "old")
+        (expect (old-revision? (read-back! "legacy" "restore-legacy" (constantly nil))))
+        (io/delete-file (paths/sandbox-defs-file "legacy"))
+        (expect (old-revision? (read-back! "legacy" "restore-import" (constantly nil)))))))

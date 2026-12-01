@@ -173,6 +173,7 @@
      com.blockether.vis.internal.gateway.journal/set-deliver-fn!
      com.blockether.vis.internal.gateway.journal/set-relevant-sid-fn!
      com.blockether.vis.internal.gateway.journal/set-relevant-sids-fn!
+     com.blockether.vis.internal.loop.python-exec/set-history-owner-fn!
      com.blockether.vis.internal.provider.service/set-router-rebuild-hook!
      com.blockether.vis.internal.python.env/install-extension-hooks!
      com.blockether.vis.internal.python.extensions/install-test-slash!

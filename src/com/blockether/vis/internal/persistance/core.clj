@@ -363,11 +363,19 @@
   (db-council-get-many [db-info ids]
     "Read the Council entries with these ids and their reply states."))
 
+(defprotocol HostWorkStore
+  "Durable Task publication and recovery of work from a dead process."
+  (db-task-reserve! [db-info sid owner minimum row-for])
+  (db-task-stage-end! [db-info sid row])
+  (db-task-published! [db-info sid id ended?])
+  (db-task-intents [db-info])
+  (db-activity-running-owners [db-info]))
+
 (defmacro store-implementation
   "Expand, inside a backend namespace, to its op map for `Store`, `AutomationStore`,
    `CouncilWakeStore`, `QueueStore`, `AgentStore`, `SnapshotStore`, `AttachmentStore` and
-   `SessionReadStore`: each op uses the backend function with the same name. A backend
-   that lacks an op fails to compile."
+   `SessionReadStore` and `HostWorkStore`. Each op uses the backend function with the same name.
+   A backend that lacks an op fails to compile."
   []
   (into {}
         (map (fn [op]
@@ -379,7 +387,8 @@
                      (:sigs AgentStore)
                      (:sigs SnapshotStore)
                      (:sigs AttachmentStore)
-                     (:sigs SessionReadStore)))))
+                     (:sigs SessionReadStore)
+                     (:sigs HostWorkStore)))))
 
 ;; Turn outcome
 
@@ -531,6 +540,10 @@
   "Every `SessionReadStore` op forwarded to the backend."
   (into {} (map (juxt identity forward)) (keys (:sigs SessionReadStore))))
 
+(def ^:private host-work-ops
+  "Every `HostWorkStore` op forwarded to the backend."
+  (into {} (map (juxt identity forward)) (keys (:sigs HostWorkStore))))
+
 ;; Extended once, while this namespace loads: re-exports copy the protocol fns,
 ;; and a later `extend` would rebind them behind those copies.
 (extend nil
@@ -549,7 +562,9 @@
     AttachmentStore
     attachment-ops
     SessionReadStore
-    session-read-ops)
+    session-read-ops
+    HostWorkStore
+    host-work-ops)
 
 (extend Object
   Store
@@ -567,7 +582,9 @@
     AttachmentStore
     attachment-ops
     SessionReadStore
-    session-read-ops)
+    session-read-ops
+    HostWorkStore
+    host-work-ops)
 
 ;; Connection lifecycle
 

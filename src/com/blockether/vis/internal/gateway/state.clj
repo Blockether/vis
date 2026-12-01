@@ -778,25 +778,34 @@
 (defonce ^:private turns-waiting (atom 0))
 
 (defn- acquire-turn-permit!
-  "Wait for a process-wide execution slot. Returns false when cancellation wins
-   while queued; no Python environment is opened before a slot is acquired."
-  [cancel-token]
+  "Wait for a process-wide slot. Register the lease and its count before the
+   backstop can abandon it. An abandoned or cancelled lease cannot acquire."
+  [cancel-token lease]
   (swap! turns-waiting inc)
   (try (loop []
-
-         (cond (cancellation/cancelled? cancel-token) false
-               (try (.tryAcquire ^java.util.concurrent.Semaphore @turn-permits
-                                 100
-                                 java.util.concurrent.TimeUnit/MILLISECONDS)
-                    (catch InterruptedException _ false))
-               true
-               :else (recur)))
+         (let [result (locking lease
+                        (cond (or (false? @lease) (cancellation/cancelled? cancel-token)) :closed
+                              (try (.tryAcquire ^java.util.concurrent.Semaphore @turn-permits
+                                                100
+                                                java.util.concurrent.TimeUnit/MILLISECONDS)
+                                   (catch InterruptedException _ false))
+                              (do (swap! turns-executing inc) (vreset! lease true) :acquired)
+                              :else :wait))]
+           (case result
+             :closed false
+             :acquired true
+             :wait (recur))))
        (finally (swap! turns-waiting dec))))
 
 (defn- release-turn-permit!
-  []
-  (swap! turns-executing dec)
-  (.release ^java.util.concurrent.Semaphore @turn-permits))
+  "Close the lease once, whether the worker still waits or already holds a slot."
+  [lease]
+  (locking lease
+    (let [held? (true? @lease)]
+      (vreset! lease false)
+      (when held?
+        (swap! turns-executing dec)
+        (.release ^java.util.concurrent.Semaphore @turn-permits)))))
 
 ;; Event log + fan-out
 
@@ -1266,9 +1275,10 @@
 
    `:mirror? false` keeps a transient event out of the cross-process journal too.
    Use it only for an event that no other process can apply. `:when-current?`
-   checks under the event lock whether a transient frame is still current."
+   checks under the event lock whether a frame is still current. With
+   `:require-journal?`, return the event only after the journal confirms its write."
   ([sid type payload] (append-event! sid type payload {:store? true}))
-  ([sid type payload {:keys [store? mirror? when-current?] :or {mirror? true}}]
+  ([sid type payload {:keys [store? mirror? when-current? require-journal?] :or {mirror? true}}]
    ;; Serialize cursor assignment, disk publication, and local delivery. Disk I/O
    ;; never occurs in a retryable registry update. Shared journals keep their own seq.
    (let [canonical-payload
@@ -1285,7 +1295,7 @@
                    (or (session-entry sid) (fresh-entry sid))
 
                    n
-                   (inc (long (:next-seq before 0)))
+                   (journal/next-seq! sid (:next-seq before 0))
 
                    event
                    (gateway-contract/stamp-session-event canonical-payload
@@ -1314,18 +1324,18 @@
                                       (merge replay))))
                (run! event-store/delete-event! retired)
                (fan-out! sid event)
-               [event (if (or mirror? store?)
+               [event (when (or mirror? store?)
                         (journal/publish! sid event {:store? store?
                                                      :truncate? (= type "turn.started")
-                                                     :defer-receipt? true})
-                        (journal/note-unjournaled! sid n))])))]
+                                                     :defer-receipt? true}))])))]
 
      ;; Wait for the journal and notify observers outside the replay lock.
      (when event
-       (when (and store? (some? receipt) (not (journal/await-write! receipt)))
-         (tel/log! :warn ["gateway: local event has no confirmed journal write" (str sid) (get event "seq")]))
-       (run-event-taps! sid event))
-     event)))
+       (let [confirmed? (and store? (some? receipt) (journal/await-write! receipt))]
+         (when (and store? (some? receipt) (not confirmed?))
+           (tel/log! :warn ["gateway: local event has no confirmed journal write" (str sid) (get event "seq")]))
+         (run-event-taps! sid event)
+         (when (or (not require-journal?) confirmed?) event))))))
 
 (defn ingest-mirrored-event!
   "Deliver a FOREIGN gateway event (produced in another process, arriving via
@@ -1357,7 +1367,7 @@
       (when-let [before (session-entry sid)]
         (let [type (get event "type")
               tid (get event "turn_id")
-              n (inc (long (:next-seq before 0)))
+              n (journal/next-seq! sid (:next-seq before 0))
               ev (assoc event "seq" n)
               terminal? (contains? #{"turn.completed" "turn.failed" "turn.cancelled"} type)
               descriptor (when (or store? (materialized-transient? ev))
@@ -1785,8 +1795,15 @@
   (let [lock (event-store/lock-for sid)]
     (locking lock
       (let [entry (session-entry sid)
-            current (:next-seq entry 0)]
-        (when (<= (:evicted-through entry 0) cursor current)
+            current (:next-seq entry 0)
+            floor (:evicted-through entry 0)]
+        (cond
+          (and (<= 0 cursor) (< cursor floor))
+          (when-let [ends (:recovered-task-ends entry)]
+            (let [page (into [] (comp (take *replay-page-count*) (map val)) (subseq ends > cursor))]
+              (when (seq page) {:cursor (get (peek page) "seq") :events page})))
+
+          (<= floor cursor current)
           (let [ends (filterv #(and (= "task.ended" (get % "type"))
                                     (> (long (get % "seq")) cursor))
                               (:events entry))
@@ -4517,10 +4534,23 @@
             (assoc entry :rate-limit {:streak streak :until (+ (long (util/now-ms)) hold)}))
           (dissoc entry :rate-limit))))))
 
+;; Regression, reported in Vis session 3c5c6319: the user stopped the leader turn, and each later
+;; subagent result started one more leader turn.
+(defn- note-stop!
+  "Record on the registry whether a stop ended the turn of `sid` that ends with `patch`. Council
+   does not wake a stopped session until the person starts a turn: see [[council-wake-eligible?]].
+   Any other end clears it. A restart forgets it."
+  [sid patch]
+  (update-existing-session! sid
+                            #(if (= "cancelled" (:status patch))
+                               (assoc % :stopped? true)
+                               (dissoc % :stopped?))))
+
 (defn- finish-turn!
   [sid tid patch]
   ;; Before the turn leaves the registry: a wake that sees the session idle sees the hold too.
   (note-rate-limit! sid patch)
+  (note-stop! sid patch)
   ;; A subagent's background shells, REPLs and Tasks end with its turn. Nothing else stops them,
   ;; and a leftover can hold a shared lock for hours. Before the result: the leader sees them gone.
   (when (agents/info (lp/db-info) sid)
@@ -5144,36 +5174,29 @@
        (or (::run-key turn) (turn-terminal-claim-key (:cancel-token turn))))
     true))
 
+(defn- take-turn-terminal!
+  "Choose one terminal owner for the live run: either a landing or a park.
+   Recheck the run under the same per-turn transition that records the winner."
+  [sid tid cancel-token park?]
+  (and (current-turn-run? sid tid cancel-token)
+       (let [^java.util.concurrent.ConcurrentHashMap claims turn-terminal-claims
+             run-key (turn-terminal-claim-key cancel-token)
+             winner (if park? [::parked run-key] run-key)
+             taken? (volatile! false)]
+         (.compute claims [(sid-key sid) tid]
+                   (reify java.util.function.BiFunction
+                     (apply [_ _ prev]
+                       (if (and (not= prev run-key)
+                                (not= prev [::parked run-key])
+                                (current-turn-run? sid tid cancel-token))
+                         (do (vreset! taken? true) winner)
+                         prev))))
+         @taken?)))
+
 (defn- claim-turn-terminal!
-  "Claim the RIGHT to land `tid`'s terminal record + event. True exactly once
-   per RUN of the turn.
-
-   Every path that finishes a turn (the worker's success and failure arms, the
-   permit-denied cancel, the post-cancel backstop) goes through here, so a turn
-   can never emit two terminals and — more importantly — a worker WEDGED between
-   the engine unwinding and its terminal append can be overtaken: the backstop
-   lands the terminal, and if the worker ever thaws its landing is a no-op.
-
-   A turn id is single-use. Only the run whose token is current in the registry
-   may claim its terminal."
+  "Claim the right to publish the terminal record and event, once per run."
   [sid tid cancel-token]
-  (if-not (current-turn-run? sid tid cancel-token)
-    false
-    (let [^java.util.concurrent.ConcurrentHashMap claims
-          turn-terminal-claims
-
-          k
-          [sid tid]
-
-          claim
-          (turn-terminal-claim-key cancel-token)
-
-          prev
-          (.putIfAbsent claims k claim)]
-
-      (cond (nil? prev) true
-            (= prev claim) false
-            :else (.replace claims k prev claim)))))
+  (take-turn-terminal! sid tid cancel-token false))
 
 #_{:clj-kondo/ignore [:unused-private-var]}
 
@@ -5181,7 +5204,7 @@
   "Forget `tid`'s terminal claim. Used only to isolate tests; production turns are
    single-use and are never re-queued under the same id."
   [sid tid]
-  (.remove ^java.util.concurrent.ConcurrentHashMap turn-terminal-claims [sid tid])
+  (.remove ^java.util.concurrent.ConcurrentHashMap turn-terminal-claims [(sid-key sid) tid])
   nil)
 
 (def ^:private CANCEL_TERMINAL_GRACE_MS
@@ -5217,6 +5240,12 @@
           (stall-command stall))
     (long CANCEL_TERMINAL_GRACE_MS)
     (long SILENT_CANCEL_TERMINAL_GRACE_MS)))
+
+(defn- condemn-stuck-turn-env!
+  [sid tid]
+  ;; The forced terminal owner calls this before archive can hand the entry off.
+  (when (= tid (:current-turn (session-entry sid)))
+    (try (loop-env/condemn-env! sid) (catch Throwable _ nil))))
 
 (defn- start-cancel-terminal-backstop!
   "Daemon backstop for ONE cancelled turn: if `tid` is still the session's current
@@ -5255,17 +5284,7 @@
                     (tel/log! :warn
                               ["gateway: cancelled turn never landed a terminal — backstopping" tid
                                (str grace-ms "ms after cancel")])
-                    (land! sid tid cancel-token)
-                    ;; The terminal we just synthesized is only half the
-                    ;; truth: the worker never came back, so its thread may
-                    ;; still own this session's ENGINE lock. Landing the
-                    ;; event alone reports the session idle while every
-                    ;; later turn parks on that lock forever — started, no
-                    ;; events, deaf to its own cancel. Condemn the engine
-                    ;; so the next turn abandons the wedged context and
-                    ;; runs on a fresh one instead of queueing behind a
-                    ;; thread that is never coming back.
-                    (try (loop-env/condemn-env! sid) (catch Throwable _ nil)))
+                    (land! sid tid cancel-token #(condemn-stuck-turn-env! sid tid)))
                   (catch InterruptedException _ nil)
                   (catch Throwable _ nil)))
            (str "gateway-turn-cancel-backstop-" tid))
@@ -5393,8 +5412,10 @@
    failed request remains terminal and any distinct queued backlog is held for an
    explicit resume. `code` is the error code of the card, `turn_failed` by default."
   ([sid tid cancel-token reason] (fail-orphaned-turn! sid tid cancel-token reason "turn_failed"))
-  ([sid tid cancel-token reason code]
+  ([sid tid cancel-token reason code] (fail-orphaned-turn! sid tid cancel-token reason code nil))
+  ([sid tid cancel-token reason code before-land!]
    (when (claim-turn-terminal! sid tid cancel-token)
+     (when before-land! (before-land!))
      (tel/log! :error ["gateway: orphaned turn — landing turn.failed" tid reason])
      (let [block (content/error code reason false)]
        (persist-forced-terminal!
@@ -5572,7 +5593,8 @@
                                                tid
                                                cancel-token
                                                reason
-                                               (stall-failure-code stall))
+                                               (stall-failure-code stall)
+                                               #(condemn-stuck-turn-env! sid tid))
                           (fail-orphaned-turn! sid tid cancel-token reason))))
                     (do (publish-extension-readiness! sid tid cancel-token stall shown-readiness now)
                         (publish-provider-wait! sid tid stall-state shown-wait (util/now-ms))
@@ -5756,30 +5778,34 @@
 
 (defn- park-turn!
   "Keep the running turn `tid` for the next gateway process and release its run.
-   The run gives up its terminal, so no watchdog or backstop lands one. If the row
-   write fails, the row from the start of the turn stays, and the next gateway
-   resumes the turn as a forced stop."
-  [sid tid launch clean?]
-  (let [turn (turn-record sid tid)]
-    (try (store-resume-row! sid tid launch clean?)
-         (tel/log! :info
-                   ["gateway: turn parked for the next gateway" tid {:clean? (boolean clean?)}])
-         (catch Throwable t
-           (tel/log! :error
-                     ["gateway: turn not parked; the next gateway resumes it as a forced stop" tid
-                      (ex-message t)])))
-    (update-existing-session!
-      sid
-      (fn [entry]
-        (if (get-in entry [:turns tid])
-          (update-in entry [:turns tid] assoc ::parked? true ::run-key (Object.))
-          entry)))
-    (when-let [dispose (::cancel-disposer turn)]
-      (try (dispose)
-           (catch Throwable t
-             (tel/log! :warn
-                       ["gateway: cancel hook of a parked turn not disposed" tid
-                        (ex-message t)]))))))
+   Park and terminal landing compete for the same claim. If the row write fails,
+   the row from the start of the turn stays for forced recovery."
+  ([sid tid launch clean?]
+   (park-turn! sid tid launch clean? (:cancel-token (turn-record sid tid))))
+  ([sid tid launch clean? cancel-token]
+   (when-let [turn (turn-record sid tid)]
+     (when (take-turn-terminal! sid tid cancel-token true)
+       (try (store-resume-row! sid tid launch clean?)
+            (tel/log! :info
+                      ["gateway: turn parked for the next gateway" tid {:clean? (boolean clean?)}])
+            (catch Throwable t
+              (tel/log! :error
+                        ["gateway: turn not parked; the next gateway resumes it as a forced stop" tid
+                         (ex-message t)])))
+       (update-existing-session!
+         sid
+         (fn [entry]
+           (if-let [current (get-in entry [:turns tid])]
+             (if (and (not (::run-key current)) (identical? cancel-token (:cancel-token current)))
+               (update-in entry [:turns tid] assoc ::parked? true ::run-key (Object.))
+               entry)
+             entry)))
+       (when-let [dispose (::cancel-disposer turn)]
+         (try (dispose)
+              (catch Throwable t
+                (tel/log! :warn
+                          ["gateway: cancel hook of a parked turn not disposed" tid
+                           (ex-message t)]))))))))
 
 (defn- forget-resume-row!
   "Delete the resume row of the turn `tid` once it ends in this process."
@@ -6238,7 +6264,7 @@
              :completed_at (util/now-ms)}]
 
         (if parked?
-          (park-turn! sid tid launch (:park-clean? result))
+          (park-turn! sid tid launch (:park-clean? result) cancel-token)
           (when (or @owns-terminal? (claim-terminal!))
             (finish-turn! sid tid patch)
             (record-metrics! sid result)
@@ -6269,7 +6295,7 @@
       (catch Throwable t
         ;; A drain that ran out of time cancels the turn: keep it for the next gateway.
         (if (= :gateway-drain (cancellation/cancel-reason cancel-token))
-          (park-turn! sid tid launch false)
+          (park-turn! sid tid launch false cancel-token)
           (let [stalled?
                 (boolean (and stall (:stalled? @stall)))
 
@@ -6404,31 +6430,36 @@
    nothing: the request was silently dropped and the whole backlog stayed `queued`
    behind a session with no current turn, so re-sending only added another row
    that could never run. A stall is a failure — delegate it."
-  [sid tid cancel-token]
-  (if-let [why (WATCHDOG_CANCEL_REASONS (cancellation/cancel-reason cancel-token))]
-    (fail-orphaned-turn! sid
-                         tid
-                         cancel-token
-                         (if (= :launch-watchdog why)
-                           "turn never started running: force-cancelled with no worker activity"
-                           "provider stream stalled: force-cancelled with no output"))
-    (when (claim-turn-terminal! sid tid cancel-token)
-      ;; A leader stop names itself: no person cancelled this subagent turn.
-      (let [blocks (content/with-cancel-notice [] tid (cancellation/cancel-reason cancel-token))]
-        (persist-forced-terminal! sid
-                                  tid
-                                  {:status :interrupted :content blocks :prior-outcome :cancelled})
-        (finish-turn!
-          sid
-          tid
-          {:status "cancelled" :role "assistant" :content blocks :completed_at (util/now-ms)})
-        (append-event! sid
-                       "turn.cancelled"
-                       (turn-terminal-payload sid tid "cancelled" {:content blocks}))
-        (emit-context-updated! sid)
-        (after-turn-terminal! sid
-                              tid
-                              {:failed? false :cancel-token cancel-token :stalled? false})))))
+  ([sid tid cancel-token]
+   (cancel-waiting-turn! sid tid cancel-token nil))
+  ([sid tid cancel-token before-land!]
+    (if-let [why (WATCHDOG_CANCEL_REASONS (cancellation/cancel-reason cancel-token))]
+      (fail-orphaned-turn! sid
+                           tid
+                           cancel-token
+                           (if (= :launch-watchdog why)
+                             "turn never started running: force-cancelled with no worker activity"
+                             "provider stream stalled: force-cancelled with no output")
+                           "turn_failed"
+                           before-land!)
+      (when (claim-turn-terminal! sid tid cancel-token)
+        (when before-land! (before-land!))
+        ;; A leader stop names itself: no person cancelled this subagent turn.
+        (let [blocks (content/with-cancel-notice [] tid (cancellation/cancel-reason cancel-token))]
+          (persist-forced-terminal! sid
+                                    tid
+                                    {:status :interrupted :content blocks :prior-outcome :cancelled})
+          (finish-turn!
+            sid
+            tid
+            {:status "cancelled" :role "assistant" :content blocks :completed_at (util/now-ms)})
+          (append-event! sid
+                         "turn.cancelled"
+                         (turn-terminal-payload sid tid "cancelled" {:content blocks}))
+          (emit-context-updated! sid)
+          (after-turn-terminal! sid
+                                tid
+                                {:failed? false :cancel-token cancel-token :stalled? false}))))))
 
 (defn- launch-turn-worker!
   [sid tid request
@@ -6488,12 +6519,11 @@
           ;; still parked in uninterruptible native code. Model the permit as a
           ;; one-shot lease so the terminal backstop can abandon that worker's slot;
           ;; the worker's own `finally` becomes a no-op if it ever thaws.
-          permit-held?
-          (java.util.concurrent.atomic.AtomicBoolean. false)
+          permit-lease
+          (volatile! nil)
 
           release-held-permit!
-          (fn []
-            (when (.compareAndSet permit-held? true false) (release-turn-permit!)))
+          #(release-turn-permit! permit-lease)
 
           worker
           (fn []
@@ -6502,32 +6532,25 @@
               ;; process-wide permit is legitimate work, so it moves the deadline
               ;; off the launch ceiling and onto the stall ceiling.
               (swap! stall assoc :phase :awaiting-permit :started? true :last-ms (util/now-ms))
-              (if (acquire-turn-permit! cancel-token)
-                (do (.set permit-held? true)
-                    (swap! turns-executing inc)
-                    ;; The permit is IN HAND: everything from here on — building or
-                    ;; entering this session's engine, then the first provider
-                    ;; request — is execution, not queueing. Leaving the
-                    ;; `:awaiting-permit` stamp standing made a turn parked on its
-                    ;; own session's wedged engine report a phase it had already
-                    ;; left, kept it exempt from the first-output ceiling for six
-                    ;; minutes, and blamed a provider it never reached.
-                    (swap! stall assoc :phase :engine-start :last-ms (util/now-ms))
-                    (try (run-turn! sid
-                                    tid
-                                    request
-                                    {:messages messages
-                                     :provider provider
-                                     :model model
-                                     :reasoning-default reasoning-default
-                                     :cancel-token cancel-token
-                                     :extra-body extra-body
-                                     :turn-features turn-features
-                                     :engine-opts engine-opts
-                                     :attachments attachments
-                                     :display-request display-request
-                                     :stall stall})
-                         (finally (release-held-permit!))))
+              (if (acquire-turn-permit! cancel-token permit-lease)
+                (try (if (and (true? @permit-lease) (not (cancellation/cancelled? cancel-token)))
+                       (do (swap! stall assoc :phase :engine-start :last-ms (util/now-ms))
+                           (run-turn! sid
+                                      tid
+                                      request
+                                      {:messages messages
+                                       :provider provider
+                                       :model model
+                                       :reasoning-default reasoning-default
+                                       :cancel-token cancel-token
+                                       :extra-body extra-body
+                                       :turn-features turn-features
+                                       :engine-opts engine-opts
+                                       :attachments attachments
+                                       :display-request display-request
+                                       :stall stall}))
+                       (cancel-waiting-turn! sid tid cancel-token))
+                     (finally (release-held-permit!)))
                 (cancel-waiting-turn! sid tid cancel-token))))
 
           fut
@@ -7093,13 +7116,15 @@
 
 (defn council-wake-eligible?
   "True when `sid` exists and Council may wake it: it already holds a Council
-   activation, or it is idle - no current or foreign live turn and an unpaused queue."
+   activation, or it is idle - no current or foreign live turn and an unpaused queue.
+   A stop keeps a session idle. The stop of a managed subagent follows its team rule."
   [db sid]
   (let [entry (session-entry sid)]
     (and (persistance/db-get-session db sid)
          (or (:council entry)
              (and (not (:current-turn entry))
                   (not (:queue-paused entry))
+                  (or (not (:stopped? entry)) (some? (agents/info db sid)))
                   ;; Local terminal state precedes journal cleanup and its cached marker.
                   (let [live-tid (get (journal/live-turns) (str sid))]
                     (or (nil? live-tid)
@@ -7302,10 +7327,66 @@
   [db]
   (mapv :turn-id (resumable-parked-rows db)))
 
+(defn- dead-work-owner?
+  [owner]
+  (let [{pid :owner_pid started :owner_started_at} owner
+        {our-pid :owner_pid our-start :owner_started_at} (journal/process-stamp)]
+    (and pid (pos? (long pid))
+         ;; A reused PID is proof only if both start times are known.
+         (or (not= pid our-pid) (and started our-start (not= started our-start)))
+         (not (journal/stamp-alive? owner)))))
+
+(declare publish-task!)
+
+(defn- recover-task-event!
+  "Keep a bounded copy for Task polling even if the client's cursor predates the new ring."
+  [sid event]
+  (let [lock (event-store/lock-for sid)]
+    (locking lock
+      (let [fresh (or (session-entry sid) (fresh-entry sid))]
+        (update-session! sid
+                         (fn [entry]
+                           (-> (or entry fresh)
+                               (update :next-seq (fnil max 0) (get event "seq"))
+                               (update :recovered-task-ends
+                                       (fn [ends]
+                                         (->> (assoc (or ends (sorted-map)) (get event "seq") event)
+                                              (take-last 128)
+                                              (into (sorted-map))))))))))))
+
+(defn- recover-orphaned-tasks!
+  [db]
+  (doseq [[sid intents] (group-by :session_id (filter dead-work-owner? (persistance/db-task-intents db)))]
+    (let [journaled (journal/task-publications sid)]
+      (doseq [{:keys [task_id started ended payload]} intents]
+        (let [started-at (:started-at payload)
+              terminal (get journaled [task_id started-at "task.ended"])
+              row (cond (= 1 ended) payload
+                        (or (= 1 started) (get journaled [task_id started-at "task.started"]))
+                        (assoc payload :state :cancelled :ended-at (util/now-ms)
+                               :cancel-reason "worker_death" :view-ids []))]
+          (cond terminal
+                (do (recover-task-event! sid terminal)
+                    (persistance/db-task-published! db sid task_id true))
+
+                row
+                (do (when (zero? ended) (persistance/db-task-stage-end! db sid row))
+                    (when-let [event (publish-task! sid "task.ended" row)]
+                      (recover-task-event! sid event)
+                      (persistance/db-task-published! db sid task_id true)))
+
+                :else (persistance/db-task-published! db sid task_id true)))))))
+
+(defn- recover-orphaned-activity!
+  [db]
+  (doseq [{:keys [id] :as owner} (persistance/db-activity-running-owners db)
+          :when (dead-work-owner? owner)]
+    (persistance/db-activity-settle! db id :cancelled "Interrupted when Vis stopped" nil)))
+
 (defn reconcile-orphaned-turns!
-  "Mark turns left running by a dead process as interrupted, and fail the managed
-   children it left queued or running. A turn that [[journal/live-turns]] reports is
-   still in flight in a live vis process, so the sweep leaves it to that process.
+  "Recover Task ends and close Activity left by a dead process. Mark the turns it left running
+   as interrupted, and fail its queued or running children. A turn that [[journal/live-turns]]
+   reports is still in flight in a live Vis process, so the sweep leaves it to that process.
    A parked turn also stays running: [[restore-pending-turns!]] resumes it.
 
    Returns the persistence sweep result."
@@ -7316,6 +7397,12 @@
              live
              (journal/live-turns)]
 
+         (try (recover-orphaned-tasks! db)
+              (catch Throwable t
+                (tel/log! :warn ["gateway: orphaned Task recovery failed" (ex-message t)])))
+         (try (recover-orphaned-activity! db)
+              (catch Throwable t
+                (tel/log! :warn ["gateway: orphaned Activity recovery failed" (ex-message t)])))
          ;; A child with a queued or parked turn is not an orphan: the gateway resumes that turn.
          (try (agents/reconcile-orphans!
                 db
@@ -8000,12 +8087,16 @@
    only durable record of WHO stopped it."
   ([sid tid] (cancel-turn! sid tid :client-cancel-turn))
   ([sid tid source]
-   (let [turn (turn-record sid tid)]
+   ;; Order the stop mark with child follow-up admission. Run the interrupt outside the lock:
+   ;; its callbacks can also use Council.
+   (let [turn (locking agent-lock
+                (let [turn (turn-record sid tid)]
+                  (when (= "running" (:status turn))
+                    (update-turn! sid tid #(assoc % :cancelling_at (util/now-ms))))
+                  turn))]
      (cond (nil? turn) {:error :turn-not-found}
            (not= "running" (:status turn)) {:error :not-running :status (:status turn)}
            :else (do (tel/log! :info ["gateway: cancelling turn" tid (str "source=" (name source))])
-                     ;; Arm the parent's terminal backstop before any child cancellation hook.
-                     (update-turn! sid tid #(assoc % :cancelling_at (util/now-ms)))
                      ;; Drop the pre-cancel backlog NOW, not when the worker unwinds:
                      ;; that can take seconds, and every channel kept the stopped rows
                      ;; in its queue while their text was already back in the editor.
@@ -9437,10 +9528,10 @@
       opts)))
 
 (defn publish-task!
-  "Append a Task event only while its session still exists."
+  "Append a Task event only while its session still exists. Return it when the journal confirms it."
   [sid event row]
   (append-event! sid event {:task row}
-                 {:store? true :when-current? #(session-exists? sid)}))
+                 {:store? true :require-journal? true :when-current? #(session-exists? sid)}))
 
 (defn fork-session!
   "Fork `sid` into a NEW INDEPENDENT session holding a deep copy of every turn
@@ -9477,38 +9568,33 @@
     (when-not (contains? ids through)
       (throw (ex-info "That turn does not belong to this session"
                       {:type :session/unknown-turn :turn-id through-turn-id})))
-    (let [current
-          (resolve-workspace db sid)
-
-          root
-          (or (:root current) (workspace/trunk-root))
-
-          workspace-id
-          (:id (workspace/create-trunk-at! db root))
-
+    (let [root (or (:root (resolve-workspace db sid)) (workspace/trunk-root))
+          staged (volatile! [])
           forked
-          (persistance/db-fork-session-at-turn! db
-                                                sid
-                                                {:workspace-id workspace-id
-                                                 :through-turn-id through
-                                                 :prompt-cache-fork
-                                                 transcript/fork-prompt-cache-state})]
-
-      (when-not forked (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
-      (let [{:keys [group-id project-id]} (persistance/db-get-session db sid)]
-        (cond group-id (persistance/db-set-session-group! db forked group-id)
-              project-id (persistance/db-set-session-project! db forked project-id)))
-      ;; The fork continues with the helpers and variables of the source at that turn.
-      (let [copied (take (inc (count (take-while #(not= through (str (:id %))) turns))) turns)]
-        (python-env/fork-session-defs! sid
-                                       forked
-                                       (mapv (fn [from to]
-                                               [(str (:id from)) (str (:id to))])
-                                             copied
-                                             (persistance/db-list-session-turns db forked))
-                                       (= through (str (:id (peek turns))))))
-      (put-session! forked {:next-seq 0 :last-active (util/now-ms)})
-      (publish-session-created! db (soul forked)))))
+          (try
+            ;; The transcript and workspace stay invisible while the files are staged.
+            (or (persistance/db-fork-session-at-turn!
+                  db sid
+                  {:create-workspace-id! #(:id (workspace/create-trunk-at! % root))
+                   :through-turn-id through
+                   :prompt-cache-fork transcript/fork-prompt-cache-state
+                   :before-commit!
+                   (fn [tx fork-id remap whole?]
+                     (vswap! staged conj fork-id)
+                     (let [{:keys [group-id project-id]} (persistance/db-get-session tx sid)]
+                       (cond group-id (persistance/db-set-session-group! tx fork-id group-id)
+                             project-id (persistance/db-set-session-project! tx fork-id project-id)))
+                     (python-env/fork-session-defs! sid fork-id remap whole?))})
+                (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
+            (catch Exception e
+              (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e)))
+            (finally
+              (doseq [id @staged]
+                (try (when-not (persistance/db-get-session db id) (python-env/delete-session-defs! id))
+                     (catch Exception _ nil)))))]
+      (when-let [fork-soul (soul forked)]
+        (put-session! forked {:next-seq 0 :last-active (util/now-ms)})
+        (publish-session-created! db fork-soul)))))
 
 (defn- session-secrets
   "The credentials that an export of session `sid` must not carry: those of this process,
@@ -10985,6 +11071,11 @@
                        (agent-view (lp/db-info)))
         {:keys [deleted-session-ids extension-session-ids]}
         (persistance/db-delete-session-tree! (lp/db-info) sid)]
+    ;; Fence publication before scheduling slow runtime teardown.
+    (doseq [id deleted-session-ids]
+      (try (python-env/fence-session-defs! id)
+           (catch Exception _
+             (tel/log! {:level :warn :id ::snapshot-delete-fence-failed :data {:session-id (str id)}}))))
     ;; The rows are gone, so a failed signal must not stop the teardown below.
     (doseq [deleted-id deleted-session-ids]
       (try (bus/publish! "vis.session.deleted" {"session_id" deleted-id})

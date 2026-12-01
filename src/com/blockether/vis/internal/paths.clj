@@ -332,12 +332,12 @@
    (600) file. This is the one writer for files that hold a secret. A failure keeps
    the previous file and leaves no temporary file. A symbolic link path writes its
    target. Missing parent directories are created owner-only. A filesystem without
-   atomic moves gets a plain replace, which is not atomic.
+   atomic moves gets a plain replace unless `:atomic?` is true.
 
    The data goes to the disk before the move, so the file also survives an OS crash
    or a power loss. `:fsync? false` skips that step for a file that changes often:
    the file then survives a killed process, but not always an OS crash."
-  [path content & {:keys [fsync?] :or {fsync? true}}]
+  [path content & {:keys [fsync? atomic?] :or {fsync? true}}]
   (let [^Path given
         (.toPath (File. (str path)))
 
@@ -361,6 +361,7 @@
         (when fsync? (.force ch true)))
       (try (Files/move tmp target (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))
            (catch AtomicMoveNotSupportedException e
+             (when atomic? (throw e))
              (tel/log!
                {:level :debug :id ::atomic-move-unsupported :data {:dir (str dir)} :error e})
              (Files/move tmp target (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))

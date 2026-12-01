@@ -121,11 +121,19 @@
     (pyext/run k session code)
     (local-driver session #(runtime/run session code))))
 
+(declare python-context-disposed?)
+
 (defn- py-run-block
   [session code]
   (if-let [k (worker-of session)]
     (pyext/run-block k session code)
-    (local-driver session #(runtime/run-block session code))))
+    (do
+      ;; Disposal marks the context before it removes the worker. Check after
+      ;; the lookup so a late block cannot fall through to the local interpreter.
+      (when (python-context-disposed? session)
+        (throw (ex-info (str "python session " session " was disposed")
+                        {:type :vis/session-disposed :session session})))
+      (local-driver session #(runtime/run-block session code)))))
 
 (defn- py-install-runtime!
   [session]
@@ -1630,25 +1638,28 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
    the next block enters Python through [[sandbox]], which builds the replacement
    and restores the session's saved helpers. Nothing is run again. Only an
    environment built with a `:python-sandbox-factory` renews, and never once its
-   sandbox was disposed."
-  [environment]
-  (let [slot
-        (:python-sandbox environment)
+   sandbox was disposed. `publish!` may refuse the slot update if the turn was
+   cancelled during cleanup."
+  ([environment] (renew-python-sandbox! environment (fn [f] (f))))
+  ([environment publish!]
+   (let [slot
+         (:python-sandbox environment)
 
-        make
-        (:python-sandbox-factory environment)
+         make
+         (:python-sandbox-factory environment)
 
-        retired
-        (:python-context-retired-atom environment)]
+         retired
+         (:python-context-retired-atom environment)]
 
-    (boolean (when (and slot make retired)
-               (locking slot
-                 (let [old (python-context-if-built environment)]
-                   (when (and @retired old (not (contains? @disposed-sessions old)))
-                     (dispose-python-context! old)
-                     (reset! slot (make))
-                     (reset! retired false)
-                     true)))))))
+     (boolean (when (and slot make retired)
+                (locking slot
+                  (let [old (python-context-if-built environment)]
+                    (when (and @retired old (not (contains? @disposed-sessions old)))
+                      (dispose-python-context! old)
+                      (publish! (fn []
+                                  (reset! slot (make))
+                                  (reset! retired false)
+                                  true))))))))))
 
 (defn- current-worker-grant
   [sid owner]
@@ -2385,50 +2396,6 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                (catch Throwable _ nil)))
         {})))
 
-(defn- write-spill-file!
-  "Copy guest global `value-name` into spill file `f`, answering true. Nil when the
-   value did not arrive whole inside [[guest-budget-ms]]."
-  [session value-name size ^java.io.File f]
-  (when-let [data (within-budget #(guest-value session
-                                               (str
-                                                 "__import__('vis_snapshot').spill_data(globals(), "
-                                                 (py-json-literal value-name)
-                                                 ")")))]
-    (let [^bytes raw (.decode (java.util.Base64/getDecoder) ^String data)]
-      (when (= (alength raw) (long size)) (paths/spit-private! f raw :fsync? false) true))))
-
-(defn- sync-spill!
-  "Keep `session-id`'s spill files in step with `items`, the spill candidates of
-   the latest snapshot: write a new or changed value, and drop what is gone.
-
-   The runtime snapshot keeps saved values to a fixed budget. A large text or
-   bytes value past it is not session state the agent should lose (#347), so it
-   goes to a content-addressed file `<digest>.bin` beside the snapshot."
-  [session session-id items]
-  (let [dir
-        (io/file (paths/sandbox-spill-dir (str session-id)))
-
-        old
-        (spill-index dir)
-
-        new
-        (into {}
-              (keep (fn [{value-name :name kind :kind digest :digest size :size}]
-                      (let [f (io/file dir (str digest ".bin"))]
-                        (when (or (and (.isFile f) (= (.length f) (long size)))
-                                  (write-spill-file! session value-name size f))
-                          [value-name {"kind" kind "digest" digest "size" size}]))))
-              items)]
-
-    (cond (empty? new) (doseq [^java.io.File f (reverse (file-seq dir))]
-                         (.delete f))
-          (= new old) nil
-          :else (let [kept (into #{"index.json"} (map #(str (get % "digest") ".bin")) (vals new))]
-                  (paths/spit-private! (io/file dir "index.json") (util/json-str new) :fsync? false)
-                  (doseq [^java.io.File f (.listFiles dir)]
-                    (when-not (contains? kept (.getName f)) (.delete f)))))
-    nil))
-
 (defn- apply-snapshot-delta
   "Rebuild snapshot text from `base` and delta `ops`. A `[start end]` op copies that
    part of `base`, and a string op is new text. Answers nil when an op does not fit
@@ -2460,7 +2427,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   "Decode snapshot text within a bounded UTF-8 buffer. A delta rebuilds the text from
    `base`, the text that the host read last."
   [snapshot base]
-  (cond (:text-zlib snapshot) (let [limit (* 4 (long session-defs-max-bytes))]
+  (cond (:text-zlib snapshot) (let [limit (long session-defs-max-bytes)]
                                 (with-open [stream (java.util.zip.InflaterInputStream.
                                                      (java.io.ByteArrayInputStream.
                                                        (.decode (java.util.Base64/getDecoder)
@@ -2492,69 +2459,262 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
      (.lock lock#)
      (try ~@body (finally (.unlock lock#)))))
 
-(defn persist-session-defs!
-  "Write this session's helpers, imports and variables beside the session, for a
-   LATER process.
+(defn- snapshot-dir [sid]
+  (io/file (str (paths/sandbox-defs-file (str sid)) ".snapshot")))
 
-   Globals persist across turns because the interpreter does — but the
-   interpreter dies with the PROCESS: an idle timeout, a settings change or a
-   gateway restart. Without this file every helper and variable the session
-   built is gone while the transcript still shows it, so the next call is a
-   NameError against names the model can still read. Large text and bytes values
-   that the snapshot budget leaves out go to spill files ([[sync-spill!]]). Each
-   file is replaced atomically and owner-only, so a killed process keeps the last
-   whole snapshot. Best effort; answers the file when it wrote one. A disposed
-   session is skipped: a call under its name would reach a fresh, empty
-   namespace, and that empty snapshot would erase the saved state."
-  [session session-id]
-  (when (and session session-id (not (contains? @disposed-sessions session)))
-    (with-defs-lock
-      session-id
-      (try
-        (let [held
-              (get @last-session-defs session-id)
+(defn- snapshot-catalog-file ^java.io.File [sid]
+  (io/file (snapshot-dir sid) "catalog.json"))
 
-              fetch
-              (fn [base]
+(defmacro ^:private with-snapshot-lock
+  "The OS lock pins files against collection in other gateway processes. Its file
+   must survive session deletion so waiters always lock the same inode."
+  [sid & body]
+  `(with-defs-lock ~sid
+     (let [dir# ^java.io.File (snapshot-dir ~sid)]
+       (paths/create-private-dirs! dir#)
+       (with-open [channel# (java.nio.channels.FileChannel/open
+                              (.toPath (io/file dir# "lock"))
+                              (into-array java.nio.file.OpenOption
+                                          [java.nio.file.StandardOpenOption/CREATE
+                                           java.nio.file.StandardOpenOption/WRITE]))
+                   pin# (.lock ^java.nio.channels.FileChannel channel#)]
+         ~@body))))
+
+(defn- snapshot-fault [reason]
+  (ex-info "Python snapshot is not usable" {:snapshot-error reason}))
+
+(defn- read-catalog [sid]
+  (let [f (snapshot-catalog-file sid)]
+    (if (.isFile f)
+      (let [body (json/read-json (slurp f :encoding "UTF-8"))]
+        (if (= 1 (get body "schema")) body (throw (snapshot-fault :incompatible-catalog))))
+      {"schema" 1 "epoch" 0})))
+
+(defn- write-catalog! [sid catalog]
+  (paths/spit-private! (snapshot-catalog-file sid) (util/json-str catalog)
+                       :fsync? false :atomic? true))
+
+(defn- revision-dir [sid rev]
+  (when-not (and (string? rev) (re-matches #"[0-9a-f-]{36}" rev))
+    (throw (snapshot-fault :invalid-revision)))
+  (io/file (snapshot-dir sid) "revisions" rev))
+
+(defn- blob-file ^java.io.File [dir digest]
+  (when-not (and (string? digest) (re-matches #"[0-9a-f]{32}|[0-9a-f]{64}" digest))
+    (throw (snapshot-fault :invalid-digest)))
+  (io/file dir (str digest ".bin")))
+
+(defn- digest-bytes [digest ^bytes raw]
+  (if (= 32 (count digest))
+    (let [hash (org.bouncycastle.crypto.digests.Blake2bDigest. 128)
+          out (byte-array 16)]
+      (.update hash raw (int 0) (alength raw))
+      (.doFinal hash out (int 0))
+      (util/bytes->hex out))
+    (util/sha256-hex raw)))
+
+(defn- read-artifact ^bytes [file size limit digest]
+  (when-not (and (integer? size) (<= 0 size limit))
+    (throw (snapshot-fault :artifact-size)))
+  (with-open [^java.io.InputStream stream (io/input-stream file)]
+    (let [raw (.readNBytes stream (int (inc (long size))))]
+      (when-not (and (= size (alength raw)) (= digest (digest-bytes digest raw)))
+        (throw (snapshot-fault :artifact-digest)))
+      raw)))
+
+(defn- read-manifest [sid rev]
+  (let [dir (revision-dir sid rev)
+        manifest (json/read-json (slurp (io/file dir "manifest.json") :encoding "UTF-8"))]
+    (when-not (= ["python" "vis-python" 1 rev]
+                 (mapv manifest ["runtime_id" "format_id" "format_version" "revision"]))
+      (throw (snapshot-fault :incompatible-manifest)))
+    manifest))
+
+(defn- capture-snapshot [session sid]
+  (let [held (get @last-session-defs sid)
+        fetch (fn [base]
                 (within-budget #(guest-value session
-                                             (str "__import__('vis_snapshot').snapshot(globals(), "
-                                                  spill-value-max-bytes
-                                                  ", "
-                                                  spill-max-bytes
-                                                  ", "
-                                                  (if (string? base) (py-json-literal base) "None")
-                                                  ")"))))
+                                   (str "__import__('vis_snapshot').snapshot(globals(), "
+                                        spill-value-max-bytes ", " spill-max-bytes ", "
+                                        (if (string? base) (py-json-literal base) "None") ")"))))
+        snap (fetch (:id held))
+        src (snapshot-text snap (:text held))]
+    (if (and (nil? src) (contains? snap :text-delta))
+      (let [snap (fetch nil)] [snap (snapshot-text snap nil)])
+      [snap src])))
 
-              snap
-              (fetch (:id held))
+(defn- split-native-source [session ^String src]
+  (if (str/blank? src)
+    [src {} {} {} {}]
+    (let [[values lost source bindings :as result]
+          (within-budget
+            #(guest-value session
+               (str "(lambda parts: [*parts, "
+                    "[(s.lineno, s.end_lineno, type(s).__name__, "
+                    "__vis_assigned_names__([s]), "
+                    "isinstance(s, __vis_ast__.Assign) and not isinstance(s.value, __vis_ast__.Name)) "
+                    "for s in __vis_ast__.parse(parts[2]).body]])"
+                    "(__vis_split_snapshot__(" (pr-str src) "))")))]
+      (when-not (and (= 4 (count result)) (map? values) (map? lost) (string? source)
+                     (vector? bindings) (<= (count bindings) 10000))
+        (throw (snapshot-fault :invalid-capture)))
+      (let [lines (str/split source #"\n" -1)
+            [lines literals inventory]
+            (reduce
+              (fn [[lines literals inventory] [start end kind names literal?]]
+                (let [line (dec (long start))
+                      kind (case kind
+                             "Import" "import" "ImportFrom" "import"
+                             "ClassDef" "class" "FunctionDef" "function"
+                             "AsyncFunctionDef" "function" "Assign" (if literal? "variable" "alias")
+                             nil)
+                      form (when kind (str/join "\n" (subvec lines line end)))
+                      info (cond-> {"kind" kind "line" start "end_line" end}
+                             (= kind "import") (assoc "statement" form))]
+                  (cond
+                    literal? (let [nm (first names)]
+                               [(reduce #(assoc %1 %2 "") lines (range line end))
+                                (assoc literals nm {:form form :line start :end end})
+                                (assoc inventory nm info)])
+                    kind [lines literals (reduce #(assoc %1 %2 info) inventory names)]
+                    :else [lines literals inventory])))
+              [lines {} {}] bindings)]
+        [(str/join "\n" lines) (update-keys values name) (update-keys lost name) literals inventory]))))
 
-              ;; A delta that does not fit the held text asks once for the whole text.
-              [snap src]
-              (let [src (snapshot-text snap (:text held))]
-                (if (and (nil? src) (contains? snap :text-delta))
-                  (let [snap (fetch nil)]
-                    [snap (snapshot-text snap nil)])
-                  [snap src]))
+(defn- saved-inventory [inventory pickles literals spills losses]
+  (let [row (fn [item codec] (assoc item "kind" "variable" "codec" codec))]
+    (into (sorted-map)
+          (concat inventory
+                  (map (fn [[nm item]] [nm (row item "pickle")]) pickles)
+                  (map (fn [[nm item]] [nm (row item "python-literal")]) literals)
+                  (map (fn [[nm item]] [nm (row (dissoc item "transport_digest") (get item "kind"))]) spills)
+                  (map (fn [[nm why]] [nm {"kind" "omitted" "reason" why}]) losses)))))
 
-              f
-              (io/file (paths/sandbox-defs-file (str session-id)))]
+(defn- spill-data [session value-name]
+  (when-let [data (within-budget #(guest-value session
+                                    (str "__import__('vis_snapshot').spill_data(globals(), "
+                                         (py-json-literal value-name) ")")))]
+    (.decode (java.util.Base64/getDecoder) ^String data)))
 
-          (cond
-            ;; Over budget: the snapshot never came back, which says nothing
-            ;; about the toolbox on disk — leave what is there alone.
-            (nil? src) nil
-            (str/blank? (str src)) (do (swap! last-session-defs dissoc session-id)
-                                       (when (.exists f) (.delete f))
-                                       (sync-spill! session session-id [])
-                                       nil)
-            (> (count (str src)) (long session-defs-max-bytes)) nil
-            :else (let [changed? (not= (str src) (:text held))]
-                    (sync-spill! session session-id (:spill snap))
-                    (when changed? (paths/spit-private! f (str src) :fsync? false))
-                    ;; Keep the guest's id even when the text did not change.
-                    (swap! last-session-defs assoc session-id {:text (str src) :id (:id snap)})
-                    (when changed? f))))
-        (catch Throwable _ nil)))))
+(declare link-file! delete-tree! checkpoint-session-turn!)
+
+(defn- stage-blob! [dir prior cap ^bytes raw]
+  (when (> (alength raw) (long cap)) (throw (snapshot-fault :artifact-size)))
+  (let [digest (util/sha256-hex raw)
+        file (blob-file dir digest)]
+    (when-not (.isFile file)
+      (if-let [old (when prior (blob-file prior digest))]
+        (if (.isFile old)
+          (do (read-artifact old (alength raw) cap digest) (link-file! old file))
+          (paths/spit-private! file raw :fsync? false))
+        (paths/spit-private! file raw :fsync? false)))
+    {"digest" digest "size" (alength raw)}))
+
+(defn- stage-checkpoint! [session sid old-rev snap src]
+  (let [rev (str (random-uuid))
+        dir (revision-dir sid rev)
+        old-dir (when old-rev (revision-dir sid old-rev))
+        old (when old-rev (read-manifest sid old-rev))
+        [^String source pickles omissions literals inventory] (split-native-source session src)
+        raw (util/utf8 source)
+        digest (util/sha256-hex raw)
+        old-source (get old "source")]
+    (try
+      (let [pickles (into {} (map (fn [[nm b64]]
+                                  [nm (stage-blob! dir old-dir (* 1024 1024)
+                                                  (.decode (java.util.Base64/getDecoder) ^String b64))]))
+                          pickles)
+            literals (into {} (map (fn [[nm {:keys [form line end]}]]
+                                      [nm (assoc (stage-blob! dir old-dir session-defs-max-bytes (util/utf8 form))
+                                                 "line" line "end_line" end)])) literals)
+            [spills misses _]
+            (reduce
+              (fn [[spills misses room] {:keys [name kind size digest]}]
+                (let [previous (get-in old ["spills" name])
+                      valid? (and (string? name) (contains? #{"str" "bytes"} kind)
+                                  (integer? size) (<= 0 size spill-value-max-bytes room)
+                                  (string? digest) (re-matches #"[0-9a-f]{32}|[0-9a-f]{64}" digest))
+                      item (when valid?
+                             (if (and previous (= [digest size kind] (mapv previous ["transport_digest" "size" "kind"])))
+                               (let [hash (get previous "digest")]
+                                 (read-artifact (blob-file old-dir hash) size spill-value-max-bytes hash)
+                                 (link-file! (blob-file old-dir hash) (blob-file dir hash))
+                                 previous)
+                               (when-let [data (spill-data session name)]
+                                 (when (and (= size (alength ^bytes data)) (= digest (digest-bytes digest data)))
+                                   (assoc (stage-blob! dir old-dir spill-value-max-bytes data)
+                                     "kind" kind "transport_digest" digest)))))]
+                  (if item
+                    [(assoc spills name item) misses (- room size)]
+                    [spills (assoc misses name "spill was not captured or verified") room])))
+              [{} omissions spill-max-bytes] (:spill snap))
+            unresolved (apply dissoc misses (keys spills))
+            manifest {"runtime_id" "python" "format_id" "vis-python" "format_version" 1
+                      "revision" rev "source" {"digest" digest "size" (alength raw)
+                                                  "path" "helpers.py" "encoding" "utf-8"}
+                      "inventory" (saved-inventory inventory pickles literals spills unresolved)
+                      "literals" literals
+                      "pickles" pickles "spills" spills "omissions" unresolved}]
+        (if (= (dissoc manifest "revision") (dissoc old "revision"))
+          (do (delete-tree! dir) old)
+          (do (if (= (get manifest "source") old-source)
+                (let [old-file (io/file old-dir "helpers.py")]
+                  (read-artifact old-file (alength raw) session-defs-max-bytes digest)
+                  (link-file! old-file (io/file dir "helpers.py")))
+                (paths/spit-private! (io/file dir "helpers.py") raw :fsync? false))
+              (paths/spit-private! (io/file dir "manifest.json") (util/json-str manifest)
+                                   :fsync? false)
+              manifest)))
+      (catch Throwable e (delete-tree! dir) (throw e)))))
+
+(defn- collect-revisions! [sid catalog]
+  (let [kept (into #{(get catalog "live")}
+                   (concat (vals (get catalog "turns"))
+                           (map #(get % "revision") (get catalog "receipts"))))]
+    (doseq [f (.listFiles (io/file (snapshot-dir sid) "revisions"))
+            :when (not (contains? kept (.getName ^java.io.File f)))]
+      (delete-tree! f))))
+
+(defonce ^:private snapshot-process-id (str (random-uuid)))
+
+(defn- snapshot-worker-generation [session]
+  (str snapshot-process-id "/" session))
+
+(defn begin-snapshot!
+  "Admit this invocation before its block runs. A later admission replaces authority,
+   even in the same worker. `turn-run` is the run identity, not its stored turn ID."
+  [session sid turn-run]
+  (when (and session sid (not (python-context-disposed? session)))
+    (try
+      (with-snapshot-lock sid
+        (let [catalog (read-catalog sid)
+              owner {"session_id" (str sid) "turn_run" (str turn-run)
+                     "invocation_id" (str (random-uuid))
+                     "worker_generation" (snapshot-worker-generation session)
+                     "epoch" (get catalog "epoch") "expected_revision" (get catalog "live")}]
+          (when-not (get catalog "deleted")
+            (write-catalog! sid (assoc catalog "owner" owner))
+            owner)))
+      (catch Exception _ nil))))
+
+(defn snapshot-receipt
+  "Return a retained receipt, or `:unavailable` once its query window ends."
+  [sid owner]
+  (try
+    (with-snapshot-lock sid
+      (let [catalog (read-catalog sid)]
+        (or (some #(when (= (get % "invocation_id") (get owner "invocation_id")) %)
+                  (get catalog "receipts"))
+            {"status" "unavailable" "revision" (get catalog "live")})))
+    (catch Exception _ {"status" "unavailable" "revision" nil})))
+
+(defn persist-session-defs!
+  "Save a live snapshot without a turn slot. Returns the new source file, if it changed."
+  [session sid]
+  (let [{:keys [status revision]} (checkpoint-session-turn! session sid nil)]
+    (when (contains? #{:committed :partial} status)
+      (let [file (io/file (revision-dir sid revision) "helpers.py")]
+        (when (.isFile file) file)))))
 
 (defn forget-session-defs!
   "Drop `session-id`'s entry from the in-memory dedup memo. The on-disk snapshot
@@ -2562,25 +2722,25 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   [session-id]
   (when session-id (swap! last-session-defs dissoc session-id) nil))
 
+(defn fence-session-defs!
+  "Close snapshot admission for a deleted session. The tombstone survives file cleanup."
+  [sid]
+  (with-snapshot-lock sid
+    (let [catalog (read-catalog sid)]
+      (when-not (get catalog "deleted")
+        (write-catalog! sid {"schema" 1 "epoch" (inc (get catalog "epoch")) "deleted" true})))))
+
 (defn delete-session-defs!
-  "Delete `session-id`'s snapshot file, spill files and turn states when the session is
-   deleted. Nothing restores a deleted session, and its spill files can hold up to
-   [[spill-max-bytes]], so they must not stay on disk (#347)."
-  [session-id]
-  (when session-id
-    (with-defs-lock session-id
-                    (let [spill
-                          (io/file (paths/sandbox-spill-dir (str session-id)))
-
-                          turns
-                          (io/file (paths/sandbox-turns-dir (str session-id)))]
-
-                      (forget-session-defs! session-id)
-                      (io/delete-file (io/file (paths/sandbox-defs-file (str session-id))) true)
-                      (doseq [^java.io.File f (concat (reverse (file-seq spill))
-                                                      (reverse (file-seq turns)))]
-                        (io/delete-file f true)))))
-  nil)
+  "Fence new publications and remove the saved bytes for a deleted session."
+  [sid]
+  (when sid
+    (fence-session-defs! sid)
+    (with-snapshot-lock sid
+      (forget-session-defs! sid)
+      (io/delete-file (io/file (paths/sandbox-defs-file (str sid))) true)
+      (run! delete-tree! [(io/file (paths/sandbox-spill-dir (str sid)))
+                          (io/file (paths/sandbox-turns-dir (str sid)))
+                          (io/file (snapshot-dir sid) "revisions")]))))
 
 (defn- link-file!
   "Make `target` the same file as `source` with an atomic replace. A hard link shares
@@ -2621,48 +2781,6 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                     (move! java.nio.file.StandardCopyOption/REPLACE_EXISTING)))
              (finally (java.nio.file.Files/deleteIfExists tmp)))))))
 
-(defn- mirror-defs!
-  "Make `dst-file` and `dst-spill` hold the snapshot in `src-file` and `src-spill`.
-   New spill values go first and old ones last, so each step keeps a whole snapshot,
-   and a repeat changes nothing. A spill value is named by its digest, so a target of
-   the same size is the same value and is not linked or copied again. An empty source
-   file is an empty sandbox. Without a source snapshot, `record-empty?` writes an empty
-   file, else the target goes."
-  [^java.io.File src-file ^java.io.File src-spill ^java.io.File dst-file ^java.io.File dst-spill
-   record-empty?]
-  (let [spill
-        (vec (.listFiles src-spill))
-
-        index
-        (io/file src-spill "index.json")
-
-        kept
-        (into #{} (map #(.getName ^java.io.File %)) spill)]
-
-    (doseq [^java.io.File f
-            spill
-
-            :let [target
-                  (io/file dst-spill (.getName f))]
-            :when (and (not= "index.json" (.getName f))
-                       (not (and (.isFile target) (= (.length target) (.length f)))))]
-
-      (link-file! f target))
-    (if (.isFile index)
-      (link-file! index (io/file dst-spill "index.json"))
-      (io/delete-file (io/file dst-spill "index.json") true))
-    (cond (and (.isFile src-file) (pos? (.length src-file))) (link-file! src-file dst-file)
-          record-empty? (paths/spit-private! dst-file "" :fsync? false)
-          :else (io/delete-file dst-file true))
-    (doseq [^java.io.File f
-            (.listFiles dst-spill)
-
-            :when (not (contains? kept (.getName f)))]
-
-      (io/delete-file f true))
-    (when (and (.isDirectory dst-spill) (zero? (alength (.list dst-spill)))) (.delete dst-spill))
-    nil))
-
 (defn- live-defs
   "The snapshot file and spill directory of `session-id`."
   [session-id]
@@ -2687,37 +2805,70 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
 
     [(io/file dir (str base ".py")) (io/file dir (str base ".spill"))]))
 
+(defn- checkpoint-receipt [status revision turn-id first-turn? omitted owner]
+  {:status status :revision revision :first-turn? first-turn?
+   :omissions omitted :turn-id turn-id :invocation-id (get owner "invocation_id")})
+
+(defn- publish-receipt! [sid catalog receipt]
+  (let [wire (into {} (map (fn [[k v]] [(str/replace (name k) "-" "_")
+                                        (if (keyword? v) (name v) v)])) receipt)
+        catalog (update catalog "receipts" #(vec (take-last 16 (conj (vec %) wire))))]
+    (write-catalog! sid (dissoc catalog "owner"))
+    receipt))
+
 (defn checkpoint-session-turn!
-  "Persist `session`'s snapshot ([[persist-session-defs!]]) and keep it as its state at
-   the turn `turn-id`, under one lock. It runs after each block, so the checkpoint holds
-   the state that the turn left. A turn that runs no block has no checkpoint: its state
-   is the state of the turn before. A fork at a turn starts from it
-   ([[fork-session-defs!]]). A disposed session is skipped. Answers true when it kept
-   the first state of the turn. Best effort."
-  [session session-id turn-id]
-  (when (and session session-id (not (contains? @disposed-sessions session)))
-    (try (with-defs-lock session-id
-                         (persist-session-defs! session session-id)
-                         ;; A delete can run while this call waits for the lock.
-                         (when-not (or (str/blank? (str turn-id))
-                                       (contains? @disposed-sessions session))
-                           (let [[f spill]
-                                 (live-defs session-id)
-
-                                 [^java.io.File cf cspill]
-                                 (turn-defs session-id turn-id)
-
-                                 new?
-                                 (not (.isFile cf))]
-
-                             (mirror-defs! f spill cf cspill true)
-                             new?)))
-         (catch Throwable e
-           (tel/log! {:level :warn
-                      :id ::checkpoint-session-turn-failed
-                      :data {:session-id (str session-id) :turn-id (str turn-id)}
-                      :error e})
-           nil))))
+  "Publish the live and turn references together. A receipt reports snapshot status
+   separately from block execution. `while-current!` only runs the atomic publish."
+  ([session sid turn-id]
+   (checkpoint-session-turn! session sid turn-id (begin-snapshot! session sid turn-id)
+                             (fn [f] (f)) true))
+  ([session sid turn-id owner while-current! publish?]
+   (if-not owner
+     {:status :unavailable :revision nil}
+     (try
+       (with-snapshot-lock sid
+         (let [catalog (read-catalog sid)
+               previous (get catalog "live")
+               stale? #(or (not= owner (get catalog "owner"))
+                           (not= previous (get owner "expected_revision"))
+                           (not= (get catalog "epoch") (get owner "epoch"))
+                           (not= (str sid) (get owner "session_id"))
+                           (not= (snapshot-worker-generation session) (get owner "worker_generation"))
+                           (get catalog "deleted"))
+               receipt #(checkpoint-receipt % previous turn-id false {} owner)]
+           (cond
+             (stale?) (receipt :unavailable)
+             (not publish?) (publish-receipt! sid catalog (receipt :refused))
+             (python-context-disposed? session) (receipt :unavailable)
+             :else
+             (let [[status candidate src snap]
+                   (try
+                     (let [[snap src] (capture-snapshot session sid)]
+                       (if (and (string? src)
+                                (<= (alength (util/utf8 src)) (long session-defs-max-bytes)))
+                         [:staged (stage-checkpoint! session sid previous snap src) src snap]
+                         [:refused]))
+                     (catch Exception _ [:failed]))]
+               (if-not (= status :staged)
+                 (publish-receipt! sid catalog (receipt status))
+                 (let [rev (get candidate "revision")
+                       omissions (get candidate "omissions")
+                       turn (some-> turn-id str not-empty)
+                       first-turn? (and turn (not (contains? (get catalog "turns") turn)))
+                       selected (cond-> (assoc catalog "live" rev)
+                                  turn (assoc-in ["turns" turn] rev))
+                       status (cond (seq omissions) :partial (= rev previous) :unchanged :else :committed)
+                       result (checkpoint-receipt status rev turn-id (boolean first-turn?) omissions owner)]
+                   (if (while-current!
+                        (fn []
+                          (when-not (python-context-disposed? session)
+                            (publish-receipt! sid selected result))))
+                     (do (swap! last-session-defs assoc sid {:text src :id (:id snap)})
+                         (try (collect-revisions! sid (read-catalog sid)) (catch Exception _ nil))
+                         result)
+                     (do (when (not= previous rev) (delete-tree! (revision-dir sid rev)))
+                         (publish-receipt! sid catalog (receipt :refused))))))))))
+       (catch Exception _ {:status :failed :revision (get owner "expected_revision")})))))
 
 (def turn-states-kept
   "The number of turns at the end of a session that keep their own sandbox state. A
@@ -2730,196 +2881,285 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   (doseq [^java.io.File e (reverse (file-seq f))]
     (io/delete-file e true)))
 
+(defn- legacy-turn-present? [dir base]
+  (.isFile (io/file dir (str base ".py"))))
+
 (defn prune-turn-states!
-  "Delete the turn states of `session-id` that no fork can need. `turn-ids` gives the
-   ids of the turns of the session, in turn order. It is called under the lock, so a turn
-   that writes its first state meanwhile is in it. The states of the last `kept` turns stay,
-   and so does the newest state before them: it is the state of the turns between. The
-   state of a turn that is not in `turn-ids` goes, and so does a temp file of a killed
-   write, because no write runs while this holds the lock. With no turn kept, the folder
-   goes, and the live state stays for a resume. Answers the number of deleted entries.
-   Best effort."
-  [session-id turn-ids kept]
-  (when session-id
+  "Drop old turn references, retaining the checkpoint carried into the kept window."
+  [sid turn-ids kept]
+  (when sid
     (try
-      (with-defs-lock
-        session-id
-        (let [dir
-              (io/file (paths/sandbox-turns-dir (str session-id)))
-
-              bases
-              (mapv turn-file-base (turn-ids))
-
-              split
-              (max 0 (- (count bases) (long kept)))
-
-              window
-              (subvec bases split)
-
-              carried
-              (some #(when (.isFile (io/file dir (str % ".py"))) %) (rseq (subvec bases 0 split)))
-
-              keep
-              (cond-> (set window)
-                (and (seq window) carried)
-                (conj carried))
-
-              base
-              (fn [^String file-name]
-                (cond (str/starts-with? file-name ".") nil
-                      (str/ends-with? file-name ".py") (subs file-name 0 (- (count file-name) 3))
-                      (str/ends-with? file-name ".spill")
-                      (subs file-name 0 (- (count file-name) 6))))
-
-              gone
-              (into []
-                    (remove #(contains? keep (base (.getName ^java.io.File %))))
-                    (or (.listFiles dir) (make-array java.io.File 0)))]
-
-          ;; A fork picks a state by its `.py` file, so the `.py` goes before its spill.
-          (run! delete-tree! (sort-by #(.isDirectory ^java.io.File %) gone))
+      (let [ids (mapv str (turn-ids))]
+        (with-snapshot-lock sid
+          (let [catalog (read-catalog sid)
+                refs (get catalog "turns")
+              dir (io/file (paths/sandbox-turns-dir (str sid)))
+              split (max 0 (- (count ids) (long kept)))
+              window (subvec ids split)
+              carried (when (seq window)
+                        (some #(when (or (contains? refs %) (legacy-turn-present? dir (turn-file-base %))) %)
+                              (rseq (subvec ids 0 split))))
+              keep-ids (cond-> (set window) carried (conj carried))
+              keep-files (set (map turn-file-base keep-ids))
+              drop-ids (if (or (zero? kept) (empty? ids))
+                             (keys refs)
+                             (let [known (set ids)]
+                               (filter #(and (known %) (not (keep-ids %))) (keys refs))))
+              old-files (remove (fn [^java.io.File f]
+                                  (let [name (.getName f)]
+                                    (and (not (str/starts-with? name "."))
+                                         (contains? keep-files (str/replace name #"\.(py|spill)$" "")))))
+                                (.listFiles dir))
+              catalog (-> catalog
+                          (assoc "turns" (apply dissoc refs drop-ids))
+                          (update "pruned" #(vec (sort (into (set %) (concat drop-ids
+                                                                    (filter (fn [id]
+                                                                              (and (not (keep-ids id))
+                                                                                   (legacy-turn-present? dir (turn-file-base id))))
+                                                                            ids)))))))]
+          (when-not (get catalog "deleted")
+            (write-catalog! sid catalog)
+            (collect-revisions! sid catalog))
+          (run! delete-tree! old-files)
           (when (and (.isDirectory dir) (zero? (alength (.list dir)))) (.delete dir))
-          (count gone)))
-      (catch Throwable e
-        (tel/log! {:level :warn
-                   :id ::prune-turn-states-failed
-                   :data {:session-id (str session-id)}
-                   :error e})
+            (+ (count drop-ids) (count old-files)))))
+      (catch Exception _
+        (tel/log! {:level :warn :id ::prune-turn-states-failed :data {:session-id (str sid)}})
         nil))))
 
 (defn turn-state-session-ids
-  "The ids of the sessions that have a turn state folder."
+  "The ids of sessions with legacy or manifest turn checkpoints."
   []
   (into []
+        (distinct)
         (keep (fn [^java.io.File f]
-                (let [file-name (.getName f)]
-                  (when (and (.isDirectory f) (str/ends-with? file-name ".turns"))
-                    (subs file-name 0 (- (count file-name) 6))))))
-        (or (.listFiles (io/file (paths/sandbox-defs-dir))) (make-array java.io.File 0))))
+                (let [nm (.getName f)]
+                  (cond
+                    (and (.isDirectory f) (str/ends-with? nm ".turns"))
+                    (subs nm 0 (- (count nm) 6))
+                    (and (.isDirectory f) (str/ends-with? nm ".py.snapshot"))
+                    (let [sid (subs nm 0 (- (count nm) 12))]
+                      (try (when (seq (get (read-catalog sid) "turns")) sid)
+                           (catch Exception _ nil))))))
+              (.listFiles (io/file (paths/sandbox-defs-dir))))))
+
+(defn- copy-revision! [source-id fork-id rev]
+  (let [source (revision-dir source-id rev)
+        target (revision-dir fork-id rev)
+        manifest (read-manifest source-id rev)
+        {size "size" digest "digest"} (get manifest "source")]
+    (read-artifact (io/file source "helpers.py") size session-defs-max-bytes digest)
+    (doseq [[items limit] [[(get manifest "pickles") (* 1024 1024)]
+                           [(get manifest "spills") spill-value-max-bytes]
+                           [(get manifest "literals") session-defs-max-bytes]]
+            [_ {size "size" digest "digest"}] items]
+      (let [file (blob-file source digest)]
+        (read-artifact file size limit digest)
+        (link-file! file (blob-file target digest))))
+    (link-file! (io/file source "helpers.py") (io/file target "helpers.py"))
+    (link-file! (io/file source "manifest.json") (io/file target "manifest.json"))
+    rev))
+
+(declare read-legacy)
+
+(defn- import-legacy-capture! [sid {:keys [source spills]}]
+  (when source
+    (let [rev (str (random-uuid))
+          dir (revision-dir sid rev)
+          raw (util/utf8 source)
+          entries (into {}
+                        (map (fn [[nm {:keys [raw kind error]}]]
+                               (when error (throw (snapshot-fault :legacy-value)))
+                               [nm (assoc (stage-blob! dir nil spill-value-max-bytes raw) "kind" kind)]))
+                        spills)]
+      (paths/spit-private! (io/file dir "helpers.py") raw :fsync? false)
+      (paths/spit-private! (io/file dir "manifest.json")
+                           (util/json-str {"runtime_id" "python" "format_id" "vis-python" "format_version" 1
+                                           "revision" rev "legacy_source" true
+                                           "source" {"path" "helpers.py" "encoding" "utf-8"
+                                                     "size" (alength raw) "digest" (util/sha256-hex raw)}
+                                           "spills" entries "inventory" (saved-inventory {} {} {} entries {})})
+                           :fsync? false)
+      rev)))
+
+(defn- import-legacy! [sid files]
+  (some->> (apply read-legacy files) (import-legacy-capture! sid)))
 
 (defn fork-session-defs!
-  "Give fork `fork-id` the sandbox state of `source-id` at the last copied turn.
-   `turn-ids` pairs each copied source turn id with its fork turn id, in turn order.
-   The fork gets the checkpoints of these turns, so a fork of the fork works too, and
-   its live snapshot is the latest checkpoint at or before the last copied turn. A
-   later turn of the source can write the live snapshot at any time, so it is used
-   only with `whole?` (all turns were copied) when the source has no checkpoint named
-   by a turn id: a session from before them (commit 58311e8a8 named them by position).
-   Else the state at that turn is not known and the fork starts empty."
+  "Copy the retained prefix into the fork, then publish its references together.
+   The two session locks pin the selected source revisions through the copy."
   [source-id fork-id turn-ids whole?]
-  ;; The fork's files are written too, so its lock is held as well. The order of the
-  ;; ids keeps two forks in opposite directions from a deadlock.
-  (try (let [[a b] (sort [(str source-id) (str fork-id)])]
-         (with-defs-lock
-           a
-           (with-defs-lock
-             b
-             (let [checkpoints (filterv (fn [[from _]]
-                                          (.isFile ^java.io.File
-                                                   (first (turn-defs source-id from))))
-                                 turn-ids)]
-               (doseq [[from to] checkpoints]
-                 (let [[cf cspill] (turn-defs source-id from)
-                       [tf tspill] (turn-defs fork-id to)]
+  (let [[a b] (sort [(str source-id) (str fork-id)])]
+    (when (= a b) (throw (snapshot-fault :same-session)))
+    (with-snapshot-lock a
+      (with-snapshot-lock b
+        (let [source (read-catalog source-id)
+              target (read-catalog fork-id)
+              refs (get source "turns")
+              pruned (set (get source "pruned"))
+              prefix (vec (keep (fn [[from to]]
+                                  (if-let [rev (get refs (str from))]
+                                    [from to rev]
+                                    (let [files (turn-defs source-id from)]
+                                      (when (.isFile ^java.io.File (first files)) [from to files]))))
+                                turn-ids))
+              selected (first (peek prefix))
+              after (if selected (next (drop-while #(not= selected (first %)) turn-ids)) turn-ids)]
+          (when (or (get source "deleted") (get target "deleted"))
+            (throw (snapshot-fault :deleted)))
+          (when (some (comp pruned str first) after)
+            (throw (snapshot-fault :checkpoint-pruned)))
+          (try
+            (let [copied (mapv (fn [[_ to rev]]
+                                 [(str to) (if (string? rev)
+                                             (copy-revision! source-id fork-id rev)
+                                             (import-legacy! fork-id rev))]) prefix)
+                  live (or (second (peek copied))
+                           (when (and whole? (empty? refs) (empty? pruned)
+                                      (not-any? #(re-matches #".*\D.*\.py" %)
+                                                (.list (io/file (paths/sandbox-turns-dir (str source-id))))))
+                             (if-let [rev (get source "live")]
+                               (copy-revision! source-id fork-id rev)
+                               (import-legacy! fork-id (live-defs source-id)))))
+                  catalog (-> target (assoc "live" live "turns" (into {} copied))
+                              (dissoc "owner"))]
+              (write-catalog! fork-id catalog)
+              (try (collect-revisions! fork-id catalog) (catch Exception _ nil))
+              true)
+            (catch Exception e
+              (try (collect-revisions! fork-id target) (catch Exception _ nil))
+              (throw e))))))))
 
-                   (mirror-defs! cf cspill tf tspill true)))
-               (when-let [[src-file src-spill]
-                          (cond (seq checkpoints) (turn-defs source-id (first (peek checkpoints)))
-                                (and whole?
-                                     (not-any? #(re-matches #".*\D.*\.py" %)
-                                               (.list (io/file (paths/sandbox-turns-dir
-                                                                 (str source-id))))))
-                                (live-defs source-id))]
-                 (let [[f spill] (live-defs fork-id)]
-                   (mirror-defs! src-file src-spill f spill false)))))))
-       (catch Throwable e
-         (tel/log! {:level :warn
-                    :id ::fork-session-defs-failed
-                    :data {:source-id (str source-id) :fork-id (str fork-id)}
-                    :error e})))
-  nil)
+(defn- read-values [dir items limit total]
+  (first
+    (reduce-kv
+      (fn [[values room] nm item]
+        (let [{size "size" digest "digest" kind "kind"} item]
+          (try (let [raw (read-artifact (blob-file dir digest) size (min (long limit) (long room)) digest)]
+                 [(assoc values nm {:raw raw :kind kind}) (- (long room) (long size))])
+               (catch Exception _
+                 [(assoc values nm {:error "snapshot value failed verification"}) room]))))
+      [{} total] (or items {}))))
 
-(defn- restore-spilled!
-  "Load `session-id`'s spill files back for the names in `lost`, answering the
-   names that came back."
-  [session session-id lost]
-  (let [dir
-        (io/file (paths/sandbox-spill-dir (str session-id)))
+(defn- read-revision [sid revision]
+  (let [dir (revision-dir sid revision)
+        manifest (read-manifest sid revision)
+        {size "size" digest "digest" path "path" encoding "encoding"} (get manifest "source")]
+    {:legacy? (true? (get manifest "legacy_source"))
+     :source (try
+               (when-not (= ["helpers.py" "utf-8"] [path encoding])
+                 (throw (snapshot-fault :incompatible-source)))
+               (String. (read-artifact (io/file dir path) size session-defs-max-bytes digest)
+                        java.nio.charset.StandardCharsets/UTF_8)
+               (catch Exception e
+                 (throw (ex-info "Snapshot source could not be read"
+                                 (assoc (ex-data e) :lost
+                                        (zipmap (keys (get manifest "inventory"))
+                                                (repeat "snapshot source could not be read")))
+                                 e))))
+     :literals (into {} (map (fn [[nm item]]
+                               [nm (merge item (select-keys (get-in manifest ["literals" nm]) ["line" "end_line"]))]))
+                     (read-values dir (get manifest "literals") session-defs-max-bytes session-defs-max-bytes))
+     :pickles (read-values dir (get manifest "pickles") (* 1024 1024) (* 4 1024 1024))
+     :spills (read-values dir (get manifest "spills") spill-value-max-bytes spill-max-bytes)
+     :omissions (get manifest "omissions")}))
 
-        index
-        (spill-index dir)]
+(defn- read-legacy [^java.io.File source dir]
+  (when (.isFile source)
+    (with-open [^java.io.InputStream stream (io/input-stream source)]
+      (let [raw (.readNBytes stream (int (inc (long session-defs-max-bytes))))]
+        (when (> (alength raw) (long session-defs-max-bytes))
+          (throw (snapshot-fault :artifact-size)))
+        {:legacy? true
+         :source (String. raw java.nio.charset.StandardCharsets/UTF_8)
+         :spills (read-values dir (spill-index dir) spill-value-max-bytes spill-max-bytes)}))))
 
-    (into []
-          (filter
-            (fn [value-name]
-              (let [{kind "kind" digest "digest"}
-                    (get index value-name)
+(defn- restore-source [{:keys [source literals pickles omissions spills legacy?]}]
+  (if legacy?
+    source
+    (let [source (if (seq literals)
+                   (str/join "\n"
+                     (reduce (fn [lines {:keys [raw] start "line" end "end_line"}]
+                               (if raw
+                                 (let [fragment (str/split (String. ^bytes raw java.nio.charset.StandardCharsets/UTF_8) #"\n" -1)]
+                                   (when-not (and (<= 1 start end (count lines))
+                                                  (= (count fragment) (inc (- (long end) (long start)))))
+                                     (throw (snapshot-fault :literal-range)))
+                                   (reduce-kv (fn [xs i line] (assoc xs (+ (dec (long start)) (long i)) line)) lines fragment))
+                                 lines))
+                             (str/split source #"\n" -1) (vals literals)))
+                   source)
+          values (into {} (keep (fn [[nm {:keys [raw]}]]
+                                  (when raw [nm (.encodeToString (java.util.Base64/getEncoder) raw)])))
+                       pickles)
+          lost (merge omissions (zipmap (keys spills) (repeat "spill was not restored")))]
+      (str source "\n__vis_values__ = " (ctx->python-str values)
+           "\n__vis_unsaved__ = " (ctx->python-str lost) "\n"))))
 
-                    f
-                    (io/file dir (str digest ".bin"))]
+(defn- restore-spills! [session spills names]
+  (reduce
+    (fn [report nm]
+      (let [{:keys [raw kind error]} (get spills nm)]
+        (cond
+          error (assoc-in report [:lost nm] error)
+          (and raw (contains? #{"bytes" "str"} kind))
+          (try
+            (if (true? (guest-value session
+                         (str "(globals().setdefault('__vis_boot_names__', set(globals())) is not None and "
+                               (py-json-literal nm) " not in (__vis_protected_names__ or ()) and "
+                              "__import__('vis_snapshot').unspill(globals(), **"
+                              (py-json-literal {"name" nm "kind" kind
+                                                "data" (.encodeToString (java.util.Base64/getEncoder) raw)})
+                              "))")))
+              (update report :restored conj nm)
+              report)
+            (catch Exception _ (assoc-in report [:lost nm] "snapshot value could not be restored")))
+          :else report)))
+    {:restored #{} :lost {}} names))
 
-                (and (string? kind)
-                     (.isFile f)
-                     (true? (guest-value session
-                                         (str "__import__('vis_snapshot').unspill(globals(), **"
-                                              (py-json-literal {"name" value-name
-                                                                "kind" kind
-                                                                "data"
-                                                                (.encodeToString
-                                                                  (java.util.Base64/getEncoder)
-                                                                  (java.nio.file.Files/readAllBytes
-                                                                    (.toPath f)))})
-                                              ")")))))))
-          lost)))
-
-(defn- complete-restore-report
-  "`report` after the spill files came back: their names move from `:lost` to
-   `:variables`."
-  [session session-id report]
-  (let [back
-        (set (restore-spilled! session session-id (map name (keys (:lost report)))))
-
-        lost
-        (into {}
-              (remove (fn [[k _]]
-                        (contains? back (name k))))
-              (:lost report))]
-
-    (assoc report
-      :lost lost
-      :variables (vec (sort (concat (:variables report) back))))))
+(defn- store-restore-report! [session report restored failures]
+  (let [lost (merge (apply dissoc (update-keys (:lost report) name) restored) failures)]
+    (swap! restore-reports assoc session
+           {:lost lost
+            :held (into restored (map name)
+                        (concat (mapcat report [:functions :classes :variables :imports]) (keys lost)))})))
 
 (defn restore-session-defs!
-  "Re-create the helpers, imports and variables an EARLIER process persisted for
-   `session-id`, answering how many helpers are live afterwards.
-
-   The restored source is registered as a real block, so `defs(\"name\")` and
-   `inspect.getsource` read it back exactly like a local one, and it goes
-   through the same rewrite so it RUNS like one. Spill files bring back the large
-   values the snapshot left out. The restore prints nothing: a name that did not
-   come back gets its reason in the hint on a NameError for that name."
-  [session session-id]
-  (when (and session session-id)
-    (try (let [f (io/file (paths/sandbox-defs-file (str session-id)))]
-           (when (and (.isFile f) (<= (.length f) (long session-defs-max-bytes)))
-             (let [src (slurp f)
-                   n (guest-value session (str "__vis_restore_defs__(" (pr-str src) ")"))
-                   report (guest-value session "__vis_restore_report__")]
-
-               (swap! last-session-defs assoc session-id {:text src})
-               (when (map? report)
-                 (let [report (complete-restore-report session session-id report)]
-                   (swap! restore-reports assoc
-                     session
-                     {:lost (into {}
-                                  (map (fn [[k v]]
-                                         [(name k) (str v)]))
-                                  (:lost report))
-                      :held (into #{}
-                                  (map name)
-                                  (concat (mapcat report [:functions :classes :variables :imports])
-                                          (keys (:lost report))))})))
-               (when (number? n) (long n)))))
-         (catch Throwable e
-           (tel/log! {:level :debug :id ::restore-session-defs-failed :error e})
-           nil))))
+  "Restore exactly one revision. Pin its bytes before entering the guest. The old
+   source and spill format remains readable until the first manifest is published."
+  [session sid]
+  (when (and session sid)
+    (try
+      (let [[epoch captured]
+            (with-snapshot-lock sid
+              (let [catalog (read-catalog sid)]
+                [(get catalog "epoch")
+                 (cond (get catalog "deleted") (throw (snapshot-fault :deleted))
+                       (get catalog "live") (read-revision sid (get catalog "live"))
+                       :else (apply read-legacy (live-defs sid)))]))]
+        (when captured
+          (let [{:keys [legacy? spills pickles literals]} captured
+                early (when-not legacy? (restore-spills! session spills (keys spills)))
+                n (guest-value session (str "__vis_restore_defs__(" (pr-str (restore-source captured)) ")"))
+                report (guest-value session "__vis_restore_report__")
+                {:keys [restored lost]} (or early (restore-spills! session spills (map name (keys (:lost report)))))
+                failures (into lost (keep (fn [[nm item]] (when-let [error (:error item)] [nm error])))
+                               (concat pickles literals))]
+            (with-snapshot-lock sid
+              (let [catalog (read-catalog sid)]
+                (when-not (= epoch (get catalog "epoch"))
+                  (throw (snapshot-fault :deleted)))
+                ;; Import only a complete legacy read. Do not replace a save or an
+                ;; invocation admitted while the old bytes were replaying.
+                (when (and legacy? (number? n) (empty? failures)
+                           (not (or (get catalog "owner") (get catalog "live"))))
+                  (try (let [rev (import-legacy-capture! sid captured)]
+                         (write-catalog! sid (assoc catalog "live" rev)))
+                       (catch Exception _ nil))))
+              (store-restore-report! session report restored failures)
+              (when (number? n) (long n))))))
+      (catch Exception e
+        (let [reason (or (:snapshot-error (ex-data e)) :read-failed)]
+          (swap! restore-reports assoc session {:error reason :lost (or (:lost (ex-data e)) {}) :held #{}})
+          (tel/log! {:level :warn :id ::restore-session-defs-failed :data {:reason reason}})
+          nil)))))

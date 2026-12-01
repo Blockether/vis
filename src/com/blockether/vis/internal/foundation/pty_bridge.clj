@@ -163,9 +163,6 @@
         clients
         (atom #{})
 
-        running
-        (atom true)
-
         drop!
         (fn [^SocketChannel ch unsub]
           (when unsub (try (unsub) (catch Throwable _ nil)))
@@ -174,7 +171,6 @@
 
         on-client
         (fn [^SocketChannel ch]
-          (swap! clients conj ch)
           (when replay-fn
             (try (let [ba (replay-fn)]
                    (when (and ba (pos? (alength ^bytes ba))) (write-all! ch ba)))
@@ -205,19 +201,23 @@
         (fn []
           (try (loop []
 
-                 (when @running
+                 (when @clients
                    (when-let [ch (.accept server)]
-                     (on-client ch))
+                     ;; A nil client set marks shutdown. Admission and the
+                     ;; shutdown snapshot are atomic changes to the same set.
+                     (if (contains? (swap! clients (fn [open socket]
+                                                     (when open (conj open socket))) ch) ch)
+                       (on-client ch)
+                       (drop! ch nil)))
                    (recur)))
                (catch Throwable _ nil)))]
 
     (doto (Thread. ^Runnable accept "vis-pty-bridge-accept") (.setDaemon true) (.start))
     {:path (str p)
      :stop (fn []
-             (reset! running false)
-             (doseq [^SocketChannel ch @clients]
-               (try (.close ch) (catch Throwable _ nil)))
-             (reset! clients #{})
+             (let [[open] (reset-vals! clients nil)]
+               (doseq [^SocketChannel ch open]
+                 (try (.close ch) (catch Throwable _ nil))))
              (try (.close server) (catch Throwable _ nil))
              (try (Files/deleteIfExists p) (catch Throwable _ nil)))}))
 

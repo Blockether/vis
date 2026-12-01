@@ -542,7 +542,10 @@
                       (swap! handoffs conj (str sid))
                       true)
                   :else (do (when (and on? exhausted? (not= "cancelled" (:status child)))
-                              (ps/db-agent-update! db sid {:status "budget_limited"}))
+                              (ps/db-agent-update! db sid
+                                                    {:status "budget_limited"
+                                                     :budget-attempt (select-keys child [:status :resumed_at :resumed_turns
+                                                                                         :started_at :iterations_used])}))
                             false)))))
       true)))
 

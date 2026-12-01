@@ -18,14 +18,10 @@
    local registry via a delivery fn wired by `gateway.state` — so every
    process's subscribers see the same stream, live.
 
-   Ordering/seq: exactly ONE turn runs per session at a time, so at any
-   moment a single producer owns the stream and its monotonic `:seq` is
-   authoritative for every watcher. The producer truncates the journal at
-   each `turn.started`, bounding a file to one turn's worth of deltas;
-   consumers detect the truncation (offset past EOF) and rewind.
-
-   Degrades safely: any IO failure is swallowed and the process falls
-   back to today's in-process-only behavior."
+   One producer owns each turn. The producer replaces the journal at each
+   `turn.started` and at the size cap. A watcher detects the replacement
+   without delivering the retained turn start again. Each process assigns its
+   own replay cursors from ranges reserved on disk before publication."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.contract.gateway :as gateway-contract]
@@ -33,9 +29,10 @@
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
   (:import [java.io ByteArrayOutputStream File RandomAccessFile]
+           [java.nio.channels FileChannel]
            [java.nio.charset StandardCharsets]
-           [java.nio.file Files LinkOption Path]
-           [java.nio.file.attribute FileAttribute]
+           [java.nio.file CopyOption Files LinkOption NoSuchFileException OpenOption Path StandardCopyOption StandardOpenOption]
+           [java.nio.file.attribute BasicFileAttributes FileAttribute]
            [java.util.concurrent ArrayBlockingQueue TimeUnit]))
 
 (def ^:private POLL_MS
@@ -589,7 +586,8 @@
 ;; sid-str -> this process's tail of that session's journal:
 ;;   {:lock Object   ; hydrate! (HTTP threads) vs drain-file! (tailer thread)
 ;;    :off  long     ; bytes already consumed
-;;    :head String}  ; fingerprint of the file's FIRST bytes = its GENERATION
+;;    :head String   ; complete first line, retained across size rotation
+;;    :generation Object} ; identity of the open file
 ;; ONE entry per session, so a tail is created, read and dropped as a unit —
 ;; parallel sid-keyed atoms drift the moment one call site forgets one of them.
 (defonce ^:private tails (atom {}))
@@ -613,15 +611,16 @@
   (:lock (tail sid)))
 
 (defn- set-tail!
-  "Record that this process consumed `off` bytes of the journal generation whose
-   first bytes are `head`. Callers hold [[tail-lock]]."
-  [sid off head]
+  "Record that this process consumed `off` bytes of `generation`. `head` is its first full line.
+   Callers hold [[tail-lock]]."
+  [sid off head generation]
   (swap! tails update
     (str sid)
     (fn [t]
       (assoc (or t {:lock (Object.)})
         :off (long off)
-        :head head)))
+        :head head
+        :generation generation)))
   nil)
 
 (defn- skip-own-bytes!
@@ -629,7 +628,7 @@
    bytes that this process just wrote. Only a tail at `off` moves, so no line of another process is
    skipped. It takes no [[tail-lock]], because a delivery under that lock can wait for the writer.
    A lost race only makes the tailer read its own line again, which [[deliver-line!]] skips."
-  [sid off head off' head']
+  [sid off head generation off' head']
   (swap! tails (fn [m]
                  (let [k
                        (str sid)
@@ -639,7 +638,8 @@
 
                    (if (and t
                             (== (long off) (long (:off t)))
-                            (or (nil? (:head t)) (= head (:head t))))
+                            (= generation (:generation t))
+                            (= head (:head t)))
                      (assoc m
                        k (assoc t
                            :off (long off')
@@ -647,27 +647,22 @@
                      m))))
   nil)
 
-(def ^:private ^:const HEAD_MAX_BYTES
-  "Cap on the generation-identifying read — a `turn.started` line, not a budget
-   anyone should tune."
-  512)
+(def ^:private ^:const HEAD_READ_BYTES 512)
+
+(defn- first-newline
+  "Index of the first newline byte in `b`, or -1."
+  ^long [^bytes b]
+  (loop [i 0]
+    (cond (>= i (alength b)) -1
+          (== 10 (aget b i)) i
+          :else (recur (inc i)))))
 
 (defn- head-of
-  "The FIRST LINE of `b`, byte-faithful (Latin-1, never lossy) and capped at
-   `HEAD_MAX_BYTES`. That line is the generation's `turn.started`, whose `seq` +
-   millisecond `ts` cannot repeat, so comparing whole lines beats fingerprinting
-   a fixed byte span: no field can drift out of range."
+  "The first complete line, byte-faithful, or nil if it is still incomplete."
   ^String [^bytes b]
-  (let [n
-        (int (min (alength b) (long HEAD_MAX_BYTES)))
-
-        nl
-        (loop [i 0]
-          (cond (== i n) n
-                (== (aget b i) 10) i
-                :else (recur (inc i))))]
-
-    (String. b 0 (int nl) StandardCharsets/ISO_8859_1)))
+  (let [nl (first-newline b)]
+    (when-not (neg? nl)
+      (String. b 0 (int nl) StandardCharsets/ISO_8859_1))))
 
 (defn- whole-bytes
   "How many bytes of `b` form COMPLETE lines: everything up to and including its
@@ -694,19 +689,58 @@
         (if (neg? got) off (recur (+ off (long got))))))))
 
 (defn- read-head!
-  "[[head-of]] through an ALREADY-OPEN `raf`. Leaves the raf cursor at the head -
-   every caller seeks before reading on."
+  "First complete line of the open file. Every caller seeks before reading on."
   ^String [^RandomAccessFile raf ^long len]
-  (let [n
-        (int (min len (long HEAD_MAX_BYTES)))
+  (let [buf (byte-array (int (min len (long HEAD_READ_BYTES))))]
+    (loop [pos 0 head nil]
+      (when (< pos len)
+        (let [n (int (read-at! raf pos buf (min (alength buf) (- len pos))))
+              nl (loop [i 0]
+                   (cond (== i n) -1
+                         (== 10 (aget buf i)) i
+                         :else (recur (inc i))))]
+          (cond (not (neg? nl))
+                (if head
+                  (do (.write ^ByteArrayOutputStream head buf 0 nl)
+                      (.toString ^ByteArrayOutputStream head StandardCharsets/ISO_8859_1))
+                  (String. buf 0 (int nl) StandardCharsets/ISO_8859_1))
 
-        buf
-        (byte-array n)
+                (and (pos? n) (< (+ pos n) len))
+                (let [^ByteArrayOutputStream head (or head (ByteArrayOutputStream.))]
+                  (.write head buf 0 n)
+                  (recur (+ pos n) head))))))))
 
-        got
-        (int (read-at! raf 0 buf n))]
+(defn- complete-length!
+  "Byte offset after the last LF. Healthy appends read just the last byte."
+  ^long [^RandomAccessFile raf ^long len]
+  (if (or (zero? len) (do (.seek raf (dec len)) (== 10 (.read raf))))
+    len
+    (let [buf (byte-array 8192)]
+      (loop [end len]
+        (if (zero? end)
+          0
+          (let [start (max 0 (- end (alength buf)))
+                n (read-at! raf start buf (- end start))
+                whole (loop [i (dec n)]
+                        (cond (neg? i) 0
+                              (== 10 (aget buf i)) (inc i)
+                              :else (recur (dec i))))]
+            (if (pos? whole) (+ start whole) (recur start))))))))
 
-    (head-of (if (== got n) buf (java.util.Arrays/copyOf buf got)))))
+(defn- file-generation
+  "Identity of the file at `f`. Creation time distinguishes reused file keys."
+  [^File f]
+  (let [^"[Ljava.nio.file.LinkOption;" options (make-array LinkOption 0)
+        ^BasicFileAttributes attrs (Files/readAttributes (.toPath f) BasicFileAttributes options)]
+    [(.fileKey attrs) (.creationTime attrs)]))
+
+(defn- read-journal!
+  "Read one file generation, or defer to the next poll if it changes as it opens."
+  [^File f read!]
+  (let [generation (file-generation f)]
+    (with-open [raf (RandomAccessFile. f "r")]
+      (when (= generation (file-generation f))
+        (read! raf generation)))))
 
 (def ^:private ^:const TAIL_SCAN_BYTES
   "How much of a journal's END [[terminal-tail?]] reads. A turn's terminal and
@@ -784,14 +818,6 @@
    waits: a 2 MB gap was measured in a 30-minute block."
   33554432)
 
-(defn- first-newline
-  "Index of the first newline byte in `b`, or -1."
-  ^long [^bytes b]
-  (loop [i 0]
-    (cond (>= i (alength b)) -1
-          (== 10 (aget b i)) i
-          :else (recur (inc i)))))
-
 (defn- scan-back
   "The first non-nil `(decide line)` over the COMPLETE lines of `f`, newest
    first, or nil. Reads backward in [[BLOCK_SCAN_CHUNK_BYTES]] steps and stops
@@ -867,13 +893,6 @@
          (tel/log! :debug ["gateway-journal: block tail scan failed" (str sid) (ex-message t)])
          nil)))
 
-(defn- journal-head
-  "[[read-head!]] for a file the caller has not opened. nil when unreadable."
-  ^String [^File f]
-  (try (with-open [raf (RandomAccessFile. f "r")]
-         (read-head! raf (.length f)))
-       (catch Throwable _ nil)))
-
 ;; Producer
 
 (declare start!)
@@ -889,41 +908,35 @@
 (defonce ^:private writer (atom nil))
 
 (def ^:private ^:const FLOOR_MARGIN
-  "Seqs that one seq floor covers. The producer writes a new floor when half of
-   them are used, so a crash between two writes cannot leave a seq above it."
+  "Number of seqs in one committed reservation."
   100000)
 
 (defonce ^:private floors
-  ;; sid -> the floor this process last asked the writer to keep.
+  ;; sid -> [first last] of the range reserved by this process.
   (atom {}))
 
+(defonce ^:private floor-lock (Object.))
+
+(defn- replace-file!
+  [^Path from ^Path to]
+  (Files/move from to (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE
+                                               StandardCopyOption/REPLACE_EXISTING])))
+
 (defn- write-floor!
-  "Replace `sid`'s seq floor file with `floor`, atomically. Runs ONLY on the
-   writer thread. Never throws."
+  "Replace `sid`'s seq floor with `floor`. The caller holds the file lock."
   [sid floor]
-  (try (ensure-dir!)
-       (let [f
-             (floor-file sid)
-
-             tmp
-             (File. (.getParentFile f) (str (.getName f) ".tmp"))]
-
-         (spit tmp (str floor))
-         (Files/move (.toPath tmp)
-                     (.toPath f)
-                     (into-array java.nio.file.CopyOption
-                                 [java.nio.file.StandardCopyOption/ATOMIC_MOVE
-                                  java.nio.file.StandardCopyOption/REPLACE_EXISTING])))
-       (catch Throwable t
-         (tel/log! :warn ["gateway-journal: seq floor write failed" (str sid) (ex-message t)])))
-  nil)
+  (let [f (floor-file sid)
+        tmp (File. (.getParentFile f) (str (.getName f) ".tmp"))]
+    (spit tmp (str floor))
+    (replace-file! (.toPath tmp) (.toPath f))))
 
 (defn- read-floor
-  "`sid`'s seq floor, or 0 when it has none."
+  "`sid`'s seq floor, or 0 when it has none. Do not ignore a damaged floor."
   [sid]
-  (try (let [f (floor-file sid)]
-         (or (when (.exists f) (parse-long (str/trim (slurp f)))) 0))
-       (catch Throwable _ 0)))
+  (let [f (floor-file sid)]
+    (try (or (parse-long (str/trim (Files/readString (.toPath f))))
+             (throw (ex-info "Invalid journal sequence floor" {:session-id sid})))
+         (catch NoSuchFileException _ 0))))
 
 (def ^:private terminal-event-types
   "Turn terminals: the events that retract a session's liveness marker."
@@ -949,51 +962,51 @@
                                 (not (producer-alive? pid)))))))
     (clear-raised-waiting! sid)))
 
+(defn- rotate-journal!
+  "Close the replacement before publishing it. A reader sees one complete generation."
+  [^File f ^String head ^bytes row]
+  (let [target (.toPath f)
+        tmp (Files/createTempFile (.getParent target) "journal-" ".rotate" (make-array FileAttribute 0))]
+    (try (with-open [raf (RandomAccessFile. (.toFile tmp) "rw")]
+           (when head
+             (.write raf (.getBytes (str head "\n") StandardCharsets/ISO_8859_1)))
+           (.write raf row))
+         (replace-file! tmp target)
+         (finally (Files/deleteIfExists tmp)))))
+
+(defn- append-line!
+  [sid ^File f ^bytes row]
+  (with-open [raf (RandomAccessFile. f "rw")]
+    (let [len (.length raf)
+          pos (complete-length! raf len)
+          seen (get @tails (str sid))
+          generation (when (= pos (:off seen)) (file-generation f))
+          head (when generation (read-head! raf pos))]
+      ;; A dead producer can leave a partial row. Never join it to the new JSON.
+      (when (< pos len) (.setLength raf pos))
+      (.seek raf pos)
+      (.write raf row)
+      (let [end (+ pos (alength row))]
+        (when (and generation (== end (.length raf)))
+          (skip-own-bytes! sid pos head generation end (or head (read-head! raf end))))))))
+
 (defn- write-event!
-  "Write one already-shaped (canonical string-keyed) event to the shared\n   journal. Runs ONLY on the single FIFO writer thread — that, not a lock, is\n   what serializes writes (`session-file` hands back a FRESH File per call, so\n   `locking` it would take a brand-new monitor every time and guard nothing).\n   Returns true after append and close, or false on failure."
+  "Write one canonical event to the shared journal on the single FIFO writer thread.
+   Returns true after close and publication, or false on failure."
   [sid event {:keys [store? truncate?]}]
   (try (ensure-dir!)
-       (let [f
-             (session-file sid)
-
-             line
-             (str (wire/canonical-json-str
-                    (gateway-contract/stamp-journal-line event (producer-id) (producer-pid) store?))
-                  "\n")]
-
-         (with-open [raf (RandomAccessFile. f "rw")]
-           (let [len (.length raf)
-                 ;; A tail at the end has read every earlier line, so it can skip this one.
-                 seen-head (when (some-> (get @tails (str sid))
-                                         :off
-                                         long
-                                         (== len))
-                             (read-head! raf len))
-                 bytes (.getBytes ^String line StandardCharsets/UTF_8)]
-
-             (cond truncate? (.setLength raf 0)
-                   (> len (long MAX_FILE_BYTES))
-                   ;; Size cap MID-turn. Keep the turn's first line: hydrate reads
-                   ;; it to learn which turn is in flight (`:current-turn`, and the
-                   ;; orphan reap's `turn_id`) and the tailer reads it as the
-                   ;; generation marker. Dropping it left a >16MB turn impossible to
-                   ;; mirror without duplicating, and impossible to reap at all.
-                   (let [head (read-head! raf len)]
-                     (.setLength raf 0)
-                     (when (< (count head) (long HEAD_MAX_BYTES))
-                       (.seek raf 0)
-                       (.write raf (.getBytes (str head "\n") StandardCharsets/UTF_8)))))
-             (let [pos (.length raf)
-                   end (+ pos (alength bytes))]
-
-               (.seek raf pos)
-               (.write raf bytes)
-               ;; The bytes before `pos` are the same lines, or a head line that it read, unless
-               ;; another process appended before this write.
-               (when (and seen-head
-                          (or truncate? (> len (long MAX_FILE_BYTES)) (== pos len))
-                          (== end (.length raf)))
-                 (skip-own-bytes! sid len seen-head end (read-head! raf end)))))))
+       (let [f (session-file sid)
+             row (.getBytes (str (wire/canonical-json-str
+                                  (gateway-contract/stamp-journal-line event (producer-id) (producer-pid) store?))
+                                 "\n")
+                            StandardCharsets/UTF_8)]
+         (cond truncate? (rotate-journal! f nil row)
+               (> (.length f) (long MAX_FILE_BYTES))
+               ;; Keep the original start for hydration and orphan recovery.
+               (let [head (with-open [raf (RandomAccessFile. f "r")]
+                            (read-head! raf (.length raf)))]
+                 (rotate-journal! f head row))
+               :else (append-line! sid f row)))
        ;; The fleet's liveness marker rides the SAME durable write as the event
        ;; that changes it: a turn whose start reached disk is announced to every
        ;; process on this machine, and a write that failed announces nothing.
@@ -1026,12 +1039,9 @@
   (let [t (Thread. ^Runnable
                    (fn []
                      (while (not (Thread/interrupted))
-                       (try (let [{:keys [sid event opts done floor]} (.take ^ArrayBlockingQueue
-                                                                             writer-queue)]
-                              (if floor
-                                 (write-floor! sid floor)
-                                 (let [written? (write-event! sid event opts)]
-                                   (when done (deliver done (true? written?))))))
+                       (try (let [{:keys [sid event opts done]} (.take ^ArrayBlockingQueue writer-queue)
+                                  written? (write-event! sid event opts)]
+                              (when done (deliver done (true? written?))))
                              (catch InterruptedException _ (.interrupt (Thread/currentThread)))
                             (catch Throwable t
                               (tel/log! :debug ["gateway-journal: writer failed" (ex-message t)])))))
@@ -1121,28 +1131,27 @@
      (when store?
        (if defer-receipt? (or done false) (await-write! done))))))
 
-(defn note-unjournaled!
-  "Keep `sid`'s restart seq above `seq`, an event that is never journaled.
-   Writes a file only when `seq` uses half of the last floor's margin, so a
-   stream of frames costs no disk I/O. Call it under the session's seq lock."
-  [sid seq]
-  (let [k
-        (str sid)
-
-        margin
-        (long FLOOR_MARGIN)
-
-        floor
-        (get @floors k)]
-
-    (when (or (nil? floor) (> (+ (long seq) (quot margin 2)) (long floor)))
-      (let [floor (+ (long seq) margin)]
-        (swap! floors assoc k floor)
-        (start-writer!)
-        (when-not (.offer ^ArrayBlockingQueue writer-queue {:sid sid :floor floor})
-          (swap! floors dissoc k)
-          (tel/log! :debug ["gateway-journal: seq floor deferred; writer queue full" k])))))
-  nil)
+(defn next-seq!
+  "Choose a seq from a committed range before publishing it. Call under the session event lock.
+   The disk lock reserves disjoint ranges for processes; the in-memory range serves the hot path."
+  [sid previous]
+  (let [sid (str sid)
+        n (inc (long previous))
+        [first-seq last-seq] (get @floors sid)]
+    (if (and first-seq (<= (long first-seq) n (long last-seq)))
+      n
+      (locking floor-lock
+        (let [^Path dir (ensure-dir!)
+              lock-path (.resolve dir ".seq.lock")]
+          (with-open [channel (FileChannel/open lock-path
+                                               (into-array OpenOption [StandardOpenOption/CREATE
+                                                                        StandardOpenOption/WRITE]))
+                      _lock (.lock channel)]
+            (let [first-seq (max n (inc (long (read-floor sid))))
+                  last-seq (+ first-seq (dec (long FLOOR_MARGIN)))]
+              (write-floor! sid last-seq)
+              (swap! floors assoc sid [first-seq last-seq])
+              first-seq)))))))
 
 (defonce ^:private reaped-turns
   ;; sid -> turn-id this process has already orphan-reaped. The journal terminal
@@ -1261,47 +1270,24 @@
             true))))))
 
 (defn- drain-file!
-  "Drain the journal `f` of the session the CALLER named `sid`.
-
-   `sid` is passed in and never re-derived from the file name: this process
-   registers, looks up and mirrors a session under ONE key (the gateway registry
-   is UUID-keyed, `server.http/path-sid`), and a String lookalike parsed out of
-   `<sid>.ndjson` made `state/ingest-mirrored-event!`'s registry lookup miss —
-   silently discarding every live event of a turn running in a sibling process."
+  "Drain journal `f` and deliver under the session key `sid` supplied by the caller."
   [sid ^File f]
-  ;; Missing (session closed) or empty journal: nothing to deliver, and — the
-  ;; point of doing this BEFORE `tail-lock` — nothing to remember either. A
-  ;; drain that still had a closed sid in flight used to re-create its tail
-  ;; entry after `forget!` dropped it, and `sweep!` only forgets sids whose
-  ;; FILE it deletes, so that entry would sit in the map for the daemon's life.
+  ;; Do not recreate the tail of a deleted session.
   (when (pos? (.length f))
-    ;; ONE tail owner per sid: `hydrate!` reads the same file and claims the same
-    ;; cursor from an HTTP thread, so without this both deliver the same lines.
     #_{:clj-kondo/ignore [:locking-suspicious-lock]}
     (locking (tail-lock sid)
-      (let [{:keys [head] prev :off}
-            (tail sid)
-
-            off0
-            (long (or prev 0))
-
-            len
-            (.length f)]
-
-        ;; Unchanged since the last drain: no open, no read, no parse. Only a line of another
-        ;; process makes the drain busy; its own lines keep the tailer at the idle rate.
-        (when-not (== len off0)
-          (with-open [raf (RandomAccessFile. f "r")]
-            (let [head' (read-head! raf len)
-                  ;; The producer TRUNCATES the journal at every `turn.started` (and
-                  ;; at the size cap), so a file that regrows PAST our cursor inside
-                  ;; ONE poll interval is indistinguishable from appended data by
-                  ;; length alone: the new turn's head — `turn.started` included —
-                  ;; would be skipped forever and the tab would sit frozen-idle
-                  ;; through a live sibling turn. That first line is the new turn's
-                  ;; `turn.started` (unrepeatable seq + ms ts), so a CHANGED head
-                  ;; PROVES a rewrite and we replay from byte 0.
-                  off (if (or (and head (not= head head')) (> off0 len)) 0 off0)
+      (let [{:keys [head generation] prev :off} (tail sid)
+            off0 (long prev)]
+        (read-journal! f
+          (fn [^RandomAccessFile raf generation']
+            (let [len (.length raf)
+                  head' (read-head! raf len)
+                  same-head? (and head (= head head'))
+                  rewritten? (or (not= generation generation') (not= head head') (> off0 len))
+                  off (if rewritten?
+                        ;; Rotation keeps the first row byte-for-byte; do not deliver it twice.
+                        (if (and same-head? (pos? off0)) (inc (count head')) 0)
+                        off0)
                   foreign? (volatile! false)
                   ;; Bytes of COMPLETE lines this drain consumed (0 = nothing whole).
                   consumed
@@ -1313,8 +1299,7 @@
                           ^bytes buf
                           (let [^bytes b @drain-buf]
                             (if (>= (alength b) want) b (reset! drain-buf (byte-array want))))
-                          ;; Bytes ACTUALLY read: a sibling truncating mid-drain just
-                          ;; shortens this, and the head check above already caught it.
+                          ;; The open file stays on one generation through a replacement.
                           remaining (int (read-at! raf off buf want))]
 
                       ;; ONE forward pass over the tail: decode each COMPLETE line in
@@ -1339,7 +1324,7 @@
                             (recur start (inc i) last-nl))
                           (inc last-nl)))))]
 
-              (set-tail! sid (+ off (long consumed)) head')
+              (set-tail! sid (+ off (long consumed)) head' generation')
               @foreign?)))))))
 
 (defn- complete-line-high-water
@@ -1381,12 +1366,28 @@
    client already saw. The seq floor covers the events that skip the journal.
    Never throws."
   [sid]
-  (let [floor (long (read-floor sid))]
+  (let [floor (try (long (read-floor sid)) (catch Exception _ 0))]
     (try (let [f (session-file sid)]
            (if (.isFile f) (complete-line-high-water f floor) floor))
          (catch Throwable t
            (tel/log! :debug ["gateway-journal: high-water read failed" (ex-message t)])
            floor))))
+
+(defn task-publications
+  "Read complete Task starts and ends in the current journal for startup recovery."
+  [sid]
+  (let [f (session-file sid)]
+    (when (.isFile f)
+      (let [raw (Files/readAllBytes (.toPath f))
+            text (String. ^bytes raw 0 (int (whole-bytes raw)) StandardCharsets/UTF_8)]
+        (into {}
+              (comp (keep wire/parse-json)
+                    (filter #(contains? #{"task.started" "task.ended"} (get % "type")))
+                    (map (fn [event]
+                           [[(get-in event ["task" "id"]) (get-in event ["task" "started_at"])
+                             (get event "type")]
+                            (gateway-contract/strip-journal-metadata event)])))
+              (str/split-lines text))))))
 
 (defn hydrate!
   "Replay a session's CURRENT journal into this process's registry NOW, so a
@@ -1425,7 +1426,8 @@
        (when (and (.exists f) (not (terminal-tail? f)))
          #_{:clj-kondo/ignore [:locking-suspicious-lock]}
          (locking (tail-lock sid)
-           (let [raw (Files/readAllBytes (.toPath f))
+           (let [generation (file-generation f)
+                 raw (Files/readAllBytes (.toPath f))
                  ;; ONE read serves parsing, the cursor claim AND the generation
                  ;; head: re-opening the file for the head would fingerprint a
                  ;; LATER generation than the bytes we actually handed over.
@@ -1441,11 +1443,12 @@
                                 (keep wire/parse-json)
                                 (remove #(= (gateway-contract/journal-producer %) (producer-id)))))]
 
-             (when (and (not terminal?) (seq foreign) (not (mirrored?)))
+             (when (and (not terminal?) (seq foreign) (not (mirrored?))
+                        (= generation (file-generation f)))
                ;; Claim the COMPLETE lines we just read, pinned to their
                ;; generation, so neither the tailer nor a later hydrate
                ;; re-delivers them.
-               (set-tail! sid whole (head-of raw))
+               (set-tail! sid whole (head-of raw) generation)
                ;; The turn this journal is about. `turn.started` is its first line,
                ;; but read the LAST foreign event when it isn't there, so ONE anchor
                ;; answers both "whose pid?" and "which turn_id?".
@@ -1502,13 +1505,10 @@
          (when (.isDirectory dir)
            (doseq [^File f (.listFiles dir)]
              (let [n (.getName f)]
-               (cond (and (str/ends-with? n ".ndjson") (< (.lastModified f) cutoff) (.delete f))
-                     (let [swept (subs n 0 (- (count n) (count ".ndjson")))]
-                       (swap! tails dissoc swept))
-                     (and (str/ends-with? n ".seq") (< (.lastModified f) cutoff))
-                     (let [swept (subs n 0 (- (count n) (count ".seq")))]
-                       (.delete f)
-                       (swap! floors dissoc swept)))))))
+               ;; A client can reconnect after retention. Keep its seq floor until session deletion.
+               (when (and (str/ends-with? n ".ndjson") (< (.lastModified f) cutoff) (.delete f))
+                 (let [swept (subs n 0 (- (count n) (count ".ndjson")))]
+                   (swap! tails dissoc swept)))))))
        (catch Throwable t (tel/log! :debug ["gateway-journal: sweep failed" (ex-message t)]))))
 
 (defn- poll-once!
@@ -1569,7 +1569,11 @@
                            (when (str/ends-with? (.getName f) ".ndjson")
                              (let [sid
                                    (subs (.getName f) 0 (- (count (.getName f)) (count ".ndjson")))]
-                               (set-tail! sid (.length f) (journal-head f)))))))
+                               (try (read-journal! f
+                                      (fn [^RandomAccessFile raf generation]
+                                        (let [len (complete-length! raf (.length raf))]
+                                          (set-tail! sid len (read-head! raf len) generation))))
+                                    (catch NoSuchFileException _ nil)))))))
                      (catch Throwable _ nil))
                 ;; Poll fast while a sibling is streaming, then back off to
                 ;; IDLE_POLL_MS once quiet so an idle daemon stays off the CPU.

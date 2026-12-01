@@ -245,6 +245,18 @@
                 :fetch-calls fetch-calls}))))
       (finally (delete-tree! root)))))
 
+(defn- active-native-dir
+  "Find the selected release, or the flat directory of an older install."
+  [root]
+  (let [stamp
+        (io/file root "vis-agent-native.build")
+
+        generation
+        (when (.isFile stamp)
+          (second (re-find #" bundle=(release\.[A-Za-z0-9]+)\s*$" (slurp stamp))))]
+
+    (if generation (io/file root ".vis-native-bundles" generation) root)))
+
 (defn- with-native-install-fixture
   "Exercise installed commands with local release archives; Git/JVM are denied by default."
   [{:keys [installer? installed? missing-worker? missing-tui? missing-tui-library? web? broken-web?
@@ -465,7 +477,7 @@
 
         (f (assoc result
              :bin bin
-             :native native
+             :native (io/file (active-native-dir bin) "vis-agent-native")
              :launcher launcher
              :env env
              :desktop desktop-dir
@@ -622,6 +634,54 @@
                                     (expect (str/includes? output "build stamp") output)))))
 
 (defdescribe
+  native-update-interruption-test
+  (it
+    "keeps the active runtime and Python on the same release after an interrupted update"
+    (doseq [phase ["before" "after"]]
+      (with-native-install-fixture
+        {:installed? true
+         :extra-env {"VIS_TEST_INTERRUPT" phase}
+         :prepare!
+         (fn [env tools]
+           (let [bin (io/file (get env "VIS_INSTALL_DIR"))
+                 library (io/file bin "vis-agent-python/libvispython.so")]
+
+             (io/make-parents library)
+             (spit library "old-python")
+             (spit (io/file bin "vis-agent-native.build") "9.9.8 old release now\n"))
+           (write-executable!
+             (io/file tools "mv")
+             (str
+               "#!/usr/bin/env bash\n"
+               "dest=${!#}\n" "case ${dest##*/} in\n"
+               "  vis-agent-native|vis-agent-native.build)\n"
+               "    if [[ $VIS_TEST_INTERRUPT == before ]]; then kill -KILL \"$PPID\"; exit 0; fi\n"
+               "    /bin/mv \"$@\" || exit $?\n"
+               "    if [[ $VIS_TEST_INTERRUPT == after ]]; then kill -KILL \"$PPID\"; fi ;;\n"
+               "  *) exec /bin/mv \"$@\" ;;\n" "esac\n")))}
+        (fn [{:keys [exit output bin launcher env]}]
+          (expect (= 137 exit) output)
+          (let [command ["bash" (.getAbsolutePath ^File launcher)]
+                active (active-native-dir bin)
+                stamp (slurp (io/file active "vis-agent-native.build"))
+                python (slurp (io/file active "vis-agent-python/libvispython.so"))
+                version (:output (run-bash (conj command "--version") env))]
+
+            (expect (if (= phase "before")
+                      (and (str/includes? version "old-runtime")
+                           (str/starts-with? stamp "9.9.8 ")
+                           (= "old-python" python))
+                      (and (str/includes? version "new-runtime")
+                           (str/starts-with? stamp "9.9.9 ")
+                           (= "runtime" python)))
+                    (pr-str [phase version stamp python]))
+            (let [{:keys [exit output]} (run-bash (into command ["update" "--keep-gateway"])
+                                                  (assoc env "VIS_TEST_INTERRUPT" "off"))]
+              (expect (zero? exit) output)
+              (expect (str/includes? (:output (run-bash (conj command "--version") env))
+                                     "new-runtime")))))))))
+
+(defdescribe
   production-install-test
   (it "installs a stable native engine, Python runtime and matching TUI without Git or Java"
       (with-native-install-fixture
@@ -631,9 +691,9 @@
           (expect (not (str/includes? output "unexpected")) output)
           (expect (str/includes? urls "/releases/download/v9.9.9/vis-agent-linux-x64.tar.gz") urls)
           (expect (not (.exists (io/file (get env "VIS_HOME") "install" "src"))))
-          (expect (.isDirectory (io/file bin "vis-agent-python/python")))
-          (expect (.canExecute (io/file bin "vis-tui")))
-          (expect (= "native-audio" (slurp (io/file bin "libjsound.so"))))
+          (expect (.isDirectory (io/file (active-native-dir bin) "vis-agent-python/python")))
+          (expect (.canExecute (io/file (active-native-dir bin) "vis-tui")))
+          (expect (= "native-audio" (slurp (io/file (active-native-dir bin) "libjsound.so"))))
           (let [runtime (run-bash ["bash" (.getAbsolutePath launcher) "--version"] env)]
             (expect (str/includes? (:output runtime) "new-runtime") (:output runtime))))))
   (it "acquires native releases when a standalone wrapper has no runtime yet"
@@ -700,12 +760,14 @@
           (expect (zero? exit) output)
           (expect (str/includes? urls "/vis-web.tar.gz") urls)
           (expect (str/includes? output "TUI + web app:") output)
-          (expect (= "web-app" (slurp (io/file bin "vis-web/index.html"))))
+          (expect (= "web-app" (slurp (io/file (active-native-dir bin) "vis-web/index.html"))))
           (write-executable! native
                              "#!/usr/bin/env bash\nprintf 'web=%s\\n' \"${VIS_WEB_DIR:-}\"\n")
           (let [{:keys [output]} (run-bash ["bash" (.getAbsolutePath launcher) "web" "--no-open"]
                                            env)]
-            (expect (str/includes? output (str "web=" (.getCanonicalPath (io/file bin "vis-web"))))
+            (expect (str/includes?
+                      output
+                      (str "web=" (.getCanonicalPath (io/file (active-native-dir bin) "vis-web"))))
                     output)))))
   ;; An older launcher updates the runtime without `vis-web/`. The launcher it
   ;; installs fetches the web app published with that runtime on first use.
@@ -722,8 +784,8 @@
           {:installed? true :web? true}
           (fn [{:keys [exit output bin native launcher env]}]
             (expect (zero? exit) output)
-            (delete-tree! (io/file bin "vis-web"))
-            (spit (io/file bin "vis-agent-native.build") (str stamp "\n"))
+            (delete-tree! (io/file (active-native-dir bin) "vis-web"))
+            (spit (io/file (active-native-dir bin) "vis-agent-native.build") (str stamp "\n"))
             (write-executable! native
                                "#!/usr/bin/env bash\nprintf 'web=%s\\n' \"${VIS_WEB_DIR:-}\"\n")
             (let [{:keys [exit output]}
@@ -735,16 +797,18 @@
               (expect (zero? exit) output)
               (expect (str/includes? output (str "downloading the web app for " tag)) output)
               (expect (str/includes? urls (str "/releases/download/" tag "/vis-web.tar.gz")) urls)
-              (expect (= "web-app" (slurp (io/file bin "vis-web/index.html"))))
+              (expect (= "web-app" (slurp (io/file (active-native-dir bin) "vis-web/index.html"))))
               (expect (str/includes? output
-                                     (str "web=" (.getCanonicalPath (io/file bin "vis-web"))))
+                                     (str "web="
+                                          (.getCanonicalPath (io/file (active-native-dir bin)
+                                                                      "vis-web"))))
                       output))))))
   (it "downloads nothing for help, a remote gateway or a command that serves no web app"
       (with-native-install-fixture
         {:installed? true :web? true}
         (fn [{:keys [exit output bin native launcher env]}]
           (expect (zero? exit) output)
-          (delete-tree! (io/file bin "vis-web"))
+          (delete-tree! (io/file (active-native-dir bin) "vis-web"))
           (write-executable! native "#!/usr/bin/env bash\necho ran\n")
           (let [before (slurp (get env "VIS_TEST_URLS"))]
             (doseq [[args extra-env] [[["web" "--help"] {}] [["--gateway" "10.0.0.5" "web"] {}]
@@ -755,7 +819,7 @@
                 (expect (zero? exit) output)
                 (expect (str/includes? output "ran") output)))
             (expect (= before (slurp (get env "VIS_TEST_URLS"))))
-            (expect (not (.exists (io/file bin "vis-web"))))))))
+            (expect (not (.exists (io/file (active-native-dir bin) "vis-web"))))))))
   (it "removes an installed web app when the new release publishes none"
       (with-native-install-fixture
         {:installed? true :stale-web? true}
@@ -763,7 +827,7 @@
           (expect (zero? exit) output)
           (expect (not (str/includes? urls "vis-web")) urls)
           (expect (not (str/includes? output "web app")) output)
-          (expect (not (.exists (io/file bin "vis-web"))))
+          (expect (not (.exists (io/file (active-native-dir bin) "vis-web"))))
           ;; The folder is still named, so a gateway started now serves the web app
           ;; that a later update installs.
           (write-executable! native
@@ -772,10 +836,12 @@
                                            env)]
             (expect (str/includes? output "could not download the web app published for v9.9.9")
                     output)
-            (expect (not (.exists (io/file bin "vis-web"))))
+            (expect (not (.exists (io/file (active-native-dir bin) "vis-web"))))
             (expect (empty? (filter #(str/starts-with? (.getName ^java.io.File %) ".vis-web.")
-                                    (.listFiles ^java.io.File bin))))
-            (expect (str/includes? output (str "web=" (.getCanonicalPath (io/file bin "vis-web"))))
+                                    (.listFiles ^File (active-native-dir bin)))))
+            (expect (str/includes?
+                      output
+                      (str "web=" (.getCanonicalPath (io/file (active-native-dir bin) "vis-web"))))
                     output)))))
   (it "rejects incomplete bundles before replacing any installed component"
       (doseq [missing [:missing-worker? :missing-tui? :missing-tui-library? :broken-web?]]
@@ -791,10 +857,10 @@
           (expect (zero? exit) output)
           (expect (not (str/includes? urls "vis-tui")) urls)
           (expect (not (str/includes? urls "vis-web")) urls)
-          (expect (.isDirectory (io/file bin "vis-agent-python/python")))
-          (expect (not (.exists (io/file bin "vis-tui"))))
-          (expect (not (.exists (io/file bin "libjsound.so"))))
-          (expect (not (.exists (io/file bin "vis-web"))))
+          (expect (.isDirectory (io/file (active-native-dir bin) "vis-agent-python/python")))
+          (expect (not (.exists (io/file (active-native-dir bin) "vis-tui"))))
+          (expect (not (.exists (io/file (active-native-dir bin) "libjsound.so"))))
+          (expect (not (.exists (io/file (active-native-dir bin) "vis-web"))))
           (expect (= "none\n" (slurp (io/file (get env "VIS_HOME") "install" "components"))))
           (expect (str/includes? output "Run: vis-agent help\n") output)
           ;; Only the fixture tools, so a terminal client on the host PATH stays out.
@@ -813,7 +879,7 @@
       {:installed? true :web? true}
       (fn [{:keys [exit output bin launcher env]}]
         (expect (zero? exit) output)
-        (expect (.canExecute (io/file bin "vis-tui")))
+        (expect (.canExecute (io/file (active-native-dir bin) "vis-tui")))
         (let [urls-file
               (io/file (get env "VIS_TEST_URLS"))
 
@@ -828,10 +894,11 @@
           (expect (zero? exit) output)
           (expect (str/includes? output "removed the terminal client") output)
           (expect (not (str/includes? (subs (slurp urls-file) (count before)) "vis-tui")))
-          (expect (not (.exists (io/file bin "vis-tui"))))
-          (expect (not (.exists (io/file bin "libjsound.so"))))
-          (expect (= "web-app" (slurp (io/file bin "vis-web/index.html"))))
-          (spit (io/file bin "vis-agent-native.build") "9.9.8 abc123 release now\n")
+          (expect (not (.exists (io/file (active-native-dir bin) "vis-tui"))))
+          (expect (not (.exists (io/file (active-native-dir bin) "libjsound.so"))))
+          (expect (= "web-app" (slurp (io/file (active-native-dir bin) "vis-web/index.html"))))
+          (spit (io/file (active-native-dir bin) "vis-agent-native.build")
+                "9.9.8 abc123 release now\n")
           (let [{:keys [exit output]}
                 (run-bash ["bash" (.getAbsolutePath launcher) "update" "--keep-gateway"] env)
 
@@ -842,7 +909,7 @@
             (expect (str/includes? output "components: web") output)
             (expect (str/includes? urls "vis-agent-linux-x64.tar.gz") urls)
             (expect (not (str/includes? urls "vis-tui")) urls)
-            (expect (not (.exists (io/file bin "vis-tui")))))))))
+            (expect (not (.exists (io/file (active-native-dir bin) "vis-tui")))))))))
   (it "downloads the desktop app now when desktop is a selected component"
       (with-native-install-fixture
         {:installed? true :extra-args ["--components" "tui,desktop"]}
@@ -1475,7 +1542,7 @@
           (fn [{:keys [exit output env bin] :as fixture}]
             (expect (zero? exit) output)
             (let [target (if (= track "beta") (str "beta-" (apply str (repeat 40 "a"))) "v9.9.9")
-                  stamp (io/file bin "vis-agent-native.build")
+                  stamp (io/file (active-native-dir bin) "vis-agent-native.build")
                   installed-stamp (slurp stamp)]
 
               (doseq [pin [nil target]]
@@ -1523,12 +1590,12 @@
           (doseq [component ["vis-agent-native" "vis-agent-native.build" "vis-tui" "libjsound.so"
                              "vis-agent-python/python" "vis-agent-python/libvispython.so"
                              "vis-web/index.html"]]
-            (delete-tree! (io/file bin component))
+            (delete-tree! (io/file (active-native-dir bin) component))
             (let [{:keys [exit output urls]} (rerun-native-update fixture ["--keep-gateway"])]
               (expect (zero? exit) (str component ": " output))
               (expect (str/includes? urls ".tar.gz") urls)
               (expect (not (str/includes? output "already up to date")) output)
-              (expect (.exists (io/file bin component)) component))))))
+              (expect (.exists (io/file (active-native-dir bin) component)) component))))))
   (it "installs a changed release version, beta commit or build track"
       (doseq [[track stamp] [["release" (str "9.9.8 " (apply str (repeat 40 "a")) " release now\n")]
                              ["beta" (str "9.9.9 " (apply str (repeat 40 "b")) " beta now\n")]
@@ -1537,7 +1604,7 @@
           {:track track :build-commit (apply str (repeat 40 "a"))}
           (fn [{:keys [exit output bin] :as fixture}]
             (expect (zero? exit) output)
-            (let [build (io/file bin "vis-agent-native.build")
+            (let [build (io/file (active-native-dir bin) "vis-agent-native.build")
                   expected (slurp build)]
 
               (spit build stamp)
@@ -1546,7 +1613,9 @@
                 (expect (zero? exit) output)
                 (expect (str/includes? urls ".tar.gz") urls)
                 (expect (not (str/includes? output "already up to date")) output)
-                (expect (= expected (slurp build)))))))))
+                (expect (= expected
+                           (slurp (io/file (active-native-dir bin)
+                                           "vis-agent-native.build"))))))))))
   (it "does not treat malformed build stamps as current"
       (doseq [stamp ["" "9.9.9 abc123 release now\n"
                      (str "9.9.9 " (apply str (repeat 40 "a")) " release\n")]]
@@ -1554,7 +1623,7 @@
           {:build-commit (apply str (repeat 40 "a"))}
           (fn [{:keys [exit output bin] :as fixture}]
             (expect (zero? exit) output)
-            (spit (io/file bin "vis-agent-native.build") stamp)
+            (spit (io/file (active-native-dir bin) "vis-agent-native.build") stamp)
             (let [{:keys [exit output urls]} (rerun-native-update fixture ["--keep-gateway"])]
               (expect (zero? exit) output)
               (expect (str/includes? urls ".tar.gz") urls)
@@ -1915,7 +1984,7 @@
               (expect (zero? (:exit engine)) (:output engine))
               (expect (str/includes? (:output engine) "new-runtime") (:output engine))
               (expect (str/includes? (:output tui) "native-tui") (:output tui)))
-            (expect (.isDirectory (io/file bin "vis-agent-python/python")))))))
+            (expect (.isDirectory (io/file (active-native-dir bin) "vis-agent-python/python")))))))
   (it "defaults every plain update to release, including after dev or beta"
       (doseq [previous ["beta" "dev"]]
         (with-native-install-fixture
@@ -2527,10 +2596,12 @@
 
 (def ^:private switch-prelude
   (str
-    "set -u\n" "say() { printf 'vis-agent: %s\\n' \"$*\"; }\n"
+    "set -u\n"
+    "say() { printf 'vis-agent: %s\\n' \"$*\"; }\n"
     "die() { printf '%s\\n' \"$1\" >&2; shift; for line in \"$@\"; do printf '  %s\\n' \"$line\" >&2; done; exit 1; }\n"
     "read_state() { [ -f \"$1\" ] || return 0; head -n1 \"$1\" | tr -d '[:space:]'; }\n"
-    "vis_repo_slug=Blockether/vis\n" "vis_install_dir=\"$TEST_DIR\"\n"
+    "vis_repo_slug=Blockether/vis\n"
+    "vis_install_dir=\"$TEST_DIR\"\n" "state_bundle=\"$TEST_DIR\"\n"
     "bundled_native=\"$TEST_DIR/vis-agent-native\"\n" "vis_track_file=\"$TEST_DIR/track\"\n"
     "managed_ref_file=\"$TEST_DIR/ref\"\n" "curl() { case \"$*\" in\n"
     "  *installer/native-beta) printf '%s' \"$TEST_BETA\" ;;\n"

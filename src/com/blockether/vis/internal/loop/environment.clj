@@ -1528,7 +1528,7 @@
                    idle
                    (if la (- (util/now-ms) (.get la)) 0)]
 
-               (when (and cur
+               (when (and (identical? entry cur)
                           (>= (long idle) (long min-idle-ms))
                           (not (task/live? (:session-id (:environment cur))))
                           (not (and (= :idle-timeout cause)
@@ -1536,7 +1536,7 @@
                  (try (binding [python-worker/*keep-children?* true]
                         (dispose-environment! (:environment cur) cause (detail-fn idle)))
                       (catch Throwable _ nil))
-                 (swap! cache dissoc k)
+                 (swap! cache #(if (identical? cur (get % k)) (dissoc % k) %))
                  true))
              (finally (.unlock lock)))))))
 

@@ -760,6 +760,28 @@
         (expect (re-find #"no report\. Read its work with read_session\(\""
                          (agents/refusal-answer env nil))
                 "A handoff without prose still tells the parent where the work is")))
+  (it "keeps a committed cancel when the child exhausts its budget"
+      (let [db (h/store)
+            leader (h/store-session! db {:channel :api})
+            child (child! db leader {:iteration_budget 1})
+            env {:db-info db :session-id child :turn-state-atom (atom {})}
+            info agents/info
+            claim! ps/db-agent-claim-iteration!
+            refused? (volatile! false)]
+        (expect (agents/claim-iteration! env))
+        (expect (agents/claim-iteration! env))
+        (with-redefs [ps/db-agent-claim-iteration! (fn [db sid]
+                                                   (let [claimed? (claim! db sid)]
+                                                     (vreset! refused? (not claimed?))
+                                                     claimed?))
+                      agents/info (fn [db sid]
+                                    (let [row (info db sid)]
+                                      (when (and (= child sid) @refused?)
+                                        (vreset! refused? false)
+                                        (ps/db-agent-update! db sid {:status "cancelled"}))
+                                      row))]
+          (expect (not (agents/claim-iteration! env))))
+        (expect (= "cancelled" (:status (info db child))))))
   (it "marks a child budget_limited only when its turn ends in the handoff iteration"
       (let [db
             (h/store)
@@ -1434,12 +1456,13 @@
                                                                      :files {:write ["docs/**"]}})
                                          first
                                          walk/keywordize-keys)]
-                         (expect (= [(first (:write files))
-                                     (str/replace (first (:write files)) "src/owner/**" "docs/**")]
-                                    (get-in granted [:files :write])))
-                         (expect (= (:deny files) (get-in granted [:files :deny])))
-                         (expect (= (get-in granted [:files :write])
-                                    (:write-rules (pj/live-jail owner nil))))
+                         (let [write [(first (:write files))
+                                      (str/replace (first (:write files)) "src/owner/**" "docs/**")]]
+                           (expect (= (mapv security-policy/home-relative write)
+                                      (get-in granted [:files :write])))
+                           (expect (= (mapv security-policy/home-relative (:deny files))
+                                      (get-in granted [:files :deny])))
+                           (expect (= write (:write-rules (pj/live-jail owner nil)))))
                          (expect (pj/take-stale-worker! owner))
                          (expect (not (pj/take-stale-worker! owner))))
                        (finally (pj/release-grants! owner ::live-env)))

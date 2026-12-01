@@ -10,6 +10,14 @@
 ;; Append jobs under the registry lock, but run them on a separate worker.
 (defonce ^:private outbox (agent nil))
 (defonce ^:private publisher (atom nil))
+(defonce ^:private durable-reserver (atom nil))
+
+(defn set-durable-reserver!
+  "Set `(reserve session minimum row-for)`. For a saved session, return its new number
+   and callbacks to stage its end and acknowledge a journaled event."
+  [reserve]
+  (locking sessions (reset! durable-reserver reserve))
+  nil)
 
 (defn set-publisher!
   "Set the gateway callback `(publish session event-type row)`, or nil to remove it."
@@ -79,10 +87,18 @@
     (let [result @snapshot]
       (if (instance? Throwable result) (throw result) result))))
 
+(defn- stage-end! [entry]
+  (when-let [stage! (get-in entry [:durability :stage-end!])]
+    (stage! (wire-row entry)))
+  entry)
+
 (defn- publish-row! [session event entry]
   (when-let [publish @publisher]
     (when-let [row (wire-row entry)]
-      (enqueue! #(publish (str session) event row)))))
+      (enqueue! #(when (publish (str session) event row)
+                   (when (contains? #{"task.started" "task.ended"} event)
+                     (when-let [ack! (get-in entry [:durability :published!])]
+                       (ack! (:id row) (= "task.ended" event)))))))))
 
 (defn- update-entry!
   "Commit one entry update under the registry lock and queue its public snapshot."
@@ -162,20 +178,22 @@
         (when-let [release (:release-activity entry)] (release outcome))
         (locking sessions
           (when (identical? ticket (get-in @sessions (conj path :ticket)))
-            (let [{:keys [signal waiters]} (get-in @sessions path)]
+            (let [{:keys [signal waiters] :as current} (get-in @sessions path)
+                  ended (stage-end!
+                          (-> current
+                              (assoc :outcome (cond-> outcome
+                                                (:cancelling current) (assoc :cancelling (:cancelling current))
+                                                (and (= :cancelled state) (:cancel-message current))
+                                                (assoc :message (:cancel-message current))))
+                              (dissoc :interrupt :interrupt-complete :waiters :snapshot :shell-snapshot :admit :detach-reason)
+                              (update :row merge (cond-> {:state state :view-ids []
+                                                         :ended-at (System/currentTimeMillis)}
+                                                   error (assoc :error error)))))]
+              (swap! sessions assoc-in path ended)
               (doseq [{:keys [release]} (vals waiters)] (when release (release)))
-              (deliver signal true))
-            (update-entry! path "task.ended"
-                           #(-> %
-                                (assoc :outcome (cond-> outcome
-                                           (:cancelling %) (assoc :cancelling (:cancelling %))
-                                           (and (= :cancelled state) (:cancel-message %))
-                                           (assoc :message (:cancel-message %))))
-                        (dissoc :interrupt :interrupt-complete :waiters :snapshot :shell-snapshot :admit :detach-reason)
-                        (update :row merge (cond-> {:state state :view-ids []
-                                                   :ended-at (System/currentTimeMillis)}
-                                             error (assoc :error error)))))
-            true))))))
+              (deliver signal true)
+              (publish-row! session "task.ended" ended)
+              true)))))))
 
 (declare cancel!)
 
@@ -201,25 +219,26 @@
           (throw (ex-info "The parent Task no longer belongs to this session." {})))
         (when (and (:manual? extra) (:cancel-on-request? parent) (get-in parent [:row :cancel-reason]))
           (throw (ex-info "The shell starter was cancelled." {}))))
-      (let [n (inc (long (get-in @sessions [sid :sequence] 0)))
-            id (str "t" n)
-            row {:id id
-                 :session-id sid
-                 :kind kind
-                 :name (str id " " name)
-                 :origin (or origin {})
-                 :started-at (System/currentTimeMillis)
-                 :state :running
-                 :view-ids []
-                 :detached false}
-            row (if-let [label (display-label label)] (assoc row :label label) row)]
+      (let [minimum (inc (long (get-in @sessions [sid :sequence] 0)))
+            public-name (when (and (string? public-name) (not (str/blank? public-name)))
+                          (str/replace (subs public-name 0 (min 160 (count public-name)))
+                                       #"[^\p{L}\p{N}_.-]" "_"))
+            label (display-label label)
+            base (cond-> {:session-id sid :kind kind :origin (or origin {})
+                          :started-at (System/currentTimeMillis) :state :running
+                          :view-ids [] :detached false}
+                   label (assoc :label label))
+            row-for (fn [n] (let [id (str "t" n)] (assoc base :id id :name (str id " " name))))
+            {:keys [number] :as durability} (when-let [reserve @durable-reserver]
+                                               (reserve sid minimum
+                                                        #(wire-row {:row (row-for %) :public-name public-name})))
+            n (or number minimum)
+            {:keys [id] :as row} (row-for n)]
         (swap! sessions update sid assoc :sequence n
                :entries (assoc (get-in @sessions [sid :entries]) id
                                (merge {:row row :number n :signal (promise) :detachable? detachable?
                                        :ticket ticket :guest? guest? :guest-data guest-data
-                                       :public-name (when (and (string? public-name) (not (str/blank? public-name)))
-                                                      (str/replace (subs public-name 0 (min 160 (count public-name)))
-                                                                   #"[^\p{L}\p{N}_.-]" "_"))}
+                                       :public-name public-name :durability durability}
                                       extra)))
         (when (and parent-path (:manual? extra) (get-in @sessions (conj parent-path :cancel-on-request?)))
           (swap! sessions update-in (conj parent-path :handoff-rollbacks) (fnil conj [])
@@ -284,11 +303,11 @@
   (let [path (key-for session id)]
     (locking sessions
       (when-let [entry (get-in @sessions path)]
-        (swap! sessions update-in (pop path) dissoc id)
-        (when (= :running (get-in entry [:row :state]))
-          (publish-row! session "task.ended"
-                        (update entry :row assoc :state :cancelled :ended-at (System/currentTimeMillis)
-                                :view-ids []))))))
+        (let [ended (when (= :running (get-in entry [:row :state]))
+                      (stage-end! (update entry :row assoc :state :cancelled
+                                          :ended-at (System/currentTimeMillis) :view-ids [])))]
+          (swap! sessions update-in (pop path) dissoc id)
+          (when ended (publish-row! session "task.ended" ended))))))
   nil)
 
 (defn admission
@@ -583,8 +602,9 @@
                         ended-at (System/currentTimeMillis)
                         running? #(= :running (get-in % [:row :state]))
                         ended (into [] (comp (filter running?)
-                                            (map #(update % :row assoc :state :cancelled :ended-at ended-at
-                                                          :cancel-reason reason :view-ids []))) entries)]
+                                            (map #(stage-end!
+                                                    (update % :row assoc :state :cancelled :ended-at ended-at
+                                                            :cancel-reason reason :view-ids [])))) entries)]
                     (if (= reason :session-close)
                       (swap! sessions dissoc sid)
                       (when (contains? @sessions sid)

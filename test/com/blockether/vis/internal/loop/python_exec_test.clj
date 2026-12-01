@@ -1,8 +1,14 @@
 (ns com.blockether.vis.internal.loop.python-exec-test
-  (:require [com.blockether.vis.internal.loop.python-exec :as python-exec]
+  (:require [com.blockether.vis.internal.config.runtime-settings :as rt]
+            [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
-            [lazytest.core :refer [defdescribe expect it]]))
+            [com.blockether.vis.internal.python.worker :as worker]
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
+
+(set-ns-context!
+  [(around-each [f]
+     (with-redefs-fn {#'python-exec/INTERRUPT_UNWIND_MS 50} f))])
 
 (defn- failed-block
   [end!]
@@ -36,3 +42,95 @@
       (expect (= {:result {:stdout "Output before failure" :error {:message "Python error"}}
                   :observed [{:message "Python error"}]}
                  (failed-block (constantly nil))))))
+
+(defn- await-gate [gate]
+  (let [result (deref gate 5000 ::timeout)]
+    (when (= ::timeout result)
+      (throw (ex-info "Test gate did not open" {})))
+    result))
+
+(defdescribe disposed-block-dispatch-test
+  (it "does not send a disposed worker block to the in-process interpreter"
+      (let [session (str "disposed-before-dispatch-" (random-uuid))
+            local-calls (atom 0)]
+        (swap! @#'python-env/session-workers assoc session session)
+        (with-redefs-fn
+          {#'worker/stop-worker! (constantly nil)
+           #'python-env/parse-block (fn [context _]
+                                      (python-env/dispose-python-context! context)
+                                      {:forms 1})
+           #'python-env/local-driver (fn [& _]
+                                        (swap! local-calls inc)
+                                        "{}")}
+          (fn []
+            (let [outcome (try (python-env/run-python-block session "pass")
+                               (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+              (expect (= 0 @local-calls))
+              (expect (= {:type :vis/session-disposed :session session} outcome))))))))
+
+(defdescribe block-wall-test
+  (it "does not leave a late guest request live after the wall returns"
+      (let [session "wall-before-tag"
+            before-tag (promise)
+            submit (promise)
+            sent (promise)
+            reply (promise)
+            stops (atom [])
+            env {:python-context-retired-atom (atom false)}
+            interrupt! python-env/interrupt-guest!]
+        (with-redefs-fn
+          {#'rt/await-wall (fn [_ _ timeout] (await-gate before-tag) timeout)
+           #'python-env/worker-of (constantly ::peer)
+           #'python-env/run-python-block
+           (fn [& _]
+             (deliver before-tag true)
+             (await-gate submit)
+             (#'python-env/with-block-call session nil
+               (fn [] (deliver sent true) @reply)))
+           #'worker/pending-call-replies (fn [_ _] (when (realized? sent) [reply]))
+           #'worker/interrupt-call! (fn [& _] (throw (ex-info "Stop found a target too soon" {})))
+           #'python-env/interrupt-guest!
+           (fn [context stop-awaited?]
+             (let [landed? (interrupt! context stop-awaited?)]
+               (deliver submit true)
+               (await-gate sent)
+               landed?))
+           #'python-env/retire-python-context!
+           (fn [context]
+             (swap! stops conj context)
+             (deliver reply {:error {:message "Worker stopped"}}))}
+          (fn []
+            (try
+              (expect (:timeout? (#'python-exec/run-python-code session "pass" :env env)))
+              (expect (realized? sent))
+              (expect (= [session] @stops))
+              (expect (realized? reply))
+              (finally (deliver submit true) (deliver reply {})))))))
+  (it "does not replace a retired sandbox when cancellation wins renewal"
+      (let [session "cancel-before-renew"
+            token (cancellation/cancellation-token)
+            old (delay {:python-context session})
+            retired (atom false)
+            factory-calls (atom 0)
+            env {:cancel-token token
+                 :python-sandbox (atom old)
+                 :python-sandbox-factory #(do (swap! factory-calls inc) (delay :replacement))
+                 :python-context-retired-atom retired}
+            renew! python-env/renew-python-sandbox!]
+        @old
+        (with-redefs-fn
+          {#'rt/await-wall (fn [execution _ timeout] (await-gate execution) timeout)
+           #'python-env/run-python-block (constantly {})
+           #'python-exec/interrupt-block! (fn [& _] (reset! retired true))
+           #'python-env/dispose-python-context! (constantly nil)
+           #'python-env/renew-python-sandbox!
+           (fn [& args]
+             ;; The wall already chose to call renewal on a live turn.
+             (cancellation/cancel! token)
+             (apply renew! args))}
+          (fn []
+            (expect (:timeout? (#'python-exec/run-python-code session "pass" :env env)))
+            (expect (cancellation/cancelled? token))
+            (expect (zero? @factory-calls))
+            (expect (identical? old @(:python-sandbox env)))
+            (expect @retired))))))

@@ -16,7 +16,7 @@
 # --jvm selects source for one launch without changing the installed track.
 #
 # Managed source and installation state live under ~/.vis:
-#   install/vis-agent-native   native engine for a checkout-owned launcher
+#   install/vis-agent-native.build  native selection for a checkout launcher
 #   install/src                the development checkout Vis owns
 #   install/ref                that checkout's pinned source commit
 #   install/track              installed selection: release, beta or dev
@@ -113,9 +113,27 @@ read_state() {
   head -n1 "$1" 2>/dev/null | tr -d '[:space:]' || true
 }
 
-# Resolve this script through symlinks: an install puts this wrapper on PATH, and
-# a release bundle puts it beside vis-agent-native.
-launcher_path="${BASH_SOURCE[0]}"
+# Paired launchers can run from a selected bundle while managing the public command.
+# VIS_NATIVE_BUNDLE_V1
+# The public launcher resolves this record once. A flat stamp selects the old layout.
+native_bundle_dir() {
+  local root="$1" stamp
+  if [[ -f "$root/vis-agent-native.build" ]] && IFS= read -r stamp < "$root/vis-agent-native.build" &&
+     [[ "$stamp" =~ [[:space:]]bundle=(release[.][[:alnum:]]+)$ ]]; then
+    printf '%s\n' "$root/.vis-native-bundles/${BASH_REMATCH[1]}"
+  else
+    printf '%s\n' "$root"
+  fi
+}
+
+# Resolve the public command through symlinks, even when it started a paired launcher.
+launcher_invoked="${VIS_NATIVE_BUNDLE_INVOKED:-${BASH_SOURCE[0]}}"
+launcher_path="${VIS_NATIVE_BUNDLE_LAUNCHER:-$launcher_invoked}"
+paired_bundle=""
+if [[ -n "${VIS_NATIVE_BUNDLE_LAUNCHER:-}" ]]; then
+  paired_bundle="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+unset VIS_NATIVE_BUNDLE_LAUNCHER VIS_NATIVE_BUNDLE_INVOKED
 while [ -L "$launcher_path" ]; do
   dir="$(cd -P "$(dirname "$launcher_path")" && pwd)"
   launcher_path="$(readlink "$launcher_path")"
@@ -129,7 +147,15 @@ launcher_parent="$(cd -P "$bin_dir/.." && pwd)"
 # What RUNS is decided by what is installed — here as everywhere else.
 launcher_is_git_owned=0
 if [[ -f "$launcher_parent/deps.edn" ]]; then launcher_is_git_owned=1; fi
-bundled_native="$bin_dir/vis-agent-native"
+installed_bundle="$(native_bundle_dir "$bin_dir")"
+state_bundle="$(native_bundle_dir "$vis_install_dir")"
+if (( ! launcher_is_git_owned )) && [[ -z "$paired_bundle" && "$installed_bundle" != "$bin_dir" ]] &&
+   [[ "$(read_state "$vis_track_file")" != dev && -x "$installed_bundle/vis-agent" ]] &&
+   grep -Fxq '# VIS_NATIVE_BUNDLE_V1' "$installed_bundle/vis-agent"; then
+  VIS_NATIVE_BUNDLE_LAUNCHER="$launcher_path" VIS_NATIVE_BUNDLE_INVOKED="$launcher_invoked" \
+    exec "$installed_bundle/vis-agent" "$@"
+fi
+bundled_native="${paired_bundle:-$installed_bundle}/vis-agent-native"
 clojure_install_dir="$vis_install_dir/clojure"
 if [[ -d "$clojure_install_dir/bin" ]]; then
   export PATH="$clojure_install_dir/bin:$PATH"
@@ -299,11 +325,14 @@ find_jvm_source() {
 find_native() {
   local candidate
   for candidate in "$bundled_native" \
-                   "$vis_install_dir/vis-agent-native" \
+                   "$state_bundle/vis-agent-native" \
                    "$managed_src/target/vis"; do
-    [[ -x "$candidate" ]] || continue
-    printf '%s\n' "$candidate"
-    return 0
+    if [[ -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    # An incomplete selected bundle is an error, not permission to run another build.
+    [[ "$candidate" != */.vis-native-bundles/release.*/vis-agent-native ]] || return 1
   done
   return 1
 }
@@ -1079,6 +1108,8 @@ native_install_current() {
   # An empty TUI library name means that the TUI is not a selected component.
   if [[ -n "$tui_library" ]]; then
     [[ -x "$native_dir/vis-tui" && -s "$native_dir/$tui_library" ]] || return 1
+  else
+    [[ ! -e "$native_dir/vis-tui" && ! -e "$native_dir/libjsound.dylib" && ! -e "$native_dir/libjsound.so" ]] || return 1
   fi
   compgen -G "$native_dir/vis-agent-python/libvispython.*" >/dev/null || return 1
   if [[ -n "$web_dl" ]]; then
@@ -1111,7 +1142,7 @@ update_native() {
   require_cmd curl "the native runtime"
   require_cmd tar "the native runtime"
   if vis_gh_ready; then say "downloading through the GitHub CLI (gh); VIS_NO_GH=1 uses curl"; fi
-  local asset dl release_url archive unpack native_dir tui_asset tui_dl tui_archive tui_unpack web_dl web_archive web_unpack
+  local asset dl release_url downloads archive unpack native_root native_dir tui_asset tui_dl tui_archive tui_unpack web_dl web_archive web_unpack
   local native_version native_commit native_track _native_metadata release_tag tui_library
   asset="$(vis_platform_asset)"
   local sums sums_dl checked="" named=0 pinned_beta=0
@@ -1165,27 +1196,17 @@ update_native() {
   # Where the private runtime belongs: beside an installed launcher, or in Vis
   # state when the launcher is a tracked checkout file we must never overwrite.
   if (( launcher_is_git_owned )); then
-    native_dir="$vis_install_dir"
+    native_root="$vis_install_dir"
   else
-    native_dir="$bin_dir"
+    native_root="$bin_dir"
   fi
+  native_dir="$(native_bundle_dir "$native_root")"
   case "$(uname -s)" in
     Darwin) tui_library=libjsound.dylib ;;
     Linux) tui_library=libjsound.so ;;
     *) die "update: unsupported terminal client platform: $(uname -s)" ;;
   esac
-  # A component that is not selected leaves the installation, without a download.
-  if (( want_tui )); then
-    tui_check="$tui_library"
-  elif [[ -e "$native_dir/vis-tui" || -e "$native_dir/$tui_library" ]]; then
-    rm -f "$native_dir/vis-tui" "$native_dir/$tui_library" || \
-      die "update: cannot remove the terminal client from $native_dir"
-    say "removed the terminal client (not a selected component)"
-  fi
-  if (( ! want_web )) && [[ -e "$native_dir/vis-web" ]]; then
-    rm -rf "$native_dir/vis-web" || die "update: cannot remove the web app from $native_dir"
-    say "removed the web app (not a selected component)"
-  fi
+  if (( want_tui )); then tui_check="$tui_library"; fi
   release_tag="${dl%/*}"
   release_tag="${release_tag##*/}"
   if native_install_current "$native_dir" "$release_tag" "$track" "$web_dl" "$tui_check"; then
@@ -1197,24 +1218,26 @@ update_native() {
     say "already up to date: native $native_version revision $native_commit ($track)"
     return 0
   fi
-  if (( launcher_is_git_owned )); then
-    mkdir -p "$native_dir"
-  else
+  if (( ! launcher_is_git_owned )); then
     [[ -w "$bin_dir" && -w "$launcher_path" ]] || \
       die "update: cannot replace the installation in $bin_dir (permission denied)" \
           "Re-run with the permissions used for that directory."
   fi
+  mkdir -p "$native_root/.vis-native-bundles"
   # Use the old executable only when an installation actually needs replacing.
   (( keep_gateway )) || release_stale_gateway
 
-  archive="$(mktemp "${TMPDIR:-/tmp}/vis-agent-bundle.XXXXXX.tar.gz")"
-  unpack="$(mktemp -d "${TMPDIR:-/tmp}/vis-agent-unpack.XXXXXX")"
-  tui_archive="$(mktemp "${TMPDIR:-/tmp}/vis-tui-bundle.XXXXXX.tar.gz")"
-  tui_unpack="$(mktemp -d "${TMPDIR:-/tmp}/vis-tui-unpack.XXXXXX")"
-  web_archive="$(mktemp "${TMPDIR:-/tmp}/vis-web-bundle.XXXXXX.tar.gz")"
-  web_unpack="$(mktemp -d "${TMPDIR:-/tmp}/vis-web-unpack.XXXXXX")"
-  sums="$(mktemp "${TMPDIR:-/tmp}/vis-agent-sums.XXXXXX")"
-  trap 'rm -rf "$unpack" "$archive" "$tui_unpack" "$tui_archive" "$web_unpack" "$web_archive" "$sums"' EXIT
+  downloads="$(mktemp -d "${TMPDIR:-/tmp}/vis-native-download.XXXXXX")"
+  unpack=""
+  trap 'rm -rf ${unpack:+"$unpack"} "$downloads"' EXIT
+  unpack="$(mktemp -d "$native_root/.vis-native-bundles/release.XXXXXX")"
+  archive="$downloads/engine.tar.gz"
+  tui_archive="$downloads/tui.tar.gz"
+  tui_unpack="$downloads/tui"
+  web_archive="$downloads/web.tar.gz"
+  web_unpack="$downloads/web"
+  sums="$downloads/SHA256SUMS"
+  mkdir "$tui_unpack" "$web_unpack"
   # Each archive is checked against the SHA256SUMS of the same tag before it is
   # unpacked. A mismatch or a missing entry stops the update (#332).
   sums_dl="$release_url/SHA256SUMS"
@@ -1277,34 +1300,27 @@ update_native() {
   else
     say "no managed source checkout; native-only update"
   fi
-  mv -f "$unpack/vis-agent-native" "$native_dir/vis-agent-native"
-  mv -f "$unpack/vis-agent-native.build" "$native_dir/vis-agent-native.build"
   if (( want_tui )); then
-    rm -f "$native_dir/libjsound.dylib" "$native_dir/libjsound.so"
-    mv -f "$tui_unpack/$tui_library" "$native_dir/$tui_library"
-    mv -f "$tui_unpack/vis-tui" "$native_dir/vis-tui"
+    mv -f "$tui_unpack/$tui_library" "$tui_unpack/vis-tui" "$unpack/"
   fi
-  # The embedded-CPython sidecar travels WITH the runtime it was built for: the
-  # interpreter is a cdylib plus a vendored tree, never part of the binary.
-  # Always clear the old one first, so a stale directory cannot outlive a
-  # downgrade and hand the runtime an interpreter it was not built against.
-  rm -rf "$native_dir/vis-agent-python"
-  mv -f "$unpack/vis-agent-python" "$native_dir/vis-agent-python"
-  # The gateway serves the web app from beside its runtime. Clear it the same way,
-  # so a release without one never serves an app built for another version.
-  rm -rf "$native_dir/vis-web"
-  [[ -z "$web_dl" ]] || mv -f "$web_unpack/vis-web" "$native_dir/vis-web"
-  if (( launcher_is_git_owned )); then
-    # Never overwrite a tracked development launcher: the released one lives in
-    # Vis state; source stays the checkout's responsibility.
-    mv -f "$unpack/vis-agent" "$vis_install_dir/vis-agent"
-    [[ ! -f "$unpack/install-vis-agent" ]] || mv -f "$unpack/install-vis-agent" "$vis_install_dir/install-vis-agent"
-  else
-    # Installed bundles are co-located: the public wrapper and its private native
-    # sidecar update together. This Bash process has already read itself.
-    mv -f "$unpack/vis-agent" "$launcher_path"
-    [[ ! -f "$unpack/install-vis-agent" ]] || mv -f "$unpack/install-vis-agent" "$bin_dir/install-vis-agent"
+  [[ -z "$web_dl" ]] || mv -f "$web_unpack/vis-web" "$unpack/"
+
+  # The stamp is also the selection record. The single rename publishes the
+  # wrapper, engine and sidecars together. An unselected directory is not used.
+  # Keep old directories: a running gateway can still use their sidecars.
+  local publish_dir="$unpack"
+  printf '%s bundle=%s\n' "$(head -n1 "$unpack/vis-agent-native.build")" "${unpack##*/}" > "$unpack/.selection"
+  rm -rf "$downloads"
+  # The exit trap must not remove a directory after its record is published.
+  unpack=""
+  mv -f "$publish_dir/.selection" "$native_root/vis-agent-native.build"
+  if (( ! want_tui )) && [[ -e "$native_dir/vis-tui" || -e "$native_dir/$tui_library" ]]; then
+    say "removed the terminal client (not a selected component)"
   fi
+  if (( ! want_web )) && [[ -e "$native_dir/vis-web" ]]; then
+    say "removed the web app (not a selected component)"
+  fi
+  native_dir="$publish_dir"
   # macOS checks a new executable on its first run: about 2 s for the native
   # runtime and 1 s for the TUI. Run each new binary once here, so the first
   # gateway or TUI start after the update does not wait for that check.
@@ -1314,7 +1330,6 @@ update_native() {
     "$native_dir/vis-tui" --version </dev/null >/dev/null 2>&1 || \
       warn "update: the new terminal client did not start with --version"
   fi
-  rm -rf "$unpack" "$archive" "$tui_unpack" "$tui_archive" "$web_unpack" "$web_archive" "$sums"
   trap - EXIT
   local installed_parts="launcher + native runtime + Python"
   if (( want_tui )); then installed_parts="$installed_parts + TUI"; fi
@@ -1372,12 +1387,35 @@ ensure_source_prepared() {
       | shasum -a 256 | cut -d' ' -f1)"
   fi
   marker="$vis_home/run/prepped-${stamp:-none}"
-  [[ -z "$stamp" || ! -f "$marker" ]] || return 0
+  if [[ -n "$stamp" && -f "$marker" ]]; then
+    ensure_source_jail "$source_root"
+    return
+  fi
   ( cd "$source_root" && clojure -X:deps prep ) >&2 || return 1
   if [[ -n "$stamp" ]]; then
     mkdir -p "$vis_home/run" 2>/dev/null || true
     : > "$marker" 2>/dev/null || true
   fi
+  ensure_source_jail "$source_root"
+}
+
+# A Git prep marker can be shared across checkouts. The jail classes and native
+# provider are in this checkout's target directory, so use a separate marker.
+ensure_source_jail() {
+  local source_root="$1" lock marker source
+  lock="$source_root/resources/vis-jail/release.edn"
+  [[ -f "$lock" ]] || return 0  # Older managed checkouts still bundle the jail with Python.
+  marker="$source_root/target/vis-jail/.source-prepared"
+  if [[ -f "$marker" && ! "$lock" -nt "$marker" && ! "$source_root/build.clj" -nt "$marker" ]]; then
+    for source in "$source_root"/src/java/com/blockether/vis/jail/*.java; do
+      [[ ! "$source" -nt "$marker" ]] || break
+    done
+    if [[ ! "$source" -nt "$marker" && -f "$source_root/target/vis-jail/com/blockether/vis/jail/Jail.class" ]]; then
+      return 0
+    fi
+  fi
+  ( cd "$source_root" && clojure -T:build jail-prebuild :reuse true ) >&2 || return 1
+  : > "$marker"
 }
 
 # Release an IDLE managed gateway BEFORE replacing the runtime, using the client that
@@ -1516,7 +1554,7 @@ EOF
 # The `<version> <commit> <metadata>` stamp that travels with a native bundle.
 vis_installed_build() {
   local stamp
-  for stamp in "$bundled_native.build" "$vis_install_dir/vis-agent-native.build"; do
+  for stamp in "$bundled_native.build" "$state_bundle/vis-agent-native.build"; do
     [[ -f "$stamp" ]] || continue
     head -n1 "$stamp"
     return 0
@@ -2151,7 +2189,7 @@ EOF
 # as invoked and with symlinks resolved.
 vis_profile_without_path_block() {
   local profile="$1" quoted invoked home_bin lines="" dir
-  invoked="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || printf '%s' "$bin_dir")"
+  invoked="$(cd "$(dirname "$launcher_invoked")" 2>/dev/null && pwd || printf '%s' "$bin_dir")"
   for dir in "$bin_dir" "$invoked"; do
     printf -v quoted '%q' "$dir"
     lines+="export PATH=$quoted:\$PATH"$'\n'
@@ -2208,11 +2246,11 @@ vis_do_uninstall() {
 
   # 1. The command and its runtime, unless git owns the launcher.
   if (( ! launcher_is_git_owned )); then
-    [[ ! -L "${BASH_SOURCE[0]}" ]] || remove+=("${BASH_SOURCE[0]}")
+    [[ ! -L "$launcher_invoked" ]] || remove+=("$launcher_invoked")
     # `bin_dir` is resolved; `launcher_path` keeps the spelling it was run with.
     remove+=("$bin_dir/${launcher_path##*/}")
     for entry in vis-agent-native vis-agent-native.build vis-agent-python vis-tui \
-                 libjsound.dylib libjsound.so vis-web install-vis-agent; do
+                 libjsound.dylib libjsound.so vis-web install-vis-agent .vis-native-bundles; do
       remove+=("$bin_dir/$entry")
     done
   fi
@@ -2390,11 +2428,14 @@ if (( tui_requested )) && [[ "$runtime" == native ]]; then
   native_runtime="$(find_native 2>/dev/null || true)"
   native_home="${native_runtime:+$(cd -P "$(dirname "$native_runtime")" && pwd)}"
   tui_runtime=""
-  for candidate in "${native_home:+$native_home/vis-tui}" "$vis_install_dir/vis-tui"; do
-    if [[ -x "$candidate" ]]; then tui_runtime="$candidate"; break; fi
-  done
-  if [[ -z "$tui_runtime" ]] && command -v vis-tui >/dev/null 2>&1; then
-    tui_runtime="$(command -v vis-tui)"
+  if [[ -n "$native_home" && -x "$native_home/vis-tui" ]]; then
+    tui_runtime="$native_home/vis-tui"
+  elif [[ "$native_home" != */.vis-native-bundles/release.* ]]; then
+    if [[ -x "$state_bundle/vis-tui" ]]; then
+      tui_runtime="$state_bundle/vis-tui"
+    elif command -v vis-tui >/dev/null 2>&1; then
+      tui_runtime="$(command -v vis-tui)"
+    fi
   fi
   if [[ -n "$tui_runtime" ]]; then
     configure_system_trust native

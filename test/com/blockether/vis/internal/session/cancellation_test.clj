@@ -30,6 +30,28 @@
                    ;; that already disposed themselves, but the cooperative flag
                    ;; stays true.
                    (expect (cancellation/cancelled? token))))
+             (it "claims a hook that registers across an empty drain"
+                 (let [token (cancellation/cancellation-token)
+                       read-open (promise)
+                       resume (promise)
+                       calls (atom 0)
+                       cancelled? cancellation/cancelled?]
+                   (with-redefs [cancellation/cancelled?
+                                 (fn [t]
+                                   (let [answer (cancelled? t)]
+                                     (when (and (identical? t token) (not answer))
+                                       (deliver read-open true)
+                                       (deref resume 5000 ::timeout))
+                                     answer))]
+                     (let [registration (future (cancellation/on-cancel! token #(swap! calls inc)))]
+                       (try
+                         (expect (= true (deref read-open 5000 ::timeout)))
+                         (cancellation/cancel! token)
+                         (deliver resume true)
+                         (expect (fn? (deref registration 5000 ::timeout)))
+                         (expect (= 1 @calls))
+                         (expect (empty? @(::cancellation/callbacks token)))
+                         (finally (deliver resume true)))))))
              (it "fires immediately when the token was already cancelled"
                  (let [token
                        (cancellation/cancellation-token)

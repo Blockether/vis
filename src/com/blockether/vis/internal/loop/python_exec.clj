@@ -27,6 +27,15 @@
             [com.blockether.vis.internal.view.materializer :as live]
             [taoensso.telemere :as tel]))
 
+(defonce ^:private history-owner-fn
+  ;; Slot: the gateway wiring sets the process stamp that owns durable Activity history.
+  (atom (constantly nil)))
+
+(defn set-history-owner-fn!
+  "Set the function that returns this process as owner of durable Activity history."
+  [f]
+  (reset! history-owner-fn f))
+
 (def ^:private BARE_STRING_RE #"^\s*\"[^\"]*\"\s*$")
 
 (def ^:private MARKDOWN_FENCE_RE #"^\s*`{3,}[A-Za-z0-9_-]*\s*$")
@@ -130,7 +139,7 @@
 (defn- watch-python-unwind!
   "Reclaim a worker unless both the block and its actual guest calls unwind.
    A cancelled host future is not proof that its trusted extension left C."
-  [python-context exec-future environment pending-replies]
+  [python-context exec-future environment pending-replies await-unwind?]
   (cancellation/worker-future
     "vis-python-interrupt-unwind"
     (fn []
@@ -142,7 +151,7 @@
                                               (max 0 (quot (- deadline (System/nanoTime)) 1000000))
                                               ::pending))
                                       (catch InterruptedException error (throw error))
-                                      (catch Throwable _ true)))
+                                      (catch Throwable _ (not await-unwind?))))
                                (cons exec-future pending-replies))
                (retire-python-worker! python-context
                                       exec-future
@@ -169,8 +178,11 @@
                                       :interrupt-control-timeout
                                       t)))]
 
-    (when (or landed? (seq pending-replies))
-      (let [unwind (watch-python-unwind! python-context exec-future environment pending-replies)]
+    ;; A false reply with no pending calls can also mean the block has not sent
+    ;; its request yet. On the wall, do not cancel the caller before this wait.
+    (when (or await-unwind? landed? (seq pending-replies))
+      (let [unwind (watch-python-unwind! python-context exec-future environment
+                                        pending-replies await-unwind?)]
         ;; A timeout must settle retirement before another block or model request.
         ;; User cancellation keeps its non-blocking control path.
         (when await-unwind? @unwind)))
@@ -340,9 +352,10 @@
         (:session-id env)]
 
     (when (and db sid)
-      (let [history-id (str (random-uuid))]
+      (let [history-id (str (random-uuid))
+            owner (@history-owner-fn)]
         {:history-id history-id
-         :apply! #(persistance/db-activity-apply! db sid history-id %)
+         :apply! #(persistance/db-activity-apply! db sid history-id (assoc % :history-owner owner))
          :settle! #(persistance/db-activity-settle! db history-id %1 %2 %3)
          :page #(persistance/db-activity-page db sid history-id {})}))))
 
@@ -754,7 +767,7 @@
               (and retired?
                    (not retired-before?)
                    (not (cancellation/cancelled? cancel-token))
-                   (env/renew-python-sandbox! env))
+                   (env/renew-python-sandbox! env (partial cancellation/when-live! cancel-token)))
 
               envelope
               (cond-> {:lru {}
@@ -852,6 +865,61 @@
   policy-reload-epoch
   (atom 0))
 
+(defonce ^:private snapshot-turn-runs (java.util.WeakHashMap.))
+
+(defn- snapshot-turn-run [token]
+  (if-let [flag (cancellation/cancellation-atom token)]
+    (locking snapshot-turn-runs
+      (or (.get ^java.util.WeakHashMap snapshot-turn-runs flag)
+          (let [run (str (random-uuid))]
+            (.put ^java.util.WeakHashMap snapshot-turn-runs flag run)
+            run)))
+    (str (random-uuid))))
+
+(defn- admit-python-block!
+  "Prepare one context under the turn lock. Admit it at the final grant read.
+   A later publication applies to the next block and cannot replace this context."
+  [{:keys [session-id grant-owner] :as environment}]
+  (loop []
+
+    (env/refresh-worker-grant! environment)
+    (let [grant
+          (when grant-owner (process-jail/worker-grant session-id grant-owner))
+
+          python-context
+          (env/python-context environment)
+
+          sandbox-ns
+          (env/sandbox-ns environment)
+
+          opts
+          (get-in environment [:sandbox-caps :network])
+
+          granted
+          (process-jail/live-jail session-id nil)]
+
+      (when-let [policy-fn (:filesystem-policy-fn opts)]
+        (env/refresh-confinement!
+          python-context
+          #(get (policy-fn) :read-write)
+          (cond-> (select-keys opts [:jail-enabled? :write-limited? :write-rules])
+            granted
+            (merge {:write-limited? (boolean (:write-limited? granted))
+                    :write-rules (:write-rules granted)}))
+          policy-fn))
+      ;; Replace any shadow binding with the current read-only context snapshot.
+      (perf/timed :exec/bind-ctx
+                  (when-let [snap (ctx-loop/session-snapshot environment)]
+                    (env/bind-ctx! python-context (ctx-renderer/project-ctx snap))))
+      ;; Publication and admission use the same atomic grant record. If it
+      ;; changed during worker or audit setup, neither is used to dispatch.
+      (if (or (not grant-owner)
+              (and grant
+                   (not (:stale? grant))
+                   (identical? grant (process-jail/worker-grant session-id grant-owner))))
+        [python-context sandbox-ns]
+        (recur)))))
+
 (defn execute-code
   "Run a single :code block through the Python sandbox.
 
@@ -864,104 +932,86 @@
    invocation, and forms without side effects re-run cheaply enough
    that caching them is not worth the correctness footgun."
   [environment code & {:keys [timeout-ms tool-event-fn]}]
-  (env/refresh-worker-grant! environment)
-  ;; Running a block is exactly what a sandbox is FOR, so this is the ask that
-  ;; builds one on a session whose first turn executes code.
-  (let [python-context
-        (env/python-context environment)
-
-        sandbox-ns
-        (env/sandbox-ns environment)]
-
-    (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
-      ;; Per-block-eval contract: feed original block source to `run-python-code`;
-      ;; it parses, repairs delimiter slips when safe, then evaluates parsed
-      ;; forms. Guard validators run against the repaired source when one exists
-      ;; so a stray close paren does not block repair before eval.
-      ;; Re-bind the live Python `context` snapshot BEFORE every eval. Sandbox
-      ;; bindings are installed once at session start, so a static value would go
-      ;; stale by iter 2; refreshing here keeps `context` aligned with the visible
-      ;; `<context>` block and reflects intra-iter changes across blocks.
-      ;; The snapshot is immutable/read-only — see ctx-loop/session-snapshot for
-      ;; the guarantee. Re-binding also erases any model-created shadow binding.
-      (let [opts (get-in environment [:sandbox-caps :network])
-            granted (process-jail/live-jail (:session-id environment) nil)]
-
-        (when-let [policy-fn (:filesystem-policy-fn opts)]
-          (env/refresh-confinement!
-            python-context
-            #(get (policy-fn) :read-write)
-            (cond-> (select-keys opts [:jail-enabled? :write-limited? :write-rules])
-              granted
-              (merge {:write-limited? (boolean (:write-limited? granted))
-                      :write-rules (:write-rules granted)}))
-            policy-fn)))
-      (perf/timed :exec/bind-ctx
-                  (when-let [snap (ctx-loop/session-snapshot environment)]
-                    ;; the agent gets real dict ergonomics (.get / comprehensions / [k]).
-                    (env/bind-ctx! python-context (ctx-renderer/project-ctx snap))))
-      (let [start-time (util/now-ms)
-            folds-before (long (or (get (some-> (:ctx-atom environment)
-                                                deref)
-                                        "engine_fold_count")
-                                   0))
-            exec (try
-                   ;; The Python sandbox surfaces its own syntax/empty-block
-                   ;; errors via env/run-python-block.
-                   (run-with-timing python-context
-                                    code
-                                    sandbox-ns
-                                    timeout-ms
-                                    start-time
-                                    tool-event-fn
-                                    environment)
-                   (catch Throwable e
-                     {:lru {}
-                      :error (try (extension/ex->op-error e {:form-source code})
-                                  (catch Throwable _
-                                    {:message (or (ex-message e) (.getName (class e)))
-                                     :type (-> e
-                                               ex-data
-                                               :type)}))
-                      :execution-started-at-ms start-time
-                      :execution-finished-at-ms (util/now-ms)
-                      :duration-ms (- (util/now-ms) start-time)
-                      :timeout? false}))]
-
-        ;; Session state outlives the PROCESS. The sandbox dies with an idle
-        ;; timeout, a settings change or the gateway, so this session's helpers,
-        ;; imports and variables are snapshotted after every block and re-created
-        ;; by `restore-session-defs!` in the next process's fresh sandbox. Best
-        ;; effort, after the outcome is in hand — never in its way.
-        ;; A fork at this turn starts from the state that the turn left. The first
-        ;; state of a turn drops the states that no fork can need any more.
-        (perf/timed :exec/persist-defs
-                    (let [sid (:session-id environment)
-                          turn-id (:session-turn-id (ctx-loop/read-turn-state environment))]
-
-                      (when (env/checkpoint-session-turn! python-context sid turn-id)
-                        (env/prune-turn-states!
-                          sid
-                          (fn []
-                            (let [ids (mapv (comp str :id)
-                                            (persistance/db-list-session-turns-meta (:db-info
-                                                                                      environment)
-                                                                                    sid))]
-                              ;; The running turn keeps its new state.
-                              (cond-> ids
-                                (not (some #{(str turn-id)} ids))
-                                (conj (str turn-id)))))
-                          env/turn-states-kept))))
-        ;; Count successful operations even if their receipts were not printed or
-        ;; the rest of this block failed. Summary supersession cannot erase usage.
-        (let [folds (- (long (or (get (some-> (:ctx-atom environment)
+  (binding [rt/*rlm-context* (merge rt/*rlm-context* {:rlm-phase :execute-code})]
+    (let [[python-context sandbox-ns] (admit-python-block! environment)
+          sid (:session-id environment)
+          token (:cancel-token environment)
+          turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
+          owner (when-not (cancellation/cancelled? token)
+                  (env/begin-snapshot! python-context sid (snapshot-turn-run token)))
+          start-time (util/now-ms)
+          folds-before (long (or (get (some-> (:ctx-atom environment)
                                               deref)
                                       "engine_fold_count")
                                  0))
-                       folds-before)]
-          (cond-> exec
-            (pos? folds)
-            (assoc :vis/fold-count folds)))))))
+          exec (try
+                 ;; The Python sandbox surfaces its own syntax/empty-block
+                 ;; errors via env/run-python-block.
+                 (run-with-timing python-context
+                                  code
+                                  sandbox-ns
+                                  timeout-ms
+                                  start-time
+                                  tool-event-fn
+                                  environment)
+                 (catch Throwable e
+                   {:lru {}
+                    :error (try (extension/ex->op-error e {:form-source code})
+                                (catch Throwable _
+                                  {:message (or (ex-message e) (.getName (class e)))
+                                   :type (-> e
+                                             ex-data
+                                             :type)}))
+                    :execution-started-at-ms start-time
+                    :execution-finished-at-ms (util/now-ms)
+                    :duration-ms (- (util/now-ms) start-time)
+                    :timeout? false}))
+          timed-out? (:timeout? exec)
+          cancelled? (cancellation/cancelled? token)
+          failed? (some? (:error exec))
+          discard? (or timed-out? cancelled? failed?)
+          save (perf/timed :exec/persist-defs
+                           (env/checkpoint-session-turn! python-context
+                                                         sid
+                                                         turn-id
+                                                         owner
+                                                         (partial cancellation/when-live! token)
+                                                         (not discard?)))
+          folds (- (long (or (get (some-> (:ctx-atom environment)
+                                          deref)
+                                  "engine_fold_count")
+                             0))
+                   folds-before)]
+
+      (when (and (or discard? (cancellation/cancelled? token))
+                 (:python-sandbox-factory environment)
+                 (= python-context (env/python-context-if-built environment)))
+        ;; Even a worker that unwound can hold globals changed before the wall.
+        (retire-python-context-once! python-context environment :discarded-invocation nil)
+        (env/renew-python-sandbox! environment (partial cancellation/when-live! token)))
+      (when (:first-turn? save)
+        (env/prune-turn-states!
+          sid
+          (fn []
+            (let [ids (mapv (comp str :id)
+                            (persistance/db-list-session-turns-meta (:db-info environment) sid))]
+              (cond-> ids
+                (not (some #{(str turn-id)} ids))
+                (conj (str turn-id)))))
+          env/turn-states-kept))
+      (cond-> (assoc exec :snapshot save)
+        (and sid (contains? #{:refused :failed :unavailable} (:status save)))
+        (update :stdout
+                #(str %
+                      (when (seq %) "\n")
+                      "Python snapshot "
+                      (name (:status save))
+                      "; revision "
+                      (or (:revision save) "none")
+                      ".\n"))
+
+        (pos? folds)
+        (assoc :vis/fold-count folds)))))
 
 ;; get-locals (read sandbox vars)
 

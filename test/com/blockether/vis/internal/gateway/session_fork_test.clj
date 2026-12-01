@@ -5,6 +5,7 @@
    without a terminal: fork the whole session, or fork THROUGH one turn."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [charred.api :as json]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.council.core :as council]
             [com.blockether.vis.internal.persistance.sqlite.core :as ps]
@@ -273,9 +274,11 @@
   (it "gives the fork the sandbox state of the source at the picked turn"
       (let [store (ps/db-open! :memory)]
         (try (let [{:keys [sid turn-ids]} (seeded-session! store ["first ask" "second ask"])
-                   defs (fn [id]
-                          (let [f (io/file (paths/sandbox-defs-file id))]
-                            (when (.isFile f) (slurp f))))]
+                   defs (fn [id slot]
+                          (let [dir (io/file (str (paths/sandbox-defs-file id) ".snapshot"))
+                                catalog (json/read-json (slurp (io/file dir "catalog.json")))
+                                rev (get-in catalog slot)]
+                            (slurp (io/file dir "revisions" rev "helpers.py"))))]
 
                ;; Turn 1 left `helper` at 1, turn 2 changed it to 2. A later block wrote
                ;; 3 to the live snapshot, after the fork point.
@@ -289,13 +292,12 @@
                        whole (get (state/fork-session! sid nil) "id")
                        first-copy (str (:id (first (ps/db-list-session-turns store whole))))]
 
-                   (expect (= "def helper():\n    return 1\n" (defs at-first)))
-                   (expect (= "def helper():\n    return 2\n" (defs whole)))
+                   (expect (= "def helper():\n    return 1\n" (defs at-first ["live"])))
+                   (expect (= "def helper():\n    return 2\n" (defs whole ["live"])))
                    ;; The fork keeps the turn state under its own turn id, so a fork of
                    ;; the fork works too.
                    (expect (= "def helper():\n    return 1\n"
-                              (slurp (io/file (paths/sandbox-turns-dir whole)
-                                              (str first-copy ".py")))))
+                              (defs whole ["turns" first-copy])))
                    (doseq [id [sid at-first whole]]
                      (python-env/delete-session-defs! id)))))
              (finally (ps/db-close! store)))))
@@ -487,3 +489,81 @@
                                  [(paths/sandbox-defs-file sid) (paths/sandbox-spill-dir sid)
                                   (paths/sandbox-turns-dir sid)])))
              (finally (ps/db-close! store))))))
+
+(defdescribe fork-snapshot-publication-test
+  (it "rolls back the workspace and fork when the before-commit callback fails"
+      (let [store (ps/db-open! (str (temp-dir "vis-fork-hook") "/db"))
+            workspace-id (volatile! nil)
+            observed (volatile! nil)
+            failure (ex-info "Injected before-commit failure" {})]
+        (try
+          (let [{:keys [sid turn-ids]} (seeded-session! store ["first"])
+                result (try
+                         (ps/db-fork-session-at-turn!
+                           store sid
+                           {:through-turn-id (first turn-ids)
+                            :create-workspace-id!
+                            (fn [tx]
+                              (vreset! workspace-id
+                                       (:id (ps/db-workspace-insert!
+                                              tx {:repo-id "fork-hook" :root (temp-dir "vis-fork-hook-root")
+                                                  :state :active}))))
+                            :before-commit!
+                            (fn [tx fork-id remap whole?]
+                              (vreset! observed {:id fork-id :pairs remap :whole? whole?
+                                                 :turns (mapv (comp str :id)
+                                                              (ps/db-list-session-turns tx fork-id))})
+                              (throw failure))})
+                         (catch Exception e e))
+                {:keys [id pairs whole? turns]} @observed]
+            (expect (identical? failure result))
+            (expect (some? id))
+            (expect (= (mapv vector turn-ids turns) pairs))
+            (expect whole?)
+            (expect (nil? (ps/db-get-session store id)))
+            (expect (some? @workspace-id))
+            (expect (nil? (ps/db-workspace-get store @workspace-id))))
+          (finally (ps/db-close! store)))))
+
+  (it "does not expose a fork until its snapshot copy is complete"
+      (let [dir (temp-dir "vis-fork-publication")
+            store (ps/db-open! (str dir "/db"))
+            ready (promise)
+            resume (promise)
+            copy! python-env/fork-session-defs!]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        paths/sandbox-defs-dir (constantly (str dir "/sandbox"))
+                        python-env/fork-session-defs!
+                        (fn [sid fork-id ids whole?]
+                          (deliver ready fork-id)
+                          (when-not (deref resume 5000 nil)
+                            (throw (ex-info "Test did not release copy" {})))
+                          (copy! sid fork-id ids whole?))]
+            (let [{:keys [sid]} (seeded-session! store ["first"])
+                  result (future (state/fork-session! sid nil))]
+              (try
+                (let [fork-id (deref ready 5000 nil)]
+                  (expect (some? fork-id))
+                  (expect (nil? (ps/db-get-session store fork-id))))
+                (finally (deliver resume true) (deref result 5000 nil)))
+              (expect (some? (ps/db-get-session store @ready)))))
+          (finally (ps/db-close! store)))))
+
+  (it "rolls back the destination row when snapshot copy fails"
+      (let [dir (temp-dir "vis-fork-rollback")
+            store (ps/db-open! (str dir "/db"))
+            pending (promise)]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        paths/sandbox-defs-dir (constantly (str dir "/sandbox"))
+                        python-env/fork-session-defs!
+                        (fn [_ fork-id _ _]
+                          (deliver pending fork-id)
+                          (throw (java.io.IOException. "Injected copy failure")))]
+            (let [{:keys [sid]} (seeded-session! store ["first"])]
+              (try (state/fork-session! sid nil) (catch Exception _ nil))
+              (let [fork-id (deref pending 1000 nil)]
+                (expect (some? fork-id))
+                (expect (nil? (ps/db-get-session store fork-id))))))
+          (finally (ps/db-close! store))))))

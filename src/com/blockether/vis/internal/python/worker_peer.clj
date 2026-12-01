@@ -11,6 +11,7 @@
                                  Executors
                                  ExecutorService
                                  Future
+                                 FutureTask
                                  LinkedBlockingQueue
                                  ThreadPoolExecutor
                                  TimeUnit)
@@ -133,7 +134,8 @@
   "Ask the peer `message` and answer its reply value; its error throws here.
    `timeout-ms` bounds CONTROL messages only; ordinary work waits for its real
    result. Pending replies survive caller cancellation until the child replies
-   or closes, so cancellation can still watch the actual guest execution."
+   or closes, so cancellation can still watch the actual guest execution.
+   If message metadata supplies `:admit!`, it guards registration only."
   ([peer message] (request! peer message nil))
   ([peer message timeout-ms]
    (let [id
@@ -142,8 +144,12 @@
          waiting
          (promise)]
 
-     (begin-rpc! peer :outbound (assoc message "id" id))
-     (swap! (:pending peer) assoc id waiting)
+     (let [register! (fn []
+                       (begin-rpc! peer :outbound (assoc message "id" id))
+                       (swap! (:pending peer) assoc id waiting))]
+       (if-let [admit! (:admit! (meta message))]
+         (admit! register!)
+         (register!)))
      (try (send-line! peer (assoc message "id" id))
           (catch Throwable error
             (swap! (:pending peer) dissoc id)
@@ -161,6 +167,26 @@
                          {:type :vis/python-worker :op (get message "op")}))
          (get reply "value"))))))
 
+(defn- submit-host-call!
+  [peer serve message]
+  (let [id (get message "id")
+        task (FutureTask.
+               ^Runnable
+               (fn []
+                 (begin-rpc! peer :inbound message)
+                 (try (serve peer message)
+                      (finish-rpc! peer :inbound id :ok)
+                      (catch Throwable error
+                        (finish-rpc! peer :inbound id :failed)
+                        (throw error))))
+               nil)]
+    ;; The cancel snapshot sees this call even if the executor has not run it.
+    (swap! (:serving peer) assoc id {:call (get message "call") :task task})
+    (try (.execute ^ExecutorService (:workers peer) task)
+         (catch Throwable error
+           (swap! (:serving peer) dissoc id)
+           (throw error)))))
+
 (defn pump!
   "Read this peer until it closes: a reply settles whoever waits for it, a
    request goes to `serve` on a thread of its own — serving inline would stall
@@ -175,15 +201,7 @@
            (when-not (str/blank? line)
              (let [message (json/read-json line :key-fn identity)]
                (if (contains? message "op")
-                 (.submit ^ExecutorService (:workers peer)
-                          ^Runnable
-                          (fn []
-                            (begin-rpc! peer :inbound message)
-                            (try (serve peer message)
-                                 (finish-rpc! peer :inbound (get message "id") :ok)
-                                 (catch Throwable error
-                                   (finish-rpc! peer :inbound (get message "id") :failed)
-                                   (throw error)))))
+                 (submit-host-call! peer serve message)
                  (let [id (get message "id")
                        [pending _] (swap-vals! (:pending peer) dissoc id)]
 

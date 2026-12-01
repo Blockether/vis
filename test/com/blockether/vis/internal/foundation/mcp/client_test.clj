@@ -117,6 +117,37 @@
             (expect (= -1
                        (get (call-json conn "sample" {:on-sampling (constantly nil)}) "code"))))))))
 
+(defdescribe mcp-duplex-eof-test
+             (it "refuses a request that reaches admission after the reader drains EOF"
+                 (let [closed?
+                       (atom false)
+
+                       written
+                       (atom [])
+
+                       core
+                       (#'mcp/duplex
+                        "fixture"
+                        (fn [msg _]
+                          (swap! written conj msg))
+                        closed?
+                        {})
+
+                       swap-orig
+                       swap!]
+
+                   ;; Request ID allocation is before the pending-map put. Run the entire
+                   ;; EOF sweep here, with a writable stdin and an empty pending map.
+                   (with-redefs [clojure.core/swap! (fn [state f & args]
+                                                      (when (identical? inc f)
+                                                        (reset! closed? true)
+                                                        ((:fail-pending! core)))
+                                                      (apply swap-orig state f args))]
+                     (let [error (try ((:request-fn core) "tools/list" nil 0)
+                                      (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+                       (expect (= :mcp/closed (:type error)))
+                       (expect (empty? @written)))))))
+
 (defdescribe mcp-duplex-cancel-test
   (it "cancels the sent id once and accepts a reply to a different request"
       (let [sent (promise)

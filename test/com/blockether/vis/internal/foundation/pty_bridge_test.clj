@@ -34,7 +34,7 @@
 (defn- tmp-sock
   []
   (str (File. (System/getProperty "java.io.tmpdir")
-              (str "vis-bridge-test-" (System/nanoTime) ".sock"))))
+              (str "pb-" (Long/toUnsignedString (System/nanoTime) 36) ".sock"))))
 
 (defn- connect
   ^SocketChannel [path]
@@ -117,6 +117,38 @@
             (pb/serve! {:pty pty :path path})]
 
         (try (expect (= sp (str (pb/find-socket {:socket sp})))) (finally (stop) (kill! pty)))))
+  (it "closes a socket accepted before shutdown but admitted after it"
+      (let [path
+            (tmp-sock)
+
+            accepted
+            (promise)
+
+            resume
+            (promise)
+
+            swap-orig
+            swap!]
+
+        (with-redefs [clojure.core/swap! (fn [state f & args]
+                                           (let [thread (Thread/currentThread)]
+                                             (when (and (= "vis-pty-bridge-accept"
+                                                           (.getName thread))
+                                                        (instance? SocketChannel (first args)))
+                                               (deliver accepted thread)
+                                               (deref resume 5000 nil))
+                                             (apply swap-orig state f args)))]
+          (let [{:keys [stop]} (pb/serve! {:path path
+                                           :pty {:add-listener (constantly nil) :send identity}})]
+            (try (with-open [ch (connect path)]
+                   (let [^Thread accept-thread (deref accepted 5000 nil)]
+                     (expect (some? accept-thread))
+                     (stop)
+                     (deliver resume true)
+                     (.join accept-thread 5000)
+                     (expect (not (.isAlive accept-thread)))
+                     (expect (= -1 (.read ch (ByteBuffer/allocate 1))))))
+                 (finally (deliver resume true) (stop)))))))
   (it "attach! returns exit code 2 for a missing socket"
       (expect (= 2
                  (pb/attach! {:socket (str (File.

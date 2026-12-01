@@ -1925,7 +1925,7 @@
         @#'state/registry
 
         sid
-        "mirror-test-sid"]
+        (str (random-uuid))]
 
     (it
       "materializes a running row on turn.started, terminal on turn.completed"
@@ -4477,6 +4477,29 @@
                          #'journal/live-turns (constantly {"peer" "ended"})}
           #(expect (false? (#'state/council-wake-eligible? ::db "peer")) held)))))
 
+;; Regression, reported in Vis session 3c5c6319: the user stopped the leader turn, and each later
+;; subagent result started one more leader turn.
+(defdescribe
+  council-wake-after-a-stop-test
+  (let [run (fn [agent f]
+              (with-redefs-fn {#'state/registry (atom {"lead" {:turns {}}})
+                               #'persistance/db-get-session (constantly {:id "lead"})
+                               #'persistance/db-agent-info (constantly agent)
+                               #'journal/live-turns (constantly {})}
+                f))]
+    (it "keeps a stopped session idle until a turn ends without a stop"
+        (run nil
+             (fn []
+               (#'state/note-stop! "lead" {:status "cancelled"})
+               (expect (false? (state/council-wake-eligible? ::db "lead")))
+               (#'state/note-stop! "lead" {:status "completed"})
+               (expect (true? (state/council-wake-eligible? ::db "lead"))))))
+    (it "leaves the stop of a managed subagent to its team rule"
+        (run {:session_id "lead" :status "cancelled"}
+             (fn []
+               (#'state/note-stop! "lead" {:status "cancelled"})
+               (expect (true? (state/council-wake-eligible? ::db "lead"))))))))
+
 ;; Regression, reported in Vis session 74b502e2: a 429 failed the leader turn. Then each of its
 ;; four subagent results started one more leader turn, and each one failed with the same error.
 (defdescribe
@@ -5562,7 +5585,7 @@
                             ::queued
                             (fn [_ _ _ n]
                               (when (pos? n) (deliver queued true))))
-                 (try (let [result (future (acquire! token))]
+                 (try (let [result (future (acquire! token (volatile! nil)))]
                         (expect (= true (deref queued 1000 false)))
                         (expect (not (realized? result)))
                         (cancellation/cancel! token)
@@ -5669,7 +5692,8 @@
                             #'state/append-event! (fn [& _]
                                                     nil)
                             #'state/run-turn! fake-run!
-                            #'state/cancel-waiting-turn! (fn [sid tid _token]
+                            #'state/cancel-waiting-turn! (fn [sid tid _token & [before-land!]]
+                                                           (when before-land! (before-land!))
                                                            (finish-test-turn! sid tid "cancelled"))
                             #'loop-env/condemn-env! (fn [_]
                                                       true)}
@@ -7093,8 +7117,8 @@
                  (fn []
                    (backstop sid
                              "t1" token
-                             150 (fn [& _]
-                                   nil))
+                             150 (fn [_ _ _ before-land!]
+                                   (before-land!)))
                    (expect (true? (await-flag condemned 4000)))
                    (expect (= sid @condemned))))
                (finally (cancellation/cancel! token) (swap! registry dissoc sid)))))

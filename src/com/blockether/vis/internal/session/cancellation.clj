@@ -1,8 +1,7 @@
 (ns com.blockether.vis.internal.session.cancellation
   "Cancellation token - leaf module.
 
-   The cancellation token is a tiny two-atom record that lets a UI
-   thread (TUI, REPL caller) cooperatively abort an
+   The cancellation token lets a UI thread (TUI, REPL caller) abort an
    in-flight `turn!` AND interrupt the worker future hosting the
    blocking provider call. The cooperative side is checked at every
    iteration boundary; the future side hard-cancels any HTTP call
@@ -112,10 +111,8 @@
      - `::flag`      — cooperative boolean atom, polled at iteration
                         boundaries by callers that can return
                         gracefully.
-     - `::callbacks` — vec of `[id thunk]` pairs run by `cancel!` so
-                        any number of in-flight workers (provider
-                        HTTP call, Python eval future, voice recorder)
-                        can register their own hard-cancel hook.
+     - `::callbacks` — vec of `[id thunk]` pairs registered by in-flight workers.
+                        Nil means `cancel!` closed the registry.
      - `::reason`    — WHO fired the cancel, stamped by `cancel!` and read
                         back with `cancel-reason`. Downstream every cancel
                         looks identical (a thread interrupt), so without
@@ -140,6 +137,15 @@
   (boolean (some-> token
                    ::flag
                    deref)))
+
+(defn when-live!
+  "Run `f` only while the token is live, in the same critical section used by
+   [[cancel!]]. Use for a short publication step, not cleanup or I/O."
+  [token f]
+  (if-let [flag (cancellation-atom token)]
+    (locking flag
+      (when-not @flag (f)))
+    (f)))
 
 (defn cancel-reason
   "Why this token was cancelled — the `reason` of the FIRST `cancel!` call,
@@ -176,19 +182,18 @@
           callbacks
           (::callbacks token)
 
-          fire-now?
-          (atom false)]
+          [before after]
+          (swap-vals! callbacks (fn [cbs]
+                                  (if (or (nil? cbs) (cancelled? token))
+                                    cbs
+                                    (conj cbs [cb-id thunk]))))]
 
-      ;; The flag check shares the callback-atom transition. A hook either joins
-      ;; cancel!'s drained batch or fires here; it cannot slip between them.
-      (swap! callbacks (fn [cbs]
-                         (if (cancelled? token)
-                           (do (reset! fire-now? true) cbs)
-                           (conj cbs [cb-id thunk]))))
-      (when @fire-now? (try (thunk) (catch Throwable _ nil)))
+      ;; Cancel closes the registry, even if it is empty. A retry that sees the
+      ;; closed registry fires here instead of adding to the drained batch.
+      (when (identical? before after) (try (thunk) (catch Throwable _ nil)))
       (fn dispose! []
         (swap! callbacks (fn [cbs]
-                           (vec (remove #(identical? cb-id (first %)) cbs))))))))
+                           (when cbs (filterv #(not (identical? cb-id (first %))) cbs))))))))
 
 (defn cancellation-set-future!
   "Register a worker `Future` so `cancel!` interrupts it. Thin
@@ -219,10 +224,17 @@
   ([token] (cancel! token :unspecified))
   ([token reason]
    (when token
-     (try (swap! (::reason token) #(or % reason :unspecified)) (catch Throwable _ nil))
-     (try (reset! (::flag token) true) (catch Throwable _ nil))
-     (doseq [[_ thunk] (first (swap-vals! (::callbacks token) empty))]
-       (try (thunk) (catch Throwable _ nil))))
+     (let [flag
+           (::flag token)
+
+           [callbacks _]
+           (locking flag
+             (when-let [stamp (::reason token)]
+               (try (swap! stamp #(or % reason :unspecified)) (catch Throwable _ nil)))
+             (try (reset! flag true) (catch Throwable _ nil))
+             (reset-vals! (::callbacks token) nil))]
+       (doseq [[_ thunk] callbacks]
+         (try (thunk) (catch Throwable _ nil)))))
    nil))
 
 (defn ^:private cancellation-cause?

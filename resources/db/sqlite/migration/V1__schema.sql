@@ -112,6 +112,7 @@ CREATE TABLE session_soul (
   -- Explicit user-owned objective and its versioned lifecycle, independent of folds.
   goal              TEXT CHECK (goal IS NULL OR json_valid(goal)),
   created_at        INTEGER NOT NULL,
+  host_task_number INTEGER NOT NULL DEFAULT 0,
 
   -- Adoption stamp. NULL = unclaimed warm-pool scaffolding (hidden from
   -- db-list-sessions); non-NULL = a real conversation (user-created or received
@@ -1254,12 +1255,26 @@ CREATE TABLE council_ping (
 
 CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
 
+-- Keep the last Task row until its terminal event reaches the gateway journal.
+CREATE TABLE host_task_intent (
+  session_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  owner_pid INTEGER NOT NULL,
+  owner_started_at INTEGER,
+  started INTEGER NOT NULL DEFAULT 0,
+  ended INTEGER NOT NULL DEFAULT 0,
+  payload BLOB NOT NULL,
+  PRIMARY KEY (session_id, task_id)
+);
+
 -- Activity keeps admitted invocation details independently of transcript page budgets.
 CREATE TABLE activity_history (
   id TEXT PRIMARY KEY NOT NULL,
   session_soul_id TEXT NOT NULL REFERENCES session_soul(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL DEFAULT 0,
-  metadata BLOB NOT NULL
+  metadata BLOB NOT NULL,
+  owner_pid INTEGER,
+  owner_started_at INTEGER
 );
 CREATE INDEX idx_activity_history_session ON activity_history(session_soul_id, id);
 

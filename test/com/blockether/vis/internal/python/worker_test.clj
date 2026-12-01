@@ -25,7 +25,8 @@
             [com.blockether.vis-python-runtime]
             [lazytest.core :refer [defdescribe describe expect it]]
             [taoensso.telemere :as tel])
-  (:import (java.util.concurrent.atomic AtomicLong)))
+  (:import (java.util.concurrent FutureTask)
+           (java.util.concurrent.atomic AtomicLong)))
 
 (wiring/install!)
 
@@ -1139,6 +1140,12 @@ print(worker_value)"))))
                                     ["/runtime/sources"])
                                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))
 
+(defn- serve-host-call!
+  [peer message]
+  ;; These tests call the handler directly, without the peer pump.
+  (swap! (:serving peer) assoc (get message "id") {})
+  (#'worker/serve-host-call! peer message))
+
 (defdescribe worker-host-authorization-test
              (it "rejects callers not assigned to the connection before host dispatch"
                  (let [peer
@@ -1160,7 +1167,7 @@ print(worker_value)"))))
                                    (swap! replies conj reply))]
 
                      (doseq [[id caller] [[1 "other"] [2 nil] [3 "owned"]]]
-                       (#'worker/serve-host-call!
+                       (serve-host-call!
                         peer
                         {"id" id "session" caller "tool" "fixture" "payload" "{}"}))
                      (expect (= [["owned" "fixture" "{}"]] @calls))
@@ -1202,7 +1209,7 @@ print(worker_value)"))))
                       worker-peer/send-line! (fn [_ reply]
                                                (swap! replies conj reply))]
 
-          (#'worker/serve-host-call! peer {"id" 1 "session" caller "tool" tool "payload" payload})
+          (serve-host-call! peer {"id" 1 "session" caller "tool" tool "payload" payload})
           (expect (= allowed? (boolean (seq @calls))))
           (when allowed? (expect (= [["owned" tool payload true]] @calls)))
           (expect (= (if allowed?
@@ -1225,7 +1232,7 @@ print(worker_value)"))))
                       worker-peer/send-line!
                       (fn [_ _])]
 
-          (#'worker/serve-host-call!
+          (serve-host-call!
            peer
            {"id" 1 "session" "owned" "tool" "__vis_host_request__" "payload" "{}"})
           (expect (= [["owned" "__vis_host_request__" false]] @calls))))))
@@ -1485,7 +1492,7 @@ print(worker_value)"))))
         peer
         {:pending (atom {})
          :rpc-state (atom {})
-         :serving (atom (if blocked-op {} {"host-call" {:thread (Thread.)}}))
+         :serving (atom (if blocked-op {} {"host-call" {:task (FutureTask. ^Runnable (fn []) nil)}}))
          :seq (AtomicLong. 0)}]
 
     (swap! @#'worker/workers assoc key {:peer peer})

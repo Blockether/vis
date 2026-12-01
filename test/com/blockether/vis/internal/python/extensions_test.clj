@@ -7780,12 +7780,13 @@ ext.tool(ask_validated)
         (fn [f]
           (with-redefs-fn {#'pyx/session-contexts (atom {})
                            #'pyx/context-builds (atom {})
+                           #'worker/closed-extension-sessions (atom #{})
                            #'pyx/context-lifecycle (atom {})}
             f))
 
         context!
         (fn [k build!]
-          (#'pyx/session-context! k ::source build!))]
+          (#'pyx/session-context! k {:context ::source} build!))]
 
     (it "builds the contexts of two extensions at the same time"
         (isolated
@@ -7880,38 +7881,24 @@ ext.tool(ask_validated)
                     (when (and (not (ready?)) (< n 200)) (Thread/sleep 10) (recur (inc n))))
                   (expect (ready?))
                   (expect (= #{"ctx" "hooks"} @built))))))))
-    (it
-      "starts nothing for a closed session and stops a context built after it closed"
-      (isolated
-        (fn []
-          (let [built
-                (atom 0)
-
-                closed
-                (promise)
-
-                checks
-                (atom 0)]
-
-            (with-redefs-fn {#'pyx/replacement-entry (fn [ext-name _]
-                                                       {:context ::source :ext-name ext-name})
-                             #'pyx/context-builder (fn [_ ext-name _ _]
-                                                     (fn []
-                                                       (swap! built inc)
-                                                       {:context ext-name}))
-                             #'ep/python-context-disposed? (fn [_]
-                                                             (> (swap! checks inc) 1))
-                             #'pyx/close-session-contexts! (fn [worker]
-                                                             (deliver closed worker))}
-              (fn []
-                (pyx/prewarm-session-contexts! "w-396" {} [{:ext/name "late" :ext/ctx-fn identity}])
-                (expect (= "w-396" (deref closed 10000 nil)))
-                (expect (= 1 @built))
-                (pyx/prewarm-session-contexts! "w-396"
-                                               {}
-                                               [{:ext/name "again" :ext/ctx-fn identity}])
-                (Thread/sleep 100)
-                (expect (= 1 @built))))))))))
+    (it "discards a prewarmed context when the sandbox is disposed during evaluation"
+        (isolated
+          (fn []
+            (let [disposed? (atom false)
+                  discarded (promise)]
+              (with-redefs-fn {#'pyx/replacement-entry (fn [ext-name _]
+                                                        {:context ::source :ext-name ext-name})
+                               #'pyx/context-builder (fn [_ ext-name _ _]
+                                                       (fn []
+                                                         (reset! disposed? true)
+                                                         {:context ext-name}))
+                               #'ep/python-context-disposed? (fn [_] @disposed?)
+                               #'pyx/discard-context! (fn [ctx close-in-worker?]
+                                                         (deliver discarded [ctx close-in-worker?]))}
+                (fn []
+                  (pyx/prewarm-session-contexts! "w-396" {} [{:ext/name "late" :ext/ctx-fn identity}])
+                  (expect (= ["late" false] (deref discarded 10000 nil)))
+                  (expect (empty? @@#'pyx/session-contexts))))))))))
 
 (defdescribe extension-cancelled-caller-lease-test
              ;; #192: cancellation of the host caller is not completion of guest execution.

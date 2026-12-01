@@ -3,6 +3,7 @@
    semantics live in vis-python-runtime; this suite pins only host wiring and surfaces."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [charred.api :as json]
             [com.blockether.vis.internal.docs.corpus :as doc-corpus]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as ext]
@@ -13,6 +14,20 @@
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [defdescribe expect it]]))
+
+(defn- checkpoint-dir [sid]
+  (io/file (str (paths/sandbox-defs-file sid) ".snapshot")))
+
+(defn- selected-dir
+  ([sid] (selected-dir sid nil))
+  ([sid turn-id]
+   (let [dir (checkpoint-dir sid)
+         catalog (json/read-json (slurp (io/file dir "catalog.json")))
+         rev (if turn-id (get-in catalog ["turns" turn-id]) (get catalog "live"))]
+     (when rev (io/file dir "revisions" rev)))))
+
+(defn- selected-source [sid]
+  (io/file (selected-dir sid) "helpers.py"))
 
 (defdescribe build-metadata-globals-test
              (it "exposes the host build in both local and worker namespaces and protects its names"
@@ -302,7 +317,7 @@
                     ctx
                     "def saved_helper(value=41):\n    \"Return the next value.\"\n    return value + 1\n"))))
             (expect (some? (ep/persist-session-defs! ctx sid)))
-            (expect (.isFile file)))
+            (expect (.isFile ^java.io.File (selected-source sid))))
           (ep/forget-session-defs! sid)
           (tpc/with-own [ctx {} nil {:worker? worker?}]
                         (expect (= 1 (ep/restore-session-defs! ctx sid)))
@@ -367,9 +382,8 @@
       (let [sid (str "vis-test-defs-spill-" (random-uuid))
             file (io/file (paths/sandbox-defs-file sid))
             spill (io/file (paths/sandbox-spill-dir sid))
-            spilled #(count (filter (fn [^java.io.File f]
-                                      (str/ends-with? (.getName f) ".bin"))
-                                    (file-seq spill)))]
+            spilled #(count (get (json/read-json (slurp (io/file (selected-dir sid) "manifest.json")))
+                                 "spills"))]
 
         (try
           (tpc/with-own
@@ -383,7 +397,8 @@
                               "def held():\n    return lock.locked()\n"
                               "def outer():\n    return held()\n"
                               "class Guard:\n    def enter(self):\n        return lock.acquire()\n"
-                              "def plain():\n    return len(blob)\n"))]
+                              "def plain():\n    return len(blob)\n"
+                              "def with_default(x=blob):\n    return len(x)\n"))]
               (expect (nil? (:error made)) (str (:error made))))
             (expect (some? (ep/persist-session-defs! ctx sid)))
             ;; `blob` and `text` pass the 1 MiB limit, `a5` the 4 MiB budget.
@@ -397,8 +412,8 @@
                     ctx
                     (str
                       "print(len(blob), blob == bytes(range(256)) * 8192, "
-                      "text == 'snapshot \\udc80 ' * 300000, a5 == bytes([4]) * 900000, plain())"))]
-              (expect (= "2097152 True True True 2097152\n" (:stdout answer))
+                      "text == 'snapshot \\udc80 ' * 300000, a5 == bytes([4]) * 900000, plain(), with_default())"))]
+              (expect (= "2097152 True True True 2097152 2097152\n" (:stdout answer))
                       (str (:error answer))))
             ;; A deleted value drops its spill file at the next snapshot.
             (expect (nil? (:error (ep/run-python-block ctx "del blob"))))
@@ -523,7 +538,7 @@
            (ep/prune-turn-states! sid (constantly turn-ids) 2)
            (expect (= #{"t4.py" "t6.py"} (names)))
            (ep/fork-session-defs! sid fork (mapv #(vector % (str "f-" %)) (take 5 turn-ids)) false)
-           (expect (= "TOTAL = 't4'\n" (slurp (paths/sandbox-defs-file fork))))
+           (expect (= "TOTAL = 't4'\n" (slurp (selected-source fork))))
            ;; With no turn kept, the turn states go and the live state stays.
            (ep/prune-turn-states! sid (constantly []) 0)
            (expect (not (.exists dir)))
@@ -534,12 +549,9 @@
 ;; Snapshot and spill files hold session values, for example a token in a variable.
 ;; A plain `spit` wrote them readable by every local user (mode 644).
 (defdescribe session-defs-private-files-test
-             (it "writes the snapshot, the spill index and the spill files owner-only"
+             (it "writes the catalog, manifest, native source and value blobs owner-only"
                  (let [sid
                        (str "vis-test-defs-private-" (random-uuid))
-
-                       spill
-                       (io/file (paths/sandbox-spill-dir sid))
 
                        mode
                        (fn [^java.io.File f]
@@ -555,13 +567,13 @@
                                               "token = 'secret'\nblob = bytes(range(256)) * 8192")]
                                         (expect (nil? (:error made)) (str (:error made))))
                                       (expect (some? (ep/persist-session-defs! ctx sid))))
-                        (let [files (cons (io/file (paths/sandbox-defs-file sid))
-                                          (filter #(.isFile ^java.io.File %) (file-seq spill)))]
-                          ;; The snapshot, `index.json` and the spill file of `blob`.
-                          (expect (= 3 (count files)) (str (vec files)))
+                        (let [dir (selected-dir sid)
+                              files (cons (io/file (checkpoint-dir sid) "catalog.json")
+                                          (filter #(.isFile ^java.io.File %) (file-seq dir)))]
+                          (expect (= 5 (count files)) (str (vec files)))
                           (doseq [f files]
                             (expect (= "rw-------" (mode f)) (str f)))
-                          (expect (= "rwx------" (mode spill))))
+                          (expect (= "rwx------" (mode dir))))
                         (finally (ep/delete-session-defs! sid))))))
 
 ;; Session 19081dce lost its newest results to older values whose names sort first.
@@ -705,7 +717,7 @@
                  (expect (= "refined and deleted\n" (:stdout answer))))
                ;; #305: a variable is session state too, so it alone keeps the snapshot.
                (expect (some? (ep/persist-session-defs! ctx sid)))
-               (expect (.isFile file)))
+               (expect (.isFile ^java.io.File (selected-source sid))))
              (ep/forget-session-defs! sid)
              (tpc/with-own [ctx {} nil {:worker? worker?}]
                            (expect (= 0 (ep/restore-session-defs! ctx sid)))
@@ -1496,7 +1508,7 @@ zz_note = 'n' * 3000
     return 42
 "))))
                (expect (some? (ep/persist-session-defs! ctx sid)))
-               (let [saved (slurp file)]
+               (let [saved (selected-dir sid)]
                  (expect (nil? (:error (ep/run-python-block
                                          ctx
                                          "def __vis_defs_snapshot__():
@@ -1504,7 +1516,7 @@ zz_note = 'n' * 3000
 "))))
                  (with-redefs-fn {#'ep/session-defs-max-bytes 1024}
                    #(expect (nil? (ep/persist-session-defs! ctx sid))))
-                 (expect (= saved (slurp file)))))
+                 (expect (= saved (selected-dir sid)))))
              (ep/forget-session-defs! sid)
              (tpc/with-own [ctx {}]
                            (expect (= 1 (ep/restore-session-defs! ctx sid)))
