@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
 import { IconButton } from './ui';
@@ -328,10 +329,14 @@ export function SwipeActions({
   const trayRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<RowMenuHandle | null>(null);
   const [open, setOpen] = useState(false);
-  // THE DRAWER IS LAID OUT FROM THE FIRST TOUCH OR FOCUS, NOT WITH THE ROW. Its verbs are
+  // THE DRAWER IS LAID OUT FROM THE FIRST SLIDE OR FOCUS, NOT WITH THE ROW. Its verbs are
   // 42 of the 77 nodes in each session row, and WebKit laid them all out on every relayout
-  // of a long list: hidden, phone layout went from 73 to 39 ms on 526 rows. A press commits
-  // before its first move, so a slide always measures a drawer that is shown.
+  // of a long list: hidden, phone layout went from 73 to 39 ms on 526 rows.
+  //
+  // Regression, user report (paraphrased: a press on a machine's chevron sometimes did not
+  // open it): the drawer was shown on pointer down. iOS WebKit reads a tap that shows new
+  // controls as a hover and sends no click, so the first tap on each row went nowhere.
+  // A slide shows the drawer at its start and measures it in the same move.
   const [hasVerbs, setHasVerbs] = useState(false);
   const slide = useRef<Slide | null>(null);
   /** When the last slide ended, so the click that follows it goes nowhere. */
@@ -460,7 +465,6 @@ export function SwipeActions({
       data-swipe-track=""
       onPointerDown={(event) => {
         if (event.pointerType === 'mouse' || !event.isPrimary) return;
-        if (!hasVerbs) setHasVerbs(true);
         // A text field in the row keeps its own drag for the caret and the selection.
         if (event.target instanceof Element && event.target.closest('input, textarea')) return;
         const from = open ? trayWidth() : 0;
@@ -486,7 +490,9 @@ export function SwipeActions({
             slide.current = null;
             return;
           }
-          if (Math.abs(across) < SLIDE_SLOP_PX || trayWidth() === 0) return;
+          if (Math.abs(across) < SLIDE_SLOP_PX) return;
+          if (!hasVerbs) flushSync(() => setHasVerbs(true));
+          if (trayWidth() === 0) return;
           current.isSliding = true;
           event.currentTarget.setPointerCapture?.(event.pointerId);
           // Another open row shuts the moment this one starts to move.

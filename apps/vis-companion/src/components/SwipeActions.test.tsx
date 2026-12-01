@@ -154,6 +154,25 @@ describe('the slide', () => {
     expect(offset()).toBe(`-${WIDTH}px`);
   });
 
+  // Regression, user report: a press on a machine's chevron sometimes opened nothing. iOS
+  // WebKit sends no click for a tap that shows new controls, and the press showed the drawer.
+  it('shows no drawer for a tap, and shows it when a slide starts', () => {
+    const onOpen = vi.fn();
+    render(row('first', onOpen));
+    const strip = screen.getByRole('group', { name: 'first actions', hidden: true });
+    const at = { pointerId: 1, pointerType: 'touch', isPrimary: true, clientY: 20 };
+    fireEvent.pointerDown(track(), { ...at, clientX: 300 });
+    expect(strip).toHaveClass('hidden');
+    fireEvent.pointerUp(track(), { ...at, clientX: 300 });
+    fireEvent.click(screen.getByText('first'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(strip).toHaveClass('hidden');
+
+    drag(track(), 40, { ms: 40 });
+    expect(strip).toHaveClass('flex');
+    expect(offset()).toBe(`-${WIDTH}px`);
+  });
+
   it('leaves a vertical drag to the list', () => {
     const onOpen = vi.fn();
     render(row('first', onOpen));
