@@ -97,6 +97,7 @@
   (it "implements every op of each store protocol"
       (expect (= (set (concat (keys (:sigs persistance/Store))
                               (keys (:sigs persistance/AutomationStore))
+                              (keys (:sigs persistance/CouncilWakeStore))
                               (keys (:sigs persistance/QueueStore))
                               (keys (:sigs persistance/AgentStore))
                               (keys (:sigs persistance/SnapshotStore))
