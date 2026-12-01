@@ -2411,12 +2411,19 @@ export function CloseButton({
   label: string;
   /** This close action fills the band's final cell, including wrapped titles. */
   isBand?: boolean;
-  /** This band close is the FIRST cell, ruled off from the title after it. */
+  /**
+   * This band close is the FIRST cell, ruled off from the title after it. A leading way
+   * out goes back to the screen under it, so it draws the back chevron, not the ✕.
+   */
   isLeading?: boolean;
   /** This close action ends a compact row rather than a title band. */
   isStandalone?: boolean;
 }) {
-  const mark = <CloseIcon className={isStandalone ? 'size-2.5' : undefined} />;
+  const mark = isLeading ? (
+    <ChevronIcon back className="size-4" />
+  ) : (
+    <CloseIcon className={isStandalone ? 'size-2.5' : undefined} />
+  );
   return (
     <button
       type="button"
@@ -3912,7 +3919,8 @@ export function DialogHeader({
   /**
    * A file viewer leads with the way out and ends with the file's verbs, as Preview,
    * Quick Look and every PDF reader do. The close then never stands one cell from Share,
-   * where a slip of the pointer closed the file instead of sending it.
+   * where a slip of the pointer closed the file instead of sending it. The leading way out
+   * is a back chevron: it returns to the screen under the viewer.
    */
   isCloseLeading?: boolean;
   /**

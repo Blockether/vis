@@ -733,7 +733,7 @@ function DetailOverlay({
   name: string;
   /** What the band should REPORT about the artifact under its name. */
   subtitle?: ReactNode;
-  /** The artifact's own verbs, as cells of this band before the ✕. */
+  /** The artifact's own verbs, as cells at the end of this band. */
   actions?: ReactNode;
   /** The retained original file offered to the platform share sheet. */
   share?: { blob: Blob; name: string; mediaType: string };
@@ -1206,11 +1206,12 @@ export function ArtifactsSheet({
       className={`${position} inset-0 z-30 flex flex-col bg-ink`}
     >
       {/* The sheet is an opened surface, so it opens the way every other one does:
-          the app's dialog band, naming itself, with the one ✕ inheriting its ink. */}
+          the app's dialog band, naming itself, with the one way back inheriting its ink. */}
       <DialogHeader
         title="Artifacts"
         isUnderNotch
         isWindowTop
+        isCloseLeading
         closeLabel="Close artifacts"
         onClose={onClose}
       />
