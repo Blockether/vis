@@ -4104,17 +4104,38 @@
           (= sid root-sid) (current-tab-id db)
           :else (or (tab-id-for-session db sid) :not-here))))
 
+(def background-settle-ms
+  "A call that the block waits for shows only after this long, so a quick shell never blinks in."
+  3000)
+
+(defn background-rows
+  "Background work: a detached Task at once, a waited-for call after `background-settle-ms`.
+   The agent dock shows the subagents."
+  [rows now]
+  (filterv #(and (not= "subagent" (get % "kind"))
+                 (or (true? (get % "detached"))
+                     (when-let [start (get % "started_at")]
+                       (>= (- (long now) (long start)) (long background-settle-ms)))))
+           rows))
+
+(defn background-task-cancelling?
+  "True after a stop request for `row`, from this client or from another one."
+  [pending row]
+  (boolean (or (contains? pending (get row "id")) (get row "cancel_reason"))))
+
 (defn background-task-dock
-  "The active session's Task rows and selected row."
-  [db]
-  (let [sid (str (get-in db [:session :id]))
-        {:keys [rows selected focused? pending]} (get-in db [:background-tasks sid])
-        index (or (first (keep-indexed #(when (= selected (get %2 "id")) %1) rows)) 0)
-        row (get rows index)]
-    (when row
-      {:sid sid :row row :index index :count (count rows) :focused? focused?
-       :cancelling? (or (contains? pending (get row "id")) (get row "cancel_reason"))
-       :view-id (some (set (map lv/view-id (:live-views db))) (get row "view_ids"))})))
+  "The background work of the active session: the rows it shows, and the running subagents
+   that stop all also stops. Nil when it shows no row."
+  ([db] (background-task-dock db (System/currentTimeMillis)))
+  ([db now]
+   (let [sid (str (get-in db [:session :id]))
+         {:keys [rows pending]} (get-in db [:background-tasks sid])
+         shown (background-rows rows now)]
+     (when (seq shown)
+       {:sid sid :rows shown :count (count shown)
+        :agents (filterv #(= "subagent" (get % "kind")) rows)
+        :pending (or pending #{})
+        :live-view-ids (set (map lv/view-id (:live-views db)))}))))
 
 (defn- apply-background-task-event
   [held {:keys [task seq event-type]}]
@@ -4129,8 +4150,7 @@
                       (some? index) (assoc rows index task)
                       :else (conj rows task))]
       (cond-> (assoc held :seq seq :rows next-rows)
-        (not running?) (update :pending disj id)
-        (empty? next-rows) (dissoc :focused? :selected)))
+        (not running?) (update :pending disj id)))
     held))
 
 (reg-event-db :sync-background-tasks
@@ -4150,8 +4170,7 @@
                              (< (long (or task-seq -1)) (long (or (:seq held) -1))))
                       db
                       (let [rows (filterv #(and (for-session? %) (= "running" (get % "state"))) tasks)
-                            snapshot (cond-> (assoc (dissoc held :pending :staged) :rows rows :seq (or task-seq -1))
-                                       (empty? rows) (dissoc :focused? :selected))]
+                            snapshot (assoc (dissoc held :pending :staged) :rows rows :seq (or task-seq -1))]
                         (assoc-in db path (reduce apply-background-task-event snapshot
                                                   (when-not is-repair (sort-by :seq (vals staged)))))))
                     (and (integer? seq) (for-session? task))
@@ -4165,19 +4184,20 @@
                         db))
                     :else db))))
 
-(reg-event-db :focus-background-tasks
-              (fn [db [_ focus? step]]
-                (if-let [{:keys [sid index count]} (background-task-dock db)]
-                  (let [path [:background-tasks sid]
-                        index (mod (+ (long index) (long (or step 0))) (long count))]
-                    (update-in db path assoc :focused? focus?
-                               :selected (get-in db (into path [:rows index "id"]))))
-                  db)))
+(reg-event-fx :stop-all-background
+              (fn [db [_ sid]]
+                (let [{:keys [rows agents pending] active-sid :sid} (background-task-dock db)
+                      targets (remove #(background-task-cancelling? pending %) (concat rows agents))]
+                  (if (= sid active-sid)
+                    {:db (update-in db [:background-tasks sid :pending] (fnil into #{}) (map #(get % "id") targets))
+                     :fx (mapv #(vector :gateway-cancel-background-task sid (get % "id") (get % "name") %) targets)}
+                    {:db db}))))
 
 (reg-event-fx :cancel-background-task
               (fn [db [_ sid id]]
-                (let [{:keys [row cancelling?] active-sid :sid} (background-task-dock db)]
-                  (if (and row (= sid active-sid) (= id (get row "id")) (not cancelling?))
+                (let [{:keys [rows pending] active-sid :sid} (background-task-dock db)
+                      row (some #(when (= id (get % "id")) %) rows)]
+                  (if (and row (= sid active-sid) (not (background-task-cancelling? pending row)))
                     {:db (update-in db [:background-tasks sid :pending] (fnil conj #{}) id)
                      :fx [[:gateway-cancel-background-task sid id (get row "name") row]]}
                     {:db db}))))
@@ -4196,8 +4216,7 @@
                                    (filterv #(not= id (get % "id")) (:rows held)))
                                  (:rows held))]
                       (cond-> {:db (assoc-in db path
-                                            (cond-> (-> held (assoc :rows rows) (update :pending disj id))
-                                              (empty? rows) (dissoc :focused? :selected)))}
+                                            (-> held (assoc :rows rows) (update :pending disj id)))}
                         (and (= :failed outcome) (not (get current "cancel_reason")))
                         (assoc :fx [[:notify (str "Could not cancel " name) :warn 3000]])))))))
 

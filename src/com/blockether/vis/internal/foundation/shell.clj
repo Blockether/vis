@@ -1662,7 +1662,7 @@
         {:keys [row complete!]}
         (task/start-manual!
           session
-          {:kind :shell :name (str "shell(" (pr-str (one-line command 72)) ")")
+          {:kind :shell :name (str "shell(" (pr-str (one-line command 72)) ")") :label command
            :origin python-host/*task-origin*
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))

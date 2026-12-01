@@ -542,3 +542,16 @@
                  (some-> (:error frame)
                          ex-message)))
       (expect (str/includes? (second (str/split-lines (cap/frame-text frame))) "1 app C-x b o")))))
+
+(defdescribe background-chip-test
+  (it "counts a detached Task at once and a waited-for call only after the settle time"
+      (let [row {"id" "t1" "session_id" "s1" "kind" "shell" "state" "running" "started_at" 1000}
+            db {:session {:id "s1"}
+                :background-tasks {"s1" {:rows [(assoc row "detached" true)
+                                                (assoc row "id" "t2" "detached" false)]}}}
+            chip (fn [now] (some #(when (str/starts-with? (:text %) "■") (:text %))
+                                 (#'footer/build-segments db now)))]
+        (expect (= "■ 1 background (C-x b b)" (chip 2000)))
+        (expect (= "■ 2 background (C-x b b)" (chip 4000)))
+        (expect (nil? (some #(when (str/starts-with? (:text %) "■") %)
+                            (#'footer/build-segments {:session {:id "s1"}} 4000)))))))

@@ -250,16 +250,25 @@ loads the older steps when you scroll near them. If the load fails, the app show
 ### Find and cancel a Task
 
 A Task is one operation, such as a shell command or a tool call. **Background** shows the running
-Tasks for the open session. Cancel a Task to request a stop of that operation, not the whole turn.
+Tasks of the open session. A Task that the agent does not wait for shows at once. A call that the
+agent waits for shows after 3 seconds. The subagents show in the agent team, not in **Background**.
 
-- In the terminal, find **Background** above the message box. Click the Task name to select the
-  next Task, or use the [Background keys](keyboard-shortcuts.md#use-background-in-the-terminal).
-  Select **View** if the Task has a live view. Select **Cancel** to request a stop.
-- In the desktop or phone app, find **Background** above the message box. Select the title of a
-  live view to open it. Select **Cancel** next to the Task you want to stop.
+Stop a Task to request a stop of that operation, not the whole turn.
 
-**Cancelling…** means that the Task has not stopped yet. The Task leaves **Background** when it ends.
-Cancellation does not undo changes that the Task already made.
+1. Find the chip **■ 2 background** under the message box. The number is the count of running Tasks.
+2. Press **Ctrl+X b b**, or select the chip, to open the list. Each row shows the command or the
+   tool name and its run time.
+3. Select **stop** at the end of a row to request a stop of that Task. In the terminal, you can
+   also use the [Background keys](keyboard-shortcuts.md#use-background-in-the-terminal).
+4. To open the live view of a Task, select its row in the app. In the terminal, press **Enter** on
+   the selected row.
+
+To stop all Tasks and the running subagents, select **stop all** or press **Ctrl+X b s**. Vis asks
+you first. Confirm with **Enter**, or press **Esc** to keep them.
+
+**stopping…** means that the Task has not stopped yet. The Task leaves **Background** when it ends.
+A stop does not undo changes that the Task already made. When a subagent ends its turn, Vis stops
+the shells, REPLs, and Tasks that the subagent started.
 
 ### Queue a message
 

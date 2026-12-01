@@ -250,6 +250,12 @@
       (swap! state assoc :restore! restore! :footprint [left top right bottom])
       (report-modal-footprints!))))
 
+(defn claim-modal-area!
+  "Restore what the last paint of this modal covered, then claim the screen columns and
+   rows that its next paint covers. For a modal that draws its own box, not the shared chrome."
+  [left top right bottom]
+  (prepare-modal-background! left top right bottom))
+
 (defn- finish-modal-background!
   "Restore the modal's footprint and cursor without flushing an extra frame."
   [{:keys [screen state]}]

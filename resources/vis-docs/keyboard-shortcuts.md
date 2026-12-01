@@ -116,6 +116,8 @@ To move a command, the extension names its verb id.
 | `queue-edit` | Ctrl+X q e | Edit, send, remove, or merge queued messages |
 | `toggle-agent-dock` | Ctrl+X b a | Show or hide the agent team details |
 | `toggle-agent-timeline` | Ctrl+X b l | Show the agent timeline or the agent table |
+| `background-tasks` | Ctrl+X b b | Show or hide the work that runs in the background |
+| `background-stop-all` | Ctrl+X b s | Stop all background work and the subagents |
 | `agent-team` | Ctrl+X t t | List the subagents, then open one |
 | `agent-parent` | Ctrl+X t b | Open the session that started this subagent |
 | `fork-session` | Ctrl+X s f | Fork this session |
@@ -334,15 +336,20 @@ a key has, and what it does to your queued messages.
 
 ## Use Background in the terminal
 
-These keys apply when **Background** is visible. The terminal must have at least 24 columns.
+Press **Ctrl+X b b** to open the **Background** list. The footer chip shows how many items run. The
+list needs at least 40 columns. These keys apply while the list is open.
 
 | Keys | What they do |
 |---|---|
-| F6 | Move focus to **Background**, or leave it |
-| Up or Down | Select the previous or next Task while **Background** has focus |
-| `v` | Open the selected Task's live view, if it has one and **Background** has focus |
-| Enter | Request cancellation of the selected Task while **Background** has focus |
-| Esc | Leave **Background** without cancelling the turn |
+| Up or Down | Select the previous or next item |
+| `x` | Request a stop of the selected item |
+| Enter | Open the live view of the selected item, if it has one |
+| Ctrl+X b s | Ask to stop all items and the running subagents |
+| Enter, after Ctrl+X b s | Stop all of them |
+| Esc | Hide the list, or keep the items after Ctrl+X b s |
+| Ctrl+X b b | Hide the list |
+
+Hiding the list does not stop an item.
 
 For the mouse controls and the desktop or phone app, read
 [Find and cancel a Task](sessions.md#find-and-cancel-a-task).

@@ -294,6 +294,7 @@
               mcp? (= :mcp (:kind tool-spec))
               name (task-name (:kind tool-spec) arg args (get request "call_display"))
               row (task/start! sid (assoc tool-spec :name name
+                                           :label (if mcp? name arg)
                                            :public-name (when mcp? name)
                                            :origin *task-origin* :hold-activity *hold-task-activity*
                                            :cancel-on-request? (= "shell" arg))

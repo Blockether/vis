@@ -1543,17 +1543,28 @@ export interface BackgroundTask {
   state: string;
   cancel_reason?: string;
   view_ids: readonly string[];
+  started_at?: number;
+  /** The block does not wait for this Task. */
+  detached?: boolean;
+  /** The command summary or the full tool name. */
+  label?: string;
 }
 
 export function taskFromWire(raw: unknown): BackgroundTask | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { id, session_id, name, kind, state, cancel_reason, view_ids } = raw as Record<string, unknown>;
+  const { id, session_id, name, kind, state, cancel_reason, view_ids, started_at, label, detached } = raw as Record<string, unknown>;
   if (typeof id !== 'string' || !id || typeof session_id !== 'string' || !session_id || typeof name !== 'string'
     || typeof kind !== 'string' || !taskSchema.$defs.kind.enum.includes(kind)
     || typeof state !== 'string' || !taskSchema.$defs.state.enum.includes(state)
     || (cancel_reason !== undefined && (typeof cancel_reason !== 'string' || !taskSchema.properties.cancel_reason.enum.includes(cancel_reason)))
     || !Array.isArray(view_ids) || !view_ids.every((id): id is string => typeof id === 'string')) return null;
-  return { id, session_id, name, kind, state, cancel_reason, view_ids };
+  const maxLabel = taskSchema.properties.label.maxLength;
+  return {
+    id, session_id, name, kind, state, cancel_reason, view_ids,
+    ...(typeof started_at === 'number' && Number.isInteger(started_at) ? { started_at } : {}),
+    ...(typeof label === 'string' && label && Array.from(label).length <= maxLabel ? { label } : {}),
+    ...(typeof detached === 'boolean' ? { detached } : {}),
+  };
 }
 
 /** The agent rows of `subscription.ready` or `session.team_updated`, or null when they are not usable. */

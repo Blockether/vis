@@ -325,6 +325,22 @@
           "x-vis-group": "view"
         },
         {
+          "const": "background-tasks",
+          "title": "background",
+          "description": "Show the background work of this session",
+          "x-vis-key": "b",
+          "x-vis-group": "view",
+          "x-vis-show-when": "has-background"
+        },
+        {
+          "const": "background-stop-all",
+          "title": "stop all",
+          "description": "Stop all background work and the subagents of this session",
+          "x-vis-key": "s",
+          "x-vis-group": "view",
+          "x-vis-show-when": "has-background"
+        },
+        {
           "const": "pick-file",
           "title": "attach file",
           "description": "Add files to the next message",
@@ -458,6 +474,10 @@
         {
           "const": "child-session",
           "description": "The session is a subagent session."
+        },
+        {
+          "const": "has-background",
+          "description": "The session has background work: a detached Task, or a call that runs for more than 3 seconds."
         }
       ]
     }

@@ -3,6 +3,7 @@
   "session_id": "session",
   "kind": "tool",
   "name": "t3 gh.watch(42)",
+  "label": "gh.watch",
   "state": "done",
   "origin": {
     "turn": 1,

@@ -5425,6 +5425,26 @@ export function SessionScreen({
     } else if (isAppsRead) setRestoring(false);
   }, [isRestoring, isRestoreRefused, isAppsRead, setPickedAppId]);
   const pickedApp = isRestoreRefused ? null : pickedSessionApp(sessionAppViews, pickedAppId, docksPanel);
+  const backgroundChip = subscriptions && isActive && !artifactsOpen ? (
+    <BackgroundTasks
+      key={JSON.stringify([client.base, sid])}
+      client={client}
+      subscriptions={subscriptions}
+      sid={sid}
+      views={sessionLiveViews}
+      onOpenView={(view) => {
+        if (livePlacement(view) === 'panel') {
+          if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+          setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
+          setPanelChoice(true);
+        } else {
+          const target = surfaceRef.current?.querySelector<HTMLElement>(`[data-live-view-id="${CSS.escape(view.id)}"]`);
+          target?.scrollIntoView({ block: 'nearest' });
+          target?.focus({ preventScroll: true });
+        }
+      }}
+    />
+  ) : null;
   // A press opens only an app that can open. An open app stays open when it disconnects.
   const openApp = useCallback(
     (id: string) => {
@@ -6591,20 +6611,9 @@ export function SessionScreen({
               leader={runningLeader}
             />
 
-            {subscriptions && (
-              <BackgroundTasks key={JSON.stringify([client.base, sid])} client={client} subscriptions={subscriptions} sid={sid}
-                views={sessionLiveViews}
-                onOpenView={(view) => {
-                  if (livePlacement(view) === 'panel') {
-                    if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
-                    setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
-                    setPanelChoice(true);
-                  } else {
-                    const target = surfaceRef.current?.querySelector<HTMLElement>(`[data-live-view-id="${CSS.escape(view.id)}"]`);
-                    target?.scrollIntoView({ block: 'nearest' });
-                    target?.focus({ preventScroll: true });
-                  }
-                }} />
+            {/* A subagent has no composer. Show its own Tasks in the footer. */}
+            {isSubagent && backgroundChip && (
+              <div data-composer-controls className="flex w-full items-center justify-end border-t border-edge-strong pt-1 empty:hidden mouse:pt-0.5">{backgroundChip}</div>
             )}
             {/* A subagent session takes no input: its leader gives it work. */}
             {!isSubagent && (
@@ -7004,7 +7013,7 @@ export function SessionScreen({
               {/* The composer strip now belongs only to response controls. Cumulative
                 session usage lives behind the disclosure on the sessions list, where it
                 remains available without crowding the active session on a phone. */}
-              <ComposerResponseControls controls={responseControls} />
+              <ComposerResponseControls controls={responseControls} trailing={backgroundChip} />
               </>
             )}
           </footer>

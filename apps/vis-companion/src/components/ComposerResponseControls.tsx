@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { BranchIcon, FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
@@ -56,8 +56,8 @@ type BranchControl = {
   choose: (branch: string) => void | Promise<void>;
 };
 
-function Divider() {
-  return <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />;
+function Divider({ className = '' }: { className?: string }) {
+  return <span aria-hidden="true" className={`h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2 ${className}`} />;
 }
 
 /**
@@ -225,8 +225,10 @@ function ReasoningCycle({ control }: { control: CycleControl }) {
 /** Provider and response knobs that apply to the next submitted turn. */
 export function ComposerResponseControls({
   controls,
+  trailing,
 }: {
   controls: ComposerResponseControlsModel;
+  trailing?: ReactNode;
 }) {
   // The C-x m keys run the same controls as the chips.
   useCommands({
@@ -236,7 +238,7 @@ export function ComposerResponseControls({
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
   return (
-    <div className="flex w-full items-center gap-1 pt-1 mouse:gap-1.5 mouse:pt-0.5">
+    <div data-composer-controls className="flex w-full items-center gap-1 pt-1 mouse:gap-1.5 mouse:pt-0.5">
       <MetaButton
         isPicker
         density="compact"
@@ -319,9 +321,11 @@ export function ComposerResponseControls({
         </>
       )}
 
-      {controls.branch && (
-        <div className="ml-auto flex min-w-0 shrink items-center">
-          <BranchChoice control={controls.branch} />
+      {(controls.branch || trailing) && (
+        <div className="ml-auto flex min-w-0 shrink items-center gap-1 mouse:gap-1.5">
+          {trailing && <div className="peer flex empty:hidden">{trailing}</div>}
+          {trailing && controls.branch && <Divider className="peer-empty:hidden" />}
+          {controls.branch && <BranchChoice control={controls.branch} />}
         </div>
       )}
     </div>

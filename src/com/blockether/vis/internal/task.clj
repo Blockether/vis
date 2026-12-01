@@ -179,8 +179,18 @@
 
 (declare cancel!)
 
+(def ^:private ^:const label-cap
+  "The label has at most this many characters (task.json)."
+  120)
+
+(defn- display-label
+  "`s` on one line, cut to `label-cap` characters, or nil when it is blank."
+  [s]
+  (when-let [line (when (string? s) (not-empty (str/trim (str/replace s #"\s+" " "))))]
+    (if (> (count line) (long label-cap)) (str (subs line 0 (dec (long label-cap))) "…") line)))
+
 (defn- register!
-  [session {:keys [kind name origin detachable? guest-data guest? public-name]
+  [session {:keys [kind name label origin detachable? guest-data guest? public-name]
             :or {kind :tool detachable? true guest? true}} extra]
   (let [sid (str session)
         ticket (Object.)
@@ -201,7 +211,8 @@
                  :started-at (System/currentTimeMillis)
                  :state :running
                  :view-ids []
-                 :detached false}]
+                 :detached false}
+            row (if-let [label (display-label label)] (assoc row :label label) row)]
         (swap! sessions update sid assoc :sequence n
                :entries (assoc (get-in @sessions [sid :entries]) id
                                (merge {:row row :number n :signal (promise) :detachable? detachable?
@@ -392,6 +403,12 @@
   ([session id reason kind] (cancel! session id reason kind nil))
   ([session id reason kind message]
    (boolean (:requested (cancel-result* session id reason kind message)))))
+
+(defn cancel-running!
+  "Request stop of each running Task of the session. Return the IDs that accepted it."
+  [session reason]
+  (into [] (keep #(when (and (= :running (:state %)) (cancel! session (:id %) reason)) (:id %)))
+        (tasks session)))
 
 (defn cancelling [session id]
   (get-in @sessions (conj (key-for session id) :cancelling) 0))

@@ -600,7 +600,8 @@
    screen marks it as `:graphical-terminal?`), `:has-recordings` needs a recording in the
    session (the screen marks it as `:has-recordings?`), `:has-panel` needs a panel view or an app in the side panel,
    `:has-group` needs a current session in a group, `:has-agents` needs a subagent (the
-   screen marks it as `:has-agents?`), `:child-session` needs a subagent session,
+   screen marks it as `:has-agents?`), `:has-background` needs background work (the screen
+   marks it as `:has-background?`), `:child-session` needs a subagent session,
    and `:has-apps` needs an app that the apps picker lists: a session app or a global app.
    Resolving a chord does not bypass its handler's feature gate."
   [db {:keys [show-when]}]
@@ -632,6 +633,9 @@
 
     :has-agents
     (true? (:has-agents? db))
+
+    :has-background
+    (true? (:has-background? db))
 
     :child-session
     (subagent-session? db)

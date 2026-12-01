@@ -35,6 +35,17 @@
           (expect (empty? (task/tasks sid)))
           (expect (= {:state :done :value 42 :cancelling 1} (task/await! sid id {})))
           (finally (deliver finish true) (task/sweep! sid :session-close)))))
+  (it "labels the wire row with what runs, on one line and cut to the contract length"
+      (let [sid (random-uuid)
+            shell (:row (task/start-manual! sid {:kind :shell :name "shell" :label "cd app &&\n  clojure -M:test"} (fn [_] nil)))
+            long (:row (task/start-manual! sid {:kind :shell :name "shell" :label (apply str (repeat 200 "x"))} (fn [_] nil)))
+            blank (:row (task/start-manual! sid {:kind :tool :name "t" :label "  "} (fn [_] nil)))]
+        (try
+          (expect (= "cd app && clojure -M:test" (:label (task/wire-state sid (:id shell)))))
+          (expect (= 120 (count (:label (task/wire-state sid (:id long))))))
+          (expect (not (contains? (task/wire-state sid (:id blank)) :label)))
+          (expect (every? #(document/valid? "task" (wire/->wire %)) (task/wire-tasks sid)))
+          (finally (task/sweep! sid :session-close)))))
   (it "detaches existing waits without stopping the Task or detaching later waits"
       (let [sid (random-uuid)
             finish (promise)

@@ -5380,25 +5380,48 @@
   {:phase :gateway-ready :gateway-turn-id turn-id :is-state-known true})
 
 (defdescribe background-task-state-test
-  (it "keeps only the active session's running tasks and cancels the selected row"
+  (it "keeps only the active session's running tasks and cancels a shown row"
       (let [handlers @@#'state/event-registry
             sync (:fn (:sync-background-tasks handlers))
-            focus (:fn (:focus-background-tasks handlers))
             cancel (:fn (:cancel-background-task handlers))
-            row {"id" "t1" "session_id" "s1" "name" "Watch files" "state" "running" "detached" false}
+            row {"id" "t1" "session_id" "s1" "name" "Watch files" "state" "running" "detached" true}
             other (assoc row "id" "t2")
             ready (sync {:session {:id "s1"}}
                         [:sync-background-tasks "s1" {:tasks [row other] :task-seq 10}])
-            selected (focus ready [:focus-background-tasks true 1])
-            request (cancel selected [:cancel-background-task "s1" "t2"])
+            request (cancel ready [:cancel-background-task "s1" "t2"])
             ended (sync (:db request)
                         [:sync-background-tasks "s1" {:seq 12 :event-type "task.ended"
                                                         :task (assoc other "state" "cancelled")}])]
         (expect (= [[:gateway-cancel-background-task "s1" "t2" "Watch files" other]] (:fx request)))
-        (expect (:cancelling? (state/background-task-dock (:db request))))
+        (expect (let [{:keys [pending]} (state/background-task-dock (:db request))]
+                  (state/background-task-cancelling? pending other)))
         (expect (= ended (sync ended [:sync-background-tasks "s1" {:seq 11 :task other}])))
-        (expect (= row (:row (state/background-task-dock ended))))
+        (expect (= [row] (:rows (state/background-task-dock ended))))
         (expect (nil? (state/background-task-dock (assoc ended :session {:id "s2"})))))))
+
+(defdescribe background-rows-test
+  (it "shows a detached Task at once and a waited-for call only after the settle time"
+      (let [detached {"id" "t1" "kind" "shell" "detached" true "started_at" 1000}
+            waited {"id" "t2" "kind" "shell" "detached" false "started_at" 1000}
+            agent {"id" "t3" "kind" "subagent" "detached" true "started_at" 1000}
+            rows [detached waited agent]]
+        (expect (= [detached] (state/background-rows rows 1500)))
+        (expect (= [detached waited] (state/background-rows rows (+ 1000 state/background-settle-ms)))))))
+
+(defdescribe stop-all-background-test
+  (it "cancels each shown row and each running subagent, but not a row already stopping"
+      (let [stop (:fn (:stop-all-background @@#'state/event-registry))
+            task {"id" "t1" "session_id" "s1" "name" "Watch" "kind" "shell" "detached" true}
+            stopping (assoc task "id" "t2")
+            agent {"id" "t3" "session_id" "s1" "name" "Reviewer" "kind" "subagent" "detached" true}
+            db {:session {:id "s1"}
+                :background-tasks {"s1" {:rows [task stopping agent] :pending #{"t2"}}}}
+            {:keys [fx] next-db :db} (stop db [:stop-all-background "s1"])]
+        (expect (= [[:gateway-cancel-background-task "s1" "t1" "Watch" task]
+                    [:gateway-cancel-background-task "s1" "t3" "Reviewer" agent]]
+                   fx))
+        (expect (= #{"t1" "t2" "t3"} (get-in next-db [:background-tasks "s1" :pending])))
+        (expect (empty? (:fx (stop db [:stop-all-background "s2"])))))))
 
 (defdescribe session-repair-reconciles-panes-and-queue
   (it "updates stale panes, retires closed panes and keeps newer changes"
@@ -5426,7 +5449,7 @@
       (let [events @@#'state/event-registry
             sync (:fn (:sync-background-tasks events))
             reply (:fn (:background-task-cancel-reply events))
-            row {"id" "t1" "session_id" "s1" "name" "Watch" "state" "running"}
+            row {"id" "t1" "session_id" "s1" "name" "Watch" "state" "running" "detached" true}
             ready (-> (sync {:session {:id "s1"}}
                             [:sync-background-tasks "s1" {:tasks [row] :task-seq 10}])
                       (assoc-in [:background-tasks "s1" :pending] #{"t1"}))
@@ -5437,7 +5460,7 @@
         (expect (empty? (:fx ended)))
         (expect (nil? (state/background-task-dock (:db ended))))
         (expect (= "person" (get-in (state/background-task-dock (:db (reply newer refused)))
-                                    [:row "cancel_reason"]))))))
+                                    [:rows 0 "cancel_reason"]))))))
 
 (defdescribe retry-refused-stop-read-test
   (it "reads again by client id after a transient failure even on a busy stream"
@@ -5501,7 +5524,7 @@
   (it "does not restore a Task ended during repair but permits a restart reset"
       (let [sync (:fn (:sync-background-tasks @@#'state/event-registry))
             db {:session {:id "s1"} :active-tab-id :main}
-            row {"id" "t1" "session_id" "s1" "name" "Watch" "state" "running"}
+            row {"id" "t1" "session_id" "s1" "name" "Watch" "state" "running" "detached" true}
             before (sync db [:sync-background-tasks "s1" {:tasks [row] :task-seq 10}])
             ended (sync before [:sync-background-tasks "s1" {:seq 11 :event-type "task.ended"
                                                               :task (assoc row "state" "completed")}])
@@ -5510,7 +5533,7 @@
             reset (sync ended [:sync-background-tasks "s1" {:tasks [row] :task-seq 2}
                                (get-in ended [:background-tasks "s1"])])]
         (expect (nil? (state/background-task-dock result)))
-        (expect (= row (:row (state/background-task-dock reset)))))))
+        (expect (= [row] (:rows (state/background-task-dock reset)))))))
 
 (defdescribe sync-gateway-ready-test
              (it "keeps repaired text while the raw tracker catches up"

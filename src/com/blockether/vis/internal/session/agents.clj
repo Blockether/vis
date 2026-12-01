@@ -153,6 +153,7 @@
 - Missing fact -> `print(await read_session(session[\"agent\"][\"parent_id\"], search=\"words\"))` gives each line of a request or an answer with every word, and its turn. More known words -> fewer lines. Tool code and output -> add `view=\"blocks\"`. One turn -> `turn=N`.
 - A decision only the parent can make -> `council.ask` once. Budget -> `council.ask_budget(iterations, reason)`. Files -> `council.ask_files({\"write\": [...]}, reason)`. No reply -> report the blocker.
 - Never start children.
+- Before your final answer -> stop each shell, REPL and Task that you started: `t.cancel()` for each `t` in `asyncio.all_tasks()`. Nothing that you started continues after your turn.
 - Final answer -> it goes to your parent; its first line is the headline. Use the task's answer format; without one, add your checks and their evidence.")
 
 ;; Child session ids whose turn runs its handoff iteration. `finish!` reads it, so only a turn

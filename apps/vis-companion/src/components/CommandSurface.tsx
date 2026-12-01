@@ -64,8 +64,8 @@ function useRegistryVersion(registry: CommandRegistry | null): number {
  * bottom lists the keys that can follow, like the TUI hydra. C-x p opens the palette,
  * which finds every command by name. Escape or C-g ends a chord.
  *
- * Ctrl+X in a field that holds a selection stays the field's cut. A dialog with the focus
- * keeps the keyboard, as the search key already does.
+ * Ctrl+X in a field that holds a selection stays the field's cut. A dialog keeps
+ * the keyboard unless it gives access to commands.
  */
 export function CommandSurface() {
   const registry = useCommandRegistry();
@@ -92,7 +92,7 @@ export function CommandSurface() {
       if (step.kind === 'start') {
         if (event.defaultPrevented || event.repeat) return;
         const at = document.activeElement;
-        if (at?.closest('[role="dialog"]')) return;
+        if (at?.closest('[role="dialog"]') && !at.closest('[data-command-popover]')) return;
         if (fieldHasSelection(at)) return;
       }
       // Each key of a chord belongs to the chord, never to the field under it.

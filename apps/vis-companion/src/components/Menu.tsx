@@ -149,6 +149,9 @@ const BAND = 'px-3 py-2 font-mono text-chip font-bold uppercase tracking-[0.08em
  */
 const LOUD = 'border-b border-edge-strong bg-dialog-title text-dialog-title-foreground';
 const QUIET = 'border-b border-edge-strong bg-panel-2 text-dialog-hint';
+const ACCENT = 'border-b border-accent bg-accent text-accent-foreground';
+// Use the row text size for the accent band.
+const ACCENT_BAND = 'px-3 py-2 font-mono text-ui font-bold';
 
 /**
  * The panel, anchored to the control that opened it at every width.
@@ -196,7 +199,7 @@ export function MenuHeading({
   closeLabel,
   children,
 }: {
-  tone?: 'loud' | 'quiet';
+  tone?: 'loud' | 'quiet' | 'accent';
   /**
    * The band's own CELLS, welded before its way out: `BandButton`, the same box the
    * ✕ is and as tall as the band.
@@ -226,8 +229,8 @@ export function MenuHeading({
     }
   | { onClose?: undefined; closeLabel?: undefined }
 )) {
-  const skin = tone === 'loud' ? LOUD : QUIET;
-  if (!onClose || !closeLabel) return <p className={`${BAND} ${skin} truncate`}>{children}</p>;
+  const skin = tone === 'loud' ? LOUD : tone === 'accent' ? ACCENT : QUIET;
+  if (!onClose || !closeLabel) return <p className={`${tone === 'accent' ? ACCENT_BAND : BAND} ${skin} truncate`}>{children}</p>;
   return (
     // The band stands where the dialog band stands (48, 36 for a mouse), because the
     // way out welded to it is the same cell on both and a cell can only be square in
@@ -273,6 +276,7 @@ export function MenuItem({
   action,
   isNavigation = false,
   disabled = false,
+  isCurrent = false,
   onSelect,
 }: {
   title: string;
@@ -290,24 +294,26 @@ export function MenuItem({
   isNavigation?: boolean;
   /** Keep in-flight creation unavailable without hiding its action. */
   disabled?: boolean;
-  /** Receives the row itself, so a sheet can be anchored on what opened it. */
-  onSelect: (anchor: HTMLElement) => void;
+  /** Shows the keyboard selection. */
+  isCurrent?: boolean;
+  /** Receives the row as the anchor. Omit for a text row. */
+  onSelect?: (anchor: HTMLElement) => void;
 }) {
   const danger = tone === 'danger';
   // What rides BESIDE the title belongs to the title's own line, and only a hinted
   // row has a second one to be pulled off. On a one-line row it is the centred row
   // that puts it there, so a nudge meant for two lines would only tip it back off.
   const onFirstLine = hint ? 'self-start mt-0.5' : '';
+  const Row = onSelect ? 'button' : 'div';
   const row = (
-    <button
-      type="button"
-      disabled={disabled}
+    <Row
+      {...(onSelect && { type: 'button', disabled })}
       className={`group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9 ${
         // The border is part of the bottom padding. A full 8px under it leaves an odd content
         // height, and a 16px badge centred in it lands on half a pixel: its text sits 1px off.
         action ? 'min-w-0 flex-1 pb-2 pr-0.5' : 'w-full border-b border-edge pb-[7px] pr-3'
       } ${danger ? 'focus-visible:bg-err-surface' : 'focus-visible:bg-hover'}`}
-      onClick={(event) => onSelect(event.currentTarget)}
+      onClick={onSelect && ((event) => onSelect(event.currentTarget))}
     >
       {icon && (
         <span
@@ -338,12 +344,12 @@ export function MenuItem({
       {isNavigation && (
         <ChevronIcon className="size-3 shrink-0 text-dialog-hint mouse:group-hover/menu-item:text-accent-ink" />
       )}
-    </button>
+    </Row>
   );
   if (!action) return row;
   return (
     // Align the independent action with the heading exit while keeping its hit area inside the sheet.
-    <div className="flex items-center gap-2 border-b border-edge pr-[3px] sm:pr-[7px] mouse:pr-[9px]">
+    <div aria-current={isCurrent || undefined} className={`flex items-center gap-2 border-b border-edge pr-[3px] sm:pr-[7px] mouse:pr-[9px] ${isCurrent ? 'bg-hover' : ''}`}>
       {row}
       {action}
     </div>

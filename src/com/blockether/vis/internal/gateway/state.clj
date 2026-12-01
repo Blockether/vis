@@ -4521,10 +4521,11 @@
   [sid tid patch]
   ;; Before the turn leaves the registry: a wake that sees the session idle sees the hold too.
   (note-rate-limit! sid patch)
-  ;; A subagent's background shells and REPLs end with its turn. Nothing else stops them, and a
-  ;; leftover can hold a shared lock for hours. Before the result: the leader sees them gone.
+  ;; A subagent's background shells, REPLs and Tasks end with its turn. Nothing else stops them,
+  ;; and a leftover can hold a shared lock for hours. Before the result: the leader sees them gone.
   (when (agents/info (lp/db-info) sid)
     (try (binding [resources/*stop-reason* :turn] (resources/stop-all! sid))
+         (task/cancel-running! sid :turn)
          (catch Throwable t
            (tel/log! {:level :warn
                       :id ::agent-resources-stop-failed

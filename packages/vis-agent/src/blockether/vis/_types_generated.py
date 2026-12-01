@@ -2825,6 +2825,7 @@ class Task(TypedDict):
     session_id: str
     kind: TaskKind
     name: str
+    label: NotRequired[str]
     state: TaskState
     origin: TaskOrigin
     started_at: int

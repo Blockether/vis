@@ -8310,10 +8310,11 @@
            (finally (swap! registry dissoc sid) (#'state/release-turn-terminal-claim! sid tid))))))
 
 ;; A subagent's background shells outlived its task and held the shared uv cache lock for hours.
+;; Its detached Tasks, for example an MCP call, also ran on after its answer.
 (defdescribe
   subagent-turn-end-stops-its-processes-test
   (it
-    "stops the background resources of a subagent when its turn ends, and keeps a leader's"
+    "stops the background resources and Tasks of a subagent when its turn ends, and keeps a leader's"
     (let [child
           (str "child-" (random-uuid))
 
@@ -8343,7 +8344,9 @@
           (register! sid
                      {:id "sh-1" :kind :shell}
                      {:stop-fn #(swap! stopped conj sid) :alive-fn (constantly true)}))
-        (with-redefs-fn {#'lp/db-info (constantly nil)
+        (let [rows (into {} (for [sid [child leader]]
+                              [sid (:row (task/start-manual! sid {:kind :mcp :name "linear.list_issues"} (fn [_] nil)))]))]
+          (with-redefs-fn {#'lp/db-info (constantly nil)
                          (requiring-resolve 'com.blockether.vis.internal.session.agents/info)
                          (fn [_db sid]
                            (when (= child (str sid)) {:session_id child :leader_id leader}))
@@ -8353,8 +8356,11 @@
           (fn []
             (doseq [sid [child leader]]
               (#'state/finish-turn! sid "t1" {:status "completed" :role "assistant" :content []}))))
-        (expect (= [child] @stopped))
+          (expect (= [child] @stopped))
+          (expect (= :turn (:cancel-reason (task/state child (:id (rows child))))))
+          (expect (nil? (:cancel-reason (task/state leader (:id (rows leader)))))))
         (finally (stop-all! leader)
+                 (doseq [sid [child leader]] (task/sweep! sid :session-close))
                  (swap! registry dissoc child leader)
                  (doseq [sid [child leader]]
                    (#'state/release-turn-terminal-claim! sid "t1")))))))

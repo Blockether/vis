@@ -44,6 +44,7 @@
             [com.blockether.vis.tui.live-view :as lv]
             [com.blockether.vis.tui.model-footer :as model-footer]
             [com.blockether.vis.tui.primitives :as p]
+            [com.blockether.vis.tui.state :as state]
             [com.blockether.vis.tui.markdown-layout :as layout]
             [com.blockether.vis.tui.theme :as t]
             [com.blockether.vis.tui.format :as fmt])
@@ -519,7 +520,7 @@
      3  model reasoning suffix
      4  cost
      5  keyboard shortcut hints"
-  [db _now-ms]
+  [db now-ms]
   (let [settings
         (merge (:settings db) (get-in db [:session-settings (str (get-in db [:session :id]))]))
 
@@ -573,7 +574,11 @@
         git-spans
         (git-footer-spans git-status)]
 
-    (cond-> (vec git-spans)
+    (cond-> (into (vec (when-let [{n :count} (state/background-task-dock db now-ms)]
+                    ;; Background work: the chip opens the list, as on Companion.
+                    [{:text (str "■ " n " background (" (keymap/label-for :background-tasks) ")")
+                      :fg t/footer-fg-strong :bold? true :region :right :priority 2}]))
+                  git-spans)
       ;; Response controls read reasoning → verbosity → thinking → speed, matching
       ;; Companion.
       reasoning?
