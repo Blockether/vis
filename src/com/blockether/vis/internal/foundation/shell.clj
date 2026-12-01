@@ -744,16 +744,17 @@
                                         (catch InterruptedException _ (vreset! interrupted? true)))
                                    (recur)))))]
 
-           ;; Keep handles before TERM: a launcher can exit before its children.
+           ;; Signal the launcher first. Stopping a child first can make its
+           ;; shell continue the script. Keep the saved handles if the launcher exits.
+           (destroy false)
            (run! (fn [^ProcessHandle d]
                    (try (.destroy d) (catch Throwable _ nil)))
                  descendants)
-           (destroy false)
            (await-exit!)
+           (when (and ph (.isAlive ph)) (destroy true))
            (run! (fn [^ProcessHandle d]
                    (try (when (.isAlive d) (.destroyForcibly d)) (catch Throwable _ nil)))
                  descendants)
-           (when (and ph (.isAlive ph)) (destroy true))
            (await-exit!)
            (when (instance? Process p)
              (try (.waitFor ^Process p 0 TimeUnit/MILLISECONDS)
