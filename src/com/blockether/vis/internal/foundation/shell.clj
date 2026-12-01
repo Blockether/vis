@@ -1588,7 +1588,10 @@
          "command" (:command entry)
          "cwd" (:dir entry)
          "pid" (:pid (:proc entry))
-         "status" (if (some? exit) "exited" "running")
+         ;; A stopped shell reads "stopped" from its exit on, also before its final result is saved.
+         "status" (cond (nil? exit) "running"
+                        (some-> (:stopped? entry) deref) "stopped"
+                        :else "exited")
          "exit" exit
          ;; A LIVE shell's log is never complete: `is_eof` says "there is
          ;; nothing more to read", and while the child runs there always may

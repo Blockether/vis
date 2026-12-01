@@ -914,10 +914,10 @@
                    (expect (= :stopped (:result stop)))
                    (expect (empty? (resources/list-resources sid)))
                    ;; The registry entry is gone, but the LOG is the session's, not the
-                   ;; process's: a stopped shell still reads back by id, as exited.
+                   ;; process's: a stopped shell still reads back by id, as stopped.
                    (let [r (:result (shell-logs* env "worker" {:offset 0}))]
                      (expect (str/starts-with? (get r "out") "l1"))
-                     (expect (= "exited" (get r "status"))))
+                     (expect (= "stopped" (get r "status"))))
                    (expect (threw? #(shell-logs* env "no-such-shell"))))
                  (finally (resources/stop-all! sid))))))))
   (it "reads the last n LINES when logs is given a NEGATIVE offset"
@@ -1551,6 +1551,18 @@
                      (expect (nil? (get (sample! 1 3400) "note")))
                      (expect (nil? (get (sample! 500 6400) "note"))))))
                (finally (resources/stop-all! sid)))))))
+
+(defdescribe
+  stopped-shell-snapshot-test
+  (it "reads a stopped shell as stopped between its exit and its final result"
+      ;; A poll in that window read "exited", and an SDK stop then saw the wrong status.
+      (let [log (java.io.File/createTempFile "vis-stopped" ".log")
+            now (System/currentTimeMillis)
+            entry {:exit (atom 143) :stopped? (atom :stop) :exited-at (atom now) :started-at now
+                   :command "read word" :dir "/" :proc {:pid 1} :log-path (.getPath log)
+                   :usage (atom nil) :log-error (atom nil)}]
+        (try (expect (= "stopped" (get (#'shell/live-process-snapshot "stopped" entry) "status")))
+             (finally (.delete log))))))
 
 (defdescribe
   shell-bg-lifecycle-op-test
