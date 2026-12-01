@@ -301,9 +301,10 @@ export function KeyCap({
 }
 
 // Icon controls never draw an enclosing border, ring or circular face. Keyboard
-// focus adds an underline instead; the hit target remains independent of the glyph.
+// focus adds an underline instead, and in a header it inverts the cell (`index.css`);
+// the hit target remains independent of the glyph.
 const iconControlClass =
-  'relative border-0 rounded-none focus-visible:outline-none before:pointer-events-none before:absolute focus-visible:before:inset-x-1 focus-visible:before:bottom-0 focus-visible:before:h-0.5 focus-visible:before:bg-current focus-visible:before:content-[""]';
+  'icon-control relative border-0 rounded-none focus-visible:outline-none before:pointer-events-none before:absolute focus-visible:before:inset-x-1 focus-visible:before:bottom-0 focus-visible:before:h-0.5 focus-visible:before:bg-current focus-visible:before:content-[""]';
 
 /**
  * A named, borderless icon action. Variants change intent and ink, not framing.

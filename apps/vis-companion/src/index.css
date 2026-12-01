@@ -1217,6 +1217,34 @@ ol.markdown-list > li::before {
     padding-inline: 0;
   }
 }
+/* Keyboard focus on an icon verb in a header inverts its cell: the cell takes the verb's
+   ink and the mark takes the header's paper. A colour alone fails where the accent is the
+   band (Blockether dark) or the fg (Paper, high contrast); the header's own two inks have
+   the contrast of its text in every theme. `--header-paper` follows the header's `bg-*`. */
+header {
+  --header-paper: var(--color-panel);
+}
+header.bg-panel-2 {
+  --header-paper: var(--color-panel-2);
+}
+header.bg-dialog-title {
+  --header-paper: var(--color-dialog-title);
+}
+header.bg-accent {
+  --header-paper: var(--color-accent);
+}
+header.bg-level-machine {
+  --header-paper: var(--color-level-machine);
+}
+header .icon-control:focus-visible {
+  background-color: currentColor;
+}
+header .icon-control:focus-visible::before {
+  content: none;
+}
+header .icon-control:focus-visible * {
+  color: var(--header-paper);
+}
 /* A pane header draws its verbs as the 28px squares of the T3 Code tab bar, and keeps
    44px touch targets on a touch screen. */
 .pane-header button:not([data-app-header] button, [data-diff-band] button) {
