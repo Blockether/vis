@@ -74,6 +74,10 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
         class CountingBackend(vis.testing.LocalBackend):
             reads = 0
             ended = False
+            measuring = False
+            batches: list[int] = []
+            active = 0
+            overlap = 0
 
             def call(self, op, args, binding):
                 if op == "Shell":
@@ -86,7 +90,14 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
 
             def _poll_shells(self, requests):
                 self.reads += 1
-                return super()._poll_shells(requests)
+                self.active += 1
+                self.overlap = max(self.overlap, self.active)
+                if self.measuring:
+                    self.batches.append(len(requests))
+                try:
+                    return super()._poll_shells(requests)
+                finally:
+                    self.active -= 1
 
         with (
             CountingBackend() as backend,
@@ -97,20 +108,26 @@ def test_idle_shell_door_calls_do_not_grow_with_task_count():
             try:
                 await asyncio.sleep(0.05)
                 before = backend.reads
+                backend.measuring = True
                 await asyncio.sleep(0.205)
+                backend.measuring = False
                 reads = backend.reads - before
                 assert not any(task.done() for task in tasks)
             finally:
                 backend.ended = True
                 results = await asyncio.wait_for(asyncio.gather(*tasks), 1)
             assert [result.id for result in results] == [str(i) for i in range(size)]
-            return reads
+            # One poller reads every idle shell in each call, so the calls do not
+            # grow with the task count. Wall-clock tick counts vary on a busy host.
+            assert reads > 0
+            assert backend.overlap == 1
+            assert set(backend.batches) == {size}, backend.batches
 
     async def check():
-        return [await measure(size) for size in (1, 8, 32)]
+        for size in (1, 8, 32):
+            await measure(size)
 
-    counts = asyncio.run(check())
-    assert min(counts) > 0 and max(counts) - min(counts) <= _TICK_SPREAD, counts
+    asyncio.run(check())
 
 
 def test_idle_view_door_calls_do_not_grow_with_watch_count(monkeypatch):
