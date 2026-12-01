@@ -5274,3 +5274,20 @@
                                 (expect (str/includes? (slurp profile)
                                                        "export PATH=\"$HOME/.local/bin:$PATH\"")
                                         (slurp profile))))))
+
+(defdescribe runtime-selection-option
+  (it "documents the Python default and refuses packages outside the release catalog"
+      (let [dir (.toFile (Files/createTempDirectory "vis-runtime-selection-" (make-array FileAttribute 0)))
+            run #(run-bash (into ["bash" "bin/vis-agent" "update"] %)
+                           {"HOME" dir "VIS_HOME" (io/file dir ".vis")})]
+        (try
+          (let [{:keys [exit output]} (run ["--help"])]
+            (expect (zero? exit) output)
+            (expect (str/includes? output "python (default) or python,babashka")))
+          (doseq [[args message] [[["--runtimes=python,javascript"] "unknown runtime list"]
+                                  [["--runtimes" "python,babashka" "--track" "dev"]
+                                   "optional runtime packages require a native release"]]]
+            (let [{:keys [exit output]} (run args)]
+              (expect (not (zero? exit)) output)
+              (expect (str/includes? output message) output)))
+          (finally (delete-tree! dir))))))

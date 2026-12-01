@@ -1101,10 +1101,19 @@ vis_components_with() {
 # Published release tags identify versions; immutable beta tags identify commits.
 # Only a complete installation with matching source can skip bundle acquisition.
 native_install_current() {
-  local native_dir="$1" tag="$2" track="$3" web_dl="$4" tui_library="$5"
+  local native_dir="$1" tag="$2" track="$3" web_dl="$4" tui_library="$5" runtimes="${6:-python}"
   local version commit build_track metadata installed_tag changes
   [[ -x "$native_dir/vis-agent" && -x "$native_dir/vis-agent-native" \
      && -s "$native_dir/vis-agent-native.build" && -d "$native_dir/vis-agent-python/python" ]] || return 1
+  if [[ "$runtimes" == python,babashka ]]; then
+    local id digest extra
+    [[ -s "$native_dir/runtimes/catalog" && -s "$native_dir/runtimes/babashka.tar.gz" ]] || return 1
+    read -r id digest extra < "$native_dir/runtimes/catalog" || return 1
+    [[ "$id" == babashka && "$digest" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] || return 1
+    [[ "$(vis_sha256 "$native_dir/runtimes/babashka.tar.gz")" == "$digest" ]] || return 1
+  else
+    [[ ! -e "$native_dir/runtimes/catalog" ]] || return 1
+  fi
   # An empty TUI library name means that the TUI is not a selected component.
   if [[ -n "$tui_library" ]]; then
     [[ -x "$native_dir/vis-tui" && -s "$native_dir/$tui_library" ]] || return 1
@@ -1139,6 +1148,7 @@ native_install_current() {
 update_native() {
   local target="${1:-latest}" track="${2:-release}" keep_gateway="${3:-0}"
   local components="${4:-$vis_default_components}" want_tui=0 want_web=0 tui_check=""
+  local runtimes="${5:-python}" guest_asset="" guest_dl="" guest_file=""
   require_cmd curl "the native runtime"
   require_cmd tar "the native runtime"
   if vis_gh_ready; then say "downloading through the GitHub CLI (gh); VIS_NO_GH=1 uses curl"; fi
@@ -1174,6 +1184,12 @@ update_native() {
         "Native bundles support Linux x64/arm64 and macOS arm64." \
         "No JVM fallback was installed. For source development use vis-agent update --track dev."
 
+  if [[ "$runtimes" == python,babashka ]]; then
+    guest_asset="${asset/vis-agent-/vis-runtime-babashka-}"
+    guest_dl="$release_url/$guest_asset"
+    vis_release_asset "$guest_dl" update || die "update: $target does not publish Babashka for this platform" \
+      "Installation unchanged. Use --runtimes python to install without Babashka."
+  fi
   if vis_components_has "$components" tui; then want_tui=1; fi
   if vis_components_has "$components" web; then want_web=1; fi
   if (( want_tui )); then
@@ -1209,7 +1225,7 @@ update_native() {
   if (( want_tui )); then tui_check="$tui_library"; fi
   release_tag="${dl%/*}"
   release_tag="${release_tag##*/}"
-  if native_install_current "$native_dir" "$release_tag" "$track" "$web_dl" "$tui_check"; then
+  if native_install_current "$native_dir" "$release_tag" "$track" "$web_dl" "$tui_check" "$runtimes"; then
     # Switching from source still releases the old JVM gateway before selecting native.
     if (( ! keep_gateway )) && [[ "$(runtime_effective)" != native ]]; then
       release_stale_gateway
@@ -1245,7 +1261,7 @@ update_native() {
     say "downloading $sums_dl"
     vis_github_get "$sums_dl" "$sums" -fsSL || die "update: could not download $sums_dl" "Installation unchanged."
     checked="$sums"
-  elif (( pinned_beta )); then
+  elif (( pinned_beta )) || [[ -n "$guest_dl" ]]; then
     die "update: $target publishes no SHA256SUMS, so its downloads cannot be verified" \
       "A pinned beta installs only verified downloads." "Installation unchanged."
   else
@@ -1255,6 +1271,19 @@ update_native() {
   vis_github_get "$dl" "$archive" -fSL || exit 1
   vis_verify_asset "$checked" "$asset" "$archive"
   tar -xzf "$archive" -C "$unpack" || exit 1
+  # Only the installer writes this catalog. Never take a selection from the engine archive.
+  [[ ! -e "$unpack/runtimes" && ! -L "$unpack/runtimes" ]] || \
+    die "update: unexpected runtime catalog in the engine archive" "Installation unchanged."
+  if [[ -n "$guest_dl" ]]; then
+    mkdir -m 700 "$unpack/runtimes"
+    guest_file="$unpack/runtimes/babashka.tar.gz"
+    # The compiled adapter must come from the same first-party engine bundle.
+    [[ -s "$unpack/vis-runtime-adapters" ]] && grep -Fxq babashka "$unpack/vis-runtime-adapters" ||
+      die "update: the selected engine does not support Babashka" "Installation unchanged."
+    vis_github_get "$guest_dl" "$guest_file" -fSL || exit 1
+    vis_verify_asset "$checked" "$guest_asset" "$guest_file"
+    printf 'babashka %s\n' "$(vis_sha256 "$guest_file")" > "$unpack/runtimes/catalog"
+  fi
   if (( want_tui )); then
     say "downloading $tui_dl"
     vis_github_get "$tui_dl" "$tui_archive" -fSL || exit 1
@@ -1332,6 +1361,7 @@ update_native() {
   fi
   trap - EXIT
   local installed_parts="launcher + native runtime + Python"
+  if [[ -n "$guest_dl" ]]; then installed_parts="$installed_parts + Babashka"; fi
   if (( want_tui )); then installed_parts="$installed_parts + TUI"; fi
   say "installed $installed_parts${web_dl:+ + web app}: $native_version revision $native_commit ($track)"
 }
@@ -1339,7 +1369,7 @@ update_native() {
 vis_update_usage() {
   cat >&2 <<'EOF'
 Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev]
-                               [--keep-gateway] [--components LIST]
+                               [--keep-gateway] [--components LIST] [--runtimes LIST]
          `upgrade` is an alias of `update`; both run exactly this command.
          --track NAME  release  newest complete stable native release (default)
                        beta     newest published native beta from green main CI
@@ -1352,6 +1382,9 @@ Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev
                        leave a running gateway alone. Otherwise an idle managed
                        gateway is released before replacing its old runtime.
                        Busy or user-owned gateways are never stopped.
+         --runtimes LIST
+                       select python (default) or python,babashka. Python is required.
+                       A new gateway reads the selected runtime catalog at start.
          --components LIST
                        optional parts to install beside the engine and Python:
                        tui, web and desktop separated by commas, all, or none.
@@ -1447,7 +1480,7 @@ release_stale_gateway() {
 }
 # One public selector; commit its state only after installation succeeds.
 vis_do_update() {
-  local target="" keep_gateway=0 track=release track_named=0 arg components="" requested=""
+  local target="" keep_gateway=0 track=release track_named=0 arg components="" requested="" runtimes=python
   while (( $# )); do
     arg="$1"
     case "$arg" in
@@ -1465,6 +1498,12 @@ vis_do_update() {
         shift
         ;;
       --components=*) requested="${arg#*=}" ;;
+      --runtimes)
+        runtimes="${2:-}"
+        [[ -n "$runtimes" ]] || die "update: --runtimes needs a list"
+        shift
+        ;;
+      --runtimes=*) runtimes="${arg#*=}" ;;
       -h|--help) vis_update_usage; exit 0 ;;
       -*) die "update: unknown option $arg" "Run: vis-agent update --help" ;;
       latest|v[0-9]*|beta-*)
@@ -1479,6 +1518,14 @@ vis_do_update() {
     release|beta|dev) ;;
     *) die "update: unknown track '$track'" "Tracks are release, beta and dev" ;;
   esac
+  case "$runtimes" in
+    python|python,babashka) ;;
+    babashka,python) runtimes=python,babashka ;;
+    *) die "update: unknown runtime list '$runtimes'" "Use python or python,babashka." ;;
+  esac
+  if [[ "$track" == dev && "$runtimes" != python ]]; then
+    die "update: optional runtime packages require a native release" "Use the release or beta track."
+  fi
   case "$target" in
     ""|latest) ;;
     beta-*)
@@ -1515,7 +1562,7 @@ vis_do_update() {
       sync_wrapper_from_source "$managed_src"
       ;;
     release|beta)
-      update_native "${target:-latest}" "$track" "$keep_gateway" "$components"
+      update_native "${target:-latest}" "$track" "$keep_gateway" "$components" "$runtimes"
       ;;
   esac
   printf '%s\n' "$track" > "$vis_track_file.tmp"
@@ -1536,7 +1583,7 @@ vis_do_update() {
 vis_switch_usage() {
   cat >&2 <<'EOF'
 Usage: vis-agent switch list
-       vis-agent switch <identifier> [--keep-gateway] [--components LIST]
+       vis-agent switch <identifier> [--keep-gateway] [--components LIST] [--runtimes LIST]
 
   list           Show the installed build and every identifier you can select.
   release        Newest complete stable native release.
@@ -1547,7 +1594,7 @@ Usage: vis-agent switch list
 
   A switch downloads the bundle it names and records the selection, so later
   launches use it. Use --keep-gateway to leave a running gateway alone.
-  --components selects the optional parts, as for vis-agent update.
+  --components and --runtimes select packages, as for vis-agent update.
 EOF
 }
 
@@ -1622,9 +1669,9 @@ vis_do_switch() {
     arg="$1"
     case "$arg" in
       -h|--help) vis_switch_usage; exit 0 ;;
-      --keep-gateway|--components=*) rest+=("$arg") ;;
-      --components)
-        [[ $# -ge 2 ]] || die "switch: --components needs a list" "Example: --components tui,web"
+      --keep-gateway|--components=*|--runtimes=*) rest+=("$arg") ;;
+      --components|--runtimes)
+        [[ $# -ge 2 ]] || die "switch: $arg needs a list"
         rest+=("$arg" "$2")
         shift
         ;;
@@ -2473,6 +2520,7 @@ case "$runtime" in
     # at that cdylib; it takes the interpreter home from the `python/` directory
     # beside it. Without this every Python tool dies with "no runtime library".
     native_home="$(cd -P "$(dirname "$native_runtime")" && pwd)"
+    export VIS_RUNTIME_PACKAGE_DIR="$native_home/runtimes"
     if [[ -z "${VIS_PYTHON_NATIVE_PATH:-}" ]]; then
       for candidate in "$native_home/vis-agent-python" "$native_home/python"; do
         [[ -d "$candidate" ]] || continue
