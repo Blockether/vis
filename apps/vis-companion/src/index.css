@@ -1160,7 +1160,7 @@ ol.markdown-list > li::before {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-  min-height: 44px;
+  min-height: 32px;
   font-size: 12px;
   line-height: 16px;
 }
@@ -1244,8 +1244,12 @@ ol.markdown-list > li::before {
   flex-shrink: 0;
   place-items: center;
   width: 44px;
-  height: 44px;
+  height: 32px;
   color: var(--dialog-hint);
+}
+/* The segmented control keeps the row height inside its 1px frame. */
+.diff-layout button {
+  height: 30px;
 }
 .diff-commands {
   display: flex;
@@ -1626,7 +1630,7 @@ ol.markdown-list > li::before {
   position: sticky;
   top: 0;
   z-index: 6;
-  padding-bottom: 12px;
+  padding-bottom: 8px;
   background: var(--diff-paper, var(--color-panel));
   flex-wrap: wrap;
   row-gap: 4px;
@@ -1640,11 +1644,13 @@ ol.markdown-list > li::before {
   gap: 4px;
   align-items: center;
 }
-.diff-toolbar-controls > [data-view-control] > button[aria-haspopup='menu'] {
-  min-height: var(--diff-control-height, 44px);
+/* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
+.diff-toolbar [data-view-control] > button[aria-haspopup='menu'] {
+  min-height: var(--diff-control-height, 32px);
+  border-color: transparent;
 }
 @media (width >= 40rem) and (pointer: fine) {
-  .diff-toolbar-controls {
+  .diff-toolbar {
     --diff-control-height: 28px;
   }
 }

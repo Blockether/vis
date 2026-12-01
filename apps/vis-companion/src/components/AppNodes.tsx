@@ -1839,7 +1839,7 @@ function DiffToolbar({
             vs {base}
           </span>
         )}
-        <DiffStat {...total} />
+        {(total.additions > 0 || total.deletions > 0) && <DiffStat {...total} />}
       </span>
       <div className="diff-toolbar-controls">
         <button

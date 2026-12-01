@@ -41,7 +41,7 @@ export function ComposerPayloadShelf({
             <span
               key={comment.key}
               title={comment.detail ? `${comment.label}: ${comment.detail}` : comment.label}
-              className="inline-flex min-h-7 max-w-[min(18rem,100%)] shrink-0 items-center gap-1 overflow-hidden rounded-none border border-field-edge bg-code pl-1.5 font-mono text-chip"
+              className="inline-flex min-h-7 max-w-[min(18rem,100%)] shrink-0 items-center gap-1 overflow-hidden rounded-none bg-code pl-1.5 font-mono text-chip"
             >
               <span className="min-w-0 shrink truncate text-dialog-foreground">{comment.reference}</span>
               {comment.detail && (
@@ -62,7 +62,7 @@ export function ComposerPayloadShelf({
           {pastes.map((paste) => (
             <span
               key={paste.id}
-              className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none border border-field-edge bg-code font-mono text-chip"
+              className="inline-flex min-h-7 shrink-0 items-center overflow-hidden rounded-none bg-code font-mono text-chip"
             >
               <TextButton
                 isToken
@@ -89,7 +89,7 @@ export function ComposerPayloadShelf({
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className="group relative flex min-w-0 max-w-40 shrink-0 items-center gap-1.5 overflow-hidden rounded-none border border-field-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+              className="group relative flex min-w-0 max-w-40 shrink-0 items-center gap-1.5 overflow-hidden rounded-none bg-code transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
               {isVideoMediaType(attachment.media_type) ? (
                 <ClipVideo
