@@ -35,6 +35,8 @@
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.runtime.python :as python-runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
@@ -200,7 +202,7 @@
                  deref
                  (remove #(bound-names (env/sym->py-name %)))
                  not-empty
-                 (env/unowned-bindings python-context))]
+                 (#(if (runtime/python-session? environment) (env/unowned-bindings python-context %) %)))]
 
     ;; A failed sync leaves no key, so the next sync binds again. Until the sync
     ;; completes, the tracked names also hold each name that it can bind.
@@ -209,9 +211,7 @@
             (swap! into (keep :sym) bound))
     ;; One batch for each direction, so a sandbox build pays a few guest calls, not
     ;; several for each symbol. A name that an active extension binds stays bound.
-    (env/set-python-bindings! python-context bound)
-    (env/remove-python-bindings!
-      python-context
+    (runtime/bind-tools! (runtime/adapter environment) python-context bound
       (concat (keep (fn [[op value]]
                       (when (and (= op :remove) (not (bound-names (env/sym->py-name value))))
                         value))
@@ -328,8 +328,10 @@
    ;; `sync-extension-symbols-into!` with its own fresh context, and with this
    ;; environment, which the line below keeps for it.
    (some-> (:extension-sync environment) (swap! assoc :env environment))
-   (when-let [python-context (env/python-context-if-built environment)]
-     (sync-extension-symbols-into! python-context environment active-extensions))
+   (when-let [context (if (runtime/python-session? environment)
+                       (env/python-context-if-built environment)
+                       (runtime/context-if-built environment))]
+     (sync-extension-symbols-into! context environment active-extensions))
    environment))
 
 (defn- with-extension
@@ -409,7 +411,7 @@
        ;; namespaces without entering a possibly wedged interpreter.
        ;; A sandbox that was never built has no interpreter to kill, and building
        ;; one here would start a process for the sole purpose of ending it.
-       (try (env/dispose-sandbox! environment)
+       (try (runtime/close! (runtime/adapter environment) environment)
             (when-let [release! (:session/scratch-release! environment)] (release!))
             (catch Throwable t
               (tel/log! :error
@@ -537,6 +539,14 @@
             resolved-session-id (persistance/db-resolve-session-id db-info session)
             persisted-session (when resolved-session-id
                                 (persistance/db-get-session db-info resolved-session-id))
+            runtime-id (or (if persisted-session (:runtime-id persisted-session) runtime-id)
+                           runtime/python-id)
+            _ (runtime/require-available! runtime-id)
+            guest-adapter (if (= runtime-id runtime/python-id)
+                            python-runtime/adapter
+                            (runtime/adapter {:runtime-id runtime-id}))
+            _ (when-not guest-adapter
+                (throw (ex-info "Session runtime is not installed" {:runtime-id runtime-id})))
             ;; A rebuild normally receives only the session id. Recover the immutable
             ;; channel from persistence so channel-owned stable prompt blocks remain
             ;; byte-identical across processes (notably the autonomous CLI block).
@@ -821,22 +831,19 @@
                 (binding [workspace/*workspace-root* (or (:root @workspace-atom)
                                                          workspace/*workspace-root*)]
                   (let [built (perf/timed :sandbox/create
-                                          (env/create-python-context
-                                            (merge env-bindings (:custom-bindings @state-atom))
-                                            sandbox-roots-fn
-                                            ;; The extension workers start while the
-                                            ;; sandbox builds, not after it (#396).
-                                            (assoc network-opts
-                                               :session-id session-id
-                                              :on-configured
-                                              (fn [session]
-                                                (when-let [environment @environment-atom]
-                                                  (python-extensions/prewarm-session-contexts!
-                                                    session
-                                                    environment
-                                                    (some-> (:active-extensions environment)
-                                                            deref)))))
-                                            nil))
+                                          (runtime/start! guest-adapter
+                                            {:bindings (merge env-bindings (:custom-bindings @state-atom))
+                                             :roots sandbox-roots-fn
+                                             ;; The extension workers start while the sandbox builds (#396).
+                                             :options (assoc network-opts
+                                                        :session-id session-id
+                                                        :on-configured
+                                                        (fn [session]
+                                                          (when-let [environment @environment-atom]
+                                                            (python-extensions/prewarm-session-contexts!
+                                                              session environment
+                                                              (some-> (:active-extensions environment)
+                                                                      deref)))))}))
                         python-context (:python-context built)]
 
                     (vreset! pending built)
@@ -852,7 +859,7 @@
                       ;; next call would be a NameError against code the model can read. Re-create
                       ;; them from the snapshot `execute-code` wrote after every block.
                       (perf/timed :sandbox/restore-defs
-                                  (env/restore-session-defs! python-context session-id))
+                                  (runtime/restore! guest-adapter python-context session-id))
                       ;; Extensions installed while this sandbox was still cold skipped their
                       ;; symbol sync; give them their globals now. The context goes in by hand
                       ;; because reaching it through the environment would re-enter THIS delay.
@@ -875,6 +882,8 @@
                         (throw t)))))))
             env (cond-> {:environment-id environment-id
                          :session-id session-id
+                         :runtime-id runtime-id
+                         :runtime/adapter guest-adapter
                          :session/scratch scratch
                          :session/scratch-warning-cache (when scratch (atom {}))
                          :session/scratch-release! (:release! @scratch-lease)
@@ -943,8 +952,23 @@
                   ;; It also carries what used to sit beside it as `:python-engine`
                   ;; and `:initial-ns-keys` — both come out of the same build. The
                   ;; atom lets `env/renew-python-sandbox!` swap in a replacement.
-                  :python-sandbox (atom (new-sandbox))
-                  :python-sandbox-factory new-sandbox
+                  :python-sandbox (when (= runtime-id runtime/python-id) (atom (new-sandbox)))
+                  :python-sandbox-factory (when (= runtime-id runtime/python-id) new-sandbox)
+                  :runtime/retired? (atom false)
+                  :runtime/guest (when-not (= runtime-id runtime/python-id)
+                                   (delay
+                                     (let [environment @environment-atom
+                                           context (runtime/start! guest-adapter {:environment environment})]
+                                       (try
+                                         (runtime/restore! guest-adapter context session-id)
+                                         (sync-extension-symbols-into! context environment
+                                                                       (prompt/active-extensions environment))
+                                         context
+                                         (catch Throwable t
+                                           (let [guest (delay context)]
+                                             @guest
+                                             (runtime/close! guest-adapter (assoc environment :runtime/guest guest)))
+                                           (throw t))))))
                   ;; A failed guest interrupt makes reuse of that worker unsafe even
                   ;; while a probe can still enter around extension-owned host work.
                   ;; A timed-out block renews the sandbox within its turn; any other
@@ -2486,10 +2510,10 @@
       (cond (not (identical? entry (get m k))) false
             (compare-and-set! cache m (dissoc m k))
             (do (let [environment (:environment entry)]
-                  (python-exec/retire-python-context-once! (env/python-context-if-built environment)
-                                                           environment
-                                                           :environment-detached
-                                                           nil))
+                  (if (runtime/python-session? environment)
+                    (python-exec/retire-python-context-once! (env/python-context-if-built environment)
+                                                             environment :environment-detached nil)
+                    (runtime/close! (runtime/adapter environment) environment)))
                 true)
             :else (recur)))))
 
@@ -2547,7 +2571,7 @@
           (cond
             ;; A recycle swapped a new env in while this turn waited on the shared lock.
             (not (identical? entry (get @cache k))) (do (.unlock lock) (recur rescued?))
-            (try (or rescued? (policy-stale? entry) (env/context-enterable? (:environment entry)))
+            (try (or rescued? (policy-stale? entry) (runtime/enterable? (:environment entry)))
                    ;; The bounded guest readiness check is interruptible. Its caller
                    ;; already owns this lock, even though send! has not received it yet.
                    (catch Throwable error (.unlock lock) (throw error)))
@@ -2558,7 +2582,7 @@
               (detach-entry! k entry)
               (tel/log!
                 {:level :warn :id ::engine-context-unsafe :data {:session k}}
-                "Session Python context is retired or cannot be entered; starting a fresh context")
+                "Session runtime context is retired or cannot be entered; starting a fresh context")
               (recur true)))
           (when wait?
             (when (and condemned (.get condemned) (detach-entry! k entry))

@@ -31,6 +31,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.model :as session-model]
             [com.blockether.vis.internal.session.titling :as titling]
@@ -1330,7 +1331,10 @@
           ;; Forces the sandbox only when there is something to bind: a turn with
           ;; no custom bindings must not start an interpreter to install nothing.
           _ (doseq [[sym val] (or custom-bindings {})]
-              (when val (env/set-python-binding! (env/python-context env) sym val)))
+              (when val
+                (runtime/bind-data! (runtime/adapter env)
+                                    (if (runtime/python-session? env) (env/python-context env) (runtime/context env))
+                                    sym val)))
           ;; Workspace pin lives on the env itself (set in create-environment).
           ;; Opts may carry namespaced `:workspace/*` overrides for unusual
           ;; per-turn cases; the bare `:workspace` key is not accepted

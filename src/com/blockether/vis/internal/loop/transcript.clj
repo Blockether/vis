@@ -26,6 +26,7 @@
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.session.agents :as agents]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel]))
 
@@ -1115,14 +1116,16 @@
    call. Forms and live-view records are re-keyed to the same calls, so each
    `tool_result` answers its `tool_use`. A form of another tool keeps its output
    without a call. A slash iteration or an unread body replays nothing."
-  [rec body attachments]
+  [environment rec body attachments]
   (let [forms
         (if (or (nil? body) (user-slash-iteration? body)) [] (vec (:forms body)))
 
+        {tool-name :name source-param :source-param} (runtime/session-provider-tool environment)
+        accepted (cond-> #{tool-name}
+                   (runtime/python-session? environment) (into #{nil "python_execution"}))
         call-ids
         (into []
-              ;; An older Vis stored the tool name python_execution.
-              (comp (filter #(contains? #{nil "py3" "python_execution"}
+              (comp (filter #(contains? accepted
                                         (some-> (:vis/tool-name %)
                                                 name)))
                     (keep :svar/tool-call-id)
@@ -1135,8 +1138,8 @@
         calls
         (mapv (fn [id]
                 {:id (id-of id)
-                 :name "py3"
-                 :input {"code" (str/join "\n\n"
+                 :name tool-name
+                 :input {(or source-param "code") (str/join "\n\n"
                                           (keep #(when (= id (:svar/tool-call-id %))
                                                    (not-empty
                                                      (str (or (:src %) (:source %) (:code %)))))
@@ -1231,7 +1234,7 @@
                        :turn/messages
                        (get-in messages [(str (:turn/id rec)) (:turn/boundary rec)] []))]
                     :else [pos
-                           (settled-step rec
+                           (settled-step environment rec
                                          (get bodies (str (:iteration-id rec)))
                                          (mapv #(assoc % ::attachment-db db)
                                                (get artifacts (str (:iteration-id rec)))))]))
@@ -1294,7 +1297,7 @@
     {:iteration (reduce max 0 (keep :position stored))
      :steps (conj (mapv (fn [[k rec]]
                           [k
-                           (settled-step rec
+                           (settled-step environment rec
                                          (get bodies (str (:iteration-id rec)))
                                          (mapv #(assoc % ::attachment-db db)
                                                (get artifacts (str (:iteration-id rec)))))])
@@ -2260,22 +2263,6 @@
 ;; docs have exactly one home and the model never routes between surfaces.
 ;; Replying with plain text and NO tool call ends the turn.
 
-(defn- python-execution-tool
-  "The engine-level `py3` tool schema — the ONLY tool the provider
-   is given. It states what the tool runs and returns. Working rules live in the
-   core prompt, the shell handle in the `sandbox-shims` block and the access
-   policy in `session[\"access\"]`."
-  []
-  {:name "py3"
-   :description
-   "Run Python in the session sandbox. The block runs as a script. Each Vis capability is a plain Python name."
-   :result
-   "Only the `print(...)` output; an unprinted value does not come back. An error always shows, as a failed tool result."
-   :schema {:type "object"
-            :properties {"code" {:type "string" :description "Python source."}}
-            :required ["code"]
-            :additionalProperties false}})
-
 (defn model-facing-tools
   "The ONE provider-visible tool. `py3` IS the model-facing surface:
    every other capability is already a bare Python name inside that sandbox, so a
@@ -2287,11 +2274,11 @@
    cannot reach a provider without saying what it hands back. Nothing is
    advertised `strict`: a per-wire grammar opt-in has no place on a surface that
    must reach every provider."
-  []
-  (let [{:keys [description result] :as tool} (python-execution-tool)]
-    [(-> tool
-         (assoc :description (str description "\n\nRaw result: " result))
-         (dissoc :result))]))
+  ([] (model-facing-tools nil))
+  ([environment]
+   (let [{:keys [description result] :as tool} (runtime/session-provider-tool environment)]
+     [(cond-> (dissoc tool :result :source-param)
+        result (assoc :description (str description "\n\nRaw result: " result)))])))
 
 (def ^:private tool-protocol-leak-re
   "A LONE closing tool-call tag. `invoke`/`parameter` are the provider's own
@@ -2454,7 +2441,7 @@
                                       ;; There is exactly ONE model-facing tool. Sandbox capabilities alter
                                       ;; this Python schema, so they alter the context id rather than being
                                       ;; mistaken for an append-only provider prefix.
-                                      :tools (model-facing-tools)
+                                      :tools (model-facing-tools environment)
                                       :tool-choice :auto
                                       :prompt-cache-policy (svar/prompt-cache-placement
                                                              (:provider resolved-model))}

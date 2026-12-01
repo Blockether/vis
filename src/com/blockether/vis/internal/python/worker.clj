@@ -472,7 +472,10 @@
       (when-not policy
         (throw (ex-info "A session Python worker has no live launch policy"
                         {:type ::worker-policy-missing :worker k})))
-      (process-jail/python-worker-policy policy run-directory control-socket boot-read-paths))))
+      (let [host-paths {:run-directory (str run-directory)
+                        :control-socket (str control-socket)
+                        :boot-read-paths (vec boot-read-paths)}]
+        (process-jail/runtime-worker-policy policy host-paths host-paths)))))
 
 (defn- boot-read-paths
   "Existing working directory, JVM classpath, Java home, package cache, runtime

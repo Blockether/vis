@@ -40,6 +40,7 @@
     [com.blockether.vis.internal.python.worker :as python-worker]
     [com.blockether.vis.internal.sandbox.policy]
     [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.runtime.python-surface :as python-surface]
     [com.blockether.vis.internal.context.engine :as eng]
     [com.blockether.vis.internal.session.titling :as titling]
     [com.blockether.vis.internal.config.runtime-settings :as rt]
@@ -2781,7 +2782,7 @@
                  (reset! session-id (:session-id first-env))
                  (reset! persisted-entry entry)
                  (reset! first-stable stable)
-                 (expect (some #(str/includes? (:content %) (#'prompt/core-system-prompt false)) stable))
+                 (expect (some #(str/includes? (:content %) (python-surface/core-section false)) stable))
                  (persistance/db-set-session-prompt-cache-state!
                    (:db-info first-env)
                    (:session/state-id first-env)

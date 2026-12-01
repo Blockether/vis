@@ -65,6 +65,7 @@
     [com.blockether.vis.internal.loop.atif :as atif]
     [com.blockether.vis.internal.session.atif-import :as atif-import]
     [com.blockether.vis.internal.session.runtime :as session-runtime]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
     [com.blockether.vis.internal.session.snapshot :as snapshot]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [taoensso.telemere :as tel])
@@ -9587,10 +9588,15 @@
                    :before-commit!
                    (fn [tx fork-id remap whole?]
                      (vswap! staged conj fork-id)
-                     (let [{:keys [group-id project-id]} (persistance/db-get-session tx sid)]
+                     (let [{:keys [group-id project-id runtime-id]} (persistance/db-get-session tx sid)]
                        (cond group-id (persistance/db-set-session-group! tx fork-id group-id)
-                             project-id (persistance/db-set-session-project! tx fork-id project-id)))
-                     (python-env/fork-session-defs! sid fork-id remap whole?))})
+                             project-id (persistance/db-set-session-project! tx fork-id project-id))
+                       (if (or (nil? runtime-id) (= runtime-id session-runtime/python-id))
+                         (python-env/fork-session-defs! sid fork-id remap whole?)
+                         (do (session-runtime/require-available! runtime-id)
+                             (let [format (session-runtime/snapshot (session-runtime/adapter {:runtime-id runtime-id}))]
+                               (when (contains? format "format_id")
+                                 (checkpoint/fork! sid fork-id remap whole? format)))))))})
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
             (catch Exception e
               (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e)))

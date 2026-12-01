@@ -13,7 +13,7 @@
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
-            [com.blockether.vis.internal.python.env :as env-python]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.perf :as perf]
@@ -299,42 +299,6 @@
            user-block (assoc :vis.handoff/kind :request)))]
       [])))
 
-(def ^:private PROGRESS_NOTE_RULES
-  "The progress-note rule. A one-shot `:cli` run has no reader for that prose, so its
-   prompt leaves this rule out."
-  "- Long step or changed plan -> one sentence for the user.\n")
-
-(def ^:private CORE_SYSTEM_PROMPT
-  "Cross-tool contract for an autonomous agent. `py3` is the only call. The text holds
-   only the rules that no call can state: a helper says its own contract in `doc(name)`,
-   and the runtime says its limits where the model reaches them."
-  (str
-    "`py3`, your only tool, runs Python in a sandbox. Names and variables stay across blocks and turns.\n"
-    "\n"
-    "## Decide\n"
-    "- Question, analysis or preview -> answer; change no files.\n"
-    "- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.\n"
-    "- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.\n"
-    "- `session[\"agent\"][\"interactive\"]` is False -> do not ask; state one assumption; skip and name a "
-    "destructive step.\n"
-    PROGRESS_NOTE_RULES
-    "\n"
-    "## Block\n"
-    "- Each block costs a model round trip -> do the independent reads, edits and checks of a step in one "
-    "block.\n"
-    "- Two or more independent commands or tool calls -> run them at the same time: "
-    "`a, b = gather(run(x), run(y))`.\n"
-    "- Read -> `show(path)` or `show(path, 40, 80)`, 1-based and inclusive. Change -> `edit(path, old, new)` or `edit(path, [(old, new), ...])`; it "
-    "writes only when each `old` occurs once. New file -> `Path.write_text`.\n"
-    "- Find -> `grep({\"query\": [...], \"paths\": [...]})` or `ls(path)`. Next page -> "
-    "`page = grep(spec)`, then `page = next(page, None)`. Unknown name -> `apropos(regex)`, then `doc(name)`.\n"
-    "- Same code a second time -> a named helper with a one-line docstring; `defs()` lists them.\n"
-    "- Print only what you need. Uncertain write -> read back; do not write again.\n"
-    "- Paths -> the prebound `Path` values `project_root_path` and each `python_name` in "
-    "`session[\"workspace\"][\"filesystem_roots\"]`; join with `/`. A `~` path in `session` is display text. "
-    "Temporary files -> `$TMPDIR`. Secrets stay out of answers, logs and files.\n"
-    "- The user asks, or `hint` shows -> `fold_session`. Facts in a fold gist stay known.\n"))
-
 (defn- config-system-prompt
   "Read the optional string-keyed `system-prompt` YAML setting.
    Returns an internal `{:text ... :is-replace ...}` map or nil."
@@ -391,18 +355,13 @@
                           (when proj-dir
                             (read-prompt-file (io/file proj-dir "APPEND_SYSTEM.md")))]))}))
 
-(defn- core-system-prompt
-  "The core rules. A non-interactive run gets them without the progress-note rules."
-  [interactive?]
-  (if interactive? CORE_SYSTEM_PROMPT (str/replace CORE_SYSTEM_PROMPT PROGRESS_NOTE_RULES "")))
-
 (defn- system-prompt-blocks
   "Send-order pieces of the system prompt: the base text, whether a user file or
    config replaced it, and the custom blocks appended after it.
    `build-system-prompt` joins them; the context breakdown attributes the base
    and the additions as separate rows. `:interactive? false` removes the
    progress-note rules from the core text."
-  [{:keys [system-prompt workspace-root interactive?] :or {interactive? true}}]
+  [{:keys [system-prompt workspace-root interactive? environment] :or {interactive? true}}]
   (binding [workspace/*workspace-root* (or workspace-root workspace/*workspace-root*)]
     (let [addendum (when (string? system-prompt) (extension/normalize-prompt-text system-prompt))
           cfg (config-system-prompt)
@@ -414,7 +373,7 @@
                    (when cfg-replace? (:text cfg))
                    (str "You are "
                         (if workspace-root (config/agent-name workspace-root) (config/agent-name))
-                        ". " (core-system-prompt interactive?)))
+                        ". " (runtime/session-core-section environment interactive?)))
           extras (into []
                        (comp (filter string?) (remove str/blank?))
                        (into [addendum cfg-prompt] (:appends files)))]
@@ -519,13 +478,15 @@
              added-body
              (when (seq added)
                (str "Added roots. Before any action in one (a file change, a command, browser "
-                    "automation), read its guidance file in `py3`; the read activates its rules:\n"
+                    "automation), read its guidance file in `" (:tool-name (runtime/session-descriptor environment))
+                    "`; the read activates its rules:\n"
                     (str/join "\n" (map guidance-row added))))
 
              nested-body
              (when (seq nested)
                (str "Extension projects of this session. Before you use their tools or act in one, "
-                    "read its guidance file in `py3`; the read activates its rules:\n"
+                    "read its guidance file in `" (:tool-name (runtime/session-descriptor environment))
+                    "`; the read activates its rules:\n"
                     (str/join "\n" (map guidance-row nested))))]
 
             {:content (prompt-block "project-instructions"
@@ -718,41 +679,10 @@
       {::parts (vec parts)})))
 
 (defn- sandbox-shims-prompt-block
-  "Name the Python boundary and the globals that the active shims publish, in three
-   lines. `doc(name)` gives each contract (`:shim/docs`), and the runtime says its own
-   limits at the call site. The process line is `env-python/PROCESS_SURFACE`, the same
-   text that `subprocess` raises: `ban` with the shell on, `off` with the shell off."
-  [active-extensions]
-  (let [shims
-        (try (extension/sandbox-shims) (catch Throwable _ nil))
-
-        shim-imports
-        (->> shims
-             (mapcat :shim/imports)
-             distinct
-             sort)
-
-        shim-globals
-        (->> shims
-             (mapcat :shim/globals)
-             distinct
-             sort)
-
-        shell?
-        (boolean (some (fn [ext]
-                         (some #(and (= 'shell (:ext.symbol/symbol %))
-                                     (extension/symbol-active? % nil))
-                               (extension/ext-symbols ext)))
-                       (or active-extensions [])))]
-
-    (prompt-block
-      "sandbox-shims"
-      (str "This is Vis Python, not project Python. Imports do not install packages. Use bound tools."
-           (when (seq shim-globals)
-             (str "\nPrebound globals (do not import): `" (str/join "`, `" shim-globals) "`."))
-           (when (seq shim-imports)
-             (str " Vis modules to import: `" (str/join "`, `" shim-imports) "`."))
-           "\n" (get env-python/PROCESS_SURFACE (if shell? "ban" "off"))))))
+  ([active-extensions] (sandbox-shims-prompt-block nil active-extensions))
+  ([environment active-extensions]
+   (prompt-block (if (runtime/python-session? environment) "sandbox-shims" "session-runtime")
+                 (runtime/session-prompt-section environment active-extensions))))
 
 (defn- turn-system-context-block
   "Turn-scoped system context that can be rebuilt/replaced as runtime
@@ -772,7 +702,7 @@
         (extensions-prompt-block environment active-extensions subagent?)
 
         shims
-        (sandbox-shims-prompt-block active-extensions)
+        (sandbox-shims-prompt-block environment active-extensions)
 
         scratch-warning
         (when-let [cache (:session/scratch-warning-cache environment)]
@@ -789,7 +719,8 @@
       {:content (prompt-block "turn-system-context" (str/join "\n\n" blocks))
        :parts (cond-> (vec (:parts extensions))
                 (util/non-blank-string? shims)
-                (conj {:label "Sandbox and Python runtime" :content shims})
+                (conj {:label (str "Sandbox and " (:display-name (runtime/session-descriptor environment)) " runtime")
+                       :content shims})
 
                 scratch-warning
                 (conj {:label "Session scratch warning" :content scratch-warning}))})))
@@ -836,7 +767,8 @@
     (throw (ex-info "assemble-stable-prompt-messages requires :active-extensions"
                     {:type :vis/missing-active-extensions})))
   (let [core-blocks
-        (system-prompt-blocks {:system-prompt system-prompt
+        (system-prompt-blocks {:environment environment
+                               :system-prompt system-prompt
                                :workspace-root (get-in environment [:workspace :root])
                                ;; A one-shot `:cli` run is not interactive (see `session.agents`).
                                :interactive? (not= :cli (:channel environment))})

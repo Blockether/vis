@@ -15,7 +15,6 @@
             [com.blockether.vis.internal.gateway.resources :as resources]
             [com.blockether.vis.internal.foundation.shell-log :as shell-log]
             [com.blockether.vis.internal.loop.environment :as loop-env]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.persistance.core :as persistance]
@@ -23,6 +22,7 @@
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.readiness :as readiness]
             [com.blockether.vis.internal.session.titling :as titling]
+            [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.workspace.core :as workspace]))
 
 (def ^:dynamic *local-host-environment*
@@ -91,7 +91,7 @@
                            str)
       :title title
       :workspace-id (:workspace/id env)
-      :runtime-id runtime-id
+      :runtime-id (:runtime-id env)
       :origin origin})))
 
 (defn session-record
@@ -455,7 +455,7 @@
                        :db-info (:db-info environment)
                        :session-soul-id (:session-id environment)}]
 
-              (python-exec/execute-code environment code))]
+              (guest/run-block! environment code nil))]
 
         {:result (or (transcript/block-text outcome) "") :error? (boolean (:error outcome))}))))
 

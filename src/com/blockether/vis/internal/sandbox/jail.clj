@@ -392,13 +392,31 @@
      :inbound (inbound-ports (cons loopback-port (:inbound-ports policy)))
      :keychain? (boolean keychain?)}))
 
-(defn python-worker-policy
-  "Add host-owned worker state, boot files and its exact control socket to a
-   session policy. The socket's private directory is readable, so a jail that
-   binds paths shows a socket outside the temp directories (#423). When present,
-   the session-attributed compatibility proxy replaces the shared authenticated
-   endpoint for stacks that omit proxy auth."
-  [base run-directory control-socket boot-read-paths]
+(defn- worker-path
+  [value]
+  (when (string? value)
+    (let [file (File. ^String value)]
+      (when (.isAbsolute file) (.getCanonicalPath file)))))
+
+(defn runtime-worker-policy
+  "Check worker manifest requests against the host allocation and verified boot
+   files. Apply only host paths and host policy; the manifest grants nothing."
+  [base manifest authority]
+  (let [requested (:boot-read-paths manifest)
+        verified (into {} (map (juxt worker-path identity)) (:boot-read-paths authority))
+        run-directory (:run-directory authority)
+        control-socket (:control-socket authority)
+        run-path (worker-path run-directory)
+        socket-path (worker-path control-socket)]
+    (when-not (and (= #{:run-directory :control-socket :boot-read-paths} (set (keys manifest)))
+                   (vector? requested)
+                   run-path socket-path
+                   (not (contains? verified nil))
+                   (= run-path (worker-path (:run-directory manifest)))
+                   (= socket-path (worker-path (:control-socket manifest)))
+                   (every? #(contains? verified (worker-path %)) requested))
+      (throw (ex-info "Runtime worker manifest exceeds host authority" {:type ::worker-policy-refused})))
+    (let [boot-read-paths (map #(get verified (worker-path %)) requested)]
   (cond-> base
     (and base (not (:disabled? base)))
     (-> (update :allow-read-write #(vec (conj (or % []) (str run-directory))))
@@ -412,7 +430,7 @@
                :all-proxy-http? true))
 
     (and base (not (:disabled? base)) (:worker-proxy-port base))
-    (assoc :proxy-port (:worker-proxy-port base))))
+    (assoc :proxy-port (:worker-proxy-port base))))))
 
 (def ^:private keychain-denial-markers
   "How the macOS Security framework reports a lookup it could not complete. The

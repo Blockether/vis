@@ -8,6 +8,8 @@
             [com.blockether.vis.internal.context.agents :as agents]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.runtime.python-surface :as python-surface]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -521,7 +523,7 @@
 
         (doseq [ch [:web nil]]
           (expect (= text (text-for ch)) (str ch)))
-        (expect (= cli (str/replace text (var-get #'prompt/PROGRESS_NOTE_RULES) "")))
+        (expect (= cli (str/replace text (var-get #'python-surface/PROGRESS_NOTE_RULES) "")))
         (doseq [rule ["Before a long step" "write one sentence for the user"]]
           (expect (not (str/includes? cli rule)) rule)))))
 
@@ -539,8 +541,7 @@
              ;; and Pi passed as many tasks with a 2,313 character prompt. The state machine left,
              ;; `show` and `edit` took the file idioms, and the budget fell to 1800.
              (it "keeps the core prompt under its fixed size budget"
-                 (let [text (var-get (ns-resolve 'com.blockether.vis.internal.context.prompt
-                                                 'CORE_SYSTEM_PROMPT))]
+                 (let [text (python-surface/core-section true)]
                    (expect (< (count text) 1800))))
              (it "pushes every REGISTERED shim's names, and its prose nowhere"
                  ;; The registry itself, not a fixture: the model gets exactly these names. The
@@ -692,7 +693,7 @@
 
               (expect (str/includes?
                         text
-                        (str "- " (.getPath project) "/AGENTS.md")))
+                        (str "- " (paths/abbreviate-home (str (.getPath project) "/AGENTS.md")))))
               (expect (not (str/includes? text "REPO-A-RULE"))))))))
   (it "falls back to CLAUDE.md when primary AGENTS.md is absent"
       (with-redefs [agents/primary-instructions

@@ -31,7 +31,7 @@
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.errors :as loop-errors]
             [com.blockether.vis.internal.perf :as perf]
-            [com.blockether.vis.internal.loop.python-exec :as python-exec]
+            [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.loop.router :as loop-router]
             [com.blockether.vis.internal.loop.transcript :as transcript]
             [com.blockether.vis.internal.paths :as paths]
@@ -42,6 +42,7 @@
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.model :as session-model]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
             [taoensso.nippy :as nippy]
@@ -245,8 +246,10 @@
                    (when src (render/parse-block-display src))]
 
                (cond-> {:expr src :block-lang (:lang b) :render-segments segments}
-                 (str/blank? src)
-                 (assoc :vis/preflight-error "py3 requires non-blank code.")
+                 (or (:vis/preflight-error b) (str/blank? src))
+                 (assoc :vis/preflight-error
+                   (or (:vis/preflight-error b)
+                       (str (or (:vis/tool-name b) "py3") " requires non-blank code.")))
 
                  ;; Carry the originating tool-call identity onto the
                  ;; entry so it survives into the executed form / envelope
@@ -801,7 +804,11 @@
           ;; a typed routing-trace event so the UI shows what the heal cost
           ;; instead of silence.
           empty-reply-resend-events (atom [])
-          provider-tools (transcript/model-facing-tools)
+          _ (when-not (runtime/python-session? environment)
+              (runtime/context environment)
+              (when-not (runtime/enterable? environment)
+                (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)}))))
+          provider-tools (transcript/model-facing-tools environment)
           ask-opts
           (rt/with-default-ask-code-idle-timeout
             (cond-> {;; ONE tool on the wire: the model takes every action
@@ -1058,15 +1065,18 @@
           _ (when (and assistant-prose on-chunk)
               (on-chunk
                 {:phase :assistant-prose :iteration iteration-position :text assistant-prose}))
-          ;; The ONE advertised tool is `py3`, so a tool call IS a
-          ;; Python block: its `code` argument is the program, verbatim.
+          runtime-tool (runtime/session-provider-tool environment)
+          source-param (or (:source-param runtime-tool) "code")
+          block-language (:language (runtime/session-descriptor environment))
           blocks (if answer-md
                    []
                    (mapv (fn [tc]
-                           {:lang "python"
-                            :source (or (get (:input tc) "code") "")
-                            :svar/tool-call-id (:id tc)
-                            :vis/tool-name (:name tc)})
+                           (cond-> {:lang block-language
+                                    :source (or (get (:input tc) source-param) "")
+                                    :svar/tool-call-id (:id tc)
+                                    :vis/tool-name (:name tc)}
+                             (not= (:name runtime-tool) (:name tc))
+                             (assoc :vis/preflight-error (str "Use the session tool " (:name runtime-tool) "."))))
                          tool-calls))
           preflight-start-ns (System/nanoTime)
           ;; No tool call is not malformed Python: let the bounded empty-reply path handle it.
@@ -1154,9 +1164,7 @@
                                              :op :vis/guard}
                             :else
                             (if-let [err (perf/timed :exec/literal-guard
-                                                     (python-exec/literal-code-block-error
-                                                       (env/python-context environment)
-                                                       expr))]
+                                                     (runtime/check-source (runtime/adapter environment) environment expr))]
                               {:error (loop-errors/op-error err {:code expr :phase :vis/guard})
                                :duration-ms 0
                                :op :vis/guard}
@@ -1198,12 +1206,7 @@
                                                                                  iteration-position
                                                                                  :position idx}
                                                                                 notice)))))]
-                                        (if tool-event-fn
-                                          (python-exec/execute-code activity-env
-                                                                    expr
-                                                                    :tool-event-fn
-                                                                    tool-event-fn)
-                                          (python-exec/execute-code activity-env expr)))]
+                                        (guest/run-block! activity-env expr (when tool-event-fn {:tool-event-fn tool-event-fn})))]
 
                                 (log-stage! :code-result
                                             iteration
@@ -1322,6 +1325,10 @@
                              ;; can disclose the diff and the model can
                              ;; correct itself if the repair was wrong.
                              :repaired-source (:repaired-source execution)}
+                      ;; Keep the runtime's display format separate from replayable source.
+                      (not (runtime/python-session? environment))
+                      (assoc :display-code (runtime/format-source (runtime/adapter environment) code))
+
                       ;; Render metadata is optional; `:code` remains the canonical source.
                       (seq segments)
                       (assoc :render-segments segments)
@@ -2372,9 +2379,13 @@
         ;; rebuilds the same prefix, never from a copy of the parent's turns.
         stable-prompt-messages-for
         (fn [session-context]
-          (let [subagent? (some? (agents/info (:db-info environment) (:session-id environment)))]
-            ;; Only a child runs the prompts that are for a subagent.
-            (or (when subagent?
+          (let [db (:db-info environment)
+                child (agents/info db (:session-id environment))
+                parent-id (or (:parent_id child) (:leader_id child))
+                parent-runtime (some->> parent-id (persistance/db-get-session db) :runtime-id)]
+            ;; A prefix that names a different runtime cannot be sent with this guest's tool.
+            (or (when (and child (= (or (:runtime-id environment) runtime/python-id)
+                                    (or parent-runtime runtime/python-id)))
                   (agents/stable-prefix environment
                                         session-context
                                         (prompt/subagent-extensions-message environment
@@ -2383,7 +2394,7 @@
                                                         {:system-prompt system-prompt
                                                          :active-extensions active-exts
                                                          :session-context session-context
-                                                         :subagent? subagent?}))))
+                                                         :subagent? (some? child)}))))
 
         stable-prompt-messages
         (stable-prompt-messages-for static-context-str)

@@ -1,20 +1,61 @@
 (ns com.blockether.vis.internal.session.runtime
-  "The session runtime catalog. The gateway offers only the bundled Python runtime."
-  (:require [com.blockether.vis-python-runtime :as python]))
+  "Session runtime adapters and the boot catalog. An environment pins its adapter."
+  (:require [com.blockether.vis.internal.runtime.python-surface :as python]))
 
-(def python-id "python")
+(def python-id (:id python/descriptor))
+
+(ns-unmap *ns* 'Runtime)
+
+(defprotocol Runtime
+  (descriptor [adapter] "Public description of the installed runtime.")
+  (install! [adapter artifact] "Verify and prepare a first-party artifact before use.")
+  (start! [adapter request] "Start a guest using host-owned resources.")
+  (probe [adapter environment] "Check whether the session guest is enterable without starting it.")
+  (close! [adapter environment] "Release the guest without building it.")
+  (bind-tools! [adapter context bindings removals] "Refresh the enabled host capabilities.")
+  (bind-data! [adapter context name value] "Bind one host value.")
+  (eval-block! [adapter environment source options] "Execute one block and return a block result.")
+  (cancel! [adapter context stop-awaited?] "Cancel the active guest block.")
+  (check-source [adapter environment source] "Return nil or a source validation error.")
+  (format-source [adapter source] "Format source for display without changing stored source.")
+  (snapshot [adapter] "Return the checkpoint format or an explicit ephemeral reason.")
+  (capture [adapter context] "Capture native helper source, a complete inventory and opaque values.")
+  (restore! [adapter context sid] "Restore one committed checkpoint.")
+  (core-section [adapter interactive?] "System rules for the runtime.")
+  (prompt-section [adapter active-extensions] "Runtime capability text for this turn.")
+  (provider-tool [adapter] "Provider tool schema, including the block source argument."))
+
+(def ^:dynamic *adapters*
+  "Process boot catalog. Only the engine supplies adapters; package data cannot register code."
+  (atom {}))
+
+(defn register!
+  "Add a verified adapter to the boot catalog. An installed binding cannot be replaced."
+  [adapter]
+  (let [{:keys [id tool-name persistence available]} (descriptor adapter)
+        capability (snapshot adapter)]
+    (when-not (and (string? id) (re-matches #"[a-z][a-z0-9-]*" id)
+                   available (string? tool-name) (= tool-name (:name (provider-tool adapter)))
+                   (case persistence
+                     "persistent" (and (= id (get capability "runtime_id"))
+                                       (string? (get capability "format_id"))
+                                       (pos-int? (get capability "format_version")))
+                     "ephemeral" (some? (:reason capability))
+                     false))
+      (throw (ex-info "Invalid runtime adapter" {:runtime-id id})))
+    (swap! *adapters* (fn [adapters]
+                        (when-let [existing (get adapters id)]
+                          (when-not (identical? existing adapter)
+                            (throw (ex-info "Runtime is already registered" {:runtime-id id}))))
+                        (assoc adapters id adapter)))
+    adapter))
 
 (defn descriptors
   "Public descriptors for the runtimes this gateway knows about."
   []
-  [{:id python-id
-    :display-name "Python"
-    :language "python"
-    :version python/version
-    :guest-protocol 1
-    :tool-name "py3"
-    :persistence "persistent"
-    :available true}])
+  (->> (into {python-id python/descriptor}
+             (map (fn [[id adapter]] [id (descriptor adapter)])) @*adapters*)
+       vals (sort-by :id) vec))
 
 (defn require-available!
   "Refuse a runtime ID that cannot start a session."
@@ -26,3 +67,34 @@
           (not (:available runtime))
           (throw (ex-info (str "Session runtime is not available: " (pr-str id))
                           {:status 400 :type :runtime-unavailable :runtime-id id})))))
+
+(defn adapter
+  "Return the adapter pinned by the environment, or the default in a bare test environment."
+  [environment]
+  (or (:runtime/adapter environment) (get @*adapters* (or (:runtime-id environment) python-id))))
+
+(defn python-session? [environment]
+  (= python-id (or (:runtime-id environment) python-id)))
+
+(defn session-descriptor [environment]
+  (if-let [runtime (adapter environment)] (descriptor runtime) python/descriptor))
+
+(defn session-provider-tool [environment]
+  (if-let [runtime (adapter environment)] (provider-tool runtime) (python/provider-tool)))
+
+(defn session-core-section [environment interactive?]
+  (if-let [runtime (adapter environment)] (core-section runtime interactive?) (python/core-section interactive?)))
+
+(defn session-prompt-section [environment extensions]
+  (if-let [runtime (adapter environment)] (prompt-section runtime extensions) (python/sandbox-section extensions)))
+
+(defn context-if-built [environment]
+  (let [guest (:runtime/guest environment)]
+    (when (and guest (realized? guest)) @guest)))
+
+(defn context [environment]
+  (some-> (:runtime/guest environment) deref))
+
+(defn enterable? [environment]
+  (and (not (some-> (:runtime/retired? environment) deref))
+       (probe (adapter environment) environment)))

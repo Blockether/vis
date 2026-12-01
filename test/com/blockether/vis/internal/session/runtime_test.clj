@@ -1,0 +1,150 @@
+(ns com.blockether.vis.internal.session.runtime-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.svar.core :as svar]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.context.prompt :as prompt]
+            [com.blockether.vis.internal.loop.environment :as loop-env]
+            [com.blockether.vis.internal.loop.turn :as turn]
+            [com.blockether.vis.internal.runtime.activation :as activation]
+            [com.blockether.vis.internal.runtime.execution :as guest]
+            [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
+            [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.util :as util]
+            [lazytest.core :refer [defdescribe expect it]]))
+
+(def format-id {"runtime_id" "fake" "format_id" "vis-fake" "format_version" 1})
+
+(def fake
+  ;; Deliberately not a Python parser. The two forms store helper source and
+  ;; values separately, then the third form expands a helper with that value.
+  (reify runtime/Runtime
+    (descriptor [_]
+      {:id "fake" :display-name "Fake" :language "fake" :version "1.0.0"
+       :guest-protocol 1 :tool-name "fake_block" :persistence "persistent" :available true})
+    (install! [_ artifact] artifact)
+    (start! [_ _] (atom {:helpers {} :values {}}))
+    (probe [_ environment] (not (:closed? (some-> (runtime/context-if-built environment) deref))))
+    (close! [_ environment]
+      (when-let [context (runtime/context-if-built environment)] (swap! context assoc :closed? true)))
+    (bind-tools! [_ context bindings removals]
+      (swap! context update :tools (fn [tools] (into (apply dissoc tools removals)
+                                                    (map (juxt :sym :val)) bindings))))
+    (bind-data! [_ context sym value] (swap! context assoc-in [:data sym] value))
+    (eval-block! [_ environment source _]
+      (let [context (runtime/context environment)
+            [operation key value] (str/split source #" " 3)]
+        (merge {:duration-ms 0 :stdout "" :lru {}}
+               (case operation
+                 "def" (do (swap! context assoc-in [:helpers key] value) {})
+                 "set" (do (swap! context assoc-in [:values key] value) {})
+                 "emit" {:stdout (str (get-in @context [:helpers key]) " "
+                                      (get-in @context [:values value]))}
+                 {:error {:message "Invalid fake form"}}))))
+    (cancel! [_ context _] (swap! context assoc :cancelled? true))
+    (check-source [_ _ source] (when (str/blank? source) "Missing fake form"))
+    (format-source [_ source] (str/trim source))
+    (snapshot [_] format-id)
+    (capture [_ context]
+      (let [{:keys [helpers values]} @context]
+        {:source-file "helpers.fake"
+         :source (str/join "\n" (map (fn [[k v]] (str "def " k " " v)) (sort helpers)))
+         :values (update-vals values util/utf8)
+         :inventory (merge (zipmap (keys helpers) (repeat "helper"))
+                           (zipmap (keys values) (repeat "value")))}))
+    (restore! [_ context sid]
+      (when-let [{:keys [source values]} (checkpoint/read-state sid format-id "helpers.fake")]
+        (swap! context assoc
+          :helpers (into {} (keep #(when-let [[_ name body] (re-matches #"def ([^ ]+) (.*)" %)] [name body]))
+                         (str/split-lines source))
+          :values (update-vals values #(String. ^bytes % java.nio.charset.StandardCharsets/UTF_8)))))
+    (core-section [_ _] "Use the Fake rules.")
+    (prompt-section [_ _] "Use a Fake form, not Python.")
+    (provider-tool [_]
+      {:name "fake_block" :description "Run a Fake form." :source-param "source"
+       :schema {:type "object" :properties {"source" {:type "string"}} :required ["source"]}})))
+
+(defn- router []
+  (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                     :models [{:name "model"}]}]))
+
+(defdescribe runtime-adapter-test
+  (it "registers one immutable adapter and validates the wire catalog"
+      (binding [runtime/*adapters* (atom {"python" python/adapter})]
+        (expect (= ["python"] (mapv :id (runtime/descriptors))))
+        (runtime/register! fake)
+        (expect (= ["fake" "python"] (mapv :id (runtime/descriptors))))
+        (expect (document/valid-json? "gateway" "runtime_list"
+                                     (wire/->wire {:runtimes (runtime/descriptors)})))
+        (expect (identical? fake (runtime/adapter {:runtime-id "fake"})))
+        (expect (= "echo" (runtime/format-source fake " echo ")))))
+  (it "runs a Fake turn with its own source parameter, then restores its committed files"
+      (binding [runtime/*adapters* (atom {"python" python/adapter})]
+        (runtime/register! fake)
+        (let [environment (loop-env/create-environment (router) {:db :memory :runtime-id "fake"})
+              sid (:session-id environment)
+              requests (atom [])
+              forms ["def say hello" "set name Vis" "emit say name"]]
+          (try
+            (let [result (with-redefs [svar/ask-code! (fn [_ opts]
+                                                       (let [n (count (swap! requests conj opts))]
+                                                         (if-let [source (get forms (dec n))]
+                                                           {:stop-reason :tool-calls
+                                                            :tool-calls [{:id (str "call-" n) :name "fake_block"
+                                                                          :input {:source source}}]}
+                                                           {:stop-reason :end :content "Done"})))]
+                           (turn/run-turn! environment "Use your guest" {}))
+                  first-req (first @requests)
+                  text (prompt/stable-prompt-text (:messages first-req))
+                  [_ rev] (checkpoint/read-live sid identity)
+                  manifest (checkpoint/read-manifest sid rev format-id)
+                  dir (checkpoint/revision-dir sid rev)]
+              (expect (= {:answer "Done"} (:answer result)))
+              (expect (= ["fake_block"] (mapv :name (:tools first-req))))
+              (expect (= ["source"] (get-in first-req [:tools 0 :schema :required])))
+              (expect (str/includes? text "Use a Fake form, not Python."))
+              (expect (not (str/includes? text "`py3`, your only tool")))
+              (expect (str/includes? (pr-str (:messages (last @requests))) "hello Vis"))
+              (expect (= "fake" (:runtime-id environment)))
+              (expect (= format-id (select-keys manifest (keys format-id))))
+              (expect (= "def say hello" (slurp (io/file dir "helpers.fake"))))
+              (expect (= {"say" "helper" "name" "value"} (get manifest "inventory")))
+              (expect (= 3 (get-in manifest ["values" "name" "size"])))
+              (let [fork (random-uuid)
+                    fork-turn (random-uuid)
+                    context (runtime/start! fake {})
+                    reopened (assoc environment :session-id fork :runtime/guest (delay context))]
+                (try
+                  (expect (checkpoint/fork! sid fork [[(:session-turn-id result) fork-turn]] true format-id))
+                  (runtime/restore! fake context fork)
+                  (expect (= "hello Vis" (:stdout (guest/run-block! reopened "emit say name" nil))))
+                  (let [first (checkpoint/begin-snapshot! fork "run" "guest")
+                        later (checkpoint/begin-snapshot! fork "run" "guest")
+                        publish #(checkpoint/publish! fork fork-turn "guest" %1 %2 %3 (constantly true)
+                                                       (fn [_] (throw (AssertionError. "Must not capture")))
+                                                       (fn [] nil))]
+                    (expect (= :unavailable (:status (publish first (fn [f] (f)) true))))
+                    (expect (= :refused (:status (publish later (fn [f] (f)) false))))
+                    (expect (= rev (second (checkpoint/read-live fork identity)))))
+                  (finally (checkpoint/delete-tree! (checkpoint/snapshot-dir fork))))))
+            (finally
+              (loop-env/dispose-environment! environment)
+              (checkpoint/delete-tree! (checkpoint/snapshot-dir sid))))))))
+
+(defdescribe runtime-activation-test
+  (it "does not activate changed package bytes or a package without a compiled adapter"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-runtime-catalog-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            archive (io/file dir "babashka.tar.gz")
+            catalog (io/file dir "catalog")
+            failure #(try (activation/activate! dir {})
+                          (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+        (try
+          (spit archive "package bytes")
+          (spit catalog (str "babashka " (util/sha256-hex "different bytes") "\n"))
+          (expect (= "Selected runtime package digest does not match" (failure)))
+          (spit catalog (str "babashka " (util/sha256-hex "package bytes") "\n"))
+          (expect (= "This build has no adapter for the selected runtime" (failure)))
+          (finally (checkpoint/delete-tree! dir))))))

@@ -97,16 +97,16 @@
                                                :inbound-ports [5273 "4200" 5273 nil "junk" 0
                                                                70000]}))))
       (expect (= [] (:inbound (pj/runtime-policy {})))))
-  (it "a Python worker keeps session policy and adds only its bootstrap doors"
-      (let [policy (pj/python-worker-policy {:roots-fn (constantly ["/ws"])
+  (it "a runtime worker keeps session policy and adds only its verified boot paths"
+      (let [manifest {:run-directory "/run" :control-socket "/run/control.sock"
+                      :boot-read-paths ["/java" "/classpath"]}
+            policy (pj/runtime-worker-policy {:roots-fn (constantly ["/ws"])
                                              :net-enabled? true
                                              :proxy-port 4321
                                              :worker-proxy-port 4322
                                              :proxy-token "sess"
                                              :keychain? true}
-                                            "/run"
-                                            "/run/control.sock"
-                                            ["/java" "/classpath"])]
+                                            manifest manifest)]
         (expect (= ["/run"] (:allow-read-write policy)))
         (expect (= ["/java" "/classpath" "/run"] (:allow-read policy)))
         (expect (= ["/run/control.sock"] (:unix-connect policy)))
@@ -115,7 +115,18 @@
                    (select-keys (pj/proxy-env policy) ["all_proxy" "ALL_PROXY"])))
         (expect (= {:proxy 4322} (:network (pj/runtime-policy policy))))
         (expect (= "sess" (:proxy-token policy)))
-        (expect (true? (:keychain? policy))))))
+        (expect (true? (:keychain? policy)))))
+  (it "refuses worker paths and authority that the host did not allocate"
+      (let [host {:run-directory "/run" :control-socket "/run/control.sock"
+                  :boot-read-paths ["/java" "/classpath"]}]
+        (doseq [manifest [(assoc host :allow-read-write ["/private"])
+                          (assoc host :run-directory "/private")
+                          (assoc host :control-socket "/run/other.sock")
+                          (update host :boot-read-paths conj "/java/../private")
+                          (assoc host :boot-read-paths ["relative"])]]
+          (expect (= ::pj/worker-policy-refused
+                     (try (pj/runtime-worker-policy {} manifest host)
+                          (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))
 
 (defn- run-process
   [argv dir policy]
@@ -795,12 +806,13 @@
             ;; every managed child is handed the expanded paths and the rules. Only a jail
             ;; that binds paths gets the glob expanded, at spawn (#396).
             (with-redefs [security-policy/os-binds-deny-paths? (constantly true)]
-              (doseq [child [policy (pj/python-worker-policy policy "/run" "/run/control.sock" [])]]
+              (let [host {:run-directory "/run" :control-socket "/run/control.sock" :boot-read-paths []}]
+                (doseq [child [policy (pj/runtime-worker-policy policy host host)]]
                 (let [sent (:deny-read (:policy (spawn-options child)))]
                   (expect (every? (set sent) denied))
                   ;; #263: the rule travels as written too. Expanding it names only the
                   ;; files that existed when the snapshot was built.
-                  (expect (some #(str/includes? % "**/.env") sent)))))
+                  (expect (some #(str/includes? % "**/.env") sent))))))
             ;; and a host that can enforce stops the child itself
             (when (sandbox-applicable?)
               (let [read-file

@@ -72,6 +72,7 @@
     [com.blockether.vis.internal.gateway.stdio :as stdio]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
     [com.blockether.vis.internal.config.toggles :as toggles]
@@ -2454,6 +2455,7 @@
    (when @instance/server-state
      (throw (ex-info "gateway already running" {:type :gateway/already-running})))
    ;; A stop drains this process. A new start in the same process must run turns.
+   (runtime-activation/activate-boot-catalog!)
    (state/end-drain!)
    (wiring/install!)
    (python-extensions/install-host-exchange! (host-exchange serving-handler))
