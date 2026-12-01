@@ -15,6 +15,7 @@ export const extensionPath = (item) =>
 const officialExtensions = [
   { repository: 'blockether/spel', subdirectory: 'extensions/vis-spel', name: 'vis-spel' },
   { repository: 'blockether/vis-decisions', subdirectory: '', name: 'vis-decisions' },
+  { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
   {
     repository: 'blockether/vis-lang-clojure',
     subdirectory: 'extension',

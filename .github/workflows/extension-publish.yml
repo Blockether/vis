@@ -119,6 +119,7 @@ jobs:
           Blockether/vis-music - -
           Blockether/vis-podcaster - -
           Blockether/vis-reel - -
+          Blockether/vis-everystate - -
           Blockether/spel extensions/vis-spel vis-spel/v
           FIRST_PARTY
           fi
