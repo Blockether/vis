@@ -2651,10 +2651,10 @@
                          {:resumed resumed :queued queued :sessions sessions}])))
           (catch Throwable t
             (tel/log! :warn ["gateway: queued-turn restore failed" (ex-message t)])))
-     ;; A Council entry that a rate limit held waits in the database, not in a registry.
-     (try (state/restore-held-wakes!)
+     ;; Unbound Council wakes and rate-limit holds wait in the database.
+     (try (state/restore-council-wakes!)
           (catch Throwable t
-            (tel/log! :warn ["gateway: held Council wake restore failed" (ex-message t)])))
+            (tel/log! :warn ["gateway: Council wake restore failed" (ex-message t)])))
      ;; A task with after can wait for a task that ended while no gateway ran.
      (try (state/settle-waiting-children!)
           (catch Throwable t

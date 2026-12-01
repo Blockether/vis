@@ -232,6 +232,14 @@
                              :error (:error (ex-data e))
                              :message (ex-message e)}})))))
 
+(defn dispatch-wake!
+  "Send an idle ping to the runtime. If it refuses the wake, keep the entry in its thread."
+  [db sid {:keys [entry_id author_session_id reply_to reply_required] :as entry}]
+  (when-not (and (not (and reply_to (agents/attempt-cancelled? (agents/info db sid))))
+                 (agents/wake-allowed? db author_session_id sid)
+                 (wake-recipient! db sid entry))
+    (ps/db-council-skip-wake! db entry_id sid reply_required)))
+
 (defn publish!
   "Publish atomically, ignoring continuation titles before validation and idempotency checks.
    No-ping thread replies answer the latest request addressed to their author."
@@ -338,7 +346,10 @@
             (when-let [[kind message] (agents/follow-up-refusal db session-id id)]
               (fail! kind message))))
         (root! db gid thread)
-        (let [inserted
+        (let [recipient
+              (fn [id] [id (or (get-in fleet [id :activation-id]) "council-dispatch")])
+
+              inserted
               (ps/db-council-insert!
                 db
                 (cond-> {:group_id gid
@@ -364,10 +375,8 @@
 
                   true
                   (assoc :source_ref (ps/db-council-source db session-id source-ref)))
-                (mapv (fn [id]
-                        [id (or (get-in fleet [id :activation-id]) "council-wake")])
-                      targets)
-                (and thread (not reply-to) (not required?) (= [] selector)))
+                (mapv recipient targets)
+                (when (and thread (not reply-to) (not required?) (= [] selector)) recipient))
 
               entry
               (replay! fingerprint inserted)]
@@ -384,12 +393,7 @@
                       (swap! input-state assoc
                         :delivery
                         {:db db :sid id :activation (:activation-id active)}))))
-                ;; An explicit ping resumes an idle peer of this group; a managed
-                ;; session keeps its team rule.
-                (when-not (and (not (and (:reply_to entry) (agents/attempt-cancelled? (agents/info db id))))
-                               (agents/wake-allowed? db session-id id)
-                               (wake-recipient! db id entry))
-                  (when required? (ps/db-council-unavailable! db id (:entry_id entry)))))))
+                (dispatch-wake! db id entry))))
           (if required? (ps/db-council-get db (:entry_id entry)) entry))))))
 
 (defn wake!

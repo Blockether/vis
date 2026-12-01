@@ -7228,6 +7228,14 @@
                            {:error (:error result)})))
          result)))))
 
+(defn dispatch-council-wake!
+  "Start an unbound idle ping once, even if a publisher and startup both found it."
+  [db sid entry]
+  (locking agent-lock
+    (if (persistance/db-council-wake-pending? db (:entry_id entry) sid)
+      (council-wake! db sid entry)
+      {:already-dispatched? true})))
+
 (defn- wake-held!
   "Give the held Council `entries` of `sid` to the wake path in one call, oldest first.
    One turn takes them all: it starts with them, or they join the running turn. While a
@@ -7277,6 +7285,16 @@
     (doseq [[sid rows] (group-by :session-id held)]
       (wake-held! db sid (mapv :entry rows)))
     (count held)))
+
+(defn restore-council-wakes!
+  "Restore idle Council dispatches that the old gateway left before binding a turn."
+  []
+  (restore-held-wakes!)
+  (when (council/enabled?)
+    (let [db (lp/db-info)]
+      (doseq [{:keys [entry_id recipient_sid]} (persistance/db-council-wakes db)]
+        (when-let [entry (persistance/db-council-get db entry_id)]
+          (council/dispatch-wake! db recipient_sid entry))))))
 
 (defn- parked-turn-ids
   "The ids of the parked gateway turns in `db` that a start can still resume."

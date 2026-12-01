@@ -8717,17 +8717,17 @@
 
 (defn db-council-insert!
   "Entry, inferred reply and frozen recipients commit together; replays recheck inside the writer."
-  [db row recipients infer-reply?]
+  [db row recipients inferred-recipient]
   (sqlite-write-tx!
     db
     (fn [tx]
       (if-let [replay (db-council-replay tx (:author_sid row) (:idempotency_key row))]
         replay
-        (let [implicit (when infer-reply? (council-thread-request tx row))
+        (let [implicit (when inferred-recipient (council-thread-request tx row))
               row (cond-> row
                     implicit
                     (assoc :reply_to (:id implicit)))
-              recipients (if implicit [[(:author_sid implicit) "council-wake"]] recipients)
+              recipients (if implicit [(inferred-recipient (:author_sid implicit))] recipients)
               reply-to (:reply_to row)
               recipient (when reply-to
                           (query-one! tx
@@ -8775,7 +8775,7 @@
                                 {:update :council_ping
                                  :set {:activation_id activation}
                                  :where [:and [:= :entry_id entry-id] [:= :recipient_sid sid]
-                                         [:in :activation_id ["council-wake" "council-held"]]]}))))
+                                         [:in :activation_id ["council-dispatch" "council-wake" "council-held"]]]}))))
 
 (defn db-council-hold!
   "Mark the idle ping of `entry-id` to `sid` as held (`held?`), or take the mark away.
@@ -8788,8 +8788,9 @@
                                 {:update :council_ping
                                  :set {:activation_id (if held? "council-held" "council-wake")}
                                  :where [:and [:= :entry_id entry-id] [:= :recipient_sid sid]
-                                         [:= :activation_id
-                                          (if held? "council-wake" "council-held")]]}))))
+                                         (if held?
+                                            [:in :activation_id ["council-dispatch" "council-wake"]]
+                                            [:= :activation_id "council-held"])]}))))
 
 (defn db-council-held
   "The idle pings that a rate limit holds, oldest first: `{:session-id sid :entry entry}`."
@@ -8801,6 +8802,35 @@
                  :from [:council_ping]
                  :where [:and [:= :activation_id "council-held"] [:= :state "pending"]]
                  :order-by [:entry_id]})))
+
+(def ^:private council-dispatch
+  [:and [:= :activation_id "council-dispatch"] [:= :state "pending"]])
+
+(defn db-council-wakes
+  "List the idle pings that still need dispatch, oldest first."
+  [db]
+  (query! db {:select [:entry_id :recipient_sid]
+              :from [:council_ping]
+              :where council-dispatch
+              :order-by [:entry_id :recipient_sid]}))
+
+(defn db-council-wake-pending?
+  [db entry-id sid]
+  (boolean (query-one! db {:select [:entry_id]
+                           :from [:council_ping]
+                           :where (conj council-dispatch [:= :entry_id entry-id]
+                                        [:= :recipient_sid sid])})))
+
+(defn db-council-skip-wake!
+  "Remove the dispatch mark when the session cannot start. A reply still appears in its thread."
+  [db entry-id sid required?]
+  (sqlite-write-tx! db
+                    (fn [tx]
+                      (execute! tx {:update :council_ping
+                                    :set (cond-> {:activation_id "council-wake"}
+                                           required? (assoc :state "unavailable"))
+                                    :where (conj council-dispatch [:= :entry_id entry-id]
+                                                 [:= :recipient_sid sid])}))))
 
 (defn db-council-page
   "Keyset pages. A thread uses a root PK seek and an indexed continuation seek, never a group scan."

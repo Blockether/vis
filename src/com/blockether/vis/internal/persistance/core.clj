@@ -239,7 +239,7 @@
   (db-council-source [db-info sid source])
   (db-council-get [db-info id])
   (db-council-replay [db-info sid key])
-  (db-council-insert! [db-info row recipients infer-reply?])
+  (db-council-insert! [db-info row recipients inferred-recipient])
   (db-council-bind-wake! [db-info entry-id sid activation])
   (db-council-hold! [db-info entry-id sid held?])
   (db-council-held [db-info])
@@ -253,6 +253,12 @@
   (db-activity-apply! [db-info sid aid event])
   (db-activity-settle! [db-info aid outcome summary selection])
   (db-activity-page [db-info sid aid opts]))
+
+(defprotocol CouncilWakeStore
+  "Durable Council wake operations. A separate protocol keeps `Store` within the JVM method limit."
+  (db-council-wakes [db-info])
+  (db-council-wake-pending? [db-info entry-id sid])
+  (db-council-skip-wake! [db-info entry-id sid required?]))
 
 (defprotocol AutomationStore
   "Automation operations of a persistence backend, with the `Store` dispatch. They
@@ -359,15 +365,16 @@
 
 (defmacro store-implementation
   "Expand, inside a backend namespace, to its op map for `Store`, `AutomationStore`,
-   `QueueStore`, `AgentStore`, `SnapshotStore`, `AttachmentStore` and `SessionReadStore`: every op keyed to the
-   backend's own fn of the same name. A backend missing an op fails to compile instead of
-   failing at its first call."
+   `CouncilWakeStore`, `QueueStore`, `AgentStore`, `SnapshotStore`, `AttachmentStore` and
+   `SessionReadStore`: each op uses the backend function with the same name. A backend
+   that lacks an op fails to compile."
   []
   (into {}
         (map (fn [op]
                [op (symbol (name op))]))
         (keys (merge (:sigs Store)
                      (:sigs AutomationStore)
+                     (:sigs CouncilWakeStore)
                      (:sigs QueueStore)
                      (:sigs AgentStore)
                      (:sigs SnapshotStore)
@@ -496,6 +503,10 @@
     (fn [db-info session-turn-id opts]
       ((backend-op :db-update-session-turn!) db-info session-turn-id (bound-turn-outcome opts)))))
 
+(def ^:private council-wake-ops
+  "Every `CouncilWakeStore` op forwarded to the backend."
+  (into {} (map (juxt identity forward)) (keys (:sigs CouncilWakeStore))))
+
 (def ^:private automation-ops
   "Every `AutomationStore` op forwarded to the backend."
   (into {} (map (juxt identity forward)) (keys (:sigs AutomationStore))))
@@ -527,6 +538,8 @@
     store-ops
     AutomationStore
     automation-ops
+    CouncilWakeStore
+    council-wake-ops
     QueueStore
     queue-ops
     AgentStore
@@ -543,6 +556,8 @@
     store-ops
     AutomationStore
     automation-ops
+    CouncilWakeStore
+    council-wake-ops
     QueueStore
     queue-ops
     AgentStore

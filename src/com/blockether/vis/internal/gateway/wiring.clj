@@ -59,7 +59,7 @@
     ;; Council reads presence from the gateway registry and wakes idle targets
     ;; through the gateway's turn submission.
     (council/install-runtime! #'state/council-runtime)
-    (council/install-waker! #'state/council-wake-eligible? #'state/council-wake!)
+    (council/install-waker! #'state/council-wake-eligible? #'state/dispatch-council-wake!)
     (agents/install-runtime! state/agent-runtime)
     ;; Automations start turns through the gateway and alert through Push. Their
     ;; own alert replaces the ordinary turn alert.

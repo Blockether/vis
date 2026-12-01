@@ -1751,6 +1751,48 @@
               (finally (run! drop! ids)))))))))
 
 (defdescribe
+  unbound-wake-recovery-test
+  (it "starts a wake when the publisher stops after the database commit"
+      (with-council
+        (let [{:keys [db ids fleet] :as w} (world 2)
+              [_ peer] ids
+              insert! ps/db-council-insert!
+              launched (atom [])
+              state-var #(ns-resolve 'com.blockether.vis.internal.gateway.state %)
+              request {:content "Check the parser" :ping [peer] :idempotency_key "recover"}]
+          (swap! fleet dissoc peer)
+          (try
+            (try
+              (with-redefs [ps/db-council-insert! (fn [& args]
+                                                   (apply insert! args)
+                                                   (throw (ex-info "Publisher stopped" {:stopped? true})))]
+                (publish w request))
+              (catch clojure.lang.ExceptionInfo e
+                (expect (:stopped? (ex-data e)))))
+            (let [[entry] (:entries (page w {}))]
+              (expect (= [peer] (:ping entry)))
+              ;; Legacy rows also include pings that the gateway did not wake.
+              (insert! db {:group_id (:gid w) :author_sid (first ids) :activation_id "old-turn"
+                           :source "host" :title "Old notification" :content "Old notification"
+                           :created_at 1 :idempotency_key "old" :fingerprint "old"}
+                       [[peer "council-wake"]] false)
+              (with-redefs-fn {(ns-resolve 'com.blockether.vis.internal.loop 'db-info) (constantly db)
+                               (state-var 'session-model) (constantly {:provider "fixture" :model "fixture"})
+                               (state-var 'fresh-entry) (constantly {:next-seq 0 :turns {} :turn-order []})
+                               (state-var 'launch-turn-worker!) (fn [sid _ _ opts]
+                                                                  (swap! launched conj
+                                                                    [sid (get-in opts [:engine-opts :council-entry-id])]))}
+                (fn []
+                  ((state-var 'restore-council-wakes!))
+                  (expect (= [[peer (:entry_id entry)]] @launched))
+                  (ps/db-council-delivered! db peer [(:entry_id entry)])
+                  ((state-var 'drop-session!) peer)
+                  ((state-var 'restore-council-wakes!))
+                  (expect (= entry (publish w request)))
+                  (expect (= [[peer (:entry_id entry)]] @launched)))))
+            (finally ((state-var 'drop-session!) peer)))))))
+
+(defdescribe
   idle-ping-runtime-races-test
   (it
     "idle ping runtime races"
