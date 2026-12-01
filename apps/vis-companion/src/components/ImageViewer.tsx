@@ -384,7 +384,7 @@ export function ImageViewer({
         isWindowTop
         className="absolute inset-x-0 top-0 z-20"
       />
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9">
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
         {file.notice}
       </div>
 

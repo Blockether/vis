@@ -3917,7 +3917,8 @@ export function DialogHeader({
   isCloseLeading?: boolean;
   /**
    * This band covers the app bar at the top of the window, so it takes the app bar's
-   * part on the macOS desktop: it makes room for the traffic lights and drags the window.
+   * part on the macOS desktop: it has the app bar's height, makes room for the traffic
+   * lights and drags the window.
    */
   isWindowTop?: boolean;
   /** A `BandButton` cell before the title, such as Back to the chat. */
@@ -3943,7 +3944,7 @@ export function DialogHeader({
       data-tauri-drag-region={isWindowTop || undefined}
       className={`flex min-h-12 shrink-0 items-stretch overflow-hidden bg-dialog-title text-dialog-title-foreground mouse:min-h-9 ${
         isUnderNotch ? 'box-content pt-[env(safe-area-inset-top)] sm:pt-0' : ''
-      } ${isWindowTop ? 'titlebar:pl-20' : ''} ${isStacked ? 'border-t border-dialog-title-foreground/20' : ''} ${wrapActions ? 'app-header-wrap' : ''} ${className}`}
+      } ${isWindowTop ? 'titlebar:min-h-12 titlebar:pl-20' : ''} ${isStacked ? 'border-t border-dialog-title-foreground/20' : ''} ${wrapActions ? 'app-header-wrap' : ''} ${className}`}
     >
       {isCloseLeading && onClose && closeLabel && (
         <CloseButton isBand isLeading label={closeLabel} onClick={onClose} />
