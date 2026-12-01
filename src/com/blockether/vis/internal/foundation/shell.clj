@@ -2972,7 +2972,8 @@
   (when (shell-enabled? env)
     (str "## Shell\n"
          "`r = run(cmd)` returns the finished result. Print `r.exit` and the part of `r.out` that you need. "
-         "Use `sh = await shell(cmd)` for a live handle. See `doc('shell')`. Use Python for file and data work.")))
+         "Use `sh = await shell(cmd)` for a live handle. See `doc('shell')`. Use Python for file and data work. "
+         "When the task is done, stop each shell that you started and do not need with `sh.cancel()`.")))
 
 (defn shell-attach-command
   "`vis-agent extension shell attach <id>` — the human-side passthrough: join a live

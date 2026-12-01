@@ -6,9 +6,6 @@
     "council-root-marker",
     "council-reply-marker"
   ],
-  "want_tools": [
-    "council.read"
-  ],
   "want_council_recovery": {
     "root_content": "council-root-marker",
     "reply_content": "council-reply-marker"

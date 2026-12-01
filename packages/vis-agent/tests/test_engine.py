@@ -764,11 +764,8 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, transport, engines):
                         "turn.cancelled",
                     }:
                         break
-            # User request: the team notes show each message, so a publication has no row.
-            assert sorted(operations.values()) == [
-                "council.get",
-                "council.threads",
-            ]
+            # User request: the UI shows the Council, so a Council call has no row.
+            assert operations == {}
             assert turn.wait(timeout=30)["status"] == "completed"
             assert (
                 bound.publish(

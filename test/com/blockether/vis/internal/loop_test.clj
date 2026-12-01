@@ -14083,8 +14083,8 @@
                                            (mapcat :forms iterations)))
                       operations (filter #(str/starts-with? (:operation %) "council.") rows)]
 
-                  ;; A publication has no Activity row since 3bb30c504; only council.members stays.
-                  (expect (= (if (= request "receive") 3 1) (count operations))
+                  ;; User request: the UI shows the Council, so a Council call has no Activity row.
+                  (expect (empty? operations)
                           (pr-str {:request request
                                    :loop-result @loop-result
                                    :worker-policy (select-keys ((:jail-policy-fn environment))
@@ -14092,8 +14092,6 @@
                                                                 :loopback-port])
                                    :forms (mapv #(select-keys % [:error :stdout :activity])
                                                 (mapcat :forms iterations))}))
-                  (doseq [row operations]
-                    (expect (some #(= "council-group" (:type %)) (:resources row))))
                   (expect (= (if (= request "receive") 5 2) (count iterations)))
                   (expect (empty? (remove #(= :vis/preflight (get-in % [:block :phase]))
                                     (keep :error (mapcat :forms iterations)))))

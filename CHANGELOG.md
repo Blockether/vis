@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Activity: Council calls and extension shell calls have no row. The agent table, the team notes and the background list already show them. Your own `run()` and `shell()` commands keep their rows.
+- Activity: a command row shows its end state at the edge: `exit 0`, `exit 1`, `stopped`, `timed out` or `failed`. Before, it showed only a failed exit.
+- Prompt: when the task is done, the agent stops each shell that it started and does not need.
+
 ## [v0.8.4] - 2026-12-01
 
 The v0.8.3 tag has no published release. Its native Linux test failed. Use v0.8.4. It includes all v0.8.3 changes.

@@ -1514,62 +1514,31 @@ class CouncilRecoveryTest(unittest.TestCase):
             self.assertEqual([], grade.structured_failures(scenario, work, "", []))
 
     def parts(self):
-        """Return the rows and the error of a run that repairs one reply-ID read."""
+        """Return the error and the blocks parts of a run that repairs one reply-ID read."""
         expected = load_scenarios(["council-thread-recovery"])[0][
             "want_council_recovery"
         ]
-
-        def row(row_id, operation, state, entries, body=None, sequence=1):
-            resources = [{"type": "council-thread", "id": "42"}] + [
-                {"type": "council-entry", "id": str(entry)} for entry in entries
-            ]
-            presentation = {
-                "headline": operation,
-                "summary": state,
-                "content": [{"type": "markdown", "text": body}] if body else [],
-            }
-            if operation == "council.read" and state == "succeeded":
-                presentation["sections"] = [
-                    {
-                        "headline": name,
-                        "summary": "Message",
-                        "content": [{"type": "markdown", "text": text}],
-                    }
-                    for name, text in expected.items()
-                ]
-            return atif.row(
-                row_id,
-                operation,
-                state,
-                sequence=sequence,
-                resources=resources,
-                presentation=presentation,
-            )
-
         return {
-            "mistake": row("mistake", "council.read", "failed", []),
+            "mistake": "await council.read(thread_id=43)",
             "error": {
                 "type": "error",
                 "message": "Council entry_id=43 is a reply in thread_id=42. "
                 "Use thread_id=42 to read or continue this thread.",
                 "data": {"error": "invalid-thread", "entry_id": 43, "thread_id": 42},
             },
-            "repair": row("repair", "council.read", "succeeded", [42, 43]),
+            "repair": "print(await council.read(thread_id=42))",
+            "stdout": f"{expected['root_content']}\n{expected['reply_content']}",
         }
 
     def blocks(self, parts):
         """Return the publish, mistake and repair blocks of the run, in that order.
 
-        A Council publication leaves no Activity row, so the publish block has none.
+        A Council call leaves no Activity row, so the blocks are the only evidence.
         """
         return [
-            atif.block("t1/i1/f1"),
-            atif.block(
-                "t1/i2/f1",
-                error=parts["error"],
-                activity=atif.receipt(parts["mistake"]),
-            ),
-            atif.block("t1/i3/f1", activity=atif.receipt(parts["repair"])),
+            atif.block("t1/i1/f1", "print(await publish())"),
+            atif.block("t1/i2/f1", parts["mistake"], error=parts["error"]),
+            atif.block("t1/i3/f1", parts["repair"], stdout=parts["stdout"]),
         ]
 
     def evaluate(self, blocks, recovery=True):
@@ -1587,9 +1556,8 @@ class CouncilRecoveryTest(unittest.TestCase):
         self.assertTrue(result["correct"], result["detail"])
         self.assertEqual(0, result["errors"])
         self.assertEqual(1, result["surfaced_errors"])
-        self.assertEqual(1, result["activity_failures"])
         self.assertEqual(1, result["expected_errors"])
-        self.assertEqual(1, result["expected_activity_failures"])
+        self.assertEqual(0, result["activity_failures"])
 
     def test_error_data_must_match_the_message_ids(self):
         for data in (
@@ -1608,41 +1576,39 @@ class CouncilRecoveryTest(unittest.TestCase):
                 result = self.evaluate(self.blocks(parts))
                 self.assertFalse(result["correct"], result["detail"])
 
-    def test_normal_scenarios_still_reject_the_same_failure(self):
+    def test_normal_scenarios_still_count_the_same_failure(self):
         result = self.evaluate(self.blocks(self.parts()), recovery=False)
-        self.assertFalse(result["correct"])
         self.assertGreater(result["errors"], 0)
+        self.assertEqual(0, result["expected_errors"])
 
     def test_incomplete_repeated_or_unrelated_repairs_cannot_pass(self):
-        publish, mistake, repair = self.blocks(self.parts())
+        parts = self.parts()
+        publish, mistake, repair = self.blocks(parts)
         cases = {
             "no mistake": [publish, repair],
             "no repair": [publish, mistake],
             "repair before mistake": [publish, repair, mistake],
+            "repeated mistake": [
+                publish,
+                mistake,
+                atif.block("t1/i3/f1", parts["repair"], error=parts["error"]),
+            ],
+            "two repairs": [
+                publish,
+                mistake,
+                repair,
+                atif.block("t1/i4/f1", parts["repair"], stdout=parts["stdout"]),
+            ],
         }
-        repeated = self.parts()
-        repeated["repair"].update(id="mistake-again", state="failed")
-        cases["repeated mistake"] = [
-            publish,
-            mistake,
-            atif.block(
-                "t1/i3/f1",
-                error=repeated["error"],
-                activity=atif.receipt(repeated["repair"]),
-            ),
-        ]
-        for name in ("wrong thread", "missing reply", "wrong body", "other failure"):
-            parts = self.parts()
-            row = parts["repair"]
-            if name == "wrong thread":
-                row["resources"][0]["id"] = "99"
-            elif name == "missing reply":
-                row["resources"].pop()
-            elif name == "wrong body":
-                row["presentation"]["sections"][1]["content"][0]["text"] = "Other"
+        for name in ("missing reply", "other failure", "no read"):
+            changed = self.parts()
+            if name == "missing reply":
+                changed["stdout"] = changed["stdout"].split("\n")[0]
+            elif name == "other failure":
+                changed["mistake"] = "await probe.read(43)"
             else:
-                parts["mistake"]["operation"] = "probe.read"
-            cases[name] = self.blocks(parts)
+                changed["repair"] = f"print({changed['stdout']!r})"
+            cases[name] = self.blocks(changed)
         for name, blocks in cases.items():
             with self.subTest(case=name):
                 result = self.evaluate(blocks)

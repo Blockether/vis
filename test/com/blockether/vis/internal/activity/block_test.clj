@@ -41,6 +41,13 @@
    notes already show each message, so Activity must not repeat it."
   (mapv #(assoc details :operation %) [:council.publish :vis.council.publish]))
 
+(def ^:private quiet-details
+  "Council reads and extension shell calls. User request: the UI already shows the Council
+   and each shell, so Activity must not show them."
+  (mapv #(assoc details :operation %)
+        [:council.members :council.threads :council.read :council.get :vis.council.wake
+         :vis.shell.start :vis.shell.type :vis.shell.stop]))
+
 (defdescribe
   block-activity-test
   (it "records events in order and settles them into the block's envelope"
@@ -69,15 +76,16 @@
 
             events
             (into
-              (into [] (mapcat #(run-operation! activity %)) (concat team-details publish-details))
+              (into [] (mapcat #(run-operation! activity %))
+                    (concat team-details publish-details quiet-details))
               (mapcat #(run-operation! activity %))
-              [(assoc details :operation :council.read) details])
+              [(assoc details :operation :shell) details])
 
             result
             (block/settle! activity {})]
 
         (expect (= events @seen))
-        (expect (= ["council.read" "read-record"]
+        (expect (= ["shell" "read-record"]
                    (map :operation (get-in result [:activity :rows]))))
         (expect (= 2 (get-in result [:activity :counts :succeeded])))))
   (it "keeps team calls and publications out of durable Activity"
@@ -94,7 +102,7 @@
                                    :page (fn []
                                            nil)}})]
 
-        (run! #(run-operation! activity %) (concat team-details publish-details))
+        (run! #(run-operation! activity %) (concat team-details publish-details quiet-details))
         (expect (= {} (block/settle! activity {})))
         (expect (= [] @applied))))
   (it "ends ordinary calls but records Task events after the block ends"

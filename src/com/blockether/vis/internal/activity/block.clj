@@ -104,22 +104,22 @@
         (do (reset! published-at now)
             (try (on-snapshot (presentation block snapshot)) (catch Throwable _ nil)))))))
 
-(def ^:private council-conversation
-  "Council calls that read the conversation between sessions. Activity keeps their rows. A
-   publication has no row, because the team notes already show each message."
-  #{"council.read" "council.get" "council.threads" "council.members" "vis.council.wake"})
-
 (defn- team-call?
-  "Whether `event` belongs to a subagent call or a Council publication, built in or through
-   the host door. The agent table and the team notes show these, so such a call reaches
+  "Whether `event` is a Council call, built in or through the host door. The agent table
+   and the team notes show the team and its conversation, so such a call reaches
    `on-event` but leaves no Activity row."
   [event]
   (let [operation (some-> (:operation event)
                           name)]
     (boolean (and operation
                   (or (str/starts-with? operation "council.")
-                      (str/starts-with? operation "vis.council."))
-                  (not (contains? council-conversation operation))))))
+                      (str/starts-with? operation "vis.council."))))))
+
+(defn- shell-call?
+  "Whether `event` is an extension shell call through the host door. The background list
+   shows each shell as a Task and the calling tool has its own row, so it has no row."
+  [event]
+  (boolean (some-> (:operation event) name (str/starts-with? "vis.shell."))))
 
 (defn- dispatch-event!
   [{:keys [dispatch!]} f]
@@ -177,7 +177,7 @@
         (let [owned? (contains? @tasks task-id)
               open? (= :open @phase)
               admitted? (or owned? (and open? (nil? task-id)))]
-          (when (and admitted? (not (team-call? tool-event)))
+          (when (and admitted? (not (team-call? tool-event)) (not (shell-call? tool-event)))
             (let [id (:invocation-id tool-event)
                   edge (:phase tool-event)
                   tool-event (if (and owned? (= :start edge) (nil? (:parent-invocation-id tool-event)))

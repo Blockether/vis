@@ -244,9 +244,17 @@
         (recur (change-directory cwd dir) (into [(subs second-stage 3)] (drop 2 stages)))
         [cwd stages]))))
 
+(defn- shell-state
+  "The end state of a command: stopped, timed out, failed or its exit code. A running
+   command has none, because its row does not change when the process ends."
+  [status exit timed-out?]
+  (cond (= "stopped" status) (if (true? timed-out?) "timed out" "stopped")
+        (= "failed" status) "failed"
+        (integer? exit) (str "exit " exit)))
+
 (defn- shell-aside
-  "Muted row context: the working directory and a non-zero exit code."
-  [cwd exit]
+  "Muted row context: the working directory and the end state of the command."
+  [cwd state]
   (let [cwd
         (when-not (str/blank? cwd) (home-path cwd))
 
@@ -254,10 +262,10 @@
         (when cwd (if (> (count cwd) 64) (str "…" (subs cwd (- (count cwd) 63))) cwd))]
 
     (not-empty (summary-line
-                 [cwd (when (and (integer? exit) (not (zero? (long exit)))) (str "exit " exit))]))))
+                 [cwd state]))))
 
 (defn- shell-presentation
-  "One command as one row: the command as headline, the directory and a failed exit at the
+  "One command as one row: the command as headline, the directory and the end state at the
    edge, the last output line as outcome and one terminal block on request. Every call on a
    handle uses the same headline, so a wait or a read is never a new command."
   [value]
@@ -306,7 +314,7 @@
                    not-empty))
 
         aside
-        (shell-aside cwd exit)]
+        (shell-aside cwd (shell-state (field value "status") exit (field value "timed_out")))]
 
     (cond-> {"headline"
              (if (seq stages) (session-preview shown-command shell-command-chars) "Shell command")

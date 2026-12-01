@@ -272,7 +272,18 @@
         (expect (re-matches #".{80}…" (get view "headline")))
         (expect (= [command] (get-in view ["content" 0 "command"])))
         (expect (not (contains? view "verdict")))
-        (expect (not (contains? view "aside")))))
+        (expect (= "exit 0" (get view "aside")))))
+  (it "shows the end state of each command at the edge, also a success"
+      ;; User request: a row shows its state, not only a failure.
+      (doseq [[value aside] [[{:exit 0 :status "exited"} "exit 0"]
+                             [{:exit 143 :status "stopped"} "stopped"]
+                             [{:status "stopped" :timed_out true} "timed out"]
+                             [{:status "failed"} "failed"]]]
+        (expect (= aside (get (result-view {:operation :_shell-wait} (assoc value :command "npm test"))
+                              "aside"))
+                value))
+      (expect (not (contains? (result-view {:operation :shell} {:command "npm run dev" :status "running"})
+                              "aside"))))
   (it
     "splits stages at top-level operators and keeps quoted operators inside a stage"
     (let [view (result-view

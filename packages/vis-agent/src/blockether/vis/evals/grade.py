@@ -381,25 +381,26 @@ def unfenced_json(text: str) -> str:
 
 
 def council_recovery_evidence(
+    form_events: Sequence[_FormEvent],
     form_outputs: Sequence[_FormOutput],
-    activities: Iterable[_GradedActivity],
     expected: Mapping[str, str],
 ) -> tuple[list[str], set[str], list[str]]:
-    """Accept one reply-ID error only after a verified read of its real thread."""
-    errors = [event for event in form_outputs if event.get("error")]
-    failed_reads = [
-        row
-        for row in activities
-        if row.get("operation") == "council.read"
-        and row.get("state") in {"failed", "cancelled"}
+    """Accept one reply-ID error only after a later read of its real thread.
+
+    A Council call has no Activity row, so the blocks are the evidence: one block
+    surfaces the repair error, and a later block reads with council.read and prints
+    both message bodies.
+    """
+    errors = [
+        (index, event) for index, event in enumerate(form_outputs) if event.get("error")
     ]
-    if len(errors) != 1 or len(failed_reads) != 1:
+    if len(errors) != 1:
         return (
             ["Council recovery requires exactly one surfaced read failure"],
             set(),
             [],
         )
-    event, failed = errors[0], failed_reads[0]
+    failed_at, event = errors[0]
     error = event["error"]
     message = error.get("message", "") if isinstance(error, dict) else ""
     data = error.get("data") if isinstance(error, dict) else None
@@ -426,60 +427,24 @@ def council_recovery_evidence(
             set(),
             [],
         )
-    order = {output["scope"]: index for index, output in enumerate(form_outputs)}
-
-    def position(row: _GradedActivity) -> tuple[int, int]:
-        return order.get(row.get("scope"), -1), row.get("sequence", 0)
-
-    def references(row: _GradedActivity, kind: str) -> set[str | None]:
-        return {
-            resource.get("id")
-            for resource in row.get("resources", [])
-            if resource.get("type") == kind
-        }
-
-    def bodies(row: _GradedActivity) -> list[str | None]:
-        presentation = row.get("presentation") or {}
-        blocks = list(presentation.get("content") or [])
-        for section in presentation.get("sections") or []:
-            blocks.extend(section.get("content") or [])
-        return [
-            block.get("text") for block in blocks if block.get("type") == "markdown"
-        ]
-
-    # A publication has no Activity row. The repaired read proves both messages.
-    reads = [
-        row
-        for row in activities
-        if row.get("operation") == "council.read" and row.get("state") == "succeeded"
+    if "council.read" not in (form_events[failed_at].get("code") or ""):
+        return ["Council recovery error does not come from council.read"], set(), []
+    repairs = [
+        output
+        for index, output in enumerate(form_outputs)
+        if index > failed_at
+        and "council.read" in (form_events[index].get("code") or "")
     ]
-    if len(reads) != 1:
+    if len(repairs) != 1:
+        return ["Council recovery lacks one repaired read"], set(), []
+    stdout = repairs[0].get("stdout") or ""
+    if not all(expected[key] in stdout for key in ("root_content", "reply_content")):
         return (
-            ["Council recovery lacks one repaired read"],
+            ["Council recovery did not read both complete message bodies"],
             set(),
             [],
         )
-    repaired = reads[0]
-    failures = []
-    if failed.get("state") != "failed" or failed.get("scope") != event.get("scope"):
-        failures.append("Council recovery error does not match its failed Activity")
-    if any(
-        not row.get("scope") or row["scope"] not in order for row in (failed, repaired)
-    ):
-        failures.append("Council recovery is missing a form scope")
-    if not position(failed) < position(repaired):
-        failures.append(
-            "Council recovery did not read the thread after the reply-ID error"
-        )
-    if references(repaired, "council-thread") != {thread_id} or references(
-        repaired, "council-entry"
-    ) != {thread_id, entry_id}:
-        failures.append("Council recovery read another thread or missed a message")
-    if bodies(repaired) != [expected["root_content"], expected["reply_content"]]:
-        failures.append("Council recovery did not read both complete message bodies")
-    if failures:
-        return failures, set(), []
-    return [], {failed["id"]}, [message]
+    return [], set(), [message]
 
 
 def _headline(answer: object) -> str | None:
@@ -1570,7 +1535,7 @@ def grade_trial(
     recovery_failures, expected_failed_ids, expected_error_messages = [], set(), []
     if expected := sc.get("want_council_recovery"):
         recovery_failures, expected_failed_ids, expected_error_messages = (
-            council_recovery_evidence(form_outputs, activity_rows, expected)
+            council_recovery_evidence(form_events, form_outputs, expected)
         )
     cancelled_task_failures = []
     if "want_cancelled_tasks" in sc:
