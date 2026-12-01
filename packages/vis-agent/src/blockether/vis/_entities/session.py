@@ -19,6 +19,7 @@ from blockether.vis.types import (
     JSONValue,
     QueuePausedMarker,
     Response,
+    RuntimeDescriptor,
     SessionAgent,
     SessionArtifacts,
     SessionGoal,
@@ -97,6 +98,9 @@ class Session(Entity):
     """
 
     channel: str | None = field("channel", "The session channel.", None)
+    runtime_id: str | None = field(
+        "runtime_id", "The fixed runtime of this session.", None
+    )
     agent_name: str | None = field("agent_name", "The session agent name.", None)
     title: str | None = field("title", "The session title.", None)
     goal_state: SessionGoal | None = field(
@@ -193,6 +197,12 @@ class Session(Entity):
         ...
 
     @classmethod
+    @operation("Session.list_runtimes", kind="classmethod")
+    def list_runtimes(cls) -> builtins.list[RuntimeDescriptor]:
+        """List the session runtimes that the gateway reports."""
+        ...
+
+    @classmethod
     @operation("Session.get", kind="classmethod", result=_session)
     def get(cls, id: str) -> Session:
         """Get the session with this id."""
@@ -217,10 +227,12 @@ class Session(Entity):
         title: str | None = None,
         idempotency_key: str | None = None,
         is_child: bool | None = None,
+        runtime_id: str | None = None,
         timeout: float | None = None,
     ) -> Session:
         """Make a session with the specified model, group, and workspace.
 
+        The runtime defaults to `python` and does not change after creation.
         A retry with the same `idempotency_key` returns the same session.
         Only an extension with a bound session can set `is_child` to true.
         """

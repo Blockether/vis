@@ -176,6 +176,7 @@ public struct VisSessionSummary: Equatable {
   public let id: String
   public let title: String?
   public let agentName: String?
+  public let runtimeID: String?
 }
 
 /// The result of `VisSession.run`.
@@ -359,7 +360,9 @@ public final class VisClient {
       query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))])
     return (data["sessions"]?.arrayValue ?? []).compactMap { row in
       row["id"]?.stringValue.map {
-        VisSessionSummary(id: $0, title: row["title"]?.stringValue, agentName: row["agent_name"]?.stringValue)
+        VisSessionSummary(
+          id: $0, title: row["title"]?.stringValue, agentName: row["agent_name"]?.stringValue,
+          runtimeID: row["runtime_id"]?.stringValue)
       }
     }
   }

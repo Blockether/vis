@@ -20,7 +20,9 @@
             [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
             [com.blockether.vis.internal.gateway.response-check :as response-check]
+            [com.blockether.vis.internal.session.runtime :as session-runtime]
             [reitit.ring :as rr]
+            [next.jdbc :as jdbc]
             [ring.middleware.params :as ring-params]
             [ring.core.protocols :as ring-protocols]))
 
@@ -402,7 +404,7 @@
             ;; A session with no turns has no usage rollup yet: `usage` is null.
             (let [empty-sid (str (h/store-session! store {:channel :api}))]
               (check! :get "/v1/sessions/:sid/usage" (str "/v1/sessions/" empty-sid "/usage")))
-            (doseq [path ["/v1/capabilities" "/v1/projects" "/v1/projects/overview" "/v1/apps"
+            (doseq [path ["/v1/runtimes" "/v1/capabilities" "/v1/projects" "/v1/projects/overview" "/v1/apps"
                           "/v1/models" "/v1/router" "/v1/sessions/actions/search"]]
               (check! :get path path))
             (check! :post
@@ -539,3 +541,63 @@
                              (assoc body "is_accepted" true)
                              (dissoc body "reason")]]
               (expect (not (document/valid-json? "gateway" "view_outcome" invalid)))))))))
+
+(defdescribe
+  session-runtime-contract-test
+  (it "serves the runtime catalog with the negotiated capability"
+      (let [handler (app)
+            {:keys [status body]} (call handler :get "/v1/runtimes")
+            fixture (get-in (wire/parse-json (slurp (io/resource
+                                                     "vis-contract/fixtures/gateway-answers.json")))
+                            ["answers" "GET /v1/runtimes"])]
+        (expect (= 200 status))
+        (expect (document/valid-json? "gateway" "runtime_list" fixture))
+        (expect (document/valid-json? "gateway" "runtime_list" body))
+        (expect (= fixture (assoc-in body ["runtimes" 0 "version"] "1.0.0")))
+        (expect (true? (get-in (call handler :get "/v1/capabilities")
+                               [:body "session_runtime_selection"])))))
+  (it "keeps the first runtime on retries and refuses runtime changes and Python runs on other runtimes"
+      (let [store (sqlite/db-open! :memory)
+            handler (app)
+            key (str (random-uuid))]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        lp/create! (fn [channel opts]
+                                     (let [sid (h/store-session! store (assoc opts :channel channel))]
+                                       (lp/by-id sid)))]
+            (let [create (fn [body] (call handler :post "/v1/sessions" body))
+                  created (create {:idempotency_key key :title "Probe"})
+                  sid (get-in created [:body "id"])
+                  uri (str "/v1/sessions/" sid)]
+              (expect (= 201 (:status created)))
+              (expect (= "python" (get-in created [:body "runtime_id"])))
+              (expect (= created (create {:idempotency_key key :runtime_id "other"})))
+              (expect (= "python" (get-in (create {:runtime_id "python"}) [:body "runtime_id"])))
+              (let [unknown (create {:runtime_id "other"})]
+                (expect (= 400 (:status unknown)))
+                (expect (= ["unknown-runtime" "other"]
+                           (mapv #(get-in unknown [:body "error" %]) ["type" "runtime_id"]))))
+              (with-redefs [session-runtime/descriptors
+                            (constantly [{:id "disabled" :available false}])]
+                (let [unavailable (create {:runtime_id "disabled"})]
+                  (expect (= 400 (:status unavailable)))
+                  (expect (= ["runtime-unavailable" "disabled"]
+                             (mapv #(get-in unavailable [:body "error" %]) ["type" "runtime_id"])))))
+              (let [patch (call handler :patch uri {:runtime_id "other" :title "Changed"})
+                    detail (:body (call handler :get uri))
+                    listing (get-in (call handler :get "/v1/sessions?include_empty=true")
+                                    [:body "sessions"])]
+                (expect (= 400 (:status patch)))
+                (expect (= "immutable-runtime" (get-in patch [:body "error" "type"])))
+                (expect (= "Probe" (get detail "title")))
+                (expect (= "python" (get detail "runtime_id")))
+                (expect (= "python" (some #(when (= sid (get % "id")) (get % "runtime_id"))
+                                          listing))))
+              (jdbc/execute! (:datasource store)
+                             ["UPDATE session_soul SET runtime_id = ? WHERE id = ?" "other" sid])
+              (with-redefs [lp/run-block! (fn [& _] (throw (ex-info "Must not execute" {})))]
+                (let [run (call handler :post (str uri "/run") {:code "print(1)"})]
+                  (expect (= 409 (:status run)))
+                  (expect (= ["unsupported-runtime" "other"]
+                             (mapv #(get-in run [:body "error" %]) ["type" "runtime_id"])))))))
+          (finally (sqlite/db-close! store))))))

@@ -10,6 +10,7 @@ from blockether.vis._entities.session import Page
 from blockether.vis._entities.session import PathLike
 from blockether.vis._entities.session import QueuePausedMarker
 from blockether.vis._entities.session import Response
+from blockether.vis._entities.session import RuntimeDescriptor
 from blockether.vis._entities.session import SessionAgent
 from blockether.vis._entities.session import SessionArtifacts
 from blockether.vis._entities.session import SessionGoal
@@ -60,6 +61,7 @@ class Session(Entity):
         title: str | None = ...,
         idempotency_key: str | None = ...,
         is_child: bool | None = ...,
+        runtime_id: str | None = ...,
         timeout: float | None = ...,
     ) -> Session: ...
     @property
@@ -120,6 +122,8 @@ class Session(Entity):
         cursor: str | None = ...,
         include_empty: bool | None = ...,
     ) -> Page[Session]: ...
+    @classmethod
+    async def list_runtimes(cls) -> builtins.list[RuntimeDescriptor]: ...
     @property
     def live(self) -> bool | None: ...
     @property
@@ -178,6 +182,8 @@ class Session(Entity):
     def running_request_kind(self) -> str | None: ...
     @property
     def running_started_at(self) -> int | None: ...
+    @property
+    def runtime_id(self) -> str | None: ...
     async def select_model(self, provider: str, model: str) -> _models.SessionModel: ...
     async def send(
         self, request: str, *, idempotency_key: str | None = ..., **options: Any

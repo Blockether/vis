@@ -1896,7 +1896,9 @@
                                        group-id
                                        (assoc :group-id group-id)))]
 
-    {:id (java.util.UUID/fromString (get resp "id")) :history []}))
+    {:id (java.util.UUID/fromString (get resp "id"))
+     :runtime-id (get resp "runtime_id")
+     :history []}))
 
 (defn make-session
   "Create a fresh `:tui` session at this client's invocation root. The gateway
@@ -2002,6 +2004,7 @@
          page (history-page resolved-id {:limit resume-tail-turns})]
 
         (cond-> {:id resolved-id
+                 :runtime-id (get soul "runtime_id")
                  :history (:messages page)
                  :archived-at (get soul "archived_at")
                  :group-id (get soul "group_id")

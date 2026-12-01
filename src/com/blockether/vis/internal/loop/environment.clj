@@ -519,7 +519,7 @@
 
    Returns the vis environment map."
   [router {:keys [db session channel external-id title workspace-id sources tools origin parent-session-id
-                 claimed? defer-project-extensions?]}]
+                 claimed? defer-project-extensions? runtime-id]}]
   (when-not router (anomaly/incorrect! "Missing router" {:type :vis/missing-router}))
   ;; Everything from here to the end runs with the sandbox GUARDED: the session is
   ;; built ~130 lines before this function returns, and workspace resolution,
@@ -615,6 +615,9 @@
                                                                    :claimed? (not (false? claimed?))}
                                                             root-provider
                                                             (assoc :provider root-provider)
+
+                                                            runtime-id
+                                                            (assoc :runtime-id runtime-id)
 
                                                             origin
                                                             (assoc :origin origin)
@@ -2271,7 +2274,7 @@
    first turn, or the end of that preparation when the session is idle, rebuilds the env
    with the project catalog (#508)."
   [id {:keys [channel external-id title workspace-id sources extensions tools origin parent-session-id
-              claimed?]}]
+              claimed? runtime-id]}]
   (let [db
         (config/resolve-db-spec)
 
@@ -2332,6 +2335,9 @@
 
                                   workspace-id
                                   (assoc :workspace-id workspace-id)
+
+                                  (and runtime-id (not id))
+                                  (assoc :runtime-id runtime-id)
 
                                   (and origin (not id))
                                   (assoc :origin origin)

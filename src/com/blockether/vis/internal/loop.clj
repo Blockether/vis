@@ -56,7 +56,7 @@
      :claimed?      false keeps the session out of every session list."
   ([channel] (create! channel nil))
   ([channel {:keys [title external-id workspace-id sources extensions tools origin parent-session-id
-                    claimed?]}]
+                    claimed? runtime-id]}]
    (let [env
          (loop-env/open-env! nil
                              (cond-> {:channel channel
@@ -65,7 +65,8 @@
                                       :title title
                                       :sources sources
                                       :extensions extensions
-                                      :tools tools}
+                                      :tools tools
+                                      :runtime-id runtime-id}
                                workspace-id
                                (assoc :workspace-id workspace-id)
 
@@ -90,6 +91,7 @@
                            str)
       :title title
       :workspace-id (:workspace/id env)
+      :runtime-id runtime-id
       :origin origin})))
 
 (defn session-record
@@ -98,6 +100,7 @@
   (when session
     {:id (:id session) ; UUID
      :channel (:channel session)
+     :runtime-id (:runtime-id session)
      :external-id (:external-id session)
      :model (:model session) ; the state's ROOT model, not the user's pin
      :model-pref (:model-pref session) ; {:provider :model} pin, or nil for router default
@@ -123,6 +126,7 @@
   (mapv (fn [c]
           {:id (:id c) ; UUID
            :channel (:channel c)
+           :runtime-id (:runtime-id c)
            :external-id (:external-id c)
            :title (:title c)
            :goal (:goal c)

@@ -6274,6 +6274,7 @@ export function SessionScreen({
   const headerModel: SessionHeaderModel = {
     title,
     sessionId: sid,
+    runtimeId: session ? session.runtime_id ?? 'python' : undefined,
     connected,
     artifacts: { count: artifacts.length + openAppCount, isOpen: artifactsOpen },
     goal: session?.goal,

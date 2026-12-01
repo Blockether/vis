@@ -49,6 +49,17 @@
       ;; The document describes the route that serves it, because that route is
       ;; declared in the same contract as every other.
       (expect (contains? (get @encoded "paths") "/openapi.json")))
+  (it "exposes the runtime catalog but not the private runtime manifest"
+      (let [schemas (get-in @encoded ["components" "schemas"])]
+        (expect (= {"$ref" "#/components/schemas/runtime_list"}
+                   (get-in @encoded ["paths" "/v1/runtimes" "get" "responses" "200"
+                                     "content" "application/json" "schema"])))
+        (expect (= {"$ref" "#/components/schemas/schema.runtime/$defs/runtime_descriptor"}
+                   (get-in schemas ["runtime_list" "properties" "runtimes" "items"])))
+        (expect (= #{"runtime_id" "runtime_descriptor"}
+                   (set (keys (get-in schemas ["schema.runtime" "$defs"])))))
+        (expect (not-any? #(re-find #"runtime.*manifest|snapshot_manifest" %)
+                          (keys (dissoc schemas "session_snapshot_manifest"))))))
   (it "names every operation once"
       (let [ids (map (fn [[_ _ operation]]
                        (get operation "operationId"))

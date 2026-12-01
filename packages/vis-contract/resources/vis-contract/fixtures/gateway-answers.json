@@ -1,5 +1,19 @@
 {
   "answers": {
+    "GET /v1/runtimes": {
+      "runtimes": [
+        {
+          "id": "python",
+          "display_name": "Python",
+          "language": "python",
+          "version": "1.0.0",
+          "guest_protocol": 1,
+          "tool_name": "py3",
+          "persistence": "persistent",
+          "available": true
+        }
+      ]
+    },
     "GET /v1/sessions/:sid/tasks": {
       "tasks": [
         {

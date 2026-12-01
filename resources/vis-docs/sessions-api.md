@@ -141,9 +141,17 @@ Neither cancellation nor this event undoes completed actions.
 
 ## Operations
 
+`Session.create(runtime_id=...)` selects the runtime for the lifetime of the session.
+The default is `python`. A retry with the same idempotency key keeps the first selection.
+When you send a direct HTTP request with an ID other than `python`, first check that
+`client.routes.get_capabilities()` reports `session_runtime_selection: true`.
+Its runtime catalog is a `types.RuntimeList` response.
+
 | Task | Typed call | Generated method |
 |---|---|---|
 | Create a session | `Session.create(...)` | `client.routes.post_sessions(body=...)` |
+| List session runtimes as `types.RuntimeDescriptor` records | `Session.list_runtimes()` | `client.routes.get_runtimes()` |
+| Read the session runtime | `session.read().runtime_id` | Read `runtime_id` from `client.routes.get_session(session_id)` |
 | List models with prices and limits | `Model.list(...)` | `client.routes.get_models()` |
 | Read the limits of a provider | `Model.limits(provider)` | `client.routes.get_provider_limits(provider_id)` |
 | Read the model of a session | `session.model()` | `client.routes.get_session_model(session_id)` |

@@ -143,6 +143,7 @@
                   (get restored "id")]
 
               (expect (= sid (get manifest "root_session_id")))
+              (expect (= "python" (get-in manifest ["sessions" 0 "runtime_id"])))
               (expect (= 2 (get-in manifest ["counts" "turns"])))
               (expect (= 1 (get-in manifest ["counts" "attachments"])))
               (expect (not= sid new-id))

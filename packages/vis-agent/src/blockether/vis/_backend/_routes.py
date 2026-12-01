@@ -520,6 +520,7 @@ def _result(op: str, raw: Any, args: Args, route: RouteRequest) -> Any:
     key = {
         "events.publish": "delivered",
         "keybindings.list": "keybindings",
+        "Session.list_runtimes": "runtimes",
     }.get(op)
     if op.startswith(("fs.", "state.", "secrets.")):
         key = "value"
@@ -1419,6 +1420,16 @@ class RouteBackend:
                 ) from error
             raise
 
+    @staticmethod
+    def _require_runtime_selection(capabilities: Any) -> None:
+        if (
+            not isinstance(capabilities, Mapping)
+            or capabilities.get("session_runtime_selection") is not True
+        ):
+            raise errors.NotSupported(
+                "this gateway does not support session runtime selection"
+            )
+
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         if op in {"View._watch", "View._watch_result", "View._unwatch"}:
             with self._watch_missing():
@@ -1433,6 +1444,10 @@ class RouteBackend:
         timeout = args.get("timeout")
         if op == "Session.create":
             timeout = self.session_timeout(timeout)
+            if args.get("runtime_id") not in {None, "python"}:
+                self._require_runtime_selection(
+                    self._request("GET", "/v1/capabilities", {}, {}, None, timeout)
+                )
         if op.startswith("sounds."):
             return self._sound(op, route, args)
         if op in {"speech.speak", "speech.transcribe"}:
@@ -1525,6 +1540,12 @@ class RouteBackend:
         timeout = args.get("timeout")
         if op == "Session.create":
             timeout = self.session_timeout(timeout)
+            if args.get("runtime_id") not in {None, "python"}:
+                self._require_runtime_selection(
+                    await self._arequest(
+                        "GET", "/v1/capabilities", {}, {}, None, timeout
+                    )
+                )
         if op.startswith("sounds."):
             return await self._asound(op, route, args)
         if op in {"speech.speak", "speech.transcribe"}:

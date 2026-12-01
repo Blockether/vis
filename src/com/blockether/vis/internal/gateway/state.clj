@@ -64,6 +64,7 @@
     [com.blockether.vis.internal.gateway.server.instance :as instance]
     [com.blockether.vis.internal.loop.atif :as atif]
     [com.blockether.vis.internal.session.atif-import :as atif-import]
+    [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.session.snapshot :as snapshot]
     [com.blockether.vis.internal.workspace.core :as workspace]
     [taoensso.telemere :as tel])
@@ -8272,8 +8273,9 @@
 ;; Session lifecycle + souls
 
 (defn- session->wire
-  [{:keys [id channel title external-id workspace-id goal group-id origin]}]
+  [{:keys [id channel title external-id workspace-id goal group-id origin runtime-id]}]
   (wire/canonical {:id (str id)
+                   :runtime_id (or runtime-id session-runtime/python-id)
                    :channel (name channel)
                    :title title
                    :goal goal
@@ -8305,7 +8307,9 @@
 
 (defn- create-session-cold!
   [{:keys [channel title external-id workspace-id root group-id sources extensions tools origin
-            parent-session-id claimed?]}]
+            parent-session-id claimed? runtime-id]
+    :or {runtime-id session-runtime/python-id}}]
+  (session-runtime/require-available! runtime-id)
   ;; The store cannot make a workspace in a folder that does not exist, and a blank
   ;; root names no folder. Without this refusal the create failed later and the
   ;; caller read 500 engine-error (#484). Only a nil root asks for the default folder.
@@ -8327,7 +8331,7 @@
 
         created
         (lp/create! channel
-                    (cond-> {}
+                    (cond-> {:runtime-id runtime-id}
                       title
                       (assoc :title title)
 
@@ -8399,7 +8403,8 @@
 
    `:idempotency-key` makes a retry safe. For SESSION_CREATE_KEY_TTL_MS, the
    same key answers with the session that the first create made, also while that
-   create still runs. A failed create forgets its key, so a retry creates again.
+   create still runs. A retry keeps the runtime of the first create. A failed
+   create forgets its key, so a retry creates again.
 
    `:claimed? false` keeps the session out of every session list, like a child.
    No list holds it, so no `session.created` frame is sent."
@@ -8535,6 +8540,7 @@
 
       (wire/canonical
         (cond-> {:id (str (:id session))
+                 :runtime_id (or (:runtime-id session) session-runtime/python-id)
                  :channel (some-> (:channel session)
                                   name)
                  :agent-name (root-agent-name (:root ws))
@@ -9644,6 +9650,10 @@
 
         tree
         (if atif (atif-import/session-tree atif) (:tree (snapshot/decode data)))
+
+        _
+        (doseq [{:keys [soul]} (:sessions tree)]
+          (session-runtime/require-available! (get soul :runtime_id session-runtime/python-id)))
 
         root
         (or (some-> root

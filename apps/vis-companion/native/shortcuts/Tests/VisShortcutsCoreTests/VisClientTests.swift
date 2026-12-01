@@ -252,10 +252,11 @@ final class VisClientTests: XCTestCase {
   }
 
   func testSearchSessionsReadsRows() async throws {
-    StubGateway.handler = { _ in (200, #"{"sessions": [{"id": "s1", "title": "Plan"}, {"id": "s2"}]}"#) }
+    StubGateway.handler = { _ in (200, #"{"sessions": [{"id": "s1", "title": "Plan", "runtime_id": "python"}, {"id": "s2"}]}"#) }
     let rows = try await client.searchSessions(query: "plan", limit: 5)
     XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
     XCTAssertEqual(rows.first?.title, "Plan")
+    XCTAssertEqual(rows.map(\.runtimeID), ["python", nil])
     let query = URLComponents(url: StubGateway.calls[0].url, resolvingAgainstBaseURL: false)?.queryItems
     XCTAssertEqual(query, [URLQueryItem(name: "q", value: "plan"), URLQueryItem(name: "limit", value: "5")])
   }

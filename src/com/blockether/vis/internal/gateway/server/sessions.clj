@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.provider.service :as providers]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
+            [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.session.snapshot :as snapshot]
             [com.blockether.vis.internal.workspace.core :as workspace]))
 
@@ -125,6 +126,10 @@
                          (str "provider " pid " is not configured on this gateway")
                          :provider_id pid)))
 
+(defn- list-runtimes-handler
+  [_request]
+  (http/json-response {:runtimes (session-runtime/descriptors)}))
+
 (defn- create-session-handler
   "POST /v1/sessions — mint one session.
 
@@ -175,6 +180,9 @@
 
         idempotency-key
         (get body "idempotency_key")
+
+        runtime-id
+        (get body "runtime_id" session-runtime/python-id)
 
         pid
         (trimmed (get body "provider"))
@@ -228,7 +236,8 @@
                                               :sources sources
                                               :extensions extensions
                                               :tools tools
-                                              :idempotency-key idempotency-key}
+                                              :idempotency-key idempotency-key
+                                              :runtime-id runtime-id}
                                        gid
                                        (assoc :group-id gid)
 
@@ -243,7 +252,9 @@
                        (if-let [status (:status (ex-data e))]
                          (http/error-response status
                                               (or (:type (ex-data e)) :invalid-request)
-                                              (ex-message e))
+                                              (ex-message e)
+                                              (when (contains? (ex-data e) :runtime-id)
+                                                {:runtime_id (:runtime-id (ex-data e))}))
                          (throw e)))))))
 
 (defn- sessions-etag
@@ -757,6 +768,8 @@
         (http/body-json request)]
 
     (cond (not sid) (http/session-404 (get-in request [:path-params :sid]))
+          (contains? body "runtime_id")
+          (http/error-response 400 :immutable-runtime "A session's runtime cannot change")
           ;; The star is a STATE the human sets, not an event: the request carries
           ;; the intent (`is_favorite`) and the soul that comes back carries the
           ;; `favorite_rank` the gateway allocated for it. Backend-owned, so the
@@ -1024,6 +1037,10 @@
     :session/unsupported-version
     (http/error-response 400 :session/unsupported-version (ex-message e))
 
+    (:unknown-runtime :runtime-unavailable)
+    (http/error-response 400 (:type (ex-data e)) (ex-message e)
+                         :runtime_id (:runtime-id (ex-data e)))
+
     :session/snapshot-too-large
     (http/error-response 413 :session/snapshot-too-large (ex-message e))
 
@@ -1086,7 +1103,8 @@
 
 (def handlers
   "Handlers for this namespace's routes, keyed by the gateway contract's `[method path]`."
-  {[:get "/v1/sessions"] list-sessions-handler
+  {[:get "/v1/runtimes"] list-runtimes-handler
+   [:get "/v1/sessions"] list-sessions-handler
    [:post "/v1/sessions"] create-session-handler
    [:post "/v1/sessions/actions/archive"] archive-sessions-handler
    [:post "/v1/sessions/actions/import"] import-session-handler

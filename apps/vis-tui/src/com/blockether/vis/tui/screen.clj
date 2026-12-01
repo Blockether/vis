@@ -6964,7 +6964,7 @@
 
 (defn- create-tab-session!
   "Create the session for a new tab and file it in its group or project. This
-   blocks, so call it on a worker. Returns `{:id :history :group-id :project-id}`."
+   blocks, so call it on a worker. Returns the session with its group and project IDs."
   [config db opts source-sid]
   (let [{gid :group-id pid :project-id}
         (new-session-place db opts source-sid)
@@ -6972,14 +6972,14 @@
         project
         (some #(when (= pid (str (get % "id"))) %) (get-in db [:project-sidebar :items]))
 
-        {:keys [id history]}
+        {:keys [id] :as session}
         (chat/make-session config
                            {:root
                             (or (:root opts) (get project "workspace_root") (:workspace/root db))
                             :group-id gid})]
 
     (when pid (vis/gateway-assign-project! id pid))
-    {:id id :history history :group-id gid :project-id pid}))
+    (assoc session :group-id gid :project-id pid)))
 
 (defn- session-column-offset
   "Left column of the live session pane, so that a picker stays in that pane."

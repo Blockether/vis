@@ -2215,6 +2215,27 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "runtime_list",
+          "extension": "background",
+          "tag": "observation",
+          "summary": "List session runtimes",
+          "description": "List the runtimes that this gateway knows about and report which ones are available for new sessions.",
+          "section": "Sessions",
+          "statuses": {
+            "200": {
+              "description": "The runtime catalog."
+            }
+          }
+        }
+      },
+      "path": "/v1/runtimes"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "post": {
           "request": "json",
           "response": "json",
@@ -4197,7 +4218,7 @@
           "tag": "mutation",
           "body_required": false,
           "summary": "Create a session",
-          "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. A new session emits `session.created`.",
+          "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. The optional `runtime_id` defaults to `python`. A new session emits `session.created`.",
           "section": "Sessions"
         }
       },
@@ -4440,7 +4461,7 @@
           "response_schema": "session_block",
           "tag": "mutation",
           "summary": "Run a Python block in a session",
-          "description": "Run one Python block in the session sandbox without a model call. The block waits for an active turn to finish. A block failure returns 200 with `is_error` set to true. An archived session returns 409.",
+          "description": "Run one Python block in the session sandbox without a model call. The block waits for an active turn to finish. A block failure returns 200 with `is_error` set to true. An archived session or a session that uses a runtime other than Python returns 409.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -5840,7 +5861,7 @@
           "extension": "background",
           "tag": "observation",
           "summary": "Export a session snapshot",
-          "description": "Export the session and its children as a `.vissnap` file.",
+          "description": "Export the session and its children as a `.vissnap` file. Its manifest names the runtime ID of each session.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -11121,6 +11142,9 @@
       "additionalProperties": false,
       "description": "The wire soul of one session: its stored record and its live gateway status. goal is null until an explicit /goal or SDK request creates it. List rows also carry unread_answers and is_unread. Search rows also carry match. GET with include=queued adds queued_turns and queue_paused.",
       "properties": {
+        "runtime_id": {
+          "$ref": "runtime.json#/$defs/runtime_id"
+        },
         "id": {
           "type": "string",
           "minLength": 1
@@ -13940,6 +13964,9 @@
             ],
             "additionalProperties": false,
             "properties": {
+              "runtime_id": {
+                "$ref": "runtime.json#/$defs/runtime_id"
+              },
               "id": {
                 "type": "string",
                 "minLength": 1
@@ -15018,9 +15045,29 @@
         "attachments"
       ]
     },
+    "runtime_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "$ref": "runtime.json#/$defs/runtime_descriptor"
+          }
+        }
+      },
+      "required": [
+        "runtimes"
+      ]
+    },
     "session_create_request": {
       "type": "object",
       "properties": {
+        "runtime_id": {
+          "$ref": "runtime.json#/$defs/runtime_id",
+          "default": "python",
+          "description": "Select the runtime for the lifetime of the session. A retry with the same idempotency key keeps the first selection. Send a non-Python ID only if capabilities report `session_runtime_selection: true`."
+        },
         "root": {
           "type": "string",
           "description": "An existing folder on the gateway machine."
@@ -16058,6 +16105,10 @@
         },
         "compatibility": {
           "$ref": "#/$defs/protocol_compatibility"
+        },
+        "session_runtime_selection": {
+          "type": "boolean",
+          "description": "True when the gateway accepts a runtime ID on session creation."
         },
         "features": {
           "type": "object"
@@ -19856,6 +19907,9 @@
       "additionalProperties": false,
       "description": "The answer of POST /v1/sessions: the new session id and the values that made it. Read GET /v1/sessions/:sid for the full session.",
       "properties": {
+        "runtime_id": {
+          "$ref": "runtime.json#/$defs/runtime_id"
+        },
         "id": {
           "type": "string",
           "minLength": 1

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/runtime.json",
+  "title": "Vis runtime catalog",
+  "description": "The public catalog of runtimes that a gateway can use for a session.",
+  "$defs": {
+    "runtime_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The ID of a session runtime. A session keeps its runtime for its lifetime."
+    },
+    "runtime_descriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A runtime that the gateway knows about.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/runtime_id"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The version of the runtime package."
+        },
+        "guest_protocol": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The version of the protocol between the runtime and its host."
+        },
+        "tool_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the tool that runs code in this runtime."
+        },
+        "persistence": {
+          "enum": [
+            "persistent",
+            "ephemeral"
+          ],
+          "description": "Whether the runtime saves its session state."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether this gateway can start a session with this runtime."
+        }
+      },
+      "required": [
+        "id",
+        "display_name",
+        "language",
+        "version",
+        "guest_protocol",
+        "tool_name",
+        "persistence",
+        "available"
+      ]
+    }
+  }
+}

@@ -1752,7 +1752,28 @@ class Capabilities(TypedDict):
     protocol: ProtocolInfo
     addresses: NotRequired[list[str]]
     compatibility: NotRequired[ProtocolCompatibility]
+    session_runtime_selection: NotRequired[bool]
     features: dict[str, JSONValue]
+
+
+RuntimeRuntimeId: TypeAlias = str
+
+
+class RuntimeRuntimeDescriptor(TypedDict):
+    """A runtime that the gateway knows about."""
+
+    id: RuntimeRuntimeId
+    display_name: str
+    language: str
+    version: str
+    guest_protocol: int
+    tool_name: str
+    persistence: Literal["persistent", "ephemeral"]
+    available: bool
+
+
+class RuntimeList(TypedDict):
+    runtimes: list[RuntimeRuntimeDescriptor]
 
 
 class ClientLeaseExtensions(TypedDict):
@@ -2180,6 +2201,7 @@ class SessionRecord(TypedDict):
     include=queued adds queued_turns and queue_paused.
     """
 
+    runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
     channel: str | None
     agent_name: str
@@ -2413,6 +2435,7 @@ class SessionCreated(TypedDict):
     Read GET /v1/sessions/:sid for the full session.
     """
 
+    runtime_id: NotRequired[RuntimeRuntimeId]
     id: str
     channel: str
     title: str | None
@@ -5187,6 +5210,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/providers/:provider-id/status": "ProviderStatus",
     "GET /v1/proxy": "Proxy",
     "GET /v1/router": "RouterFleet",
+    "GET /v1/runtimes": "RuntimeList",
     "GET /v1/session-groups": "SessionGroupPage",
     "GET /v1/sessions": "SessionList",
     "GET /v1/sessions/:sid": "SessionRecord",

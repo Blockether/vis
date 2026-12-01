@@ -821,6 +821,7 @@
           "title",
           "idempotency_key",
           "is_child",
+          "runtime_id",
           "timeout"
         ],
         "returns": "Session",
@@ -836,7 +837,8 @@
           "channel",
           "title",
           "idempotency_key",
-          "is_child"
+          "is_child",
+          "runtime_id"
         ],
         "rename": {
           "group": "group_id"
@@ -1051,6 +1053,19 @@
         "rename": {
           "cursor": "after"
         },
+        "host_mode": "background"
+      },
+      {
+        "id": "Session.list_runtimes",
+        "kind": "classmethod",
+        "scope": "global",
+        "params": [],
+        "returns": "list[RuntimeDescriptor]",
+        "stream": false,
+        "route": "GET /v1/runtimes",
+        "path": {},
+        "query": [],
+        "body": null,
         "host_mode": "background"
       },
       {

@@ -312,3 +312,32 @@
              (exec! "DELETE FROM session_turn_soul WHERE id = 'turn'")
              (expect (= [0 0] (mapv matches ["Zebracanvas" "Antaresquill"])))
              (finally (fs/delete-tree dir))))))
+
+(defdescribe
+  session-runtime-v1-repair-test
+  (it "opens a store made by the previous V1 and gives existing sessions the Python runtime"
+      (let [dir (fs/create-temp-dir {:prefix "vis-migration-runtime-"})
+            ds (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+            old-dir (io/file (str dir) "old")
+            resource "db/sqlite/migration/V1__schema.sql"
+            current (slurp (io/resource resource))
+            old (str/replace current #"(?m)^  runtime_id[ ]+TEXT NOT NULL DEFAULT 'python',\n" "")]
+        (try
+          (expect (not= current old))
+          (.mkdir old-dir)
+          (spit (io/file old-dir "V1__schema.sql") old)
+          (-> (org.flywaydb.core.Flyway/configure)
+              (.dataSource ds)
+              (.mixed true)
+              (.locations (into-array String [(str "filesystem:" old-dir)]))
+              (.load)
+              (.migrate))
+          (jdbc/execute! ds ["INSERT INTO session_soul (id, created_at) VALUES ('old', 1)"])
+          (let [checksum #(-> (jdbc/execute-one! ds ["SELECT checksum FROM flyway_schema_history WHERE version = '1'"])
+                              vals first)
+                original (checksum)]
+            (expect (identical? ds (migration/migrate! ds ["db/sqlite/migration"])))
+            (expect (not= original (checksum)))
+            (expect (= {:session_soul/runtime_id "python"}
+                       (jdbc/execute-one! ds ["SELECT runtime_id FROM session_soul WHERE id = 'old'"]))))
+          (finally (fs/delete-tree dir))))))

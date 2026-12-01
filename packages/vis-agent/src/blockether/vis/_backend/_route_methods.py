@@ -1067,6 +1067,16 @@ class Routes:
         return response.json()
 
     @_sync_route
+    def get_runtimes(
+        self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
+    ) -> _Exchange[_types.RuntimeList]:
+        """GET /v1/runtimes — json response."""
+        response = yield _request(
+            "GET", "/v1/runtimes", path={}, query=query, timeout=timeout
+        )
+        return response.json()
+
+    @_sync_route
     def get_sessions(
         self, *, query: Query = _EMPTY_QUERY, timeout: float | None = None
     ) -> _Exchange[_types.SessionList]:

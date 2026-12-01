@@ -1967,7 +1967,7 @@
    Optional `:origin` is a JSON map that names the program that created the session."
   [db-info
    {:keys [channel external-id title provider model workspace-id parent-state-id claimed? owner-id
-           origin parent-session-id]
+           origin parent-session-id runtime-id]
     :or {claimed? true}}]
   (when-not workspace-id
     (throw (ex-info "db-store-session! requires :workspace-id (1:1 invariant)"
@@ -2006,6 +2006,9 @@
                                        ;; every session list; claimed = a real
                                        ;; conversation. A turn does not claim it.
                                        :claimed_at (when claimed? now)}
+                                runtime-id
+                                (assoc :runtime_id runtime-id)
+
                                 ;; child session → cross-soul link to the parent state;
                                 ;; keeps the child OUT of the top-level list (queryable
                                 ;; sub-tree + cascade-delete with the parent).
@@ -2059,6 +2062,7 @@
   (cond-> {:id (->uuid (:id soul))
            :type :session
            :channel (->kw-back (:channel soul))
+           :runtime-id (:runtime_id soul)
            :external-id (:external_id soul)
            :title (:title state)
            :goal (some-> (:goal soul)
@@ -2186,6 +2190,7 @@
               :version (:version row)
               :fork-count (or (:fork_count row) 0)
               :created-at (->date (:created_at row))
+              :runtime-id (:runtime_id row)
               ;; When the session became a conversation here: a restore or a fork sets it.
               :claimed-at (->date (:claimed_at row))
               :owner-id (:owner_id row)
@@ -2200,7 +2205,7 @@
               :favorite-rank (:favorite_rank row)
               :archived-at (->date (:archived_at row))})
            (query! db-info
-                   {:select [:cs.id :cs.channel :cs.external_id :cs.created_at :cs.claimed_at
+                   {:select [:cs.id :cs.channel :cs.external_id :cs.created_at :cs.claimed_at :cs.runtime_id
                              :cs.owner_id :cs.project_id :cs.project_position :cs.group_id
                              :cs.favorite_rank :cs.archived_at :cs.goal [:p.name :project_name]
                              [:s.title :state_title] :s.version
@@ -6977,7 +6982,7 @@
 
               src-soul
               (query-one! tx-info
-                          {:select [:channel :owner_id :llm_pref_provider :llm_pref_model]
+                          {:select [:channel :owner_id :runtime_id :llm_pref_provider :llm_pref_model]
                            :from :session_soul
                            :where [:= :id soul-id-s]})
 
@@ -7055,6 +7060,7 @@
                         {:insert-into :session_soul
                          :values [(cond-> {:id new-soul-id
                                            :channel (:channel src-soul)
+                                           :runtime_id (:runtime_id src-soul)
                                            :created_at now
                                            :owner_id (or (:owner_id src-soul) "local")
                                            :claimed_at now
@@ -7522,6 +7528,9 @@
 
                                                                       (and key (= old-sid root-old))
                                                                       (assoc "key" key)))}
+                                      (:runtime_id soul)
+                                      (assoc :runtime_id (:runtime_id soul))
+
                                       parent-id
                                       (assoc :parent_state_id (get state-ids parent-id)))]})
                 (execute! tx-info

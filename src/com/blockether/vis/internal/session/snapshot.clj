@@ -17,6 +17,7 @@
             [clojure.walk :as walk]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.toggles :as toggles]
+            [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.util :as util]
             [taoensso.nippy :as nippy])
   (:import (java.nio ByteBuffer)
@@ -62,7 +63,8 @@
                         {"id" (str (:id soul))
                          "parent_id" (some-> parent-id
                                              str)
-                         "title" (:title state)})
+                         "title" (:title state)
+                         "runtime_id" (or (:runtime_id soul) session-runtime/python-id)})
                       sessions)
      "counts" {"sessions" (count sessions)
                "turns" (count turns)

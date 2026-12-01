@@ -733,8 +733,8 @@
                                                                              "UTF-8"))})]
               [(:status response) (wire/parse-json (:body response))]))]
 
-      (with-redefs-fn {#'state/session-exists? (fn [actual]
-                                                 (= sid actual))
+      (with-redefs-fn {#'lp/by-id (fn [actual]
+                                     (when (= sid actual) {:runtime-id "python"}))
                        #'state/session-archived? (fn [actual]
                                                    (contains? @archived actual))
                        #'lp/run-block! (fn [actual code]

@@ -14,6 +14,7 @@
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.core :as persistance]
+            [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.sink :as view-sink])
   (:import [java.io InputStream]
@@ -238,10 +239,18 @@
         (http/path-sid request)
 
         code
-        (get (http/body-json request) "code")]
+        (get (http/body-json request) "code")
 
-    (cond (not (and sid (state/session-exists? sid))) (http/session-404
-                                                        (get-in request [:path-params :sid]))
+        session
+        (when sid (lp/by-id sid))
+
+        runtime-id
+        (:runtime-id session)]
+
+    (cond (nil? session) (http/session-404 (get-in request [:path-params :sid]))
+          (not= session-runtime/python-id runtime-id)
+          (http/error-response 409 :unsupported-runtime "This route runs Python blocks only"
+                               :runtime_id runtime-id)
           (state/session-archived? sid) (http/session-archived-409 sid)
           (not (and (string? code) (not (str/blank? code))))
           (http/error-response 400 :invalid-request "code must be a non-blank string")

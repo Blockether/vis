@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 
 import { GatewayClient } from '../lib/gateway';
 import type { RouterProvider } from '../lib/types';
-import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 
 function routerProvider(id: string, overrides: Partial<RouterProvider> = {}): RouterProvider {
   return {
@@ -45,6 +45,12 @@ const toggle = (id: string, label: string, value: string, choices: string[]) => 
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('shows the runtime reported by the session', () => {
+  renderSessionScreen({ session: sessionFixture({ runtime_id: 'babashka' }) });
+  expect(screen.getByText('Runtime: babashka')).toBeInTheDocument();
+});
+
 describe('composer response controls', () => {
 
   // Regression: on iOS, the focused composer's native caret paints through the

@@ -33,6 +33,7 @@ _SCHEMA_NAMES = (
     "gateway",
     "keymap",
     "provider",
+    "runtime",
     "sdk",
     "shell-result",
     "symbol",

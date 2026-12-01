@@ -288,7 +288,12 @@
           (agent-team/breadcrumb (get-in db [:session :id])))
 
         title-text
-        (ellipsize (if crumb (str "< " (:text crumb)) (title-or-placeholder db)) title-cap)
+        (let [title (if crumb (str "< " (:text crumb)) (title-or-placeholder db))
+              session (:session db)]
+          (ellipsize (if (:id session)
+                       (str "[" (or (:runtime-id session) "python") "] " title)
+                       title)
+                     title-cap))
 
         title-width
         (p/display-width title-text)

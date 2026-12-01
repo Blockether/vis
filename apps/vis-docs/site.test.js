@@ -377,6 +377,7 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       '/extending.md',
       '/oauth/mcp-client.json',
       '/openapi.json',
+      '/schema/runtime.json',
     ]) {
       const response = await site.fetch(path, { redirect: 'manual' });
       expect(response.status, path).toBe(200);
@@ -398,6 +399,11 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
       if (path.endsWith('.json'))
         expect(response.headers.get('content-type')).toContain('application/json');
     }
+    expect(readdirSync('dist/schema', { recursive: true }).filter((name) =>
+      /(?:runtime.*manifest|snapshot_manifest)/i.test(name),
+    )).toEqual([]);
+    expect(Object.keys(JSON.parse(readFileSync('dist/schema/runtime.json', 'utf8')).$defs).sort())
+      .toEqual(['runtime_descriptor', 'runtime_id']);
     for (const method of ['GET', 'HEAD']) {
       for (const [path, target] of [
         ['/gateway', '/quickstart.html'],

@@ -155,6 +155,7 @@ export interface SessionTeam {
 /** The creation receipt. Read the session route for liveness and other state. */
 export interface SessionCreated {
   id: string;
+  runtime_id?: string;
   channel: string;
   title: string | null;
   goal: SessionGoal | null;
@@ -166,6 +167,7 @@ export interface SessionCreated {
 
 export interface Session {
   id: string;
+  runtime_id?: string;
   title?: string;
   /** Gateway-resolved coding-agent identity for this session. */
   agent_name?: string;
