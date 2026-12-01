@@ -108,6 +108,21 @@
         "sha256": "2dadae0d021fd6bbc16e2529f1798233853a7fb0be65a9a2f60b5b57ea18a790",
         "url": "https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-small-fp32.zip"
       },
+      "inference-int8": {
+        "bytes": 69896972,
+        "file": "gliner2.5-small-int8.zip",
+        "requires": [
+          "model.onnx",
+          "config.json",
+          "encoder_config/config.json",
+          "tokenizer/tokenizer.json",
+          "tokenizer/tokenizer_config.json",
+          "PROVENANCE.json",
+          "LICENSE.txt"
+        ],
+        "sha256": "d4acc508f2e893344f36cc972f3e273445e00a98731a140649681ba83064cbc3",
+        "url": "https://github.com/Blockether/vis/releases/download/assets-pack/gliner2.5-small-int8.zip"
+      },
       "training": {
         "bytes": 263255811,
         "file": "gliner2.5-small-training.zip",
@@ -380,6 +395,21 @@
         ],
         "sha256": "e9e824176ae330d3c5b2bbe25d88e68961109d5cdf4bf4565214dbe9e2f3818b",
         "url": "https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-kai-0.6b-fp32-chunked.zip"
+      },
+      "inference-int8": {
+        "bytes": 512162650,
+        "file": "decision2.0-kai-0.6b-int8.zip",
+        "requires": [
+          "model.onnx",
+          "model.onnx.data",
+          "decision_config.json",
+          "tokenizer/tokenizer.json",
+          "tokenizer/tokenizer_config.json",
+          "PROVENANCE.json",
+          "LICENSE.txt"
+        ],
+        "sha256": "4a5bcbd2b83af773840c7251787fd188cfd8a8dab5885cde7f48fbc35ec50a75",
+        "url": "https://github.com/Blockether/vis/releases/download/assets-pack/decision2.0-kai-0.6b-int8.zip"
       },
       "training": {
         "bytes": 1225605368,

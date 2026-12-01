@@ -384,7 +384,8 @@
               {"model_ref" "gliner2.5-small"
                "revision" "7132dc4561c3f94563c6147e75ffa8ef34c4964a"
                "installed" false
-               "residency" "cold"}
+               "residency" "cold"
+               "variants" {"int8" {"installed" false "residency" "cold"}}}
               {"model_ref" "gliner2.5-multi"
                "revision" "2ca71aafb3446d9014e1c55c7ff51c9bc7209c47"
                "installed" false
@@ -408,7 +409,8 @@
               {"model_ref" "decision2.0-kai-0.6b"
                "revision" "cd49ea3813fd8ba0928a9a23ef6c9a0f2f0cd764"
                "installed" false
-               "residency" "cold"}
+               "residency" "cold"
+               "variants" {"int8" {"installed" false "residency" "cold"}}}
               {"model_ref" "d3-edge"
                "revision" "18d61df78684675463af9ae732872478845c5a79"
                "installed" false

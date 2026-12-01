@@ -79,6 +79,16 @@ environment. A pinned model without an INT8 bundle then uses FP32. The default i
 INT8 can change answers. Check the results on your data before you change precision. Training,
 model uploads, and imported versions still use FP32.
 
+The table shows the measured INT8 results. Agreement is the share of answers that are the same as
+FP32. On these sets, INT8 changed only answers where FP32 gave the top two options close scores.
+INT8 makes the first request faster. Later requests take the same time as FP32.
+
+| Model | INT8 size | FP32 size | Test set | FP32 accuracy | INT8 accuracy | Agreement |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| `laya-typed-decisions` | 366 MB | 1057 MB | typed-decisions test, 2000 labels | 76.60% | 76.65% | 98.3% |
+| `gliner2.5-small` | 70 MB | 293 MB | SST-2 and AG News, 2072 labels | 80.94% | 80.55% | 98.5% |
+| `decision2.0-kai-0.6b` | 512 MB | 1437 MB | SST-2 and AG News, 2072 labels | 84.99% | 84.51% | 98.9% |
+
 ## Ask from Python
 
 Call gateway inference with `Decisions` from the vis-decisions package. Install the package in
