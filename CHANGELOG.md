@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.3] - 2026-12-01
+
+The v0.8.2 tag has no published release. Its native Linux ARM64 SDK test failed. Use v0.8.3. It includes all v0.8.2 changes.
+
+### Fixed
+
+- Shell: a stopped shell reads `stopped` from its exit on. Before, a read before its final result showed `exited`.
+
+### Changed
+
+- Speech and decision models: a new Java package runs the ONNX models. GLiNER with 16 mixed questions is about 4.9 times faster.
+
 ## [v0.8.2] - 2026-12-01
 
 ### Fixed
