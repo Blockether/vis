@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Sandbox: `bash` replaces `shell`, and `run` is removed. `bash` returns a handle at once by default. Set `wait=` to wait up to a number of seconds. Bash handles are not awaitable. Use `wait(handle, timeout=seconds)` to wait again. The SDK exposes `Bash` instead of `Shell`. Vis renames the gateway routes and wire values, and migrates stored data.
+- Progress: a Python block that uses no CPU now shows **Python is waiting** on the busy line of the TUI and the Companion. Before, the line showed **Python CPU 0%** for a block that sleeps, and the block looked stopped.
 
 ## [v0.8.9] - 2026-12-02
 

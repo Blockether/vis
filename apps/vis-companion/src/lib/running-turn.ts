@@ -186,11 +186,17 @@ export function providerWaitDetail(wait: ProviderWait, now: number): string {
   return parts.join(' · ');
 }
 
-/** The line under the ticker: `No tool call for 1m 12s · Python CPU 99% · stops in 3m 48s`. */
+/**
+ * The line under the ticker: `No tool call for 1m 12s · Python CPU 99% · stops in 3m 48s`.
+ * A CPU use of 0% means that the block sleeps or waits for data: `Python is waiting`.
+ */
 export function pythonBusyDetail(busy: PythonBusy, now: number): string {
   const passed = Math.max(0, now - busy.receivedAt);
   const parts = [`No tool call for ${waitClock(busy.busyMs + passed)}`];
-  if (busy.cpuPercent !== undefined) parts.push(`Python CPU ${Math.round(busy.cpuPercent)}%`);
+  if (busy.cpuPercent !== undefined) {
+    const cpu = Math.round(busy.cpuPercent);
+    parts.push(cpu === 0 ? 'Python is waiting' : `Python CPU ${cpu}%`);
+  }
   if (busy.deadlineInMs !== undefined) {
     parts.push(`stops in ${waitClock(busy.deadlineInMs - passed)}`);
   }

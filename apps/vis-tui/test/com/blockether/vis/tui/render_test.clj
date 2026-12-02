@@ -2879,6 +2879,12 @@
                                  "no tool call for 1m 12s · Python CPU 99% · stops in 3m 48s"))
           (expect (str/includes? (spinner timeline (+ received 5000))
                                  "no tool call for 1m 17s · Python CPU 99% · stops in 3m 43s"))))
+    ;; Regression, user report: a block that sleeps showed "Python CPU 0%", which
+    ;; looked like a stopped process.
+    (it "says that Python waits when the block uses no CPU"
+        (let [line (spinner (busy {:busy-ms 72000 :deadline-in-ms 228000 :cpu-percent 0}) received)]
+          (expect (str/includes? line "no tool call for 1m 12s · Python is waiting · stops in 3m 48s"))
+          (expect (not (str/includes? line "CPU")))))
     (it "ends the notice when the block ends"
         (let [timeline (busy {})]
           (expect (str/includes? (spinner timeline received) "Vis is running Python code (iter 1)"))
