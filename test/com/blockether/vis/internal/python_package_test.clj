@@ -21,7 +21,10 @@
   (describe "the module `vis-agent` ships"
             (it "is the very file the engine execs into an extension context"
                 (expect (= (slurp (io/file agent-dir "src/blockether/vis/__init__.py"))
-                           (slurp (io/resource "blockether/vis/__init__.py"))))))
+                           (slurp (io/resource "blockether/vis/__init__.py")))))
+            (it "carries the runtime's record module byte for byte"
+                (expect (= (slurp (io/resource "vis-python/vis_records.py"))
+                           (slurp (io/file agent-dir "src/blockether/vis/_vis_records.py"))))))
   (describe "the outside host"
             (it "answers the engine's own shell result keys, so no lookup can KeyError"
                 (expect (= (set (keys @#'shell/shell-result-base))

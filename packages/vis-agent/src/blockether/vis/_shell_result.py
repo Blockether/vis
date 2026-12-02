@@ -6,8 +6,8 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from types import NotImplementedType
 from typing import Any, Never, cast
 
-from ._shape import shape_text
 from ._types_generated import ShellLogPage
+from ._vis_records import shape_text
 from ._wire import JSONValue
 
 # The words of a log read that mean another word. The engine reads the same words.
