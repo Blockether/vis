@@ -4631,7 +4631,7 @@
                                 (get turns-by-id (str turn-id))))
 
                   persistance/db-list-iterations
-                  (fn [_db ids]
+                  (fn [_db ids _opts]
                     (select-keys iterations-by-id (map str ids)))
 
                   persistance/db-list-iterations-attachments-meta
@@ -4831,7 +4831,7 @@
                 (atom [])
 
                 trailer
-                (with-redefs [persistance/db-list-iterations (fn [_db ids]
+                (with-redefs [persistance/db-list-iterations (fn [_db ids _opts]
                                                                (swap! reads into (map str ids))
                                                                {})]
                   (prior-trailer "t2"

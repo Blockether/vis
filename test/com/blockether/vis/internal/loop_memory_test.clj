@@ -153,7 +153,7 @@
                       metadata)
 
                     db/db-list-iterations
-                    (fn [_ ids]
+                    (fn [_ ids _opts]
                       (reset! body-reads (vec ids))
                       {"c" {:forms [{:scope "t2/i2/f1" :stdout "kept"}]}})
 
@@ -212,7 +212,7 @@
                       db/db-list-session-turns-iterations-meta
                       (fn [& _]
                         {"done" [{:id "a" :position 1 :status :done}]})
-                      db/db-list-iterations (fn [_ ids]
+                      db/db-list-iterations (fn [_ ids _opts]
                                               (swap! reads conj (vec ids))
                                               {})
                       db/db-list-iterations-attachments-meta (fn [& _]
@@ -405,7 +405,7 @@
                       (throw (ex-info "raw forms" {})))
 
                     db/db-list-iterations
-                    (fn [_ ids]
+                    (fn [_ ids _opts]
                       (swap! body-reads into (map str ids))
                       {"c" {:id "c"
                             :forms [{:scope "t3/i1" :src "grep({\"query\": [\"cancel\"]})"}]}})
@@ -473,7 +473,7 @@
                       metadata)
 
                     db/db-list-iterations
-                    (fn [_ ids]
+                    (fn [_ ids _opts]
                       (swap! reads conj (vec ids))
                       (if (some #{"local"} ids)
                         {"local" {:forms [{:tag :user-slash :src "/help"}]}}

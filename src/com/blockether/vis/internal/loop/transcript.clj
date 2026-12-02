@@ -205,6 +205,10 @@
        (:id att)
        "\") opens it)."))
 
+(def ^:private provider-history-read-opts
+  "Provider replay uses form source, output and inputs, not Activity pages or request health."
+  {:activity? false :request-health? false})
+
 (defn provider-history-metadata
   "Read byte-free history, validating only explicitly identified local-command candidates."
   [db turn-ids]
@@ -215,7 +219,7 @@
         (filter :local-command-candidate? (mapcat val iterations))
 
         candidate-rows
-        (persistance/db-list-iterations db (map :id candidates))
+        (persistance/db-list-iterations db (map :id candidates) provider-history-read-opts)
 
         local-ids
         (into #{}
@@ -1218,7 +1222,7 @@
                                      summaries)
           visible (into [] (comp (map second) (remove :collapsed?)) compacted)
           step-ids (keep :iteration-id visible)
-          bodies (persistance/db-list-iterations db step-ids)
+          bodies (persistance/db-list-iterations db step-ids provider-history-read-opts)
           artifacts (persistance/db-list-iterations-attachments-meta db step-ids)
           messages (turn-boundary-messages db
                                            session-id
@@ -1289,7 +1293,7 @@
         (map (comp :iteration-id second) recs)
 
         bodies
-        (persistance/db-list-iterations db ids)
+        (persistance/db-list-iterations db ids provider-history-read-opts)
 
         artifacts
         (persistance/db-list-iterations-attachments-meta db ids)]
