@@ -84,27 +84,43 @@
    channel to drop the partial reply. The pi coding agent uses the same schedule."
   [2000 4000 8000])
 
+(defn- stream-failure
+  "The dropped, truncated or stalled stream in the cause chain of `e`, or nil."
+  [^Throwable e]
+  (some #(when (or (perr/stream-truncated-error? %)
+                   (perr/stream-connection-error? %)
+                   (perr/pre-output-stream-abort? %))
+           %)
+        (loop-errors/bounded-cause-chain e)))
+
 (defn- stream-replay-delay-ms
   "The wait before Vis re-sends the request after stream failure `e`, or nil. Only a
-   dropped or truncated stream after streamed output qualifies: Svar already spent
-   its own recovery on a stream without output. Nil after a block started, after a
-   cancel, or when `replays` used the whole `STREAM_REPLAY_DELAYS_MS` schedule."
-  [^Throwable e {:keys [replays output-started? blocks-started? cancelled?]}]
-  (when (and output-started?
-             (not blocks-started?)
-             (not cancelled?)
-             (< (long replays) (count STREAM_REPLAY_DELAYS_MS))
-             (some #(or (perr/stream-truncated-error? %) (perr/stream-connection-error? %))
-                   (loop-errors/bounded-cause-chain e)))
-    (nth STREAM_REPLAY_DELAYS_MS replays)))
+   stream that broke after answer text or tool input qualifies: `replay-evidence`
+   (see `next-replay-evidence`) or the counts of Svar on the error show it. Svar
+   already spent its own recovery on a stream with reasoning only. Nil after the
+   whole reply arrived (blocks run only after it), after a cancel, or when `replays`
+   used all of `STREAM_REPLAY_DELAYS_MS`."
+  [^Throwable e {:keys [replays replay-evidence reply-received? cancelled?]}]
+  (when-let [failure (stream-failure e)]
+    (when (and (or replay-evidence
+                   (some #(pos? (long (or (get (ex-data failure) %) 0)))
+                         [:content-acc-len :tool-args-acc-len]))
+               (not reply-received?)
+               (not cancelled?)
+               (< (long replays) (count STREAM_REPLAY_DELAYS_MS)))
+      (nth STREAM_REPLAY_DELAYS_MS replays))))
 
 (defn- stream-replay-chunk
   "The `:provider-retry-reset` chunk that announces re-send `attempt` after stream
    failure `e`, so each channel drops the partial reply as for a Svar re-send."
   [iteration-position ^Throwable e attempt delay-ms]
   (let [limit (count STREAM_REPLAY_DELAYS_MS)
-        reason (if (some perr/stream-truncated-error? (loop-errors/bounded-cause-chain e))
-                 :stream-truncated
+        ;; The reasons of Svar's own stream recovery.
+        reason (case (:type (ex-data (stream-failure e)))
+                 :svar.core/stream-truncated :stream-truncated
+                 :svar.core/stream-idle-timeout :stream-idle
+                 :svar.core/stream-semantic-timeout :stream-stalled
+                 :svar.core/stream-ttft-timeout :no-response
                  :stream-dropped)]
     {:phase :provider-retry-reset
      :iteration iteration-position
@@ -1673,6 +1689,9 @@
   (case (:phase chunk)
     (:reasoning :content :assistant-prose)
     (boolean (some seq ((juxt :delta :thinking :content :text) chunk)))
+
+    :tool-input
+    (pos? (long (or (:chars chunk) 0)))
 
     (:form-start :tool-start :form-result)
     true
@@ -3307,8 +3326,9 @@
         stream-replays
         (atom 0)
 
-        ;; A block of this attempt started, so a re-send could run it twice.
-        blocks-started?
+        ;; The whole reply of this attempt arrived, so its blocks can run: a later
+        ;; failure is not a broken reply stream, and a re-send could run them twice.
+        reply-received?
         (atom false)
 
         iteration-result
@@ -3402,7 +3422,7 @@
                         (reset! provider-output-started? false)
                         (reset! provider-replay-evidence nil)
                         (reset! provider-stream {})
-                        (reset! blocks-started? false)
+                        (reset! reply-received? false)
                         (run-iteration
                           (assoc attempt-env :task-view-home task-view-home)
                           @effective-messages-atom
@@ -3419,6 +3439,7 @@
                            :turn-pricing turn-pricing
                            :on-response
                            (fn [response]
+                             (reset! reply-received? true)
                              (reset! answered-usage (:api-usage response))
                              (transcript/stamp-served-route! environment response)
                              (when-let [ca (:ctx-atom environment)]
@@ -3459,9 +3480,10 @@
                                              (reset! provider-replay-evidence nil))
                                          (provider-output-chunk? chunk)
                                          (do (reset! provider-output-started? true)
+                                             ;; A block runs only after the whole reply.
                                              (when (#{:form-start :tool-start :form-result}
                                                     (:phase chunk))
-                                               (reset! blocks-started? true))
+                                               (reset! reply-received? true))
                                              (swap! provider-replay-evidence next-replay-evidence
                                                chunk)))
                                        (emit-hook! on-chunk chunk "Provider chunk hook failed"))
@@ -3475,8 +3497,8 @@
                                          (stream-replay-delay-ms
                                            e
                                            {:replays @stream-replays
-                                            :output-started? @provider-output-started?
-                                            :blocks-started? @blocks-started?
+                                            :replay-evidence @provider-replay-evidence
+                                            :reply-received? @reply-received?
                                             :cancelled? (boolean (and cancel-atom @cancel-atom))})]
                                 (let [attempt (swap! stream-replays inc)]
                                   (tel/log! {:level :warn
@@ -3491,11 +3513,18 @@
                                                                    attempt
                                                                    replay-delay-ms)
                                               "Provider chunk hook failed")
-                                  ;; A Stop during the wait ends the turn as a cancel.
+                                  ;; The channels drop the partial reply now, so a Stop
+                                  ;; during the wait must not keep it as the answer.
+                                  (reset! provider-output-started? false)
+                                  (reset! provider-replay-evidence nil)
+                                  (reset! provider-stream {})
+                                  ;; A Stop during the wait ends the turn as a cancel. The
+                                  ;; cancel flag records it; keep the interrupt only without it.
                                   (try (Thread/sleep (long replay-delay-ms))
                                        true
                                        (catch InterruptedException _
-                                         (.interrupt (Thread/currentThread))
+                                         (when-not (and cancel-atom @cancel-atom)
+                                           (.interrupt (Thread/currentThread)))
                                          false))))
                             ::retry-stream-interrupted
                           (if-let [recovery (context-overflow-recovery!

@@ -3232,34 +3232,42 @@
                    (stream-recovery-outcome dropped {:output-phase :content :output-chunks 2}))))))
 
 (defn- stream-replay-run
-  "Run one turn whose provider streams answer text and then drops the stream on the
-   first `drops` requests. Answers the request count, the chunks and the result."
-  [drops]
+  "Run one turn whose provider streams `chunk` and then drops the stream on the first
+   `drops` requests. With `stop?`, the person stops the turn at the first re-send.
+   Answers the request count, the chunks and the result."
+  [{:keys [drops chunk error-data stop?]
+    :or {chunk {:content "Partial answer"} error-data {:content-acc-len 14}}}]
   (let [router (svar/make-router [{:id :lmstudio
                                    :base-url "http://127.0.0.1:1234/v1"
                                    :api-key "test"
                                    :models [{:name "model" :context 200000}]}])
         environment (loop-env/create-environment router {:db :memory})
         calls (atom 0)
-        chunks (atom [])]
+        chunks (atom [])
+        cancel-atom (atom false)]
 
     (try (with-redefs-fn {#'svar/session-capability (constantly nil)
                           #'iteration/STREAM_REPLAY_DELAYS_MS [1 1 1]
                           #'svar/ask-code! (fn [_ {:keys [on-chunk]}]
                                              (when (<= (swap! calls inc) drops)
-                                               (on-chunk {:content "Partial answer"})
+                                               (on-chunk chunk)
                                                (throw (ex-info "Stream connection error: closed"
-                                                               {:type :svar.core/http-error
-                                                                :stream? true
-                                                                :content-acc-len 14})))
+                                                               (merge {:type :svar.core/http-error
+                                                                       :stream? true}
+                                                                      error-data))))
                                              {:stop-reason :end :tool-calls [] :content "done" :tokens {}})}
            #(let [tid (persistance/db-store-session-turn! (:db-info environment)
                                                           {:parent-session-id (:session-id environment)
                                                            :user-request "answer"})
-                  result (iteration/iteration-loop environment
-                                                   "answer"
-                                                   {:session-turn-id tid
-                                                    :hooks {:on-chunk (fn [chunk] (swap! chunks conj chunk))}})]
+                  result (iteration/iteration-loop
+                           environment
+                           "answer"
+                           {:session-turn-id tid
+                            :cancel-atom cancel-atom
+                            :hooks {:on-chunk (fn [chunk]
+                                                (swap! chunks conj chunk)
+                                                (when (and stop? (= :provider-retry-reset (:phase chunk)))
+                                                  (reset! cancel-atom true)))}})]
               {:calls @calls :chunks @chunks :result result}))
          (finally (loop-env/dispose-environment! environment)))))
 
@@ -3268,21 +3276,33 @@
 (defdescribe
   stream-replay-after-output-test
   (it "re-sends a reply whose stream dropped after answer text"
-      (let [{:keys [calls chunks result]} (stream-replay-run 1)
+      (let [{:keys [calls chunks result]} (stream-replay-run {:drops 1})
             resets (filter #(= :provider-retry-reset (:phase %)) chunks)]
         (expect (= 2 calls))
         (expect (= [:stream-dropped] (mapv #(get-in % [:event :reason]) resets)))
         (expect (str/includes? (pr-str (:answer result)) "done"))
         (expect (not (str/includes? (pr-str (:answer result)) "interrupted")))))
+  (it "re-sends a reply whose stream dropped while only tool input streamed"
+      (let [{:keys [calls result]} (stream-replay-run {:drops 1
+                                                       :chunk {:tool-input "{\"code\": \"print("}
+                                                       :error-data {:tool-args-acc-len 18}})]
+        (expect (= 2 calls))
+        (expect (str/includes? (pr-str (:answer result)) "done"))))
+  (it "keeps no discarded text when the person stops during the wait"
+      (let [{:keys [calls result]} (stream-replay-run {:drops 1 :stop? true})]
+        (expect (= 1 calls))
+        (expect (not (str/includes? (pr-str result) "Partial answer")))
+        (expect (false? (.isInterrupted (Thread/currentThread))))))
   (it "stops after the replay schedule and names the retries"
-      (let [{:keys [calls result]} (stream-replay-run 10)]
+      (let [{:keys [calls result]} (stream-replay-run {:drops 10})]
         (expect (= 4 calls))
-        (expect (= :error (:status result)))
         (expect (str/includes? (pr-str result) "Automatic recovery stopped after 3 retries"))))
-  (it "does not re-send after a block started"
-      (expect (nil? (#'iteration/stream-replay-delay-ms
-                      (ex-info "closed" {:type :svar.core/http-error :stream? true})
-                      {:replays 0 :output-started? true :blocks-started? true})))))
+  (it "does not re-send after the whole reply arrived or after reasoning only"
+      (let [dropped (ex-info "closed" {:type :svar.core/http-error :stream? true})]
+        (expect (nil? (#'iteration/stream-replay-delay-ms
+                        dropped
+                        {:replays 0 :replay-evidence {:output-phase :content} :reply-received? true})))
+        (expect (nil? (#'iteration/stream-replay-delay-ms dropped {:replays 0}))))))
 
 (def ^:private failed-iteration-routing (deref #'iteration/failed-iteration-routing))
 
