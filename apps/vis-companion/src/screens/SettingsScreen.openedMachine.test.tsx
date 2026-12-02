@@ -189,7 +189,7 @@ describe('machine settings disclosures', () => {
     // A machine no earlier case has read, so no cached catalog paints first.
     const view = open([{ url: 'http://10.0.0.7:7890', token: 't', id: 'd41f7a9e03b2c5e8' }]);
 
-    expect(await screen.findByText('Loading', {}, { timeout: 2000 })).toBeVisible();
+    expect(await screen.findByRole('status', { name: 'Loading settings' }, { timeout: 2000 })).toBeVisible();
     expect(screen.queryByText('Providers')).toBeNull();
     expect(screen.queryByText('Tools')).toBeNull();
 
@@ -211,7 +211,7 @@ describe('machine settings disclosures', () => {
     const retry = await screen.findByRole('button', { name: 'Retry connection to laptop' });
     expect(retry).not.toHaveAttribute('aria-expanded');
     expect(screen.queryByText('Machine unreachable')).toBeNull();
-    expect(screen.queryByText(/Can't load settings/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByText('Tools')).toBeNull();
 
     let answer!: (response: Response) => void;

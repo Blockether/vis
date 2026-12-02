@@ -64,6 +64,27 @@ export const Typing: Story = {
   },
 };
 
+const emptySession = { ...session, turn_count: 0 };
+const emptyClient = new Proxy(client, {
+  get(target, key) {
+    switch (key) {
+      case 'cachedSession': return () => emptySession;
+      case 'session': return async () => emptySession;
+      case 'cachedTranscript': return () => [];
+      case 'transcript':
+      case 'transcriptWindow': return async () => [];
+      default: return Reflect.get(target, key);
+    }
+  },
+});
+
+export const Empty: Story = {
+  args: { client: emptyClient },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('Send a message to start.')).toBeVisible();
+  },
+};
+
 /** File intake, stable labels and keyboard removal share the same editor. */
 export const AttachedImages: Story = {
   play: async ({ canvasElement }) => {

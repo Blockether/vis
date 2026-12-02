@@ -4,6 +4,7 @@ import { diffHeaderAnchors, diffHeaderPath } from '../lib/diff';
 import { useOpenPath } from '../lib/open-path';
 import { Markdown } from './ChatContent';
 import { readArtifactText } from './TextArtifact';
+import { Text } from './ui';
 
 export type DocumentChrome = (parts: {
   actions: ReactNode;
@@ -55,9 +56,9 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
       actions: null,
       note: '',
       body: (
-        <p className="p-4 font-mono text-meta text-dialog-hint">
-          {failed === source ? 'This artifact could not be read.' : 'Loading…'}
-        </p>
+        <Text as="p" variant="description" className="px-3 py-4 text-center">
+          {failed === source ? 'Cannot read this artifact.' : 'Loading…'}
+        </Text>
       ),
     });
   }

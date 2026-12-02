@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { hasEngineUpdate, type EngineTask, type LocalEngine } from '../lib/local-engine';
-import { Button, Spinner, Text } from './ui';
+import { Button, MetaButton, Spinner, Text } from './ui';
 import { CircleXIcon } from './icons';
 
 const DOING: Record<EngineTask, string> = {
@@ -27,19 +27,21 @@ function Row({
   mark?: ReactNode;
   ink?: string;
   title: string;
-  note: string;
+  note?: string;
   children: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {mark && <span className={`flex w-4 shrink-0 justify-center ${ink}`}>{mark}</span>}
       <span className="min-w-0 flex-1">
-        <Text variant="label" className="block truncate">
+        <Text variant="label" className="block [overflow-wrap:anywhere]">
           {title}
         </Text>
-        <Text variant="meta" className="mt-0.5 block truncate">
-          {note}
-        </Text>
+        {note && (
+          <Text variant="meta" className="mt-0.5 block [overflow-wrap:anywhere]">
+            {note}
+          </Text>
+        )}
       </span>
       {children}
     </div>
@@ -82,10 +84,7 @@ export function ThisComputer({
 }) {
   if (engine.kind === 'absent') {
     return (
-      <Row
-        title="Vis is not installed on this computer"
-        note="Install it to run sessions here."
-      >
+      <Row title="Vis is not installed">
         <Button variant="primary" onClick={onInstall}>
           Install
         </Button>
@@ -99,7 +98,7 @@ export function ThisComputer({
         <Row
           mark={<Spinner tone="accent" />}
           title={DOING[engine.task]}
-          note={engine.log.at(-1) ?? 'This can take a minute.'}
+          note={engine.log.at(-1)}
         >
           <Button variant="secondary" onClick={onStop}>
             Stop
@@ -181,9 +180,9 @@ export function ThisComputer({
             Update
           </Button>
         ) : (
-          <Button variant="secondary" onClick={onCheck} disabled={isChecking}>
+          <MetaButton isPicker onClick={onCheck} disabled={isChecking}>
             {isChecking ? 'Checking…' : 'Check for updates'}
-          </Button>
+          </MetaButton>
         ))}
     </Row>
   );

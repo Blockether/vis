@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { Select } from '../../components/ui';
+import { Select, Text } from '../../components/ui';
 import { SessionRow } from '../../components/SessionList';
 import { EMPTY_DRAFT_MESSAGE, draftMessageKey } from '../../lib/draft-messages';
 import { machineKey, machineLabel, projectLabel, sessionRowKey } from '../../lib/fleet';
@@ -196,7 +196,7 @@ export function SessionSearchScopes({ scope, machine = null, report = null }: {
         <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {report}
           {scope.failure && (
-            <p role="status" className="font-mono text-meta text-dialog-hint">{scope.failure}</p>
+            <Text as="p" variant="description" role="status">{scope.failure}</Text>
           )}
         </div>
       )}
@@ -208,7 +208,7 @@ export function SessionSearchScopes({ scope, machine = null, report = null }: {
 function ScopeChoice({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span id={id} className="font-mono text-meta text-dialog-hint">{label}</span>
+      <Text id={id} variant="meta">{label}</Text>
       {children}
     </div>
   );

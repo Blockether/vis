@@ -953,7 +953,7 @@ export function useProviderAuth(
  * key comes from. The daemon tells the terminal everything — the boilerplate
  * ("X requires a static API key.", which this card itself is the answer to) and
  * the shell steps (`export …`, `vis-agent providers auth …`) have no business
- * over a field that already says "Paste the provider API key", exactly the call
+ * over a field that already asks for the API key, exactly the call
  * the TUI channel makes with `api-key-hint`. Device and PKCE instructions are
  * genuinely multi-step browser guidance and stay listed whole.
  */
@@ -1006,7 +1006,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
 
   return (
     <div className="space-y-3 border border-edge-strong bg-panel-2 p-3">
-      <Text as="p" variant="heading">
+      <Text as="p" variant="label">
         {flow.kind === 'api-key' || (flow.kind === 'pkce' && showManual)
           ? 'Finish sign-in'
           : 'Waiting for authorization…'}
@@ -1032,21 +1032,24 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
         </ol>
       ) : null}
 
-      {flow.url && (
-        <Button variant="secondary" className="w-full" onClick={auth.openSignInPage}>
-          Open sign-in page again
-        </Button>
-      )}
-
-      {flow.kind === 'pkce' && !showManual && (
-        <Button variant="secondary" className="w-full" onClick={() => setManual(true)}>
-          Use manual callback
-        </Button>
+      {(flow.url || (flow.kind === 'pkce' && !showManual)) && (
+        <div className="flex flex-wrap gap-x-3 gap-y-2">
+          {flow.url && (
+            <MetaButton isPicker onClick={auth.openSignInPage}>
+              Open sign-in page
+            </MetaButton>
+          )}
+          {flow.kind === 'pkce' && !showManual && (
+            <MetaButton isPicker onClick={() => setManual(true)}>
+              Enter redirect URL
+            </MetaButton>
+          )}
+        </div>
       )}
       {flow.kind === 'pkce' && showManual && (
         <div className="space-y-2">
           <label className="block" htmlFor="provider-redirect-url">
-            <Text variant="label">Paste the final redirect URL</Text>
+            <Text variant="label">Redirect URL</Text>
           </label>
           <Input
             id="provider-redirect-url"
@@ -1064,7 +1067,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       {flow.kind === 'api-key' && (
         <div className="space-y-2">
           <label className="block" htmlFor="provider-api-key">
-            <Text variant="label">Paste the provider API key</Text>
+            <Text variant="label">API key</Text>
           </label>
           <Input
             id="provider-api-key"
@@ -1311,11 +1314,9 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
                 })();
               }}
             >
-              {/* ONE LINE, AND THE WHOLE ROW IS THE PRESS. What the pick asks for
-                  next rides the name's line and never wraps under it: a long name
-                  such as "Anthropic (Claude Subscription)" truncates instead. */}
+              {/* The whole row is the press; a long provider name can wrap beside its hint. */}
               <span className="flex min-w-0 flex-1 items-baseline gap-3">
-                <Text variant="label" className="min-w-0 flex-1 truncate" title={preset.label}>
+                <Text variant="label" className="min-w-0 flex-1 [overflow-wrap:anywhere]" title={preset.label}>
                   {preset.label}
                 </Text>
                 <Text variant="meta" className="shrink-0">
@@ -1651,7 +1652,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 !authed && (
                   <span className="flex items-center pe-3 sm:pe-4">
                     <MetaButton
-                      isPicker
+                      density="compact"
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >

@@ -92,7 +92,7 @@ export function SessionSearchDialog({
   return (
     <Modal onDismiss={onClose} size="split">
       <DialogFrame title="Search sessions" onClose={onClose} closeLabel="Close search">
-        <div className="shrink-0 border-b border-edge-strong px-3 py-3 sm:px-4">
+        <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
           <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
           {scope && <div className="mt-3">{scope}</div>}
         </div>

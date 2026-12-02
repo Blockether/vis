@@ -23,7 +23,7 @@
  * that slides up from the bottom.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { Button, Chip, Spinner } from './ui';
+import { Button, Chip, Spinner, Text } from './ui';
 import { AnchoredPanel, MenuHeading, MenuItem, MenuNote } from './Menu';
 import type { MenuPosition } from '../lib/anchored-menu';
 import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
@@ -457,9 +457,9 @@ export function ProjectFolderSheet({
           <Chip isOn={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
             Hide empty
           </Chip>
-          <span className="ml-auto hidden truncate font-mono text-meta text-dialog-hint mouse:inline">
+          <Text variant="meta" className="ml-auto hidden text-right mouse:inline">
             Enter opens · ⌫ goes up
-          </span>
+          </Text>
         </div>
       </div>
 
@@ -469,7 +469,7 @@ export function ProjectFolderSheet({
         onMouseDown={holdField}
       >
         {error ? (
-          <p className={`py-3 font-mono text-meta text-err ${SHEET_EDGE}`}>{error}</p>
+          <Text as="p" variant="description" tone="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
         ) : busy && !listing ? (
           <MenuNote>
             <Spinner tone="accent" />
@@ -516,7 +516,7 @@ export function ProjectFolderSheet({
           </div>
         )}
         {listing?.is_truncated && (
-          <MenuNote>Only the first folders are listed — type the path instead.</MenuNote>
+          <MenuNote>List is incomplete. Type the folder path.</MenuNote>
         )}
       </div>
 
@@ -529,11 +529,11 @@ export function ProjectFolderSheet({
           onClick={commit}
         >
           {alreadyProject ? (
-            'It’s already a project'
+            'Already a project'
           ) : (
             <>
               <span className="shrink-0">{words.use}</span>{' '}
-              <span className="min-w-0 truncate font-normal">{homeify(target, home)}</span>
+              <span className="min-w-0 font-normal [overflow-wrap:anywhere]">{homeify(target, home)}</span>
             </>
           )}
         </Button>

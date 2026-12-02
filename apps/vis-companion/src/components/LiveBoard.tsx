@@ -8,7 +8,7 @@ import {
 } from '../lib/board';
 import type { LiveBoardNode } from '../lib/live-view';
 import { Markdown } from './ChatContent';
-import { Banner, Button, Checkbox, CommitInput, DialogFrame, Field, IconButton, Input, Modal, Select, SurfaceButton, TextArea } from './ui';
+import { Banner, Button, Checkbox, CommitInput, DialogFrame, Field, IconButton, Input, MetaButton, Modal, Select, SurfaceButton, Text, TextArea } from './ui';
 
 const KIND_MARK = {
   task: [CheckSquare, 'text-link'], story: [Layers, 'text-ok-ink'], bug: [Bug, 'text-err-ink'],
@@ -130,7 +130,7 @@ function Description({ text, edit }: { text: string; edit?: (text: string) => vo
   return <section className="grid min-w-0 gap-3" aria-label="Description">
     <div className="flex items-center justify-between gap-2">
       <h4 className="text-body font-semibold">Description</h4>
-      {edit && !isEditing && <Button type="button" variant="secondary" onClick={() => { setDraft(text); setIsEditing(true); }}>Edit description</Button>}
+      {edit && !isEditing && <MetaButton isPicker onClick={() => { setDraft(text); setIsEditing(true); }}>Edit description</MetaButton>}
     </div>
     {isEditing && edit ? <>
       <TextArea aria-label="Description" value={draft} rows={8} maxLength={ISSUE_LIMITS.text.maxLength}
@@ -464,7 +464,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
       if (await result) return true;
       setFailure('The board did not accept the change.');
     } catch {
-      setFailure('The change could not be sent. Check the connection and try again.');
+      setFailure('Cannot send the change. Check the connection.');
     }
     return false;
   };
@@ -492,7 +492,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
       if (event.detail > 0 && blockClick()) { event.preventDefault(); event.stopPropagation(); }
     }}>
     {failure && !selected && <Banner kind="err" role="alert">{failure}</Banner>}
-    {node.columns.length === 0 ? <p className="py-6 text-ui text-dialog-hint">No columns yet</p> :
+    {node.columns.length === 0 ? <Text as="p" variant="description" className="py-4 text-center">No columns.</Text> :
       <div className={`overflow-x-auto overscroll-x-contain py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:max-h-[72dvh] max-sm:overflow-y-auto ${drag ? '' : 'max-sm:snap-x max-sm:snap-proximity'}`} data-board-scroll tabIndex={0} role="region" aria-label="Board columns">
         <div className="grid min-w-full gap-2.5" style={{ gridTemplateColumns: node.columns.map((column) => closedColumns.includes(column.id) ? '2.75rem' : 'minmax(var(--board-column-width), 1fr)').join(' ') }}>
           {node.columns.map((column) => {

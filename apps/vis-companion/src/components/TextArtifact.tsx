@@ -3,6 +3,7 @@ import { isMarkdownMedia, isSubtitleMedia } from '../lib/artifacts';
 import { parseSubtitles, type SubtitleCue } from '../lib/subtitles';
 import { Markdown } from './ChatContent';
 import { clockTime } from './Media';
+import { Text } from './ui';
 
 /**
  * A WRITTEN artifact — a note, a comment, a log — read by the app itself.
@@ -158,9 +159,9 @@ export const TextFrame = memo(function TextFrame({
 
   if (failed || text === null) {
     return (
-      <p className="p-4 font-mono text-meta text-dialog-hint">
-        {failed ? 'This artifact could not be read.' : 'Loading…'}
-      </p>
+      <Text as="p" variant="description" className="px-3 py-4 text-center">
+        {failed ? 'Cannot read this artifact.' : 'Loading…'}
+      </Text>
     );
   }
   const body = <TextBody text={text} mime={mime} name={name} raw={raw} />;

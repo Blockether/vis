@@ -42,6 +42,17 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
+export const NoProjects: Story = {
+  beforeEach: () => {
+    const previous = globalThis.fetch;
+    globalThis.fetch = storyFleetFetch([]);
+    return () => { globalThis.fetch = previous; };
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('No projects yet')).toBeVisible();
+  },
+};
+
 /** Four checkouts on one machine, including a paged project on a phone-width rail. */
 export const Default: Story = {
   decorators: [

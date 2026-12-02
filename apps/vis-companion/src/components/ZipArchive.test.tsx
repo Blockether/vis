@@ -40,7 +40,7 @@ describe('ZIP archive view', () => {
     expect(view.queryByText('# Hello from the archive')).toBeNull();
 
     fireEvent.click(view.getByText('data.bin'));
-    expect(await view.findByText('No preview for this file type. Save it to open it.')).toBeVisible();
+    expect(await view.findByText('No preview for this file type. Save the file to open it.')).toBeVisible();
 
     fireEvent.click(view.getByRole('button', { name: 'Save readme.md' }));
     expect(await view.findByText('File downloaded.')).toBeVisible();

@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import type { Element, Root, Text } from 'hast';
+import type { Element, Root, Text as HastText } from 'hast';
 import ReactMarkdown from 'react-markdown';
 
 import { councilRequestContent } from '../lib/council-request';
@@ -9,7 +9,7 @@ import { remarkMessageGfm } from '../lib/markdown-trees';
 import type { ForkPoint } from '../lib/types';
 import { searchRanges, searchSegments, searchTerms } from '../lib/search-highlight';
 import { JustifiedProse } from './JustifiedProse';
-import { Button, PROSE } from './ui';
+import { MetaButton, PROSE, Text } from './ui';
 
 const MARK = 'bg-accent/20 px-0.5 font-bold text-white';
 
@@ -58,7 +58,7 @@ export function SearchMessages({
       : isSearching && !match
         ? 'Searching messages...'
         : match?.inTitle || searchRanges(title, terms).length > 0
-          ? 'The title matches. No message matches.'
+          ? 'Title match only.'
           : 'No message matches.';
   const recentNote =
     recent === 'loading' ? 'Loading messages...' : recent === 'failed' ? 'Could not load messages.' : 'No messages yet.';
@@ -68,23 +68,27 @@ export function SearchMessages({
       className={`flex min-h-0 min-w-0 flex-col bg-page ${className}`}
     >
       <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-edge-strong py-1.5 pl-4 pr-2 mouse:min-h-9 mouse:py-1">
-        <h2 className="min-w-0 flex-1 truncate font-mono text-body font-bold text-dialog-foreground">
-          <Highlighted text={title} terms={terms} />
+        <h2 className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <Text variant="label"><Highlighted text={title} terms={terms} /></Text>
         </h2>
-        <Button variant="secondary" onClick={onOpen}>
+        <MetaButton isPicker onClick={onOpen}>
           Open
-        </Button>
+        </MetaButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
         {rows.length > 0 ? (
           <MessageList hits={rows} terms={terms} onOpen={onOpen} />
         ) : (
           <>
-            {note && <p className="px-4 pt-3 font-mono text-meta text-dialog-hint">{note}</p>}
+            {note && (
+              <Text as="p" variant="description" className={`px-4 ${recentRows.length ? 'py-2' : 'py-4 text-center'}`}>
+                {note}
+              </Text>
+            )}
             {recentRows.length > 0 ? (
               <MessageList hits={recentRows} terms={terms} onOpen={onOpen} />
             ) : (
-              note === null && <p className="px-4 py-3 font-mono text-meta text-dialog-hint">{recentNote}</p>
+              note === null && <Text as="p" variant="description" className="px-4 py-4 text-center">{recentNote}</Text>
             )}
           </>
         )}
@@ -139,7 +143,7 @@ function MessageList({
                   Blocks keep a gap, as the chat's paragraphs do. */}
               <span className="mt-1 block space-y-2 break-words font-mono text-ui text-dialog-foreground">
                 {councilNote !== undefined ? (
-                  <span className="block truncate">
+                  <span className="block [overflow-wrap:anywhere]">
                     <Highlighted text={councilNote} terms={terms} />
                   </span>
                 ) : null}
@@ -281,7 +285,7 @@ function highlightMarkdown(terms: readonly string[]) {
           node.children.splice(
             index,
             1,
-            ...segments.map<Element | Text>((segment) =>
+            ...segments.map<Element | HastText>((segment) =>
               segment.isMatch
                 ? {
                     type: 'element',

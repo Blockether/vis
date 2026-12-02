@@ -6,7 +6,7 @@ import type { FileMedia, TranscriptionSegment, WorkspaceFile } from '../lib/type
 import { ArrowOutIcon } from './icons';
 import { ImageViewer } from './ImageViewer';
 import { MediaRecording, mediaMeta, RecordingPlayer } from './Media';
-import { BandButton, Banner, DialogFrame, Modal, Spinner } from './ui';
+import { BandButton, Banner, DialogFrame, Modal, Spinner, Text } from './ui';
 
 /**
  * The bytes of a base64 string. A picture can be several MiB, so this fills one
@@ -155,12 +155,11 @@ export function FilePreview({
           ) : file.kind !== 'text' ? (
             // A binary file, or a kind that a newer gateway sends and this Companion
             // does not know. The answer has come, so the sheet must not keep reading.
-            <p className="p-3 font-sans text-dialog-hint">
-              Vis has no preview for this kind of file. Open it in the editor on the machine
-              that ran the step.
-            </p>
+            <Text as="p" variant="description" className="px-3 py-4 text-center">
+              No preview for this file type. Open the file in the editor on the machine that ran the step.
+            </Text>
           ) : file.lines.length === 0 ? (
-            <p className="p-3 text-dialog-hint">This file is empty.</p>
+            <Text as="p" variant="description" className="px-3 py-4 text-center">Empty file.</Text>
           ) : (
             <>
               {file.lines.map((text, at) => {
@@ -184,10 +183,9 @@ export function FilePreview({
                 );
               })}
               {file.is_truncated ? (
-                <p className="px-3 py-2 text-dialog-hint">
-                  The rest of this file is past what a preview reads. Open it in the editor to
-                  read on.
-                </p>
+                <Text as="p" variant="description" className="px-3 py-2">
+                  Partial preview. Open the file in the editor to read the rest.
+                </Text>
               ) : null}
             </>
           )}

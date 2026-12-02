@@ -55,7 +55,7 @@ it('says when the file runs past what a preview reads', async () => {
     }),
   );
 
-  await waitFor(() => expect(screen.getByText(/past what a preview reads/)).toBeVisible());
+  await waitFor(() => expect(screen.getByText(/Partial preview/)).toBeVisible());
 });
 
 // The PNG signature: bytes above 0x7f and a zero byte must survive the decoder.
@@ -93,7 +93,7 @@ it('offers the editor for a binary file that is not a picture', async () => {
   });
   render(<FilePreview client={client} sid="session-1" path="/tmp/app.zip" onClose={vi.fn()} />);
 
-  await waitFor(() => expect(screen.getByText(/no preview for this kind of file/)).toBeVisible());
+  await waitFor(() => expect(screen.getByText(/No preview for this file type/)).toBeVisible());
   expect(screen.getByRole('button', { name: 'Open in editor' })).toBeVisible();
 });
 
@@ -104,7 +104,7 @@ it('stops reading when the gateway answers with a kind it does not know', async 
   });
   render(<FilePreview client={client} sid="session-1" path="/tmp/app.tar" onClose={vi.fn()} />);
 
-  await waitFor(() => expect(screen.getByText(/no preview for this kind of file/)).toBeVisible());
+  await waitFor(() => expect(screen.getByText(/No preview for this file type/)).toBeVisible());
   expect(screen.queryByText(/Reading app\.tar/)).toBeNull();
 });
 

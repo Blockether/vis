@@ -64,8 +64,7 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
-import { BrandLogo } from '../components/BrandLogo';
-import { Banner, ComposerButton, IconButton, LoadMore, Spinner, TextButton } from '../components/ui';
+import { Banner, ComposerButton, IconButton, LoadMore, Spinner, Text, TextButton } from '../components/ui';
 import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
 import { ZenPictures } from '../components/ZenPictures';
 import { setZenMode, useZenMode } from '../lib/transcript-display';
@@ -6469,9 +6468,7 @@ export function SessionScreen({
 
                 <>
                   {/* Keep the new-session cue fluid: it shares the scroller's available
-                height, including when a software keyboard changes it. The mark is
-                intentionally unframed so the brand feels like part of the canvas,
-                not a small dialog inside it. */}
+                height, including when a software keyboard changes it. */}
                   {!turns.length && !runningTurn && isSubagent ? (
                     // A subagent takes no input, so it has no new-session cue: the foot of its
                     // transcript says why it did not start.
@@ -6481,16 +6478,8 @@ export function SessionScreen({
                       </p>
                     ) : null
                   ) : !turns.length && !runningTurn ? (
-                    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
-                      <BrandLogo className="w-14 max-w-full object-contain sm:w-16" />
-                      <div className="mt-4 max-w-md">
-                        <h2 className="text-head font-semibold text-dialog-foreground">
-                          What would you like to work on?
-                        </h2>
-                        <p className="mt-1 text-body text-dialog-hint">
-                          Describe a task, ask a question, or add a screenshot to get started.
-                        </p>
-                      </div>
+                    <div className="grid min-h-0 flex-1 place-items-center px-3 py-6 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
+                      <Text as="p" variant="description">Send a message to start.</Text>
                     </div>
                   ) : null}
 

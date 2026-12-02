@@ -84,12 +84,13 @@ export const NoMatches: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.type(page.getByRole('searchbox', { name: 'Search settings' }), 'dd');
-    await expect(page.getByRole('heading', { name: 'No settings match “dd”' })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveTextContent('No settings match “dd”');
+    await expect(page.getByRole('status')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Clear search' })).toBeVisible();
   },
 };
 
-/** A slow gateway: before the catalog arrives, one loading panel stands alone. */
+/** A slow gateway: before the catalog arrives, one loading line stands alone. */
 export const Loading: Story = {
   args: {
     client: {

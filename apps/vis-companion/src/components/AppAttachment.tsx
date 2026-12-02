@@ -41,7 +41,7 @@ import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState
 import { LiveViewPanel, RunDialog } from './LiveView';
 import { AppBandMenu, AppLogPanel } from './AppLog';
 import { AppIcon, ChevronIcon } from './icons';
-import { BandButton, BandSlotContext, DialogFrame, DialogHeader, ExecutionAction, KeyCap, ListRow, Modal, PaneHeader, closeWith } from './ui';
+import { BandButton, BandSlotContext, DialogFrame, DialogHeader, ExecutionAction, KeyCap, ListRow, Modal, PaneHeader, Text, closeWith } from './ui';
 
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);
@@ -644,9 +644,9 @@ export function AppSurface({
               }
             />
           ) : (
-            <p role="status" className="p-4 font-mono text-meta text-dialog-hint">
-              {isMissing ? 'This app could not be read.' : 'Loading…'}
-            </p>
+            <Text as="p" variant="description" role="status" className="px-3 py-4 text-center">
+              {isMissing ? 'Cannot read this app.' : 'Loading…'}
+            </Text>
           )}
         </ReviewPrefsContext>
       </ReviewMemoryContext>
@@ -907,9 +907,9 @@ export function AppsListDialog({
     <Modal within={within} size="fit" onDismiss={onClose}>
       <DialogFrame title={title} closeLabel={`Close ${title.toLowerCase()}`} onClose={onClose}>
         {apps.length === 0 ? (
-          <p role="status" className="p-4 font-mono text-meta text-dialog-hint">
+          <Text as="p" variant="description" role="status" className="px-3 py-4 text-center">
             {empty}
-          </p>
+          </Text>
         ) : (
           <ul aria-label={title} className="min-w-0">
             {apps.map((view) => (

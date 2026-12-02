@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { fn } from 'storybook/test';
+import { expect, fn, within } from 'storybook/test';
 
 import { sidebarRailClass } from '../lib/sidebar';
 import {
@@ -64,7 +64,12 @@ const meta = {
     const fleet = storyFleetFetch();
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (new URL(href).pathname === '/v1/sessions/actions/search') return Response.json(ANSWER);
+      const url = new URL(href);
+      if (url.pathname === '/v1/sessions/actions/search') {
+        return Response.json(url.searchParams.get('q') === 'windows'
+          ? ANSWER
+          : { ...ANSWER, query: 'unmatched', sessions: [], total: 0 });
+      }
       return fleet(input, init);
     }) as typeof fetch;
     return () => {
@@ -77,12 +82,12 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-function SearchedList() {
+function SearchedList({ query = 'windows' }: { query?: string }) {
   return (
     <SessionsScreen
       conns={STORY_FLEET_CONNS}
       primary={STORY_FLEET_CONNS[0]}
-      query="windows"
+      query={query}
       onQuery={fn()}
       subscriptions={null}
       onOpen={fn()}
@@ -104,4 +109,12 @@ export const Default: Story = {
       <EmptyPane sidebar={{ isShown: true, onToggle: fn() }} />
     </main>
   ),
+};
+
+export const NoMatches: Story = {
+  render: () => <SearchedList query="unmatched" />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText('No matching sessions')).toBeVisible();
+  },
 };

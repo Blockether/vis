@@ -230,7 +230,7 @@ describe('a search gives up on a silent machine on its own clock', () => {
     await settle(300);
     await settle(8_700);
     expect(screen.getByText('This machine did not answer.')).toBeVisible();
-    expect(document.body.textContent).not.toContain('Nothing on any paired machine');
+    expect(screen.queryByText('No matching sessions')).not.toBeInTheDocument();
   });
 });
 
@@ -955,7 +955,7 @@ describe('explicit search locations and scopes', () => {
     };
     reachEnd();
     const retry = await within(results).findByRole('button', { name: 'Try loading more results again' });
-    expect(within(results).getByText('Could not load more results. Your current results are kept.')).toBeVisible();
+    expect(within(results).getByText('Could not load more results.')).toBeVisible();
     // The end of the list is still in view, and nothing asks again until the reader does.
     reachEnd();
     expect(refusals).toBe(0);

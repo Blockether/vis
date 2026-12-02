@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { humanizeCount } from '../lib/usage';
 import type { SessionHealthData } from '../lib/types';
-import { Disclosure, Fold } from './ui';
+import { Disclosure, Fold, Text } from './ui';
 
 /** Context pressure, prompt provenance and filesystem access in session metrics. */
 export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
@@ -11,11 +11,8 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   if (!snapshot)
     return (
       <section aria-label="Session health" className="mb-4">
-        <h3 className="text-title font-bold text-white">Session health</h3>
-        <p className="mt-1 text-ui text-dialog-hint">Context measurement unavailable</p>
-        <p className="mt-1 text-ui text-dialog-hint">
-          Session totals below do not measure context size.
-        </p>
+        <Text as="h3" variant="section">Session health</Text>
+        <Text as="p" variant="description" className="mt-1">Context measurement unavailable</Text>
       </section>
     );
 
@@ -51,15 +48,15 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   return (
     <section aria-label="Session health" className="mb-4 font-mono">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="text-title font-bold text-white">Session health</h3>
+        <Text as="h3" variant="section">Session health</Text>
         <span className={`text-ui font-bold ${ink}`}>{state}</span>
       </div>
-      <p className="mt-1 text-ui text-dialog-hint">
+      <Text as="p" variant="meta" className="mt-1">
         {snapshot.stale ? 'Earlier measurement' : 'Last measured call'} · #{snapshot.call}
-      </p>
+      </Text>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-ui text-dialog-hint">Context / working budget</p>
+          <Text as="p" variant="meta">Context / working budget</Text>
           <p
             className="mt-1 text-head font-bold tabular-nums text-white"
             title={`${input.toLocaleString('en-US')} / ${budget?.toLocaleString('en-US') ?? 'unreported budget'} tokens`}
@@ -162,14 +159,12 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </div>
                 ))}
               </dl>
-              <p className="mt-3 text-ui text-dialog-hint">
+              <Text as="p" variant="description" className="mt-3">
                 {isPrepared
-                  ? '≈ Local estimates describe the full prepared request after provider adaptation, including retained replay and wire-shaped tools, not just a WebSocket delta. '
-                  : '≈ Local estimates describe logical messages and tools before provider adaptation, not the prepared request used for preflight. Adapters may drop or reshape content. '}
-                Svar tokenizes text and tool payloads and estimates images, reasoning and framing.
-                Provider-reported input for this same call, including cached input, determines
-                context pressure above; estimates do not.
-              </p>
+                  ? 'Estimates cover the full prepared request after provider adaptation. '
+                  : 'Estimates cover messages and tools before provider adaptation. '}
+                The context meter uses provider-reported input, including cached input.
+              </Text>
             </Fold>
           </>
         ) : (
@@ -209,10 +204,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-ui text-dialog-hint">
-                Disk estimates do not add to context usage or imply that the agent loaded the
-                file. Main workspace guidance is listed above.
-              </p>
+              <Text as="p" variant="description" className="mt-3">
+                Disk estimates do not add to context usage. They do not show which files the agent loaded.
+              </Text>
             </Fold>
           </>
         ) : (

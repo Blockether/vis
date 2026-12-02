@@ -24,7 +24,7 @@ import { liveRecordFromText, type LiveRecord } from '../lib/live-view';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import type { IterationAttachment } from '../lib/types';
 import { LiveViewPanel, RunDialog } from './LiveView';
-import { BandLabel, ExecutionAction, ListRow } from './ui';
+import { BandLabel, ExecutionAction, ListRow, Text } from './ui';
 
 /** Under this, the whole record is folded patch by patch — the honest replay. */
 export const LIVE_RECORD_FOLD_LIMIT = 1_000_000;
@@ -161,9 +161,9 @@ export function LiveArtifact({
         />
       </div>
     ) : (
-      <p className="p-4 font-mono text-meta text-dialog-hint">
-        {failed ? "This run's record could not be read." : 'Loading…'}
-      </p>
+      <Text as="p" variant="description" className="px-3 py-4 text-center">
+        {failed ? 'Cannot read the run record.' : 'Loading…'}
+      </Text>
     );
 
   return <>{chrome({ subtitle: record ? liveVerdictLine(record) : '', body })}</>;
@@ -232,9 +232,9 @@ export function LiveRunDialog({
     />
   ) : (
     <RunDialog title={name} onClose={onClose}>
-      <p className="p-4 font-mono text-meta text-dialog-hint">
-        {failed ? "This run's record could not be read." : 'Loading…'}
-      </p>
+      <Text as="p" variant="description" className="px-3 py-4 text-center">
+        {failed ? 'Cannot read the run record.' : 'Loading…'}
+      </Text>
     </RunDialog>
   );
 }

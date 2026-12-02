@@ -1,20 +1,17 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 import { recordDiagnostic } from '../lib/diagnostics';
-import { BrandLogo } from './BrandLogo';
-import { Button } from './ui';
+import { Button, Text } from './ui';
 
 /** The deterministic recovery surface; the boundary only supplies the caught message. */
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-ink px-[max(1.25rem,env(safe-area-inset-left))] py-[max(1.25rem,env(safe-area-inset-top))] text-center text-white">
-      <BrandLogo className="w-16 max-w-full object-contain" />
-      <p className="text-title">Vis hit an error</p>
-      <p className="max-w-sm text-ui text-footer-muted">
-        The screen stopped rendering. Your sessions remain safe on the gateway, and unsent messages
-        stay on this device — reloading picks up where you were.
-      </p>
-      <p className="max-w-sm break-words font-mono text-chip text-footer-muted">{message}</p>
+    <div className="flex min-h-svh flex-col items-center justify-center gap-2 bg-ink px-[max(1.25rem,env(safe-area-inset-left))] py-[max(1.25rem,env(safe-area-inset-top))] text-center text-white">
+      <Text as="h3" variant="section">Vis could not display this screen</Text>
+      <Text as="p" variant="description" className="max-w-sm [overflow-wrap:anywhere]">{message}</Text>
+      <Text as="p" variant="description" className="max-w-sm">
+        Reload to continue. Sessions stay on the gateway. Drafts stay on this device.
+      </Text>
       <Button variant="secondary" onClick={onReload}>
         Reload Vis
       </Button>

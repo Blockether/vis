@@ -1,14 +1,12 @@
-import { BrandLogo } from '../components/BrandLogo';
 import { PANE_BAR } from '../components/SessionHeader';
-import { SidebarToggle } from '../components/ui';
+import { SidebarToggle, Text } from '../components/ui';
 
 /**
  * What the desk's transcript column holds while no session is open.
  *
  * The list beside it is the whole answer to "what now": open a row, or press the
- * `+` a project header carries. This pane only says so, in the transcript's own
- * empty-state voice (`SessionScreen`), and offers no second door — a create here
- * would have to ask which project it meant, which is the chooser the list is.
+ * `+` a project header carries. This pane gives a short cue and offers no second
+ * door — a create here would have to ask which project it meant, which is the chooser the list is.
  *
  * Its one control is the list's own toggle, on the leading edge of a band the
  * height of a session's header, so the control stands still when a session opens.
@@ -24,14 +22,8 @@ export function EmptyPane({ sidebar }: { sidebar?: { isShown: boolean; onToggle:
           <SidebarToggle isShown={sidebar.isShown} onClick={sidebar.onToggle} />
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
-        <BrandLogo className="w-16 max-w-full object-contain" />
-        <div className="mt-4 max-w-md">
-          <h2 className="text-head font-semibold text-dialog-foreground">Pick a session</h2>
-          <p className="mt-1 text-body text-dialog-hint">
-            Open one from the list, or start a new one with the + beside a project.
-          </p>
-        </div>
+      <div className="grid min-h-0 flex-1 place-items-center px-4 py-6 text-center">
+        <Text as="p" variant="description">Open a session from the list.</Text>
       </div>
     </section>
   );

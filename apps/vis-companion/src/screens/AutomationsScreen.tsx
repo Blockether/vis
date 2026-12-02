@@ -18,7 +18,7 @@ import {
   type AutomationSecret,
   type AutomationSecretKind,
 } from '../lib/automations';
-import { Banner, Button, ConfirmRow, CopyChip, IconButton, ListRow, Text } from '../components/ui';
+import { Banner, Button, ConfirmRow, CopyChip, IconButton, ListRow, MetaButton, Text } from '../components/ui';
 import {
   AutomationsIcon,
   ChevronIcon,
@@ -213,12 +213,12 @@ export function AutomationsWorkspace({
               >
                 {automation.enabled ? <AutomationsIcon /> : <PauseIcon />}
                 <span className="min-w-0 flex-1">
-                  <span className="block break-words font-mono text-body font-bold text-white">
+                  <Text variant="label" className="block break-words">
                     {automation.name}
-                  </span>
-                  <span className="block font-mono text-meta text-dialog-hint">
+                  </Text>
+                  <Text variant="meta" className="block">
                     {automationSummary(automation)}
-                  </span>
+                  </Text>
                 </span>
               </ListRow>
               {/* The extension owns the definition, so the row has no Edit. */}
@@ -236,9 +236,9 @@ export function AutomationsWorkspace({
           ))}
           {!list && error && (
             <div className="p-3">
-              <Button variant="secondary" disabled={busy} onClick={refresh}>
+              <MetaButton isPicker disabled={busy} onClick={refresh}>
                 Retry
-              </Button>
+              </MetaButton>
             </div>
           )}
         </div>
@@ -470,10 +470,7 @@ function AutomationDetail({
           </div>
         )}
         {owner && (
-          <p className="font-mono text-meta text-dialog-hint">
-            The extension owns this automation. You can pause, resume, run or delete it. To change it,
-            change the extension.
-          </p>
+          <Text as="p" variant="description">Edit the extension to change this automation.</Text>
         )}
         <section className="space-y-2">
           <h3 className="font-mono text-ui font-bold text-white">{owner ? 'Task' : 'Prompt'}</h3>
@@ -485,9 +482,9 @@ function AutomationDetail({
           <h3 className="font-mono text-ui font-bold text-white">Recent runs</h3>
           {runsError && <Banner kind="err">{runsError}</Banner>}
           {!runs && !runsError && (
-            <p className="font-mono text-ui text-dialog-hint">Loading runs…</p>
+            <Text as="p" variant="description" role="status" className="py-4 text-center">Loading runs…</Text>
           )}
-          {runs?.length === 0 && <p className="font-mono text-ui text-dialog-hint">No runs yet.</p>}
+          {runs?.length === 0 && <Text as="p" variant="description" className="py-4 text-center">No runs yet.</Text>}
           {runs && runs.length > 0 && (
             <ul className="border-t border-edge-strong">
               {runs.map((item) => (

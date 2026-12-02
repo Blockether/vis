@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Banner, LoadMore, overlayLayer } from '../components/ui';
+import { Banner, LoadMore, overlayLayer, Text } from '../components/ui';
 import { NoticeToast } from '../components/NoticeToast';
 import { useSessionExport } from '../components/SessionExportMenu';
 import { useSessionImport } from '../components/SessionImport';
@@ -1453,11 +1453,18 @@ export function SessionsScreen({
   // What an empty list is ALLOWED to say once the search has settled. A fleet that did
   // not answer has not looked, so "nothing matches that" would be a verdict nobody
   // reached — the same lie the in-flight case used to tell, one round trip later.
-  const searchVerdict =
-    searchUnreached.size === 0
-      ? 'Nothing on any paired machine matches that.'
+  const emptySearchStatus = searchPending
+    ? searching
+      ? 'Searching...'
+      : searchAsked.length > 1
+        ? `Reading recent sessions: ${searchAnswered.size} of ${searchAsked.length} machines.`
+        : 'Reading recent sessions...'
+    : searchUnreached.size === 0
+      ? searching ? 'No matching sessions' : 'No recent sessions'
       : searchUnreached.size < searchAsked.length
-        ? `Nothing on the machines that answered; ${searchUnreached.size} could not be reached.`
+        ? searching
+          ? 'No matches on the machines that answered.'
+          : `No recent sessions on the machines that answered. ${searchUnreached.size} did not answer.`
         : searchAsked.length > 1
           ? 'No machine answered.'
           : 'This machine did not answer.';
@@ -2269,31 +2276,9 @@ export function SessionsScreen({
     sessions === null ? (
       <NavigatorSkeleton />
     ) : foundSections.every(({ groups }) => groups.length === 0) ? (
-      <div className="px-5 py-16 text-center">
-        {/* A query whose answer has not come back yet is not a dead end, and saying "No
-            matching sessions" while every gateway is still reading its transcripts is the
-            screen lying about a result it does not have. */}
-        <p className="font-mono text-body font-bold text-white/70">
-          {searchPending
-            ? searching
-              ? 'Searching...'
-              : 'Reading recent sessions...'
-            : searching
-              ? 'No matching sessions'
-              : 'No recent sessions'}
-        </p>
-        <p aria-live="polite" className="mt-2 font-mono text-ui text-dialog-hint">
-          {searchPending
-            ? searchAsked.length > 1
-              ? `Read ${searchAnswered.size} of ${searchAsked.length} machines so far.`
-              : searching
-                ? 'Reading this machine’s transcripts.'
-                : 'Reading this machine’s sessions.'
-            : searching || searchUnreached.size > 0
-              ? searchVerdict
-              : 'Type a word from its title or messages.'}
-        </p>
-      </div>
+      <Text as="p" variant="description" aria-live="polite" className="px-4 py-6 text-center">
+        {emptySearchStatus}
+      </Text>
     ) : (
       <>
         <MachineSections
@@ -2431,14 +2416,8 @@ export function SessionsScreen({
           {sessions === null ? (
             <NavigatorSkeleton />
           ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
-            <div className="px-5 py-16 text-center">
-              {/* This state means there is NO PROJECT: an empty project still renders its
-                own header and the New session action it owns. */}
-              <p className="font-mono text-body font-bold text-white/70">No projects yet</p>
-              <p className="mt-2 font-mono text-ui text-dialog-hint">
-                Add a project to start a session.
-              </p>
-            </div>
+            // An empty project still renders its own header and New session action.
+            <Text as="p" variant="description" className="px-4 py-6 text-center">No projects yet</Text>
           ) : (
             <MachineSections
               sections={sections}
@@ -2567,9 +2546,9 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
           <LoadMore label="Try loading more results again" tone="error" onClick={onReach}>
             Try again
           </LoadMore>
-          <p role="status" className="mt-1 text-center font-mono text-meta text-err">
-            Could not load more results. Your current results are kept.
-          </p>
+          <Text as="p" variant="description" tone="inherit" role="status" className="mt-1 text-center text-err">
+            Could not load more results.
+          </Text>
         </>
       )}
     </div>
@@ -2655,9 +2634,7 @@ function MachineSections({
             {/* The active tab directly above the card already names this machine, so
               the list has no second selected/unselected presentation to maintain. */}
             {groups.length === 0 ? (
-              <div className="px-3 py-3 sm:px-4">
-                <p className="font-mono text-meta text-dialog-hint">{note(machine)}</p>
-              </div>
+              <Text as="p" variant="description" className="px-3 py-4 text-center sm:px-4">{note(machine)}</Text>
             ) : isSearch && searchScope ? (
               <SearchSessionRows conn={machine.conn}
                 sessions={searchSessions ?? []} context={context} scope={searchScope} />

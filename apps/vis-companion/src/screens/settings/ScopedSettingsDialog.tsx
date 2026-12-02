@@ -4,7 +4,7 @@ import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings } from '../../lib/setting-tree';
-import { Banner, Button, CloseButton, DialogFrame, Input, Modal, Text } from '../../components/ui';
+import { Banner, CloseButton, DialogFrame, Input, MetaButton, Modal, Text } from '../../components/ui';
 import { appliesNote, McpServersPanel, SettingRow, secretSafeMessage, settingTree } from './MachineSettings';
 import { ExtensionsPanel, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { SettingMachine } from './SettingField';
@@ -168,28 +168,24 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             />
             {data && needle && matches > 0 && (
               <Text as="p" variant="meta" role="status" className="mt-2">
-                {matches} {matches === 1 ? 'setting' : 'settings'} found · Clear search to view MCP servers
+                {matches} {matches === 1 ? 'match' : 'matches'}
               </Text>
             )}
           </div>
           {error && (
             <div className="space-y-3 p-3">
               <Banner kind="err">{error}</Banner>
-              {!data && <Button type="button" variant="secondary" onClick={() => void retry()}>Retry</Button>}
+              {!data && <MetaButton isPicker onClick={() => void retry()}>Retry</MetaButton>}
             </div>
           )}
           {/* Until the first catalog arrives, nothing below it stands half built. */}
-          {!data && !error && <SettingsLoading headingLevel={3} />}
+          {!data && !error && <SettingsLoading />}
           {data && needle && groups.length === 0 && (
-            <div role="status" className="px-4 py-8 text-center sm:py-10">
-              <SearchIcon className="mx-auto size-5 text-dialog-hint" />
-              <Text as="h3" variant="section" className="mt-3 break-words">No settings match “{search.trim()}”</Text>
-              <Text as="p" variant="description" className="mx-auto mt-1 max-w-sm">
-                Try a different name or description, or clear your search to browse settings and MCP servers.
+            <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+              <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
+                No settings match “{search.trim()}”
               </Text>
-              <Button type="button" variant="secondary" density="panel" className="mt-4" onClick={clearSearch}>
-                Clear search
-              </Button>
+              <MetaButton isPicker onClick={clearSearch}>Clear search</MetaButton>
             </div>
           )}
           {data && (groups.length > 0 || !needle) && (

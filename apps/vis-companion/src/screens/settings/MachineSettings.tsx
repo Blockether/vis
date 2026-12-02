@@ -870,8 +870,8 @@ export function MachineSettings({
       {isReady && (
         <>
           {isNoMatch && (
-            <Text as="p" role="status" variant="description" className="px-3 py-3 sm:px-4">
-              No settings on this machine match “{search.trim()}”.
+            <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
+              No settings match “{search.trim()}”.
             </Text>
           )}
           {isGeneralShown && (
@@ -907,36 +907,23 @@ export function MachineSettings({
 
       {failure === 'incompatible' ? null : failure === 'unreachable' ? (
         <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-            <p className="text-err">
-              <Text variant="label" tone="inherit">
-                Machine unreachable
-              </Text>
-            </p>
-            <Text as="p" variant="description">
-              Can't load settings — vis isn't responding on this machine.
-            </Text>
-            <Button variant="secondary" onClick={() => void load()}>
+          <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+            <Text as="p" variant="description">Machine unreachable</Text>
+            <MetaButton isPicker onClick={() => void load()}>
               Retry
-            </Button>
+            </MetaButton>
           </div>
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
-        <SettingsPanel title="Settings" meta="unauthorized">
-          <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-            <p className="text-warn-strong">
-              <Text variant="label" tone="inherit">
-                Token missing or invalid
-              </Text>
-            </p>
+        <SettingsPanel title="Settings">
+          <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+            <Text as="p" variant="description">Token missing or invalid.</Text>
             <Text as="p" variant="description" className="max-w-sm">
-              The machine is online, but rejected this token. Re-pair from{' '}
-              <code className="text-accent-ink">vis-agent gateway pair</code> and paste the fresh
-              link to load its settings.
+              Run <code className="text-accent-ink">vis-agent gateway pair</code> on this machine. Paste the new link.
             </Text>
-            <Button variant="secondary" onClick={() => void load()}>
+            <MetaButton isPicker onClick={() => void load()}>
               Retry
-            </Button>
+            </MetaButton>
           </div>
         </SettingsPanel>
       ) : groups === null ? (
@@ -944,7 +931,7 @@ export function MachineSettings({
       ) : groups.length === 0 ? (
         <SettingsPanel title="Settings">
           <p className="px-4 py-6 text-center">
-            <Text variant="description">No settings exposed by this machine.</Text>
+            <Text variant="description">No settings on this machine.</Text>
           </p>
         </SettingsPanel>
       ) : (
@@ -1532,7 +1519,7 @@ export function McpServersPanel({
         </Checkbox>
       ) : null}
       {test?.needs_auth && (
-        <Banner kind="warn">{test.name} asks for an OAuth sign-in. Save it, then choose Sign in.</Banner>
+        <Banner kind="warn">{test.name} requires OAuth. Save it, then select Sign in.</Banner>
       )}
       {test && !test.needs_auth && (
         <Banner kind="ok">
@@ -1698,7 +1685,7 @@ export function McpServersPanel({
                   needsSignIn && (
                     <span className="flex items-center pe-3 sm:pe-4">
                       <MetaButton
-                        isPicker
+                        density="compact"
                         aria-label={`Sign in to ${server.name}`}
                         disabled={!idle}
                         onClick={() => void rowActions.authorize(server)}
@@ -1738,7 +1725,7 @@ export function McpServersPanel({
                   >
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
-                        <Text variant="label" className="truncate">
+                        <Text variant="label" className="[overflow-wrap:anywhere]">
                           {server.name}
                         </Text>
                         {!server.is_managed && (
@@ -1849,7 +1836,7 @@ function mcpServerState(
   if (needsOAuth(server))
     return {
       tone: 'text-warn',
-      label: 'Not signed in — sign in to connect',
+      label: 'Sign-in required',
       word: 'not signed in',
     };
   if (server.status === 'disconnected')

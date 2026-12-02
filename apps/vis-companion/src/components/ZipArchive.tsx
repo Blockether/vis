@@ -18,7 +18,7 @@ import { DataTable, parseCsv } from './DataTable';
 import { ChevronIcon } from './icons';
 import { MediaShareButton } from './Media';
 import { TextBody } from './TextArtifact';
-import { Fold, ListRow } from './ui';
+import { Fold, ListRow, Text } from './ui';
 
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'log', 'xml', 'html', 'htm',
@@ -85,11 +85,11 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
     }
     const isText = media.startsWith('text/');
     if (isText && entry.size > TEXT_PREVIEW_BYTES * 20) {
-      setPreview({ kind: 'none', reason: 'This file is too large to preview. Save it to read it.' });
+      setPreview({ kind: 'none', reason: 'File too large to preview. Save the file to read it.' });
       return;
     }
     if (!isText && !media.startsWith('image/')) {
-      setPreview({ kind: 'none', reason: 'No preview for this file type. Save it to open it.' });
+      setPreview({ kind: 'none', reason: 'No preview for this file type. Save the file to open it.' });
       return;
     }
     extractZipEntry(buffer, entry)
@@ -113,7 +113,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
     };
   }, [buffer, entry]);
 
-  if (!preview) return <p className={`${PREVIEW_EDGE} font-mono text-meta text-dialog-hint`}>Loading…</p>;
+  if (!preview) return <Text as="p" variant="description" className={`${PREVIEW_EDGE} pt-3 text-center`}>Loading…</Text>;
   if (preview.kind === 'image') {
     return (
       <div className={PREVIEW_EDGE}>
@@ -138,12 +138,12 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
       <div className={PREVIEW_EDGE}>
         {body}
         {preview.truncated ? (
-          <p className="pt-1.5 font-mono text-meta text-dialog-hint">Preview shows the start of the file. Save it to read all of it.</p>
+          <Text as="p" variant="description" className="pt-1.5">Partial preview. Save the file to read the rest.</Text>
         ) : null}
       </div>
     );
   }
-  return <p className={`${PREVIEW_EDGE} font-mono text-meta text-dialog-hint`}>{preview.reason}</p>;
+  return <Text as="p" variant="description" className={PREVIEW_EDGE}>{preview.reason}</Text>;
 }
 
 /** The entries of one ZIP archive, readable and savable one by one. */
@@ -175,16 +175,19 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
       </p>
     );
   }
-  if (!archive) return <p className="font-mono text-meta text-dialog-hint">Reading archive…</p>;
+  if (!archive) return <Text as="p" variant="description" className="py-4 text-center">Reading archive…</Text>;
 
   const total = archive.entries.reduce((sum, entry) => sum + entry.size, 0);
   const count = archive.entries.length;
   return (
     <div className="-mx-3 sm:-mx-4">
-      <p className="px-3 pb-3 font-mono text-meta text-dialog-hint sm:px-4">
-        {`${count} ${count === 1 ? 'file' : 'files'}, ${attachmentBytes(total)} unpacked`}
-      </p>
-      {count === 0 ? <p className="px-3 font-mono text-meta text-dialog-hint sm:px-4">This archive is empty.</p> : null}
+      {count > 0 ? (
+        <Text as="p" variant="meta" className="px-3 pb-3 sm:px-4">
+          {`${count} ${count === 1 ? 'file' : 'files'}, ${attachmentBytes(total)} unpacked`}
+        </Text>
+      ) : (
+        <Text as="p" variant="description" className="px-3 py-4 text-center">Empty archive.</Text>
+      )}
       <ul aria-label={`Files in ${name}`} className={count > 0 ? 'border-t border-edge-strong' : ''}>
         {archive.entries.map((entry) => {
           const isOpen = selected === entry.name;
@@ -201,7 +204,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                 >
                   <span className="flex w-full min-w-0 items-center gap-2 font-mono text-meta">
                     <ChevronIcon className={`size-3 shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
-                    <span className="min-w-0 flex-1 truncate text-left">{entry.name}</span>
+                    <span className="min-w-0 flex-1 text-left whitespace-normal [overflow-wrap:anywhere]">{entry.name}</span>
                     <span className="shrink-0 tabular-nums text-dialog-hint">
                       {entry.encrypted ? 'encrypted' : attachmentBytes(entry.size)}
                     </span>

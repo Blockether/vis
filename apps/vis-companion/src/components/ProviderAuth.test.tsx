@@ -146,7 +146,7 @@ describe('ProviderNotice', () => {
       />,
     );
     expect(html).toContain('Finish sign-in');
-    expect(html).toContain('Paste the provider API key');
+    expect(html).toContain('API key');
   });
 
   it('says nothing in the other providers while one of them is signing in', () => {

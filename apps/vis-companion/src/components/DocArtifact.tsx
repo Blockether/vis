@@ -21,7 +21,7 @@ import { PdfReader } from './PdfArtifact';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
-import { BandButton, DialogHeader, ListRow, overlayLayer } from './ui';
+import { BandButton, DialogHeader, ListRow, Text, overlayLayer } from './ui';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import { useBackLayer } from '../lib/edge-back';
 
@@ -425,13 +425,12 @@ function DocBody({
   failed: boolean;
   onAgentNote?: (text: string) => void;
 }) {
-  if (failed)
+  if (failed || !url)
     return (
-      <p className="px-2 py-3 text-meta text-footer-muted">
-        This document could not be loaded from the gateway.
-      </p>
+      <Text as="p" variant="description" className="px-3 py-4 text-center">
+        {failed ? 'Cannot load this document.' : 'Loading…'}
+      </Text>
     );
-  if (!url) return <p className="px-2 py-3 text-meta text-footer-muted">Loading…</p>;
   // Markdown and plain text are read by the APP: an iframe would paint
   // `# Heading` as `# Heading`, the source instead of the document.
   return isTextMedia(mime, name) || isSubtitleMedia(mime, name) ? (

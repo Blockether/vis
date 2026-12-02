@@ -62,7 +62,7 @@ describe('the team of a stored turn', () => {
 });
 
 // User report 2026-11-17: a subagent that waited for an earlier task showed the new-session cue
-// ("What would you like to work on?") and did not say which task it waited for.
+// ("Send a message to start.") and did not say which task it waited for.
 describe('a subagent that did not start', () => {
   it('names the task it waits for at the foot of its transcript', async () => {
     const session = sessionFixture({ agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
@@ -73,7 +73,7 @@ describe('a subagent that did not start', () => {
       client: { transcript: () => Promise.resolve([]), cachedAgents: () => [earlier, self] },
     });
     expect(await screen.findByText('waiting for a7')).toBeInTheDocument();
-    expect(screen.queryByText('What would you like to work on?')).not.toBeInTheDocument();
+    expect(screen.queryByText('Send a message to start.')).not.toBeInTheDocument();
   });
 });
 

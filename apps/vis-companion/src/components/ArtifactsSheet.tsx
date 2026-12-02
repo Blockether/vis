@@ -57,7 +57,7 @@ import { readArtifactText, TextFrame } from './TextArtifact';
 import { AlertIcon, DotsIcon, MicIcon, PlayIcon } from './icons';
 import { ZipArchive } from './ZipArchive';
 import { ReferenceAttachment } from './ReferenceAttachment';
-import { Chip, DialogHeader, IconButton, ListRow, LoadMore, overlayLayer } from './ui';
+import { Chip, DialogHeader, IconButton, ListRow, LoadMore, Text, overlayLayer } from './ui';
 
 /**
  * Two documents produced by the same turn have to stay distinguishable at a
@@ -823,10 +823,11 @@ function TableDetail({ url, artifact }: { url: string; artifact: SessionArtifact
     };
   }, [url, artifact]);
 
-  if (body === null) return <p className="p-4 font-mono text-meta text-dialog-hint">Loading…</p>;
   if (!body)
     return (
-      <p className="p-4 font-mono text-meta text-dialog-hint">This table could not be read.</p>
+      <Text as="p" variant="description" className="px-3 py-4 text-center">
+        {body === null ? 'Loading…' : 'Cannot read this table.'}
+      </Text>
     );
   return <DataTable body={body} compact fill />;
 }
@@ -902,9 +903,9 @@ function ArtifactDetail({
   if (failed || !url || !blob) {
     return (
       <DetailOverlay name={artifact.name} onClose={onClose}>
-        <p className="p-4 font-mono text-meta text-dialog-hint">
-          {failed ? 'This artifact could not be loaded.' : 'Loading…'}
-        </p>
+        <Text as="p" variant="description" className="py-4 text-center">
+          {failed ? 'Cannot load this artifact.' : 'Loading…'}
+        </Text>
       </DetailOverlay>
     );
   }
@@ -927,11 +928,11 @@ function ArtifactDetail({
   if (isXlsxMedia(artifact.mediaType, artifact.name)) {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <p className="font-mono text-meta text-dialog-hint">
+        <Text as="p" variant="description" className="py-4 text-center">
           {spreadsheetOpenVerb() === 'Download'
-            ? 'Download this workbook, then open it in Excel, Numbers, or another spreadsheet app.'
-            : 'Open this workbook in Excel, Numbers, or another spreadsheet app. If none is available, save the file and install a spreadsheet app.'}
-        </p>
+            ? 'Download the workbook. Open it in a spreadsheet app.'
+            : 'Open the workbook in a spreadsheet app.'}
+        </Text>
       </DetailOverlay>
     );
   }
@@ -950,9 +951,9 @@ function ArtifactDetail({
   if (artifact.kind === 'file') {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <p className="font-mono text-meta text-dialog-hint">
-          {artifact.media} · {artifact.sizeLabel || 'size unknown'} · ready to share
-        </p>
+        <Text as="p" variant="meta">
+          {artifact.media} · {artifact.sizeLabel || 'size unknown'}
+        </Text>
       </DetailOverlay>
     );
   }
@@ -1001,7 +1002,7 @@ function ArtifactDetail({
         {url ? (
           <TextFrame url={url} mime={artifact.mediaType} name={artifact.name} fill />
         ) : (
-          <p className="p-4 font-mono text-meta text-dialog-hint">Loading…</p>
+          <Text as="p" variant="description" className="px-3 py-4 text-center">Loading…</Text>
         )}
       </DetailOverlay>
     );
@@ -1250,9 +1251,9 @@ export function ArtifactsSheet({
             )}
           </>
         ) : (
-          <p className="font-mono text-meta text-dialog-hint">
-            Nothing of that kind in this session.
-          </p>
+          <Text as="p" variant="description" className="py-4 text-center">
+            No matching artifacts.
+          </Text>
         )}
       </div>
       {versionsOf && (

@@ -5,7 +5,7 @@ import { isCommandRequest } from '../lib/gateway';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
 import { PencilIcon } from './icons';
-import { Button, CloseButton, IconButton } from './ui';
+import { Button, CloseButton, IconButton, MetaButton } from './ui';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;
@@ -78,14 +78,13 @@ export function QueuedTurnsTray({
         <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-none border border-edge-strong bg-warn-surface px-2.5 py-1.5 font-mono text-meta text-warn">
           <span className="size-1.5 shrink-0 bg-warn-strong" aria-hidden="true" />
           <span className="font-bold text-warn">Queue paused</span>
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {paused.held} held · {paused.reason.replace(/_/g, ' ')}
           </span>
-          <Button
-            variant="secondary"
-            density="compact"
+          <MetaButton
+            isPicker
             disabled={resuming}
-            className="shrink-0"
+            className="shrink-0 disabled:opacity-50"
             onClick={() => {
               setResuming(true);
               void client
@@ -95,7 +94,7 @@ export function QueuedTurnsTray({
             }}
           >
             {resuming ? 'Continuing…' : 'Continue queue'}
-          </Button>
+          </MetaButton>
         </div>
       )}
 

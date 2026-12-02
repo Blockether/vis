@@ -113,7 +113,7 @@ describe('a folder that is already a project offers no verb', () => {
     // The aim is the folder being LISTED, so the verbs only answer once it lands.
     await screen.findByRole('button', { name: /^vis/ });
 
-    expect(screen.getByRole('button', { name: 'It’s already a project' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Already a project' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: /^Use project/ })).toBeNull();
     // A folder inside a project is not a new project either.
     await userEvent.type(screen.getByLabelText('Filter folders or type a path'), 'fresh');

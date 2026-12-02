@@ -467,13 +467,9 @@ export function SettingsDialog({
                 )}
               />
             ) : (
-              <SettingsPanel title="No machine yet" defaultOpen>
-                <div className="px-4 py-6 text-center">
-                  <Text as="p" variant="description">
-                    Add a machine above, and its settings live under its own row.
-                  </Text>
-                </div>
-              </SettingsPanel>
+              <Text as="p" variant="description" className="px-4 py-4 text-center">
+                No paired machines.
+              </Text>
             )}
             {hiddenMachines.length > 0 && (
               <Text as="p" role="status" variant="meta" className="border-t border-edge px-3 py-3 sm:px-4">
@@ -497,7 +493,7 @@ export function SettingsDialog({
             )}
 
             {isAppEmpty && (
-              <Text as="p" role="status" variant="description" className="px-3 py-3 sm:px-4">
+              <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
                 No application settings match “{search.trim()}”.
               </Text>
             )}
