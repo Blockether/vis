@@ -537,21 +537,26 @@
       ;; 64 KiB head on each drain filled the 5 GB heap of a busy gateway.
       (with-temp-journal
         (fn [capture write!]
+          ;; Count structure, not allocated bytes: the macOS CI job runs under the coverage
+          ;; compiler, which allocates on each instrumented form of the byte compare.
           (let [sid "idle-head"
                 f (#'journal/session-file sid)
-                ^com.sun.management.ThreadMXBean bean
-                (java.lang.management.ManagementFactory/getThreadMXBean)
-                thread-id (.getId (Thread/currentThread))]
+                me (Thread/currentThread)
+                head-reads (atom 0)
+                read-head @#'journal/read-head!]
             (write! sid [(assoc (turn-started "peer" dead-pid sid "T1")
                            :text (apply str (repeat 65536 "x")))])
             (#'journal/drain-file! sid f)
             (expect (= 1 (count @capture)))
-            (dotimes [_ 200]
-              (#'journal/drain-file! sid f))
-            (let [before (.getThreadAllocatedBytes bean thread-id)]
-              (dotimes [_ 100]
-                (#'journal/drain-file! sid f))
-              (expect (< (/ (- (.getThreadAllocatedBytes bean thread-id) before) 100) 16384)))
+            (let [tail (get @@#'journal/tails sid)]
+              (with-redefs [journal/read-head! (fn [raf ^long len]
+                                                 (when (identical? me (Thread/currentThread))
+                                                   (swap! head-reads inc))
+                                                 (read-head raf len))]
+                (dotimes [_ 100]
+                  (#'journal/drain-file! sid f)))
+              (expect (= 0 @head-reads) "An unchanged head is compared in place, not read again")
+              (expect (identical? tail (get @@#'journal/tails sid)) "An idle tail stays the same map"))
             (expect (= 1 (count @capture)) "An unchanged journal delivers nothing"))))))
 
 (defdescribe
