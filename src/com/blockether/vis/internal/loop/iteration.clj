@@ -2414,10 +2414,10 @@
         (session-snapshot)
 
         turn-position
-        (transcript/session-turn-position environment session-turn-id)
+        (perf/timed :turn/position (transcript/session-turn-position environment session-turn-id))
 
         previous-usage
-        (transcript/previous-request-usage environment session-turn-id)
+        (perf/timed :turn/previous-usage (transcript/previous-request-usage environment session-turn-id))
 
         ;; Turn identity must be current before the frozen context and the first
         ;; user message are assembled. This makes every turn boundary explicit on

@@ -7009,3 +7009,16 @@
                    (persistance/db-set-session-group! s a gid)
                    (expect (= [a] (persistance/db-session-group-session-ids s gid)))
                    (expect (= #{a b} (set (persistance/db-project-session-ids s pid)))))))
+
+;; Regression: each turn start read the whole iteration table (4.3 GB on a real
+;; store) to find the previous request size, and the first provider call waited for it.
+(defdescribe previous-request-usage-plan-test
+  (it "reads the previous request size through the session chain, never the whole iteration table"
+      (let [s (h/store)
+            cid (h/store-session! s {:channel :tui :title "Usage"})]
+        (persistance/db-store-session-turn! s {:parent-session-id cid :user-request "ask" :status :done})
+        (let [plan (mapv :detail ((private-core-fn "raw-query!")
+                                  s [(str "EXPLAIN QUERY PLAN " @(resolve 'com.blockether.vis.internal.persistance.sqlite.core/previous-request-usage-sql))
+                                     (str cid) (str cid) "none"]))]
+          (expect (seq plan))
+          (expect (not-any? #(re-find #"^SCAN i\b" (str %)) plan) (pr-str plan))))))

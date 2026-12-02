@@ -8144,23 +8144,24 @@
 
       (when row {:position (:position row) :input-tokens (long (:input_tokens row))}))))
 
+(def ^:private previous-request-usage-sql
+  ;; CROSS JOIN keeps the chain first. Else SQLite can scan every iteration row.
+  (str session-turn-chain-sql
+       "SELECT q.id, q.position, i.position AS iteration, i.input_tokens "
+       "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id = c.id "
+       "CROSS JOIN session_turn_state s ON s.session_turn_soul_id = q.id "
+       "CROSS JOIN session_turn_iteration i ON i.session_turn_state_id = s.id "
+       "WHERE q.id <> ? AND i.input_tokens > 0 AND s.version = "
+       "(SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = q.id) "
+       "ORDER BY c.depth ASC, q.position DESC, q.created_at DESC, i.position DESC LIMIT 1"))
+
 (defn db-previous-session-request-usage
   "Find the newest positive input count in the latest turn states of the active chain."
   [db-info session-id current-turn-id]
   (when (and (ds db-info) session-id)
     (let [sid (->ref session-id)]
       (when-let [row
-                 (first (query-sql!
-                          db-info
-                          [(str session-turn-chain-sql
-                                "SELECT q.id, q.position, i.position AS iteration, i.input_tokens "
-                                "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
-                                "JOIN session_turn_state s ON s.session_turn_soul_id = q.id "
-                                "JOIN session_turn_iteration i ON i.session_turn_state_id = s.id "
-                                "WHERE q.id <> ? AND i.input_tokens > 0 AND s.version = "
-                                "(SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = q.id) "
-                                "ORDER BY c.depth ASC, q.position DESC, q.created_at DESC, i.position DESC LIMIT 1")
-                           sid sid (str current-turn-id)]))]
+                 (first (query-sql! db-info [previous-request-usage-sql sid sid (str current-turn-id)]))]
         {:last-request-tokens (long (:input_tokens row))
          :last-request-turn-id (->uuid (:id row))
          :last-request-turn-position (:position row)
