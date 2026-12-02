@@ -45,7 +45,7 @@ Init ==
   /\ liveSocketReap = FALSE
   /\ skippedReuse = FALSE
 
-\* jail.clj:254-273,318-331,727-733: only a successful write admits use.
+\* jail.clj:255-274,322-338,724-737: only a successful write admits use.
 \* Host 1 has the old provider; 2 and 3 have a newer reader. Host 3 reuses PID 1.
 Claim(h, written) ==
   /\ host[h] = "new"
@@ -55,7 +55,7 @@ Claim(h, written) ==
   /\ records' = IF written THEN records \cup {h} ELSE records
   /\ UNCHANGED <<child, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:242-252. Claim has already recorded a start time.
+\* jail.clj:243-253. Claim has already recorded a start time.
 LoseStartMetadata ==
   /\ "noStart" \in Modes
   /\ IsLive(1)
@@ -64,7 +64,7 @@ LoseStartMetadata ==
   /\ UNCHANGED <<host, child, records, sockets, helpers, eligible, examined, callback,
                  retried, liveSockets, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:318-334. Save the list before the first liveness read.
+\* jail.clj:322-338. Save the list before the first liveness read.
 ListRecords(h) ==
   /\ host[h] = "boot"
   /\ step[h] = "list"
@@ -77,7 +77,7 @@ CanRead(h, t) ==
   /\ step[h] = "read"
   /\ t \in listed[h] \ seen[h]
 
-\* jail.clj:324-331. Check each listed record once. Two hosts can read one record.
+\* jail.clj:329-338. Check each listed record once. Two hosts can read one record.
 ReadLiveRecord(h, t) ==
   /\ CanRead(h, t)
   /\ (ReportsLive(t) \/ UnknownOwner(t))
@@ -94,7 +94,7 @@ ReadDeadRecord(h, t) ==
   /\ target' = [target EXCEPT ![h] = t]
   /\ UNCHANGED <<host, child, records, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart, listed, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:287-316. Read the recorded root. Skip the sweep if the read fails.
+\* jail.clj:288-320. Read the recorded root. Skip the sweep if the read fails.
 ReadRoot(h, ok, requireReadable) ==
   /\ host[h] = "boot"
   /\ step[h] = "readRoot"
@@ -105,8 +105,8 @@ ReadRoot(h, ok, requireReadable) ==
   /\ UNCHANGED <<host, child, records, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart,
                  listed, seen, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* Pinned visjail.c:545-606. For one stable child PID, split the first mark
-\* check, SIGSTOP, second mark check and SIGKILL. A second sweep can intervene.
+\* Patched visjail_end_confined reports an incomplete enumeration. For one
+\* stable child PID, split the mark check, SIGSTOP, second check and SIGKILL.
 MatchProcess(h, enumerated) ==
   /\ Sweeping(h)
   /\ step[h] \in {"match", "matchOtherRoot"}
@@ -115,10 +115,22 @@ MatchProcess(h, enumerated) ==
          matches == enumerated /\ RecognizesMark(h, t) /\ HasNativeMark(t)
          other == step[h] = "matchOtherRoot"
      IN step' = [step EXCEPT ![h] =
-          IF matches THEN (IF other THEN "stopOtherRoot" ELSE "stop")
+          IF ~enumerated /\ "ignoreScanError" \notin Modes THEN "scanError"
+          ELSE IF matches THEN (IF other THEN "stopOtherRoot" ELSE "stop")
           ELSE (IF other THEN "deleteOtherRoot" ELSE "startSocket")]
   /\ UNCHANGED <<host, child, records, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart,
                  listed, seen, target, liveChildKill, liveSocketReap, skippedReuse>>
+
+\* Jail.java:390-411 throws before the socket sweep. The host keeps the record
+\* and reads the next owner (jail.clj:307-338). Shutdown keeps its own record.
+ReturnScanError(h) ==
+  /\ Sweeping(h)
+  /\ step[h] = "scanError"
+  /\ host' = IF host[h] = "ownSweep" THEN [host EXCEPT ![h] = "swept"] ELSE host
+  /\ step' = [step EXCEPT ![h] = "read"]
+  /\ target' = [target EXCEPT ![h] = 0]
+  /\ UNCHANGED <<child, records, sockets, helpers, eligible, examined, callback, retried,
+                 liveSockets, noStart, listed, seen, liveChildKill, liveSocketReap, skippedReuse>>
 
 StopProcess(h) ==
   /\ Sweeping(h)
@@ -197,7 +209,7 @@ ReturnSocketSweep(h) ==
   /\ UNCHANGED <<child, records, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart,
                  listed, seen, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:292-315. Verify the recorded root before unlink. An unlink can fail.
+\* jail.clj:293-320. A successful scan still needs a clear socket root.
 RemoveRecord(h, ok, requireReturn, requireClear) ==
   /\ host[h] = "boot"
   /\ target[h] # 0
@@ -212,7 +224,7 @@ RemoveRecord(h, ok, requireReturn, requireClear) ==
   /\ UNCHANGED <<host, child, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart,
                  listed, seen, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* server.clj:2926-2934. A sweep does not lock other Vis processes.
+\* server.clj:3027-3034. A sweep does not lock other Vis processes.
 FinishBoot(h) ==
   /\ host[h] = "boot"
   /\ step[h] = "read"
@@ -221,14 +233,14 @@ FinishBoot(h) ==
   /\ UNCHANGED <<child, records, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
 \* A failed startup claim skips that scan. The gateway can continue, but
-\* confined spawn must claim first (server.clj:2926-2934; jail.clj:727-733).
+\* confined spawn must claim first (server.clj:3027-3034; jail.clj:724-737).
 SpawnClaim(h) ==
   /\ host[h] = "ready" /\ h \notin records
   /\ records' = records \cup {h}
   /\ UNCHANGED <<host, child, sockets, helpers, eligible, examined, callback, retried,
                  liveSockets, noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:727-733; pinned Jail.java:201-216. The directory exists before fork.
+\* jail.clj:724-737; pinned Jail.java:201-216. The directory exists before fork.
 MakeSocket(h, requireRecord) ==
   /\ h # 3
   /\ host[h] \in {"ready", "closing", "ownSweep", "swept"}
@@ -268,7 +280,7 @@ ParentLost(h) ==
   /\ UNCHANGED <<host, records, sockets, helpers, eligible, examined, callback, retried, liveSockets,
                  noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* server.clj:3013-3018; jail.clj:336-343. A host shutdown sweep keeps its record.
+\* server.clj:3114-3123; jail.clj:340-347. A host shutdown sweep keeps its record.
 BeginStop(h) ==
   /\ host[h] = "ready"
   /\ host' = [host EXCEPT ![h] = "closing"]
@@ -341,7 +353,7 @@ Next == Idle \/ LoseStartMetadata \/ \E h \in Hosts :
      (\E ok \in BOOLEAN : FinishSocketSweep(h, t, ok))) \/
   (\E ok \in BOOLEAN : ReadRoot(h, ok, TRUE) \/ RemoveRecord(h, ok, step[h] \in {"delete", "deleteOtherRoot"}, TRUE) \/ FinishCallback(h, ok)) \/
   (\E enumerated \in BOOLEAN : MatchProcess(h, enumerated)) \/ StopProcess(h) \/ RecheckProcess(h) \/ KillProcess(h) \/
-  StartSocketSweep(h) \/ ReturnSocketSweep(h) \/
+  ReturnScanError(h) \/ StartSocketSweep(h) \/ ReturnSocketSweep(h) \/
   FinishBoot(h) \/ SpawnClaim(h) \/ MakeSocket(h, TRUE) \/ Fork(h) \/ InstallMark(h) \/ ChildReady(h, IsLive(h), child[h] = "markedPending") \/ ParentLost(h) \/
   BeginStop(h) \/ SweepOwn(h) \/ ExitChild(h) \/ StartCallback(h) \/ RetryCallback(h) \/ EndHost(h)
 
@@ -362,7 +374,7 @@ TypeOK ==
   /\ seen \in [Hosts -> SUBSET Hosts]
   /\ target \in [Hosts -> Hosts \cup {0}]
   /\ step \in [Hosts -> {"list", "read", "readRoot", "match", "matchOtherRoot",
-      "stop", "stopOtherRoot", "recheck", "recheckOtherRoot", "kill", "killOtherRoot",
+      "scanError", "stop", "stopOtherRoot", "recheck", "recheckOtherRoot", "kill", "killOtherRoot",
       "startSocket", "returnSocket", "delete", "deleteOtherRoot", "unlinkBeforeSweep"}]
   /\ liveChildKill \in BOOLEAN
   /\ liveSocketReap \in BOOLEAN

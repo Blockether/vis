@@ -5,7 +5,8 @@
             [com.blockether.vis.internal.sandbox.gateway :as gs]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context! throws?]])
-  (:import (java.io File IOException)
+  (:import (com.blockether.vis.jail JailException)
+           (java.io File IOException)
            (java.lang ProcessHandle)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -60,6 +61,22 @@
       (with-redefs [jail-native/end-confined-processes! (fn [_ _] (io/delete-file leftover) 0)]
         (expect (zero? (jail/start-owner-run!)))
         (expect (not (.exists record))))))
+  (it "keeps the record when a scan fails and continues with the other owner"
+    (let [records {ended (record! "owners" ended (str (io/file *root* "task")))
+                   "1-2" (record! "owners" "1-2" (str (io/file *root* "task")))}
+          scans (atom [])]
+      (with-redefs [jail-native/end-confined-processes!
+                    (fn [owner _]
+                      (when (= 1 (count (swap! scans conj owner)))
+                        (throw (JailException. "Incomplete scan" {"errno" 35})))
+                      1)]
+        (expect (= 1 (jail/start-owner-run!)))
+        (expect (= (set (keys records)) (set @scans)))
+        (let [[failed completed] @scans]
+          (expect (.isFile ^File (records failed)))
+          (expect (not (.exists ^File (records completed))))
+          (expect (= 1 (jail/start-owner-run!)))
+          (expect (not (.exists ^File (records failed))))))))
   (it "keeps an unreadable record instead of sweeping the default root"
     (let [^File record (record! "owners" ended (str (io/file *root* "task")))
           slurp-file slurp

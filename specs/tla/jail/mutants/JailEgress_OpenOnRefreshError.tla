@@ -114,7 +114,7 @@ ResolveFault ==
 FinishRequest == /\ auth.req.stage = "done"
                  /\ auth' = [auth EXCEPT !.req = EmptyRequest]
 
-\* gateway/server.clj:3013-3025. The process ends; listener lifetime ends with it.
+\* gateway/server.clj:3114-3126. The process ends; listener lifetime ends with it.
 EndProxyProcess ==
     auth' = [auth EXCEPT !.ended = TRUE, !.shared = FALSE, !.ca = FALSE,
                          !.doorBound = FALSE, !.doorServing = FALSE,
@@ -133,11 +133,11 @@ LiveOwner(o) == ports.phase[o] \in {"bound", "up", "closed"}
 Serving(o, id) == ports.phase[o] = "up" /\ (id = 1 \/ ports.late[o] = "up")
 OwnPorts(o) == {1} \cup (IF ports.late[o] \in {"bound", "up"} THEN {2} ELSE {})
 
-\* gateway/server.clj:2252-2264,2596-2617,2641-2645. The control plane
-\* can serve before sync publishes its port.
+\* gateway/server.clj:2252-2279. Open the connectors, publish their ports,
+\* then start the server. Publication failure cannot start service.
 Bind(o) == /\ ports.phase[o] = "new"
            /\ ports' = [ports EXCEPT !.phase[o] = "bound"]
-Serve(o) == /\ ports.phase[o] = "bound"
+Serve(o) == /\ ports.phase[o] = "bound" /\ 1 \in ports.files[o]
             /\ ports' = [ports EXCEPT !.phase[o] = "up"]
 
 \* gateway/server/proxy.clj:124-155. The optional proxy binds, publishes,
@@ -153,11 +153,11 @@ CloseLate(o) == /\ ports.phase[o] = "up" /\ ports.late[o] \in {"bound", "up"}
 
 \* sandbox/gateway.clj:98-114,147-155. Atomically replace one owner file.
 \* A failed write leaves the old file, or no file. Delay or stutter models that case.
-Publish(o) == /\ ports.phase[o] = "up" /\ ports.files[o] # OwnPorts(o)
+Publish(o) == /\ ports.phase[o] \in {"bound", "up"} /\ ports.files[o] # OwnPorts(o)
               /\ ports' = [ports EXCEPT !.files[o] = OwnPorts(o)]
 
-\* gateway/server/proxy.clj:187-194; sandbox/gateway.clj:397-418.
-Close(o) == /\ ports.phase[o] = "up"
+\* gateway/server/proxy.clj:190-197; sandbox/gateway.clj:397-418.
+Close(o) == /\ ports.phase[o] \in {"bound", "up"}
             /\ ports' = [ports EXCEPT !.phase[o] = "closed"]
 
 OwnRecord(o, key) == key = o
@@ -235,7 +235,7 @@ PortsNext ==
     \/ Sweep \/ ReadOtherPorts
     \/ \E obs \in Observations, ok \in BOOLEAN : CheckOtherPort(obs, ok, TRUE, TRUE, FALSE)
 
-\* sandbox/gateway.clj:268-287; gateway/server.clj:2353-2370.
+\* sandbox/gateway.clj:268-287; gateway/server.clj:2383-2402.
 \* The API classifies either known jailed peer as confined. A check error gives false.
 CheckGateway(c) == peer' = [observed |-> c, classified |-> c \in {"own", "other"}]
 

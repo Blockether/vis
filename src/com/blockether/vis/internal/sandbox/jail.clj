@@ -49,7 +49,8 @@
             [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.util :as util]
-            [com.blockether.vis.internal.workspace.core :as workspace])
+            [com.blockether.vis.internal.workspace.core :as workspace]
+            [taoensso.telemere :as tel])
   (:import (java.io File IOException)
            (java.lang ProcessHandle)
            (java.nio.file DirectoryIteratorException FileSystems Files LinkOption Path PathMatcher Paths)
@@ -308,17 +309,20 @@
   (let [owner (.getName file)
         ;; nil means the record specified the default root, not that the read failed.
         parent (try (recorded-runtime-dir file) (catch IOException _ ::unreadable))]
-    (if (= ::unreadable parent)
-      0
-      (let [ended (jail-native/end-confined-processes! owner (socket-dir parent))]
-        (when (sockets-cleared? owner parent)
-          (.delete file))
-        ended))))
+    (or (when-not (= ::unreadable parent)
+          (when-some [ended (try (jail-native/end-confined-processes! owner (socket-dir parent))
+                                 (catch Exception e
+                                   (tel/log! :warn ["Could not sweep jail owner" owner (ex-message e)])
+                                   nil))]
+            (when (sockets-cleared? owner parent)
+              (.delete file))
+            ended))
+        0)))
 
 (defn start-owner-run!
   "Mark each process that this gateway confines from now on, and end the processes of
-   each ended Vis process: a crash or a kill skips its own sweep. The record of an
-   ended process goes after its sweep, so an interrupted start sweeps it again.
+   each ended Vis process: a crash or a kill skips its own sweep. Keep records
+   for another sweep if the scan fails or socket deletion is incomplete.
    Returns how many processes ended."
   []
   (let [dir (owners-dir)

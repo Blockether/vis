@@ -140,6 +140,13 @@
           (let [{:keys [port stop!]} (#'proxy/start-listener! "127.0.0.1" 0 4711)]
             (try (expect (= #{4711 port} @observed))
                  (finally (stop!)))))))
+  (it "keeps the control-plane reservation while Jetty startup is still in progress"
+    (let [^java.io.File file (io/file (#'gateway-sandbox/live-ports-dir) (process-jail/claim-owner!))]
+      (gateway-sandbox/set-reserved-ports! [4711])
+      (with-redefs [instance/server-state (atom {:token "starting"})]
+        (expect (nil? (proxy/sync!)))
+        (expect (.isFile file))
+        (expect (= [4711] (edn/read-string (slurp file)))))))
   (it "does not serve if the HTTP proxy port cannot be published"
       (let [started (atom nil)]
         (with-redefs [gateway-sandbox/set-reserved-ports! (fn [_] (throw (IOException. "fixture write failure")))

@@ -4,12 +4,15 @@ JailArtifact.adversarial.cfg pass
 JailArtifact.cfg pass
 JailArtifact.provider.cfg pass
 # baseline: defect of the modeled code — the control plane can serve before peer port publication.
-JailEgress.adversarial.cfg fail AllListeningPeerPortsReserved
+JailEgress.adversarial.cfg pass
+JailEgress.control-plane-before-publish.cfg fail AllListeningPeerPortsReserved
 JailEgress.cfg pass
 JailOwnerReap.adversarial.cfg pass
 JailOwnerReap.cfg pass
-# baseline: defect of the modeled code — a native enumeration miss can leave a marked child after record removal.
-JailOwnerReap.enumeration.cfg fail NoLostDiscovery
+# The host keeps the record when PID enumeration fails.
+JailOwnerReap.enumeration.cfg pass
+# A silent native failure can still lose discovery.
+JailOwnerReap.enumeration-unsafe.cfg fail NoLostDiscovery
 McpStdio.adversarial.cfg pass
 # witness: the drain can remove the pending entry first after explicit close closes admission.
 McpStdio.close-drain.cfg fail NoDrainWinsCloseRace

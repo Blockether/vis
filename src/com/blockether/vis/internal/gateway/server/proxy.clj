@@ -181,7 +181,10 @@
                (catch Throwable e
                  (tel/log! {:level :warn :id ::start-failed :error e :data want}
                            "The gateway proxy could not listen")))))
-      (reserve-ports! gateway-port (:port @listener))
+      ;; Requests can arrive before startup sets :port. Keep Jetty's reservation
+      ;; until startup publishes the bound port in server-state.
+      (when gateway-port
+        (reserve-ports! gateway-port (:port @listener)))
       (:port @listener))))
 
 (defn stop!

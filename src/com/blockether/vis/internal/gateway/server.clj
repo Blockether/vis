@@ -2249,6 +2249,35 @@
           (instance? BindException c) true
           :else (recur (.getCause c)))))
 
+(defn- start-jetty-attempt!
+  [handler opts]
+  (let [configured (volatile! nil)
+        publication-attempted? (volatile! false)
+        configure (:configurator opts)]
+    (try
+      (jetty/run-jetty handler
+                       (assoc opts :configurator
+                              (fn [^Server server]
+                                (vreset! configured server)
+                                (when configure (configure server))
+                                ;; Bind without starting the accept loops. Port zero gets its
+                                ;; actual port here. A failed write must fail startup.
+                                (let [ports (mapv (fn [^ServerConnector connector]
+                                                    (.open connector)
+                                                    (.getLocalPort connector))
+                                                  (.getConnectors server))]
+                                  (vreset! publication-attempted? true)
+                                  (gateway-sandbox/set-reserved-ports! ports)))))
+      (catch Throwable t
+        (when-let [^Server server @configured]
+          (try (.stop server) (catch Throwable e (.addSuppressed t e)))
+          (doseq [^ServerConnector connector (.getConnectors server)]
+            (try (.close connector) (catch Throwable e (.addSuppressed t e)))))
+        (when @publication-attempted?
+          (try (gateway-sandbox/set-reserved-ports! [])
+               (catch Throwable e (.addSuppressed t e))))
+        (throw t)))))
+
 (defn- start-jetty!
   "Run Jetty, tolerating a TRANSIENT bind failure until `deadline-ms`. A daemon
    spawned right after its predecessor stopped can find the port still held while
@@ -2259,7 +2288,7 @@
   [handler opts deadline-ms]
   (let [outcome (util/poll deadline-ms
                            150
-                           #(try (reduced (jetty/run-jetty handler opts))
+                           #(try (reduced (start-jetty-attempt! handler opts))
                                  (catch Throwable t (if (bind-failure? t) t (throw t)))))]
     (if (instance? Throwable outcome) (throw outcome) outcome)))
 
@@ -2290,7 +2319,9 @@
           (ServerConnector. server factories)]
 
       (.setHost mirror DEFAULT_HOST)
-      (.setPort mirror (int port))
+      (.setPort mirror (if (zero? port)
+                         (do (.open primary) (.getLocalPort primary))
+                         (int port)))
       (.addConnector server mirror))))
 
 (defn- loopback-mirror?
@@ -2617,13 +2648,15 @@
            (catch Throwable t
               (reset! instance/server-state nil)
               (reset! live-app nil)
-              (throw t)))]
+              (throw t)))
 
+         bound-port
+         (.getLocalPort ^ServerConnector (first (.getConnectors ^Server server)))]
      (when-not (= host DEFAULT_HOST)
        (tel/log! :warn ["gateway: binding to non-loopback host" host]))
      (reset! instance/server-state
        {:server server
-        :port port
+        :port bound-port
         :host host
         :advertise advertise
         :token token
@@ -2642,11 +2675,10 @@
         :started-at-ms (util/now-ms)
         :saw-client? false})
      (decision-cache/enable!)
-     ;; The gateway's own control-plane port is reserved so a jailed child can NEVER reach
-     ;; it through the proxy, even though loopback egress is allowed by default (SSRF floor).
-     ;; The forward proxy of `gateway.proxy` starts here, and its port is reserved too.
+     ;; Jetty reserved the control-plane port before it started. Start the optional
+     ;; forward proxy and reserve its port too.
      (proxy-api/sync!)
-     (try (discovery/register-self! db {:port port :host host :secret token})
+     (try (discovery/register-self! db {:port bound-port :host host :secret token})
           (catch Throwable t
             (tel/log! :warn ["gateway: registry self-registration failed" (ex-message t)])))
      (swap! instance/server-state assoc :stop-automations! (automation-runner/start! db))
@@ -2668,12 +2700,12 @@
             (tel/log! :warn ["gateway: waiting-child settlement failed" (ex-message t)])))
      (when managed? (ensure-idle-reaper!))
      (tel/log! :info
-               ["gateway: listening" (str host ":" port)
+               ["gateway: listening" (str host ":" bound-port)
                 (if require-token? "auth: bearer token" "auth: disabled (loopback)")
                 (if managed? "lifecycle: managed" "lifecycle: foreground")])
      (preload-voice-model!)
      (swap! instance/server-state assoc :decision-warmup (preload-decision-models!))
-     {:port port
+     {:port bound-port
       :host host
       :token-file (str path)
       :require-token? require-token?
@@ -2714,7 +2746,11 @@
    gateway, unless `:park-turns?` is false: then they are cancelled."
   ([] (stop! {}))
   ([{:keys [park-turns?] :or {park-turns? true}}]
-   (when-let [{:keys [^Server server db stop-automations!]} @instance/server-state]
+   ;; Before startup installs the server, there is no listener this call can close.
+   ;; Do not clear the state or withdraw the pending port reservation.
+   (when-let [{:keys [^Server server db stop-automations!]}
+              (let [state @instance/server-state]
+                (when (:server state) state))]
      (voice-api/shutdown!)
      (lp/set-project-root-listener! nil)
      (when stop-automations! (stop-automations!))

@@ -43,6 +43,7 @@
     [com.blockether.vis.internal.gateway.state :as state]
     [com.blockether.vis.internal.gateway.view :as gw-view]
     [com.blockether.vis.internal.gateway.wiring :as wiring]
+    [com.blockether.vis.internal.sandbox.gateway :as gateway-sandbox]
     [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
     [taoensso.telemere :as tel]
@@ -4545,6 +4546,50 @@
                                           server))})]
           (try (expect (= "ok" (slurp (str "http://127.0.0.1:" (bound-port server) "/"))))
                (finally (.stop ^org.eclipse.jetty.server.Server server)))))))
+
+(defdescribe gateway-reserves-the-control-plane-before-serving
+  (it "publishes the bound port before the Jetty adapter returns a running server"
+    (let [published (atom nil)
+          at-start (atom nil)
+          run-jetty jetty/run-jetty]
+      (with-redefs [gateway-sandbox/set-reserved-ports! #(reset! published (set %))
+                    jetty/run-jetty (fn [handler opts]
+                                      (let [server (run-jetty handler opts)]
+                                        (reset! at-start @published)
+                                        server))]
+        (let [^org.eclipse.jetty.server.Server server
+              ((rv 'start-jetty!) (constantly {:status 200 :headers {} :body "ok"})
+                                 {:port 0 :host "127.0.0.1" :join? false
+                                  :configurator ((rv 'gateway-configurator) nil)}
+                                 (+ (util/now-ms) 1000))]
+          (try (expect (= #{(bound-port server)} @at-start))
+               (finally (.stop server)))))))
+  (it "fails startup and closes the connector when publication fails"
+    (let [connector (atom nil)
+          started (atom nil)]
+      (with-redefs [gateway-sandbox/set-reserved-ports!
+                    (fn [ports]
+                      (when (seq ports) (throw (java.io.IOException. "fixture write failure"))))]
+        (try (expect (throws? java.io.IOException
+                              #(reset! started
+                                 ((rv 'start-jetty!) (constantly {:status 200 :headers {} :body "ok"})
+                                                    {:port 0 :host "127.0.0.1" :join? false
+                                                     :configurator
+                                                     (fn [^org.eclipse.jetty.server.Server server]
+                                                       (reset! connector (first (.getConnectors server))))}
+                                                    (+ (util/now-ms) 1000)))))
+             (expect (some? @connector))
+             (expect (not (.isOpen ^org.eclipse.jetty.server.ServerConnector @connector)))
+             (finally (when-let [^org.eclipse.jetty.server.Server server @started]
+                        (.stop server)))))))
+  (it "does not withdraw a port from a gateway that is still starting"
+    (let [boot {:token "starting"}]
+      (with-redefs-fn {#'instance/server-state (atom boot)
+                       (requiring-resolve 'com.blockether.vis.internal.gateway.server.voice/shutdown!)
+                       #(throw (AssertionError. "Startup must not enter shutdown"))}
+        (fn []
+          (expect (nil? (server/stop!)))
+          (expect (= boot @instance/server-state)))))))
 
 (defdescribe
   the-adapters-own-jvm-shutdown-hook-stays-off
