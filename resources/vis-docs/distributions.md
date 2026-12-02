@@ -159,7 +159,7 @@ The expected output is `vis-agent: OK`. On macOS, use
 ## Updating and selecting a track
 
 ```bash
-vis-agent update                          # release, always the default
+vis-agent update                          # newest build of the recorded track
 vis-agent update --track release          # latest complete stable native release
 vis-agent update --track beta             # latest complete native beta
 vis-agent update beta-<commit>            # that published beta build
@@ -172,10 +172,10 @@ vis-agent update --track dev              # newest main source, always JVM
 | `beta` | Published beta of a `main` commit that passed CI and the native checks | Native engine, gateway, workers, and TUI |
 | `dev` | Newest commit of `main` | JVM engine, gateway, workers, and TUI |
 
-An update without `--track` or a beta tag selects `release`, also after beta or dev. To stay on
-beta or dev, name that track in each update. A successful update records the selection for later
-launches. A failed download does not change it. Dev ignores the native binaries of an earlier
-installation.
+An update without `--track` installs the newest build of the recorded track. With no recorded
+track, it installs `release`. To change the track, give `--track` once. A successful update
+records the selection for later launches and updates. A failed download does not change it. Dev
+ignores the native binaries of an earlier installation.
 
 `vis-agent update vX.Y.Z` installs that stable version on the release track.
 `vis-agent update beta-<commit>` installs that published beta on the beta track. A missing,
@@ -228,12 +228,17 @@ vis-agent switch release                  # newest stable release
 vis-agent switch beta                     # the beta the installer index selects today
 vis-agent switch v0.2.46                  # that stable release
 vis-agent switch beta-<commit>            # that published beta build
+vis-agent switch 2fbb9f5                  # the published beta of that commit
 vis-agent switch dev                      # newest main source, always JVM
 ```
 
 `switch list` prints the installed version and track. Then it lists the tracks, the published
 releases, and the published betas, and marks the entry of the installed build. It needs GitHub
 only for the published lists. If Vis cannot read them, you can still name a version.
+
+A commit of 7 to 40 hexadecimal characters selects the published beta of that commit. If no
+published beta has that commit, or more than one beta matches, the switch stops and installs
+nothing. A release has no commit identifier. Name it by its version.
 
 A switch records the selection for later launches. All versions share configuration, sessions, and
 extensions, so a switch back costs only the download. `--keep-gateway` works as it does for

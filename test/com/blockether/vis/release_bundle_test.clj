@@ -540,6 +540,8 @@
                             "local work\n")
                       (when (= dirty :staged) (git! src "add" "VIS_VERSION")))
                     (when (:fetch-failure? options) (delete-tree! remote))))}
+               ;; A plain update follows the recorded beta; these cases update release.
+               (when-not (:track options) {:extra-args ["--track" "release"]})
                (dissoc options :dirty :fetch-failure?))
              (fn [result]
                (f (assoc result
@@ -1704,7 +1706,6 @@
             (expect (str/includes? output "updated the desktop app: 9.8.0 → 9.9.9") output)
             (expect (= "9.9.9\n" (slurp (io/file desktop "current")))))))))
 
-;; Update defaults are independent of the last installed track.
 (defdescribe
   native-update-without-github-api-test
   ;; #309: an exhausted GitHub REST API quota must not look like a missing runtime.
@@ -2009,19 +2010,20 @@
               (expect (str/includes? (:output engine) "new-runtime") (:output engine))
               (expect (str/includes? (:output tui) "native-tui") (:output tui)))
             (expect (.isDirectory (io/file (active-native-dir bin) "vis-agent-python/python")))))))
-  (it "defaults every plain update to release, including after dev or beta"
-      (doseq [previous ["beta" "dev"]]
-        (with-native-install-fixture
-          {}
-          (fn [{:keys [launcher env]}]
-            (let [track-file (io/file (get env "VIS_HOME") "install" "track")]
-              (io/make-parents track-file)
-              (spit track-file (str previous "\n"))
-              (let [{:keys [exit output]}
-                    (run-bash ["bash" (.getAbsolutePath launcher) "update" "--keep-gateway"] env)]
-                (expect (zero? exit) output)
-                (expect (str/includes? output "/releases/latest") output)
-                (expect (= "release\n" (slurp track-file)))))))))
+  (it "keeps a plain update on the recorded track until --track names another"
+      (with-native-install-fixture
+        {:track "beta"}
+        (fn [{:keys [exit output env] :as fixture}]
+          (expect (zero? exit) output)
+          (let [track-file (io/file (get env "VIS_HOME") "install" "track")]
+            (let [{:keys [exit output urls]} (rerun-native-update fixture ["--keep-gateway"])]
+              (expect (zero? exit) output)
+              (expect (not (str/includes? (str output urls) "/releases/latest")) output)
+              (expect (= "beta\n" (slurp track-file)) output))
+            (let [{:keys [exit output]}
+                  (rerun-native-update fixture ["--track" "release" "--keep-gateway"])]
+              (expect (zero? exit) output)
+              (expect (= "release\n" (slurp track-file)) output))))))
   (it "rejects retired selectors and version pins outside release without changing selection"
       (with-native-install-fixture
         {}
@@ -2719,6 +2721,86 @@
                                            {"TEST_DIR" (.getPath dir) "TEST_BETA" beta})]
                (expect (not (zero? exit)) (str args "\n" output))
                (expect (not (str/includes? output "update --track")) (str args "\n" output))))
+           (finally (delete-tree! dir)))))
+  (it
+    "installs the published beta of a commit, and refuses an unknown or ambiguous commit"
+    (let [launcher
+          (slurp "bin/vis-agent")
+
+          commit
+          (str "abc1234" (apply str (repeat 33 "d")))
+
+          beta
+          (str "beta-" commit)
+
+          dir
+          (.toFile (Files/createTempDirectory "vis-switch" (make-array FileAttribute 0)))
+
+          script
+          (str switch-prelude
+               "vis_do_update() { printf 'update %s\\n' \"$*\"; }\n"
+               "vis_switch_list() { printf 'listed\\n'; }\n"
+               "vis_switch_usage() { printf 'usage\\n' >&2; }\n"
+               "vis_release_tags() { cat \"$TEST_DIR/tags\"; }\n"
+               (launcher-function launcher "vis_switch_commit_tag")
+               (launcher-function launcher "vis_do_switch")
+               "vis_do_switch \"$@\"\n")
+
+          run!
+          (fn [tags & args]
+            (spit (io/file dir "tags") tags)
+            (run-bash (into ["bash" (.getPath (io/file dir "switch.sh"))] args)
+                      {"TEST_DIR" (.getPath dir) "TEST_BETA" beta}))]
+
+      (try (spit (io/file dir "switch.sh") script)
+           (doseq [id ["abc1234" commit]]
+             (let [{:keys [exit output]} (run! (str "v0.8.8\n" beta "\nbeta-ffff\n") id)]
+               (expect (zero? exit) output)
+               (expect (= (str "update --track beta " beta) (str/trim output)) output)))
+           (doseq [[tags id] [[(str "v0.8.8\n" beta "\n") "1234567"]
+                              [(str beta "\nbeta-abc1234eeee\n") "abc1234"] ["" "abc1234"]]]
+             (let [{:keys [exit output]} (run! tags id)]
+               (expect (not (zero? exit)) (str id "\n" output))
+               (expect (not (str/includes? output "update --track")) (str id "\n" output))))
+           (finally (delete-tree! dir)))))
+  (it
+    "updates the recorded track without --track, and a named track or version wins"
+    (let [launcher
+          (slurp "bin/vis-agent")
+
+          beta
+          (str "beta-" (apply str (repeat 40 "b")))
+
+          dir
+          (.toFile (Files/createTempDirectory "vis-update" (make-array FileAttribute 0)))
+
+          script
+          (str switch-prelude
+               "vis_components_file=\"$TEST_DIR/components\"\n"
+               "managed_src=\"$TEST_DIR/src\"\n"
+               "vis_components_selected() { printf 'tui,web\\n'; }\n"
+               "vis_components_normalize() { printf '%s\\n' \"$1\"; }\n"
+               "release_stale_gateway() { :; }\n" "sync_wrapper_from_source() { :; }\n"
+               "vis_update_desktop() { :; }\n" "vis_update_usage() { :; }\n"
+               "update_source() { printf 'source dev\\n'; }\n"
+               "update_native() { printf 'native %s %s\\n' \"$1\" \"$2\"; }\n"
+               (launcher-function launcher "vis_do_update")
+               "vis_do_update \"$@\"\n")]
+
+      (try (spit (io/file dir "update.sh") script)
+           (doseq [[recorded args expected]
+                   [[nil [] "native latest release"] ["beta" [] "native latest beta"]
+                    ["dev" [] "source dev"] ["garbage" [] "native latest release"]
+                    ["beta" ["--track" "release"] "native latest release"]
+                    ["dev" ["v0.8.8"] "native v0.8.8 release"]
+                    ["release" [beta] (str "native " beta " beta")]]]
+             (let [track (io/file dir "track")
+                   _ (if recorded (spit track (str recorded "\n")) (.delete track))
+                   {:keys [exit output]} (run-bash (into ["bash" (.getPath (io/file dir "update.sh"))]
+                                                         args)
+                                                   {"TEST_DIR" (.getPath dir) "TEST_BETA" beta})]
+               (expect (zero? exit) (str recorded args "\n" output))
+               (expect (= expected (first (str/split-lines output))) (str recorded args "\n" output))))
            (finally (delete-tree! dir)))))
   (it "sends `update` and `upgrade` to the same updater"
       ;; `upgrade` was in no launcher's command table, so it fell through to the

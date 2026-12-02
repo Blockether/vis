@@ -9,10 +9,12 @@
 #
 # Desktop follows the selected track: release and beta download; dev builds from source.
 # Release and beta install native engine, Python and TUI bundles. Dev follows main
-# on the JVM. `update` defaults to release; only --track selects beta or dev,
-# and a `beta-<commit>` tag selects that one beta build.
+# on the JVM. `update` installs the newest build of the recorded track (release
+# when none is recorded); --track selects another track, and a `beta-<commit>`
+# tag selects that one beta build.
 # `switch` names a build instead of following a track: `switch list` shows what
 # is installed and selectable, `switch <identifier>` installs exactly that one.
+# The identifier can also be a commit of a published beta.
 # --jvm selects source for one launch without changing the installed track.
 #
 # Managed source and installation state live under ~/.vis:
@@ -1411,9 +1413,11 @@ vis_update_usage() {
 Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev]
                                [--keep-gateway] [--components LIST] [--runtimes LIST]
          `upgrade` is an alias of `update`; both run exactly this command.
-         --track NAME  release  newest complete stable native release (default)
+         --track NAME  release  newest complete stable native release
                        beta     newest published native beta from green main CI
                        dev      newest main source, always run on the JVM
+                       Without --track, the update stays on the recorded track
+                       (release when none is recorded).
          vX.Y.Z        install that version on the release track only
          beta-<commit> install exactly that published beta on the beta track. A
                        missing, incomplete or unverified beta stops the update;
@@ -1432,8 +1436,7 @@ Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev
                        A part that is not selected is removed; `vis-agent desktop`
                        still downloads the desktop app on first use.
 
-         Every update without --track or a beta tag selects release, even after beta or dev.
-         A successful update records the selection for subsequent launches.
+         A successful update records the selection for subsequent launches and updates.
          vis-agent rollback selects the preceding native release.
          Native updates include the matching Python worker and the selected components.
          Each download must match the SHA256SUMS of its release before it is unpacked.
@@ -1521,7 +1524,7 @@ release_stale_gateway() {
 }
 # One public selector; commit its state only after installation succeeds.
 vis_do_update() {
-  local target="" keep_gateway=0 track=release track_named=0 arg components="" requested="" runtimes=python
+  local target="" keep_gateway=0 track="" track_named=0 arg components="" requested="" runtimes=python
   while (( $# )); do
     arg="$1"
     case "$arg" in
@@ -1555,6 +1558,18 @@ vis_do_update() {
     esac
     shift
   done
+  # Without --track, a version names its track; otherwise the update follows the
+  # recorded track forward.
+  if (( ! track_named )); then
+    case "$target" in
+      beta-*) track=beta ;;
+      v[0-9]*) track=release ;;
+      *)
+        track="$(read_state "$vis_track_file")"
+        case "$track" in release|beta|dev) ;; *) track=release ;; esac
+        ;;
+    esac
+  fi
   case "$track" in
     release|beta|dev) ;;
     *) die "update: unknown track '$track'" "Tracks are release, beta and dev" ;;
@@ -1632,6 +1647,7 @@ Usage: vis-agent switch list
   dev            Newest main source, always run on the JVM.
   vX.Y.Z         That stable release.
   beta-<commit>  That published beta build.
+  <commit>       The published beta of that commit: 7 to 40 hex characters.
 
   A switch downloads the bundle it names and records the selection, so later
   launches use it. Use --keep-gateway to leave a running gateway alone.
@@ -1703,6 +1719,25 @@ vis_switch_mark() {
   esac
 }
 
+# The one published beta tag whose commit starts with `$1`. Fails when GitHub
+# lists no such beta, or more than one.
+vis_switch_commit_tag() {
+  local prefix="$1" tags matches count
+  tags="$(vis_release_tags)"
+  [[ -n "$tags" ]] || die "switch: GitHub does not list the published builds now" \
+    "Name the beta tag: vis-agent switch beta-<commit>"
+  matches="$(grep -E "^beta-$prefix" <<< "$tags" || true)"
+  count="$(grep -c . <<< "$matches" || true)"
+  case "$count" in
+    1) printf '%s\n' "$matches" ;;
+    0) die "switch: no published beta was built from commit $prefix" \
+         "A release is selected by its version, for example vis-agent switch v0.8.8." \
+         "Run: vis-agent switch list" ;;
+    *) die "switch: commit $prefix matches $count published betas" \
+         "Give more characters of the commit." ;;
+  esac
+}
+
 # One public selector; `update` installs and records the selection.
 vis_do_switch() {
   local identifier="" arg rest=()
@@ -1726,6 +1761,9 @@ vis_do_switch() {
     shift
   done
   [[ -n "$identifier" ]] || { vis_switch_usage; exit 1; }
+  if [[ "$identifier" =~ ^[0-9a-f]{7,40}$ ]]; then
+    identifier="$(vis_switch_commit_tag "$identifier")" || exit 1
+  fi
   case "$identifier" in
     list)          vis_switch_list; exit 0 ;;
     release|beta|dev) vis_do_update --track "$identifier" ${rest[@]+"${rest[@]}"} ;;
