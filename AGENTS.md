@@ -34,8 +34,9 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
 - Change `resources/vis-docs/` or the README -> read the `vis-docs` skill first.
 - Companion control -> `apps/vis-companion/src/components/ui.tsx`.
 - Tracked text (prompts, docs, commits) -> Simplified English, ASD-STE100. Chat -> exempt.
-- Commit -> human identity, `type(scope): summary` under 72 characters with the issue number, trailer
-  `Vis-Session: <bare-uuid>`. After the push -> comment on the issue; close it only when fully fixed.
+- Commit -> human identity, `type(scope): summary` under 72 characters, trailer `Vis-Session: <bare-uuid>`.
+  Not every change needs an issue. Do not make an issue only for a commit. When an issue exists, put
+  its number in the summary; after the push, comment on it and close it only when fully fixed.
 - Other sessions' changes -> keep them out of commits; cannot separate -> stop and report.
 - Check or hook fails -> fix it, never bypass. Full-build failure outside your diff -> report it.
 - `audit/README.md` -> only `clojure -M:audit` (network) writes it.
