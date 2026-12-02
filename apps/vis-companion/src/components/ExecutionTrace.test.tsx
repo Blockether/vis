@@ -322,7 +322,7 @@ describe('execution grouping', () => {
     expect(JSON.stringify(forms)).toBe(original);
   });
 
-  it.each([{ comment: 'A separate step' }, { display_language: 'bash' }, { tag: 'user-shell' }])(
+  it.each([{ comment: 'A separate step' }, { display_language: 'bash' }, { tag: 'user-bash' }])(
     'does not group across a semantic boundary %j',
     (boundary) => {
       const view = renderOpenSteps(
@@ -430,7 +430,7 @@ describe('device-local Python visibility', () => {
     expect(view.container.textContent).toContain('retained stage');
   });
 
-  it.each([{ display_language: 'bash' }, { tag: 'user-shell' }])(
+  it.each([{ display_language: 'bash' }, { tag: 'user-bash' }])(
     'does not hide non-Python code or results: %j',
     (metadata) => {
       setPythonCodeShown(false);
@@ -438,14 +438,14 @@ describe('device-local Python visibility', () => {
         <IterationTrace
           whole
           iterations={iterations([
-            { source: 'printf shell', stdout: 'shell output', duration_ms: 10, ...metadata },
+            { source: 'printf bash', stdout: 'bash output', duration_ms: 10, ...metadata },
           ])}
         />,
       );
       fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
       fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
-      expect(view.container.textContent).toContain('printf shell');
-      expect(view.container.textContent).toContain('shell output');
+      expect(view.container.textContent).toContain('printf bash');
+      expect(view.container.textContent).toContain('bash output');
     },
   );
 });

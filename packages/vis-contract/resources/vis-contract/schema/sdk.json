@@ -1360,7 +1360,7 @@
         "host_mode": "door"
       },
       {
-        "id": "Shell",
+        "id": "Bash",
         "kind": "constructor",
         "scope": "session",
         "params": [
@@ -1374,9 +1374,9 @@
           "allow_read_write",
           "session"
         ],
-        "returns": "Shell",
+        "returns": "Bash",
         "stream": false,
-        "route": "POST /v1/sessions/:sid/shells",
+        "route": "POST /v1/sessions/:sid/bash",
         "path": {
           "sid": "session"
         },
@@ -1394,34 +1394,34 @@
         "host_mode": "background"
       },
       {
-        "id": "Shell.attach",
+        "id": "Bash.attach",
         "kind": "classmethod",
         "scope": "session",
         "params": [
           "id",
           "is_jailed"
         ],
-        "returns": "Shell",
+        "returns": "Bash",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "route": "GET /v1/sessions/:sid/bash/:bash-id",
         "path": {
           "sid": "session",
-          "shell-id": "id"
+          "bash-id": "id"
         },
         "query": [],
         "body": null,
         "host_mode": "background"
       },
       {
-        "id": "Shell.list",
+        "id": "Bash.list",
         "kind": "classmethod",
         "scope": "session",
         "params": [
           "session"
         ],
-        "returns": "list[Shell]",
+        "returns": "list[Bash]",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/shells",
+        "route": "GET /v1/sessions/:sid/bash",
         "path": {
           "sid": "session"
         },
@@ -1430,7 +1430,7 @@
         "host_mode": "background"
       },
       {
-        "id": "Shell.logs",
+        "id": "Bash.logs",
         "kind": "method",
         "scope": "session",
         "params": [
@@ -1438,12 +1438,12 @@
           "lines",
           "limit"
         ],
-        "returns": "ShellLogPage",
+        "returns": "BashLogPage",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/shells/:shell-id/log",
+        "route": "GET /v1/sessions/:sid/bash/:bash-id/log",
         "path": {
           "sid": "self.session_id",
-          "shell-id": "self.id"
+          "bash-id": "self.id"
         },
         "query": [
           "offset",
@@ -1457,50 +1457,50 @@
         }
       },
       {
-        "id": "Shell.poll",
+        "id": "Bash.poll",
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "ShellResult | None",
+        "returns": "BashResult | None",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "route": "GET /v1/sessions/:sid/bash/:bash-id",
         "path": {
           "sid": "self.session_id",
-          "shell-id": "self.id"
+          "bash-id": "self.id"
         },
         "query": [],
         "body": null,
         "host_mode": "background"
       },
       {
-        "id": "Shell.stop",
+        "id": "Bash.stop",
         "kind": "method",
         "scope": "session",
         "params": [],
-        "returns": "ShellStatus",
+        "returns": "BashStatus",
         "stream": false,
-        "route": "POST /v1/sessions/:sid/shells/:shell-id/stop",
+        "route": "POST /v1/sessions/:sid/bash/:bash-id/stop",
         "path": {
           "sid": "self.session_id",
-          "shell-id": "self.id"
+          "bash-id": "self.id"
         },
         "query": [],
         "body": [],
         "host_mode": "background"
       },
       {
-        "id": "Shell.type",
+        "id": "Bash.type",
         "kind": "method",
         "scope": "session",
         "params": [
           "text"
         ],
-        "returns": "ShellStatus",
+        "returns": "BashStatus",
         "stream": false,
-        "route": "POST /v1/sessions/:sid/shells/:shell-id/input",
+        "route": "POST /v1/sessions/:sid/bash/:bash-id/input",
         "path": {
           "sid": "self.session_id",
-          "shell-id": "self.id"
+          "bash-id": "self.id"
         },
         "query": [],
         "body": [
@@ -1509,18 +1509,18 @@
         "host_mode": "background"
       },
       {
-        "id": "Shell.wait",
+        "id": "Bash.wait",
         "kind": "method",
         "scope": "session",
         "params": [
           "timeout"
         ],
-        "returns": "ShellResult",
+        "returns": "BashResult",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/shells/:shell-id",
+        "route": "GET /v1/sessions/:sid/bash/:bash-id",
         "path": {
           "sid": "self.session_id",
-          "shell-id": "self.id"
+          "bash-id": "self.id"
         },
         "query": [
           "wait_ms"
@@ -3735,7 +3735,7 @@
       "Setting.label",
       "Setting.scopes",
       "Setting.type",
-      "Shell.id",
+      "Bash.id",
       "View",
       "View.id",
       "View.placement",
@@ -4098,7 +4098,7 @@
       "ImageNode": {"to": "ui.Image"},
       "Input": {"to": "ui.Input"},
       "Interrupted": {"to": "errors.ViewClosed"},
-      "JailedShellStartOptions": {"removed": "`Shell(..., is_jailed=True)` keyword arguments"},
+      "JailedShellStartOptions": {"removed": "`Bash(..., is_jailed=True)` keyword arguments"},
       "JSONInput": {"to": "types.JSONInput"},
       "JSONValue": {"to": "types.JSONValue"},
       "Keybinding": {"to": "types.Keybinding"},
@@ -4181,11 +4181,11 @@
       "Section": {"to": "ui.Section"},
       "SessionApp": {"to": "Extension.app"},
       "Setting": {"to": "Setting"},
-      "ShellFuture": {"to": "Shell"},
-      "ShellLogs": {"to": "Shell.logs"},
-      "ShellResult": {"to": "types.ShellResult"},
-      "shells": {"to": "Shell"},
-      "ShellStartOptions": {"removed": "the keyword arguments of `Shell(...)`"},
+      "ShellFuture": {"to": "Bash"},
+      "ShellLogs": {"to": "Bash.logs"},
+      "ShellResult": {"to": "types.BashResult"},
+      "shells": {"to": "Bash"},
+      "ShellStartOptions": {"removed": "the keyword arguments of `Bash(...)`"},
       "Signal": {"to": "types.Signal"},
       "slash": {"to": "slash"},
       "SlashCommand": {"to": "Extension.slash"},
@@ -4212,7 +4212,7 @@
       "views.ask": {"pre_release": true, "to": "hitl.ask"},
       "views.open": {"pre_release": true, "to": "View.open"},
       "Attachment.name": {"pre_release": true, "to": "Attachment.filename"},
-      "Shell.logs.start": {"pre_release": true, "to": "Shell.logs", "note": "Use the offset keyword."},
+      "Shell.logs.start": {"pre_release": true, "to": "Bash.logs", "note": "Use the offset keyword."},
       "sounds.presets": {"pre_release": true, "to": "sounds.save_preset", "note": "Use the flat save_preset, delete_preset, and activate_preset functions."},
       "types.SessionRecord": {"pre_release": true, "to": "Session"}
     }

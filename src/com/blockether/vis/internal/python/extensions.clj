@@ -960,9 +960,9 @@
    [:delete "/v1/sessions/:sid/turns/:tid"] [:vis.turn.delete "Delete turn" false]
    [:post "/v1/sessions/:sid/turns/:tid/cancel"] [:vis.turn.cancel "Cancel turn" false]
    [:delete "/v1/sessions/:sid/views/input/:view-id"] [:vis.hitl.cancel "Cancel hitl" false]
-   [:post "/v1/sessions/:sid/shells"] [:vis.shell.start "Start shell" false]
-   [:post "/v1/sessions/:sid/shells/:shell-id/input"] [:vis.shell.type "Type shell" false]
-   [:post "/v1/sessions/:sid/shells/:shell-id/stop"] [:vis.shell.stop "Stop shell" false]
+   [:post "/v1/sessions/:sid/bash"] [:vis.bash.start "Start bash" false]
+   [:post "/v1/sessions/:sid/bash/:bash-id/input"] [:vis.bash.type "Type bash" false]
+   [:post "/v1/sessions/:sid/bash/:bash-id/stop"] [:vis.bash.stop "Stop bash" false]
    [:post "/v1/sessions/:sid/fs/actions/read"] [:vis.fs.read "Read fs" false]
    [:post "/v1/sessions/:sid/fs/actions/read_text"] [:vis.fs.read_text "Read text fs" false]
    [:post "/v1/sessions/:sid/fs/actions/write"] [:vis.fs.write "Write fs" false]
@@ -1335,7 +1335,7 @@
                         (config/load-project-tiers-raw))
 
                       values
-                      (get raw "toggles")]
+                      (toggles/with-current-ids (get raw "toggles"))]
 
                   (when (contains? values id) (toggles/wire-value root id (get values id)))))]
 
@@ -1449,7 +1449,7 @@
           "__vis_host_call_tool__"
           (fn [tool args kwargs]
             (let [value (call-tool! sess (str tool) args kwargs)]
-              (if (= "shell" (str tool)) (admit-shell value "tool") value))))
+              (if (= "bash" (str tool)) (admit-shell value "tool") value))))
     (put! g
           "__vis_host_shell__"
           (fn [opts]
@@ -1476,7 +1476,7 @@
                       opts))
               (if-let [capability (get @shell-capabilities token)]
                 (shell/sdk-task-op capability op opts)
-                (throw (ex-info "This extension does not own that shell Task." {:op op}))))))
+                (throw (ex-info "This extension does not own that bash Task." {:op op}))))))
     (put! g
           "__vis_host_request_input__"
           ;; Typed input View pause: one JSON request object in, one JSON

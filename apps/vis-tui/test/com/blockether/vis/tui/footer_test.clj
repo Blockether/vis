@@ -545,7 +545,7 @@
 
 (defdescribe background-chip-test
   (it "counts a detached Task at once and a waited-for call only after the settle time"
-      (let [row {"id" "t1" "session_id" "s1" "kind" "shell" "state" "running" "started_at" 1000}
+      (let [row {"id" "t1" "session_id" "s1" "kind" "bash" "state" "running" "started_at" 1000}
             db {:session {:id "s1"}
                 :background-tasks {"s1" {:rows [(assoc row "detached" true)
                                                 (assoc row "id" "t2" "detached" false)]}}}

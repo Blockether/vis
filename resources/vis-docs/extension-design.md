@@ -219,7 +219,7 @@ Cover the normal result, omitted arguments, explicit overrides, invalid input, a
 These tests need no gateway. The SDK that you install in the test environment of your project
 installs no extension into Vis.
 
-Use `testing.LocalBackend` to bind SDK calls such as `state.set` and `Shell(...)`. Supply a form
+Use `testing.LocalBackend` to bind SDK calls such as `state.set` and `Bash(...)`. Supply a form
 answer with `backend.answer_with({...})` before the call to `hitl.ask`. For view tests, read
 [Testing a view](live-views.md#testing-a-view).
 

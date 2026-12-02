@@ -177,7 +177,7 @@ class ActivityRow:
 def _first_invocation_id(row: ActivityRow) -> str:
     return (
         row.children[0]
-        if row.children and (row.handle_id is not None or row.operation == "shell")
+        if row.children and (row.handle_id is not None or row.operation == "bash")
         else row
     ).id
 
@@ -220,7 +220,7 @@ def _argument_groups(
 class ActivityGroup:
     """One exact operation across the block, ordered by first invocation.
 
-    Shell polling remains child evidence. Unknown operations use their exact names.
+    Bash polling remains child evidence. Unknown operations use their exact names.
     Disclosure state belongs to the reader, never to this receipt.
     """
 

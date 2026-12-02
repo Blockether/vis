@@ -1502,7 +1502,7 @@ class SdkViewState(TypedDict):
     result: NotRequired[ViewLiveResult | str]
 
 
-class SdkShell(TypedDict):
+class SdkBash(TypedDict):
     id: str
     name: str
     session_id: str
@@ -1516,11 +1516,11 @@ class SdkShell(TypedDict):
     exit: NotRequired[int | None]
 
 
-class SdkShells(TypedDict):
-    shells: list[SdkShell]
+class SdkBashList(TypedDict):
+    bash: list[SdkBash]
 
 
-class ShellLogPage(TypedDict):
+class BashLogPage(TypedDict):
     id: str
     status: NotRequired[str]
     out: str
@@ -1531,7 +1531,7 @@ class ShellLogPage(TypedDict):
     is_eof: bool
 
 
-class SdkShellIo(TypedDict):
+class SdkBashIo(TypedDict):
     id: str
     status: NotRequired[str]
     out: NotRequired[str]
@@ -2896,7 +2896,7 @@ AgentsSubagentTasks: TypeAlias = list[AgentsSubagentTask]
 SubagentTasks: TypeAlias = AgentsSubagentTasks
 
 
-TaskKind: TypeAlias = Literal["tool", "shell", "mcp", "subagent"]
+TaskKind: TypeAlias = Literal["tool", "bash", "mcp", "subagent"]
 
 
 TaskState: TypeAlias = Literal["running", "done", "failed", "cancelled"]
@@ -5304,6 +5304,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/agents/:child-id/timeline": "AgentTimeline",
     "GET /v1/sessions/:sid/alert": "SessionAlert",
     "GET /v1/sessions/:sid/artifacts": "SessionArtifacts",
+    "GET /v1/sessions/:sid/bash": "SdkBashList",
+    "GET /v1/sessions/:sid/bash/:bash-id": "SdkBash",
+    "GET /v1/sessions/:sid/bash/:bash-id/log": "BashLogPage",
     "GET /v1/sessions/:sid/client-calls": "ClientCalls",
     "GET /v1/sessions/:sid/context": "SessionContext",
     "GET /v1/sessions/:sid/council": "CouncilBinding",
@@ -5321,9 +5324,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/resources": "SessionResources",
     "GET /v1/sessions/:sid/resources/logs": "SessionResourceLogs",
     "GET /v1/sessions/:sid/seq": "SessionSeq",
-    "GET /v1/sessions/:sid/shells": "SdkShells",
-    "GET /v1/sessions/:sid/shells/:shell-id": "SdkShell",
-    "GET /v1/sessions/:sid/shells/:shell-id/log": "ShellLogPage",
     "GET /v1/sessions/:sid/slashes": "SessionSlashes",
     "GET /v1/sessions/:sid/speech/jobs/:job-id": "VoiceJob",
     "GET /v1/sessions/:sid/speech/jobs/:job-id/events": "JobEventPayload",
@@ -5441,6 +5441,9 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/agents/run": "SubagentTasks",
     "POST /v1/sessions/:sid/apps": "AppDoorAnswer",
     "POST /v1/sessions/:sid/attachments": "Upload",
+    "POST /v1/sessions/:sid/bash": "SdkBash",
+    "POST /v1/sessions/:sid/bash/:bash-id/input": "SdkBashIo",
+    "POST /v1/sessions/:sid/bash/:bash-id/stop": "SdkBash",
     "POST /v1/sessions/:sid/cancel-current": "TurnCancel",
     "POST /v1/sessions/:sid/client-calls/:call_id/activity": "EmptyObject",
     "POST /v1/sessions/:sid/client-calls/:call_id/result": "EmptyObject",
@@ -5466,9 +5469,6 @@ RESPONSE_TYPES: dict[str, str] = {
     "POST /v1/sessions/:sid/resources/stop": "SessionResourceStop",
     "POST /v1/sessions/:sid/resume-queue": "TurnQueueStep",
     "POST /v1/sessions/:sid/run": "SessionBlock",
-    "POST /v1/sessions/:sid/shells": "SdkShell",
-    "POST /v1/sessions/:sid/shells/:shell-id/input": "SdkShellIo",
-    "POST /v1/sessions/:sid/shells/:shell-id/stop": "SdkShell",
     "POST /v1/sessions/:sid/speech": "VoiceJob",
     "POST /v1/sessions/:sid/tasks/:task-id/acknowledge": "TaskAcknowledgement",
     "POST /v1/sessions/:sid/tasks/:task-id/cancel": "TaskCancel",

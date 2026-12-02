@@ -5,7 +5,7 @@
   ],
   "verify": "verify.py",
   "want_tools": [
-    "shell"
+    "bash"
   ],
   "want_fold_first": true,
   "want_folded_prefix": true,

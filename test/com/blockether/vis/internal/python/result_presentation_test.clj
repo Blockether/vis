@@ -65,7 +65,7 @@
       (=
         "shell demo: exited; exit=0; 12ms\nok\n"
         (check-result
-          {"op" "shell"
+          {"op" "bash"
            "id" "demo"
            "status" "exited"
            "exit" 0
@@ -75,7 +75,7 @@
            "note" nil}
           "assert isinstance(r, dict)\nassert r['cpu_ms'] is None\nassert json.loads(json.dumps(r)) == dict(r)\nassert callable(r.logs)\nprint(r)"))))
   (it "preserves wait-timeout, partial-page, refusal and stop diagnostics"
-      (let [out (check-result {"op" "_shell_wait"
+      (let [out (check-result {"op" "_bash_wait"
                                "id" "demo"
                                "status" "running"
                                "exit" nil
@@ -92,7 +92,7 @@
           (expect (str/includes? out text)))
         (expect (not (str/includes? out "r.logs")))))
   (it "bounds long output, retains both ends and tells the caller what to read"
-      (let [out (check-result {"op" "shell"
+      (let [out (check-result {"op" "bash"
                                "id" "demo"
                                "status" "exited"
                                "exit" 1
@@ -359,7 +359,7 @@
       (tpc/with-own
         [ctx
          {'fixture (fn []
-                     {"op" "shell" "id" "demo" "status" "exited" "exit" 0 "out" "ok\n"})
+                     {"op" "bash" "id" "demo" "status" "exited" "exit" 0 "out" "ok\n"})
           'council-fixture (fn []
                              (assoc (council-entry 7) "op" "council.get"))}
          (constantly [(System/getProperty "user.dir")]) {:worker? true :jail-enabled? true}]

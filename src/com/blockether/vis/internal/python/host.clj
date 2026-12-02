@@ -11,7 +11,7 @@
 
    One interpreter serves every session in this process, so the envelope names
    the session that called (`vis-python-runtime`'s `install`) and this registry
-   answers per session: `shell` bound for two workspaces is two different
+   answers per session: `bash` bound for two workspaces is two different
    functions under one name, and a session that never bound a name gets a
    refusal that says so instead of a neighbour's tool.
 
@@ -305,7 +305,7 @@
                                            :label (if mcp? name (task-label arg args name))
                                            :public-name (when mcp? name)
                                            :origin *task-origin* :hold-activity *hold-task-activity*
-                                           :cancel-on-request? (= "shell" arg))
+                                           :cancel-on-request? (= "bash" arg))
                                #(binding [rt/*blocking-wall-park* nil
                                           rt/*blocking-wall-hold* nil]
                                   (if mcp?

@@ -85,7 +85,7 @@
              (str
                "from blockether import vis as sdk\n"
                "operations = [lambda: sdk.state.get('key'), lambda: sdk.notify.info('hello'), "
-               "lambda: sdk.Shell('exit 0'), sdk.Session.create, sdk.Session.list, sdk.Session.current, sdk.Council]\n"
+               "lambda: sdk.Bash('exit 0'), sdk.Session.create, sdk.Session.list, sdk.Session.current, sdk.Council]\n"
                "for operation in operations:\n"
                "    try:\n" "        operation()\n"
                "    except sdk.errors.NotBound:\n" "        pass\n"
@@ -1111,8 +1111,8 @@
 (defdescribe canonical-python-bindings-test
              (it "maps every tool to one canonical Python name"
                  (expect (= "grep" (ep/sym->py-name 'grep)))
-                 (expect (= "shell" (ep/sym->py-name 'shell)))
-                 (expect (= "_shell_logs" (ep/sym->py-name '_shell-logs)))))
+                 (expect (= "bash" (ep/sym->py-name 'bash)))
+                 (expect (= "_bash_logs" (ep/sym->py-name '_bash-logs)))))
 
 (defdescribe inline-tool-text-concat-test
              (it "settles cat and grep text results inside string concatenation"
@@ -1395,10 +1395,10 @@
           (expect (str/includes? out "grep=True"))))
     (it "keeps the private handle transports out of every listing"
         (let [out (run (str "names = [i.name for i in apropos('')]\n"
-                            "print('hidden='+str('_shell_logs' in names))\n"
-                            "print('shell='+str('shell' in names))"))]
+                            "print('hidden='+str('_bash_logs' in names))\n"
+                            "print('bash='+str('bash' in names))"))]
           (expect (str/includes? out "hidden=False"))
-          (expect (str/includes? out "shell=True"))))))
+          (expect (str/includes? out "bash=True"))))))
 
 ;; User report 168155ca: each cheap block copied a large snapshot through JSON.
 (defdescribe
@@ -1634,7 +1634,7 @@ zz_note = 'n' * 3000
            (expect (= "held-bytes\n" (:stdout held)))
            (finally (run! #(.delete ^java.io.File %) [end-file mid-file held-file dir]))))))
 
-;; A BARE sandbox verb (`_shell_logs`) is called from Python with no schema in
+;; A BARE sandbox verb (`_bash_logs`) is called from Python with no schema in
 ;; front of it — so `doc(name)` is the only place its result keys are stated.
 ;; ONE corpus, two verbs. `apropos` filters every reachable symbol NAME with a
 ;; regular expression, and `doc` retrieves one of those documents whole.

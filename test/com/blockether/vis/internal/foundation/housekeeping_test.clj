@@ -392,7 +392,7 @@
             stale
             (mapv #(touch! logs (str "2026-08-01/" %) 40 "old")
                   ["gateway.log" "gateway.log.1.gz" "gateway-boot.log" "vis-nrepl.log"
-                   "shell/session/build.log" "outside/shell-run.log" "pyext-worker/worker.log"
+                   "shell/session/build.log" "outside/bash-run.log" "pyext-worker/worker.log"
                    "pyext-worker/jvm-crash-1.log" "pyext-worker/jvm-heap.hprof"
                    "gateway-hang-1/report.json" "gateway-hang-1/threads.json" "vis-gateway.jfr"])
 

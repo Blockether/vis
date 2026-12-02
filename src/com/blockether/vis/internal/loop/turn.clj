@@ -686,8 +686,8 @@
 
           status
           (cond (= kind :bg) (if (get result "already_running")
-                               (str "Background shell " id " was already running")
-                               (str "Started background shell " id))
+                               (str "Background bash " id " was already running")
+                               (str "Started background bash " id))
                 (get result "timed_out") (str "Timed out"
                                               (when-let [seconds (get result "timeout_secs")]
                                                 (str " after " seconds "s")))
@@ -724,10 +724,10 @@
                                   :form-idx 0)
 
         enabled?
-        (toggles/enabled? "shell")
+        (toggles/enabled? "bash")
 
         tool-name
-        "shell"
+        "bash"
 
         wait-secs
         (when (= kind :run) (shell/foreground-timeout-secs))
@@ -735,16 +735,14 @@
         block-code
         (let [command (env/ctx->python-line cmd)]
           (if (= kind :bg)
-            (str "sh = await shell(" command ", id=" (env/ctx->python-line id) ")")
-            (str "import asyncio\nsh = await shell(" command ")\n"
-                 "done, _ = await asyncio.wait([sh], timeout=" wait-secs ")\n"
-                 "result = sh.result() if sh in done else sh.snapshot()")))
+            (str "sh = await bash(" command ", id=" (env/ctx->python-line id) ")")
+            (str "sh = await bash(" command ", wait=" wait-secs ")")))
 
         t0
         (util/now-ms)
 
         ;; Run the core shell implementation without introducing a compile-time cycle.
-        ;; The `shell` toggle gate is applied HERE because a direct var call bypasses
+        ;; The `bash` toggle gate is applied HERE because a direct var call bypasses
         ;; the symbol's activation predicate.
         on-chunk
         (or (:on-chunk loop-opts) (get-in loop-opts [:hooks :on-chunk]))
@@ -754,7 +752,7 @@
         ;; the form start gives the eventual stdout a stable owner.
         _
         (when (and enabled? (fn? on-chunk))
-          (try (on-chunk {:phase (if (= kind :bg) :shell-bg :shell-run) :iteration 1 :cmd cmd})
+          (try (on-chunk {:phase (if (= kind :bg) :bash-bg :bash-run) :iteration 1 :cmd cmd})
                (on-chunk {:phase :form-start
                           :iteration 1
                           :position 0
@@ -762,7 +760,7 @@
                           :code block-code
                           :display-code cmd
                           :display-language "bash"
-                          :tag :user-shell})
+                          :tag :user-bash})
                (catch Throwable t
                  (tel/log! {:level :warn
                             :id ::bang-progress-emit-failed
@@ -807,8 +805,8 @@
         ;; executed outcome is already visible on its form, including errors.
         answer-md
         (if-not enabled?
-          (str "**Shell layer is OFF.** Only you can enable it: settings dialog"
-               " → 'Shell commands'. Then `"
+          (str "**Bash is OFF.** Only you can enable it: settings dialog"
+               " → 'Bash commands'. Then `"
                cmd
                "` will run.")
           "")
@@ -829,7 +827,7 @@
         ;; the shell language without storing a rendered copy of its output.
         forms
         (mapv #(assoc %
-                 :tag :user-shell
+                 :tag :user-bash
                  :display-code cmd
                  :display-language "bash")
               (ctx-engine/blocks->forms [block] {:turn turn-pos :iter 1} nil))
@@ -843,7 +841,7 @@
                                   :code block-code
                                   :display-code cmd
                                   :display-language "bash"
-                                  :tag :user-shell
+                                  :tag :user-bash
                                   :error err
                                   :envelope (:envelope block)}
                            (some? stdout)

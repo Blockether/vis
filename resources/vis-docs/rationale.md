@@ -49,7 +49,7 @@ Vis also tells the agent about its workspace, its permissions, and the context t
 As a conversation grows, the agent keeps the evidence that matters and summarizes completed work.
 The full history stays stored.
 
-When your own tools cover a workflow, you can turn off shell access. The agent then uses your tools,
+When your own tools cover a workflow, you can turn off Bash access. The agent then uses your tools,
 and you control more of what it can do. Python that the model writes runs in a
 [sandbox](python-sandbox.md). An installed extension is trusted Python code with access to the
 host. Install only extensions that you trust.

@@ -5,9 +5,10 @@ from pathlib import Path
 from runpy import run_path
 
 import pytest
-from blockether.vis import errors
+from blockether.vis import Bash, Client, errors, types
 from blockether.vis._backend._routes import RouteBackend, RouteDispatch, RouteRequest
 from blockether.vis._binding import Binding
+from test_client import compatible, endpoint
 
 CHECK = run_path(str(Path(__file__).resolve().parents[3] / "bin/check-sdk"))["check"]
 
@@ -46,15 +47,29 @@ def test_dispatch_uses_the_bound_owner_and_preserves_json_null():
 def test_dispatch_resolves_session_from_an_entity_before_the_binding():
     binding = Binding(backend=None, flavor="host", session_id="current")
     request = RouteDispatch().resolve(
-        "Shell.poll", {"self": {"session_id": "other", "id": "build"}}, binding
+        "Bash.poll", {"self": {"session_id": "other", "id": "build"}}, binding
     )
     assert request == RouteRequest(
         "GET",
-        "/v1/sessions/:sid/shells/:shell-id",
-        {"sid": "other", "shell-id": "build"},
+        "/v1/sessions/:sid/bash/:bash-id",
+        {"sid": "other", "bash-id": "build"},
         {},
         None,
     )
+
+
+def test_bash_list_reads_the_named_gateway_collection():
+    def respond(method, path, body):
+        if reply := compatible(method, path, body):
+            return reply
+        assert (method, path) == ("GET", "/v1/sessions/session/bash")
+        return 200, {"bash": [{"id": "build", "session_id": "session"}]}
+
+    with endpoint(respond) as (url, _), Client.gateway(url) as client:
+        with client.bind(session="session"):
+            (handle,) = Bash.list()
+        assert (type(handle), handle.id) == (Bash, "build")
+    assert types.BashStatus.__name__ == "BashStatus"
 
 
 def test_setting_dispatch_reads_the_effective_session_value():

@@ -7488,13 +7488,13 @@
       ;; makes one still gets that call's own budget plus the widener's grace.
       (expect (< rt/DEFAULT_EVAL_TIMEOUT_MS (+ (* 1000 rt/HTTP_CALL_FLOOR_SECS) 10000)))
       (expect (< rt/DEFAULT_EVAL_TIMEOUT_MS rt/MAX_EVAL_TIMEOUT_MS)))
-  ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: a `shell(` in the block raised its
+  ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: a `bash(` in the block raised its
   ;; wall to 30 minutes, and a regex that never ended used all of that time.
   (it "does not widen the wall for a tool call, because a tool call parks it"
-      (doseq [code ["await shell({\"command\": \"clojure -M:test\", \"timeout_secs\": 180})"
-                    "r = await shell(command=\"sleep 300\")"
-                    "sh = await shell(\"make\")\nawait asyncio.wait([sh], timeout=600)"
-                    "secs = 600\nr = await shell(op=\"wait\", id=\"j\", timeout_secs=secs)"
+      (doseq [code ["await bash({\"command\": \"clojure -M:test\", \"timeout_secs\": 180})"
+                    "r = await bash(command=\"sleep 300\")"
+                    "sh = await bash(\"make\")\nawait asyncio.wait([sh], timeout=600)"
+                    "secs = 600\nr = await bash(op=\"wait\", id=\"j\", timeout_secs=secs)"
                     "await probe(timeout_ms=300000)" "r = await block(secs=600)"
                     ;; `subprocess` never starts a process here, so it buys no time.
                     "subprocess.run([\"sleep\", \"1\"], timeout=300)"]]

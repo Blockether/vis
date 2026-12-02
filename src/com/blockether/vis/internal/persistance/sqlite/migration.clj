@@ -36,7 +36,9 @@
    back to Flyway's normal location scanning."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [clojure.walk :as walk]
+            [taoensso.nippy :as nippy])
   (:import [javax.sql DataSource]
            [java.io File]
            [java.nio.charset StandardCharsets]
@@ -403,8 +405,12 @@
 
    `council_entry.source = 'autocomplain'` marked the complaint that the host
    published itself after a failed `py3`. The host wrote it, so it
-   reads as `host` now that Council has no complaints."
-  [["council_entry" "source" "autocomplain" "host"]])
+   reads as `host` now that Council has no complaints.
+
+   The `shell` setting is now `bash`, the name of the sandbox tool."
+  [["council_entry" "source" "autocomplain" "host"]
+   ["session_setting" "setting_id" "shell" "bash"]
+   ["group_setting" "setting_id" "shell" "bash"]])
 
 (def ^:private retired-rows
   "Rows DELETED before the column that identifies them is retired, as
@@ -427,10 +433,40 @@
    in the checkout again. The copy stays on disk."
   [["workspace" "repo_root" "root" "workspace_kind = 'draft'"]])
 
+(def ^:private retired-blob-columns
+  "Nippy BLOB columns whose stored values can hold a name in `retired-blob-keywords`
+   or `retired-blob-strings`, as `[table column]`.
+
+   The sandbox `shell` tool is now `bash`. Old Activity rows and transcript forms
+   name the old tool, and no reader knows the old names."
+  [["session_turn_iteration" "tool_calls"] ["activity_invocation" "payload"]
+   ["activity_history" "metadata"]])
+
+(def ^:private retired-blob-keywords
+  "Keywords in `retired-blob-columns` that are renamed, as `{old new}`."
+  {:shell :bash
+   :_shell-logs :_bash-logs
+   :_shell-type :_bash-type
+   :_shell-wait :_bash-wait
+   :_shell-stop :_bash-stop
+   :shell-handle :bash-handle
+   :user-shell :user-bash
+   :shell-run :bash-run
+   :shell-bg :bash-bg})
+
+(def ^:private retired-blob-strings
+  "String values in `retired-blob-columns` that are renamed, as `{old new}`. They
+   change only under a key in `retired-blob-string-keys`."
+  {"shell" "bash" "_shell_logs" "_bash_logs" "_shell_type" "_bash_type" "Shell" "Bash"})
+
+(def ^:private retired-blob-string-keys
+  "The map keys whose string value names a tool, an operation or a group."
+  #{:op :operation :presenter :kind :label :tool-name :vis/tool-name "op" "kind" "operation"})
+
 (def ^:private schema-generation
   "The generation of the store shape that this Vis leaves: one step for each entry in
-   `retired-columns`, `janitor-retired-columns`, `retired-values`, `retired-rows` and
-   `retired-copies`. Those lists
+   `retired-columns`, `janitor-retired-columns`, `retired-values`, `retired-rows`,
+   `retired-copies` and `retired-blob-columns`. Those lists
    only grow, never remove an entry, so a newer Vis always has a higher generation. An
    older Vis cannot run against a store that a newer Vis removed columns or values from
    (#455)."
@@ -438,7 +474,8 @@
      (count janitor-retired-columns)
      (count retired-values)
      (count retired-rows)
-     (count retired-copies)))
+     (count retired-copies)
+     (count retired-blob-columns)))
 
 (defn- stored-generation
   "The generation that `conn`'s store records, or 0 for a store from before the record."
@@ -916,6 +953,51 @@
              (.executeUpdate st))
            (catch Throwable _ nil)))))
 
+(defn- rename-blob-value
+  "`value` with each retired name in `retired-blob-keywords` and `retired-blob-strings`
+   replaced."
+  [value]
+  (walk/postwalk
+    (fn [x]
+      (cond (keyword? x) (get retired-blob-keywords x x)
+            (map-entry? x) (let [[k v] x]
+                             (if (and (string? v) (contains? retired-blob-string-keys k))
+                               (clojure.lang.MapEntry. k (get retired-blob-strings v v))
+                               x))
+            :else x))
+    value))
+
+(defn- rewrite-retired-blob-names!
+  "Rewrite the retired names in each `retired-blob-columns` row. Runs once, while the
+   store records an older generation. Best effort: a row that does not thaw stays."
+  [^DataSource ds]
+  (with-open [conn (.getConnection ds)]
+    (when (< (stored-generation conn) (long schema-generation))
+      (doseq [[^String table ^String column] retired-blob-columns
+              :when (contains? (existing-columns conn table) (str/lower-case column))]
+        (loop [after Long/MIN_VALUE]
+          (let [rows (with-open [st (.prepareStatement
+                                      conn
+                                      (str "SELECT rowid, " column " FROM " table
+                                           " WHERE rowid > ? ORDER BY rowid LIMIT 500"))]
+                       (.setLong st 1 after)
+                       (with-open [rs (.executeQuery st)]
+                         (loop [acc []]
+                           (if (.next rs) (recur (conj acc [(.getLong rs 1) (.getBytes rs 2)])) acc))))]
+            (doseq [[rowid ^bytes bs] rows
+                    :when bs]
+              (try (let [value (nippy/thaw bs)
+                         renamed (rename-blob-value value)]
+                     (when (not= value renamed)
+                       (with-open [st (.prepareStatement
+                                        conn
+                                        (str "UPDATE " table " SET " column " = ? WHERE rowid = ?"))]
+                         (.setBytes st 1 (nippy/freeze renamed {:compressor nippy/zstd-compressor}))
+                         (.setLong st 2 (long rowid))
+                         (.executeUpdate st))))
+                   (catch Throwable _ nil)))
+            (when (seq rows) (recur (long (first (peek rows)))))))))))
+
 (defn- column-names
   "The column names of `table` in their stored order, generated and hidden columns too."
   [^java.sql.Connection conn ^String table]
@@ -1309,6 +1391,7 @@
        (delete-retired-rows! ds)
        (copy-retired-values! ds)
        (drop-retired-columns! ds locs)
+       (rewrite-retired-blob-names! ds)
        (record-generation! ds))
      (install-transcript-request-index! ds locs)
      (install-derived-tables! ds locs)

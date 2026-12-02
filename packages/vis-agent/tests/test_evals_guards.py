@@ -103,7 +103,7 @@ class ScenarioFilesTest(unittest.TestCase):
             ["contract_probe.record", "contract_probe.status"], scenario["want_tools"]
         )
         self.assertIn("contract_probe", scenario["prompt"])
-        self.assertIn("shell", scenario["forbid_tools"])
+        self.assertIn("bash", scenario["forbid_tools"])
 
 
 class LargeStdoutScenariosTest(unittest.TestCase):
@@ -1019,10 +1019,10 @@ class DiscoveryEvaluationTest(unittest.TestCase):
     def test_a_group_row_holds_the_calls_that_it_collapsed(self):
         # A finished block collapses its per-call rows into ONE group row. The
         # receipt keeps those calls as children of the group row.
-        calls = [atif.row("call-1", "shell"), atif.row("call-2", "shell", sequence=2)]
-        group = atif.row("group-call-1", "shell", children=calls)
+        calls = [atif.row("call-1", "bash"), atif.row("call-2", "bash", sequence=2)]
+        group = atif.row("group-call-1", "bash", children=calls)
         result = self.run_blocks(
-            atif.block("t1/i1/f1", activity=atif.receipt(group)), want_tools=["shell"]
+            atif.block("t1/i1/f1", activity=atif.receipt(group)), want_tools=["bash"]
         )
         self.assertEqual(0, result["incomplete_activities"])
         self.assertEqual(0, result["errors"])
@@ -1030,14 +1030,14 @@ class DiscoveryEvaluationTest(unittest.TestCase):
 
     def test_each_block_keeps_its_own_failed_and_running_rows(self):
         failed = atif.receipt(
-            atif.row("call-2", "shell", "failed"),
-            atif.row("group-call-2", "shell", sequence=2),
+            atif.row("call-2", "bash", "failed"),
+            atif.row("group-call-2", "bash", sequence=2),
         )
-        stale = atif.receipt(atif.row("call-1", "shell", "running"))
+        stale = atif.receipt(atif.row("call-1", "bash", "running"))
         result = self.run_blocks(
             atif.block("t1/i1/f1", activity=failed),
             atif.block("t1/i2/f1", activity=stale),
-            want_tools=["shell"],
+            want_tools=["bash"],
         )
         self.assertEqual(1, result["activity_failures"])
         self.assertEqual(1, result["incomplete_activities"])

@@ -1937,7 +1937,7 @@ export function queuedTurnFromWire(row: Record<string, unknown>): QueuedTurn {
 
 /**
  * True when a queued message can run only as its own turn: a slash command
- * (`/name …`) or a bang shell line (`!cmd`). The gateway refuses `→` on these rows
+ * (`/name …`) or a bang command line (`!cmd`). The gateway refuses `→` on these rows
  * (`409 not-steerable`); the tray mirrors `gateway-contract/command-request?` so it
  * never offers the control. A bare `!` is prose.
  */
@@ -6731,10 +6731,9 @@ export class GatewayClient {
    *
    * A still-`running`/`queued` turn is REPORTED, never flattened to `null`: a
    * caller that cannot tell "still working" from "never heard of it" has to
-   * assume the worst about every quiet moment. One `shell` or `py3`
-   * call blocks its iteration for as long as the command runs and emits no
-   * frame at all until it returns, so that assumption tore the SSE stream down
-   * every few seconds for the whole length of a long tool call.
+   * assume the worst about every quiet moment. A long tool call can hold its
+   * iteration open without sending a frame. That assumption closed the SSE
+   * stream every few seconds while the tool was still working.
    */
   async turnStatus(
     sid: string,

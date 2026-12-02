@@ -79,7 +79,7 @@
               (spit (io/file dir "state.yml") "toggles:\n  shell: true\n")
               (expect (= "" (get (setting) "value")))
               (expect (= 200 (:status (write! {"action" "value" "value" "  Studio  "}))))
-              (expect (= {"toggles" {"shell" true} "machine_name" "Studio"}
+              (expect (= {"toggles" {"bash" true} "machine_name" "Studio"}
                          (config/load-global-config-raw)))
               (expect (= "Studio" (get (setting) "value")))
               (expect (document/valid-json? "gateway" "setting" (setting)))
@@ -93,7 +93,7 @@
               (expect (= 400 (:status (write! {"action" "value" "value" "X" "scope" "project"}))))
               (expect (= "Studio" (config/machine-name)))
               (expect (= 200 (:status (write! {"action" "value" "value" "  "}))))
-              (expect (= {"toggles" {"shell" true}} (config/load-global-config-raw)))
+              (expect (= {"toggles" {"bash" true}} (config/load-global-config-raw)))
               (write! {"action" "value" "value" "Again"})
               (expect (= 200 (:status (write! {"action" "inherit"}))))
               (expect (nil? (config/machine-name))))))))

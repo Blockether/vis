@@ -1,7 +1,7 @@
 (ns com.blockether.vis.internal.foundation.pty-bridge
   "Passthrough bridge on top of the libvisjail pseudo-terminal adapter.
 
-   The problem it solves: a background `shell` child owns a native PTY whose master
+   The problem it solves: a background `bash` child owns a native PTY whose master
    descriptor is managed by Vis. That is convenient for the agent (shell send/logs),
    but a human cannot jump into the live terminal to finish a browser authorization or
    answer an interactive prompt. tmux gets that from a separate server; libvisjail does

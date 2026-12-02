@@ -15,13 +15,13 @@ import { activityProjectionFromWire, type ActivityProjection } from '../lib/acti
 
 afterEach(cleanup);
 
-// Regression from session 8c5ed98b-851a-4e65-91c1-14fbdc04f1eb: a fast shell
+// Regression from session 8c5ed98b-851a-4e65-91c1-14fbdc04f1eb: a fast Bash call
 // finishes before wait; the shared projection reconciles its output into ONE receipt.
 // One handle is one command: its summary carries the exit code, its output opens on request.
-it('shows one shell command as one row with its exit code in the summary', () => {
+it('shows one Bash command as one row with its exit code in the summary', () => {
   const activity = activityProjection();
   const command = 'git status --short --branch';
-  const handle = [{ type: 'shell-handle', id: 'git' }];
+  const handle = [{ type: 'bash-handle', id: 'git' }];
   const outputSection = {
     headline: 'Output',
     summary: '1 line',
@@ -31,8 +31,8 @@ it('shows one shell command as one row with its exit code in the summary', () =>
     ...activity.rows[0],
     id: 'spawn',
     sequence: 1,
-    operation: 'shell',
-    presenter: 'shell' as const,
+    operation: 'bash',
+    presenter: 'bash' as const,
     state: 'succeeded' as const,
     summary: `${command} · exit 0`,
     resources: handle,
@@ -42,11 +42,11 @@ it('shows one shell command as one row with its exit code in the summary', () =>
     ...spawn,
     id: 'wait',
     sequence: 2,
-    operation: '_shell-wait',
+    operation: '_bash_wait',
     presentation: { ...spawn.presentation, sections: [outputSection] },
   };
   activity.rows = [
-    { ...wait, id: 'group-spawn', operation: 'shell', handle_id: 'git', children: [spawn, wait] },
+    { ...wait, id: 'group-spawn', operation: 'bash', handle_id: 'git', children: [spawn, wait] },
   ];
   activity.counts = { running: 0, succeeded: 2, failed: 0, cancelled: 0 };
   paintActivity({ activity });
@@ -74,7 +74,7 @@ it('shows one shell command as one row with its exit code in the summary', () =>
 
 // A terminal block shows the command by stage and its output, stderr apart. The head
 // carries the outcome after an arrow and the working directory as an aside.
-it('paints a shell terminal block with its outcome, aside and live tail', () => {
+it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   const activity = activityProjection();
   const terminal = {
     type: 'terminal' as const,
@@ -91,8 +91,8 @@ it('paints a shell terminal block with its outcome, aside and live tail', () => 
   const row = {
     ...activity.rows[0],
     id: 'terminal',
-    operation: 'shell',
-    presenter: 'shell' as const,
+    operation: 'bash',
+    presenter: 'bash' as const,
     state: 'succeeded' as const,
     summary: 'npm test && npm run lint',
     presentation: {
@@ -138,11 +138,11 @@ it('does not render technical resource IDs as expandable files', () => {
   activity.rows[0].presentation!.content = [];
   activity.rows[0].resources = [
     { type: 'council-thread', id: 'technical-thread-258' },
-    { type: 'shell-handle', id: 'technical-shell' },
+    { type: 'bash-handle', id: 'technical-bash' },
   ];
   paintActivity({ activity });
   expect(document.body.textContent).not.toContain('technical-thread-258');
-  expect(document.body.textContent).not.toContain('technical-shell');
+  expect(document.body.textContent).not.toContain('technical-bash');
   expect(screen.queryByRole('button', { name: /Published Council message/ })).toBeNull();
 });
 
@@ -527,20 +527,20 @@ describe('joined Activity operation groups', () => {
     const activity = reads();
     const rows = activity.rows.slice(0, 2).map((row) => ({
       ...row,
-      operation: 'shell',
+      operation: 'bash',
       summary: 'npm test',
       state: 'running' as const,
     }));
     const { rerender } = render(<ActivityPanel activity={{ ...activity, rows }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Shell ×2/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Bash ×2/ }));
     const next = {
       ...activity,
       rows: rows.map((row) => ({ ...row, state: 'succeeded' as const })),
     };
     const original = JSON.stringify(next);
     rerender(<ActivityPanel activity={next} />);
-    expect(screen.getByRole('button', { name: /Shell ×2/ }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: /Bash ×2/ }).getAttribute('aria-expanded')).toBe(
       'true',
     );
     expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(2);

@@ -25,7 +25,7 @@ class _TaskEvidence(_TaskHandoff, total=False):
     questions: list[dict[str, object]]
     replies: list[dict[str, object]]
     children: dict[str, str]
-    shells: list[dict[str, object]]
+    bash: list[dict[str, object]]
 
 
 def capture(
@@ -60,7 +60,7 @@ def capture(
     replies = []
     children = {}
     handoff: _TaskHandoff = {}
-    shells = []
+    bash = []
     if database.is_file():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -142,7 +142,7 @@ def capture(
                         output = stream.read(32_768)
                 except OSError:
                     continue
-                shells.append(
+                bash.append(
                     {
                         "command": data["command"],
                         "exit": data.get("exit"),
@@ -154,7 +154,7 @@ def capture(
         "questions": questions,
         "replies": replies,
         "children": children,
-        "shells": shells,
+        "bash": bash,
         **handoff,
     }
 

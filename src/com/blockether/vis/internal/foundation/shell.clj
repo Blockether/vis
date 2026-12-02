@@ -1,44 +1,43 @@
 (ns com.blockether.vis.internal.foundation.shell
-  "Foundation-core's shell implementation. Bound only when the user-owned `shell`
+  "Foundation-core's process implementation. Bound only when the user-owned `bash`
    toggle is ON (default ON; flip it OFF in Settings or in `vis.yml` via
-   `toggles: {shell: false}` to drop the tools). The OS process jail is the
+   `toggles: {bash: false}` to drop the tools). The OS process jail is the
    containment layer while active.
 
-   ONE model-facing entry point — the `shell` PYTHON verb, bound BARE in the flat
+   ONE model-facing entry point — the `bash` PYTHON verb, bound BARE in the flat
    sandbox next to `ls` / `grep`. A process is started from Python, and every verb
    after the spawn is a method on the handle the call returns. EVERY run is a
-   background run: the call spawns
-   under a real pty and returns the HANDLE now, so there is no `wait` on the
-   request and no number that can select a second mode. ONE call runs ONE command:
-   an ordered batch was a second budget, a second result shape and a second failure
-   mode for what `&&` already says.
+   background run: the call spawns under a real pty and returns the HANDLE. Its only
+   wait is `wait=seconds`, a bounded wait for the exit before the answer; the limit
+   never stops the process. ONE call runs ONE command: an ordered batch was a second
+   budget, a second result shape and a second failure mode for what `&&` already says.
 
-   1. `sh = await shell(\"ls\")` — `bash -lc` in the workspace root, spawned under
-      a REAL pty, its merged output streamed verbatim to a log FILE and registered
-      as a session resource. `sh.snapshot()` reads the current state. Output is
-      bounded at READ time to a head+tail budget per stream, so only the MIDDLE of a
-      huge stream is dropped, never its start or end. A non-zero exit is DATA the
-      model reads, not an error.
+   1. `sh = await bash(\"ls\", wait=30)` — `bash -lc` in the workspace root, spawned
+      under a REAL pty, its merged output streamed verbatim to a log FILE and
+      registered as a session resource. `sh.snapshot()` reads the current state.
+      Output is bounded at READ time to a head+tail budget per stream, so only the
+      MIDDLE of a huge stream is dropped, never its start or end. A non-zero exit is
+      DATA the model reads, not an error.
 
    2. A server, watcher or long build is the SAME call — you simply do not wait for
       it, or you wait for less than it takes. A wait that expires is never a lost
-      process: it keeps running under its id and its log keeps filling.
+      process: it keeps running under its id and its log keeps filling. A handle is
+      not awaitable, so no wait is without a limit: `wait(sh, timeout=30)`.
 
-   3. The log OUTLIVES the run. Every shell keeps its log file and its index row by
+   3. The log OUTLIVES the run. Every process keeps its log file and its index row by
       id for as long as the session does, so \"what did that build print\" is
       answerable a turn later from the id alone. That retention is the feature, not
       a leak to reap.
 
-   The result IS the HANDLE: every shell answer is a dict-with-methods in the
+   The result IS the HANDLE: every answer is a dict-with-methods in the
    sandbox, so the process is driven on the object the call already returned —
    `sh.logs(-50)` reads the last 50 LINES (or a byte OFFSET, or `lines=10` for a
    ten-line window) and returns a page NOW; `page[-4000:]` slices that page's `out`
    text directly, `next(page)` continues the read and `page.pages()` walks its ready
    pages lazily, bounded to ten by default, while
-   `lines=-10` walks back up. Use `await asyncio.wait([sh], timeout=30)` for a
-   bounded wait. `sh.type(\"y\")` types into the terminal. `sh.cancel()` stops the process tree.
-   There are no id-taking verbs to re-type an id into; re-issuing a LIVE id gives
-   the same handle back.
+   `lines=-10` walks back up. `sh.type(\"y\")` types into the terminal. `sh.cancel()`
+   stops the process tree. There are no id-taking verbs to re-type an id into;
+   re-issuing a LIVE id gives the same handle back.
 
    Task fields give the start result until settlement. The final result and log
    pages are fixed maps. `shell-dispatch` handles internal lifecycle operations.
@@ -49,7 +48,7 @@
    false / 0 instead of absent, so model Python indexes any of them without a
    KeyError, and a run answers with its `command` and that command's own bytes at
    the TOP level — there is no entry to unwrap and no second shape to learn.
-   The `shell` toggle is registered HERE and owned by Vis core. It closes the
+   The `bash` toggle is registered HERE and owned by Vis core. It closes the
    MODEL's door only: an installed extension keeps its own trusted process boundary
    (`vis.shells.start`, `subprocess`), which the toggle does not gate."
   (:require [clojure.java.io :as io]
@@ -177,7 +176,7 @@
     (loop [offset 0]
       (when (< offset length)
         (when (.isInterrupted (Thread/currentThread))
-          (throw (InterruptedException. "Shell log read interrupted")))
+          (throw (InterruptedException. "Bash log read interrupted")))
         (let [chunk (shell-log/read-chunk "run"
                                           file
                                           {:offset offset
@@ -276,7 +275,7 @@
 
         dir-value
         ;; `cwd` is THE name for a working directory across the tool surface
-        ;; (`shell`, extensions, and Python's own `os.getcwd`). There is no other
+        ;; (`bash`, extensions, and Python's own `os.getcwd`). There is no other
         ;; spelling: `dir` is gone, not aliased.
         (get opts "cwd")
 
@@ -305,21 +304,21 @@
             (mapv #(.getPath ^File %) roots)]
 
         (cond (not allowed?) (throw (ex-info (str
-                                               "shell cwd '"
+                                               "bash cwd '"
                                                requested
                                                "' resolves outside the allowed filesystem roots ("
                                                (str/join ", " root-paths)
                                                ").")
                                              {:type ::dir-unresolved
-                                              :sdk-error :shell-cwd-outside-roots
+                                              :sdk-error :bash-cwd-outside-roots
                                               :dir requested
                                               :resolved (.getPath dir)
                                               :exists (.exists dir)
                                               :roots root-paths}))
               (not (.exists dir))
-              (throw (ex-info (str "shell cwd '" requested "' does not exist (" (.getPath dir) ").")
+              (throw (ex-info (str "bash cwd '" requested "' does not exist (" (.getPath dir) ").")
                               {:type ::dir-unresolved
-                               :sdk-error :shell-cwd-not-found
+                               :sdk-error :bash-cwd-not-found
                                :dir requested
                                :resolved (.getPath dir)
                                :exists false
@@ -327,9 +326,9 @@
               (not (.isDirectory dir))
               (throw
                 (ex-info
-                  (str "shell cwd '" requested "' is a file, not a directory (" (.getPath dir) ").")
+                  (str "bash cwd '" requested "' is a file, not a directory (" (.getPath dir) ").")
                   {:type ::dir-unresolved
-                   :sdk-error :shell-cwd-not-directory
+                   :sdk-error :bash-cwd-not-directory
                    :dir requested
                    :resolved (.getPath dir)
                    :exists true
@@ -507,7 +506,7 @@
                         (:next-offset chunk)]
 
                     (when (<= next-at at)
-                      (throw (ex-info "Shell log changed while reading terminal context."
+                      (throw (ex-info "Bash log changed while reading terminal context."
                                       {:id id :offset offset :at at})))
                     (recur next-at (:mode (terminal-chunk mode (:text chunk) false)))))))
 
@@ -538,7 +537,7 @@
   [env]
   (when-let [f (:jail-policy-fn env)]
     (or (f)
-        (throw (ex-info "Shell process denied: session jail policy is unavailable"
+        (throw (ex-info "Bash process denied: session jail policy is unavailable"
                         {:type ::jail-policy-missing :session-id (:session-id env)})))))
 
 (defn- call-jail-policy
@@ -601,7 +600,7 @@
 
    A leaked descriptor is held by an unreachable object, so a GC + finalization
    pass genuinely returns it; without this, one leaky sandbox block wedges EVERY
-   later `shell` call for the rest of the session. A persistent failure is
+   later `bash` call for the rest of the session. A persistent failure is
    rethrown as a typed `ex-info` carrying the real diagnosis, cause attached."
   [spawn]
   (try (spawn)
@@ -1005,7 +1004,7 @@
                  {:type ::bad-commands}))
         (or (sequential? command) (instance? java.util.List command))
         (str/join " " (map (comp shell-quote str) command))
-        :else (throw (ex-info "shell `command` must be a string — one bash -lc command line."
+        :else (throw (ex-info "bash `command` must be a string — one bash -lc command line."
                               {:type ::bad-commands}))))
 
 (defn- one-command
@@ -1016,10 +1015,10 @@
   [command]
   (let [line (command-line command)]
     (when (str/blank? line)
-      (throw (ex-info "shell needs a non-blank command." {:type ::blank-command})))
+      (throw (ex-info "bash needs a non-blank command." {:type ::blank-command})))
     line))
 
-;; BACKGROUND — Python sandbox: `await shell("npm run dev", id="dev")`
+;; BACKGROUND — Python sandbox: `await bash("npm run dev", id="dev")`
 
 (defonce ^:private bg-procs
   ;; { session-key -> { id -> {:proc :exit :pump :stopped? :command :dir
@@ -1076,12 +1075,12 @@
   ([env session id] (authorize-origin! env id (bg-entry session id) nil))
   ([env id entry token]
    (when (and token (not= token (:generation entry)))
-     (throw (ex-info (str "Shell '" id "' is no longer the same process.")
+     (throw (ex-info (str "Bash process '" id "' is no longer the same process.")
                      {:type ::stale-shell :id id})))
    (let [want (env-origin env)
          have (or (:origin entry) want)]
      (when-not (= want have)
-       (throw (ex-info (str "Shell '" id "' was started by a different trust origin.")
+       (throw (ex-info (str "Bash process '" id "' was started by a different trust origin.")
                        {:type ::foreign-shell :id id :origin have :caller want}))))))
 
 (defn- canonical-dir
@@ -1126,7 +1125,7 @@
                  (when (or (get-in entry [:proc :destroy]) (live-entry? entry)) entry))]
     (authorize-origin! env session id)
     (when (stopping-entry? session e)
-      (throw (ex-info (str "Shell '" id "' is stopping. Wait for it to finish or use a different id.")
+      (throw (ex-info (str "Bash process '" id "' is stopping. Wait for it to finish or use a different id.")
                       {:type ::id-stopping :id id})))
     (let [want-cmd (some-> command
                            str
@@ -1138,7 +1137,7 @@
                 (str "it is running in a different directory (" (canonical-dir (:dir e)) ")"))]
 
       (when mismatch
-        (throw (ex-info (str "Shell '" id
+        (throw (ex-info (str "Bash process '" id
                              "' is already running and " mismatch
                              " — nothing was started. Cancel it first with sh.cancel(),"
                              " or start this command under a different id.")
@@ -1210,14 +1209,14 @@
              first)
 
         slug
-        (-> (str (or program "shell"))
+        (-> (str (or program "bash"))
             (str/replace #"^.*/" "")
             str/lower-case
             (str/replace #"[^a-z0-9]+" "-")
             (str/replace #"^-+" "")
             (str/replace #"-+$" ""))]
 
-    (if (str/blank? slug) "shell" (subs slug 0 (min 24 (count slug))))))
+    (if (str/blank? slug) "bash" (subs slug 0 (min 24 (count slug))))))
 
 (defn- auto-bg-id
   "Derive AND CLAIM the handle for a background START that carried none.
@@ -1371,7 +1370,7 @@
                      (shell-log/drain! in sink))
                    (catch Throwable t
                      (when-not @stopped?
-                       (reset! log-error (str "Shell log write failed: " (.getMessage t)))
+                       (reset! log-error (str "Bash log write failed: " (.getMessage t)))
                        (kill-tree! p))))
               (shell-log/close! sink)
               (finish! (try ((:wait p)) (catch Throwable _ nil)))
@@ -1561,7 +1560,7 @@
   30000)
 
 (defn- bg-core
-  "Identity keys shared by EVERY background stage of `shell`, merged onto the
+  "Identity keys shared by EVERY background stage of `bash`, merged onto the
    TOTAL base. `op` names the stage that produced the result, so consumers and
    model Python read ONE declared field instead of sniffing which keys happen to
    exist. `exit` is nil while running, `attach` nil when no attach bridge was
@@ -1619,7 +1618,7 @@
          "log_path" (:log-path entry)
          "note" (some-> (:log-error entry)
                         deref)
-         "attach" (when bridge (str "vis-agent extension shell attach " id))}))))
+         "attach" (when bridge (str "vis-agent extension bash attach " id))}))))
 
 (defn- result-window
   [stage id entry]
@@ -1662,7 +1661,7 @@
         {:keys [row complete!]}
         (task/start-manual!
           session
-          {:kind :shell :name (str "shell(" (pr-str (one-line command 72)) ")") :label command
+          {:kind :bash :name (str "bash(" (pr-str (one-line command 72)) ")") :label command
            :origin python-host/*task-origin*
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))
@@ -1677,7 +1676,7 @@
   (let [retire (delay
                  (compare-and-set! exited-at nil (util/now-ms))
                  (reset! exit code)
-                 (let [error (or @log-error (when (nil? code) "Shell exit code is unavailable."))
+                 (let [error (or @log-error (when (nil? code) "Bash exit code is unavailable."))
                        snapshot (cond-> (result-window "run" id (dissoc entry :bridge))
                                   @stopped? (assoc "status" "stopped")
                                   (= :timeout @stopped?) (assoc "timed_out" true "timeout_secs" timeout)
@@ -1702,13 +1701,13 @@
 (defn- process-descriptor
   [entry snapshot]
   {"id" (get-in entry [:task :id])
-   "kind" "shell"
+   "kind" "bash"
    "name" (get-in entry [:task :name])
    "snapshot" snapshot
    "token" (:generation entry)})
 
 (defn task-result
-  "Return the shell process descriptor at a Python-facing start boundary."
+  "Return the bash process descriptor at a Python-facing start boundary."
   [{:keys [result] :as envelope}]
   (if-let [entry (::process (meta envelope))]
     (let [snapshot (cond-> result
@@ -1730,7 +1729,7 @@
       "tty"
       true
 
-      (throw (ex-info (str "shell `stdin` is \"tty\" or \"null\", not " (pr-str v) ".")
+      (throw (ex-info (str "bash `stdin` is \"tty\" or \"null\", not " (pr-str v) ".")
                       {:type ::bad-stdin :stdin v})))))
 
 (defn- shell-bg-spawn!
@@ -1739,10 +1738,10 @@
   (let [session (:session-id env)
         stdin-tty? (stdin-tty? opts)]
     (when (str/blank? id)
-      (throw (ex-info "The shell background op needs a non-blank resource id ({\"id\": …})."
+      (throw (ex-info "The bash background op needs a non-blank resource id ({\"id\": …})."
                       {:type ::blank-id})))
     (when (str/blank? script)
-      (throw (ex-info "The shell background op needs its `command` as the first argument."
+      (throw (ex-info "The bash background op needs its `command` as the first argument."
                       {:type ::blank-command})))
     (let [policy (call-jail-policy env opts)
           dir (resolve-dir-for-policy opts env policy)
@@ -1789,7 +1788,7 @@
       (index-fn nil)
       (swap! bg-procs assoc-in [(str session) id] (assoc entry :pump pump))
       (try
-        (resources/register! session {:id id :kind :shell :label (one-line script 48) :detail script
+        (resources/register! session {:id id :kind :bash :label (one-line script 48) :detail script
                                       :pid (:pid p) :owner "foundation-core" :status :running}
                              (shell-resource-fns session id (get-in entry [:task :id])
                                                  (:exit entry) (io/file (:path sink))))
@@ -1810,7 +1809,7 @@
       (with-meta
         (extension/success
           {:result (bg-core "background" id entry)
-           :op :shell
+           :op :bash
            :metadata {:command script :pid (:pid p) :started-at-ms t0 :finished-at-ms t0 :duration-ms 0}})
         {::process entry}))))
 
@@ -1820,8 +1819,8 @@
     (extension/success
       {:result (assoc (bg-core stage id entry)
                  "already_running" true
-                 "note" "This shell is ALREADY running. Read it with sh.logs() or await it.")
-       :op :shell
+                 "note" "This process is ALREADY running. Read it with sh.logs() or wait(sh, timeout=seconds).")
+       :op :bash
        :metadata {:command (:script entry) :pid (:pid (:proc entry))
                   :started-at-ms (:started-at entry) :finished-at-ms (util/now-ms) :duration-ms 0}})
     {::process entry}))
@@ -1832,12 +1831,12 @@
   (let [entry (bg-entry (:session-id env) id)]
     (authorize-origin! env id entry nil)
     (when-not (and (live-entry? entry) (not (stopping-entry? (:session-id env) entry)))
-      (throw (ex-info (str "No running background shell '" id "' in this session.")
+      (throw (ex-info (str "No running bash process '" id "' in this session.")
                       {:type ::unknown-bg-id :id id})))
     (reattached-process "run" id entry)))
 
 (defn- shell-bg-impl
-  "`await shell(\"npm run dev\", {\"id\": id})` — IDEMPOTENT on a live id.
+  "`await bash(\"npm run dev\", {\"id\": id})` — IDEMPOTENT on a live id.
 
    Re-using an id whose process is still running used to THROW. That reads as a
    plain tool failure: a model that already started the shell (or that lost the
@@ -1867,12 +1866,12 @@
                                    str
                                    not-empty)]
             (shell-bg-spawn! env id command opts)
-            (throw (ex-info (str "No background shell '"
+            (throw (ex-info (str "No bash process '"
                                  id
                                  "' is running, so it must be STARTED:"
                                  " pass {\"command\": \"…\", \"op\": \"background\", \"id\": \""
                                  id
-                                 "\"} as one shell map.")
+                                 "\"} as one bash map.")
                             {:type ::missing-command :op "background" :id id}))))))))
 
 ;; RUN as a handle — a timeout is a WAIT that expired, not a lost process
@@ -1907,13 +1906,13 @@
                              (catch Throwable t
                                (cancellation/preserve-interrupt! t)
                                (when-not @(:stopped? entry)
-                                 (reset! (:log-error entry) (str "Shell log write failed: " (ex-message t)))))))
+                                 (reset! (:log-error entry) (str "Bash log write failed: " (ex-message t)))))))
                       (shell-log/close! sink)
                       (finish-process! session id entry #(index-fn (assoc % :dir cwd))
                                        (try ((:wait proc)) (catch Throwable _ nil)))))]
       (index-fn {:dir cwd})
       (swap! bg-procs assoc-in [(str session) id] (assoc entry :pump watcher))
-      (resources/register! session {:id id :kind :shell :label (one-line script 48) :detail script
+      (resources/register! session {:id id :kind :bash :label (one-line script 48) :detail script
                                     :pid (:pid proc) :owner "foundation-core" :status :running}
                            (shell-resource-fns session id (get-in entry [:task :id])
                                                (:exit entry) (io/file (:path sink))))
@@ -1959,15 +1958,15 @@
                 ;; `bg-core` writes an explicit nil note, so this is `or`, never
                 ;; `get`'s default: a present-but-nil key would swallow the spawn note.
                 "note" (or (get m "note")
-                           (str "Spawned: the shell runs under id '"
+                           (str "Spawned: the bash process runs under id '"
                                 (get m "id")
                                 "' — read it with sh.logs(offset=0), type at it with"
-                                " sh.type(text), wait for it with await sh, and"
+                                " sh.type(text), wait for it with wait(sh, timeout=seconds), and"
                                 " stop it with sh.cancel().")))
-      :op :shell)))
+      :op :bash)))
 
 (defn foreground-timeout-secs
-  "The wait budget for a foreground shell command."
+  "The wait budget for a foreground bash command."
   ^long []
   (clamp-timeout-secs nil))
 
@@ -2099,17 +2098,17 @@
                          "timeout_secs" wait-secs
                          ;; The STATUS block every other stage answers with, stamped on the
                          ;; run itself: WHERE the bytes are and HOW LONG the command lived.
-                         ;; A run that reported neither made "what is this shell doing" a
+                         ;; A run that reported neither made "what is this bash process doing" a
                          ;; second call for a question this result already knew.
                          "log_path" (:path sink)
                          "uptime_ms" (max 0 (- (long (or @exited-at (util/now-ms))) (long t0)))
                          "note" (if timed-out
                                   (str "The WAIT expired, not the process: it is still running as"
-                                       " shell '" id
+                                       " bash process '" id
                                        "\" — read everything it printed with sh.logs(offset=0),"
                                        " and stop it with sh.cancel().")
                                   (get r "note"))}))
-       :op :shell})))
+       :op :bash})))
 
 (defn- retired-log-core
   "The `logs` identity for an id whose registry entry is GONE but whose log file is
@@ -2187,7 +2186,7 @@
 
      (authorize-origin! env id entry generation)
      (when-not (or entry (.isFile file))
-       (throw (ex-info (str "shell: unknown id '" id "'; use the handle returned by shell().")
+       (throw (ex-info (str "bash: unknown id '" id "'; use the handle returned by bash().")
                        {:type ::unknown-bg-id :id id})))
      (let [chunk
            (shell-log/read-chunk id file {:offset offset :limit limit :lines lines})
@@ -2211,7 +2210,7 @@
                     "offset" (:offset chunk)
                     "next_offset" (:next-offset chunk)
                     "is_eof" (:is-eof chunk))
-          :op :_shell-logs
+          :op :_bash-logs
           :metadata {:id id :started-at-ms t :finished-at-ms t :duration-ms 0}})))))
 
 (def ^:private control-key-names
@@ -2268,18 +2267,18 @@
 
      (authorize-origin! env id entry (get opts "token"))
      (when-not entry
-       (throw (ex-info (str "No background shell '" id
+       (throw (ex-info (str "No bash process '" id
                             "' in this session — start one with"
-                            " `sh = await shell(\"read -r line\", id=\"example-shell\", stdin=\"tty\")`. Use your command and ID.")
+                            " `sh = await bash(\"read -r line\", id=\"example\", stdin=\"tty\")`. Use your command and ID.")
                        {:type ::unknown-bg-id :id id})))
      (when-not (live-entry? entry)
-       (throw (ex-info (str "Background shell '" id
+       (throw (ex-info (str "Bash process '" id
                             "' has exited — nothing to send"
                             " to. Read its output with sh.logs(offset=0).")
                        {:type ::bg-exited :id id})))
      (let [send-fn (:send entry)]
        (when (nil? send-fn)
-         (throw (ex-info (str "Background shell '" id "' has no writable stdin.")
+         (throw (ex-info (str "Bash process '" id "' has no writable stdin.")
                          {:type ::no-stdin :id id})))
        (let [payload (str text (when enter? "\n"))
              t (util/now-ms)]
@@ -2289,13 +2288,13 @@
            {:result (cond-> (assoc (bg-core "send" id entry) "keys" (keys-label payload))
                       (not (:stdin-tty? entry))
                       (assoc "note"
-                        (str "The stdin of this shell is empty, so only a program that "
+                        (str "The stdin of this bash process is empty, so only a program that "
                              "opens its terminal reads this. To type into stdin, start "
                              "the command with {\"stdin\": \"tty\"}.")))
-            :op :_shell-type
+            :op :_bash-type
             :metadata {:id id :started-at-ms t :finished-at-ms t :duration-ms 0}}))))))
 
-;; Internal lifecycle grammar — the model calls `shell` /
+;; Internal lifecycle grammar — the model calls `bash` /
 
 (defn- opts-arg?
   "Is `x` the trailing OPTIONS map rather than a positional string? A Python dict
@@ -2321,20 +2320,20 @@
   "Check public start or attach options before any process preparation."
   [opts jailed?]
   (when-not (opts-arg? opts)
-    (throw (ex-info "shell options must be a map." {:type ::bad-options})))
+    (throw (ex-info "bash options must be a map." {:type ::bad-options})))
   (let [op (get opts "op")
         attach? (contains? opts "op")
         allowed (cond attach? #{"op" "id"}
                       jailed? #{"command" "cwd" "id" "env" "stdin" "timeout" "allow_read_write" "unix_connect"}
                       :else #{"command" "cwd" "id" "env" "stdin" "timeout"})]
     (when (and attach? (not= "attach" op))
-      (throw (ex-info (str "Unknown shell op " (pr-str op) "; use 'attach' or omit op.")
+      (throw (ex-info (str "Unknown bash op " (pr-str op) "; use 'attach' or omit op.")
                       {:type ::unknown-op :op op})))
     (doseq [[k v] opts]
       (when-not (allowed k)
         (throw (ex-info (if (= "wait" k)
-                          "shell: use `result = await sh` or `asyncio.wait([sh], timeout=seconds)` instead of `wait`."
-                          (str "Unknown shell option " (pr-str k) "."))
+                          "bash: there is no `wait` option; wait on the returned handle."
+                          (str "Unknown bash option " (pr-str k) "."))
                         {:type ::bad-option :option k})))
       (when (and (some? v)
                  (not (case k
@@ -2344,14 +2343,14 @@
                         "timeout" (and (number? v) (pos? v) (Double/isFinite (double v)))
                         true)))
         (throw (ex-info (if (= "stdin" k)
-                          "shell: stdin must be \"tty\" or \"null\"."
-                          (str "Invalid value for shell `" k "`."))
+                          "bash: stdin must be \"tty\" or \"null\"."
+                          (str "Invalid value for bash `" k "`."))
                         {:type ::bad-option :option k}))))
     (if attach?
       (when-not (util/non-blank-string? (get opts "id"))
-        (throw (ex-info "shell op 'attach' requires a non-blank id." {:type ::missing-id})))
+        (throw (ex-info "bash op 'attach' requires a non-blank id." {:type ::missing-id})))
       (when-not (util/non-blank-string? (get opts "command"))
-        (throw (ex-info "shell: command required; use shell(command)." {:type ::blank-command}))))
+        (throw (ex-info "bash: command required; use bash(command)." {:type ::blank-command}))))
     (cond-> (into {} opts)
       (not attach?) (assoc ::validated-env (process-jail/validate-call-env (get opts "env"))))))
 
@@ -2363,10 +2362,10 @@
                                        (get opts "command") (get opts "cwd") opts)))))
 
 (defn shell-dispatch
-  "Dispatch internal shell lifecycle operations, including capability-bound logs and input."
+  "Dispatch internal bash lifecycle operations, including capability-bound logs and input."
   [env opts]
   (when-not (opts-arg? opts)
-    (throw (ex-info "shell takes one options map, e.g. shell({\"command\": \"ls\"})."
+    (throw (ex-info "bash takes one options map, e.g. bash({\"command\": \"ls\"})."
                     {:type ::bad-options})))
   (let [raw-opts
         (into {}
@@ -2379,7 +2378,7 @@
 
         _
         (when (some? (opt raw-opts :cmd))
-          (throw (ex-info "shell has no `cmd` option — put the bash line in {\"command\": \"…\"}."
+          (throw (ex-info "bash has no `cmd` option — put the bash line in {\"command\": \"…\"}."
                           {:type ::legacy-command-carrier})))
 
         id
@@ -2413,33 +2412,33 @@
         need-command
         (fn []
           (or valid-command
-              (throw (ex-info "shell: command required; use shell(command)."
+              (throw (ex-info "bash: command required; use bash(command)."
                               {:type ::missing-command :op op}))))
 
         need-id
         (fn []
           (or id
-              (throw (ex-info "shell: id required; use the handle returned by shell()."
+              (throw (ex-info "bash: id required; use the handle returned by bash()."
                               {:type ::missing-id :op op}))))
 
         reject-command
         (fn []
           (when (some? command)
             (throw (ex-info
-                     (str "shell op \"" op "\" takes no command — it acts on {\"id\": \"…\"}.")
+                     (str "bash op \"" op "\" takes no command — it acts on {\"id\": \"…\"}.")
                      {:type ::unexpected-command :op op}))))
 
         reject-text
         (fn []
           (when (some? text)
-            (throw (ex-info (str "shell op \"" op "\" takes no text payload.")
+            (throw (ex-info (str "bash op \"" op "\" takes no text payload.")
                             {:type ::unexpected-text :op op}))))
 
         need-text
         (fn []
           (cond (nil? text) ""
                 (string? text) text
-                :else (throw (ex-info "shell `text` must be a string." {:type ::bad-text}))))]
+                :else (throw (ex-info "bash `text` must be a string." {:type ::bad-text}))))]
 
     (case op
       "run"
@@ -2474,7 +2473,7 @@
       "send"
       (do (reject-command) (shell-send-impl env (need-id) (need-text) opts))
 
-      (throw (ex-info (str "Unknown shell op " (pr-str op)
+      (throw (ex-info (str "Unknown bash op " (pr-str op)
                            " — use \"run\" (default), \"background\", \"attach\", \"logs\" or \"send\".")
                       {:type ::unknown-op :op op})))))
 
@@ -2483,7 +2482,7 @@
   [env opts]
   (or (task/shell-snapshot (:session-id env) (get opts "task_id") (get opts "token")
                            (env-origin env) (str (get opts "id")))
-      (throw (ex-info "This shell handle has no process generation." {:id (get opts "id")}))))
+      (throw (ex-info "This bash handle has no process generation." {:id (get opts "id")}))))
 
 (defn sdk-task-op
   "Drive the exact process that the SDK installation admitted."
@@ -2499,14 +2498,14 @@
                              (task/cancel! session task-id :agent)))
       "snapshot" (shell-snapshot env {"id" id "token" token "task_id" task-id})
       ("logs" "send") (:result (shell-dispatch env (assoc opts "op" op "id" id "token" token)))
-      (throw (ex-info "Unknown SDK shell Task operation." {:op op})))))
+      (throw (ex-info "Unknown SDK bash Task operation." {:op op})))))
 
 (defn run-argv
-  "Run ONE literal argv through the SAME bounded machinery `shell` runs its own
+  "Run ONE literal argv through the SAME bounded machinery `bash` runs its own
    command with: cwd authorization, process-jail policy, disk-backed output,
    head/tail bounded reads, timeout and kill-tree. Returns its own total entry — the
-   SAME [[shell-result-base]] map `shell` itself answers a foreground call with,
-   carrying the request's `:dir`/`:timeout-secs` as metadata, so an argv run and `shell`
+   SAME [[shell-result-base]] map `bash` itself answers a foreground call with,
+   carrying the request's `:dir`/`:timeout-secs` as metadata, so an argv run and `bash`
    have ONE result shape and there is no envelope to unwrap.
 
    No shell is involved — each element reaches the process verbatim, so nothing
@@ -2677,7 +2676,7 @@
 ;; Env injection — the before-fn hands the impl its env as first arg
 
 (defn- op-label
-  "Human call name from a registered op keyword: :_shell-logs -> \"_shell_logs\"."
+  "Human call name from a registered op keyword: :_bash-logs -> \"_bash_logs\"."
   [op]
   (str/replace (if (namespace op) (str (namespace op) "_" (name op)) (name op)) "-" "_"))
 
@@ -2730,8 +2729,30 @@
             named
             more)))
 
+(defn- wait-secs
+  "The `wait` option of `bash`: seconds, 0 when absent."
+  [v]
+  (cond (nil? v) 0.0
+        (and (number? v) (not (neg? (double v))) (Double/isFinite (double v))) (double v)
+        :else (throw (ex-info "bash `wait` is a finite, nonnegative number of seconds."
+                              {:type ::bad-option :option "wait"}))))
+
+(defn- await-exit
+  "Wait up to `secs` seconds for the process of a start `envelope` to exit, and answer
+   with its state at that time. The limit does not stop the process."
+  [env envelope secs]
+  (if-let [entry (when (pos? (double secs)) (::process (meta envelope)))]
+    (do (task/await! (:session-id env)
+                     (get-in entry [:task :id])
+                     {:timeout-ms (long (Math/ceil (* 1000.0 (double secs)))) :observation? true})
+        (assoc envelope
+          :result (or @(:final entry)
+                      (merge (:result envelope)
+                             (live-process-snapshot (get-in envelope [:result "id"]) entry)))))
+    envelope))
+
 (defn shell
-  "Start or attach to a managed shell. See the `shell` symbol for the sandbox contract."
+  "Start or attach to a managed process. See the `bash` symbol for the sandbox contract."
   {:arglists '([] [command] [command opts])}
   [env & args]
   (let [[command opts] (if (and (= 1 (count args)) (opts-arg? (first args)))
@@ -2741,11 +2762,14 @@
                          args)
         expected (if (some? command) 2 1)]
     (when (or (> (count args) expected) (and (some? opts) (not (opts-arg? opts))))
-      (throw (ex-info "shell takes one command and keyword options." {:type ::bad-options})))
+      (throw (ex-info "bash takes one command and keyword options." {:type ::bad-options})))
     (when (and (some? command) (contains? opts "command"))
-      (throw (ex-info "shell command is named twice." {:type ::bad-options})))
-    (let [opts (cond-> (into {} opts) (some? command) (assoc "command" command))]
-      (task-result (public-shell-dispatch env (validate-shell-options! opts false))))))
+      (throw (ex-info "bash command is named twice." {:type ::bad-options})))
+    (let [opts (cond-> (into {} opts) (some? command) (assoc "command" command))
+          secs (wait-secs (get opts "wait"))]
+      (task-result (await-exit env
+                               (public-shell-dispatch env (validate-shell-options! (dissoc opts "wait") false))
+                               secs)))))
 
 (defn shell-logs
   "`page = sh.logs()` — read a background shell's log from a byte offset, or the
@@ -2773,7 +2797,7 @@
 
 ;; Compact shell labels used by the live process ticker.
 
-(def ^:private shell-chip-max "Display-width-ish budget for one command in a live shell label." 72)
+(def ^:private shell-chip-max "Display-width-ish budget for one command in a live bash label." 72)
 
 (defn- present-str
   "Stringify `x`, trim only the right edge (so logs keep indentation), and return
@@ -2783,7 +2807,7 @@
     (when-not (str/blank? s) s)))
 
 (defn- shell-one-line
-  "Collapse whitespace to one trimmed line for a shell ticker preview."
+  "Collapse whitespace to one trimmed line for a bash ticker preview."
   [s]
   (some-> (present-str s)
           (str/replace #"\s+" " ")
@@ -2791,7 +2815,7 @@
           not-empty))
 
 (defn- clip-chip
-  "Clip a single-line shell label with an ellipsis."
+  "Clip a single-line bash label with an ellipsis."
   [s n]
   (let [s
         (str s)
@@ -2801,11 +2825,11 @@
 
     (if (> (count s) n) (str (subs s 0 (max 0 (dec n))) "…") s)))
 
-;; Symbols + prompt + extension. ONE builtin symbol — `shell` — bound bare in the
+;; Symbols + prompt + extension. ONE builtin symbol — `bash` — bound bare in the
 ;; flat Python sandbox next to `ls` / `grep`.
 
 (defn- live-bg-script
-  "The bash the LIVE background shell `id` is already running. A `logs`/`send`/
+  "The command that the LIVE bash process `id` is already running. A `logs`/`send`/
    `stop` call runs no command of its OWN, but the command it acts on is right
    there in the registry — the same `command` fact a finished result carries — so
    the live ticker can name that real command.
@@ -2818,7 +2842,7 @@
       (when (= 1 (count hits)) (present-str (:script (first hits)))))))
 
 (defn- shell-ticker
-  "Show the command of a shell call while it is in progress."
+  "Show the command of a bash call while it is in progress."
   [op]
   (fn [_env args]
     (let [input
@@ -2865,107 +2889,113 @@
 
             op)]
 
-      (if (seq script) (str verb ": " (clip-chip script shell-chip-max)) (str verb " the shell")))))
+      (if (seq script) (str verb ": " (clip-chip script shell-chip-max)) (str verb " the bash process")))))
 
 (def shell-symbol
   (extension/symbol
     #'shell
-    {:activity (presenter/for-tool :shell)
-     :symbol 'shell
+    {:activity (presenter/for-tool :bash)
+     :symbol 'bash
      ;; A process starts from PYTHON, which can retain the returned handle. Every
      ;; later operation (`wait`, `logs`, `type`, `cancel`) is a method on that handle.
-     ;; `apropos('shell')` / `doc('shell')` are how the capability is found.
-     :name "shell"
+     ;; `apropos('bash')` / `doc('bash')` are how the capability is found.
+     :name "bash"
      :result
      (str
-       "`sh = await shell(cmd)` gives the process handle. `r = await sh` reads the completed result. "
-       "`r.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
-       "`r.out` is bounded text with stdout and stderr in terminal order; `r.err` is the same text. "
-       "`r.log_path` names the raw log. Other fields: `status` running or exited; `timed_out` the wait "
-       "limit came first; `waiting_for_input` the program waits for `sh.type`; `out_omitted_chars` "
-       "chars cut from `out`, read them with `r.logs()`; `offset`, `next_offset`, `is_eof` the log "
-       "cursor; `id` the alias; `attach` the call that gets the handle again; `already_running` the id "
-       "was live, no new start; `stage` run, logs or send; `keys` the keys sent to the terminal, read it "
-       "as `r['keys']`; `pid`, `cwd`, `command`, `note`; `started_at`, `finished_at` epoch ms; "
-       "`duration_ms`, `uptime_ms`, `cpu_ms`, `cpu_percent`, `rss_bytes`.")
+       "`sh = await bash(cmd)` gives the process handle at once. `sh = await bash(cmd, wait=60)` "
+       "waits up to 60 seconds for the exit, then gives the handle; the process continues after the "
+       "limit. The fields of `sh` show the state at that time. "
+       "`sh.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
+       "`sh.out` is bounded text with stdout and stderr in terminal order; `sh.err` is the same text. "
+       "`sh.log_path` names the raw log. Other fields: `status` running or exited; `timed_out` the "
+       "`timeout` stopped the process; `waiting_for_input` the program waits for `sh.type`; "
+       "`out_omitted_chars` chars cut from `out`, read them with `sh.logs()`; `offset`, `next_offset`, "
+       "`is_eof` the log cursor; `id` the alias; `attach` the call that gets the handle again; "
+       "`already_running` the id was live, no new start; `stage` run, logs or send; `keys` the keys "
+       "sent to the terminal, read it as `sh['keys']`; `pid`, `cwd`, `command`, `note`; `started_at`, "
+       "`finished_at` epoch ms; `duration_ms`, `uptime_ms`, `cpu_ms`, `cpu_percent`, `rss_bytes`.")
      :description
      (str
-       "`sh = await shell(command, cwd=dir, env={...})` starts one `bash -lc` command under a terminal. "
-       "`sh.snapshot()` gives the current state. `sh.logs(-50)` reads the last 50 lines and "
+       "`sh = await bash(command, cwd=dir, env={...}, wait=seconds)` starts one `bash -lc` command "
+       "under a terminal. Without `wait` it does not wait. A handle is not awaitable: "
+       "`wait(sh, timeout=60)` waits up to a limit and does not cancel; then read `sh.exit` and "
+       "`sh.out`. `sh.snapshot()` gives the current state. `sh.logs(-50)` reads the last 50 lines and "
        "`sh.logs(0, lines=10)` the first ten; `next(page)` reads on. Read the log again for new output: "
-       "do not rerun the command. `wait(sh, timeout=2)` waits up to a limit and does not "
-       "cancel; `sh.cancel()` stops the process. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
-       "`await shell(op=\"attach\", id=alias)` gets a live handle again. Use `run(cmd)` if you only need the result.\n\n"
+       "do not rerun the command. `sh.cancel()` stops the process; `timeout=seconds` stops it at that "
+       "limit. `stdin=\"tty\"` lets the program read `sh.type(text)`. "
+       "`await bash(op=\"attach\", id=alias)` gets a live handle again.\n\n"
        "Keep the command output and trim it in Python, not with `| head`, `| grep` or `2>/dev/null`. "
        "For a secret in `env`, use a source map with a `keychain`, `env`, `dotenv` or `command` key; "
        "a literal stays in the transcript, and `None` unsets a variable.")
-     :params [{:name "id" :note "the live shell alias"} {:name "cwd"}
+     :params [{:name "id" :note "the live process alias"} {:name "cwd"}
               {:name "op" :note "attach to a live alias without starting a command"}
-              {:name "env" :note "THIS run's variables, over the project's"}
-              {:name "stdin" :note "\"tty\" lets the program read sh.type; empty by default"}]
+              {:name "env" :note "THIS process's variables, over the project's"}
+              {:name "stdin" :note "\"tty\" lets the program read sh.type; empty by default"}
+              {:name "wait" :note "seconds to wait for the exit; 0 (default) returns at once"}
+              {:name "timeout" :note "seconds until the process is stopped"}]
      :ticker-fn (shell-ticker "run")
      :inject-env? true
      :tag :mutation
-     :presenter :shell
-     :on-error-fn (shell-on-error :shell)}))
+     :presenter :bash
+     :on-error-fn (shell-on-error :bash)}))
 
 (def shell-logs-symbol
   (extension/symbol
     #'shell-logs
-    {:activity (presenter/for-tool :_shell-logs)
-     :symbol '_shell-logs
-     :name "_shell_logs"
+    {:activity (presenter/for-tool :_bash-logs)
+     :symbol '_bash-logs
+     :name "_bash_logs"
      :result
      (str
-       "The same shell result shape as every other stage (`stage` is \"logs\"). `out` is the window this "
+       "The same bash result shape as every other stage (`stage` is \"logs\"). `out` is the window this "
        "read returned, and a slice addresses that text directly (`page[-4000:]`). The "
        "sandbox result keeps the whole request, so `next(page)` follows its cursor and "
        "`page.pages()` walks ready pages lazily. Ordinary dict iteration still yields keys. `is_eof` "
        "marks the end of the current snapshot.")
      :description
-     "Transport for `sh.logs(offset=…, lines=…)`. Use that ShellTask method to read the current log without waiting for more output. See `doc(\"shell\")` for paging."
-     :params [{:name "id" :required? true :note "the shell handle's own id"}
+     "Transport for `sh.logs(offset=…, lines=…)`. Use that BashTask method to read the current log without waiting for more output. See `doc(\"bash\")` for paging."
+     :params [{:name "id" :required? true :note "the bash handle's own id"}
               {:name "offset" :note "byte cursor, and negative counts LINES"}
               {:name "limit" :note "byte cap for one read"}
               {:name "lines" :note "N lines, and negative scrolls up"}]
      :inject-env? true
      :tag :observation
-     :presenter :shell
+     :presenter :bash
      :ticker-fn (shell-ticker "logs")
-     :on-error-fn (shell-on-error :_shell-logs)}))
+     :on-error-fn (shell-on-error :_bash-logs)}))
 
 (def shell-type-symbol
   (extension/symbol
     #'shell-type
-    {:activity (presenter/for-tool :_shell-type)
-     :symbol '_shell-type
-     :name "_shell_type"
+    {:activity (presenter/for-tool :_bash-type)
+     :symbol '_bash-type
+     :name "_bash_type"
      :result
      (str
-       "The same shell result shape (`stage` \"send\"), with the `keys` "
+       "The same bash result shape (`stage` \"send\"), with the `keys` "
        "label. `out` is an empty string. Use `sh.logs()` to read the process output.")
      :description
      (str
        "Transport for `sh.type(text, is_enter=True)`. Call the handle instead. It writes keystrokes "
-       "to the stdin of a background shell.")
+       "to the stdin of a bash process.")
      :params [{:name "id" :required? true} {:name "text" :required? true} {:name "is_enter"}]
      :inject-env? true
      :tag :mutation
-     :presenter :shell
+     :presenter :bash
      :ticker-fn (shell-ticker "send")
-     :on-error-fn (shell-on-error :_shell-type)}))
+     :on-error-fn (shell-on-error :_bash-type)}))
 
 (defn- shell-snapshot-tool
-  "Read the current fields of a shell Task."
+  "Read the current fields of a bash Task."
   [opts]
   (shell-snapshot extension/*current-environment* opts))
 
 (def ^:private shell-snapshot-symbol
   (extension/symbol
     #'shell-snapshot-tool
-    {:symbol '__vis-shell-snapshot__ :name "__vis_shell_snapshot__" :raw? true :hidden? true}))
+    {:symbol '__vis-bash-snapshot__ :name "__vis_bash_snapshot__" :raw? true :hidden? true}))
 
-(defn shell-enabled? [_env] (toggles/enabled? "shell"))
+(defn shell-enabled? [_env] (toggles/enabled? "bash"))
 
 (def shell-symbols
   ;; Private reads are bound only when the model can start a shell.
@@ -2974,17 +3004,19 @@
          shell-logs-symbol shell-type-symbol shell-snapshot-symbol]))
 
 (defn prompt
-  "Show the common shell call while the shell layer is on."
+  "Show the common bash call while the bash layer is on."
   [env]
   (when (shell-enabled? env)
-    (str "## Shell\n"
-         "`r = run(cmd)` returns the finished result. Print `r.exit` and the part of `r.out` that you need. "
-         "Use `sh = await shell(cmd)` for a live handle. See `doc('shell')`. Use Python for file and data work. "
-         "When the task is done, stop each shell that you started and do not need with `sh.cancel()`.")))
+    (str "## Bash\n"
+         "`sh = await bash(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
+         "returns at once. A process that still runs has `sh.exit` None: read `sh.logs(-50)`, wait again "
+         "with `wait(sh, timeout=60)`, or stop it with `sh.cancel()`. Print `sh.exit` and the part of "
+         "`sh.out` that you need. See `doc('bash')`. Use Python for file and data work. "
+         "When the task is done, stop each process that you started and do not need with `sh.cancel()`.")))
 
 (defn shell-attach-command
-  "`vis-agent extension shell attach <id>` — the human-side passthrough: join a live
-   background shell's PTY in your OWN terminal (finish a browser OAuth, answer a
+  "`vis-agent extension bash attach <id>` — the human-side passthrough: join a live
+   bash process's PTY in your OWN terminal (finish a browser OAuth, answer a
    prompt only a person can), then Ctrl-] to detach with the child untouched.
    `--socket PATH` targets an explicit socket; otherwise the newest shell whose
    id matches. Returns the attach exit code."
@@ -3006,27 +3038,27 @@
 (def shell-cli
   "CLI surface mounted under `vis-agent extension shell`. Only `attach` for now — the human
    passthrough onto a background PTY the agent spawned."
-  [{:cmd/name "shell"
-    :cmd/doc "Attach a real terminal to a live background shell (shell op \"background\")."
-    :cmd/usage "vis-agent extension shell attach <id>"
+  [{:cmd/name "bash"
+    :cmd/doc "Attach a real terminal to a live bash process (bash op \"background\")."
+    :cmd/usage "vis-agent extension bash attach <id>"
     :cmd/subcommands
     [{:cmd/name "attach"
       :cmd/doc
-      "Join a background shell's PTY in your terminal; Ctrl-] detaches (child keeps running)."
-      :cmd/usage "vis-agent extension shell attach <id> [--socket PATH]"
+      "Join a bash process's PTY in your terminal; Ctrl-] detaches (child keeps running)."
+      :cmd/usage "vis-agent extension bash attach <id> [--socket PATH]"
       :cmd/owns-tty? true
-      :cmd/args [{:name "id" :kind :positional :type :string :doc "Background shell id."}
+      :cmd/args [{:name "id" :kind :positional :type :string :doc "Bash process id."}
                  {:name "socket" :kind :flag :type :string :doc "Attach to this socket path."}]
-      :cmd/examples ["vis-agent extension shell attach slack-auth"
-                     "vis-agent extension shell attach dev-server"]
+      :cmd/examples ["vis-agent extension bash attach slack-auth"
+                     "vis-agent extension bash attach dev-server"]
       :cmd/run-fn #'shell-attach-command}]}])
 
-(toggles/register-toggle! {:id "shell"
-                           :label "Shell commands"
+(toggles/register-toggle! {:id "bash"
+                           :label "Bash commands"
                            ;; The full pty-handle, jail, and extension-boundary contract lives in this
                            ;; namespace's docstring; the settings row stays one line.
                            :description
-                           "Expose the Python `shell` verb. Model commands run inside the OS jail."
+                           "Expose the Python `bash` verb. Model commands run inside the OS jail."
                            :default true
                            :scopes ["global" "project" "group" "session"]
                            :owner :vis

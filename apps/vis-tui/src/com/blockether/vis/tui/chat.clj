@@ -895,7 +895,7 @@
                   produced-answer? (seq content-blocks)
                   ;; A slash turn persists ONE synthetic iteration whose envelope is
                   ;; tagged `:user-slash`; `iteration-rows->trace` gives it no trace. A
-                  ;; `user-shell` form is the bang command's one visible stdout owner
+                  ;; `user-bash` form is the bang command's one visible stdout owner
                   ;; and must remain in the trace.
                   slash-turn? (slash-turn-rows? turn-iterations)
                   trace (iteration-rows->trace turn-iterations produced-answer?)
@@ -1781,11 +1781,11 @@
           "response-parse"
           {:phase :response-parse :iteration iteration}
 
-          "shell-run"
-          {:phase :shell-run :iteration iteration :cmd (or cmd op)}
+          "bash-run"
+          {:phase :bash-run :iteration iteration :cmd (or cmd op)}
 
-          "shell-bg"
-          {:phase :shell-bg :iteration iteration :cmd (or cmd op)}
+          "bash-bg"
+          {:phase :bash-bg :iteration iteration :cmd (or cmd op)}
 
           "tool"
           {:phase :tool-start

@@ -140,7 +140,7 @@ function layout(box: HTMLElement, width: number, height: number): void {
 const turn: TranscriptTurn = {
   turn_id: 'turn-1',
   status: 'completed',
-  iterations: [{ id: 'iteration-1', forms: [{ op: 'shell', stdout: 'ok\n' }] }],
+  iterations: [{ id: 'iteration-1', forms: [{ op: 'bash', stdout: 'ok\n' }] }],
 } as TranscriptTurn;
 
 function mount(streaming = false) {

@@ -68,22 +68,22 @@
         {
           "id": "call-6",
           "sequence": 6,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         },
         {
           "id": "call-7",
           "sequence": 7,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         }
@@ -109,7 +109,7 @@
       },
       {
         "id": "call-6",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "call-6",
           "call-7"
@@ -309,22 +309,22 @@
         {
           "id": "call-9",
           "sequence": 5,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         },
         {
           "id": "call-10",
           "sequence": 10,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         }
@@ -365,7 +365,7 @@
       },
       {
         "id": "call-9",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "call-9",
           "call-10"
@@ -387,22 +387,22 @@
         {
           "id": "call-7",
           "sequence": 7,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         },
         {
           "id": "call-6",
           "sequence": 6,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         },
@@ -483,7 +483,7 @@
       },
       {
         "id": "call-6",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "call-6",
           "call-7"
@@ -566,22 +566,22 @@
         {
           "id": "call-6",
           "sequence": 6,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         },
         {
           "id": "call-7",
           "sequence": 7,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         }
@@ -607,7 +607,7 @@
       },
       {
         "id": "call-6",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "call-6",
           "call-7"
@@ -629,11 +629,11 @@
         {
           "id": "call-1",
           "sequence": 1,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": []
         }
@@ -642,7 +642,7 @@
     "groups": [
       {
         "id": "call-1",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "call-1"
         ]
@@ -663,33 +663,33 @@
         {
           "id": "group-call-1",
           "sequence": 1,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "generic",
           "state": "succeeded",
-          "summary": "shell",
+          "summary": "bash",
           "resources": [],
           "evidence": [],
           "children": [
             {
               "id": "call-1",
               "sequence": 1,
-              "operation": "shell",
+              "operation": "bash",
               "presenter": "generic",
               "signal": "generic",
               "state": "succeeded",
-              "summary": "shell",
+              "summary": "bash",
               "resources": [],
               "evidence": []
             },
             {
               "id": "poll-1",
               "sequence": 2,
-              "operation": "_shell_wait",
+              "operation": "_bash_wait",
               "presenter": "generic",
               "signal": "generic",
               "state": "succeeded",
-              "summary": "shell",
+              "summary": "bash",
               "resources": [],
               "evidence": []
             }
@@ -700,7 +700,7 @@
     "groups": [
       {
         "id": "call-1",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "group-call-1"
         ]
@@ -866,8 +866,8 @@
         {
           "id": "shell-4",
           "sequence": 11,
-          "operation": "shell",
-          "presenter": "shell",
+          "operation": "bash",
+          "presenter": "bash",
           "signal": "verification",
           "state": "failed",
           "summary": "pytest tests/test_extension_loading.py",
@@ -1034,8 +1034,8 @@
         {
           "id": "shell-9",
           "sequence": 23,
-          "operation": "shell",
-          "presenter": "shell",
+          "operation": "bash",
+          "presenter": "bash",
           "signal": "verification",
           "state": "running",
           "summary": "pytest tests/test_extension_loading.py",
@@ -1079,7 +1079,7 @@
       },
       {
         "id": "shell-4",
-        "label": "Shell",
+        "label": "Bash",
         "rows": [
           "shell-4",
           "shell-9"

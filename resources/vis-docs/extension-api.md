@@ -399,6 +399,9 @@ Some operations need owner or gateway permissions that an extension does not hav
 Call `tools.inventory.quantity("gear")` to use a tool that the session already has.
 For a namespace known only at runtime, use `tools.get("inventory")`.
 For an exact tool name, use `tools.call("inventory.quantity", ("gear",), {})`.
+`tools.bash(command, wait=seconds)` calls the session's `bash` tool and returns an SDK Future.
+Use `handle.result(timeout=seconds)` to wait for the SDK Future. The sandbox handle uses
+[`wait`](python-sandbox.md#bash-results) instead.
 
 ## Attachments
 
@@ -422,28 +425,29 @@ The engine checks the session's access policy. Review the policy before you writ
 | `fs.remove`, `fs.mkdir` | Remove a path or create a directory. |
 | `fs.stat`, `fs.exists` | Read path metadata or check whether a path exists. |
 
-`Shell(command, ...)` starts the process. Set `is_jailed=True` to apply the session's jail to the process.
-Use `Shell.wait(timeout=...)` to get a `types.ShellResult`, or `Shell.poll()` to check for one without waiting.
-A timeout on `Shell.wait` does not stop the process. Set the constructor's timeout to limit the command itself.
+`Bash(command, ...)` starts the process. Set `is_jailed=True` to apply the session's jail to the process.
+Use `Bash.wait(timeout=...)` to get a `types.BashResult`, or `Bash.poll()` to check for one without waiting.
+A timeout on `Bash.wait` does not stop the process. Set the constructor's timeout to limit the command itself.
 
-Use `Shell.logs(offset=...)` to read a `types.ShellLogPage`. Use `Shell.type(text)` to send input.
-Use `Shell.stop()` to stop the process. Use `Shell.list()` and `Shell.attach(id)` to find or reuse a handle.
+Use `Bash.logs(offset=...)` to read a `types.BashLogPage`. Use `Bash.type(text)` to send input.
+Use `Bash.stop()` to stop the process. Both `Bash.type()` and `Bash.stop()` return a `types.BashStatus`.
+Use `Bash.list()` and `Bash.attach(id)` to find or reuse a handle.
 
 ```python
-from blockether.vis import Shell
+from blockether.vis import Bash
 
-shell = Shell("git status --short", is_jailed=True)
+shell = Bash("git status --short", is_jailed=True)
 result = shell.wait(timeout=15)
 print(result.out)
 ```
 
-In a program with `AsyncClient`, use `aio.Shell`. Await the handle's operations:
+In a program with `AsyncClient`, use `aio.Bash`. Await the handle's operations:
 
 ```python
 from blockether.vis import aio
 
 async def read_status():
-    shell = aio.Shell("git status --short", is_jailed=True)
+    shell = aio.Bash("git status --short", is_jailed=True)
     result = await shell.wait(timeout=15)
     print(result.out)
 ```

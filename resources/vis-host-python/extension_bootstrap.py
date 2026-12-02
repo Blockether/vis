@@ -187,7 +187,7 @@ def __vis_typed__(call):
     def typed(tool, args, kwargs):
         paging = __vis_paged_spec__(tool, args, kwargs)  # noqa: F821
         value = call(tool, args, kwargs)
-        if tool == "shell":
+        if tool == "bash":
             # The SDK binds the process capability to a synchronous Future.
             return value
         return __vis_as_result__(value, paging)  # noqa: F821

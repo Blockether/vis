@@ -146,7 +146,7 @@ class TaskFlow:
         self.names: dict[str, _Symbol] = {}
         self.folded: bool = False
         self.released: bool = False
-        self.recovered_await: bool = False
+        self.recovered_wait: bool = False
         self.record_read: bool = False
         self.cancelled: bool = False
         self.caught_cancel: bool = False
@@ -177,6 +177,7 @@ class TaskFlow:
                 "asyncio",
                 "council",
                 "fold_session",
+                "wait",
                 "BaseException",
                 "next",
                 "iter",
@@ -252,7 +253,6 @@ class TaskFlow:
         if isinstance(node, ast.Await):
             value = self._value(node.value, catches)
             if value == "recovered":
-                self.recovered_await |= self.released
                 return None
             if value == "child" and self.cancelled:
                 self.caught_cancel |= catches
@@ -313,6 +313,15 @@ class TaskFlow:
                 self.record_read |= not self.cancelled
             elif kind == "child.cancel":
                 self.cancelled = True
+            elif kind == "wait" and self.released:
+                handle = args[0] if args else kwargs.get("handles")
+                timeout = argument(node, 1, "timeout")
+                self.recovered_wait |= self._recovered(handle) and (
+                    timeout is not None
+                    and not (
+                        isinstance(timeout, ast.Constant) and timeout.value is None
+                    )
+                )
             elif kind == "recovered.type":
                 self.released |= any(
                     arg in (("literal", "release"), ("literal", "release\n"))

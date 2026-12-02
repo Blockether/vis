@@ -46,7 +46,7 @@
    and each shell, so Activity must not show them."
   (mapv #(assoc details :operation %)
         [:council.members :council.threads :council.read :council.get :vis.council.wake
-         :vis.shell.start :vis.shell.type :vis.shell.stop]))
+         :vis.bash.start :vis.bash.type :vis.bash.stop]))
 
 (defdescribe
   block-activity-test
@@ -79,13 +79,13 @@
               (into [] (mapcat #(run-operation! activity %))
                     (concat team-details publish-details quiet-details))
               (mapcat #(run-operation! activity %))
-              [(assoc details :operation :shell) details])
+              [(assoc details :operation :bash) details])
 
             result
             (block/settle! activity {})]
 
         (expect (= events @seen))
-        (expect (= ["shell" "read-record"]
+        (expect (= ["bash" "read-record"]
                    (map :operation (get-in result [:activity :rows]))))
         (expect (= 2 (get-in result [:activity :counts :succeeded])))))
   (it "keeps team calls and publications out of durable Activity"

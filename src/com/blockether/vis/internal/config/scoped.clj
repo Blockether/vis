@@ -151,7 +151,7 @@
                   (when-not (:read-fn spec)
                     (when-let [chosen (toggles/spec-value spec value)]
                       [id (:value chosen)])))))
-        (get raw "toggles")))
+        (toggles/with-current-ids (get raw "toggles"))))
 
 (def ^:dynamic *read-external?*
   "False for a reader that needs no value from external storage. A read of that storage
@@ -256,7 +256,7 @@
   "The `toggles` map of one raw config tier, or nil when it is absent or not a map."
   [raw]
   (let [values (get raw "toggles")]
-    (when (map? values) values)))
+    (when (map? values) (toggles/with-current-ids values))))
 
 (defn- project-winners
   "Typed project-tier `toggles` that win over the global tiers under the session rules:

@@ -7,7 +7,7 @@
       "type": "string",
       "enum": [
         "generic",
-        "shell",
+        "bash",
         "tests",
         "patch",
         "observation",
@@ -205,7 +205,7 @@
           "x-vis-group-labels": {
             "cat": "Read",
             "patch": "Patch",
-            "shell": "Shell",
+            "bash": "Bash",
             "grep": "Search",
             "ls": "List"
           }

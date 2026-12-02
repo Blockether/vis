@@ -75,7 +75,8 @@ def inspection(tree):
                         counted_sites = True
                 if counted_sites:
                     counts["static_operation_blocks"] += 1
-                reads = sum(isinstance(n.func, ast.Name) and n.func.id in {"open", "shell", "grep", "ls"}
+                # Old baseline trajectories still record the former sandbox call.
+                reads = sum(isinstance(n.func, ast.Name) and n.func.id in {"open", "bash", "shell", "grep", "ls"}
                             or isinstance(n.func, ast.Attribute) and n.func.attr in {"open", "read_text", "read_bytes"}
                             for n in calls)
                 if reads and EVENT.search(code):

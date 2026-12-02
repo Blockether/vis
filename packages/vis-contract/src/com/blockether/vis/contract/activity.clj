@@ -121,7 +121,7 @@
 
 (defn- first-invocation-id
   [row]
-  (:id (if (and (seq (:children row)) (or (:handle-id row) (= "shell" (:operation row))))
+  (:id (if (and (seq (:children row)) (or (:handle-id row) (= "bash" (:operation row))))
          (first (:children row))
          row)))
 

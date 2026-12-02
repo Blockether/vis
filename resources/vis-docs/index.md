@@ -27,9 +27,8 @@ This step searches the project and runs the tests in one Python program:
 ```python
 hits = grep({"query": ["def parse_date"], "paths": ["src"]})
 print(hits)
-tests = await shell("pytest tests/test_dates.py -q")
-result = await tests
-print(result.exit, tests.logs(-10).out)
+tests = await bash("pytest tests/test_dates.py -q", wait=60)
+print(tests.exit, tests.logs(-10).out)
 ```
 
 Only the printed text goes back to the model. The full results stay in Python variables, as
@@ -66,7 +65,7 @@ Vis has a part for each step of the loop:
 
 A script and the agent use the same CPython and the same shared packages. `vis-agent python --shared`
 runs your script with the packages of the agent, so a helper that the agent wrote also runs as a
-script. The tool functions of the agent, such as `grep` and `shell`, are available in two ways:
+script. The tool functions of the agent, such as `grep` and `bash`, are available in two ways:
 
 - An extension calls them through `tools`, in the session that called it. Read
   [Call other session tools](extension-api.md#call-other-session-tools).

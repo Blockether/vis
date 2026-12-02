@@ -450,7 +450,7 @@
 
 (defn shutdown!
   "Process-wide teardown spout (daemon/engine shutdown): stop EVERY registered
-   resource across ALL sessions, so no background child (a background `shell`, a
+   resource across ALL sessions, so no background child (a background `bash`, a
    REPL) outlives the process that owns its stop-fn. Sessions registered during
    teardown are chased too. Best-effort; returns `{session-id [stop! results]}`.
 

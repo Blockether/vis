@@ -86,7 +86,7 @@ class Refused(RuntimeError):
 def jailed_shell(opts: Mapping[str, object]) -> Never:
     """Refuse a shell operation without the Vis host's confinement boundary."""
     raise Refused(
-        "A jailed Shell needs the Vis host's jail. Use Shell without is_jailed "
+        "A jailed Bash needs the Vis host's jail. Use Bash without is_jailed "
         "to start an unjailed process, or run the extension under vis-agent."
     )
 
@@ -590,7 +590,7 @@ def declare_env(names_json: str) -> str:
     return json.dumps({name: os.environ[name] for name in names if name in os.environ})
 
 
-# -- Shell --------------------------------------------------------------------
+# -- Bash --------------------------------------------------------------------
 
 # The engine's shell result shape (`internal.foundation.shell/shell-result-base`),
 # in its order. Every op answers ALL of these keys so no lookup can KeyError, and
@@ -1021,10 +1021,10 @@ def _shell_cwd(cwd: str | None) -> str | None:
         return None
     path = Path(cwd).expanduser()
     if not path.exists():
-        raise Refused(f"shell cwd '{cwd}' does not exist ({path.resolve()}).")
+        raise Refused(f"bash cwd '{cwd}' does not exist ({path.resolve()}).")
     if not path.is_dir():
         raise Refused(
-            f"shell cwd '{cwd}' is a file, not a directory ({path.resolve()})."
+            f"bash cwd '{cwd}' is a file, not a directory ({path.resolve()})."
         )
     return str(path)
 
@@ -1073,7 +1073,7 @@ def _live_run(run_id: str, command: str, cwd: str | None) -> _Run | None:
         reason = f"it is running in a different directory ({os.path.realpath(run.cwd)})"
     if reason:
         raise Refused(
-            f"Shell '{run_id}' is already running and {reason} — nothing was started. "
+            f"Bash process '{run_id}' is already running and {reason} — nothing was started. "
             "Cancel it first with sh.cancel(), or start this command under a different id."
         )
     return run
@@ -1084,7 +1084,7 @@ def _known_run(opts: _ShellAttachOptions) -> _Run:
     with _RUNS_LOCK:
         run = _RUNS.get(run_id)
     if run is None:
-        raise Refused(f"No running background shell {run_id!r} in this session.")
+        raise Refused(f"No running bash process {run_id!r} in this session.")
     return run
 
 
@@ -1100,9 +1100,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
         run = _known_run(opts)
         with run._lock:
             if run.is_stopped or run.poll() is not None:
-                raise Refused(
-                    f"No running background shell {run.id!r} in this session."
-                )
+                raise Refused(f"No running bash process {run.id!r} in this session.")
             return _shell_descriptor(run, _result(run, "run", already_running=True))
     # A validated option map without the attach tag is a start.
     start = cast("_ShellStartOptions", opts)
@@ -1120,7 +1118,7 @@ def shell(opts: _ShellStartOptions | _ShellAttachOptions) -> _ShellDescriptor:
                 live,
                 "run",
                 already_running=True,
-                note=f"Shell '{run_id}' is already running. Nothing was restarted.",
+                note=f"Bash '{run_id}' is already running. Nothing was restarted.",
             )
             return _shell_descriptor(live, snapshot)
         run = _Run(command, cwd, env, stdin)
@@ -1146,7 +1144,7 @@ def shell_task(
             for run, _ in opts
         ]
     if not isinstance(run, _Run):
-        raise Refused("This extension does not own that shell Task.")
+        raise Refused("This extension does not own that bash Task.")
     if op == "await":
         return run.outcome(min(250, opts.get("timeout_ms", 0)))
     if op == "cancel":
@@ -1165,17 +1163,17 @@ def shell_task(
     if op == "send":
         text = opts.get("text", "")
         if not isinstance(text, str):
-            raise Refused("shell `text` must be a string.")
+            raise Refused("bash `text` must be a string.")
         if opts.get("is_enter", True):
             text += "\n"
         if run.is_stopped or run.poll() is not None:
             raise Refused(
-                f"Background shell '{run.id}' has exited — nothing to send to. "
+                f"Bash process '{run.id}' has exited — nothing to send to. "
                 "Read its output with sh.logs(offset=0)."
             )
         if run.process.stdin is None:
             raise Refused(
-                "The stdin of this shell is empty. To type into it, start the "
+                "The stdin of this bash process is empty. To type into it, start the "
                 'command with {"stdin": "tty"}.'
             )
         try:
@@ -1184,7 +1182,7 @@ def shell_task(
         except (OSError, ValueError, AttributeError):
             pass
         return _result(run, "send")
-    raise Refused(f"Unknown SDK shell Task operation: {op!r}.")
+    raise Refused(f"Unknown SDK bash Task operation: {op!r}.")
 
 
 # -- Asking a human, with no dialog surface -----------------------------------

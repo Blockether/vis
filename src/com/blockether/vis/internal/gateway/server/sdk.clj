@@ -41,7 +41,7 @@
 (defn- shell-argument-message [code]
   (when code
     (get-in (document/schema-document "gateway")
-            ["$defs" "error_response" "x-vis-shell-argument-errors" (name code)])))
+            ["$defs" "error_response" "x-vis-bash-argument-errors" (name code)])))
 
 (defn with-caller
   "Run a new SDK route only with a known caller. Validate its JSON body when specified."
@@ -326,10 +326,10 @@
   (with-caller schema
     (fn [request caller body]
       (let [sid (caller-session caller (get-in request [:path-params :sid]))
-            id (get-in request [:path-params :shell-id])
+            id (get-in request [:path-params :bash-id])
             cap (when id (or (shell-capability sid caller id)
                              (when (= :read op) (shell-by-name sid caller id))))]
-        (when (and id (nil? cap)) (refuse! 404 :shell-not-found))
+        (when (and id (nil? cap)) (refuse! 404 :bash-not-found))
         (http/json-response
           (case op
             :start (let [env (assoc (lp/env-for sid) :session-id sid :shell-origin (shell-origin caller))
@@ -348,8 +348,8 @@
                          id (get-in answer [:result "__vis_shell_task__" "id"])]
                      (if-let [cap (when id (shell-capability sid caller id))]
                        (shell-answer cap)
-                       (refuse! 400 :shell-start-failed)))
-            :list {:shells (into [] (comp (keep #(shell-capability sid caller (:id %)))
+                       (refuse! 400 :bash-start-failed)))
+            :list {:bash (into [] (comp (keep #(shell-capability sid caller (:id %)))
                                           (map shell-answer)) (task/tasks sid))}
             :read (do (let [ms (wait-ms request)]
                         (when (pos? ms)
@@ -372,12 +372,12 @@
   {[:post "/v1/sessions/:sid/views/input"] (input-handler :open)
    [:get "/v1/sessions/:sid/views/input/:view-id"] (input-handler :read)
    [:delete "/v1/sessions/:sid/views/input/:view-id"] (input-handler :cancel)
-   [:post "/v1/sessions/:sid/shells"] (shell-handler :start "sdk_shell_request")
-   [:get "/v1/sessions/:sid/shells"] (shell-handler :list nil)
-   [:get "/v1/sessions/:sid/shells/:shell-id"] (shell-handler :read nil)
-   [:get "/v1/sessions/:sid/shells/:shell-id/log"] (shell-handler :logs nil)
-   [:post "/v1/sessions/:sid/shells/:shell-id/input"] (shell-handler :input "sdk_shell_input")
-   [:post "/v1/sessions/:sid/shells/:shell-id/stop"] (shell-handler :stop "empty_object")
+   [:post "/v1/sessions/:sid/bash"] (shell-handler :start "sdk_bash_request")
+   [:get "/v1/sessions/:sid/bash"] (shell-handler :list nil)
+   [:get "/v1/sessions/:sid/bash/:bash-id"] (shell-handler :read nil)
+   [:get "/v1/sessions/:sid/bash/:bash-id/log"] (shell-handler :logs nil)
+   [:post "/v1/sessions/:sid/bash/:bash-id/input"] (shell-handler :input "sdk_bash_input")
+   [:post "/v1/sessions/:sid/bash/:bash-id/stop"] (shell-handler :stop "empty_object")
    [:get "/v1/state/:owner"] (state-handler :list nil)
    [:get "/v1/state/:owner/:key"] (state-handler :get nil)
    [:put "/v1/state/:owner/:key"] (state-handler :set "sdk_value")

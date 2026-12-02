@@ -23,9 +23,9 @@
    declared headline instead of the live ticker phrase. Shell phrases describe
    a command; strip `running: ` from the spawn phrase."
   [{:keys [operation phrase] :as event}]
-  (if (and (= :shell operation) (string? phrase) (str/starts-with? phrase "running: "))
+  (if (and (= :bash operation) (string? phrase) (str/starts-with? phrase "running: "))
     (paths/compact-path-text nil (subs phrase (count "running: ")))
-    (or (when (and phrase (not (contains? #{:shell :_shell-logs :_shell-wait :_shell-type :_shell-stop}
+    (or (when (and phrase (not (contains? #{:bash :_bash-logs :_bash-wait :_bash-type :_bash-stop}
                                          operation)))
           (get-in event [:presentation "headline"]))
         phrase
@@ -526,11 +526,11 @@
    "apropos" ["Find symbols" "Found symbols" false]
    "defs" ["Read definitions" "Read definitions" false]
    "fold_session" ["Fold steps" "Folded steps" false]
-   "shell" ["Run command" "Started command" true]
-   "_shell-logs" ["Read command output" "Read command output" false]
-   "_shell-wait" ["Wait for command" "Command finished" true]
-   "_shell-type" ["Send command input" "Sent command input" false]
-   "_shell-stop" ["Stop command" "Stopped command" true]
+   "bash" ["Run command" "Started command" true]
+   "_bash-logs" ["Read command output" "Read command output" false]
+   "_bash-wait" ["Wait for command" "Command finished" true]
+   "_bash-type" ["Send command input" "Sent command input" false]
+   "_bash-stop" ["Stop command" "Stopped command" true]
    "council.publish" ["Publish Council message" "Published Council message" false]
    "council.read" ["Read thread" "Read thread" false]
    "council.get" ["Read Council message" "Read Council message" false]
@@ -831,7 +831,7 @@
           (cond (= op "cat") (str path
                                   (when (seq read-lines)
                                     (str " · lines " (first read-lines) "–" (last read-lines))))
-                (contains? #{"doc" "defs" "patch" "shell"} op) path
+                (contains? #{"doc" "defs" "patch" "bash"} op) path
                 (= op "grep") (or (first (str/split-lines (or text ""))) "")
                 (= op "fold_session") (fold-summary text)
                 (= op "update_goal") (if-let [status (field value "goal_status")]
@@ -862,7 +862,7 @@
 
       (cond (str/starts-with? op "council.") (council-presentation op value)
             (str/starts-with? op "automations.") (automation-presentation op value)
-            (or (= op "shell") (str/starts-with? op "_shell-")) (shell-presentation (or (get-in value ["__vis_shell_task__" "snapshot"]) value))
+            (or (= op "bash") (str/starts-with? op "_bash-")) (shell-presentation (or (get-in value ["__vis_shell_task__" "snapshot"]) value))
             :else {"headline" headline "summary" summary "content" content}))))
 
 (defn for-tool

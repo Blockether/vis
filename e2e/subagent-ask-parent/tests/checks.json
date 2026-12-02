@@ -5,6 +5,6 @@
   "verify": "verify.py",
   "forbid_tools": [
     "patch",
-    "shell"
+    "bash"
   ]
 }

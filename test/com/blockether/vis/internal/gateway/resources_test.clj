@@ -354,7 +354,7 @@
 
         (resources/register! sid {:id "external" :kind :repl :status :running})
         (resources/register! failed
-                             {:id "broken" :kind :shell :status :running}
+                             {:id "broken" :kind :bash :status :running}
                              {:stop-fn #(throw (ex-info "cannot stop" {}))})
         (try (resources/shutdown!)
              (expect (nil? (resources/get-resource sid "external")))

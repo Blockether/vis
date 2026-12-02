@@ -65,7 +65,7 @@ function start(): RunningTurn {
     iteration: 1,
     form_index: 0,
     scope: 'python',
-    code: "shell('npm test')",
+    code: "await bash('npm test')",
   });
 }
 

@@ -2837,7 +2837,7 @@
    Keys: ↑/↓ line, PgUp/PgDn page, Home/End jump, mouse-wheel scroll, `r` refresh
    (when `:refresh-fn`), Enter/Esc close. Options:
    - :refresh-fn  thunk returning fresh lines — enables `r` refresh so a live
-                  buffer (e.g. background-shell logs) can be re-pulled in place.
+                  buffer (e.g. logs from a background Bash command) can be re-pulled in place.
    - :tail?       start pinned to the newest line and re-follow the bottom on
                   refresh (log-tail behaviour); scrolling up releases the pin.
    Returns nil after close."

@@ -119,11 +119,11 @@
           (expect (= "!echo hi-from-bang" (:user-request (first turns))))
           ;; One synthetic iteration and one canonical stdout carrying output plus status.
           (expect (= 1 (count turns)))
-          (expect (= :user-shell (:tag form)))
-          (expect (= "shell" (:vis/tool-name form)))
+          (expect (= :user-bash (:tag form)))
+          (expect (= "bash" (:vis/tool-name form)))
            (let [ctx (#'shell-fixture/py-ctx env)]
              (try (let [replay (ep/run-python-block ctx
-                                (str (:src form) "\nprint(result.out.strip())"))]
+                                (str (:src form) "\nprint(sh.out.strip())"))]
                     (expect (nil? (:error replay)) (pr-str replay))
                     (expect (= "hi-from-bang\n" (:stdout replay))))
                   (finally (ep/dispose-python-context! ctx))))
@@ -183,7 +183,7 @@
                 alias (re-find #"background-[a-f0-9]{8}" (:stdout form))
                 ctx (#'shell-fixture/py-ctx env)]
             (try (let [replay (ep/run-python-block ctx
-                                (str (:src form) "\nprint(sh.id)\nprint((await sh).out.strip())"))]
+                                (str (:src form) "\nprint(sh.id)\nwait(sh, timeout=30)\nprint(sh.out.strip())"))]
                    (expect (= :success (:status result)))
                    (expect (nil? (:error replay)) (pr-str replay))
                    (expect (= (str alias "\nquoted \"value\"\n") (:stdout replay))))

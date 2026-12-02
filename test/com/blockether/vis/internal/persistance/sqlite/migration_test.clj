@@ -6,7 +6,8 @@
             [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
             [lazytest.core :refer [defdescribe expect it]]
             [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs])
+            [next.jdbc.result-set :as rs]
+            [taoensso.nippy :as nippy])
   (:import [java.net URL URLClassLoader]
            [org.sqlite SQLiteDataSource]))
 
@@ -341,3 +342,28 @@
             (expect (= {:session_soul/runtime_id "python"}
                        (jdbc/execute-one! ds ["SELECT runtime_id FROM session_soul WHERE id = 'old'"]))))
           (finally (fs/delete-tree dir))))))
+
+(defdescribe
+  bash-rename-migration-test
+  (it "renames the old shell tool names in stored Activity payloads"
+      (let [dir (fs/create-temp-dir {:prefix "vis-migration-bash-"})
+            ds (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+            migrate! #(migration/migrate! ds ["db/sqlite/migration"])
+            old {:op "shell" :operation :_shell-logs :presenter :shell :tag :user-shell
+                 :args {"op" "shell" "command" "shell"} :note "shell"}
+            payload #(-> (jdbc/execute-one! ds ["SELECT payload FROM activity_invocation WHERE id = 'call'"]
+                                            {:builder-fn rs/as-unqualified-lower-maps})
+                         :payload
+                         nippy/thaw)]
+        (try (migrate!)
+             (with-open [conn (jdbc/get-connection ds)]
+               (jdbc/execute! conn ["PRAGMA foreign_keys = OFF"])
+               (jdbc/execute! conn [(str "INSERT INTO activity_invocation (history_id, id, sequence, state, visible, payload) "
+                                         "VALUES ('history', 'call', 1, 'done', 1, ?)")
+                                    (nippy/freeze old)])
+               (jdbc/execute! conn ["UPDATE vis_schema SET generation = 1 WHERE id = 1"]))
+             (migrate!)
+             (expect (= {:op "bash" :operation :_bash-logs :presenter :bash :tag :user-bash
+                         :args {"op" "bash" "command" "shell"} :note "shell"}
+                        (payload)))
+             (finally (fs/delete-tree dir))))))

@@ -633,8 +633,8 @@
         "post": {
           "request": "json",
           "response": "json",
-          "response_schema": "sdk_shell",
-          "request_schema": "sdk_shell_request",
+          "response_schema": "sdk_bash",
+          "request_schema": "sdk_bash_request",
           "extension": "background",
           "sdk_owner": true,
           "statuses": {
@@ -651,18 +651,18 @@
               "description": "The session is not available."
             },
             "200": {
-              "description": "The new shell handle and its state."
+              "description": "The new bash handle and its state."
             }
           },
           "tag": "mutation",
-          "summary": "Start a session shell",
-          "description": "Start a shell in the session and return its handle. The gateway checks the caller’s shell permissions and the requested writable paths.",
-          "section": "Shells"
+          "summary": "Start a bash process",
+          "description": "Start a bash process in the session and return its handle. The gateway checks the caller’s bash permissions and the requested writable paths.",
+          "section": "Bash"
         },
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "sdk_shells",
+          "response_schema": "sdk_bash_list",
           "extension": "background",
           "sdk_owner": true,
           "statuses": {
@@ -679,16 +679,16 @@
               "description": "The session is not available."
             },
             "200": {
-              "description": "The shell handles and their states."
+              "description": "The bash handles and their states."
             }
           },
           "tag": "observation",
-          "summary": "List session shells",
-          "description": "List the session shells owned by the calling SDK installation.",
-          "section": "Shells"
+          "summary": "List bash processes",
+          "description": "List the bash processes owned by the calling SDK installation.",
+          "section": "Bash"
         }
       },
-      "path": "/v1/sessions/:sid/shells"
+      "path": "/v1/sessions/:sid/bash"
     },
     {
       "audience": "sdk",
@@ -696,7 +696,7 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "sdk_shell",
+          "response_schema": "sdk_bash",
           "extension": "background",
           "sdk_owner": true,
           "parameters": [
@@ -717,23 +717,23 @@
             },
             "403": {
               "schema": "error_response",
-              "description": "The caller is not allowed to use this session or shell."
+              "description": "The caller is not allowed to use this session or bash process."
             },
             "404": {
               "schema": "error_response",
-              "description": "The session or shell is not available."
+              "description": "The session or bash process is not available."
             },
             "200": {
-              "description": "The latest shell state."
+              "description": "The latest bash state."
             }
           },
           "tag": "observation",
-          "summary": "Read shell state",
-          "description": "Read a shell by Task ID or name. To wait for the shell to finish, set `wait_ms`; the wait does not stop the shell.",
-          "section": "Shells"
+          "summary": "Read bash state",
+          "description": "Read a bash process by Task ID or name. To wait for the bash process to finish, set `wait_ms`; the wait does not stop the bash process.",
+          "section": "Bash"
         }
       },
-      "path": "/v1/sessions/:sid/shells/:shell-id"
+      "path": "/v1/sessions/:sid/bash/:bash-id"
     },
     {
       "audience": "sdk",
@@ -741,7 +741,7 @@
         "get": {
           "request": "none",
           "response": "json",
-          "response_schema": "shell_log_page",
+          "response_schema": "bash_log_page",
           "extension": "background",
           "sdk_owner": true,
           "parameters": [
@@ -778,23 +778,23 @@
             },
             "403": {
               "schema": "error_response",
-              "description": "The caller is not allowed to use this session or shell."
+              "description": "The caller is not allowed to use this session or bash process."
             },
             "404": {
               "schema": "error_response",
-              "description": "The session or shell is not available."
+              "description": "The session or bash process is not available."
             },
             "200": {
               "description": "One page of log text and offsets."
             }
           },
           "tag": "observation",
-          "summary": "Read a shell log",
-          "description": "Read part of a live or finished shell’s log. Read from `next_offset` to continue, or omit `start` to read the tail.",
-          "section": "Shells"
+          "summary": "Read a bash log",
+          "description": "Read part of a live or finished bash process’s log. Read from `next_offset` to continue, or omit `start` to read the tail.",
+          "section": "Bash"
         }
       },
-      "path": "/v1/sessions/:sid/shells/:shell-id/log"
+      "path": "/v1/sessions/:sid/bash/:bash-id/log"
     },
     {
       "audience": "sdk",
@@ -802,8 +802,8 @@
         "post": {
           "request": "json",
           "response": "json",
-          "response_schema": "sdk_shell_io",
-          "request_schema": "sdk_shell_input",
+          "response_schema": "sdk_bash_io",
+          "request_schema": "sdk_bash_input",
           "extension": "background",
           "sdk_owner": true,
           "statuses": {
@@ -813,23 +813,23 @@
             },
             "403": {
               "schema": "error_response",
-              "description": "The caller is not allowed to use this session or shell."
+              "description": "The caller is not allowed to use this session or bash process."
             },
             "404": {
               "schema": "error_response",
-              "description": "The session or shell is not available."
+              "description": "The session or bash process is not available."
             },
             "200": {
               "description": "The result of the input write."
             }
           },
           "tag": "mutation",
-          "summary": "Send input to a shell",
-          "description": "Send text to the input of an owned shell.",
-          "section": "Shells"
+          "summary": "Send input to a bash process",
+          "description": "Send text to the input of an owned bash process.",
+          "section": "Bash"
         }
       },
-      "path": "/v1/sessions/:sid/shells/:shell-id/input"
+      "path": "/v1/sessions/:sid/bash/:bash-id/input"
     },
     {
       "audience": "sdk",
@@ -837,7 +837,7 @@
         "post": {
           "request": "json",
           "response": "json",
-          "response_schema": "sdk_shell",
+          "response_schema": "sdk_bash",
           "request_schema": "empty_object",
           "extension": "background",
           "sdk_owner": true,
@@ -848,23 +848,23 @@
             },
             "403": {
               "schema": "error_response",
-              "description": "The caller is not allowed to use this session or shell."
+              "description": "The caller is not allowed to use this session or bash process."
             },
             "404": {
               "schema": "error_response",
-              "description": "The session or shell is not available."
+              "description": "The session or bash process is not available."
             },
             "200": {
-              "description": "The shell state after the cancellation request."
+              "description": "The bash state after the cancellation request."
             }
           },
           "tag": "mutation",
-          "summary": "Stop a session shell",
-          "description": "Request cancellation of the shell and read its state.",
-          "section": "Shells"
+          "summary": "Stop a bash process",
+          "description": "Request cancellation of the bash process and read its state.",
+          "section": "Bash"
         }
       },
-      "path": "/v1/sessions/:sid/shells/:shell-id/stop"
+      "path": "/v1/sessions/:sid/bash/:bash-id/stop"
     },
     {
       "audience": "sdk",
@@ -5667,7 +5667,7 @@
           "response_schema": "session_resources",
           "tag": "observation",
           "summary": "List session resources",
-          "description": "List live resources managed by the gateway for this session, such as background shells, managed REPLs, and MCP connections. The entries indicate whether each resource can stop or provide logs.",
+          "description": "List live resources managed by the gateway for this session, such as background bash processes, managed REPLs, and MCP connections. The entries indicate whether each resource can stop or provide logs.",
           "section": "Resources",
           "statuses": {
             "200": {
@@ -8936,8 +8936,8 @@
       "description": "The Git state and the branches of the workspace of a session."
     },
     {
-      "name": "Shells",
-      "description": "Shell processes that a session starts."
+      "name": "Bash",
+      "description": "Bash processes that a session starts."
     },
     {
       "name": "Resources",
@@ -9057,7 +9057,7 @@
     "pid": "The project id.",
     "provider-id": "The provider id.",
     "run-id": "The automation run id.",
-    "shell-id": "The shell id.",
+    "bash-id": "The bash process id.",
     "sid": "The session id.",
     "subscription-id": "The event subscription id.",
     "task-id": "The task id.",
@@ -9440,7 +9440,7 @@
         }
       ]
     },
-    "sdk_shell_request": {
+    "sdk_bash_request": {
       "type": "object",
       "properties": {
         "command": {
@@ -9496,7 +9496,7 @@
         "id": {
           "type": ["string", "null"],
           "minLength": 1,
-          "description": "The name used to attach to this shell in the same session."
+          "description": "The name used to attach to this bash process in the same session."
         },
         "allow_read_write": {
           "type": "array",
@@ -9521,7 +9521,7 @@
       ],
       "additionalProperties": false
     },
-    "sdk_shell": {
+    "sdk_bash": {
       "type": "object",
       "properties": {
         "id": {
@@ -9572,22 +9572,22 @@
         "status"
       ]
     },
-    "sdk_shells": {
+    "sdk_bash_list": {
       "type": "object",
       "properties": {
-        "shells": {
+        "bash": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/sdk_shell"
+            "$ref": "#/$defs/sdk_bash"
           }
         }
       },
       "required": [
-        "shells"
+        "bash"
       ],
       "additionalProperties": false
     },
-    "sdk_shell_io": {
+    "sdk_bash_io": {
       "type": "object",
       "properties": {
         "id": {
@@ -9605,7 +9605,7 @@
         "id"
       ]
     },
-      "shell_log_page": {
+      "bash_log_page": {
         "type": "object",
         "properties": {
           "id": {
@@ -9647,7 +9647,7 @@
           "is_eof"
         ]
       },
-    "sdk_shell_input": {
+    "sdk_bash_input": {
       "type": "object",
       "properties": {
         "text": {
@@ -12723,12 +12723,12 @@
       ]
     },
     "error_response": {
-      "x-vis-shell-argument-errors": {
-        "shell-cwd-outside-roots": "Shell cwd is outside the allowed filesystem roots.",
-        "shell-cwd-not-found": "Shell cwd does not exist.",
-        "shell-cwd-not-directory": "Shell cwd is not a directory.",
-        "shell-env-invalid-name": "Shell env requires valid environment variable names.",
-        "shell-env-blocked-name": "Shell env cannot set a variable that runs code before the process jail."
+      "x-vis-bash-argument-errors": {
+        "bash-cwd-outside-roots": "Bash cwd is outside the allowed filesystem roots.",
+        "bash-cwd-not-found": "Bash cwd does not exist.",
+        "bash-cwd-not-directory": "Bash cwd is not a directory.",
+        "bash-env-invalid-name": "Bash env requires valid environment variable names.",
+        "bash-env-blocked-name": "Bash env cannot set a variable that runs code before the process jail."
       },
       "type": "object",
       "properties": {

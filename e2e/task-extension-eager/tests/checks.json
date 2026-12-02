@@ -7,7 +7,7 @@
     "task_probe.started"
   ],
   "forbid_tools": [
-    "shell"
+    "bash"
   ],
   "want_json_files": {
     ".vis/calls/tasks.jsonl": [

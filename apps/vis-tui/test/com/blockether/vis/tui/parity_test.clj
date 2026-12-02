@@ -183,7 +183,7 @@
                    (expect (= raw (:code form))))))
              (it "a display field the result frame authors itself still wins"
                  (let [invocation
-                       "await shell({\"command\": \"ls\"})"
+                       "await bash(\"ls\")"
 
                        tracker
                        (progress/make-progress-tracker)]

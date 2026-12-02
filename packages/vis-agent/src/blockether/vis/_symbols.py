@@ -2017,8 +2017,8 @@ class Grant:
 
     A toolchain often lives outside the workspace: a JDK, a package cache or a
     launcher. Declare each path once. The host checks every grant at registration.
-    It adds the grant only to the `jailed_shell` children of this extension. The
-    model's shell never receives it, and the jail deny rules still win.
+    It adds the grant only to the children that this extension starts with `Bash(..., is_jailed=True)`. The
+    model's `bash` tool never receives it, and the jail deny rules still win.
 
     Args:
         path: Absolute path, or a path that starts with `~`.

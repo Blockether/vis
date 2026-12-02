@@ -644,19 +644,19 @@
 (defdescribe
   turn-progress-event-chunk-test
   ;; A coarse `turn.progress` wire event (provider wait, response parse, nested
-  ;; shell/tool call) projects back to the phase the live spinner reads, so an
+  ;; Bash call) projects back to the phase the live spinner reads, so an
   ;; ATTACHED tab shows "Vis is running: …" like a locally-run turn.
   (let [g->c @#'chat/gateway-event->chunk]
     (it "a nested tool progress event keeps the precise live label"
         (expect
-          (= {:phase :tool-start :iteration 2 :tool-event {:op "shell" :label "clojure -M:test"}}
+          (= {:phase :tool-start :iteration 2 :tool-event {:op "bash" :label "clojure -M:test"}}
              (g->c {"type" "turn.progress"
                     "progress" "tool"
-                    "op" "shell"
+                    "op" "bash"
                     "label" "clojure -M:test"
                     "iteration" 2}))))
     ;; A private tool names its wait in `phrase`. Without it the spinner read
-    ;; "running: tool sleep-70", and a long shell wait looked stuck.
+    ;; "running: tool sleep-70", and a long command wait looked stuck.
     (it "a nested tool progress event keeps the tool's own phrase"
         (expect (= {:phase :tool-start
                     :iteration 72
@@ -667,12 +667,13 @@
                           "label" "sleep-70"
                           "phrase" "waiting up to 320s for: sleep 280"
                           "iteration" 72}))))
-    (it "a shell-run progress event projects to :shell-run with its command"
-        (expect (= {:phase :shell-run :iteration 1 :cmd "clojure -M:test"}
-                   (g->c {"type" "turn.progress"
-                          "progress" "shell-run"
-                          "cmd" "clojure -M:test"
-                          "iteration" 1}))))
+    (it "Bash progress events keep the phase and command"
+        (doseq [phase [:bash-run :bash-bg]]
+          (expect (= {:phase phase :iteration 1 :cmd "clojure -M:test"}
+                     (g->c {"type" "turn.progress"
+                            "progress" (name phase)
+                            "cmd" "clojure -M:test"
+                            "iteration" 1})))))
     (it "a recording transcription event projects to the live transcription phase"
         (expect
           (= {:phase :attachment-transcription :iteration 1}
@@ -1383,7 +1384,7 @@
               [{"id" "it-1" "position" 1 "forms" [{"tag" "user-slash" "src" "/reload"}]}]
 
               bang
-              [{"id" "it-1" "position" 1 "forms" [{"tag" "user-shell" "src" "ls"}]}]]
+              [{"id" "it-1" "position" 1 "forms" [{"tag" "user-bash" "src" "ls"}]}]]
 
           (expect (chat/slash-turn-rows? slash))
           (expect (= [] (chat/iteration-rows->trace slash false)))

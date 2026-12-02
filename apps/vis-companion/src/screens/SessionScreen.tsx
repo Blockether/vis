@@ -632,9 +632,9 @@ function runningTurnPhase(
   if (watching)
     return `${agentName} is showing ${compactLabel(watching, 'a live view')} — live ${suffix}`;
   switch (progress?.kind) {
-    case 'shell-run':
+    case 'bash-run':
       return `${agentName} is running: ${compactLabel(progress.command ?? '', '…')}`;
-    case 'shell-bg':
+    case 'bash-bg':
       return `${agentName} is starting: ${compactLabel(progress.command ?? '', '…')}`;
     case 'slash':
       return `${agentName} is running: ${compactLabel(progress.command ?? '', 'command')}`;

@@ -88,7 +88,7 @@
 
         shell?
         (boolean (some (fn [ext]
-                         (some #(and (= 'shell (:ext.symbol/symbol %))
+                         (some #(and (= 'bash (:ext.symbol/symbol %))
                                      (extension/symbol-active? % nil))
                                (extension/ext-symbols ext)))
                        (or active-extensions [])))]

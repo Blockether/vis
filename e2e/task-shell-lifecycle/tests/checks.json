@@ -1,12 +1,12 @@
 {
   "want_answer": [
-    "shell-task-ok"
+    "bash-task-ok"
   ],
   "verify": "verify.py",
   "want_tools": [
-    "shell"
+    "bash"
   ],
   "forbid_tools": [
-    "_shell-stop"
+    "_bash-stop"
   ]
 }

@@ -72,7 +72,7 @@ import json
 import time
 from concurrent.futures import wait
 
-from blockether.vis import Shell, View, ui
+from blockether.vis import Bash, View, ui
 
 TONES = {"": "running", "success": "ok", "skipped": "idle"}  # anything else is an error
 
@@ -80,7 +80,7 @@ TONES = {"": "running", "success": "ok", "skipped": "idle"}  # anything else is 
 def poll(run_id):
     if type(run_id) is not int or run_id <= 0:
         raise ValueError("Choose a positive integer run ID")
-    result = Shell(f"gh run view {run_id} --json jobs,status,conclusion,url", timeout=60).wait()
+    result = Bash(f"gh run view {run_id} --json jobs,status,conclusion,url", timeout=60).wait()
     if result.exit != 0:
         raise RuntimeError("Could not read the GitHub Actions run")
     return json.loads(result.out)
@@ -139,7 +139,7 @@ progress without a `total`, because `total=0` is invalid. When jobs show, set bo
 To watch several builds that are **already selected**, use one synchronous tool and one live view.
 The coordinator below runs at most two read-only requests at one time, and it keeps the last
 observation of each build. It does not start deployments, schedule dependencies, or cancel remote
-jobs. The model needs no general shell access.
+jobs. The model does not need the `bash` tool.
 
 Supply a domain adapter `read_once(build, *, deadline, stop)` that returns `"running"`,
 `"succeeded"`, or `"failed"` for that exact environment and build ID. The adapter is the code of

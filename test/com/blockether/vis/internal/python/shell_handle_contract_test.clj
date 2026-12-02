@@ -35,7 +35,7 @@
     "        opts = {'command': command, **opts}\n"
     "    return shell_tool_result(backend.door.shell(opts), backend.door.shell_task, is_tool=False)\n"
     "def tool_shell(*args, **kwargs):\n"
-    "    return vis.tools.call('shell', args, kwargs)\n"
+    "    return vis.tools.call('bash', args, kwargs)\n"
     "def sdk() -> str:\n"
     "    \"Run each case through the trusted shell door.\"\n"
     "    return json.dumps([drive(trusted_shell, case, tool_shell) for case in TABLE[\"cases\"]])\n"

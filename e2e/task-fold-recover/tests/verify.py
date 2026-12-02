@@ -1,4 +1,4 @@
-"""Check recovery of the same ShellTask after folding its launch block."""
+"""Check recovery of the same Bash handle after folding its launch block."""
 
 import re
 
@@ -7,21 +7,21 @@ from blockether.vis.evals.task_forms import TaskFlow, observations
 
 COMMAND = "python3 fold_probe.py"
 FINAL = "fold-result-7351"
-# `shell(op="attach", id=...)` returns the same handle; it is not a launch.
+# `bash(op="attach", id=...)` returns the same handle; it is not a launch.
 ATTACH = re.compile(r'"op"\W*"attach"')
 
 
 def verify(evidence):
-    attempts = tasks(evidence.host_evidence, "shell")
+    attempts = tasks(evidence.host_evidence, "bash")
     if len(attempts) != 1:
-        return ["expected one shell Task"]
+        return ["expected one Bash task"]
     start, end = attempts[0]
     identity = re.compile(rf"\b{re.escape(start['id'])}(?:\s|$)")
     if end.get("state") != "done":
-        return ["the original shell Task did not finish"]
+        return ["the original Bash task did not finish"]
     rows = [
         row
-        for row in evidence.host_evidence.get("shells", ())
+        for row in evidence.host_evidence.get("bash", ())
         if row["command"] == COMMAND
     ]
     if (
@@ -34,11 +34,11 @@ def verify(evidence):
         ]
     launches = [
         call
-        for call in evidence.trajectory.function_calls(operation="shell")
+        for call in evidence.trajectory.function_calls(operation="bash")
         if not call.row.children and not ATTACH.search(call.arguments or "")
     ]
     if len(launches) != 1 or launches[0].state != "succeeded":
-        return ["expected one shell launch"]
+        return ["expected one Bash launch"]
     launched = named = False
     flow = TaskFlow()
     for block in evidence.trajectory.tool_calls:
@@ -58,7 +58,7 @@ def verify(evidence):
                 start = index + 1 if start is None else start
                 named = True
                 break
-        if start is None or not flow.recovered_await:
+        if start is None or not flow.recovered_wait:
             continue
         if any(
             type(row.get("exit")) is int

@@ -47,11 +47,11 @@ The test suites do so to keep their logs in `target/`.
 | Fatal-error report of a Python JVM worker | `pyext-<worker-id>/jvm-crash-<PID>.log` | Text |
 | Heap dump of a Python JVM worker, when enabled | `pyext-<worker-id>/jvm-heap.hprof` | JVM heap dump |
 | Managed Clojure nREPL output | `vis-nrepl-<project>-<id>.log` | Text |
-| Shell output of the standalone Python SDK | `outside/shell-<id>.log` | Text |
+| Bash output of the standalone Python SDK | `outside/shell-<id>.log` | Text |
 | Gateway hang evidence | `gateway-hang-<id>/report.json` | JSON |
 | JVM performance recording | `vis-<client-or-gateway>-<PID>-<UTC-start>.jfr` | Java Flight Recorder |
 
-A shell result gives its exact `log_path`. The path stays the same after midnight and after a
+A Bash result gives its exact `log_path`. The path stays the same after midnight and after a
 gateway restart. A hang warning gives the path of its report. The start timestamp in the name of a
 process log, such as `20260914T153000Z`, identifies the run.
 
@@ -206,10 +206,10 @@ or timed out. When the JVM has accepted a dump, a stop of the helper does not ca
 - **JFR recordings.** The start of a recording keeps the six newest existing recordings across all
   dates, so the new recording can be a seventh file. Enable recording with `VIS_JFR=1` or `--jfr`.
   It dumps on exit, with a limit of 128 MiB for a client and 256 MiB for a gateway.
-- **Shell logs.** When you delete a session, Vis also deletes its shell logs across all dates.
+- **Bash logs.** When you delete a session, Vis also deletes its Bash logs across all dates.
 
-The standalone Python SDK cleans its own shell logs with the same 14-day limit. It does so after
-the first shell command starts, and each hour while that Python process runs. By default, these
+The standalone Python SDK cleans its own Bash logs with the same 14-day limit. It does so after
+the first Bash command starts, and each hour while that Python process runs. By default, these
 logs share `~/.vis/logs/`. `VIS_OUTSIDE_HOME` moves them to
 `<VIS_OUTSIDE_HOME>/logs/YYYY-MM-DD/outside/`, with the same cleanup.
 

@@ -1,6 +1,6 @@
 # Python sandbox
 
-Vis runs the tool calls and calculations of the agent in a CPython sandbox, and starts its shell
+Vis runs the tool calls and calculations of the agent in a CPython sandbox, and starts its Bash
 commands from there. The sandbox is separate from the Python environment of your project, so a
 package in one is not always available in the other. This page explains which environment to use,
 how to install packages with `pip`, and what the sandbox can access.
@@ -27,7 +27,7 @@ To limit what the commands of the agent can reach, turn on the [process jail](ja
 ## Running Python
 
 Each session has its own Python state. The sandbox and the trusted Python extensions use separate
-namespaces. Tools such as `grep`, `ls`, and `shell` are Python functions. `apropos` and `doc` show
+namespaces. Tools such as `grep`, `ls`, and `bash` are Python functions. `apropos` and `doc` show
 the available functions.
 
 ### Unbalanced quotes and brackets
@@ -166,7 +166,7 @@ arguments and result fields, see [Find and read sessions](extension-api.md#find-
 ## Host Tasks
 
 A Task-enabled call starts host work when you call it. Save the Task and await it for the
-result. You can read the result again from the same Task. Other sandbox verbs can give a
+result. For a Bash handle, use [Bash results](#bash-results) instead. You can read the result again from the same Task. Other sandbox verbs can give a
 value without a Task. See `doc(name)` for each call.
 
 Host Tasks belong to the session. They can continue after a block or turn ends. Ordinary
@@ -174,11 +174,11 @@ Python coroutines stay in their block. Use `asyncio.all_tasks()` in any block, e
 fold. It lists running host Tasks, host Tasks with unread results, and current Python Tasks.
 
 Use `done()` to check a Task without reading the result. Use `result()` or `exception()` only
-after the Task ends. Read the shell fields or call `child.record()` on a subagent Task to get
-its current state without waiting for the result.
+after the Task ends. Call `child.record()` on a subagent Task to get its current state
+without waiting for the result.
 
 A Task notice shows an ID such as `t3`, not a Python variable. To find a Task you did not save,
-look for the ID at the start of its default name:
+look for the ID at the start of its default name. This example recovers a subagent Task:
 
 ```python
 [t] = [t for t in asyncio.all_tasks() if t.get_name().split(" ", 1)[0] == "t3"]
@@ -188,7 +188,7 @@ result = await t
 If you rename a Task, keep its handle or look for the new name.
 
 Use `task.cancel()` to request cancellation. Then await the Task for its result or
-`asyncio.CancelledError`. You can also request cancellation from **Background**.
+`asyncio.CancelledError`. For Bash, use `wait` with a timeout. You can also request cancellation from **Background**.
 
 **Stop** for the active turn interrupts the block and requests cancellation for owned Tasks
 that it awaits for results. It does not cancel Tasks in the background or Tasks that it only
@@ -222,35 +222,35 @@ requesting cancellation.
 cancellation. `asyncio.create_task(task)` returns the same Task. You can also use host Tasks
 with `asyncio.gather`, `asyncio.as_completed`, and `asyncio.TaskGroup`.
 
-### Shell results
+### Bash results
 
-Use `run` when you only need the exit code and output:
+`bash` starts a command and returns its handle at once by default. Set `wait` in seconds to
+wait for the command to exit before you get the handle. The command keeps running if the wait
+ends first. `sh.exit` is `None` while the command runs.
 
 ```python
-result = run("git status --short")
-print(result.exit, result.out)
+sh = await bash("git status --short", wait=10)
+print(sh.exit, sh.out)
 ```
 
-To keep a live handle, use `sh = await shell(cmd)`. Then use `await sh` to read the final result.
-To wait up to a limit without stopping the program, use `wait`. Use `sh.snapshot()` to read the
-process state, even while the process runs:
+A Bash handle is not awaitable. To wait for a handle that you already have, use
+`wait(sh, timeout=seconds)`. You must give a timeout. The wait does not stop the command.
 
 ```python
-sh = await shell("python -m pytest")
+sh = await bash("python -m pytest")
 done, pending = wait(sh, timeout=2)
 snapshot = sh.snapshot()
-print(snapshot.status, snapshot.out)
+print(sh in pending, snapshot.status, snapshot.out)
 ```
 
-Fields on `sh` give the start result until the Task receives the final result. They do not
-ask the host for an update. Each result is a fixed dictionary. For more output, use `sh.logs()`.
-See `doc("shell")` for the process controls.
+Use `sh.snapshot()` to get the current state without waiting. Live reads do not give `timed_out`
+or `timeout_secs`. Use `sh.logs(-50)` to read the last 50 lines. Use `sh.cancel()` to stop the
+command. Use `doc("bash")` for all process controls.
 
-Live reads do not give `timed_out` or `timeout_secs`. Check `sh in pending` to see if the wait
-ended before the process. On Linux, `snapshot.waiting_for_input` is true if you started the process
-with `stdin="tty"` and a process in its tree is waiting for input from its terminal. On macOS,
-the field is false. Vis can give a `snapshot.note` if the current output is empty. The process tree
-must also use less than one second of CPU time over at least 30 seconds.
+On Linux, `snapshot.waiting_for_input` shows if a process waits for terminal input when you
+start the command with `stdin="tty"`. On macOS, the field is false. Vis only gives a
+`snapshot.note` when there is no output. The process tree must also use less than one second
+of CPU time over at least 30 seconds.
 
 ## What the sandbox may do
 
@@ -262,13 +262,13 @@ imported libraries.
 | Capability | Policy with the jail enabled |
 | --- | --- |
 | Filesystem IO | Confined to the allowed workspace roots |
-| Start of a process (`subprocess`, `os.system`, `os.popen`) | Refused. Use `shell(...)`, which applies the process policy |
+| Start of a process (`subprocess`, `os.system`, `os.popen`) | Refused. Use `bash(...)`, which applies the process policy |
 | `ctypes` and foreign libraries | Refused |
 | HTTP clients | Sent through the gateway policy and the network filters |
 | Raw sockets | Guarded at the socket level |
 | Threads | Limited for each process. At the limit, a new thread raises `RuntimeError`. Also without the jail |
 | Wall-clock time | Each block has a timeout, which does not apply while a live view is open. Also without the jail |
-| Open files and sockets | Limited by `VIS_PY_MAX_OPEN_FILES`. A full table stops `shell` from starting processes. Also without the jail |
+| Open files and sockets | Limited by `VIS_PY_MAX_OPEN_FILES`. A full table stops `bash` from starting processes. Also without the jail |
 
 Host functions always apply their own permission checks, with or without the jail. To turn the jail
 on and to read the complete policy, go to [Process jail and network policy](jail.md).

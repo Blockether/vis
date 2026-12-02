@@ -788,15 +788,15 @@
   (it "a nested tool-start ships an ephemeral progress event with its precise label"
       (let [[type store? payload]
             (#'state/chunk->event
-             {:phase :tool-start :iteration 2 :tool-event {:op :shell :label "clojure -M:test"}})]
+             {:phase :tool-start :iteration 2 :tool-event {:op :bash :label "clojure -M:test"}})]
         (expect (= "turn.progress" type))
         (expect (false? store?))
-        (expect (= {:progress "tool" :iteration 2 :op "shell" :label "clojure -M:test"} payload))))
-  (it "provider-call and shell-run project to ephemeral progress events"
+        (expect (= {:progress "tool" :iteration 2 :op "bash" :label "clojure -M:test"} payload))))
+  (it "provider-call and bash-run project to ephemeral progress events"
       (expect (= ["turn.progress" false {:progress "provider-call" :iteration 1}]
                  (#'state/chunk->event {:phase :provider-call :iteration 1})))
-      (expect (= ["turn.progress" false {:progress "shell-run" :iteration 1 :cmd "clojure -M:test"}]
-                 (#'state/chunk->event {:phase :shell-run :iteration 1 :cmd "clojure -M:test"}))))
+      (expect (= ["turn.progress" false {:progress "bash-run" :iteration 1 :cmd "clojure -M:test"}]
+                 (#'state/chunk->event {:phase :bash-run :iteration 1 :cmd "clojure -M:test"}))))
   ;; Regression, issue #120: the progress ticker never said WHY a provider request
   ;; was being made, so an attached client could not tell a tool-result
   ;; continuation from the human's own submit.
@@ -8454,7 +8454,7 @@
              :turn-order ["t1"]
              :turns {"t1" {:turn_id "t1" :status "running" :role "assistant"}}})
           (register! sid
-                     {:id "sh-1" :kind :shell}
+                     {:id "sh-1" :kind :bash}
                      {:stop-fn #(swap! stopped conj sid) :alive-fn (constantly true)}))
         (let [rows (into {} (for [sid [child leader]]
                               [sid (:row (task/start-manual! sid {:kind :mcp :name "linear.list_issues"} (fn [_] nil)))]))]

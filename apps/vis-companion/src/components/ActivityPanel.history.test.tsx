@@ -245,7 +245,7 @@ it('reads grouped invocations through tail failures and cancellations', async ()
       {
         ...result.rows[0],
         id: `group-${after}`,
-        operation: `shell-${after}`,
+        operation: `bash-${after}`,
         presentation: undefined,
         state: after === 128 ? 'failed' : 'succeeded',
         children: result.rows,

@@ -18,7 +18,7 @@ def test_extension_declaration_keeps_callback_arguments_and_wire_records():
     extension.tool(greet)
     extension.provider("example", "Example")(lambda: None)
     extension.slash("greet")(greet)
-    extension.hook(op="shell", when="before")(lambda event: None)
+    extension.hook(op="bash", when="before")(lambda event: None)
     extension.network_filter(lambda request: request)
     wire = extension.to_declaration()
     assert wire["symbols"][0]["marker"] == "symbol"
@@ -30,7 +30,7 @@ def test_extension_declaration_keeps_callback_arguments_and_wire_records():
     assert wire["providers"][0]["marker"] == "provider"
     assert wire["slash_commands"][0]["marker"] == "slash"
     assert wire["slash_commands"][0]["saveable"] is False
-    assert wire["op_hooks"][0]["ops"] == ["shell"]
+    assert wire["op_hooks"][0]["ops"] == ["bash"]
     assert wire["network_filters"][0]["marker"] == "network_filter"
 
 
@@ -245,9 +245,9 @@ def test_presentation_sections_are_typed_immutable_and_portable():
 @pytest.mark.parametrize(
     "ops, phase",
     [
-        (["fs_access", "shell"], "before"),
+        (["fs_access", "bash"], "before"),
         (["fs_access"], "after"),
-        (["shell"], "during"),
+        (["bash"], "during"),
     ],
 )
 def test_gate_declarations_reject_invalid_execution_semantics(ops, phase):

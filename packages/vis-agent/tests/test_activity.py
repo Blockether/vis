@@ -35,7 +35,7 @@ def test_symbol_declares_activity_without_changing_execution():
     }
     assert spec["fn"]() == 7
     with pytest.raises(FrozenInstanceError):
-        activity.presenter = "shell"
+        activity.presenter = "bash"
     with pytest.raises(ValueError):
         vis.Activity(presenter="custom-html")
     with pytest.raises(TypeError):

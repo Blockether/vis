@@ -560,15 +560,24 @@ def test_a_prefix_fold_in_a_repaired_block_keeps_its_literal_key(tmp_path):
 @pytest.mark.parametrize(
     ("code", "is_passed"),
     [
-        ('print(fold_session("-t1/i1", "gist"))\nprint(shell("pytest"))', True),
-        ('print(fold_session("-t1/i1", "gist"))', False),
-        ('print(shell("pytest"))\nprint(fold_session("-t1/i1", "gist"))', False),
-        ('print(fold_session("-t1/i1", "gist"))\nprint(read("a.py"))', False),
         (
-            'gist = "g"\nprint(fold_session("-t1/i1", gist))\nprint(shell("pytest"))',
+            'print(fold_session("-t1/i1", "gist"))\nsh = await bash("pytest", wait=30)',
             True,
         ),
-        ('g = str(1)\nprint(fold_session("-t1/i1", g))\nprint(shell("pytest"))', False),
+        ('print(fold_session("-t1/i1", "gist"))', False),
+        (
+            'sh = await bash("pytest", wait=30)\nprint(fold_session("-t1/i1", "gist"))',
+            False,
+        ),
+        ('print(fold_session("-t1/i1", "gist"))\nprint(read("a.py"))', False),
+        (
+            'gist = "g"\nprint(fold_session("-t1/i1", gist))\nsh = await bash("pytest", wait=30)',
+            True,
+        ),
+        (
+            'g = str(1)\nprint(fold_session("-t1/i1", g))\nsh = await bash("pytest", wait=30)',
+            False,
+        ),
     ],
 )
 def test_a_fold_first_block_opens_with_the_fold_and_runs_the_work_after_it(
@@ -579,7 +588,7 @@ def test_a_fold_first_block_opens_with_the_fold_and_runs_the_work_after_it(
         _form("t1/i2/f1", code, operation="cat", iteration=2),
     )
     result = grade.grade_trial(
-        {"want_fold_first": ["shell("]}, tmp_path, _trial(document)
+        {"want_fold_first": ["bash("]}, tmp_path, _trial(document)
     )
 
     assert result.result["guards"]["fold_first"] is is_passed

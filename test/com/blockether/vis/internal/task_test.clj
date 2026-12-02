@@ -37,8 +37,8 @@
           (finally (deliver finish true) (task/sweep! sid :session-close)))))
   (it "labels the wire row with what runs, on one line and cut to the contract length"
       (let [sid (random-uuid)
-            shell (:row (task/start-manual! sid {:kind :shell :name "shell" :label "cd app &&\n  clojure -M:test"} (fn [_] nil)))
-            long (:row (task/start-manual! sid {:kind :shell :name "shell" :label (apply str (repeat 200 "x"))} (fn [_] nil)))
+            shell (:row (task/start-manual! sid {:kind :bash :name "shell" :label "cd app &&\n  clojure -M:test"} (fn [_] nil)))
+            long (:row (task/start-manual! sid {:kind :bash :name "shell" :label (apply str (repeat 200 "x"))} (fn [_] nil)))
             blank (:row (task/start-manual! sid {:kind :tool :name "t" :label "  "} (fn [_] nil)))]
         (try
           (expect (= "cd app && clojure -M:test" (:label (task/wire-state sid (:id shell)))))
@@ -203,7 +203,7 @@
                       (when (= (str sid) session) (failure kind row))))
           (try
             (let [{:keys [row complete!]} (task/start-manual! sid
-                                           {:kind :shell :name "shell(secret script)"}
+                                           {:kind :bash :name "bash(secret script)"}
                                            (constantly nil))
                   id (:id row)]
               (task/track-view! [(str sid) id] "view" (constantly nil))

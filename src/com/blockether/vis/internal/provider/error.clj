@@ -325,7 +325,7 @@
 (defn fd-exhaustion-error?
   "True when the REAL cause is THIS process running out of file descriptors
    (EMFILE) — `Too many open files` / `error=24`. Descriptors are process-wide:
-   a sandbox block holding hundreds of files or sockets, or a burst of `shell`
+   a sandbox block holding hundreds of files or sockets, or a burst of `bash`
    children, exhausts the SHARED table and starves the provider auth sockets,
    git, and cancel — surfacing here as a misleading provider failure
    (vis session 7d3f9026). Scans the message + body + any nested cause text so
@@ -663,7 +663,7 @@
            "provider auth token could not be refreshed and the call surfaced as a "
            "provider failure. This is NOT a provider outage. Usual cause: something "
            "HOLDING many files or sockets open at once — a sandbox block keeping "
-           "handles in a list, or a burst of `shell` children. CPython hands a "
+           "handles in a list, or a burst of `bash` children. CPython hands a "
            "descriptor back as soon as the handle is dropped, so what exhausts the "
            "shared table is what is still held, not what was read and let go.")
       (python-worker-error? err)

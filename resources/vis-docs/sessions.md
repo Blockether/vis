@@ -194,7 +194,7 @@ A session that starts in a group opens at the top of that group.
 
 ## Change the directory of a session
 
-Shell commands, file tools, and search start in the one directory of the session. To see that
+Bash commands, file tools, and search start in the one directory of the session. To see that
 directory, send `/cd`. To move the session, send `/cd` with a path:
 
 ```text
@@ -209,9 +209,9 @@ that directory, the session leaves its project and its group.
 
 ## Keep temporary files separate
 
-Each session has a scratch directory in the Vis state directory. Shell commands and sandbox Python get its path in `TMPDIR` and `VIS_SESSION_TMPDIR`. An extension can read these variables with `context.call_env()` and pass them to a process it starts. For Java, pass `-Djava.io.tmpdir` with that path.
+Each session has a scratch directory in the Vis state directory. Bash commands and sandbox Python get its path in `TMPDIR` and `VIS_SESSION_TMPDIR`. An extension can read these variables with `context.call_env()` and pass them to a process it starts. For Java, pass `-Djava.io.tmpdir` with that path.
 
-Move files that you want to keep into your project. Vis removes scratch files when you delete the session and its managed processes stop. A cleanup check also removes scratch when the session had no turn in the past 7 days and nothing claims it. Open environments, managed shells and managed REPLs hold claims. Detached processes that Vis does not track do not hold claims.
+Move files that you want to keep into your project. Vis removes scratch files when you delete the session and its managed processes stop. A cleanup check also removes scratch when the session had no turn in the past 7 days and nothing claims it. Open environments, managed Bash processes, and managed REPLs hold claims. Detached processes that Vis does not track do not hold claims.
 
 Vis warns the agent when the directory exceeds 10 GiB. The warning does not remove files.
 
@@ -249,7 +249,7 @@ loads the older steps when you scroll near them. If the load fails, the app show
 
 ### Find and cancel a Task
 
-A Task is one operation, such as a shell command or a tool call. **Background** shows the running
+A Task is one operation, such as a Bash command or a tool call. **Background** shows the running
 Tasks of the open session. A Task that the agent does not wait for shows at once. A call that the
 agent waits for shows after 3 seconds. The subagents show in the agent team, not in **Background**.
 
@@ -268,7 +268,7 @@ you first. Confirm with **Enter**, or press **Esc** to keep them.
 
 **stopping…** means that the Task has not stopped yet. The Task leaves **Background** when it ends.
 A stop does not undo changes that the Task already made. When a subagent ends its turn, Vis stops
-the shells, REPLs, and Tasks that the subagent started.
+the Bash processes, REPLs, and Tasks that the subagent started.
 
 ### Queue a message
 
@@ -664,7 +664,7 @@ can do the same steps with the
 - To ask another session for help or a second review, read [Council](council.md).
 - To remove private information before you share an export, read
   [Reporting a bug](reporting-bugs.md).
-- For the slash commands and shell shortcuts that you can queue, read
+- For the slash commands and Bash shortcuts that you can queue, read
   [Project instructions](project-instructions.md).
 - To create, follow, and manage sessions from your own program, read
   [Sessions API](sessions-api.md).

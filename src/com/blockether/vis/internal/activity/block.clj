@@ -119,7 +119,7 @@
   "Whether `event` is an extension shell call through the host door. The background list
    shows each shell as a Task and the calling tool has its own row, so it has no row."
   [event]
-  (boolean (some-> (:operation event) name (str/starts-with? "vis.shell."))))
+  (boolean (some-> (:operation event) name (str/starts-with? "vis.bash."))))
 
 (defn- dispatch-event!
   [{:keys [dispatch!]} f]

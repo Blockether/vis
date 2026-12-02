@@ -113,7 +113,7 @@ export const ACTIVITY_ALL_GROUPS = projection({
     ['patch', 'Patched file', 'src/components/ActivityPanel.tsx', 'Removed the group limit'],
     ['doc', 'Read documentation', 'activity', 'Read the Activity guide'],
     ['attach', 'Attached document', 'review.md', 'Attached 1 document'],
-    ['shell', 'Ran command', 'npm run build', 'Build completed'],
+    ['bash', 'Ran command', 'npm run build', 'Build completed'],
   ].map(([operation, headline, summary, text], sequence) => ({
     ...ACTIVITY_LONG_RUNNING.rows[sequence],
     id: `all-group-${sequence}`,
@@ -328,8 +328,8 @@ export const ACTIVITY_CHRONOLOGY = projection({
     {
       id: 'call-6',
       sequence: 6,
-      operation: 'shell',
-      presenter: 'shell',
+      operation: 'bash',
+      presenter: 'bash',
       signal: 'generic',
       state: 'running',
       summary: 'running: npm run build',
@@ -589,7 +589,7 @@ export const LOG_TEXT = [
   '12:04:01.221 gateway  session fd3c03f9 attached (protocol 7)',
   '12:04:01.224 provider anthropic-coding-plan claude-opus-5 stream opened',
   '12:04:09.508 provider first content block after 8.284s',
-  '12:04:12.902 tool     shell npm test -> 285 passed',
+  '12:04:12.902 tool     bash npm test -> 285 passed',
   '12:04:13.004 error    EADDRINUSE 127.0.0.1:6006 — storybook is already up',
 ].join('\n');
 
@@ -1660,7 +1660,7 @@ export const STORY_TURN_ITERATIONS: TranscriptIteration[] = [
     forms: [
       {
         scope: 'python',
-        display_code: 'sh = await shell("npm test", cwd=companion)\nprint(sh.logs(-20))',
+        display_code: 'sh = await bash("npm test", cwd=companion)\nprint(sh.logs(-20))',
         activity: ACTIVITY_RUNNING,
       },
     ],

@@ -327,15 +327,15 @@
       :activity/busy (when (:busy-ms chunk)
                        (select-keys chunk [:busy-ms :deadline-in-ms :cpu-percent :received-ms])))
 
-    :shell-run
+    :bash-run
     (assoc entry
-      :activity :shell-run
-      :shell/cmd (:cmd chunk))
+      :activity :bash-run
+      :bash/cmd (:cmd chunk))
 
-    :shell-bg
+    :bash-bg
     (assoc entry
-      :activity :shell-bg
-      :shell/cmd (:cmd chunk))
+      :activity :bash-bg
+      :bash/cmd (:cmd chunk))
 
     :slash
     (assoc entry
@@ -343,9 +343,9 @@
       :slash/label (:slash chunk))
 
     :tool-start
-    ;; A sandbox function (`shell`, `grep`, …) began executing INSIDE a
+    ;; A sandbox function (`bash`, `grep`, …) began executing INSIDE a
     ;; py3 block. `:form-start` cleared `:activity` to nil, so a
-    ;; long-running nested call (e.g. a multi-minute `shell` run) would otherwise
+    ;; long-running nested call (e.g. a multi-minute `bash` run) would otherwise
     ;; leave the bubble frozen with no sign anything is happening. Surface it as
     ;; coarse `:tool-call` activity naming the op, so the spinner reads
     ;; "Vis is running: <op>" with a live wall-clock. Reset by the next

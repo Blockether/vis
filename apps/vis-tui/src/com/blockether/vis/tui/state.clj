@@ -499,12 +499,12 @@
     "code" "turn_pending"
     "message" "Sending request to provider..."}])
 
-(def ^:private pending-shell-content
-  "Pending-assistant placeholder for a `!`/`!&` shell-sugar turn. It runs a
-   shell command LOCALLY with no provider round-trip, so it must never claim
+(def ^:private pending-bash-content
+  "Pending-assistant placeholder for a `!`/`!&` Bash command. It runs a
+   Bash command LOCALLY with no provider round-trip, so it must never claim
    \"Sending request to provider…\". The engine flips it to `Vis is running:
-   <cmd>` the instant it emits the shell-phase chunk."
-  [{"id" "pending" "type" "notice" "code" "turn_pending" "message" "Running shell command..."}])
+   <cmd>` the instant it emits the bash-phase chunk."
+  [{"id" "pending" "type" "notice" "code" "turn_pending" "message" "Running Bash command..."}])
 
 (def ^:private pending-slash-content
   "Pending-assistant placeholder for a registered slash command (`/cd …`,
@@ -513,8 +513,8 @@
    `Vis is running: /<name>` the instant it emits the slash-phase chunk."
   [{"id" "pending" "type" "notice" "code" "turn_pending" "message" "Running command..."}])
 
-(defn- shell-bang-command?
-  "True when TEXT is a `!`/`!&` shell-sugar command carrying a NON-blank body —
+(defn- bash-bang-command?
+  "True when TEXT is a `!`/`!&` Bash command carrying a NON-blank body —
    the same rule the engine's `parse-bang` applies. A bare `!`/`!&` is ordinary
    prose (a normal LLM turn), so it is NOT a command."
   [text]
@@ -548,16 +548,16 @@
                    (contains? roots root)))))))
 
 (defn- pending-assistant-for
-  "Pending-assistant slot for a submission. A shell-sugar (`!`/`!&`) turn or a
+  "Pending-assistant slot for a submission. A Bash command (`!`/`!&`) or a
    registered slash command (`/cd …`) runs LOCALLY with no provider round-trip,
    so it gets a command-flavored placeholder and the `:slash?` command marker —
    which suppresses the model/provider footer, exactly like a resumed command turn
-   (`:tag :user-shell` / `:user-slash`)."
+   (`:tag :user-bash` / `:user-slash`)."
   [text]
-  (cond (shell-bang-command? text) (assoc (chat/assistant-message pending-shell-content)
-                                     :pending? true
-                                     :slash? true
-                                     :command-phase-label "Running shell command")
+  (cond (bash-bang-command? text) (assoc (chat/assistant-message pending-bash-content)
+                                    :pending? true
+                                    :slash? true
+                                    :command-phase-label "Running Bash command")
         (slash-command? text) (assoc (chat/assistant-message pending-slash-content)
                                 :pending? true
                                 :slash? true
@@ -4121,7 +4121,7 @@
           :else (or (tab-id-for-session db sid) :not-here))))
 
 (def background-settle-ms
-  "A call that the block waits for shows only after this long, so a quick shell never blinks in."
+  "A call that the block waits for shows only after this long, so a quick Bash command never blinks in."
   3000)
 
 (defn background-rows
@@ -8804,7 +8804,7 @@
           (when sid (try (vis/gateway-close-session! sid) (catch Throwable _ nil)))))
 
 (reg-fx :release-session-runtime
-        ;; Stop a session's live daemon runtime + background children (`shell` op "background",
+        ;; Stop a session's live daemon runtime + background children (Bash commands,
         ;; managed REPLs) WITHOUT dropping the process client lease — fired by
         ;; `:close-tab` when the LAST view of an idle session closes. Keeps the
         ;; transcript resumable; best-effort, never daemon-spawning.

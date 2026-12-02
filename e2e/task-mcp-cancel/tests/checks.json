@@ -7,7 +7,7 @@
     "call"
   ],
   "forbid_tools": [
-    "shell"
+    "bash"
   ],
   "want_json_files": {
     ".vis/calls/mcp.jsonl": [

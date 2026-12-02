@@ -13,10 +13,10 @@ def shows_seeded_failure(output):
 
 
 def verify(evidence):
-    attempts = tasks(evidence.host_evidence, "shell")
+    attempts = tasks(evidence.host_evidence, "bash")
     if len(attempts) != 1 or attempts[0][1].get("state") != "done":
-        return ["the shell Task did not complete"]
-    logs = evidence.host_evidence.get("shells", ())
+        return ["the Bash task did not complete"]
+    logs = evidence.host_evidence.get("bash", ())
     if (
         len(logs) != 1
         or logs[0].get("exit") != 1
@@ -24,7 +24,7 @@ def verify(evidence):
     ):
         return ["indexed process output does not show the seeded unittest failure"]
     run = evidence.trajectory
-    launches = run.function_calls(operation="shell", state="succeeded")
+    launches = run.function_calls(operation="bash", state="succeeded")
     if len(launches) == 1 and any(
         not block.error
         and block.tool_call_id == launches[0].tool_call_id
@@ -32,4 +32,4 @@ def verify(evidence):
         for block in run.tool_calls
     ):
         return []
-    return ["missing the observed failing unittest result from the shell launch block"]
+    return ["missing the observed failing unittest result from the Bash launch block"]

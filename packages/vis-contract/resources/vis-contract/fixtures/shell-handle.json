@@ -1,11 +1,11 @@
 {
-  "description": "ShellTask and ShellResult rules. Each case starts a shell with `args` and `kwargs`, then runs `steps` as Python. The steps see `sh` (the handle), `view`, and `door` (the call that started the shell) and put the result in `answer`. `expect` is the answer of `vis.shells.start` in the engine. The engine test `shell-handle-contract-test` runs each case in a real extension worker through `vis.shells.start` and `vis.tools.shell`. Both return an SDK Future. The SDK test `test_shell_contract.py` runs each case on the host outside Vis. Where one door answers differently, the case has a `tools` or `outside` object with a `reason` (a key of `exceptions`) and its own `expect`. The Python `runner` also accepts a sandbox ShellTask. A handle id in an answer shows as '<id>'.",
+  "description": "BashTask and BashResult rules. Each case starts a process with `args` and `kwargs`, then runs `steps` as Python. The steps see `sh` (the handle), `view`, and `door` (the call that started the shell) and put the result in `answer`. `expect` is the answer of `vis.shells.start` in the engine. The engine test `shell-handle-contract-test` runs each case in a real extension worker through `vis.shells.start` and `vis.tools.bash`. Both return an SDK Future. The SDK test `test_shell_contract.py` runs each case on the host outside Vis. Where one door answers differently, the case has a `tools` or `outside` object with a `reason` (a key of `exceptions`) and its own `expect`. The Python `runner` also accepts a sandbox BashTask. A handle id in an answer shows as '<id>'.",
   "exceptions": {
     "pipe": "Outside Vis, a child process has pipes and no terminal. A line ends with one byte, typed text has no echo, `type` needs a command that started with `stdin: tty`, and Ctrl-D does not end the input.",
     "sh": "Outside Vis, the command runs with `/bin/sh -c`. The engine runs it with `bash -lc`.",
     "op-key": "The answer of the `shell` tool has the `op` key. The SDK handle does not have it.",
     "local": "Outside Vis, no session holds the shell. `attach` is empty, `note` says that the command is a local process, and `keys` is empty after `type`.",
-    "roots": "`vis.tools.shell` is the `shell` tool of the model. It keeps the working directory in the filesystem roots of the session, and it checks that first.",
+    "roots": "`vis.tools.bash` is the `bash` tool of the model. It keeps the working directory in the filesystem roots of the session, and it checks that first.",
     "other-origin": "Outside Vis, there is no second active session tool with a separate trust origin."
   },
   "runner": [
@@ -962,7 +962,7 @@
       "outside": {
         "reason": "pipe",
         "expect": {
-          "error": "The stdin of this shell is empty. To type into it, start the command with {\"stdin\": \"tty\"}.",
+          "error": "The stdin of this bash process is empty. To type into it, start the command with {\"stdin\": \"tty\"}.",
           "is_runtime_error": true
         }
       },
@@ -977,7 +977,7 @@
         "try:\n    result['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'zzz' is not a key of 'shell' result.",
+        "'zzz' is not a key of 'bash' result.",
         true
       ],
       "args": [
@@ -990,7 +990,7 @@
         "try:\n    sh['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'zzz' is not a key of 'shell' result.",
+        "'zzz' is not a key of 'bash' result.",
         true
       ],
       "args": [
@@ -1005,7 +1005,7 @@
         "try:\n    p['outp']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
-        "'outp' is not a key of '_shell_logs' result.",
+        "'outp' is not a key of '_bash_logs' result.",
         true
       ],
       "args": [
@@ -1022,7 +1022,7 @@
         "    answer = [str(error).split(' Shape: ')[0], 'out: str' in str(error)]"
       ],
       "expect": [
-        "'shell' result has no attribute 'outp'.",
+        "'bash' result has no attribute 'outp'.",
         true
       ],
       "args": [
@@ -1191,13 +1191,13 @@
       ],
       "expect": [
         true,
-        "shell cwd '/no-such-dir-zz' does not exist"
+        "bash cwd '/no-such-dir-zz' does not exist"
       ],
       "tools": {
         "reason": "roots",
         "expect": [
           true,
-          "shell cwd '/no-such-dir-zz' resolves outside the allowed filesystem roots"
+          "bash cwd '/no-such-dir-zz' resolves outside the allowed filesystem roots"
         ]
       },
       "args": [
@@ -1211,7 +1211,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Background shell '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Bash process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [
@@ -1225,7 +1225,7 @@
         "sh.type('x')"
       ],
       "expect": {
-        "error": "Background shell '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
+        "error": "Bash process '<id>' has exited — nothing to send to. Read its output with sh.logs(offset=0).",
         "is_runtime_error": true
       },
       "args": [
@@ -1238,7 +1238,7 @@
     {
       "name": "the start answer says how to attach",
       "steps": [
-        "answer = str(sh['attach']).startswith('vis-agent extension shell attach')"
+        "answer = str(sh['attach']).startswith('vis-agent extension bash attach')"
       ],
       "expect": true,
       "outside": {
@@ -1338,7 +1338,7 @@
       ],
       "expect": [
         true,
-        "Shell '<id>' is already running and it is running a different command (sleep 30) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id."
+        "Bash process '<id>' is already running and it is running a different command (sleep 30) — nothing was started. Cancel it first with sh.cancel(), or start this command under a different id."
       ],
       "args": [
         "sleep 30"
@@ -1358,7 +1358,7 @@
       ],
       "expect": [
         true,
-        "Shell '<id>' is already running and it is running in a different directory"
+        "Bash process '<id>' is already running and it is running in a different directory"
       ],
       "args": [
         "sleep 30"
@@ -1583,13 +1583,13 @@
       ],
       "expect": [
         true,
-        "shell cwd '/etc/hosts' is a file, not a directory"
+        "bash cwd '/etc/hosts' is a file, not a directory"
       ],
       "tools": {
         "reason": "roots",
         "expect": [
           true,
-          "shell cwd '/etc/hosts' resolves outside the allowed filesystem roots"
+          "bash cwd '/etc/hosts' resolves outside the allowed filesystem roots"
         ]
       },
       "args": [
@@ -1681,7 +1681,7 @@
         "door(op=\"attach\", id=sh[\"id\"])"
       ],
       "expect": {
-        "error": "No running background shell '<id>' in this session.",
+        "error": "No running bash process '<id>' in this session.",
         "is_runtime_error": true
       },
       "args": [
@@ -1697,7 +1697,7 @@
         "    other_door(op=\"attach\", id=sh[\"id\"])"
       ],
       "expect": {
-        "error": "Shell '<id>' was started by a different trust origin.",
+        "error": "Bash process '<id>' was started by a different trust origin.",
         "is_runtime_error": true
       },
       "outside": {
@@ -1737,7 +1737,7 @@
         "sh.type(123)"
       ],
       "expect": {
-        "error": "shell `text` must be a string.",
+        "error": "bash `text` must be a string.",
         "is_runtime_error": false
       }
     },
@@ -1753,7 +1753,7 @@
         "sh.type('a', is_enter=1)"
       ],
       "expect": {
-        "error": "shell `is_enter` must be a bool.",
+        "error": "bash `is_enter` must be a bool.",
         "is_runtime_error": false
       }
     }

@@ -745,7 +745,7 @@
 ;; ── ONE call's own environment ──────────────────────────────────────────────
 ;; `environment:` says what EVERY child of Vis gets. A verb that SPAWNS also
 ;; carries what THIS child gets on top, and it carries it as an ARGUMENT of the
-;; call — `shell(cmd, {"env": …})` — never as
+;; call — `bash(cmd, env={…})` — never as
 ;; an ambient binding wrapped around a block. The record of the call is what
 ;; says which variables the child ran with: a scope opened three lines earlier
 ;; is gone the moment that block is folded, and independent spawns awaited
@@ -803,9 +803,9 @@
                     (map (fn [[k v]]
                            (let [k (str/trim (if (keyword? k) (name k) (str k)))]
                              (when-not (re-matches call-env-name-pattern k)
-                               (refuse-call-env (pr-str k) "not an environment variable name." :shell-env-invalid-name))
+                               (refuse-call-env (pr-str k) "not an environment variable name." :bash-env-invalid-name))
                              (when (pre-exec-hijack? k)
-                               (refuse-call-env k "runs code before the process jail. No call may set it." :shell-env-blocked-name))
+                               (refuse-call-env k "runs code before the process jail. No call may set it." :bash-env-blocked-name))
                              [k (cond (map? v) (call-env-source k v)
                                       (or (nil? v) (string? v) (number? v) (boolean? v)) v
                                       :else (refuse-call-env k "value must be a string, number, boolean, source map, or null."))])))

@@ -11,7 +11,7 @@ from concurrent.futures import (
 )
 
 import pytest
-from blockether.vis import Client, Council, Shell
+from blockether.vis import Bash, Client, Council
 from blockether.vis.errors import GatewayError, PermissionDenied, ProtocolError
 from test_client import compatible, endpoint
 
@@ -342,7 +342,7 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
     shell_reads = []
     shell_reply = {"id": "t2", "status": "exited"}
     child = task_status("t1", "done", {"session_id": "child", "status": "completed"})
-    shell = {**task_status("t2", "done", {})["task"], "kind": "shell"}
+    shell = {**task_status("t2", "done", {})["task"], "kind": "bash"}
     if outcome == "cancelled":
         shell.update(state="cancelled", cancel_reason="worker_death")
 
@@ -364,7 +364,7 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
             return 200, child
         if route.path.endswith("/acknowledge"):
             return 200, {"acknowledged": True}
-        if route.path.endswith(("/shells/process", "/shells/t2")):
+        if route.path.endswith(("/bash/process", "/bash/t2")):
             if not parse_qs(route.query).get("wait_ms", [0])[0]:
                 return 200, {"id": "t2", "status": "running"}
             shell_reads.append(settle.is_set())
@@ -384,8 +384,8 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
     ):
         [agent] = Council().run(["Check"])
         assert opened.wait(1)
-        first = Shell.attach("process")
-        attached = Shell.attach("process")
+        first = Bash.attach("process")
+        attached = Bash.attach("process")
         with ThreadPoolExecutor(2) as workers:
             handles = {
                 agent,

@@ -19,7 +19,7 @@
     ]
   },
   "forbid_tools": [
-    "shell",
+    "bash",
     "council.run"
   ],
   "max_form_output_chars": 6000,

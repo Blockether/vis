@@ -594,11 +594,11 @@
 
 (defn- shell-presenter?
   [operation declared]
-  (= :shell (presenter/presenter-for operation declared)))
+  (= :bash (presenter/presenter-for operation declared)))
 
 (defn- follow-up-shell-operation?
   [operation]
-  (boolean (re-find #"shell[_./-](?:logs|wait|type|stop|send)$"
+  (boolean (re-find #"bash[_./-](?:logs|wait|type|stop|send)$"
                     (str/lower-case (if-let [ns (namespace operation)]
                                       (str ns "/" (name operation))
                                       (name operation))))))
@@ -679,7 +679,7 @@
                 (declared-resources result-envelope)
                 (test-failure-refs details)
                 (when shell-id
-                  [{:type :shell-handle :id (bounded-text shell-id max-summary-bytes)}]))]
+                  [{:type :bash-handle :id (bounded-text shell-id max-summary-bytes)}]))]
 
     (->> refs
          distinct
@@ -687,7 +687,7 @@
          vec
          not-empty)))
 
-(defn- shell-handle-ref [refs] (some #(when (= :shell-handle (:type %)) (:id %)) refs))
+(defn- shell-handle-ref [refs] (some #(when (= :bash-handle (:type %)) (:id %)) refs))
 
 (defn start-event
   [ctx invocation

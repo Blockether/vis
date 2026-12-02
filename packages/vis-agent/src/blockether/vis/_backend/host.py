@@ -336,7 +336,7 @@ class HostBackend(RouteBackend):
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] == "shell":
+            if args["name"] == "bash":
                 from blockether.vis._shell_tool import shell_tool_result
 
                 return shell_tool_result(result, self.door.shell_task)
@@ -378,7 +378,7 @@ class HostBackend(RouteBackend):
                 _records.tool_data(args["args"]),
                 _records.tool_data(args["kwargs"]),
             )
-            if args["name"] == "shell":
+            if args["name"] == "bash":
                 from blockether.vis._shell_tool import shell_tool_result
 
                 return shell_tool_result(result, self.door.shell_task)

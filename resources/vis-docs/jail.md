@@ -37,18 +37,18 @@ rules, the network rules, and `changes_require`. One list,
 `session["workspace"]["filesystem_roots"]`, holds each path with its mode, description, and search
 setting.
 
-`toggles.shell: false` removes `shell(...)`. It does not change the policy of other managed
+`toggles.bash: false` removes `bash(...)`. It does not change the policy of other managed
 processes.
 
 ## What is confined
 
 | Execution path | Enforcement |
 |---|---|
-| `shell(...)` and its child processes | OS process jail and gateway egress policy |
+| `bash(...)` and its child processes | OS process jail and gateway egress policy |
 | `py3` | CPython filesystem, process, and socket guards while the jail is enabled. HTTP then uses the gateway policy |
 | Python extension code and its ordinary `subprocess` calls | Trusted host code, outside the session jail |
 
-A trusted extension can start a jailed child with `Shell(command, is_jailed=True)`. Vis reads the
+A trusted extension can start a jailed child with `Bash(command, is_jailed=True)`. Vis reads the
 merged configuration at each spawn. Use `ext.grant(...)` to grant access to fixed toolchain paths,
 such as a JDK or a package cache. Vis gives those paths only to the jailed children of that extension. Read [Toolchain
 grants](extension-api.md#toolchain-grants) in the Extension API.
@@ -158,7 +158,7 @@ still refuse every path that the rule covers.
 
 The deny rules are separate from `jail.enabled`, which turns the OS sandbox on and off. With the
 jail off, the tools of Vis still refuse each denied path. But nothing confines the commands and
-code that Vis starts, so a shell child or `py3` can open the file. When a rule must
+code that Vis starts, so a Bash process or `py3` can open the file. When a rule must
 hold against code that Vis does not run itself, keep the jail on.
 
 ## Environment filtering

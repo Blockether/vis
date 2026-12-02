@@ -885,7 +885,7 @@
 
 (defn- resources-handler
   "GET /v1/sessions/:sid/resources — the session's live vis-managed resources
-   (background `shell` children, managed REPLs, MCP connections, …) FROM THE DAEMON's
+   (background `bash` children, managed REPLs, MCP connections, …) FROM THE DAEMON's
    registry. An in-process client reads its own registry directly because
    it runs INSIDE the daemon, but the TUI and remote clients run in a DIFFERENT
    process from the one the agent's tools execute in; without this endpoint they

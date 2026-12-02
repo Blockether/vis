@@ -77,10 +77,10 @@ describe('a subagent that did not start', () => {
   });
 });
 
-// User report 2026-12-02: the footer of a subagent session listed the shells of the subagent.
+// User report 2026-12-02: the footer of a subagent session listed the Bash tasks of the subagent.
 describe('the background chip', () => {
   const rows = [
-    { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], detached: true },
+    { id: 't1', session_id: 's1', name: 't1 bash', label: 'npx vitest run', kind: 'bash', state: 'running', view_ids: [], detached: true },
   ];
   const chip = { name: /background task/ };
 

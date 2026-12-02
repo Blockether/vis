@@ -6,7 +6,7 @@ r = grep(
     }
 )
 print(r)
-sh = await shell(
+sh = await bash(
     "cd project && git status --porcelain=v1 | head -100 && echo --- && git log --oneline -5"
 )
 r = await sh

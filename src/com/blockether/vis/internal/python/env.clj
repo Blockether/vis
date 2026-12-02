@@ -499,35 +499,35 @@
        `os.popen` is called;
      - a live handle that cannot be driven (`__VisShell__.__vis_op__` in
        `vis-python/async_runtime.py`);
-     - the corpus entry named `shell` (`shell-off-doc`), when the
-       shell tools are off and `apropos(\"shell\")` / `doc(\"shell\")` would otherwise
+     - the corpus entry named `bash` (`shell-off-doc`), when the
+       bash tools are off and `apropos(\"bash\")` / `doc(\"bash\")` would otherwise
        answer with silence.
 
    Every copy of one fact drifts, and the copy the model reads at the moment it
    is blocked is the one that must be right. Composed, never concatenated ad hoc:
    `ban` is the rule and is all the PROMPT says (invocation grammar belongs to the
-   `shell` symbol's own docs, not to a supplemental block); `ban` + `use` is what a
+   `bash` symbol's own docs, not to a supplemental block); `ban` + `use` is what a
    call site says, because there the model is already writing the call; `off` is
    the toggle state, and it names BOTH doors so silence is never read as
    \"`subprocess` might still work\"; `off` + `extension` is what DISCOVERY says,
    because a model that reads `off` alone concludes nothing in this product can
    start a process. The toggle closes the MODEL's door only: an installed Python
-   extension's `vis.shells.start` is wired unconditionally in
+   extension's `vis.Bash` is wired unconditionally in
    `python-extensions/build-context` and no toggle gates it.
 
    Reaches Python as the `__vis_process_surface__` global, bound when a context
    opens, so no `.py` file carries a copy."
   {"ban" (str "`subprocess`, `os.system` and `os.popen` cannot start a process here. "
-              "Use the sandbox `shell` verb.")
-   "use" "Use `result = run('npm test')` for a finished result. See `doc('shell')` for a live handle."
-   "off" (str "Shell commands are off in this sandbox. `run` and `shell` are not bound, and you cannot "
+              "Use the sandbox `bash` verb.")
+   "use" "Use `sh = await bash('npm test', wait=60)`, then read `sh.exit` and `sh.out`. See `doc('bash')`."
+   "off" (str "Bash commands are off in this sandbox. `bash` is not bound, and you cannot "
               "use a live handle. `subprocess`, `os.system` and `os.popen` raise an error. "
-              "Nothing here can start a process. Turn on 'Shell commands' in the settings dialog.")
+              "Nothing here can start a process. Turn on 'Bash commands' in the settings dialog.")
    "extension" (str "This setting applies only to the model. An installed Python extension can use "
-                    "`vis.shells.start(...)`. That call returns a Python Future, not a sandbox Task.")})
+                    "`vis.Bash(...)`. That call returns an SDK handle, not a sandbox Task.")})
 
 (def ^:private shell-off-doc
-  "What `apropos(\"shell\")` and `doc(\"shell\")` say while `shell` is not bound."
+  "What `apropos(\"bash\")` and `doc(\"bash\")` say while `bash` is not bound."
   (str (get PROCESS_SURFACE "off") " " (get PROCESS_SURFACE "extension")))
 
 (def AUTO_IMPORTED_PYTHON_NAMES
@@ -719,7 +719,7 @@
 
 (defn- install-command-wait! [session]
   (py-exec! session @command-wait-source)
-  (add-protected-names! session ["run" "wait"]))
+  (add-protected-names! session ["wait"]))
 
 (defn remove-python-bindings!
   "Remove `syms` from `session` entirely in one guest call, including dotted
@@ -738,10 +738,10 @@
           "    for __vis_table__ in ('__vis_docs__', '__vis_sigs__', '__vis_keys__', '__vis_results__', '__vis_eager__'):\n"
           "        globals().get(__vis_table__, {}).pop(__vis_n__, None)\n"
           "del __vis_n__, __vis_table__"))
-      ;; An unbound `shell` keeps its discovery page, so `apropos` does not go silent.
-      (when (some #{"shell"} names)
+      ;; An unbound `bash` keeps its discovery page, so `apropos` does not go silent.
+      (when (some #{"bash"} names)
         (install-command-wait! session)
-        (update-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc})))
+        (update-json! session "__vis_docs__" {"bash" shell-off-doc})))
     nil))
 
 (defn remove-python-binding!
@@ -819,7 +819,7 @@
             "    __vis_stamp_tools__("
             (py-json-literal stamped)
             ")")))
-      (when (some #(= "shell" (:name %)) entries)
+      (when (some #(= "bash" (:name %)) entries)
         (install-command-wait! session))
       (set-python-binding-contracts! session (into {} (map (juxt :sym :contract)) entries)))
     nil))
@@ -1286,7 +1286,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
 
 (def ^:private process-refusal
   "What the guest reads when Python tries to start a process."
-  "Refused: Python cannot start a process here. Start each process with the sandbox shell verb.")
+  "Refused: Python cannot start a process here. Start each process with the sandbox bash verb.")
 
 (defonce ^:private write-grants
   ;; Session -> the write rules of its subagent file grant, for error hints.
@@ -1524,14 +1524,14 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
            (update-json! session "__vis_keys__" (by-py-name (extension/sandbox-symbol-keys)))
            (update-json! session "__vis_results__" (by-py-name (extension/sandbox-symbol-results))))
          (catch Throwable _ nil))
-    ;; With the shell tools off the `shell` verb is simply not bound, and a
+    ;; With the bash tools off the `bash` verb is simply not bound, and a
     ;; shell-shaped question would answer with silence — which reads as "no
     ;; process can be started in this product". It can; the toggle closes the
     ;; MODEL's door only.
     (when-not (some (fn [[sym _]]
-                      (= "shell" (sym->py-name sym)))
+                      (= "bash" (sym->py-name sym)))
                     (or custom-bindings {}))
-      (seed-json! session "__vis_docs__" {"shell" shell-off-doc "run" shell-off-doc}))
+      (seed-json! session "__vis_docs__" {"bash" shell-off-doc}))
     ;; The runtime says these sentences from a handle that outlived its tool.
     (seed-json! session "__vis_process_surface__" PROCESS_SURFACE)
     (perf/timed :sandbox/shims (install-shims! session))

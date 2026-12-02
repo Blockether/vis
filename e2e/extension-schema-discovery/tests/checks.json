@@ -55,6 +55,6 @@
   "forbid_tools": [
     "grep",
     "ls",
-    "shell"
+    "bash"
   ]
 }

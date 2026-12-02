@@ -6,7 +6,7 @@
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.googlecode.lanterna.input KeyStroke KeyType]))
 
-(defn- task [i] {"id" (str "t" i) "name" (str "t" i " shell") "label" (str "job " i)
+(defn- task [i] {"id" (str "t" i) "name" (str "t" i " bash") "label" (str "job " i)
                  "view_ids" ["v1"] "started_at" (* 1000 (long i)) "detached" true})
 
 (defn- dock [rows]

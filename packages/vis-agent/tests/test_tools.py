@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import blockether.vis as vis
 import pytest
-from blockether.vis import _binding, _symbols
+from blockether.vis import _binding, _contracts, _outside, _symbols
 from blockether.vis._backend.host import HostBackend
 from blockether.vis.activity import ActivityGroup
 
@@ -113,6 +113,33 @@ def test_sends_dataclass_arguments_as_their_public_fields(monkeypatch):
     with _binding.bind(binding):
         assert vis.tools.get("spel.open")(SimpleNamespace(id="r-2", _x=1)) is None
     assert calls[-1] == ([{"id": "r-2"}], {})
+
+
+def test_bash_binds_the_host_process_handle():
+    seen = []
+
+    def call_tool(tool, args, kwargs):
+        seen.append((tool, args, kwargs))
+        return _outside.shell({"command": args[0]})
+
+    door = SimpleNamespace(call_tool=call_tool, shell_task=_outside.shell_task)
+    binding = _binding.Binding(
+        HostBackend(door), "host", session_id="test", call="tool"
+    )
+    with _binding.bind(binding):
+        handle = vis.tools.bash("printf ready")
+        try:
+            result = handle.result(timeout=5)
+            assert result.out == "ready"
+            assert (
+                result["op"]
+                == _contracts.definition("shell-result", "shell_result")["properties"][
+                    "op"
+                ]["const"]
+            )
+        finally:
+            handle.cancel()
+    assert seen == [("bash", ["printf ready"], {})]
 
 
 def test_needs_a_tool_name():

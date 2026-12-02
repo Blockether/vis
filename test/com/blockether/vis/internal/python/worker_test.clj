@@ -130,11 +130,11 @@ print(watch.result())")]
         (fn [session]
           (let [shell-env {:session-id session :jail-policy-fn (constantly {:disabled? true})}]
             (env/set-python-bindings!
-              session (map (fn [[sym val]] {:sym sym :val val :task? (= 'shell sym)})
+              session (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)})
                            (extension/builtin-sandbox-bindings (constantly shell-env)))))
           (let [started (env/run-python-block session
                           "import asyncio
-start = shell('printf stage2; sleep 1; exit 7', id='retained')
+start = bash('printf stage2; sleep 1; exit 7', id='retained')
 process = await start
 assert process is not start and isinstance(process, asyncio.Task)
 del process, start
@@ -143,9 +143,9 @@ print('started')")]
           (let [completed (env/run-python-block session
                             "import asyncio, json
 [process] = asyncio.all_tasks() - {asyncio.current_task()}
-result = await process
-assert result is await process
-fresh = await shell('sleep 30', id='retained')
+wait(process, timeout=30)
+result = process.snapshot()
+fresh = await bash('sleep 30', id='retained')
 assert not process.cancel() and not fresh.done()
 try:
     process.logs()
@@ -156,12 +156,8 @@ else:
 done, pending = await asyncio.wait([fresh], timeout=0.1)
 assert not done and pending == {fresh} and not fresh.cancelled()
 assert fresh.cancel()
-try:
-    await fresh
-except asyncio.CancelledError:
-    assert not fresh.cancel()
-else:
-    raise AssertionError('the process Task did not cancel')
+done, pending = wait(fresh, timeout=10)
+assert done == {fresh} and not fresh.cancel()
 print(json.dumps(dict(result)))")]
             (expect (nil? (:error completed)) (pr-str completed))
             (when-let [out (:stdout completed)]

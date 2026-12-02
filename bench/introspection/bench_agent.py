@@ -19,7 +19,7 @@ def journal(kind):
     """Return scoped events and adjacent distractors using the gateway wire shape."""
     if kind not in {"wait", "origin", "task", "log"}:
         return []
-    task = {"id": "t1", "kind": "shell", "session_id": SID, "name": "Check release",
+    task = {"id": "t1", "kind": "bash", "session_id": SID, "name": "Check release",
             "origin": {"turn": 2, "iteration": 2}, "started_at": 1746139203000,
             "view_ids": [], "detached": False}
     rows = [

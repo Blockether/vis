@@ -71,9 +71,9 @@
     "    return \"no refusal\"\n" "\n"
     "\n"
     ;; An author can use these names: the shell handle must not read them.
-    "def _shell_wait(spec):\n"
-    "    return {\"taken\": \"_shell_wait\"}\n" "\n"
-    "\n" "_shell_logs = _shell_stop = _shell_type = _shell_wait\n"
+    "def _bash_wait(spec):\n"
+    "    return {\"taken\": \"_bash_wait\"}\n" "\n"
+    "\n" "_bash_logs = _bash_stop = _bash_type = _bash_wait\n"
     "\n" "\n"
     ;; The runtime and the bootstrap names must stay theirs too.
     "def __vis_typed_value__(value):\n" "    return {\"hijacked\": value}\n"
@@ -142,24 +142,24 @@
     "        raise AssertionError('a one-shot call created a persisted session')\n"
     "\n" "    def shell_handle(self) -> dict:\n"
     "        \"Run a command with the session shell tool and drive its handle.\"\n"
-    "        sh = vis.Shell(\"echo handle\")\n"
+    "        sh = vis.Bash(\"echo handle\")\n"
      "        r = sh.wait(timeout=20)\n"
-     "        slow = vis.Shell(\"sleep 30\")\n"
+     "        slow = vis.Bash(\"sleep 30\")\n"
      "        slow.stop()\n"
      "        return {\"status\": r[\"status\"], \"out\": r[\"out\"], \"logs\": sh.logs()[\"out\"],\n"
      "                \"stopped\": slow.wait(timeout=5) is not None}\n" "\n"
      "    def shell_replay(self) -> dict:\n"
      "        \"Attach to a shell already started by this session.\"\n"
-     "        sh = vis.Shell('sleep 0.5; echo replay')\n"
-     "        attached = vis.Shell.attach(sh.id)\n"
+     "        sh = vis.Bash('sleep 0.5; echo replay')\n"
+     "        attached = vis.Bash.attach(sh.id)\n"
      "        return {'first': sh.wait(timeout=5)['out'], 'attached': attached.wait(timeout=5)['out']}\n"
      "\n"
      "    def shell_refusals(self) -> dict:\n"
      "        \"Give a reason for each invalid shell argument.\"\n"
      "        return {\n"
-     "            'stdin': _refusal(lambda: vis.Shell('true', stdin=False)),\n"
-     "            'cwd': _refusal(lambda: vis.Shell('true', cwd='vis-sdk-missing-cwd-ff9a')),\n"
-     "            'env': _refusal(lambda: vis.Shell('true', env={'LD_PRELOAD': 'do-not-echo'})),\n"
+     "            'stdin': _refusal(lambda: vis.Bash('true', stdin=False)),\n"
+     "            'cwd': _refusal(lambda: vis.Bash('true', cwd='vis-sdk-missing-cwd-ff9a')),\n"
+     "            'env': _refusal(lambda: vis.Bash('true', env={'LD_PRELOAD': 'do-not-echo'})),\n"
      "        }\n" "\n"
      "    def thread_validation(self) -> dict:\n"
      "        \"Validate a Task list from an extension thread.\"\n"
@@ -349,7 +349,7 @@
           (wiring/install!)
           (pyx/install-host-exchange!
             (fn [frame extra]
-              (when (re-find #"/shells/[^/]+$" (get frame "route"))
+              (when (re-find #"/bash/[^/]+$" (get frame "route"))
                 (swap! queries conj (get frame "query")))
               (exchange frame extra)))
           (try
@@ -360,7 +360,7 @@
               (expect (seq @queries))
               (expect (<= 2 (count (filter #(re-find #"(?:^|&)wait_ms=[1-9]" (or % "")) @queries)))))
             (finally (pyx/install-host-exchange! previous)))))))
-  (it "names invalid Shell arguments and does not dispatch invalid stdin"
+  (it "names invalid Bash arguments and does not dispatch invalid stdin"
     (with-tools
       (fn [exts]
         (let [env extension/*current-environment*
@@ -370,16 +370,16 @@
           (wiring/install!)
           (pyx/install-host-exchange!
             (fn [frame extra]
-              (when (and (= "POST" (get frame "method")) (re-find #"/shells$" (get frame "route")))
+              (when (and (= "POST" (get frame "method")) (re-find #"/bash$" (get frame "route")))
                 (swap! bodies conj (get frame "body")))
               (exchange frame extra)))
           (try
             (with-redefs [loop/db-info (constantly (:db-info env))
                           loop/env-for (constantly env)]
-              (expect (= {"stdin" "ValueError: Shell stdin must be 'tty', 'null' or None"
-                          "cwd" "GatewayError: Gateway HTTP 400 (shell-cwd-not-found): Shell cwd does not exist."
-                          "env" (str "GatewayError: Gateway HTTP 400 (shell-env-blocked-name): "
-                                     "Shell env cannot set a variable that runs code before the process jail.")}
+              (expect (= {"stdin" "ValueError: Bash stdin must be 'tty', 'null' or None"
+                          "cwd" "GatewayError: Gateway HTTP 400 (bash-cwd-not-found): Bash cwd does not exist."
+                          "env" (str "GatewayError: Gateway HTTP 400 (bash-env-blocked-name): "
+                                     "Bash env cannot set a variable that runs code before the process jail.")}
                          (dissoc (call (exts "client") 'client.shell_refusals) "op")))
               (expect (= ["vis-sdk-missing-cwd-ff9a" nil] (mapv #(get % "cwd") @bodies))))
             (finally (pyx/install-host-exchange! previous)))))))

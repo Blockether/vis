@@ -5464,13 +5464,13 @@
         (expect (= ended (sync ended [:sync-background-tasks "s1" {:seq 11 :task other}])))
         (expect (= [row] (:rows (state/background-task-dock ended))))
         (expect (nil? (state/background-task-dock (assoc ended :session {:id "s2"}))))
-        ;; User report 2026-12-02: the footer of a subagent session listed the shells of the subagent.
+        ;; User report 2026-12-02: the footer of a subagent session listed the subagent's Bash commands.
         (expect (nil? (state/background-task-dock (assoc-in ended [:session :agent] {:role "subagent"})))))))
 
 (defdescribe background-rows-test
   (it "shows a detached Task at once and a waited-for call only after the settle time"
-      (let [detached {"id" "t1" "kind" "shell" "detached" true "started_at" 1000}
-            waited {"id" "t2" "kind" "shell" "detached" false "started_at" 1000}
+      (let [detached {"id" "t1" "kind" "bash" "detached" true "started_at" 1000}
+            waited {"id" "t2" "kind" "bash" "detached" false "started_at" 1000}
             agent {"id" "t3" "kind" "subagent" "detached" true "started_at" 1000}
             rows [detached waited agent]]
         (expect (= [detached] (state/background-rows rows 1500)))
@@ -5479,7 +5479,7 @@
 (defdescribe stop-all-background-test
   (it "cancels each shown row and each running subagent, but not a row already stopping"
       (let [stop (:fn (:stop-all-background @@#'state/event-registry))
-            task {"id" "t1" "session_id" "s1" "name" "Watch" "kind" "shell" "detached" true}
+            task {"id" "t1" "session_id" "s1" "name" "Watch" "kind" "bash" "detached" true}
             stopping (assoc task "id" "t2")
             agent {"id" "t3" "session_id" "s1" "name" "Reviewer" "kind" "subagent" "detached" true}
             db {:session {:id "s1"}
@@ -5892,15 +5892,15 @@
           (expect (= [:main] (mapv :id (:tabs db))))))))
 
 (defdescribe
-  shell-bang-pending-test
-  ;; A `!`/`!&` shell-sugar turn runs LOCALLY with no provider round-trip, so its
+  bash-bang-pending-test
+  ;; A `!`/`!&` Bash command runs LOCALLY with no provider round-trip, so its
   ;; live placeholder must not claim "Sending request to provider…", and its
   ;; settled bubble must not carry a model/provider footer. The TUI knows the
   ;; submission is a bang at submit time, so it flavors the placeholder and marks
-  ;; the message `:slash?` (the same command marker a resumed `:tag :user-shell`
+  ;; the message `:slash?` (the same command marker a resumed `:tag :user-bash`
   ;; turn gets), which `render/draw-*` uses to drop the footer.
-  (let [shell-bang-command?
-        (deref #'state/shell-bang-command?)
+  (let [bash-bang-command?
+        (deref #'state/bash-bang-command?)
 
         pending-assistant-for
         (deref #'state/pending-assistant-for)
@@ -5909,24 +5909,24 @@
         (deref #'state/replace-pending-assistant)]
 
     (it "detects `!`/`!&` commands the same way the engine's parse-bang does"
-        (expect (true? (shell-bang-command? "!ls -la")))
-        (expect (true? (shell-bang-command? "!&tail -f x")))
-        (expect (true? (shell-bang-command? "   !grep foo")))
+        (expect (true? (bash-bang-command? "!ls -la")))
+        (expect (true? (bash-bang-command? "!&tail -f x")))
+        (expect (true? (bash-bang-command? "   !grep foo")))
         ;; A bare marker is ordinary prose (normal LLM turn), NOT a command.
-        (expect (false? (shell-bang-command? "!")))
-        (expect (false? (shell-bang-command? "!& ")))
-        (expect (false? (shell-bang-command? "hello world")))
-        (expect (false? (shell-bang-command? nil))))
-    (it "gives a bang submission a shell placeholder + the :slash? command marker"
+        (expect (false? (bash-bang-command? "!")))
+        (expect (false? (bash-bang-command? "!& ")))
+        (expect (false? (bash-bang-command? "hello world")))
+        (expect (false? (bash-bang-command? nil))))
+    (it "gives a bang submission a Bash placeholder + the :slash? command marker"
         (let [m (pending-assistant-for "!echo hi")]
           (expect (true? (:pending? m)))
           (expect (true? (:slash? m)))
           ;; The zero-iteration live spinner reads this label instead of
           ;; "Vis is calling the provider" — a bang turn makes NO provider call.
-          (expect (= "Running shell command" (:command-phase-label m)))))
+          (expect (= "Running Bash command" (:command-phase-label m)))))
     (it "gives a REGISTERED slash command a command placeholder + the :slash? marker"
         ;; A registered slash dispatches LOCALLY (no provider call), so its
-        ;; bubble must drop the model/provider footer exactly like a `!` shell turn.
+        ;; bubble must drop the model/provider footer exactly like a `!` Bash turn.
         ;; An UNKNOWN `/foo` (no registered root) falls through to template expansion
         ;; or a normal LLM turn and legitimately keeps its footer; a pasted absolute
         ;; path (`/var/…/shot.png …`) is prose, never a slash.

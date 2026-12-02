@@ -98,7 +98,7 @@
               "list_attachments" "Attachment.list"
               "read_attachment" "Attachment.read"
               "read_session" "Session.inspect"
-              "shell" "Shell"
+              "bash" "Bash"
               "show_attachment" "Attachment.show"))
 
 (def ^:private parity-source
@@ -129,7 +129,7 @@
     "    return {key: row[key] for key in ('id', 'filename', 'media_type', 'size')}\n"
     "class _Shell:\n"
     "    def __init__(self, **options):\n"
-    "        self.shell = vis.Shell(is_jailed=True, **options)\n"
+    "        self.shell = vis.Bash(is_jailed=True, **options)\n"
     "    def result(self):\n"
     "        return self.shell.wait(timeout=20)\n"
     "    def logs(self, offset=None, lines=None):\n"
@@ -140,7 +140,7 @@
     "        self.shell.stop()\n"
     "        return self.shell.wait(timeout=20)['status'] == 'stopped'\n"
     "async def _parity_tool(name, *args, **kwargs):\n"
-    "    if name == 'shell':\n"
+    "    if name == 'bash':\n"
     "        return _Shell(command=args[0], **kwargs)\n"
     "    if name == 'list_sessions':\n"
     "        return [{'title': session.title} for session in vis.Session.list(*args, **kwargs)['sessions']]\n"
@@ -252,16 +252,16 @@
    [:record-nested-argument
     "r = await tool('svc.reserve', 'x')\nout = await tool('svc.kinds', [r.browser])"]
    [:record-plain "out = await tool('svc.plain')"] [:tool-failure "out = await tool('svc.fail')"]
-   ;; -- a shell handle --
+   ;; -- a bash handle --
    [:shell-wait
-    "sh = await tool('shell', 'echo handle')\nr = await settle(sh)\nout = [r['status'], r['exit'], r['out'], sh.logs()['out']]"]
+    "sh = await tool('bash', 'echo handle')\nr = await settle(sh)\nout = [r['status'], r['exit'], r['out'], sh.logs()['out']]"]
    [:shell-logs-lines
-    "sh = await tool('shell', 'seq 1 20')\nr = await settle(sh)\nout = sh.logs(0, lines=10)['out']"]
+    "sh = await tool('bash', 'seq 1 20')\nr = await settle(sh)\nout = sh.logs(0, lines=10)['out']"]
    [:shell-type
-    "sh = await tool('shell', 'read word; echo got-$word', stdin='tty')\nsh.type('typed\\n')\nr = await settle(sh)\nout = [r['status'], 'got-typed' in r['out']]"]
+    "sh = await tool('bash', 'read word; echo got-$word', stdin='tty')\nsh.type('typed\\n')\nr = await settle(sh)\nout = [r['status'], 'got-typed' in r['out']]"]
    [:shell-stop
-    "sh = await tool('shell', 'sleep 30')\nout = sh.cancel()"]
-   [:shell-wrong-key "sh = await tool('shell', 'true')\nr = await settle(sh)\ntry:\n    r['nope']\nexcept KeyError as error:\n    out = ['KeyError', 'nope' in str(error), all(key in str(error) for key in ('status', 'exit', 'out'))]"]
+    "sh = await tool('bash', 'sleep 30')\nout = sh.cancel()"]
+   [:shell-wrong-key "sh = await tool('bash', 'true')\nr = await settle(sh)\ntry:\n    r['nope']\nexcept KeyError as error:\n    out = ['KeyError', 'nope' in str(error), all(key in str(error) for key in ('status', 'exit', 'out'))]"]
    ;; -- pages of ls and grep --
    [:ls-pages
     "page = await tool('ls', ROOT, limit=1)\nout = [type(page).__name__, str(page), str(next(page, None)), str(page.all()), [str(p) for p in page.pages()]]"]
@@ -310,6 +310,9 @@
        "    result = target(*args, **kwargs)\n"
        "    return await result if _parity_inspect.isawaitable(result) else result\n"
        "async def settle(value):\n"
+       "    if type(value).__name__ == 'BashTask':\n"
+       "        await wait(value, timeout=30)\n"
+       "        return value.result()\n"
        "    return await value if _parity_inspect.isawaitable(value) else value\n"
        "ROOT = "
        (pr-str root)
@@ -398,10 +401,10 @@
 
             context
             (fn [options]
-              (let [ctx (:python-context (tpc/new-context (dissoc bindings 'shell)
+              (let [ctx (:python-context (tpc/new-context (dissoc bindings 'bash)
                                                             (constantly [root])
                                                             (assoc options :session-id session-id)))]
-                (ep/set-python-bindings! ctx [{:sym 'shell :val (get bindings 'shell) :task? true}])
+                (ep/set-python-bindings! ctx [{:sym 'bash :val (get bindings 'bash) :task? true}])
                 ctx))
 
             doors

@@ -284,7 +284,8 @@ def check_comparison(tmp):
                 "subagent_trajectories": children or [],
             }
         code = ('await read_session("id"); Path("diagnostics/id.ndjson").read_text()'
-                if side == "baseline" else 'await read_session("id")')
+                if side == "baseline" else 'await read_session("id"); await bash("cat diagnostics/out.log")'
+                if side == "candidate" else 'await read_session("id")')
         write_json(folder / "verifier/grade.json", {"provider_calls": inp // 200})
         document = trajectory(inp, code, [trajectory(250, 'await council.get(1)')])
         call = document["steps"][0]["tool_calls"][0]
@@ -300,6 +301,7 @@ def check_comparison(tmp):
     assert delta["input_team"]["delta"] == -400 and delta["input_children"]["baseline_median"] == 250
     assert delta["estimated:Vis core system prompt"]["delta"] == -250
     assert delta["journal_read_blocks"]["delta"] == -1 and delta["council.get"]["candidate_median"] == 1
+    assert delta["log_read_blocks"]["candidate_median"] == 1
     assert delta["handoff_estimated_input_children"]["delta"] == -500
     assert delta["handoff_estimate_count"]["candidate_median"] == 1
     assert delta["provider_calls"] == {"baseline_median": 9, "candidate_median": 7,

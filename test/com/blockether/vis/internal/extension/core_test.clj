@@ -1232,7 +1232,7 @@
                        :params [{:name "ignored"}]}))))
   (it "signs the live registry's named options without duplicating leading arguments"
       (let [sigs (extension/sandbox-symbol-signatures)]
-        (expect (str/includes? (get sigs 'shell) "cwd=..."))
+        (expect (str/includes? (get sigs 'bash) "cwd=..."))
         (expect (str/starts-with? (get sigs 'grep) "(*, query=..., paths=..."))
         (expect (str/starts-with? (get sigs 'council.publish) "(content, *, group_id=..., "))))
   (it "describes closed session and agent calls without imaginary keyword options"
@@ -1243,9 +1243,9 @@
                                 'list-sessions "(search=None, *, limit=..., cursor=..., **kwargs)"
                                 'council.run "(tasks)"}]
           (expect (= expected (get sigs sym)) (str sym)))
-        (expect (not-any? #(contains? sigs %) '[_shell-wait _shell-stop council.wait council.cancel]))
-        (expect (str/includes? (get sigs '_shell-logs) "offset=..."))
-        (expect (str/includes? (get sigs '_shell-type) "is_enter=..."))))
+        (expect (not-any? #(contains? sigs %) '[_bash-wait _bash-stop council.wait council.cancel]))
+        (expect (str/includes? (get sigs '_bash-logs) "offset=..."))
+        (expect (str/includes? (get sigs '_bash-type) "is_enter=..."))))
   ;; THE INVARIANT: prose can describe a verb, but only its parameter list says
   ;; what it takes, which of it is required and in what order. A tool that
   ;; declares neither a `:call` shape nor named arglists ships a documented

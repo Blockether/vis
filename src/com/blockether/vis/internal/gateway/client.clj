@@ -1681,7 +1681,7 @@
 
 (defn release-session-runtime!
   "Release a session's live RUNTIME on the daemon WITHOUT touching the process
-   client lease: stop its background resources (background `shell` children, managed REPLs)
+   client lease: stop its background resources (background `bash` children, managed REPLs)
    and drop its loop/env, keeping the transcript resumable. Used when ONE view of
    a session closes (e.g. a single TUI tab) while the owning process stays
    connected — so the whole-process refcount lease is left intact and the daemon
@@ -1697,7 +1697,7 @@
 
 (defn release-session!
   "Release a session VIEW when the owning channel exits: tell the daemon to
-   stop the session's background resources (background `shell` children, REPLs) and drop
+   stop the session's background resources (background `bash` children, REPLs) and drop
    its live runtime, then release the process-level client lease. This is NOT
    a per-session delete (the transcript stays resumable) and never sends daemon
    shutdown; the daemon stops itself only when refcount AND running-turn-count

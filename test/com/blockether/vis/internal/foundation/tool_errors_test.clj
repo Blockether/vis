@@ -15,12 +15,12 @@
         (doseq [[code expected]
                 [["grep({'query': 'x', 'paths': ['resources'], 'wat': True})"
                   "grep: unknown keys: wat. See doc(\"grep\")."]
-                 ["await shell('')" "shell: command required; use shell(command)."]
-                 ["await shell('true', stdin='bad')" "shell: stdin must be \"tty\" or \"null\"."]
-                 ["await shell('true', wait=0)"
-                   "shell: use `result = await sh` or `asyncio.wait([sh], timeout=seconds)` instead of `wait`."]
-                 ["await _shell_logs('missing-handle')"
-                  "shell: unknown id 'missing-handle'; use the handle returned by shell()."]
+                 ["await bash('')" "bash: command required; use bash(command)."]
+                 ["await bash('true', stdin='bad')" "bash: stdin must be \"tty\" or \"null\"."]
+                 ["await bash('true', wait=-1)"
+                   "bash `wait` is a finite, nonnegative number of seconds."]
+                 ["await _bash_logs('missing-handle')"
+                  "bash: unknown id 'missing-handle'; use the handle returned by bash()."]
                  ["await council.read()"
                   "Council requires a persisted session with a project or workspace"]]]
           (let [out (ep/run-python-block ctx (str code "\nprint('unreachable')") "t1/i1")]

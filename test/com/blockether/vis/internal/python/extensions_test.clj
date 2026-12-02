@@ -1372,7 +1372,7 @@
                                                    (config/declared-environment-values))))
                 (let [out (ep/run-python-block (ep/python-context environment)
                                                (str "print(await project_value())\n"
-                                                    "print('shell' in globals())"))]
+                                                    "print('bash' in globals())"))]
                   (expect (nil? (:error out)) (pr-str out))
                   (expect (= (str value "/" value "\n" (if (= value "B") "True" "False"))
                              (str/trim (:stdout out))))))]
@@ -6726,7 +6726,7 @@ ext.provider('corp-byok', 'Corp BYOK',
 (def ^:private shell-provider-py
   "The ONE shelling-provider fixture. Both process-boundary cases load it — the
    session jail and the user's `shell` toggle — so the two cannot drift apart."
-  "from blockether import vis\ndef detect():\n    handle = vis.Shell('printf regular-shell')\n    result = handle.wait(timeout=30)\n    return vis.providers.ProviderCredential(result['out'], source='shell')\next = vis.Extension(name='shell-provider', description='shell provider')\next.provider(id='shell-provider', label='Shell provider', callback='detect_fn')(detect)")
+  "from blockether import vis\ndef detect():\n    handle = vis.Bash('printf regular-shell')\n    result = handle.wait(timeout=30)\n    return vis.providers.ProviderCredential(result['out'], source='shell')\next = vis.Extension(name='shell-provider', description='shell provider')\next.provider(id='shell-provider', label='Shell provider', callback='detect_fn')(detect)")
 
 (def ^:private popen-probe-py
   "Issue #142's own reproduction as an extension: start a child, hand the pid
@@ -6769,7 +6769,7 @@ ext.provider('corp-byok', 'Corp BYOK',
                                         "sleep")
                          "and it is the child the extension started")
                  (finally (when (.isPresent found) (.destroy ^ProcessHandle (.get found)))))))))
-  (it "keeps vis.Shell unrestricted even while the invoking session jail is enabled"
+  (it "keeps vis.Bash unrestricted even while the invoking session jail is enabled"
       (with-loaded
         {"shell_provider.py" shell-provider-py}
         (fn [_ {:keys [store]}]
@@ -6789,10 +6789,10 @@ ext.provider('corp-byok', 'Corp BYOK',
                 (expect (= {:token "regular-shell" :source :shell} (detect)))))))))
   ;; Regression, toggle audit: the user-owned `shell` toggle unbinds the MODEL's
   ;; `shell` tool in the sandbox. An installed extension is a separate trust
-  ;; layer with its own process door (`vis.Shell`, and plain `subprocess` in its
+  ;; layer with its own process door (`vis.Bash`, and plain `subprocess` in its
   ;; own context), so flipping the toggle must not silently break an extension
   ;; that shells out.
-  (it "keeps an extension’s vis.Shell working while the user shell toggle is off"
+  (it "keeps an extension’s vis.Bash working while the user shell toggle is off"
       (with-loaded {"shell_provider.py" shell-provider-py}
                    (fn [_ {:keys [store]}]
                      (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})}
@@ -6800,14 +6800,14 @@ ext.provider('corp-byok', 'Corp BYOK',
                            (:provider/detect-fn (registry/provider-by-id :shell-provider))
 
                            before
-                           (toggles/enabled? "shell")]
+                           (toggles/enabled? "bash")]
 
-                       (try (toggles/set-enabled! "shell" false)
-                            (expect (false? (toggles/enabled? "shell")))
+                       (try (toggles/set-enabled! "bash" false)
+                            (expect (false? (toggles/enabled? "bash")))
                             (with-redefs [lp/env-for (constantly env)]
                               (binding [extension/*current-environment* env]
                                 (expect (= {:token "regular-shell" :source :shell} (detect)))))
-                            (finally (toggles/set-enabled! "shell" before)))))))
+                            (finally (toggles/set-enabled! "bash" before)))))))
   (it
     "reads and validates the latest merged config for every jailed_shell spawn"
     (let [latest-root
@@ -6862,7 +6862,7 @@ ext.provider('corp-byok', 'Corp BYOK',
     "uses the latest-config jailed shell API"
     (with-loaded
       {"jail.py"
-       "from blockether import vis\ndef latest():\n    'Use the jail.'\n    sh = vis.Shell('printf latest', is_jailed=True)\n    return sh.wait(timeout=5)['out']\ndef removed():\n    'Report the removed session-snapshot API.'\n    return [hasattr(vis, 'jailed_shell_session'), hasattr(vis.Shell, 'jailed_shell_session')]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(latest)\next.tool(removed)"}
+       "from blockether import vis\ndef latest():\n    'Use the jail.'\n    sh = vis.Bash('printf latest', is_jailed=True)\n    return sh.wait(timeout=5)['out']\ndef removed():\n    'Report the removed session-snapshot API.'\n    return [hasattr(vis, 'jailed_shell_session'), hasattr(vis.Bash, 'jailed_shell_session')]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(latest)\next.tool(removed)"}
       (fn [_ {:keys [store]}]
         (let [ext (registered "jail")
               env {:db-info store :session-id (db-test/store-session! store {:channel :api})}
@@ -6881,7 +6881,7 @@ ext.provider('corp-byok', 'Corp BYOK',
     ;; #96: the process descriptor is the result, not the Clojure tool envelope.
     (with-loaded
       {"jail.py"
-       "from blockether import vis\ndef run():\n    'Shell out.'\n    sh = vis.Shell('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    return [r['out'], r['stage']]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
+       "from blockether import vis\ndef run():\n    'Shell out.'\n    sh = vis.Bash('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    return [r['out'], r['stage']]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
       (fn [_ {:keys [store]}]
         (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})}]
           (with-redefs [lp/env-for (constantly env)
@@ -6890,10 +6890,10 @@ ext.provider('corp-byok', 'Corp BYOK',
               (let [out ((symbol-fn (registered "jail") 'run))]
                 (expect (= ["hi" "run"] (:result out)) (pr-str out)))))))))
   (it
-    "gives an extension a live Shell handle, not a raw dict"
+    "gives an extension a live Bash handle, not a raw dict"
     (with-loaded
       {"jail.py"
-       "from blockether import vis\ndef run():\n    'Read the result and use the same handle again.'\n    sh = vis.Shell('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    attached = vis.Shell.attach(sh.id, is_jailed=True)\n    return [isinstance(sh, vis.Shell), attached.id == sh.id, sh.logs(offset=0)['out'], r['stage'], r['exit'], sh.poll() == r]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
+       "from blockether import vis\ndef run():\n    'Read the result and use the same handle again.'\n    sh = vis.Bash('printf hi', is_jailed=True)\n    r = sh.wait(timeout=5)\n    attached = vis.Bash.attach(sh.id, is_jailed=True)\n    return [isinstance(sh, vis.Bash), attached.id == sh.id, sh.logs(offset=0)['out'], r['stage'], r['exit'], sh.poll() == r]\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
       (fn [_ {:keys [store]}]
         (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})}]
           (with-redefs [lp/env-for (constantly env)
@@ -6905,22 +6905,22 @@ ext.provider('corp-byok', 'Corp BYOK',
     "raises a failing host tool envelope instead of handing Python the envelope"
     (with-loaded
       {"jail.py"
-       "from blockether import vis\ndef run():\n    'Shell out.'\n    try:\n        vis.Shell('nope', is_jailed=True)\n    except vis.errors.GatewayError as error:\n        return error.code\n    raise AssertionError('start succeeded')\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
+       "from blockether import vis\ndef run():\n    'Shell out.'\n    try:\n        vis.Bash('nope', is_jailed=True)\n    except vis.errors.GatewayError as error:\n        return error.code\n    raise AssertionError('start succeeded')\next = vis.Extension(name='jail', description='Jail fixture', alias='j')\next.tool(run)"}
       (fn [_ {:keys [store]}]
         (let [env {:db-info store :session-id (db-test/store-session! store {:channel :api})}]
           (with-redefs [lp/env-for (constantly env)
                         shell/jailed-shell (fn [_ _]
                                              (extension/failure {:error {:message "jail refused the command"}
-                                                                 :op :shell}))]
+                                                                 :op :bash}))]
             (binding [extension/*current-environment* env]
               (let [out ((symbol-fn (registered "jail") 'run))]
-                (expect (= "shell-start-failed" (:result out)) (pr-str out))))))))))
+                (expect (= "bash-start-failed" (:result out)) (pr-str out))))))))))
 
 (it
   "rejects a Python set so serial command ordering cannot be lost"
   (with-loaded
     {"jail.py"
-     "from blockether import vis\ndef run():\n    return vis.Shell({'echo first', 'echo second'}, is_jailed=True)\next = vis.Extension(name='jail', description='jail', alias='j')\next.tool(run)"}
+     "from blockether import vis\ndef run():\n    return vis.Bash({'echo first', 'echo second'}, is_jailed=True)\next = vis.Extension(name='jail', description='jail', alias='j')\next.tool(run)"}
     (fn [_ _]
       (let [run
             (symbol-fn (registered "jail") 'run)
@@ -7028,13 +7028,13 @@ ext.provider('corp-byok', 'Corp BYOK',
   (it
     "the shell toggle edited in vis.yml applies after /reload — #64"
     (let [before
-          (toggles/enabled? "shell")
+          (toggles/enabled? "bash")
 
           calls
           (atom [])]
 
-      (toggles/set-value! "shell" true)
-      (expect (true? (toggles/enabled? "shell")))
+      (toggles/set-value! "bash" true)
+      (expect (true? (toggles/enabled? "bash")))
       (try (with-redefs [pyx/reload-python-extensions!
                          (fn [& args]
                            (swap! calls conj (vec args))
@@ -7053,10 +7053,10 @@ ext.provider('corp-byok', 'Corp BYOK',
                          (constantly {})
 
                          config/load-project-tiers-raw
-                         (constantly {"toggles" {"shell" false}})
+                         (constantly {"toggles" {"bash" false}})
 
                          config/load-config-raw
-                         (constantly {"toggles" {"shell" false}})
+                         (constantly {"toggles" {"bash" false}})
 
                          extension/run-reload-hooks!
                          (constantly {})
@@ -7070,13 +7070,13 @@ ext.provider('corp-byok', 'Corp BYOK',
              (let [res ((var pyx/reload-slash) {:channel/id :tui :command/argv []})]
                ;; Managed reloads prepare declared projects, so /reload takes no flags.
                (expect (= [[]] @calls))
-               (expect (false? (toggles/enabled? "shell")))
+               (expect (false? (toggles/enabled? "bash")))
                (doseq [argv [["--unknown"] ["--sync"]]]
                  (expect (= :error (:slash/status (#'pyx/reload-slash {:command/argv argv})))))
                (expect (= 1 (count @calls)))
                (expect (= :ok (:slash/status res)))))
-           (expect (false? (toggles/enabled? "shell")))
-           (finally (toggles/set-value! "shell" before))))))
+           (expect (false? (toggles/enabled? "bash")))
+           (finally (toggles/set-value! "bash" before))))))
 
 ;; Issue #393: with many extensions, a reload must load again only what changed.
 (def ^:private reload-alpha-py
@@ -11800,7 +11800,7 @@ def catalog_probe(names: list[str], signature: str):
         (expect (not (:timeout? result)))
         (expect (str/includes? (or (:stdout result) "") "execution resumed"))))
   ;; Session 3bcf13c4-499f-4033-9523-684d466bbcfa: a regex that never ended ran
-  ;; for 20 minutes, because a `shell(` later in the same block raised its limit
+  ;; for 20 minutes, because a `bash(` later in the same block raised its limit
   ;; to 30 minutes. A shell call parks the wall, so its text must not widen it.
   (it "stops a CPU-bound block at the base limit when the block also calls shell"
       (let [{:keys [ctx env]}
@@ -11809,7 +11809,7 @@ def catalog_probe(names: list[str], signature: str):
             result
             (watchdog-block ctx
                             env
-                            "while True:\n    pass\nsh = await shell('true')\nawait sh\n")]
+                            "while True:\n    pass\nsh = await bash('true', wait=30)\n")]
 
         (expect (true? (:timeout? result)))
         (expect (not (worker/retired? ctx)))))

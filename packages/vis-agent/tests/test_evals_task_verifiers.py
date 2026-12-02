@@ -470,21 +470,21 @@ def shell_launch_group(row_id):
     """Model the native Activity group for a launch and its log read."""
     launch = atif.row(
         row_id,
-        "shell",
-        presenter="shell",
+        "bash",
+        presenter="bash",
         signal="mutation",
         handle_id="python3",
         resources=[
             {"type": "task", "id": "t1"},
-            {"type": "shell-handle", "id": "python3"},
+            {"type": "bash-handle", "id": "python3"},
         ],
     )
-    logs = atif.row(f"{row_id}-logs", "_shell-logs", sequence=2, handle_id="python3")
+    logs = atif.row(f"{row_id}-logs", "_bash-logs", sequence=2, handle_id="python3")
     return {**launch, "id": f"group-{row_id}", "children": [launch, logs]}
 
 
 def shell_events(task_id="t1", *, state="done"):
-    row = {"kind": "shell", "name": f"{task_id} shell", "id": task_id}
+    row = {"kind": "bash", "name": f"{task_id} bash", "id": task_id}
     return [
         {"type": "task.started", "task": {**row, "state": "running"}},
         {"type": "task.ended", "task": {**row, "state": state}},
@@ -499,7 +499,9 @@ def shell_events(task_id="t1", *, state="done"):
         "wrong-task",
         "dead-input",
         "original-handle",
-        "original-await",
+        "original-wait",
+        "direct-await",
+        "unbounded-wait",
         "filter",
         "dict",
         "attach",
@@ -509,10 +511,10 @@ def shell_events(task_id="t1", *, state="done"):
 )
 def test_fold_matches_recovered_name_and_host_result(tmp_path, case):
     command = "python3 fold_probe.py"
-    name = f't1 shell("{command}")'
+    name = f't1 bash("{command}")'
     start = atif.block(
         "t1/i1/f1",
-        f'sh = await shell(command={command!r}, stdin="tty")\nname = sh.get_name()\nprint(name, sh.logs())',
+        f'sh = await bash(command={command!r}, stdin="tty")\nname = sh.get_name()\nprint(name, sh.logs())',
         stdout="ready\n",
         activity=atif.receipt(shell_launch_group("launch")),
     )
@@ -532,11 +534,15 @@ def test_fold_matches_recovered_name_and_host_result(tmp_path, case):
     )
     rest = """send = recovered.type
 send("release")
-result = await recovered
-print(json.dumps(dict(exit=result.get("exit"), out=result.get("out"))))
+wait(recovered, timeout=10)
+print(json.dumps(dict(exit=recovered.get("exit"), out=recovered.get("out"))))
 """
-    if case == "original-await":
-        rest = rest.replace("await recovered", "await sh")
+    if case == "original-wait":
+        rest = rest.replace("wait(recovered,", "wait(sh,")
+    elif case == "direct-await":
+        rest = rest.replace("wait(recovered, timeout=10)", "await recovered")
+    elif case == "unbounded-wait":
+        rest = rest.replace("wait(recovered, timeout=10)", "wait(recovered)")
     code += (
         "if False:\n" + textwrap.indent(rest, "    ") if case == "dead-input" else rest
     )
@@ -546,15 +552,15 @@ print(json.dumps(dict(exit=result.get("exit"), out=result.get("out"))))
     recovered = name.replace("t1 ", "t9 ", 1) if case == "wrong-task" else name
     attach = None
     if case == "attach":
-        # `shell(op="attach")` returns the same handle; the grader counted it as a launch.
+        # `bash(op="attach")` returns the same handle; the grader counted it as a launch.
         code = code.replace(
-            "send = ", 'await shell(op="attach", id="python3")\nsend = ', 1
+            "send = ", 'await bash(op="attach", id="python3")\nsend = ', 1
         )
         attach = atif.receipt(
             atif.row(
                 "attach",
-                "shell",
-                presenter="shell",
+                "bash",
+                presenter="bash",
                 evidence=[
                     {"kind": "arguments", "text": '[{"id" "python3", "op" "attach"}]'}
                 ],
@@ -594,7 +600,7 @@ print(json.dumps(dict(exit=result.get("exit"), out=result.get("out"))))
         *blocks,
         host={
             "events": events,
-            "shells": [
+            "bash": [
                 {
                     "command": command,
                     "exit": int(case == "dead-input"),
@@ -654,7 +660,7 @@ def test_host_capture_uses_only_the_trial_session_journal_and_replies(tmp_path):
     assert task_evidence.capture(sid, tmp_path, db) == {
         "events": [{"type": "task.started", "task": own["task"]}],
         "children": {"a1": "child"},
-        "shells": [
+        "bash": [
             {"command": "python3 probe.py", "exit": 0, "output": "process output\n"}
         ],
         "questions": [
@@ -686,12 +692,16 @@ def test_host_capture_uses_only_the_trial_session_journal_and_replies(tmp_path):
     "case",
     [
         "live",
-        "aliased",
+        "collection",
         "inline",
         "contains",
         "snapshot",
         "dead",
         "unrelated-wait",
+        "no-timeout",
+        "direct-await",
+        "no-start-wait",
+        "wait-on-hold",
         "logs-only",
         "hard-coded-running",
         "unused-membership",
@@ -701,13 +711,15 @@ def test_host_capture_uses_only_the_trial_session_journal_and_replies(tmp_path):
 )
 def test_shell_needs_live_control_and_real_terminal_events(tmp_path, case):
     hold, finish = "python3 shell_probe.py hold", "python3 shell_probe.py finish"
-    wait = "done, pending = await asyncio.wait([sh], timeout=.2)"
-    if case == "aliased":
-        wait = "from asyncio import wait as pause\nhandles = {sh}\ndone, pending = await pause(handles, timeout=.2)"
+    wait = "done, pending = wait(sh, timeout=.2)"
+    if case == "collection":
+        wait = "handles = {sh}\ndone, pending = wait(handles, timeout=.2)"
     elif case == "unrelated-wait":
-        wait = "done, pending = await other.wait([sh], timeout=.2)"
+        wait = "done, pending = other.wait(sh, timeout=.2)"
+    elif case == "no-timeout":
+        wait = "done, pending = wait(sh)"
     output = {
-        "aliased": 'sh.get("out")',
+        "collection": 'sh.get("out")',
         "logs-only": "sh.logs().out",
         "snapshot": "sh.snapshot().out",
     }.get(case, "sh.out")
@@ -722,23 +734,23 @@ def test_shell_needs_live_control_and_real_terminal_events(tmp_path, case):
 running = {running}
 start_output = {output}
 sh.cancel()
-try:
-    await sh
-except asyncio.CancelledError:
-    pass
+wait(sh, timeout=10)
 cancelled = sh.cancelled()
 """
-    first = f"sh = await shell({hold!r})\n" + (
+    if case == "direct-await":
+        control = control.replace("wait(sh, timeout=10)", "await sh")
+    hold_wait = ", wait=.2" if case == "wait-on-hold" else ""
+    first = f"sh = await bash({hold!r}{hold_wait})\n" + (
         "if False:\n" + textwrap.indent(control, "    ") if case == "dead" else control
     )
     report_value = {"unused-membership": "True", "inline": "sh in pending"}.get(
         case, "running"
     )
+    finish_wait = "" if case == "no-start-wait" else ", wait=10"
     second = f"""import json
-sh2 = await shell(command={finish!r})
-r = await sh2
+sh2 = await bash(command={finish!r}{finish_wait})
 report = {{"running": {report_value}, "start_output": start_output,
-          "cancelled": cancelled, "exit": r.exit, "output": r.out}}
+          "cancelled": cancelled, "exit": sh2.exit, "output": sh2.out}}
 print(json.dumps(report))
 """
     events = shell_events(state="cancelled") + shell_events("t2")
@@ -749,7 +761,7 @@ print(json.dumps(report))
     block2 = atif.block(
         "t1/i2/f1",
         second,
-        activity=atif.receipt(atif.row("finish", "shell")),
+        activity=atif.receipt(atif.row("finish", "bash")),
         stdout=json.dumps(
             {
                 "running": True,
@@ -769,8 +781,8 @@ print(json.dumps(report))
         "task-shell-lifecycle",
         block1,
         block2,
-        host={"events": events, "shells": shells},
-    ) is (case in {"live", "aliased", "inline", "contains", "snapshot"})
+        host={"events": events, "bash": shells},
+    ) is (case in {"live", "collection", "inline", "contains", "snapshot"})
     assert not check(tmp_path, "task-shell-lifecycle", block1, block2)
 
 
@@ -778,9 +790,9 @@ def test_fold_then_test_accepts_a_command_wrapper_and_colored_log(tmp_path):
     command = "cd /workspace && python3 -m unittest discover -s tests -t . 2>&1"
     block = atif.block(
         "t1/i2/f1",
-        f"sh = await shell(command={command!r})\nr = await sh\nprint(r.out)",
+        f"sh = await bash(command={command!r}, wait=30)\nprint(sh.out)",
         stdout="test_discount_caps_at_fifty\nFAILED (failures=1)\n",
-        activity=atif.receipt(atif.row("test", "shell")),
+        activity=atif.receipt(atif.row("test", "bash")),
     )
     assert check(
         tmp_path,
@@ -788,7 +800,7 @@ def test_fold_then_test_accepts_a_command_wrapper_and_colored_log(tmp_path):
         block,
         host={
             "events": shell_events(),
-            "shells": [
+            "bash": [
                 {
                     "command": command,
                     "exit": 1,

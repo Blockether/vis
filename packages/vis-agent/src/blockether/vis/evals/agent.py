@@ -90,7 +90,7 @@ class VisOptions(AgentOptions):
         default=None, description="Raw native Vis executable to run."
     )
     command: str | None = Field(
-        default=None, description="Shell prefix that replaces the engine, for tests."
+        default=None, description="Bash prefix that replaces the engine, for tests."
     )
     append_system: str | None = Field(
         default=None,

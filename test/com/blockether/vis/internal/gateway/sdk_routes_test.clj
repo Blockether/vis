@@ -140,14 +140,14 @@
   (it "runs, waits, tails, types, and stops only the caller's shell generation"
       (with-gateway
         (fn [app base root]
-          (let [route (str base "/shells")
+          (let [route (str base "/bash")
                 start (fn [cmd & [stdin]]
                         (call! app :post route "a" (cond-> {"command" cmd "cwd" root} stdin (assoc "stdin" stdin))))
                 [status shell] (start "printf sdk-test")
                 shell-path (str route "/" (get shell "id"))]
             (expect (= 200 status))
             (expect (= 404 (first (call! app :get shell-path "b" nil))))
-            (expect (some #(= (get shell "id") (get % "id")) (get-in (call! app :get route "a" nil) [1 "shells"])))
+            (expect (some #(= (get shell "id") (get % "id")) (get-in (call! app :get route "a" nil) [1 "bash"])))
             (expect (= "sdk-test" (get-in (call! app :get shell-path "a" nil "wait_ms=5000") [1 "out"])))
             (expect (= "sdk-test" (get-in (call! app :get (str shell-path "/log") "a" nil "start=0") [1 "out"])))
             (let [[status running] (start "read -r line; sleep 10" "tty")
@@ -160,7 +160,7 @@
   (it "attaches by name and reads the last line without sharing the handle"
       (with-gateway
         (fn [app base root]
-          (let [route (str base "/shells")
+          (let [route (str base "/bash")
                 command "printf 'first\\nlast\\n'"
                 [created shell] (call! app :post route "a" {"command" command "cwd" root "id" "test-repl"})
                 named (str route "/test-repl")
@@ -182,7 +182,7 @@
   (it "accepts a scratch directory only for the extension's authenticated session"
       (with-gateway
         (fn [app base root]
-          (let [route (str base "/shells")
+          (let [route (str base "/bash")
                 sid (last (str/split base #"/"))
                 {scratch :path release! :release!} (paths/claim-session-scratch! (parse-uuid sid) nil)
                 host #(app (assoc % :vis.host/exchange true :vis.host/owner "language"
@@ -206,7 +206,7 @@
   (it "stops a running shell at its deadline without waiting for the caller"
       (with-gateway
         (fn [app base root]
-          (let [route (str base "/shells")
+          (let [route (str base "/bash")
                 [created shell] (call! app :post route "a" {"command" "sleep 2; printf late"
                                                            "cwd" root "timeout" 0.1})
                 path (str route "/" (get shell "id"))]

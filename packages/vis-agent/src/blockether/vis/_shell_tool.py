@@ -1,11 +1,11 @@
-"""Adapt a managed runtime shell tool descriptor to its task handle."""
+"""Adapt a managed runtime Bash tool descriptor to its task handle."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NotRequired, Protocol, Self, TypedDict, cast, overload
 
-from ._shell_result import ShellLogs, ShellResult
+from ._shell_result import BashLogs, BashResult
 from ._task_door import _observe_door
 from ._task_future import HostFuture
 from ._wire import JSONValue, _DoorRequest
@@ -34,7 +34,7 @@ class _ShellPending(TypedDict):
 _ShellOutcome = _ShellDone | _ShellPending
 _ShellSettlement = (
     tuple[Literal["running", "cancelled"], None]
-    | tuple[Literal["done"], "ShellResult"]
+    | tuple[Literal["done"], "BashResult"]
     | tuple[Literal["failed"], Exception]
 )
 
@@ -70,10 +70,10 @@ class _ShellTaskCall(Protocol):
     ) -> Mapping[str, JSONValue]: ...
 
 
-class _ToolShellTask(HostFuture[ShellResult]):
+class _ToolShellTask(HostFuture[BashResult]):
     """The Future for a shell process owned by the host."""
 
-    _kind: Literal["shell"] = "shell"
+    _kind: Literal["bash"] = "bash"
 
     def __init__(
         self,
@@ -119,16 +119,16 @@ class _ToolShellTask(HostFuture[ShellResult]):
     ) -> _ShellOutcome | Mapping[str, JSONValue] | bool:
         return self._vis_call(self._vis_token, op, options)
 
-    def _result_from(self, value: Mapping[str, JSONValue]) -> ShellResult:
+    def _result_from(self, value: Mapping[str, JSONValue]) -> BashResult:
         if self._vis_is_tool:
-            value = {"op": "shell", **value}
-        return ShellResult(value, self._read_logs)
+            value = {"op": "bash", **value}
+        return BashResult(value, self._read_logs)
 
     def _read_logs(self, spec: Mapping[str, int]) -> Mapping[str, JSONValue]:
         return self._op("logs", **spec)
 
     @property
-    def logs(self) -> ShellLogs:
+    def logs(self) -> BashLogs:
         """Return the log reader of the process."""
         return self._vis_snapshot.logs
 
@@ -138,18 +138,18 @@ class _ToolShellTask(HostFuture[ShellResult]):
         With `is_enter=True`, the default, Enter follows the text.
         """
         if not isinstance(text, str):
-            raise TypeError("shell `text` must be a string.")
+            raise TypeError("bash `text` must be a string.")
         if not isinstance(is_enter, bool):
-            raise TypeError("shell `is_enter` must be a bool.")
+            raise TypeError("bash `is_enter` must be a bool.")
         self._op("send", text=text, is_enter=is_enter)
         return self
 
-    def _read_snapshot(self) -> ShellResult:
+    def _read_snapshot(self) -> BashResult:
         if self.done() and not self.cancelled() and self.exception() is None:
             return self.result()
         return self._vis_snapshot
 
-    def snapshot(self) -> ShellResult:
+    def snapshot(self) -> BashResult:
         """Read the current process state without waiting for it to exit."""
         if self.done():
             return self._read_snapshot()
@@ -213,7 +213,7 @@ class _ToolShellTask(HostFuture[ShellResult]):
         return "failed", (
             message
             if isinstance(message, Exception)
-            else RuntimeError(message or f"Shell Task is {state}.")
+            else RuntimeError(message or f"Bash Task is {state}.")
         )
 
     def _settlement(
@@ -244,5 +244,5 @@ def shell_tool_result(
     """Bind the exact process capability in a shell tool reply."""
     descriptor = raw.get("__vis_shell_task__")
     if descriptor is None:
-        raise RuntimeError("Shell start did not return a process task.")
+        raise RuntimeError("Bash start did not return a process task.")
     return _ToolShellTask(descriptor, cast("_ShellTaskCall", call), is_tool=is_tool)

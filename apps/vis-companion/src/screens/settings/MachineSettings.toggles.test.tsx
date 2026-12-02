@@ -74,7 +74,7 @@ it('uses the shared touch picker for enum settings without saving a dismissed ch
   expect(screen.getByRole('listbox', { name: 'Sample mode' })).toBeVisible();
 });
 describe('settings the open session decides elsewhere', () => {
-  // A project `vis.yml` with `shell: false` decides Shell for its sessions, so the
+  // A project `vis.yml` with `bash: false` turns off Bash for its sessions, so the
   // global row stays locked while such a session is open: flipping it changes nothing.
   it('locks those rows and says where to change them', async () => {
     const settings = vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
@@ -83,7 +83,7 @@ describe('settings the open session decides elsewhere', () => {
         id: 'sandbox', title: 'Sandbox', toggles: [
           { ...backend, overridden_by: { scope: 'group', value: 'off' } },
           {
-            id: 'shell', label: 'Shell commands', type: 'boolean', enabled: true,
+            id: 'bash', label: 'Bash commands', type: 'boolean', enabled: true,
             source: 'global', is_override: true, overridden_by: { scope: 'project', enabled: false },
           },
           { id: 'council', label: 'Council', type: 'boolean', enabled: true },
@@ -99,9 +99,9 @@ describe('settings the open session decides elsewhere', () => {
         contextSessionId="s1"
       />,
     );
-    const shell = await screen.findByRole('switch', { name: 'Shell commands: on' });
+    const bash = await screen.findByRole('switch', { name: 'Bash commands: on' });
     expect(settings).toHaveBeenCalledWith(undefined, undefined, 's1');
-    expect(shell).toBeDisabled();
+    expect(bash).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Sample mode' })).toBeDisabled();
     // One word beside each locked label; the reason is its tooltip.
     expect(screen.getAllByText('(locked)').map((mark) => mark.title)).toEqual([
@@ -109,7 +109,7 @@ describe('settings the open session decides elsewhere', () => {
       'Project settings turn this off for this session. Change it in Project settings.',
     ]);
     expect(screen.getByRole('switch', { name: 'Council: on' })).toBeEnabled();
-    await userEvent.click(shell);
+    await userEvent.click(bash);
     expect(save).not.toHaveBeenCalled();
   });
 });

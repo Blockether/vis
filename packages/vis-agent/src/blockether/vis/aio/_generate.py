@@ -53,11 +53,9 @@ class _Annotation(ast.NodeTransformer):
 
     def visit_Name(self, node: ast.Name) -> ast.expr:
         name = node.id
-        if self.entity == "Shell" and name == "ShellResult":
-            self.imports.add(
-                "from blockether.vis._shell_result import AsyncShellResult"
-            )
-            return ast.Name(id="AsyncShellResult")
+        if self.entity == "Bash" and name == "BashResult":
+            self.imports.add("from blockether.vis._shell_result import AsyncBashResult")
+            return ast.Name(id="AsyncBashResult")
         if self.entity == "Council" and name in {"CouncilWatch", "SubagentTask"}:
             name = f"Async{name}"
             self.imports.add(

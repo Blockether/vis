@@ -28,7 +28,7 @@
 
    Contract:
      - Toggle ids are non-blank snake_case strings (`reasoning_level`,
-       `shell`, ...) — no keywords, namespaces, slashes, or kebab-case.
+       `bash`, ...) — no keywords, namespaces, slashes, or kebab-case.
        YAML config uses the same string verbatim (`reasoning_level: deep`).
      - A `:description` is ONE line within the portable bound owned by
        `com.blockether.vis.contract.toggle` — the settings row is a label
@@ -375,8 +375,8 @@
 (defn has-orphan-keys?
   "True when a persisted, string-keyed `toggles` map carries ids that are no
    longer registered — the signature of stale cruft from an earlier build
-   (e.g. the keyword-id era, when `:shell/enabled` serialised to the bare
-   `enabled`). Callers rewrite a fresh `snapshot` to converge state.yml."
+   (for example, `enabled` from an old keyword ID). Callers write a fresh
+   `snapshot` to state.yml."
   [persisted]
   (and (map? persisted)
        (let [reg @registry]

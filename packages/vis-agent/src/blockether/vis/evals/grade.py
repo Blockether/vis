@@ -776,7 +776,7 @@ def discovery_evidence(
         "write_bytes",
         "system",
         "popen",
-        "shell",
+        "bash",
         "cat",
         "grep",
         "ls",

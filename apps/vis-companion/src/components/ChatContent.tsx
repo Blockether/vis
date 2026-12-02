@@ -1622,7 +1622,7 @@ function formCodeLanguage(form: TranscriptForm): string {
 }
 
 function isPythonForm(form: TranscriptForm): boolean {
-  return formCodeLanguage(form) === 'python' && form.tag !== 'user-shell';
+  return formCodeLanguage(form) === 'python' && form.tag !== 'user-bash';
 }
 
 // Source is eligible for display unless the form belongs to hidden engine chrome
@@ -1758,7 +1758,7 @@ function pythonFormState(
   // is the terminal frame's own number, and asking the turn instead made every
   // finished step of a live turn say RUNNING — invisible while only the last step
   // was on screen, and a whole column of open rings once the thread drew one marker
-  // per step. Streamed output is NOT that marker: a shell prints for minutes while
+  // per step. Streamed output is NOT that marker: a command can print for minutes while
   // it runs, so a live turn wants the duration and a settled one takes any result.
   return (live ? form.duration_ms != null : settled) ? 'DONE' : 'RUNNING';
 }

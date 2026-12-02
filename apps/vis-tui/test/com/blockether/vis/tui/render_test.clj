@@ -681,7 +681,7 @@
                        {:summary "Review"
                         :presentation {:content []}
                         :resources [{:type "council-thread" :id "258"}
-                                    {:type "shell-handle" :id "opaque"}]}))))
+                                    {:type "bash-handle" :id "opaque"}]}))))
   (it "opens the retained patch directly rather than a second diff disclosure"
       (let [entries (#'render/activity-detail-entries
                      {:node-id "activity"
@@ -728,20 +728,20 @@
             (expect (str/includes? (:line entry) "presenter.clj")))))))
 
 (defdescribe
-  activity-shell-receipt-history-test
+  activity-bash-receipt-history-test
   (let [presentation
         {:headline "Command finished"
          :summary "printf result · exit 0"
          :content []
          :sections [{:headline "Output"
                      :summary "1 line"
-                     :content [{:type "code" :text "CURRENT_SHELL_RESULT"}]}]}
+                     :content [{:type "code" :text "CURRENT_BASH_RESULT"}]}]}
 
         started
         {:id "start-call"
          :sequence 0
-         :operation "shell"
-         :presenter "shell"
+         :operation "bash"
+         :presenter "bash"
          :handle-id "command-handle"
          :state "succeeded"
          :summary "printf result"
@@ -750,8 +750,8 @@
         waited
         {:id "wait-call"
          :sequence 1
-         :operation "_shell-wait"
-         :presenter "shell"
+         :operation "_bash-wait"
+         :presenter "bash"
          :handle-id "command-handle"
          :state "succeeded"
          :summary "printf result"
@@ -760,8 +760,8 @@
         receipt
         {:id "command"
          :sequence 0
-         :operation "shell"
-         :presenter "shell"
+         :operation "bash"
+         :presenter "bash"
          :handle-id "command-handle"
          :state "succeeded"
          :summary "printf result"
@@ -785,7 +785,7 @@
                                   (fn [key default]
                                     (get opened key default)))}
            100
-           "shell-history"))
+           "bash-history"))
 
         heads
         (fn [shown]
@@ -797,7 +797,7 @@
 
     ;; One handle is one command: its receipt already joins every call, so the TUI never
     ;; lists the calls again as rows that repeat the same command.
-    (it "shows one shell command as one closed row"
+    (it "shows one Bash command as one closed row"
         (let [shown
               (entries [receipt] {"#band" true})
 
@@ -806,7 +806,7 @@
 
           (expect (= 1 (count (heads shown))))
           (expect (= 1 (count (re-seq #"Command finished" (text shown)))))
-          (expect (not (str/includes? (text shown) "CURRENT_SHELL_RESULT")))
+          (expect (not (str/includes? (text shown) "CURRENT_BASH_RESULT")))
           (expect (true? (get-in head [:meta :collapsed?])))))
     (it "opens to the joined result without listing its calls"
         (let [shown (entries [receipt] :all)]
@@ -814,7 +814,7 @@
           (expect (= ["activity:command" "activity:command:section:0"]
                      (map #(get-in % [:meta :node-id]) (heads shown))))
           (expect (= 1 (count (re-seq #"Command finished" (text shown)))))
-          (expect (= 1 (count (re-seq #"CURRENT_SHELL_RESULT" (text shown)))))
+          (expect (= 1 (count (re-seq #"CURRENT_BASH_RESULT" (text shown)))))
           (doseq [call ["Call history" "Started command" "Waited for command" "Running command"]]
             (expect (not (str/includes? (text shown) call))))))
     (it "shows every state on the one closed row, without call rows"
@@ -826,7 +826,7 @@
 
             (expect (= 1 (count (heads shown))))
             (expect (true? (get-in (first (heads shown)) [:meta :collapsed?])))
-            (expect (not (str/includes? (text shown) "CURRENT_SHELL_RESULT"))))))
+            (expect (not (str/includes? (text shown) "CURRENT_BASH_RESULT"))))))
     (it "does not merge different command handles with identical command text"
         (let [other
               (-> receipt
@@ -848,7 +848,7 @@
                      (set (keep #(#{"command" "second-command"} (get-in % [:meta :item-id]))
                                 (heads shown)))))
           (expect (= 2 (count (re-seq #"Command finished" (text shown)))))
-          (expect (= 2 (count (re-seq #"CURRENT_SHELL_RESULT" (text shown)))))))))
+          (expect (= 2 (count (re-seq #"CURRENT_BASH_RESULT" (text shown)))))))))
 
 (defdescribe
   activity-leaf-disclosure-test
@@ -906,7 +906,7 @@
                  :resources [{:type "file" :id (str "file-" i)}]
                  :evidence []})
               (range 6)
-              ["cat" "patch" "shell" "cat" "shell" "patch"])
+              ["cat" "patch" "bash" "cat" "bash" "patch"])
 
         entries
         (fn [rows opened]
@@ -1420,10 +1420,10 @@
         (expect (not (str/includes? txt "TOTALLY_UNKNOWN_OP")))))
   (it "never paints a private transport op a handle method answered"
       (let [txt (str/join "\n"
-                          (map strip-ansi (render-forms [(result-form "_shell_wait" "exit 0")])))]
+                          (map strip-ansi (render-forms [(result-form "_bash_wait" "exit 0")])))]
         (expect (str/includes? txt "RESULT"))
         (expect (str/includes? txt "exit 0"))
-        (expect (not (str/includes? txt "_SHELL_WAIT"))))))
+        (expect (not (str/includes? txt "_BASH_WAIT"))))))
 
 (defdescribe
   python-failure-compact-test
@@ -1435,19 +1435,19 @@
     "keeps a JSON-restored host error compact"
     (let
       [msg
-       "clojure.lang.ExceptionInfo: shell found no command `npm` on PATH {:type :vis/bad-args, :got {\"command\" \"npm test\"}}"
+       "clojure.lang.ExceptionInfo: Bash found no command `npm` on PATH {:type :vis/bad-args, :got {\"command\" \"npm test\"}}"
 
        txt
        (str/join "\n"
                  (render-forms [{:success? false
-                                 :code "shell(\"npm test\")"
+                                 :code "await bash(\"npm test\")"
                                  :error {"message" msg
                                          "cause_data" {"type" "clj/bad-args"}
                                          "trace" (str "java.util.concurrent.ExecutionException: "
                                                       msg)
-                                         "block" {"source" "shell" "phase" "preflight"}}}]))]
+                                         "block" {"source" "bash" "phase" "preflight"}}}]))]
 
-      (expect (str/includes? txt "shell found no command `npm` on PATH"))
+      (expect (str/includes? txt "Bash found no command `npm` on PATH"))
       (expect (not (str/includes? txt "error: {\"message\"")))
       (expect (not (str/includes? txt "clojure.lang.ExceptionInfo")))
       (expect (not (str/includes? txt "java.util.concurrent.ExecutionException")))
@@ -1939,7 +1939,7 @@
                  (expect (= "!" (bang-prefix "!ls -la")))
                  (expect (= "!&" (bang-prefix "!&tail -f x")))
                  (expect (= "!" (bang-prefix "   !grep foo")))
-                 ;; A bare marker already signals shell intent — tint at once,
+                 ;; A bare marker already signals Bash command intent — tint at once,
                  ;; and a bare `!&` never falls through to the `!` branch.
                  (expect (= "!" (bang-prefix "!")))
                  (expect (= "!&" (bang-prefix "!&")))
@@ -2059,7 +2059,7 @@
   (it "paints a running form's OWN source, never the invocation that carried it"
       ;; A `!cmd` bubble authors `:display-code`/`:display-language` — the command
       ;; the user typed — so the band shows `sleep 30` in bash and never the
-      ;; `await shell({…})` call the engine synthesized around it. A python block
+      ;; `await bash(…)` call the engine synthesized around it. A python block
       ;; has no such stand-in: its source IS what the model wrote.
       (let [entry-lines
             (fn [form]
@@ -2069,17 +2069,17 @@
                                       1
                                       {:now-ms 2500}))
 
-            shell-lines
-            (entry-lines {:op "shell"
-                          :code "await shell({\"command\": \"sleep 30\"})"
+            bash-lines
+            (entry-lines {:op "bash"
+                          :code "await bash(\"sleep 30\")"
                           :display-code "sleep 30"
                           :display-language "bash"})
 
             python-lines
             (entry-lines {:code "print(1)"})]
 
-        (expect (some? (first (filter #(str/includes? (strip-ansi %) "sleep 30") shell-lines))))
-        (expect (nil? (first (filter #(str/includes? (strip-ansi %) "command\":") shell-lines))))
+        (expect (some? (first (filter #(str/includes? (strip-ansi %) "sleep 30") bash-lines))))
+        (expect (not-any? #(str/includes? (strip-ansi %) "await bash") bash-lines))
         (expect (some? (first (filter #(str/includes? (strip-ansi %) "print(1)") python-lines)))))))
 
 (defdescribe
@@ -2272,7 +2272,7 @@
                       :activity {:state "running"
                                  :counts {:running 1 :succeeded 1 :failed 0 :cancelled 0}
                                  :rows [{:id "one"
-                                         :operation "shell"
+                                         :operation "bash"
                                          :signal "mutation"
                                          :summary "npm test"
                                          :state "running"}
@@ -2397,15 +2397,15 @@
             (expect (not (str/includes? body "hidden while live")))
             (expect (str/includes? body "alpha"))
             (expect (str/includes? body "beta")))))
-  (it "labels a shell-run `!` bang turn in the spinner instead of the provider placeholder"
+  (it "labels a bash-run `!` bang turn in the spinner instead of the provider placeholder"
       ;; A bang turn never enters iteration-loop, so it streams ONE
-      ;; shell-phase chunk while the shell blocks; the spinner must read
+      ;; bash-phase chunk while the command runs; the spinner must read
       ;; `Vis is running: <cmd>` — never the zero-iterations provider fallback.
       (let [body (strip-ansi (render/progress->text
                                {:iterations
                                 [{:iteration 1
-                                  :activity :shell-run
-                                  :shell/cmd
+                                  :activity :bash-run
+                                  :bash/cmd
                                   "cd ../ && git clone git@github.com:example/demo.git"}]}
                                80
                                {:show-thinking true :show-iterations true}
@@ -2414,7 +2414,7 @@
         (expect (str/includes? body "git clone"))
         (expect (not (str/includes? body "Vis is calling the provider")))))
   (it "uses the :command-label for a ZERO-iteration command turn, never the provider fallback"
-      ;; Before the shell/slash activity chunk lands (n=0 iterations), the spinner
+      ;; Before the Bash or slash activity chunk lands (n=0 iterations), the spinner
       ;; would default to "Vis is calling the provider". A `!`/`!&`/slash turn makes
       ;; NO provider call, so the pending message threads its :command-label through
       ;; `progress-extra`; the spinner must show that, not the provider fallback.
@@ -2423,7 +2423,7 @@
                           {:iterations []}
                           80
                           {:show-thinking true :show-iterations true}
-                          {:now-ms 1000 :turn-start-ms 0 :command-label "Running shell command"}))
+                          {:now-ms 1000 :turn-start-ms 0 :command-label "Running Bash command"}))
 
             normal
             (strip-ansi (render/progress->text {:iterations []}
@@ -2431,7 +2431,7 @@
                                                {:show-thinking true :show-iterations true}
                                                {:now-ms 1000 :turn-start-ms 0}))]
 
-        (expect (str/includes? body "Running shell command"))
+        (expect (str/includes? body "Running Bash command"))
         (expect (not (str/includes? body "Vis is calling the provider")))
         ;; A normal turn (no label) still legitimately waits on the provider.
         (expect (str/includes? normal "Vis is calling the provider"))))
@@ -2449,15 +2449,15 @@
         (expect (str/includes? body "/cd /repo"))
         (expect (not (str/includes? body "Vis is calling the provider")))))
   (it "lets the TOOL say what it is doing, instead of its private op and an id"
-      ;; Regression, wait audit: a nested `sh.wait(60)` painted
-      ;; "Vis is running: _shell-wait tt" for the whole wait — a private transport
+      ;; Regression, wait audit: a nested `wait(sh, timeout=60)` painted
+      ;; "Vis is running: _bash-wait tt" for the whole wait — a private transport
       ;; name and a handle the caller typed, naming neither the command nor the budget,
       ;; doing its job read as a wait stuck on nothing. A tool that declares a ticker
       ;; phrase owns the sentence; everything else keeps the op+label default.
       (let [body (strip-ansi (render/progress->text
                                {:iterations [{:iteration 1
                                               :activity :tool-call
-                                              :tool/op "_shell-wait"
+                                              :tool/op "_bash-wait"
                                               :tool/label "tt"
                                               :tool/phrase "waiting up to 60s for: npm test"}]}
                                120
@@ -2465,7 +2465,7 @@
                                {:now-ms 1000 :turn-start-ms 0}))]
         (expect (str/includes? body "Vis is waiting up to 60s for: npm test"))
         (expect (not (str/includes? body "tt")))
-        (expect (not (str/includes? body "_shell-wait")))))
+        (expect (not (str/includes? body "_bash-wait")))))
   (it "live progress previews huge thinking with the viewport-driven truncation"
       ;; The single-iteration truncation summary only fires when a
       ;; viewport budget is supplied (the renderer can't decide to
@@ -3862,7 +3862,7 @@
                    {:code "sh.logs()"}]
 
                (it "display-code busts the fingerprint"
-                   (expect (not= (fp base) (fp (assoc base :display-code "# shell logs verify"))))
+                   (expect (not= (fp base) (fp (assoc base :display-code "# Bash logs verify"))))
                    (expect (not= (fp (assoc base :display-code "# a"))
                                  (fp (assoc base :display-code "# b")))))
                (it "display-language busts the fingerprint"
@@ -3904,7 +3904,7 @@
                                                           :session-turn-id "def456-0000-0000"}
                                                          expansions))))
     ;; Regression: an ASSISTANT bubble with NO turn id (slash-command output,
-    ;; shell-bang result, a completion that landed without ids) used to fall in
+    ;; bang command result, a completion that landed without ids) used to fall in
     ;; the nil-turn-token WILDCARD branch, so its key contained every expansion
     ;; in the session. One fold click anywhere then busted its cached height,
     ;; the layout dropped back to its estimate and the transcript jumped.
@@ -4931,8 +4931,8 @@ h = 8"
                        (mapv card-plain
                              (format-iteration-entry {:iteration 0
                                                       :forms
-                                                      [{:op "shell"
-                                                        :code "shell({\"command\": \"run.sh\"})"
+                                                      [{:op "bash"
+                                                        :code "await bash(\"run.sh\")"
                                                         :stdout "phase one ok\n\nphase two ok\n"
                                                         :started-at-ms 1000
                                                         :success? true}]}
@@ -5754,11 +5754,11 @@ h = 8"
 ;; restored execution receipts drifted into one padded slab, repeated their verdict in Activity,
 ;; and rendered presenter prose/default operation names instead of compact invocation evidence.
 (defdescribe
-  activity-shell-command-grid-test
-  (it "shows the command without a prefix in a single-shell receipt"
+  activity-bash-command-grid-test
+  (it "shows the command without a prefix in a single-command receipt"
       (doseq [summary ["running: npm test" "npm test"]]
         (expect (= "npm test"
-                   (#'render/activity-row-summary {:operation "shell" :summary summary})))))
+                   (#'render/activity-row-summary {:operation "bash" :summary summary})))))
   (it
     "paints the canonical command grid and omits duplicate default detail"
     (render/invalidate-cache!)
@@ -5770,15 +5770,15 @@ h = 8"
           activity
           {:state "succeeded"
            :counts {:running 0 :succeeded 3 :failed 0 :cancelled 0}
-           :rows [{:id "shell-1"
+           :rows [{:id "bash-1"
                    :sequence 1
-                   :operation "shell"
+                   :operation "bash"
                    :summary "running: npm test"
                    :state "succeeded"
                    :duration-ms 120}
-                  {:id "shell-2"
+                  {:id "bash-2"
                    :sequence 2
-                   :operation "shell"
+                   :operation "bash"
                    :summary long-command
                    :state "succeeded"
                    :duration-ms 230}
@@ -6172,19 +6172,20 @@ h = 8"
            :state state
            :duration-ms 46
            :result-summary outcome
-           :resources [{:type "shell" :id "git"}]
+           :resources [{:type "bash-handle" :id "opaque-git"}
+                       {:type "file" :id "git"}]
            :evidence [{:kind "result" :text outcome}]})
 
         group
         {:id "sh-1"
          :sequence 1
-         :operation "shell"
+         :operation "bash"
          :summary "git push origin main"
          :state "succeeded"
          :duration-ms 2400
-         :children [(child "sh-2" "shell" "git push origin main" "succeeded")
-                    (child "wait-1" "_shell-wait" "waiting up to 120s for the shell" "succeeded")
-                    (child "logs-1" "_shell-logs" "reading the log of the shell" "succeeded")]}
+         :children [(child "sh-2" "bash" "git push origin main" "succeeded")
+                    (child "wait-1" "_bash-wait" "waiting up to 120s for the bash" "succeeded")
+                    (child "logs-1" "_bash-logs" "reading the log of the bash" "succeeded")]}
 
         bare
         {:id "grep-1"
@@ -6228,7 +6229,7 @@ h = 8"
           (expect (= 1 (count (filter #(str/includes? % "Ran") shut)))
                   "the grouped calls wait behind the group")
           (expect (not-any? #(str/includes? % "\"keys\"") shut) "and so does every outcome")
-          (expect (not-any? #(str/includes? % "_shell-wait") shut))
+          (expect (not-any? #(str/includes? % "_bash-wait") shut))
           (expect (str/starts-with? (line-with shut "Searched") "Searched")
                   "an inert step shares the same text edge without a placeholder")
           (expect (nil? (some #(when (str/includes? (:line %) "Searched")
@@ -6243,14 +6244,14 @@ h = 8"
               (line-with open "git push origin main")
 
               wait
-              (line-with open "_shell-wait")]
+              (line-with open "_bash-wait")]
 
           (expect (re-find #"^Ran ▾ git push origin main" head))
           (expect (= 3 (count (filter #(str/includes? % "▸") open)))
                   "three calls, three closed chevrons, and none of their outcomes")
-          (expect (re-find #"^  _shell-wait.*▸" wait)
+          (expect (re-find #"^  _bash-wait.*▸" wait)
                   "a call hangs one level in from its group's words")
-          (expect (= (+ 2 (long (.indexOf head "Ran"))) (long (.indexOf wait "_shell-wait"))))
+          (expect (= (+ 2 (long (.indexOf head "Ran"))) (long (.indexOf wait "_bash-wait"))))
           (expect (not-any? #(str/includes? % "\"keys\"") open))
           (expect (= 1 (count (filter str/blank? (butlast open))))
                   "only the Activity header has a blank row before the compact calls")))
@@ -6259,16 +6260,16 @@ h = 8"
               (lines [group] {"sh-1" true "wait-1" true})
 
               wait
-              (line-with open "_shell-wait")
+              (line-with open "_bash-wait")
 
               outcome-line
               (line-with open "· git")]
 
-          (expect (re-find #"^  _shell-wait.*▾" wait))
+          (expect (re-find #"^  _bash-wait.*▾" wait))
           (expect (not-any? #(str/includes? % "\"keys\"") open)
                   "raw result summaries never become Activity content")
           (expect (some? outcome-line) "observed resources remain available")
-          (expect (str/includes? (line-with open "· git") "· git") "with the handle it touched")
+          (expect (not-any? #(str/includes? % "opaque-git") open) "Bash handles are not shown")
           (expect (str/blank? (second open)) "the header stays separated from the operations")))
     ;; Every step opens shut, running and failed work too: a closed row is its head line
     ;; alone, and its tone carries the state until the reader presses it.
@@ -6280,7 +6281,7 @@ h = 8"
               (lines [running failed] {})]
 
           (expect (re-find #"^Running ▸ git push origin main" (line-with closed "Running")))
-          (expect (not-any? #(str/includes? % "_shell-wait") closed)
+          (expect (not-any? #(str/includes? % "_bash-wait") closed)
                   "a closed group lists no calls")
           (expect (re-find #"^Search failed ▸ needle" (line-with closed "Search failed")))
           (expect (not-any? #(str/includes? % "no matches in 3 paths") closed)
@@ -6370,7 +6371,7 @@ h = 8"
         (mapv (fn [n]
                 {:id (str "live-" n)
                  :sequence n
-                 :operation (["grep" "cat" "ls" "patch" "suite" "lint" "shell"] n)
+                 :operation (["grep" "cat" "ls" "patch" "suite" "lint" "bash"] n)
                  :summary (str "search-" n)
                  :presenter "generic"
                  :signal "observation"
@@ -6870,16 +6871,16 @@ h = 8"
                   "INDEPENDENT_ERROR"))))
   (it "keeps non-Python source and results visible"
       (let [entry
-            (iteration/canonicalize {:forms [{:code "echo SHELL_SOURCE"
+            (iteration/canonicalize {:forms [{:code "echo BASH_SOURCE"
                                               :display-language "bash"
-                                              :stdout "SHELL_RESULT"
+                                              :stdout "BASH_RESULT"
                                               :success? true}]})
 
             text
             (str/join "\n" (format-iteration-entry entry 80 1 {:show-python-code? false}))]
 
-        (expect (str/includes? text "SHELL_SOURCE"))
-        (expect (str/includes? text "SHELL_RESULT")))))
+        (expect (str/includes? text "BASH_SOURCE"))
+        (expect (str/includes? text "BASH_RESULT")))))
 
 (defdescribe
   grouped-activity-parity-test
@@ -7097,7 +7098,7 @@ h = 8"
         (expect (= "failed" (get-in grouped [:activity :state])))
         (expect (= "running" (get-in live [:activity :state])))))
   (it "breaks on comments and non-Python forms"
-      (doseq [boundary [{:comment "Next stage"} {:display-language "bash"} {:tag "user-shell"}]]
+      (doseq [boundary [{:comment "Next stage"} {:display-language "bash"} {:tag "user-bash"}]]
         (let [groups (#'render/execution-groups
                       [{:code "first()"} (merge {:code "second()"} boundary)])]
           (expect (= 2 (count groups))))))
@@ -7319,7 +7320,7 @@ h = 8"
     "keeps syntax colour on every wrapped row of a long code line"
     (let
       [long-line
-       "sh = await shell(\"clojure -M:test 2>&1 | grep -E -B3 -A12 'FAIL|Actual' | tail -40\", {\"cwd\": str(root)})"
+       "sh = await bash(\"clojure -M:test 2>&1 | grep -E -B3 -A12 'FAIL|Actual' | tail -40\", cwd=str(root))"
 
        data
        (render/format-answer-with-thinking-data*
@@ -8109,25 +8110,25 @@ h = 8"
 (defdescribe
   activity-all-operations-visible-test
   (it "shows every nested operation and its content after opening the band"
-      ;; A shell receipt groups lifecycle calls. Counting only its parent reported
+      ;; A Bash receipt groups lifecycle calls. Counting only its parent reported
       ;; fewer operations than the retained history even when every call was loaded.
       (doseq [cols [40 80 120]]
         (let [leaves (mapv (fn [i]
                              {:id (str "visible-" i)
                               :sequence i
-                              :operation "shell"
+                              :operation "bash"
                               :signal "mutation"
                               :state "succeeded"
                               :summary (str "command-" i)
                               :presentation {:headline (str "Operation " i)
                                              :content [{:type "text" :text (str "Output " i)}]}})
                            (range 11))
-              rows (into [{:id "shell-group"
+              rows (into [{:id "bash-group"
                            :sequence 0
-                           :operation "shell"
+                           :operation "bash"
                            :signal "mutation"
                            :state "succeeded"
-                           :summary "Grouped shell"
+                           :summary "Grouped bash"
                            :children (subvec leaves 0 4)}]
                          (subvec leaves 4))
               entries (#'render/activity-detail-entries
@@ -8156,7 +8157,7 @@ h = 8"
                                                   {:viewport-h 80}))})]
 
           (expect (nil? (:error captured)))
-          ;; The cost counts the shell group once, as the one mutation it is.
+          ;; The cost counts the Bash group once, as the one mutation it is.
           (expect (str/includes? text "8 mutations"))
           (expect (not (str/includes? text "8 of 11")))
           (doseq [i (range 11)]
@@ -8221,8 +8222,8 @@ h = 8"
             (assoc running
               "id" "other"
               "sequence" 2
-              "operation" "shell"
-              "presenter" "shell"
+              "operation" "bash"
+              "presenter" "bash"
               "signal" "generic"
               "presentation" {"headline" "Other task running" "summary" "" "content" []})
 
@@ -8262,20 +8263,20 @@ h = 8"
 
         (expect (some? (activity-contract/from-wire (snapshot running))))
         (expect (some? (activity-contract/from-wire (snapshot terminal))))
-        (send! {"type" "block.started" "code" "shell('npm test')"})
+        (send! {"type" "block.started" "code" "await bash('npm test')"})
         (send! {"type" "block.activity" "activity" (snapshot running)})
         (let [text (str/join "\n" (map :line (entries (first ((:get-timeline tracker))))))]
           (expect (str/includes? text "Running tests"))
           (expect (str/includes? text "In progress")))
         (send! {"type" "block.activity" "activity" (snapshot terminal)})
         (let [live (first ((:get-timeline tracker)))]
-          (send! {"type" "block.output" "code" "shell('npm test')" "stdout" "done"})
+          (send! {"type" "block.output" "code" "await bash('npm test')" "stdout" "done"})
           (doseq [entry [live (first ((:get-timeline tracker)))
                          (#'chat/it->iteration-entry
                           {}
                           {"id" "restored"
                            "position" 1
-                           "forms" [{"code" "shell('npm test')"
+                           "forms" [{"code" "await bash('npm test')"
                                      "stdout" "done"
                                      "activity" (snapshot terminal)}]})]]
             (let [rendered (entries entry)
@@ -8323,7 +8324,7 @@ h = 8"
                    {}
                    {"id" "retained-progress"
                     "position" 1
-                    "forms" [{"code" "shell('npm test')" "stdout" "done" "activity" snapshot}]})
+                    "forms" [{"code" "await bash('npm test')" "stdout" "done" "activity" snapshot}]})
                   width
                   1
                   {:session-id "end-render"
@@ -8350,7 +8351,7 @@ h = 8"
                          :activity-rows
                          [{:id "sh"
                            :sequence 1
-                           :operation "shell"
+                           :operation "bash"
                            :state state
                            :summary "npm test"
                            :duration-ms 1200
@@ -8680,7 +8681,7 @@ h = 8"
                       :success? (not= "failed" state)
                       :activity {:state state
                                  :rows [{:id "a"
-                                         :operation "shell"
+                                         :operation "bash"
                                          :signal "mutation"
                                          :summary "npm test"
                                          :state state}]}}

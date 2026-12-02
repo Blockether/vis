@@ -871,7 +871,7 @@ def _shell(command, seconds=120):
     view = _watch_view.get()
     if view is not None and view.is_interrupted:
         raise vis.errors.ViewClosed(view.id, reason=view.reason, note=view.note)
-    handle = vis.Shell(command)
+    handle = vis.Bash(command)
     finished = False
     try:
         try:
@@ -990,7 +990,7 @@ def _login(hostname="github.com") -> Account:
         raise GhMissing("GitHub CLI is not installed; install `gh`, then ask again")
 
     quoted = shlex.quote(hostname)
-    process = vis.Shell(
+    process = vis.Bash(
         "GH_BROWSER=true gh auth login "
         f"--hostname {quoted} --git-protocol https --web --skip-ssh-key",
         stdin="tty",

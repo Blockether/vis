@@ -300,7 +300,7 @@
         {
           "id": "group-launch-1",
           "sequence": 3,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "observation",
           "state": "succeeded",
@@ -311,7 +311,7 @@
             {
               "id": "launch-1",
               "sequence": 3,
-              "operation": "shell",
+              "operation": "bash",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",
@@ -323,7 +323,7 @@
             {
               "id": "poll-1",
               "sequence": 4,
-              "operation": "_shell_logs",
+              "operation": "_bash_logs",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",
@@ -338,7 +338,7 @@
         {
           "id": "group-launch-2",
           "sequence": 6,
-          "operation": "shell",
+          "operation": "bash",
           "presenter": "generic",
           "signal": "observation",
           "state": "succeeded",
@@ -349,7 +349,7 @@
             {
               "id": "launch-2",
               "sequence": 6,
-              "operation": "shell",
+              "operation": "bash",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",
@@ -361,7 +361,7 @@
             {
               "id": "poll-2",
               "sequence": 7,
-              "operation": "_shell_logs",
+              "operation": "_bash_logs",
               "presenter": "generic",
               "signal": "observation",
               "state": "succeeded",

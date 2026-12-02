@@ -300,7 +300,7 @@
 
         view
         (case kind
-          :shell
+          :bash
           (presenter/shell-receipt-presentation children)
 
           :receipt
@@ -313,7 +313,7 @@
              ;; cannot be keyed, expanded or addressed by either surface.
              :id (str "group-" (or (:group-token first-row) (:id first-row)))
              :sequence (:sequence first-row)
-             :operation (cond (= kind :shell) :shell
+             :operation (cond (= kind :bash) :bash
                               (= kind :receipt) (:operation first-row)
                               ;; Observation heads name their act when one was declared.
                               (:operation head) (:operation head)
@@ -338,7 +338,7 @@
       (not= kind :observation)
       (assoc :handle-id (:handle-id first-row))
 
-      (and (= kind :shell) (= :shell (:operation first-row)) (:argument-key first-row))
+      (and (= kind :bash) (= :bash (:operation first-row)) (:argument-key first-row))
       (assoc :argument-key (:argument-key first-row))
 
       (:summary-format head)
@@ -383,7 +383,7 @@
                        (conj emitted key)
                        (conj result
                              (grouped-row
-                               (if (every? #(= :shell (:presenter %)) children) :shell :receipt)
+                               (if (every? #(= :bash (:presenter %)) children) :bash :receipt)
                                children)))
                 :else (recur (rest remaining) emitted (conj result row))))
         result))))

@@ -548,10 +548,10 @@ if row["state"] == "running":
 A request for an unknown Task raises `errors.GatewayError` with status 404.
 
 The list returns `tasks`. A read returns `task`. Each row has an `id`, a `name`, a `kind`, and a
-`state`. The `kind` is `tool`, `shell`, `mcp`, or `subagent`. The `state` is `running`, `done`,
+`state`. The `kind` is `tool`, `bash`, `mcp`, or `subagent`. The `state` is `running`, `done`,
 `failed`, or `cancelled`. The `view_ids` list names live views for the Task.
 
-The optional `label` shows what runs, for display: the shell command on one line, or the full tool name.
+The optional `label` shows what runs, for display: the Bash command on one line, or the full tool name.
 
 If `requested` is true, the gateway accepted the stop request with reason `person`. That answer
 does not mean that the Task has stopped.

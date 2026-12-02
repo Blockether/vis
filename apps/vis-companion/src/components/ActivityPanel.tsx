@@ -45,7 +45,7 @@ const ACTIVITY_VERBS: Record<string, readonly [running: string, settled: string,
     ls: ['Listing', 'Listed', 'List failed'],
     cat: ['Reading', 'Read', 'Read failed'],
     patch: ['Patching', 'Patched', 'Patch refused'],
-    shell: ['Running', 'Ran', 'Command failed'],
+    bash: ['Running', 'Ran', 'Command failed'],
     // What a code block did to the tree with its own hands. The change is already past
     // when it is reported, and its head says how much of the tree moved at once.
     change: ['Changing', 'Changed', 'Change failed'],
@@ -73,7 +73,7 @@ function formatActivityDuration(value?: number): string | null {
 function activityStepObject(row: ActivityRow): string {
   const summary = row.summary.trim();
   if (
-    (row.presenter === 'shell' || row.operation.toLowerCase() === 'shell') &&
+    (row.presenter === 'bash' || row.operation.toLowerCase() === 'bash') &&
     summary.startsWith('running: ')
   ) {
     return summary.slice('running: '.length);
@@ -576,7 +576,7 @@ function activityContentRuns(content: ActivityContent[]): ActivityContent[][] {
 const ACTIVITY_TEXT_INSET = 'px-3';
 
 const TERMINAL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
-/** Output lines that a closed, running shell step shows under its head. */
+/** Output lines that a closed, running Bash step shows under its head. */
 const ACTIVITY_TERMINAL_TAIL = 3;
 
 type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
@@ -923,10 +923,10 @@ function ActivityStep({
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
   const delta = activityStepDelta(row);
   const duration = formatActivityDuration(row.duration_ms);
-  // One shell handle is ONE command: its receipt already joins every call on that handle,
+  // One Bash handle is ONE command: its receipt already joins every call on that handle,
   // so listing the calls again showed the same command two or three times.
-  const shellHandle = row.operation === 'shell' && row.handle_id !== undefined;
-  const children = nested || shellHandle ? [] : (row.children ?? []);
+  const bashHandle = row.operation === 'bash' && row.handle_id !== undefined;
+  const children = nested || bashHandle ? [] : (row.children ?? []);
   const hasChildren = children.length > 0;
   const Headline = nested ? 'p' : 'h4';
   const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
@@ -939,7 +939,7 @@ function ActivityStep({
     (resource) =>
       resource.id !== summary &&
       !(row.operation === 'patch' && resource.id === presentation?.summary) &&
-      !['shell-handle', 'council-group', 'council-thread', 'council-entry'].includes(resource.type),
+      !['bash-handle', 'council-group', 'council-thread', 'council-entry'].includes(resource.type),
   );
   const object = countsVisibleFiles(summary, Math.min(touched.length, ACTIVITY_FILES_SHOWN))
     ? ''

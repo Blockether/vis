@@ -195,7 +195,7 @@ class FunctionCall:
 
     @property
     def operation(self) -> str:
-        """The name of the function, for example `grep` or `shell`."""
+        """The name of the function, for example `grep` or `bash`."""
         return self.row.operation
 
     @property

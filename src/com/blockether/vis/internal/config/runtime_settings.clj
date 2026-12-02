@@ -118,7 +118,7 @@
   10000)
 
 (def DEFAULT_SHELL_TIMEOUT_SECS
-  "Default per-command and per-wait budget of the `shell` tool, in seconds.
+  "Default per-command and per-wait budget of the `bash` tool, in seconds.
    `foundation.shell` reads it here.
 
    Thirty minutes, the same as [[MAX_SHELL_TIMEOUT_SECS]]. The budget is a
@@ -126,12 +126,12 @@
    two minutes, long builds and full test suites were killed where their output
    started to matter.
 
-   A shell call parks the wall of its block (see [[park-blocking-wall]]), so this
+   A bash call parks the wall of its block (see [[park-blocking-wall]]), so this
    budget never races the eval watchdog."
   1800)
 
 (def MAX_SHELL_TIMEOUT_SECS
-  "Hard ceiling that `foundation.shell` clamps EVERY `run` and `wait` budget to:
+  "Hard ceiling that `foundation.shell` clamps EVERY `timeout` and `wait` budget to:
    thirty minutes."
   1800)
 

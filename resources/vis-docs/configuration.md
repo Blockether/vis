@@ -545,7 +545,7 @@ files](project-instructions.md#system-prompt-files).
 
 ## Environment
 
-Vis loads the `.env` and `.env.local` files of the project for the shells, REPLs, test runners, and
+Vis loads the `.env` and `.env.local` files of the project for Bash processes, REPLs, test runners, and
 extensions that it starts. The parser accepts `NAME=value`, `export NAME=value`, quotes, and
 comments.
 
@@ -579,12 +579,12 @@ Vis always refuses `LD_*`, `DYLD_*`, `PERL*`, and `BASH_ENV`. Child processes ne
 `NODE_OPTIONS` from the environment that Vis started from. If a project needs it, declare it under
 `environment:`.
 
-A shell call can add or override variables. Vis records literal values in the transcript, so use a
+A `bash` call can add or override variables. Vis records literal values in the transcript, so use a
 source reference for secrets:
 
 ```python
-sh = await shell("npm test", {"env": {"NODE_ENV": "test"}})
-sh = await shell("./deploy.sh", {"env": {"STRIPE_KEY": {"keychain": "vis-stripe"}}})
+sh = await bash("npm test", env={"NODE_ENV": "test"})
+sh = await bash("./deploy.sh", env={"STRIPE_KEY": {"keychain": "vis-stripe"}})
 ```
 
 ## Router
@@ -608,7 +608,7 @@ router:
 
 ## Jail, filesystem and network
 
-The jail is off by default, and shells and language processes then run with your full permissions.
+The jail is off by default, so Bash and language processes run with your full permissions.
 Turn it on when the model runs untrusted code. With `jail.enabled: true`, commands run under
 Seatbelt on macOS or bubblewrap on Linux, and through the egress proxy of the gateway. An
 unsupported host returns an error.
@@ -1123,7 +1123,7 @@ Run `/reload` after you edit the `toggles` block.
 
 ```yaml
 toggles:
-  shell: false          # default true; removes shell(...) from the sandbox
+  bash: false           # default true; removes bash(...) from the sandbox
   introspection: true   # default false; lets the agent read its own session data
   council: true         # default true; classified project messages, replies and explicit pings
   automations: true     # default false; lets schedules and webhooks start turns (see automations.md)
@@ -1166,8 +1166,8 @@ and a scope with no value does not count. `false` is an explicit value, not inhe
 session that turns on a setting keeps it when its group turns the setting off.
 
 When a more specific scope decides a row for the open session, Settings locks that row and names the
-scope. For example, the `vis.yml` of your project sets `toggles.shell: false`. While a session of
-that project is open, the global **Shell commands** row is locked. Turn the row on in **Project
+scope. For example, the `vis.yml` of your project sets `toggles.bash: false`. While a session of
+that project is open, the global **Bash commands** row is locked. Turn the row on in **Project
 settings**.
 
 Each scope saves its changes in its own place:

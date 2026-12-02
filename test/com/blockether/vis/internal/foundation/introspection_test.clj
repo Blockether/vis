@@ -293,7 +293,7 @@
             row (fn [n type]
                   (json/write-json-str
                     {"type" type "seq" n "ts" 42 "session_id" (str sid)
-                     "task" {"id" "task-1" "kind" "shell" "name" "Check"
+                     "task" {"id" "task-1" "kind" "bash" "name" "Check"
                               "state" (if (= type "task.started") "running" "cancelled")
                               "started_at" 40 "detached" true "view_ids" [] "session_id" (str sid)
                               "origin" {"turn" 1 "iteration" 2}
@@ -311,7 +311,7 @@
               (expect (= {"first_retained_seq" 1 "last_retained_seq" 5 "is_complete" false}
                          (get data "coverage")))
               (expect (= {"type" "task.ended" "seq" 3 "ts" 42
-                          "id" "task-1" "kind" "shell" "name" "Check" "state" "cancelled"
+                          "id" "task-1" "kind" "bash" "name" "Check" "state" "cancelled"
                           "cancel_reason" "user" "detached" true "started_at" 40
                           "turn" 1 "iteration" 2}
                          (first (get data "events"))))
@@ -575,13 +575,13 @@
                               (str "s = await read_session()\n"
                                    "sid = s.get('session', {}).get('id') or s.get('id')\n"
                                    "print('sid:', sid)\n"
-                                   "sh = await shell('cd " (System/getProperty "user.dir")
-                                   " && git branch --show-current')\n"
-                                   "print((await sh)['out'])")))]
+                                   "sh = bash('cd " (System/getProperty "user.dir")
+                                   " && git branch --show-current', wait=30)\n"
+                                   "print(sh['out'])")))]
 
                (try (expect (nil? (:error result)))
                     (expect (str/includes? (:stdout result) (str "sid: " sid)))
-                    (expect (= [:shell :shell] (mapv :operation @events)))
+                    (expect (= [:bash :bash] (mapv :operation @events)))
                     (expect (= [:start :terminal] (mapv :phase @events)))
                     (finally (resources/stop-all! (str sid))
                              (env-python/dispose-python-context! python-context))))
@@ -1335,7 +1335,7 @@
               aid (str (random-uuid))
               ctx (event/context)
               inv (event/invocation ctx nil)
-              details {:operation :shell :presenter :generic :activity {:headline "Run a command"}}]
+              details {:operation :bash :presenter :generic :activity {:headline "Run a command"}}]
           (persistance/db-activity-apply! s sid aid (event/start-event ctx inv details))
           (h/store-iteration! s {:session-turn-id tid :code "print('marker')"
                                  :forms [{:src "print('marker')" :stdout "marker\n"

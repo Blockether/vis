@@ -1218,7 +1218,7 @@
 (defdescribe
   apply-settings-option-test
   ;; Regression, issue #106: Settings mutated only the TUI process's toggle, so
-  ;; the gateway kept `shell` absent from already-open sessions until `/reload`.
+  ;; the gateway kept `bash` absent from already-open sessions until `/reload`.
   (it "registry-toggle rows change daemon state before mirroring it locally"
       (let [apply-settings-option
             (var-get #'dlg/apply-settings-option)
@@ -3962,7 +3962,7 @@
              (expect (= [nil "s1"] @seen))
              (finally (reset! inventory original)))))
   (it "locks a row the open session's own scopes decide and says where to change it"
-      ;; A project `vis.yml` with `shell: false` decides Shell for its sessions, so
+      ;; A project `vis.yml` with `bash: false` locks the Bash toggle, so
       ;; flipping the global row would change nothing there.
       (let [registry-toggle-rows
             (var-get #'dlg/registry-toggle-rows)
@@ -3982,7 +3982,7 @@
             events
             (atom [])
 
-            shell-note
+            bash-note
             "Project settings turn this off for this session. Change it in Project settings."]
 
         (try
@@ -3992,8 +3992,8 @@
              :groups [{"id" "tools"
                        "title" "Tools"
                        "toggles"
-                       [{"id" "shell"
-                         "label" "Shell commands"
+                       [{"id" "bash"
+                         "label" "Bash commands"
                          "type" "boolean"
                          "enabled" true
                          "is_override" true
@@ -4005,17 +4005,17 @@
                          "choices" ["low" "high"]
                          "overridden_by" {"scope" "group" "value" "low"}}
                         {"id" "subagents" "label" "Subagents" "type" "boolean" "enabled" true}]}]})
-          (let [[_ shell reasoning unlocked]
+          (let [[_ bash reasoning unlocked]
                 (registry-toggle-rows)
 
                 inherit
-                (assoc shell :type :inherit)]
+                (assoc bash :type :inherit)]
 
-            (expect (= shell-note (:locked shell)))
+            (expect (= bash-note (:locked bash)))
             ;; Global settings are the root scope: an explicit value there overrides nothing.
-            (expect (false? (:is-override? shell)))
-            (expect (= "Shell commands (locked)" (settings-option-label shell {})))
-            (expect (= [:inherit shell-note] [(:type inherit) (:locked inherit)]))
+            (expect (false? (:is-override? bash)))
+            (expect (= "Bash commands (locked)" (settings-option-label bash {})))
+            (expect (= [:inherit bash-note] [(:type inherit) (:locked inherit)]))
             (expect
               (= "Group settings set this to low for this session. Change it in Group settings."
                  (:locked reasoning)))
@@ -4027,13 +4027,13 @@
                              #'dlg/activate-unlocked-row! (fn [& args]
                                                             (swap! events conj
                                                               [:changed (:toggle-id (last args))]))}
-              #(doseq [row [shell inherit unlocked]] (activate-settings-row! nil
+              #(doseq [row [bash inherit unlocked]] (activate-settings-row! nil
                                                                              nil
                                                                              nil
                                                                              (atom {})
                                                                              {}
                                                                              row))))
-          (expect (= [["Locked" shell-note] ["Locked" shell-note] [:changed "subagents"]] @events))
+          (expect (= [["Locked" bash-note] ["Locked" bash-note] [:changed "subagents"]] @events))
           (finally (reset! inventory original)))))
   ;; Issue #373: a project could not change an inherited machine extension setting, and
   ;; Settings did not say which settings decide it. Both clients now name and open them.

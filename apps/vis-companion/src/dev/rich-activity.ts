@@ -95,7 +95,7 @@ export const REPL_RESULT = run('repl-result', 'clj.repl_eval', 38, {
   ],
 });
 
-export const BUILD_RESULT = run('build-result', 'shell', 102000, {
+export const BUILD_RESULT = run('build-result', 'bash', 102000, {
   headline: 'Build native', aside: 'graalvm ce 25', summary: '', content: [
     { type: 'steps', steps: [
       { id: 'compile', label: 'Compile Clojure', tone: 'ok', detail: '18 s' },

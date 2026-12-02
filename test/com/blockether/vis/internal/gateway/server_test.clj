@@ -151,7 +151,7 @@
                                         :ts 1
                                         :session_id (str sid)
                                         :type "turn.progress"
-                                        :nested {:tool-name "shell" :ratio (/ 0.0 0.0)}})
+                                        :nested {:tool-name "bash" :ratio (/ 0.0 0.0)}})
 
                        handler
                        (rv 'events-since-handler)]

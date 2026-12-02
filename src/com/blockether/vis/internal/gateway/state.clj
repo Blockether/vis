@@ -2512,7 +2512,7 @@
 (def ^:private turn-progress-phases
   "Coarse 'Vis is doing X' phases surfaced to the live ticker but never pinned
    into the durable trace."
-  #{:attachment-transcription :provider-call :response-parse :python :shell-run :shell-bg
+  #{:attachment-transcription :provider-call :response-parse :python :bash-run :bash-bg
     :tool-start})
 
 (defn- progress-chunk->event
@@ -4893,7 +4893,7 @@
    watchdog never cancels these phases. Other phases (provider-call, reasoning/content streaming,
    response-parse, and the between-iteration `:iteration-final` gap) are
    engine/provider-internal and must never sit idle for `TURN_STALL_TIMEOUT_MS`."
-  #{:form-start :form-activity :form-result :tool-start :shell-run :shell-bg :python
+  #{:form-start :form-activity :form-result :tool-start :bash-run :bash-bg :python
     :attachment-transcription})
 
 (def ^:private provider-attempt-phases
@@ -11088,7 +11088,7 @@
    This is the gateway facade for local clients that are merely closing a view
    (for example a TUI tab or process exit). Use `close-session!` for DELETE.
 
-   Background resources (background `shell` processes, managed REPLs) are STOPPED here:
+   Background resources (background `bash` processes, managed REPLs) are STOPPED here:
    closing the view is the user walking away, and a bg child must not outlive
    that — the transcript stays resumable, the processes do not.
 

@@ -675,10 +675,9 @@
     (when (pos? hidden) (str " " hidden " more "))))
 
 (defn- bang-prefix
-  "The `!`/`!&` shell-sugar marker at the head of `line`. Returns \"!&\", \"!\",
-   or nil, so the input tints the marker in the shell accent the INSTANT the
-   prefix is typed — a bare `!`/`!&` already signals shell intent, we don't wait
-   for a command to follow. Nested cond so a bare `!&` never falls through to
+  "The `!`/`!&` Bash command marker at the head of `line`. Returns \"!&\", \"!\",
+   or nil, so the input tints the marker in the Bash accent the INSTANT the
+   prefix is typed, even before there is a command. Nested cond so a bare `!&` never falls through to
    the `!` branch."
   [line]
   (when (string? line)
@@ -769,10 +768,10 @@
         (bang-prefix (first visual-lines))]
 
     (draw-box-border! g box-top box-bottom cols hint false)
-    ;; Shell-sugar affordance: a `!`/`!&` turn that WILL run a shell command
-    ;; dresses the whole prompt in the shell accent so it reads as "runs in
-    ;; your shell, not the model" - MIRRORS the web composer (frame tint + a
-    ;; `shell`/`shell &` pill). Re-tint the top + bottom rules and embed a
+    ;; Bash command affordance: a `!`/`!&` turn that WILL run a Bash command
+    ;; dresses the whole prompt in the Bash accent so it reads as "runs in
+    ;; Bash, not the model" - MIRRORS the web composer (frame tint + a
+    ;; `bash`/`bash &` pill). Re-tint the top + bottom rules and embed a
     ;; centered pill in the top rule (`more-hint` repaints over it just below).
     ;; Pure overpaint of already-drawn chrome - no extra rows, no layout shift.
     (when bang-pfx
@@ -786,7 +785,7 @@
             (repeat-str Symbols/SINGLE_LINE_HORIZONTAL rule-w)
 
             pill
-            (if (= bang-pfx "!&") " shell & " " shell ")]
+            (if (= bang-pfx "!&") " bash & " " bash ")]
 
         (p/set-colors! g t/code-border-fg t/terminal-bg)
         (p/put-str! g pad box-top (embed-in-bar bar pill))
@@ -822,7 +821,7 @@
         (p/put-str! g (+ input-pad-x (long col)) (+ text-top (- (long row) v-scroll)) text)))
     ;; Marker: tint JUST the leading `!`/`!&` in the typed text (only when the
     ;; first row is actually on-screen, i.e. not scrolled off the top). Pairs
-    ;; with the shell-accent frame drawn above.
+    ;; with the Bash-accent frame drawn above.
     (when (and bang-pfx (zero? v-scroll))
       (let [line0
             (first visual-lines)
@@ -4805,7 +4804,7 @@
 
 (defn- untagged-detail-expansions-key
   "Expansion fingerprint for an ASSISTANT bubble that carries no turn id at all —
-   slash-command output, a shell-bang result, a completion that landed without
+   slash-command output, a bang command result, a completion that landed without
    ids. Its own node-ids are built with `session-turn-id` nil, so they carry NO
    `:t<turn>` token: key it on exactly the turn-LESS nodes.
 
@@ -4869,7 +4868,7 @@
                       ;; busts its cached height.
                       (not= :assistant (:role message)) []
                       ;; An ASSISTANT bubble with no turn id DOES render disclosures
-                      ;; (slash-command / shell-bang output), so scope it to the
+                      ;; (slash-command / bang command output), so scope it to the
                       ;; turn-less nodes instead of the whole session.
                       :else (untagged-detail-expansions-key session-id detail-expansions))]
 
@@ -6313,7 +6312,7 @@
     (str/starts-with? (str/replace body #"^\s+" "") m/INLINE_BOLD_ON)))
 
 (defn- compact-tool-card-body-entries
-  "Reflow a native op-card body (REPL/GIT/SHELL sections) for the TUI. The shared
+  "Reflow a native op-card body (REPL/GIT/BASH sections) for the TUI. The shared
    markdown->entries pass emits DOUBLED blank rows around every code fence, so the
    labelled sections collapse into one un-separated wall. Drop that fence padding,
    then reinstate exactly ONE blank row before each **LABEL** section — gluing each
@@ -6549,7 +6548,7 @@
 
 (defn- activity-row-summary
   "Keep invocation detail only when it adds information beyond the operation name.
-   Legacy shell spawn summaries are command evidence, never a live-tense status."
+   Legacy Bash spawn summaries are command evidence, never a live-tense status."
   [{:keys [operation summary summary-format]}]
   (let [operation
         (str/trim (str operation))
@@ -6558,7 +6557,7 @@
         (str/trim (str summary))
 
         summary
-        (if (and (= "shell" (str/lower-case operation)) (str/starts-with? summary "running: "))
+        (if (and (= "bash" (str/lower-case operation)) (str/starts-with? summary "running: "))
           (subs summary (count "running: "))
           summary)]
 
@@ -6571,7 +6570,7 @@
 
    The web says this in `activityStepObject`, and the two surfaces must read the same:
    a summary that only echoes the operation is noise beside the verb, and a legacy
-   shell spawn summary is the command itself, not a live-tense status."
+   Bash spawn summary is the command itself, not a live-tense status."
   [{:keys [operation presenter summary summary-format]}]
   (let [op
         (str/trim (str operation))
@@ -6579,7 +6578,7 @@
         text
         (str/trim (str summary))]
 
-    (cond (and (or (= "shell" (str/lower-case (str presenter))) (= "shell" (str/lower-case op)))
+    (cond (and (or (= "bash" (str/lower-case (str presenter))) (= "bash" (str/lower-case op)))
                (str/starts-with? text "running: "))
           (activity-inline-text (subs text (count "running: ")) summary-format)
           (or (str/blank? text) (= (str/lower-case text) (str/lower-case op))) nil
@@ -6639,7 +6638,7 @@
    "ls" ["Listing" "Listed" "List failed"]
    "cat" ["Reading" "Read" "Read failed"]
    "patch" ["Patching" "Patched" "Patch refused"]
-   "shell" ["Running" "Ran" "Command failed"]
+   "bash" ["Running" "Ran" "Command failed"]
    ;; What a code block did to the tree with its own hands. The change is already past
    ;; when it is reported, and its head says how much of the tree moved at once.
    "change" ["Changing" "Changed" "Change failed"]
@@ -6710,7 +6709,7 @@
    of every settled receipt is a column of the same word. Three names at most, then
    how many are left, because past three the line stops being a glance and the
    chronology below is the whole list anyway. A lone call also prints its own
-   subject, which is the only place a name like SHELL is too thin on its own."
+   subject, which is the only place a name like BASH is too thin on its own."
   ^String [rows]
   (let [shown
         (into [] (take 3) rows)
@@ -6965,7 +6964,7 @@
                (seq children)
                (some #(contains? #{"diff" "error"} (activity-evidence-kind %)) evidence)
                (and (empty? children)
-                    (some #(and (not (contains? #{"shell-handle" "council-group" "council-thread"
+                    (some #(and (not (contains? #{"bash-handle" "council-group" "council-thread"
                                                   "council-entry"}
                                                 (name (:type %))))
                                 (not= (str (:id %)) (str summary)))
@@ -7982,7 +7981,7 @@
                                                                             (get-in row
                                                                                     [:presentation
                                                                                      :summary]))))
-                                                               (not (contains? #{"shell-handle"
+                                                               (not (contains? #{"bash-handle"
                                                                                  "council-group"
                                                                                  "council-thread"
                                                                                  "council-entry"}
@@ -8277,10 +8276,10 @@
                                                                      {:kind :activity-evidence
                                                                       :item-id id})}
 
-                                                       ;; One shell handle is ONE command: its current receipt
+                                                       ;; One Bash handle is ONE command: its current receipt
                                                        ;; already joins every call, so the calls are not listed again.
                                                        nested
-                                                       (if (and (= "shell" (:presenter row))
+                                                       (if (and (= "bash" (:presenter row))
                                                                 (:handle-id row))
                                                          []
                                                          (vec children))
@@ -8877,7 +8876,7 @@
   [forms]
   (let [python? (fn [form]
                   (and (not (str/blank? (:code form)))
-                       (not= "user-shell" (:tag form))
+                       (not= "user-bash" (:tag form))
                        (= "python" (or (not-empty (:display-language form)) "python"))))]
     (->> forms
          (reduce (fn [groups form]
@@ -9375,7 +9374,7 @@
 
                 ;; Soft-fold oversized source rows, but keep error caret alignment and
                 ;; count submitted source lines rather than display rows. A colored row
-                ;; folds SGR-aware so a long string or shell command keeps its colour on
+                ;; folds SGR-aware so a long string or Bash command keeps its colour on
                 ;; every wrapped row; dropping to the plain fold left the widest lines —
                 ;; exactly the ones that wrap — as the only uncolored code on screen.
                 code-line-groups
@@ -9957,7 +9956,7 @@
 (defn- progress-phase
   "Human-readable phase label for the current iteration state. Drives
    the spinner row text so the user can tell whether Vis is calling
-   the provider, thinking, executing, running a shell command, retrying,
+   the provider, thinking, executing, running a Bash command, retrying,
    or cancelling.
 
    Anthropomorphic `Vis is ...` phrasing reads as a status sentence
@@ -9969,9 +9968,9 @@
    shows its own work and is the human's to stop, so `Vis is thinking` over an
    open run reads as a hang for exactly as long as the run lasts.
 
-   A `!`/`!&` bang turn carries `{:activity :shell-run|:shell-bg}` and
-   `:shell/cmd` on its single iteration; the shell branches read those
-   so the bubble says `Vis is running: <cmd>` while the shell blocks."
+   A `!`/`!&` bang turn carries `{:activity :bash-run|:bash-bg}` and
+   `:bash/cmd` on its single iteration; the Bash branches read those
+   so the bubble says `Vis is running: <cmd>` while the command runs."
   [iterations cancelling? command-label live-title & [agent-name]]
   (let [agent-name
         (or agent-name "Vis")
@@ -10017,7 +10016,7 @@
           (when-not (str/blank? (or s "")) (if (> (count s) 64) (str (subs s 0 61) "…") s)))
 
         ;; The TOOL's own sentence when it declared one (`:ticker-fn`) — printed
-        ;; verbatim after `Vis is `. A private transport's op+id (`_shell-wait tt`)
+        ;; verbatim after `Vis is `. A private transport's op+id (`_bash-wait tt`)
         ;; names neither the command nor the budget, so a wait doing exactly what it
         ;; was asked reads as a wait stuck on nothing.
         tool-phrase
@@ -10037,17 +10036,17 @@
         executing?
         (and (not errored?) last-iteration (seq (:forms last-iteration)))
 
-        shell-cmd
-        (some-> (:shell/cmd last-iteration)
+        bash-cmd
+        (some-> (:bash/cmd last-iteration)
                 str
                 (str/split #"\n")
                 first
                 str/trim)
 
-        shell-label
-        (cond (str/blank? shell-cmd) "…"
-              (> (count shell-cmd) 64) (str (subs shell-cmd 0 61) "…")
-              :else shell-cmd)
+        bash-label
+        (cond (str/blank? bash-cmd) "…"
+              (> (count bash-cmd) 64) (str (subs bash-cmd 0 61) "…")
+              :else bash-cmd)
 
         slash-label
         (let [s (some-> (:slash/label last-iteration)
@@ -10061,8 +10060,8 @@
           errored? (str agent-name " is retrying")
           (zero? n) (or command-label (str agent-name " is calling the provider"))
           live-label (str agent-name " is showing " live-label " — live (iter " n ")")
-          (= :shell-run activity) (str agent-name " is running: " shell-label)
-          (= :shell-bg activity) (str agent-name " is starting: " shell-label)
+          (= :bash-run activity) (str agent-name " is running: " bash-label)
+          (= :bash-bg activity) (str agent-name " is starting: " bash-label)
           (= :slash activity) (str agent-name " is running: " slash-label)
           (= :attachment-transcription activity)
           (transcription-phase agent-name (:activity/transcription last-iteration))

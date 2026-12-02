@@ -318,13 +318,13 @@
              (it "keeps an authored display instead of re-deriving it from the source"
                  ;; A form that already carries the surface a channel must paint keeps it;
                  ;; `with-display` must not overwrite it with its own formatting.
-                 (let [form (form/with-display {:code "shell({\"commands\": [\"sleep 30\"]})"
+                 (let [form (form/with-display {:code "bash({\"commands\": [\"sleep 30\"]})"
                                                 :display-code "sleep 30"
                                                 :display-language "bash"})]
                    (expect (= "sleep 30" (:display-code form)))
                    (expect (= "bash" (:display-language form)))
                    ;; the raw invocation is still carried for the model-facing surfaces
-                   (expect (= "shell({\"commands\": [\"sleep 30\"]})" (:code form)))))
+                   (expect (= "bash({\"commands\": [\"sleep 30\"]})" (:code form)))))
              (it "still derives the display for a form that authored none"
                  (let [form (form/with-display {:code "x=1"})]
                    (expect (= "x = 1\n" (:display-code form)))

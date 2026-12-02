@@ -51,20 +51,20 @@ SHELL_ACTIVITY = {
         _row(
             "row-2",
             0,
-            "shell",
+            "bash",
             state="failed",
-            presenter="shell",
+            presenter="bash",
             signal="external",
             handle_id="shell-1",
             children=[
-                _row("row-4", 2, "shell", state="failed", presenter="shell")
+                _row("row-4", 2, "bash", state="failed", presenter="bash")
                 | {
                     "evidence": [
                         {"kind": "arguments", "text": "make test"},
                         {"kind": "error", "text": "exit status 2"},
                     ]
                 },
-                _row("row-3", 1, "shell", presenter="shell"),
+                _row("row-3", 1, "bash", presenter="bash"),
             ],
         )
     ],
@@ -122,11 +122,11 @@ def _document():
                     {
                         "tool_call_id": "call-2",
                         "function_name": "py3",
-                        "arguments": {"code": "shell('make test')"},
+                        "arguments": {"code": "await bash('make test', wait=30)"},
                         "extra": {
                             "status": "error",
                             "is_repaired": True,
-                            "repaired_source": "shell('make test')\n",
+                            "repaired_source": "await bash('make test', wait=30)\n",
                             "is_timeout": False,
                             "error": {"type": "RuntimeError", "message": "make failed"},
                             "activity": SHELL_ACTIVITY,
@@ -268,9 +268,9 @@ def test_each_function_call_has_its_function_arguments_result_state_and_step_cos
     calls = run.function_calls()
     assert [(c.operation, c.id, c.depth) for c in calls] == [
         ("ls", "row-1", 0),
-        ("shell", "row-2", 0),
-        ("shell", "row-3", 1),
-        ("shell", "row-4", 1),
+        ("bash", "row-2", 0),
+        ("bash", "row-3", 1),
+        ("bash", "row-4", 1),
     ]
     first = calls[0]
     assert isinstance(first, FunctionCall)
@@ -305,9 +305,12 @@ def test_a_failed_block_keeps_its_error_output_and_repair():
         "RuntimeError",
         "RuntimeError: make failed",
     )
-    assert tool.is_repaired and tool.repaired_source == "shell('make test')\n"
+    assert (
+        tool.is_repaired
+        and tool.repaired_source == "await bash('make test', wait=30)\n"
+    )
     assert tool.activity_state == "failed" and tool.activity_counts.failed == 1
-    assert tool.code == "shell('make test')"
+    assert tool.code == "await bash('make test', wait=30)"
     assert tool.stdout == ""
 
 

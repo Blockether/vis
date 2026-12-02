@@ -109,7 +109,7 @@
                                      {:store? false}]
                                     (vec (rest %)))
                                 @events)))
-              (expect (= {"toggles" {"shell" true} "agent_name" "Grace"}
+              (expect (= {"toggles" {"bash" true} "agent_name" "Grace"}
                          (config/load-global-config-raw)))
               (expect (= "Grace" (state/session-agent-name sid)))
               (expect (= "Grace" (config/agent-name (.getPath other))))

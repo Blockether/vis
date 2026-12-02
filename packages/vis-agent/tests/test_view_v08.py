@@ -382,11 +382,11 @@ def test_local_inline_view_and_form_refusal():
 
 
 def test_local_unjailed_shell_tracks_named_command_cwd_pid_and_exit(tmp_path):
-    from blockether.vis import Shell
+    from blockether.vis import Bash
 
     with testing.LocalBackend() as backend, backend.bind(session_id="one"):
         command = "printf 'one\\ntwo\\n' > result; cat result"
-        process = Shell(command, is_jailed=False, id="named", cwd=str(tmp_path))
+        process = Bash(command, is_jailed=False, id="named", cwd=str(tmp_path))
         result = process.wait(2)
         assert (process.id, process.command, process.cwd) == (
             "named",
@@ -403,4 +403,4 @@ def test_local_unjailed_shell_tracks_named_command_cwd_pid_and_exit(tmp_path):
             True,
         )
         with pytest.raises(errors.PermissionDenied):
-            Shell("true", is_jailed=True, cwd=str(tmp_path))
+            Bash("true", is_jailed=True, cwd=str(tmp_path))

@@ -335,7 +335,7 @@ it('admits a durable history window beyond the former receipt size', () => {
   const grouped = {
     ...page,
     history,
-    rows: [{ ...row, id: 'group', operation: 'shell', children }],
+    rows: [{ ...row, id: 'group', operation: 'bash', children }],
   };
   expect(activityProjectionFromWire(grouped)?.rows[0].children).toHaveLength(32);
   expect(

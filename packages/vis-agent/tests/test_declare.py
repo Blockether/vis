@@ -12,11 +12,11 @@ from types import ModuleType
 from typing import Annotated
 
 import pytest
-from blockether.vis import Extension, Shell, _binding, _contracts, errors, hitl, testing
+from blockether.vis import Bash, Extension, _binding, _contracts, errors, hitl, testing
 from blockether.vis._declare import discover, load_entry_point
 from blockether.vis._ops import mirror_class
 from blockether.vis.activity import Activity, ActivityPresentation
-from blockether.vis.types import Answer, Catalog, Items, ShellResult
+from blockether.vis.types import Answer, BashResult, Catalog, Items
 
 
 def greet(name: str) -> str:
@@ -232,8 +232,8 @@ def test_wire_result_exports_keep_their_type():
         backend.answer_with({"value": "reply"})
         answer = hitl.ask("Reply")
         assert isinstance(answer, Answer) and answer.values == {"value": "reply"}
-        result = Shell("printf done").wait()
-        assert isinstance(result, ShellResult) and result.out == "done"
+        result = Bash("printf done").wait()
+        assert isinstance(result, BashResult) and result.out == "done"
 
 
 def test_items_in_a_non_stringized_dataclass_annotation():
@@ -278,7 +278,7 @@ def test_host_callback_decorators_keep_their_wire_declarations():
     ext.keybinding("h", label="Handle an event")(handle)
     ext.keybinding("n", action="new-session")
     ext.automation("hourly", triggers=[trigger])(handle)
-    ext.hook(when="after", op="shell")(handle)
+    ext.hook(when="after", op="bash")(handle)
     ext.network_filter(handle)
     ext.provider("host", "Host")(token)
     ext.grant("~/tool", reason="Run the host tool.")
@@ -291,7 +291,7 @@ def test_host_callback_decorators_keep_their_wire_declarations():
     assert automation["key"] == "hourly" and automation["triggers"] == [trigger]
     assert automation["run"](event) == event
     (hook,) = spec["op_hooks"]
-    assert hook["ops"] == ["shell"] and hook["phase"] == "after"
+    assert hook["ops"] == ["bash"] and hook["phase"] == "after"
     assert hook["fn"](event) == event
     assert spec["network_filters"][0]["fn"](event) == event
     (provider,) = spec["providers"]

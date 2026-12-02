@@ -67,7 +67,7 @@ export type OperationGroup = {
 export type ArgumentGroup = Pick<OperationGroup, 'id' | 'rows'>;
 
 function firstInvocationId(row: ActivityRow): string {
-  return (row.children?.length && (row.handle_id !== undefined || row.operation === 'shell')
+  return (row.children?.length && (row.handle_id !== undefined || row.operation === 'bash')
     ? row.children[0]
     : row
   ).id;
@@ -91,7 +91,7 @@ export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
 }
 
 /**
- * Group exact operations in invocation order, preserving shell evidence and identity.
+ * Group exact operations in invocation order, preserving Bash evidence and identity.
  * Canonical labels win; otherwise use the first nonblank presentation headline,
  * falling back to the operation name when no member has one.
  */
@@ -154,7 +154,7 @@ export const ACTIVITY_TEXT_FORMATS = activitySchema.$defs.text_format
 
 export type ActivityPresenter =
   | 'generic'
-  | 'shell'
+  | 'bash'
   | 'tests'
   | 'patch'
   | 'observation'

@@ -142,11 +142,10 @@ export const LongCodeLines: Story = {
         forms: [
           {
             source: [
-              'h = (',
-              '    await shell(',
-              '        "cd ~/vis-python-runtime && git show HEAD:resources/vis-python/vis_runtime.py | grep -n \'SLEEP_SLICE_SECONDS\\\\|^def interruptible_sleep\' ; git log --oneline -5"',
-              '    )',
-              ').wait(30)',
+              'h = await bash(',
+              '    "cd ~/vis-python-runtime && git show HEAD:resources/vis-python/vis_runtime.py | grep -n \'SLEEP_SLICE_SECONDS\\\\|^def interruptible_sleep\' ; git log --oneline -5"',
+              ')',
+              'wait(h, timeout=30)',
               'print("resources/prebuilds/darwin-arm64/python/lib/python3.13/site-packages/vis_runtime/threading_compat/__init__.py")',
             ].join('\n'),
             duration_ms: 1100,

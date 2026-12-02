@@ -25,7 +25,7 @@ const client = new Proxy({}, {
   get(_, key) { return key === 'cachedAgents' ? () => team : Reflect.get(baseClient as object, key); },
 }) as GatewayClient;
 const tasks = [
-  { id: 'a', session_id: session.id, name: 't22 shell', label: 'clojure -M:test', kind: 'shell', state: 'running', view_ids: [], started_at: now - 134_000 },
+  { id: 'a', session_id: session.id, name: 't22 bash', label: 'clojure -M:test', kind: 'bash', state: 'running', view_ids: [], started_at: now - 134_000 },
   { id: 'c', session_id: session.id, name: 't18 linear.list_issues', label: 'linear.list_issues', kind: 'mcp', state: 'running', view_ids: [], started_at: now - 410_000 },
   { id: 's1', session_id: session.id, name: 'bg-review', kind: 'subagent', state: 'running', view_ids: [], started_at: now - 40_000 },
   { id: 's2', session_id: session.id, name: 'bg-tui', kind: 'subagent', state: 'running', view_ids: [], started_at: now - 95_000 },

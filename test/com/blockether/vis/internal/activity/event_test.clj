@@ -141,7 +141,7 @@
         (expect (= (str "File: `src/example.clj` · " url) (get-in public ["content" 2 "text"])))
         (expect (= path (get-in view ["sections" 0 "headline"])))))
     (it "compacts every built-in and custom renderer at the common event boundary"
-        (doseq [operation [:ls :cat :grep :patch :shell :custom.method]]
+        (doseq [operation [:ls :cat :grep :patch :bash :custom.method]]
           (let [result {"path" path}
                 terminal (event/terminal-event ctx
                                                invocation
@@ -607,7 +607,7 @@
           "password=fixture-password token=fixture-token handle vis-secret:fixture-handle"
 
           details
-          {:operation :shell
+          {:operation :bash
            :presenter :generic
            :args [text]
            :label text
@@ -985,8 +985,8 @@
             run-terminal
             (event/terminal-event ctx
                                   run
-                                  {:operation :shell
-                                   :presenter :shell
+                                  {:operation :bash
+                                   :presenter :bash
                                    :args ["npm test"]
                                    :started-at-ms (System/currentTimeMillis)
                                    :outcome :succeeded
@@ -995,10 +995,10 @@
             wait-start
             (event/start-event ctx
                                wait
-                               {:operation :_shell_wait :presenter :shell :args ["test-1" 30]})]
+                               {:operation :_bash_wait :presenter :bash :args ["test-1" 30]})]
 
-        (expect (= [{:type :shell-handle :id "test-1"}] (:resources run-terminal)))
-        (expect (= [{:type :shell-handle :id "test-1"}] (:resources wait-start))))))
+        (expect (= [{:type :bash-handle :id "test-1"}] (:resources run-terminal)))
+        (expect (= [{:type :bash-handle :id "test-1"}] (:resources wait-start))))))
 
 (defdescribe
   activity-event-bounded-text-test

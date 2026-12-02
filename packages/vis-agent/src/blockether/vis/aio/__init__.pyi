@@ -20,13 +20,13 @@ from . import speech as speech
 from . import state as state
 from . import tools as tools
 from ._attachment import Attachment as Attachment
+from ._bash import Bash as Bash
 from ._council import Council as Council
 from ._group import Group as Group
 from ._inputrequest import InputRequest as InputRequest
 from ._model import Model as Model
 from ._session import Session as Session
 from ._setting import Setting as Setting
-from ._shell import Shell as Shell
 from ._view import View as View
 from ._voice import Voice as Voice
 from blockether.vis import AsyncAgent as Agent
@@ -54,7 +54,7 @@ __all__ = [
     "Model",
     "Session",
     "Setting",
-    "Shell",
+    "Bash",
     "View",
     "Voice",
     "activity",

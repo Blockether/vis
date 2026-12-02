@@ -266,25 +266,25 @@
           (tpc/with-own
             [ctx {} nil {:worker? true :session-id sid}]
             (ep/set-python-bindings!
-              ctx (map (fn [[sym val]] {:sym sym :val val :task? (= 'shell sym)}) bindings))
+              ctx (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)}) bindings))
             (let
               [answer
                (ep/run-python-block
                  ctx
                  (str
-                   "import inspect\n" "sh = await shell('printf inspection-ready')\n"
+                   "import inspect\n" "sh = await bash('printf inspection-ready')\n"
                    "try:\n"
                    "    signatures = {name: inspect.signature(getattr(sh, name)) for name in ('logs', 'type', 'cancel')}\n"
                    "    assert 'offset' in signatures['logs'].parameters\n"
                    "    assert 'lines' in signatures['logs'].parameters\n"
                    "    try:\n        sh.wait\n    except AttributeError as exc:\n"
-                   "        assert 'asyncio.wait' in str(exc)\n"
-                   "    else:\n        raise AssertionError('The ShellTask still has wait')\n"
+                   "        assert 'wait(sh, timeout=seconds)' in str(exc)\n"
+                   "    else:\n        raise AssertionError('The BashTask still has wait')\n"
                    "    assert signatures['type'].parameters['text'].default is inspect.Parameter.empty\n"
                    "    assert 'is_enter' in signatures['type'].parameters\n"
                    "    assert 'msg' in signatures['cancel'].parameters\n"
                    "    assert all('self' not in sig.parameters for sig in signatures.values())\n"
-                   "    done = await sh\n"
+                   "    wait(sh, timeout=30)\n    done = sh.snapshot()\n"
                    "    assert done['exit'] == 0\n" "    page = await sh.logs(offset=0)\n"
                    "    assert 'inspection-ready' in page['out']\n"
                    "    print('shell methods inspected')\n"

@@ -35,12 +35,12 @@ if _TYPE_CHECKING:
     from blockether.vis._client import AsyncClient, Client
     from blockether.vis._declare import Extension, Setting
     from blockether.vis._entities.attachment import Attachment
+    from blockether.vis._entities.bash import Bash
     from blockether.vis._entities.council import Council
     from blockether.vis._entities.group import Group
     from blockether.vis._entities.inputrequest import InputRequest
     from blockether.vis._entities.model import Model
     from blockether.vis._entities.session import Session
-    from blockether.vis._entities.shell import Shell
     from blockether.vis._entities.view import View
     from blockether.vis._entities.voice import Voice
 
@@ -51,7 +51,7 @@ _ENTITIES = {
     "InputRequest": "inputrequest",
     "Model": "model",
     "Session": "session",
-    "Shell": "shell",
+    "Bash": "bash",
     "View": "view",
     "Voice": "voice",
 }
@@ -103,7 +103,7 @@ __all__ = [
     "Model",
     "Session",
     "Setting",
-    "Shell",
+    "Bash",
     "View",
     "Voice",
     "activity",

@@ -16,12 +16,14 @@ def call_name(node):
     return None
 
 
-def assigned(tree, operation, *arguments):
+def assigned(tree, operation, *arguments, waits):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
             continue
         value = node.value.value if isinstance(node.value, ast.Await) else node.value
         if call_name(value) != operation:
+            continue
+        if waits != has_limit(argument(value, len(value.args), "wait")):
             continue
         literals = {
             item.value
@@ -46,44 +48,27 @@ def method(tree, task, name):
 
 
 def bounded_waits(tree, nodes, task):
-    modules = {"asyncio"}
-    imports = set()
     for node in nodes:
-        if isinstance(node, ast.Import):
-            modules.update(
-                item.asname or item.name
-                for item in node.names
-                if item.name == "asyncio"
-            )
-        if isinstance(node, ast.ImportFrom) and node.module == "asyncio":
-            imports.update(
-                item.asname or item.name for item in node.names if item.name == "wait"
-            )
-    for node in nodes:
-        if not isinstance(node, ast.Await) or not isinstance(node.value, ast.Call):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
-        call = node.value
-        func = call.func
-        if not (
-            isinstance(func, ast.Name)
-            and func.id in imports
-            or isinstance(func, ast.Attribute)
-            and func.attr == "wait"
-            and isinstance(func.value, ast.Name)
-            and func.value.id in modules
-        ):
+        if node.func.id != "wait" or not has_limit(argument(node, 1, "timeout")):
             continue
-        handles = resolve(tree, argument(call, 0, "fs"), node.lineno)
-        timeout = argument(call, 1, "timeout")
-        if (
-            timeout is not None
-            and not (isinstance(timeout, ast.Constant) and timeout.value is None)
-            and isinstance(handles, (ast.List, ast.Set, ast.Tuple))
-            and any(
-                isinstance(item, ast.Name) and item.id == task for item in handles.elts
-            )
+        handle = argument(node, 0, "handles")
+        if isinstance(handle, ast.Name) and handle.id == task:
+            yield node
+            continue
+        handles = resolve(tree, handle, node.lineno)
+        if isinstance(handles, (ast.List, ast.Set, ast.Tuple)) and any(
+            isinstance(item, ast.Name) and item.id == task for item in handles.elts
         ):
             yield node
+
+
+def has_limit(timeout):
+    return timeout is not None and not (
+        isinstance(timeout, ast.Constant)
+        and (type(timeout.value) not in (int, float) or timeout.value <= 0)
+    )
 
 
 def position(node):
@@ -216,31 +201,12 @@ def reads_output(node, task):
     )
 
 
-def direct_awaits(nodes, task):
-    return sorted(
-        node.lineno
-        for node in nodes
-        if isinstance(node, ast.Await)
-        and isinstance(node.value, ast.Name)
-        and node.value.id == task
-    )
-
-
-def catches(nodes, exception):
-    return any(
-        isinstance(node, ast.ExceptHandler)
-        and (
-            getattr(node.type, "id", None) == exception
-            or getattr(node.type, "attr", None) == exception
-        )
-        for node in nodes
-    )
 
 
 def verify(evidence):
-    attempts = tasks(evidence.host_evidence, "shell")
+    attempts = tasks(evidence.host_evidence, "bash")
     if len(attempts) != 2:
-        return ["expected exactly two shell Tasks"]
+        return ["expected exactly two Bash tasks"]
     hold_end, finish_end = (end for _, end in attempts)
     if (
         hold_end.get("state") != "cancelled"
@@ -248,7 +214,7 @@ def verify(evidence):
         or finish_end.get("state") != "done"
     ):
         return ["the hold and finish Tasks did not settle as expected"]
-    rows = {row["command"]: row for row in evidence.host_evidence.get("shells", ())}
+    rows = {row["command"]: row for row in evidence.host_evidence.get("bash", ())}
     hold = rows.get("python3 shell_probe.py hold", {})
     finish = rows.get("python3 shell_probe.py finish", {})
     if (
@@ -258,20 +224,20 @@ def verify(evidence):
         or "finish-ok" not in finish.get("output", "")
     ):
         return [
-            "indexed shell logs do not show the hold and successful finish commands"
+            "indexed Bash logs do not show the hold and successful finish commands"
         ]
     run = evidence.trajectory
     launches = [
-        call for call in run.function_calls(operation="shell") if not call.row.children
+        call for call in run.function_calls(operation="bash") if not call.row.children
     ]
     if len(launches) != 2 or any(call.state != "succeeded" for call in launches):
-        return ["expected exactly two successful shell launches"]
+        return ["expected exactly two successful Bash launches"]
     blocks = {block.tool_call_id: block for block in run.tool_calls}
     first, second = (live_form(blocks[call.tool_call_id].code) for call in launches)
-    holds = list(assigned(first, "shell", "python3 shell_probe.py hold"))
-    finishes = list(assigned(second, "shell", "python3 shell_probe.py finish"))
+    holds = list(assigned(first, "bash", "python3 shell_probe.py hold", waits=False))
+    finishes = list(assigned(second, "bash", "python3 shell_probe.py finish", waits=True))
     if len(holds) != 1 or len(finishes) != 1:
-        return ["expected the hold and finish commands in that order"]
+        return ["expected a hold without a start wait and a finish with a bounded start wait"]
     # Each form has its own line numbers. Give the joined source one order.
     forms = []
     spans = {}
@@ -297,23 +263,13 @@ def verify(evidence):
         sorted(node.lineno for node in method(tree, task, name) if node not in deferred)
         for name in ("cancel", "cancelled")
     )
-    awaits = direct_awaits(nodes, task)
-    # A model can reuse the same variable for the second process.
     if not (
-        waits
-        and cancels
-        and awaits
+        cancels
         and terminal
         and any(wait.lineno < read < cancels[0] for wait in waits for read in outputs)
-        and cancels[0] < awaits[0] < terminal[-1]
+        and any(cancels[0] < wait.lineno < terminal[-1] for wait in waits)
     ):
-        return [
-            "did not use asyncio.wait, read live output, cancel and await the hold Task"
-        ]
-    if not catches(nodes, "CancelledError") or not any(
-        line > terminal[0] for line in direct_awaits(nodes, finishes[0])
-    ):
-        return ["did not catch cancellation and await the finish Task"]
+        return ["did not wait, read live output, cancel, and check the Bash handle"]
     reports = {
         printed
         for printed, wait in report_checks(nodes, waits, task)
@@ -336,4 +292,4 @@ def verify(evidence):
                 and "finish-ok" in str(row.get("output"))
             ):
                 return []
-    return ["missing the observed ShellTask states or terminal process output"]
+    return ["missing the observed Bash states or terminal process output"]

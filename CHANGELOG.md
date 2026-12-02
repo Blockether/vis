@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Sandbox: `bash` replaces `shell`, and `run` is removed. `bash` returns a handle at once by default. Set `wait=` to wait up to a number of seconds. Bash handles are not awaitable. Use `wait(handle, timeout=seconds)` to wait again. The SDK exposes `Bash` instead of `Shell`. Vis renames the gateway routes and wire values, and migrates stored data.
+
 ## [v0.8.9] - 2026-12-02
 
 ### Added

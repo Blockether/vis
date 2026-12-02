@@ -158,7 +158,7 @@
 ;; `sweep-targets` is the ONE place that lists them.
 ;;
 ;; `~/.vis/logs` used to be swept at its TOP LEVEL only, which is precisely
-;; where the shell logs are not: `shell` writes `logs/shell/<run>/<id>.log`, one
+;; where the shell logs are not: `bash` writes `logs/shell/<run>/<id>.log`, one
 ;; directory per command, and a single week of those outweighed everything the
 ;; sweep could see.
 

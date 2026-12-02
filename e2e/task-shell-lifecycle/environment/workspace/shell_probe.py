@@ -1,4 +1,4 @@
-"""Run one of two local commands for the ShellTask trial."""
+"""Run one of two local commands for the Bash trial."""
 
 import sys
 import time

@@ -184,7 +184,7 @@
           "type": "boolean"
         },
         "op": {
-          "const": "shell"
+          "const": "bash"
         }
       }
     }

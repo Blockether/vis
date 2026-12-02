@@ -557,7 +557,7 @@ describe('collapsed tool results', () => {
         {
           id: 'iteration-1',
           forms: Array.from({ length: 400 }, (_, index) => ({
-            op: 'shell',
+            op: 'bash',
             stdout: `${bodySentinel} ${index}\n`,
           })),
         },
@@ -587,7 +587,7 @@ describe('collapsed tool results', () => {
 describe('a turn declares no size it has not measured', () => {
 
   it('marks each trace step and the answer as parts the jump chip counts', () => {
-    const shell = { op: 'shell', stdout: 'ok\n' };
+    const bash = { op: 'bash', stdout: 'ok\n' };
     const view = render(
       <AssistantMessage
         turn={{
@@ -595,9 +595,9 @@ describe('a turn declares no size it has not measured', () => {
           status: 'completed',
           content: [{ id: 'answer', type: 'prose', markdown: 'Done.' }],
           iterations: [
-            { id: 'iteration-1', assistant_prose: 'Look first.', forms: [shell] },
-            { id: 'iteration-2', forms: [shell] },
-            { id: 'iteration-3', assistant_prose: 'Then check.', forms: [shell] },
+            { id: 'iteration-1', assistant_prose: 'Look first.', forms: [bash] },
+            { id: 'iteration-2', forms: [bash] },
+            { id: 'iteration-3', assistant_prose: 'Then check.', forms: [bash] },
           ],
         }}
         whole
@@ -638,7 +638,7 @@ describe('a card gives stdout one stable band and no op badge', () => {
               id: 'iteration-1',
               forms: [
                 {
-                  op: 'shell',
+                  op: 'bash',
                   error: {
                     message: 'Permission denied',
                     trace: 'internal detail',
@@ -664,14 +664,14 @@ describe('a card gives stdout one stable band and no op badge', () => {
   });
 
   it('never paints a private transport op a handle method answered', () => {
-    const rendered = card({ op: '_shell_wait', stdout: 'exit 0\n' });
+    const rendered = card({ op: '_bash_wait', stdout: 'exit 0\n' });
     expect(rendered).toContain('RESULT');
-    expect(rendered).not.toContain('_SHELL_WAIT');
+    expect(rendered).not.toContain('_BASH_WAIT');
   });
 });
 
 // A slash envelope is hidden behind its answer; a bang turn has no duplicate answer,
-// so its persisted `user-shell` form is the one visible owner of command output.
+// so its persisted `user-bash` form is the one visible owner of command output.
 describe('command turns expose one canonical result', () => {
   const trace = (form: Record<string, unknown>, answer = 'Reloaded — configuration') =>
     renderToStaticMarkup(
@@ -712,8 +712,8 @@ describe('command turns expose one canonical result', () => {
               forms: [
                 {
                   scope: 't1/i1/f1',
-                  tag: 'user-shell',
-                  op: 'shell',
+                  tag: 'user-bash',
+                  op: 'bash',
                   src: '!ls',
                   stdout: 'README.md\nexit 0',
                 },
@@ -835,9 +835,9 @@ describe('a Python evaluation without detected Activity', () => {
               },
               rows: [
                 {
-                  id: 'shell-1',
+                  id: 'bash-1',
                   sequence: 1,
-                  operation: 'shell',
+                  operation: 'bash',
                   state,
                   summary: 'python3 suite.py',
                   resources: [],

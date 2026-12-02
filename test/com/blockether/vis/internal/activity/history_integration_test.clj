@@ -160,8 +160,8 @@
           (let [result
                 (#'python-exec/run-python-code
                  pc
-                 (str "sh = await shell('printf first; sleep 0.2; printf second')\n"
-                      "r = await sh\n"
+                 (str "sh = bash('printf first; sleep 0.2; printf second', wait=30)\n"
+                      "r = sh\n"
                       "sh.logs()\n"
                       "print(r['out'])")
                  :env
@@ -182,7 +182,7 @@
             (expect (nil? (:error result)))
             (expect (= "firstsecond\n" (:stdout result)))
             (expect (= 1 (count (:rows page))))
-            (expect (= ["shell" "_shell-logs"] (mapv :operation children)))
+            (expect (= ["bash" "_bash-logs"] (mapv :operation children)))
             (expect (= "printf first; sleep 0.2; printf second"
                        (get-in group [:presentation "headline"])))
             (expect (= ["firstsecond"] lines))

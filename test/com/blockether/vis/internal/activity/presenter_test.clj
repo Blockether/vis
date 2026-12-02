@@ -242,7 +242,7 @@
         (expect (not (re-find #"258|secret-handle|uuid|Review\"" body)))
         (expect (re-find #"Useful result" body))))
   (it "shows the command as headline and its output in one terminal block"
-      (let [view (result-view {:operation :_shell-wait :label "internal"}
+      (let [view (result-view {:operation :_bash-wait :label "internal"}
                               {:command "printf 'a b' && false"
                                :out "a\nb"
                                :exit 1
@@ -267,7 +267,7 @@
                  " --namespace com.blockether.vis.internal.activity.core-test")
 
             view
-            (result-view {:operation :shell} {:command command :exit 0 :status "exited"})]
+            (result-view {:operation :bash} {:command command :exit 0 :status "exited"})]
 
         (expect (re-matches #".{80}…" (get view "headline")))
         (expect (= [command] (get-in view ["content" 0 "command"])))
@@ -279,15 +279,15 @@
                              [{:exit 143 :status "stopped"} "stopped"]
                              [{:status "stopped" :timed_out true} "timed out"]
                              [{:status "failed"} "failed"]]]
-        (expect (= aside (get (result-view {:operation :_shell-wait} (assoc value :command "npm test"))
+        (expect (= aside (get (result-view {:operation :_bash-wait} (assoc value :command "npm test"))
                               "aside"))
                 value))
-      (expect (not (contains? (result-view {:operation :shell} {:command "npm run dev" :status "running"})
+      (expect (not (contains? (result-view {:operation :bash} {:command "npm run dev" :status "running"})
                               "aside"))))
   (it
     "splits stages at top-level operators and keeps quoted operators inside a stage"
     (let [view (result-view
-                 {:operation :shell}
+                 {:operation :bash}
                  {:command "rg 'a|b' src | sort; echo \"x && y\" || echo $(a | b) && 2>&1 cat >| f"
                   :status "exited"
                   :exit 0})]
@@ -298,7 +298,7 @@
             (System/getProperty "user.home")
 
             view
-            (result-view {:operation :shell}
+            (result-view {:operation :bash}
                          {:command "cd apps/web && cd 'src' && npm test | tail -3"
                           :cwd (str home "/vis")
                           :out "ok\n\n"
@@ -315,7 +315,7 @@
 
             view
             (result-view
-              {:operation :shell}
+              {:operation :bash}
               {:command (str home "/vis-decisions/.venv/bin/python " home "/.vis/tmp/info.py")
                :cwd (str home "/vis-decisions")
                :err (str "  File \"" home "/vis-decisions/x.py\", line 1\nModuleNotFoundError")
@@ -329,7 +329,7 @@
                    (get-in view ["content" 0 "lines" 0 "text"])))
         (expect (= "~/vis-decisions · exit 1" (get view "aside")))))
   (it "removes terminal escapes, resolves redraws and marks stderr lines"
-      (let [view (result-view {:operation :shell}
+      (let [view (result-view {:operation :bash}
                               {:command "build"
                                :out "\u001b[32mok\u001b[0m\n10%\r50%\r100%\ttotal"
                                :err "boom\u0007"
@@ -344,7 +344,7 @@
             (str/join "\n" (map #(str "line " %) (range 250)))
 
             view
-            (result-view {:operation :shell} {:command "seq" :out out :status "exited" :exit 0})
+            (result-view {:operation :bash} {:command "seq" :out out :status "exited" :exit 0})
 
             block
             (get-in view ["content" 0])]
@@ -367,12 +367,12 @@
             (fn [op value]
               (select-keys (result-view {:operation op} value) ["headline" "summary" "outcome"]))]
 
-        (doseq [op [:shell :_shell-logs :_shell-wait :_shell-type]]
+        (doseq [op [:bash :_bash-logs :_bash-wait :_bash-type]]
           (expect (= {"headline" "npm test" "summary" ""} (view op running))))
-        (doseq [op [:_shell-wait :_shell-logs :_shell-stop]]
+        (doseq [op [:_bash-wait :_bash-logs :_bash-stop]]
           (expect (= {"headline" "npm test" "summary" "" "outcome" "2"} (view op exited))))))
   (it "does not invent an exit code that the command did not report"
-      (let [view (result-view {:operation :_shell-wait}
+      (let [view (result-view {:operation :_bash-wait}
                               {:command "sleep 10" :exit nil :status "exited"})]
         (expect (= "sleep 10" (get view "headline")))
         (expect (not (contains? (get-in view ["content" 0]) "exit")))

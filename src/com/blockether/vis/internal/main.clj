@@ -3818,7 +3818,7 @@
       ;; (or set VIS_DEBUG=1).
       (timed-startup! measure? "configure-logging" #(configure-logging! run-args))
       ;; Stale-state sweeps: `~/.vis/logs` gains a file per nrepl/JFR start and a
-      ;; directory per `shell` command, and the display caches a file per rendered
+      ;; directory per `bash` command, and the display caches a file per rendered
       ;; picture. Each store has its own sweep and its own interval — see
       ;; `housekeeping/tasks`. The janitor runs them one after another, off this
       ;; thread, and the first one only after the start is over.

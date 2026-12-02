@@ -591,7 +591,7 @@
             "assert sdk.activity.ActivityProgress('Inspect SDK', value=1, total=2).value == 1\n"
             "prototype = sdk.Extension(name='native-prototype', description='Local declaration')\n"
             "assert prototype.to_declaration()['name'] == 'native-prototype'\n"
-            "for operation in [lambda: sdk.state.get('key'), lambda: sdk.Shell('exit 0')]:\n"
+            "for operation in [lambda: sdk.state.get('key'), lambda: sdk.Bash('exit 0')]:\n"
             "    try:\n" "        operation()\n" "    except sdk.errors.NotBound:\n" "        pass\n"
             "    else:\n" "        raise AssertionError('Extension host operation allowed')\n"
             "try:\n" "    sdk.fs.read('unused')\n" "except sdk.errors.NotBound:\n" "    pass\n" "else:\n"

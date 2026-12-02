@@ -2214,12 +2214,12 @@
 (defn- one-shot-route? [method path]
   ;; Other session routes can open the shared store. A one-shot run does not own it.
   (or (contains? #{"/v1/notifications" "/v1/events/subscriptions"
-                   "/v1/events/subscriptions/:subscription-id" "/v1/sessions/:sid/shells"} path)
+                   "/v1/events/subscriptions/:subscription-id" "/v1/sessions/:sid/bash"} path)
       (and (= :post method) (= "/v1/events" path))
       ;; Shell.wait reads the session journal to recognize cancellation.
       (and (= :get method) (= "/v1/sessions/:sid/events-since" path))
       (some #(str/starts-with? path %)
-            ["/v1/state/" "/v1/secrets/" "/v1/sessions/:sid/shells/" "/v1/sessions/:sid/fs/"])))
+            ["/v1/state/" "/v1/secrets/" "/v1/sessions/:sid/bash/" "/v1/sessions/:sid/fs/"])))
 
 (defn one-shot-host-exchange
   "Serve an SDK request against the one-shot run, without opening a listener."
@@ -2718,7 +2718,7 @@
      (when stop-automations! (stop-automations!))
      ;; Release the listening socket FIRST so a successor daemon racing this
      ;; close-then-reopen handoff can bind the port immediately. The slow reap
-     ;; below (killing every session's background `shell` children + REPLs) can eat
+     ;; below (killing every session's background `bash` children + REPLs) can eat
      ;; seconds; when `.stop` ran AFTER it, the old process kept the port in
      ;; LISTEN through the whole reap, the successor's bind-retry AND the
      ;; client's `await-registry!` both timed out, and the first reopen died
@@ -2761,7 +2761,7 @@
      ;; going away must publish what the engine already accepted, not swallow it.
      (try (gw-view/uninstall!) (catch Throwable _ nil))
      (try (state/stop-team-pusher!) (catch Throwable _ nil))
-     ;; Kill every session's background resources (background `shell` children, REPLs)
+     ;; Kill every session's background resources (background `bash` children, REPLs)
      ;; BEFORE the JVM goes away — their :stop-fn thunks live only in this
      ;; process; once it exits the children reparent to init and leak.
      (try (binding [resources/*stop-reason* :session-close] (resources/shutdown!))

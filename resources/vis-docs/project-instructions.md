@@ -23,8 +23,8 @@ templates into slash commands. A change to a file applies on the next turn, with
   [Progress notes and writing style](#progress-notes-and-writing-style).
 - **Vis answers in a different language than you write in.** Read how Vis chooses
   [the language of a reply](#the-language-of-a-reply).
-- **You want to run a shell command without the model.** Start the message with
-  [`!`](#shell-shortcuts-and).
+- **You want to run a Bash command without the model.** Start the message with
+  [`!`](#bash-shortcuts-and).
 - **Your own program must run templates, skills, or goals.** Use the
   [Project instructions API](project-instructions-api.md).
 
@@ -210,10 +210,10 @@ program, read [Project instructions API](project-instructions-api.md#set-a-goal)
 Each [skill](skills.md) is available as `/skill:<name> [task]`. The `/` list shows
 skills only when you search by name.
 
-## Shell shortcuts: ! and !&
+## Bash shortcuts: ! and !&
 
-Shell shortcuts need the **Shell commands** toggle on in settings. A message that starts with `!`
-runs a shell command and sends nothing to the model.
+Turn on **Bash commands** in settings to use these shortcuts. A message that starts with `!`
+runs a Bash command without sending the message to the model.
 
 ```text
 !git status        # run and wait for the output

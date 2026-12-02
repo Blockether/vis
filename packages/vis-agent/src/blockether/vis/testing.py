@@ -374,7 +374,7 @@ class LocalBackend:
         return None
 
     def _shell(self, op: str, args: Args, binding: Binding) -> Any:
-        if op == "Shell":
+        if op == "Bash":
             if args["is_jailed"]:
                 raise errors.PermissionDenied("LocalBackend cannot start jailed shells")
             session = args["session"]
@@ -429,15 +429,15 @@ class LocalBackend:
             )
             self._shells[shell_id] = record
             return self._shell_status(shell_id, record)
-        if op == "Shell.list":
+        if op == "Bash.list":
             return [
                 self._shell_status(key, value)
                 for key, value in self._shells.items()
                 if value.session == args["session"]
             ]
-        shell_id = args["id"] if op == "Shell.attach" else args["self"]["id"]
+        shell_id = args["id"] if op == "Bash.attach" else args["self"]["id"]
         record = args.get("_record") or self._shells[shell_id]
-        if op == "Shell.attach":
+        if op == "Bash.attach":
             if (
                 record.session != _binding.session_id(binding)
                 or args["is_jailed"] != record.is_jailed
@@ -454,17 +454,17 @@ class LocalBackend:
             record.timed_out = True
             record.process.kill()
             record.process.wait()
-        if op == "Shell.poll" and record.process.poll() is None:
+        if op == "Bash.poll" and record.process.poll() is None:
             return None
-        if op == "Shell.stop":
+        if op == "Bash.stop":
             self._stop_local_process(record)
-        if op == "Shell.type":
+        if op == "Bash.type":
             pipe = record.process.stdin
             if pipe is None:
                 raise errors.VisError("this shell has no input pipe")
             pipe.write(args["text"].encode())
             pipe.flush()
-        if op == "Shell.logs":
+        if op == "Bash.logs":
             from blockether.vis._shell_windows import _read_log
 
             data = record.output.read_bytes()
@@ -907,14 +907,14 @@ class LocalBackend:
         with self._lock:
             for request, binding, _ in requests:
                 try:
-                    results.append(self.call("Shell.poll", request, binding))
+                    results.append(self.call("Bash.poll", request, binding))
                 except Exception as error:
                     results.append(error)
         return results
 
     def call(self, op: str, args: Args, binding: Binding) -> Any:
         """Run one operation against test data."""
-        if op == "Shell.wait":
+        if op == "Bash.wait":
             return self._wait_shell(args)
         if op == "tools.call":
             with self._lock:
@@ -975,7 +975,7 @@ class LocalBackend:
                 return self._secrets.pop(args["handle"], None) is not None
             if domain == "Session":
                 return self._session(name, args, binding)
-            if domain == "Shell":
+            if domain == "Bash":
                 return self._shell(op, args, binding)
             if domain == "Attachment":
                 return self._attachment(name, args, binding)
@@ -1003,7 +1003,7 @@ class LocalBackend:
             return _records.callback_result(
                 await result if inspect.isawaitable(result) else result, fixture=True
             )
-        if op == "Shell.wait":
+        if op == "Bash.wait":
             return await self._await_shell(args, binding)
         if op in {"View.open", "View.attach"}:
             args = {**args, "_loop": asyncio.get_running_loop()}

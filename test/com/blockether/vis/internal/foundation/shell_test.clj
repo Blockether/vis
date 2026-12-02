@@ -35,12 +35,12 @@
 
 ;; The impls are private (named for clarity inside the ns); reach them by var
 ;; so tests drive the real gate/render contract without the Python wrapper.
-(def ^:private shell-run* @#'shell/shell-run-impl)
+(def ^:private bash-run* @#'shell/shell-run-impl)
 
-(defn- shell-bg*
+(defn- bash-bg*
   "Background impl with the options map optional — most cases need no cwd/opts.
   `cmd` is the ONE-COMMAND SPELLING of the batch, exactly as dispatch admits it."
-  ([env id cmd] (shell-bg* env id cmd nil))
+  ([env id cmd] (bash-bg* env id cmd nil))
   ([env id cmd opts] (@#'shell/shell-bg-impl env id cmd opts)))
 
 (def ^:private shell-logs* @#'shell/shell-logs-impl)
@@ -228,15 +228,15 @@
   shell-env-injection-test
   (it "a failing or nil session policy denies spawn instead of failing open"
       (binding [workspace/*workspace-root* (workspace/trunk-root)]
-        (expect (threw? #(shell-run* {:session-id "t"
+        (expect (threw? #(bash-run* {:session-id "t"
                                       :jail-policy-fn (fn []
                                                         (throw (ex-info "boom" {})))}
                                      "echo escaped")))
-        (expect (threw? #(shell-run* {:session-id "t" :jail-policy-fn (constantly nil)}
+        (expect (threw? #(bash-run* {:session-id "t" :jail-policy-fn (constantly nil)}
                                      "echo escaped")))))
   (it "jail.enabled false is represented explicitly and still launches unwrapped"
       (binding [workspace/*workspace-root* (workspace/trunk-root)]
-        (let [r (shell-run* {:session-id "t" :jail-policy-fn (constantly {:disabled? true})}
+        (let [r (bash-run* {:session-id "t" :jail-policy-fn (constantly {:disabled? true})}
                             "printf explicit-opt-out")]
           (expect (= 0 (get r "exit")))
           (expect (= "explicit-opt-out" (get r "out"))))))
@@ -247,7 +247,7 @@
   (it "a declared `environment:` value reaches the child, jail off or on"
       (binding [workspace/*workspace-root* (workspace/trunk-root)]
         (let [declared {"VIS_TEST_DECLARED" "from-declaration"}
-              r (shell-run* {:session-id "t"
+              r (bash-run* {:session-id "t"
                              :jail-policy-fn (constantly {:disabled? true :env-values declared})}
                             "printf %s \"$VIS_TEST_DECLARED\"")]
 
@@ -266,7 +266,7 @@
                        config/*extension-dotenv-local-path* nil]
 
                ;; The SAME `:env-values` the spawn path builds (`latest-jail-policy`).
-               (let [r (shell-run* {:session-id "t"
+               (let [r (bash-run* {:session-id "t"
                                     :jail-policy-fn
                                     (constantly {:disabled? true
                                                  :env-values (config/child-environment-values)})}
@@ -285,7 +285,7 @@
     (binding [workspace/*workspace-root* (workspace/trunk-root)]
       (let
         [r
-         (shell-run*
+         (bash-run*
            {:session-id "t"
             :jail-policy-fn (constantly {:disabled? true
                                          :env-values {"VIS_TEST_DECLARED" "from-project"
@@ -302,12 +302,12 @@
                 config/*extension-getenv*
                 (constantly "resolved-elsewhere")]
 
-        (let [r (shell-run* {:session-id "t" :jail-policy-fn (constantly {:disabled? true})}
+        (let [r (bash-run* {:session-id "t" :jail-policy-fn (constantly {:disabled? true})}
                             "printf %s \"$VIS_TEST_SOURCED\""
                             {"env" {"VIS_TEST_SOURCED" {"env" "SOME_HOST_NAME"}}})]
           (expect (= "resolved-elsewhere" (get r "out"))))))
   (it "a name that would run code before the jail exists is refused BY NAME, not dropped"
-      (let [msg (throw-message #(shell-run* {:session-id "t"
+      (let [msg (throw-message #(bash-run* {:session-id "t"
                                              :jail-policy-fn (constantly {:disabled? true})}
                                             "printf never"
                                             {"env" {"DYLD_INSERT_LIBRARIES" "/tmp/x.dylib"}}))]
@@ -322,7 +322,7 @@
 (defdescribe
   shell-git-optional-locks-test
   (it "hands a SYNC child GIT_OPTIONAL_LOCKS=0, so an agent git read takes no index lock"
-      (let [r (shell-run* {} "printf 'locks=[%s]\\n' \"$GIT_OPTIONAL_LOCKS\"")]
+      (let [r (bash-run* {} "printf 'locks=[%s]\\n' \"$GIT_OPTIONAL_LOCKS\"")]
         (expect (str/includes? (str (get r "out")) "locks=[0]"))))
   (it "hands the PTY child the same, pager and all"
       (with-shell-on
@@ -331,7 +331,7 @@
             (let [sid "shell-ext-locks"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "locks" "printf 'locks=[%s]\\n' \"$GIT_OPTIONAL_LOCKS\"")
+              (try (bash-bg* env "locks" "printf 'locks=[%s]\\n' \"$GIT_OPTIONAL_LOCKS\"")
                    (let [{:keys [out status]} (wait-exited* env "locks")]
                      (expect (= {:locks-off? true :status "exited"}
                                 {:locks-off? (str/includes? out "locks=[0]") :status status})))
@@ -351,7 +351,7 @@
                   env {:session-id sid}]
 
               (try
-                (shell-bg* env "pager" "printf 'pager=[%s] git=[%s]\\n' \"$PAGER\" \"$GIT_PAGER\"")
+                (bash-bg* env "pager" "printf 'pager=[%s] git=[%s]\\n' \"$PAGER\" \"$GIT_PAGER\"")
                 ;; WAIT for the child rather than poll its log against a clock: the
                 ;; assertion is about the PAGER the pty child was handed, and a loaded
                 ;; shared runner outran every poll budget worth writing.
@@ -382,7 +382,7 @@
       (with-shell-on
         (fn []
           (binding [workspace/*workspace-root* (workspace/trunk-root)]
-            (let [r (shell-run* {}
+            (let [r (bash-run* {}
                                 "printf '\\033[33mcoloured\\033[m\\n'; printf 'first\\rlast\\n'")]
               ;; A tool colours and redraws ONLY because our pty makes isatty() true.
               ;; Stripping that on the card alone left the escapes in the `out` the
@@ -400,7 +400,7 @@
         (let [sid "shell-ext-editor"
               env {:session-id sid}]
 
-          (try (shell-bg* env
+          (try (bash-bg* env
                           "editor"
                           (str "d=$(mktemp -d) && cd \"$d\" && git init -q"
                                " && git -c user.email=t@t -c user.name=t commit --allow-empty;"
@@ -414,7 +414,7 @@
         (let [sid "shell-ext-credential"
               env {:session-id sid}]
 
-          (try (shell-bg* env
+          (try (bash-bg* env
                           "credential"
                           (str "printf 'protocol=https\\nhost=vis-test.invalid\\n\\n'"
                                " | git -c credential.helper= credential fill;"
@@ -436,7 +436,7 @@
               command "printf '\\033[32mgreen\\033[0m\\nfirst\\rlast\\n\\033]0;title\\007body\\n'"
               plain "green\nlast\nbody\n"]
 
-          (try (shell-bg* env "split" command)
+          (try (bash-bg* env "split" command)
                (let [waited (wait* env "split")
                      logged (:result (shell-logs* env "split" {:offset 0}))]
                  (expect (= 0 (get waited "exit")))
@@ -460,7 +460,7 @@
          "printf '\033[32mgreen\033[0m\n\033]0;title\007body\n\033]8;;url\033\\link\033]8;;\033\\\n\033=key\033> [m literal\n'"
          plain "green\nbody\nlink\nkey [m literal\n"]
 
-        (try (shell-bg* env id command)
+        (try (bash-bg* env id command)
              (expect (= 0 (get (wait* env id) "exit")))
              (let [raw (slurp (shell-log/log-file sid id))]
                (expect (str/includes? raw "\u001b["))
@@ -609,13 +609,13 @@
         (let [sid "shell-coloured-diff"
               env {:session-id sid}
               command "git --no-pager diff --no-index --color=always -- /dev/null AGENTS.md"
-              plain (get (shell-run*
+              plain (get (bash-run*
                            env
                            "git --no-pager diff --no-index --color=never -- /dev/null AGENTS.md")
                          "out")
-              sync (shell-run* env command)]
+              sync (bash-run* env command)]
 
-          (try (shell-bg* env "diff" command)
+          (try (bash-bg* env "diff" command)
                (let [waited (wait* env "diff")
                      logged (:result (shell-logs* env "diff" {:offset 0}))
                      raw (slurp (get logged "log_path"))]
@@ -658,7 +658,7 @@
                    (expect (= "--- status ---" (lf "\r--- status ---"))))))
 
 (defdescribe
-  shell-run-sync-test
+  bash-run-sync-test
   (it
     "returns a TOTAL result: every key present, flags real booleans"
     (with-shell-on
@@ -668,7 +668,7 @@
           ;; ALWAYS nil — every command runs under a pty, so what a command wrote
           ;; to fd 2 arrived on `out` — and a caller reading `stderr` to
           ;; diagnose a failure silently got nothing.
-          (let [r (shell-run* {} "echo out; echo err 1>&2; exit 3")]
+          (let [r (bash-run* {} "echo out; echo err 1>&2; exit 3")]
             (expect (= "out\nerr\n" (get r "out")))
             (expect (not (contains? r "stderr")))
             (expect (not (contains? r "stderr_omitted_chars")))
@@ -696,20 +696,20 @@
   (it "always carries a TOTAL out/exit (no output is \"\", not a missing key) and a real cwd"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                         (let [r (shell-run* {} "echo only-out")]
+                         (let [r (bash-run* {} "echo only-out")]
                            (expect (= "only-out\n" (get r "out")))
                            ;; TOTAL shape: model Python indexes r["out"]/r["exit"]
                            ;; directly — a missing key used to KeyError and spin.
                            (expect (contains? r "out"))
                            (expect (= 0 (get r "exit"))))
-                         (let [r (shell-run* {} "pwd" {"cwd" "src"})]
+                         (let [r (bash-run* {} "pwd" {"cwd" "src"})]
                            (expect (string? (:dir (meta r))))
                            (expect (str/ends-with? (:dir (meta r)) "/src")))))))
   (it "kills the process tree on timeout and reports timed_out with nil exit"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
                          (let [t0 (System/currentTimeMillis)
-                               r (shell-run* {} "sleep 30" {"timeout_secs" 1})
+                               r (bash-run* {} "sleep 30" {"timeout_secs" 1})
                                dt (- (System/currentTimeMillis) t0)]
 
                            (expect (true? (get r "timed_out")))
@@ -723,7 +723,7 @@
             ;; old 4k+12k capture spliced its omitted-marker at char 4000, so every
             ;; `json.loads(r["out"])` died with "Invalid control
             ;; character" on output a caller could trivially hold.
-            (let [r (shell-run*
+            (let [r (bash-run*
                       {}
                       (str "printf '['; for i in $(seq 1 1000); do "
                            "printf '{\"n\":%s,\"pad\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}' \"$i\"; "
@@ -743,7 +743,7 @@
         (fn []
           (binding [workspace/*workspace-root* (workspace/trunk-root)]
             ;; ~700k chars of output — far over the head+tail capture budget.
-            (let [r (shell-run* {}
+            (let [r (bash-run* {}
                                 (str "echo HEAD_MARKER; " "for i in $(seq 1 12000); do "
                                      "echo 'filler-filler-filler-filler-filler-filler'; done; "
                                      "echo TAIL_MARKER"))
@@ -771,7 +771,7 @@
   (it "carries the timeout budget as entry metadata alongside timed_out"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                         (let [r (shell-run* {} "sleep 30" {"timeout_secs" 1})]
+                         (let [r (bash-run* {} "sleep 30" {"timeout_secs" 1})]
                            (expect (true? (get r "timed_out")))
                            (expect (= 1 (:timeout-secs (meta r))))
                            ;; "exit" stays PRESENT and nil (Python None) on timeout.
@@ -780,7 +780,7 @@
   (it "rejects a cwd outside every allowed filesystem root"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                         (expect (threw? #(shell-run* {} "pwd" {"cwd" "../.."})))))))
+                         (expect (threw? #(bash-run* {} "pwd" {"cwd" "../.."})))))))
   (it "accepts a sibling cwd granted by the immutable environment snapshot"
       (let [parent
             (doto (io/file (System/getProperty "java.io.tmpdir")
@@ -803,7 +803,7 @@
                        workspace/*filesystem-roots*
                        nil]
 
-               (let [r (shell-run* env "pwd" {"cwd" "../svar"})]
+               (let [r (bash-run* env "pwd" {"cwd" "../svar"})]
                  (expect (= (.getCanonicalPath sibling) (str/trim (get r "out"))))
                  (expect (= (.getCanonicalPath sibling) (:dir (meta r))))))
              (finally (io/delete-file sibling true)
@@ -823,7 +823,7 @@
                 workspace/*filesystem-roots*
                 nil]
 
-        (let [r (shell-run* env "pwd" {"cwd" home})]
+        (let [r (bash-run* env "pwd" {"cwd" home})]
           (expect (= home (str/trim (get r "out"))))
           (expect (= home (:dir (meta r))))))))
   ;; Regression, issue #unjail-shell-cwd: an unjailed process still rejected a cwd
@@ -841,7 +841,7 @@
                   workspace/*filesystem-roots*
                   nil]
 
-          (let [r (shell-run* env "pwd" {"cwd" home})]
+          (let [r (bash-run* env "pwd" {"cwd" home})]
             (expect (= home (str/trim (get r "out"))))
             (expect (= home (:dir (meta r))))))))
   (it "accepts the HOME-relative paths advertised in session access"
@@ -858,25 +858,25 @@
                   nil]
 
           ;; `cwd` is the ONLY spelling — `~` expands against the home root.
-          (let [r (shell-run* env "pwd" {"cwd" "~"})]
+          (let [r (bash-run* env "pwd" {"cwd" "~"})]
             (expect (= home (str/trim (get r "out"))))
             (expect (= home (:dir (meta r))))))))
   (it "accepts an ABSOLUTE cwd that lands inside a workspace root"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
                          (let [abs (.getCanonicalPath (java.io.File. (str (workspace/cwd))))
-                               r (shell-run* {} "pwd" {"cwd" abs})]
+                               r (bash-run* {} "pwd" {"cwd" abs})]
 
                            (expect (string? (:dir (meta r))))
                            (expect (= abs (:dir (meta r)))))
                          ;; an absolute path OUTSIDE every root is still rejected
-                         (expect (threw? #(shell-run* {} "pwd" {"cwd" "/"})))))))
+                         (expect (threw? #(bash-run* {} "pwd" {"cwd" "/"})))))))
   (it "accepts a float timeout but rejects a non-numeric one with a typed error"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
                          ;; a float timeout is accepted and the entry runs clean
-                         (expect (= 0 (get (shell-run* {} "true" {"timeout_secs" 1.0}) "exit")))
-                         (let [thrown (try (shell-run* {} "true" {"timeout_secs" "30"})
+                         (expect (= 0 (get (bash-run* {} "true" {"timeout_secs" 1.0}) "exit")))
+                         (let [thrown (try (bash-run* {} "true" {"timeout_secs" "30"})
                                            nil
                                            (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                            (expect (= ::shell/bad-option (:type thrown)))))))))
@@ -891,13 +891,13 @@
           (let [sid "shell-ext-bg"
                 env {:session-id sid}]
 
-            (try (let [reg (:result (shell-bg* env "worker" "echo l1; echo l2; sleep 60"))]
+            (try (let [reg (:result (bash-bg* env "worker" "echo l1; echo l2; sleep 60"))]
                    (expect (= "running" (get reg "status")))
                    (expect (pos? (get reg "pid"))))
                  (let [rs (resources/list-resources sid)]
                    (expect (= 1 (count rs)))
                    (expect (= "worker" (get (first rs) "id")))
-                   (expect (= "shell" (get (first rs) "kind")))
+                   (expect (= "bash" (get (first rs) "kind")))
                    (expect (true? (get (first rs) "can_stop"))))
                  (let [r (poll #(:result (shell-logs* env "worker"))
                                #(>= (count (str/split-lines (str (get % "out")))) 2))]
@@ -930,7 +930,7 @@
             (let [sid "shell-neg-tail"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "tail" "for i in $(seq 1 200); do echo line-$i; done; sleep 60")
+              (try (bash-bg* env "tail" "for i in $(seq 1 200); do echo line-$i; done; sleep 60")
                    (let [r (poll #(:result (shell-logs* env "tail" {:offset -3}))
                                  #(str/includes? (str (get % "out")) "line-200"))]
                      (expect (= ["line-198" "line-199" "line-200"]
@@ -948,7 +948,7 @@
             (let [sid "shell-ext-exit"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "quick" "echo done; exit 7")
+              (try (bash-bg* env "quick" "echo done; exit 7")
                    (let [r (poll #(:result (shell-logs* env "quick"))
                                  #(= "exited" (get % "status")))]
                      (expect (= 7 (get r "exit")))
@@ -974,7 +974,7 @@
             (let [sid (str "shell-ext-cursor-" (System/nanoTime))
                   env {:session-id sid}]
 
-              (try (shell-bg* env "long" "seq 1 10000")
+              (try (bash-bg* env "long" "seq 1 10000")
                    (poll #(:result (shell-logs* env "long")) #(= "exited" (get % "status")) 200)
                    (let [lines (str/split-lines (str/trim-newline (log-text env "long")))]
                      (expect (= 10000 (count lines)))
@@ -997,8 +997,8 @@
           (let [sid "shell-ext-dup"
                 env {:session-id sid}]
 
-            (try (let [first-run (:result (shell-bg* env "dup" "sleep 60"))
-                       again (:result (shell-bg* env "dup" "sleep 60"))
+            (try (let [first-run (:result (bash-bg* env "dup" "sleep 60"))
+                       again (:result (bash-bg* env "dup" "sleep 60"))
                        ;; Re-attaching to a LIVE id needs no command at all: the
                        ;; positional is the thing to START, and it is already
                        ;; started. Demanding it back was a pure dead end.
@@ -1058,7 +1058,7 @@
             (let [sid "shell-ext-meta"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "m" "sleep 60")
+              (try (bash-bg* env "m" "sleep 60")
                    (let [r (:result (shell-logs* env "m"))]
                      (expect (>= (get r "uptime_ms") 0))
                      ;; TOTAL contract: every op of the ONE shell tool returns the
@@ -1089,7 +1089,7 @@
             (let [sid (str "shell-uptime-frozen-" (System/nanoTime))
                   env {:session-id sid}]
 
-              (try (shell-bg* env "quick" "echo done")
+              (try (bash-bg* env "quick" "echo done")
                    (poll #(:result (shell-logs* env "quick")) #(= "exited" (get % "status")))
                    (let [first-read (:result (shell-logs* env "quick"))
                          _ (Thread/sleep 500)
@@ -1105,7 +1105,7 @@
                          (let [sid "shell-ext-bg-cwd"
                                env {:session-id sid}]
 
-                           (try (let [b (:result (shell-bg* env "c" "pwd; sleep 60" {"cwd" "src"}))]
+                           (try (let [b (:result (bash-bg* env "c" "pwd; sleep 60" {"cwd" "src"}))]
                                   ;; The schema advertises `cwd` for run AND bg; a bg that silently
                                   (poll #(get (:result (shell-logs* env "c")) "out")
                                         #(str/includes? (str %) "/src")
@@ -1121,7 +1121,7 @@
             (let [sid "shell-ext-nohup"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "d" "nohup sleep 120 >/dev/null 2>&1 & echo spawned; sleep 60")
+              (try (bash-bg* env "d" "nohup sleep 120 >/dev/null 2>&1 & echo spawned; sleep 60")
                    (let [t0 (System/currentTimeMillis)
                          stop (resources/stop! sid "d")
                          dt (- (System/currentTimeMillis) t0)]
@@ -1138,7 +1138,7 @@
                   env {:session-id sid}
                   gate (promise)
                   starts (mapv (fn [_]
-                                 (future @gate (:result (shell-bg* env "same" "sleep 60"))))
+                                 (future @gate (:result (bash-bg* env "same" "sleep 60"))))
                                (range 20))]
 
               (try (deliver gate true)
@@ -1161,10 +1161,10 @@
   (it "does not let a completed task cancel a replacement under the same alias"
       (let [sid "shell-ext-stop-replace-race"
             env {:session-id sid}]
-        (try (shell-bg* env "same" "exit 7")
+        (try (bash-bg* env "same" "exit 7")
              (let [old-id (get-in (#'shell/bg-entry sid "same") [:task :id])
                    before (task/await! sid old-id {:timeout-ms 5000})]
-               (shell-bg* env "same" "sleep 60")
+               (bash-bg* env "same" "sleep 60")
                (let [new-id (get-in (#'shell/bg-entry sid "same") [:task :id])]
                  (expect (not= old-id new-id))
                  (expect (false? (task/cancel! sid old-id :agent)))
@@ -1175,7 +1175,7 @@
   (it "gives a teardown stop the reason of the teardown, not a person"
       (let [sid "shell-ext-stop-reason"
             env {:session-id sid}]
-        (try (shell-bg* env "worker" "sleep 60")
+        (try (bash-bg* env "worker" "sleep 60")
              (let [id (get-in (#'shell/bg-entry sid "worker") [:task :id])]
                (binding [resources/*stop-reason* :turn] (resources/stop-all! sid))
                (expect (= :cancelled (:state (task/await! sid id {:timeout-ms 5000}))))
@@ -1198,9 +1198,9 @@
                                                    @release)
                                                  (apply original-update args))}
                      (fn []
-                       (shell-bg* env "same" "exit 7")
+                       (bash-bg* env "same" "exit 7")
                        (expect (not= ::timed-out (deref entered 5000 ::timed-out)))
-                       (let [starting (future (shell-bg* env "same" "sleep 60"))]
+                       (let [starting (future (bash-bg* env "same" "sleep 60"))]
                          ;; Exit finalization owns the same lifecycle lock as replacement.
                          ;; Without it, the replacement starts and the old delayed update
                          ;; marks that new resource exited/failed.
@@ -1223,7 +1223,7 @@
               env {:session-id sid}
               id "large"]
 
-          (try (shell-bg* env id "seq 1 10000; printf 'ready> '; read ignored" {"stdin" "tty"})
+          (try (bash-bg* env id "seq 1 10000; printf 'ready> '; read ignored" {"stdin" "tty"})
                (poll #(slurp (shell-log/log-file sid id)) #(str/ends-with? % "ready> ") 200)
                ;; The old SubVector tail kept all 10,000 source lines reachable.
                ;; Disk is the only output store, even while the process is alive.
@@ -1247,7 +1247,7 @@
               env {:session-id sid}
               id "finished"]
 
-          (try (shell-bg* env id "printf 'original\n'; exit 7")
+          (try (bash-bg* env id "printf 'original\n'; exit 7")
                (poll #(:result (shell-logs* env id)) #(= "exited" (get % "status")))
                (poll #(resources/get-resource sid id) #(= "exited" (get % "status")))
                ;; Change the source after the pump ended: every resource read must
@@ -1280,7 +1280,7 @@
           (try (with-redefs [pty-bridge/serve! (fn [{:keys [replay-fn]}]
                                                  (reset! replay replay-fn)
                                                  {:stop (fn [])})]
-                 (shell-bg* env id "printf 'ready> '; read ignored"))
+                 (bash-bg* env id "printf 'ready> '; read ignored"))
                (poll #(slurp (shell-log/log-file sid id)) #(= "ready> " %))
                (expect (some? @replay))
                (expect (= "ready> "
@@ -1305,7 +1305,7 @@
               env {:session-id sid}
               id "unbroken"]
 
-          (try (shell-bg* env id "printf 'BEGIN'; printf '%01000000d' 0; printf 'END'")
+          (try (bash-bg* env id "printf 'BEGIN'; printf '%01000000d' 0; printf 'END'")
                (poll #(:result (shell-logs* env id)) #(= "exited" (get % "status")) 200)
                (let [raw (slurp (shell-log/log-file sid id))
                      paged (log-text env id)]
@@ -1373,7 +1373,7 @@
           (try (with-redefs [shell-log/drain! (fn [& _]
                                                 (throw (java.io.IOException.
                                                          "test disk write failed")))]
-                 (let [started (:result (shell-bg* env id "while :; do printf 'output\n'; done"))
+                 (let [started (:result (bash-bg* env id "while :; do printf 'output\n'; done"))
                        done
                        (poll #(:result (shell-logs* env id)) #(= "exited" (get % "status")) 200)]
 
@@ -1450,7 +1450,7 @@
                              env {:session-id sid}]
 
                          (try
-                           (shell-bg* env "echoer" "read x; echo GOT:$x; sleep 60" {"stdin" "tty"})
+                           (bash-bg* env "echoer" "read x; echo GOT:$x; sleep 60" {"stdin" "tty"})
                            (let [snt (:result (shell-send* env "echoer" "hi-there"))]
                              (expect (= "running" (get snt "status")))
                              ;; The card must be able to show WHAT was typed, not
@@ -1475,7 +1475,7 @@
                                           env {:session-id sid}]
 
                                       (try (expect (threw? #(shell-send* env "nope" "x")))
-                                           (shell-bg* env "gone" "exit 0")
+                                           (bash-bg* env "gone" "exit 0")
                                            (poll #(:result (shell-logs* env "gone"))
                                                  #(= "exited" (get % "status")))
                                            (expect (threw? #(shell-send* env "gone" "x")))
@@ -1565,7 +1565,7 @@
              (finally (.delete log))))))
 
 (defdescribe
-  shell-bg-lifecycle-op-test
+  bash-bg-lifecycle-op-test
   (it "drives start -> logs -> send -> stop through one options map"
       (with-shell-on
         (fn []
@@ -1938,7 +1938,7 @@
                            (expect (<= (shell-thread-count) base))))))))
 
 (defdescribe
-  shell-handle-integrity-test
+  bash-handle-integrity-test
   ;; Regression, handle audit: a handle outlives the spawn, and everything that
   ;; drove one afterwards trusted the id alone.
   (it "keeps two ids that SANITIZE alike in two different log files"
@@ -2001,7 +2001,7 @@
         ;; so it reaches the read, which then fails on the unknown id alone.
         (expect (str/includes? (str (throw-message #(shell* {:session-id "t"}
                                                             {"op" "logs" "id" "nope" "offset" -5})))
-                               "shell: unknown id 'nope'"))
+                               "bash: unknown id 'nope'"))
         ;; A fraction is still a different number, whichever side of zero it is on.
         (expect (str/includes? (str (throw-message #(shell*
                                                       {:session-id "t"}
@@ -2091,7 +2091,7 @@
 
         (spit secret "TOP-SECRET")
         (try (binding [workspace/*workspace-root* (.getCanonicalPath ws)]
-               (let [started (:result (shell-bg* env "pty" cmd {"stdin" "tty"}))
+               (let [started (:result (bash-bg* env "pty" cmd {"stdin" "tty"}))
                      ready? (fn [r]
                               (str/includes? (str (get r "out")) "READY"))
                      before (poll #(:result (shell-logs* env "pty")) ready?)]
@@ -2156,7 +2156,7 @@
                " 2>/dev/null; then echo gateway=escaped; else echo gateway=blocked; fi")]
 
       (try (binding [workspace/*workspace-root* (.getCanonicalPath ws)]
-             (let [out (str (get (shell-run* env cmd) "out"))]
+             (let [out (str (get (bash-run* env cmd) "out"))]
                (expect (str/includes? out "killed=ok"))
                (expect (str/includes? out "own=hello"))
                (expect (str/includes? out "gateway=blocked"))))
@@ -2174,7 +2174,7 @@
   ^String [env]
   (let [ctx (:python-context (tpc/new-context {} nil {:session-id (or (:session-id env) "")}))]
     (ep/set-python-bindings! ctx
-                             (map (fn [[sym val]] {:sym sym :val val :task? (= 'shell sym)})
+                             (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)})
                                   (extension/builtin-sandbox-bindings (constantly env))))
     ctx))
 
@@ -2204,25 +2204,25 @@
   (it "binds the keyword-only attach call before recovering a live alias"
       (with-shell-task-context
         (fn [_ ctx]
-          (ep/set-python-binding-signature! ctx 'shell (extension/symbol-signature shell/shell-symbol))
+          (ep/set-python-binding-signature! ctx 'bash (extension/symbol-signature shell/shell-symbol))
           (expect (= "attach-test"
                      (py ctx (str "import inspect\n"
-                                  "sh = await shell('sleep 10', id='attach-test')\n"
-                                  "args = inspect.signature(shell).bind(op='attach', id='attach-test')\n"
-                                  "attached = await shell(*args.args, **args.kwargs)\n"
+                                  "sh = await bash('sleep 10', id='attach-test')\n"
+                                  "args = inspect.signature(bash).bind(op='attach', id='attach-test')\n"
+                                  "attached = await bash(*args.args, **args.kwargs)\n"
                                   "attached.id"))))))))
 
 (defdescribe shell-send-recovery-test
   (it "offers a runnable command when there is no shell to receive input"
       (with-shell-task-context
         (fn [_ ctx]
-          (let [out (ep/run-python-block ctx "await _shell_type('missing-shell', 'text')")
+          (let [out (ep/run-python-block ctx "await _bash_type('missing-shell', 'text')")
                 example (second (re-find #"(?s)start one with `?(.+?)`?\."
                                          (get-in out [:error :message] "")))]
             (expect example (pr-str out))
-            (let [replay (ep/run-python-block ctx (str example "\nsh.type('text')\nprint(sh.id, (await sh).exit)"))]
+            (let [replay (ep/run-python-block ctx (str example "\nsh.type('text')\nwait(sh, timeout=30)\nprint(sh.id, sh.exit)"))]
               (expect (nil? (:error replay)) (pr-str replay))
-              (expect (= "example-shell 0\n" (:stdout replay)))))))))
+              (expect (= "example 0\n" (:stdout replay)))))))))
 
 (defdescribe shell-observed-completion-fields-test
   (it "reads final fields after an observation-only wait"
@@ -2230,7 +2230,7 @@
         (fn [_ ctx]
           (expect (= [true 0 "exited"]
                      (py ctx (str "import asyncio\n"
-                                  "sh = await shell('printf observed')\n"
+                                  "sh = await bash('printf observed')\n"
                                   "done, _ = await asyncio.wait([sh], timeout=20)\n"
                                   "[sh in done, sh.exit, sh.status]"))))))))
 
@@ -2250,7 +2250,7 @@
                                           (deliver pid (:pid proc))
                                           proc))}
                    (fn []
-                     (expect (true? (py ctx "start = shell('sleep 30', id='pending')\nTrue")))
+                     (expect (true? (py ctx "start = bash('sleep 30', id='pending')\nTrue")))
                      (expect (true? (deref entered 3000 nil)))
                      (expect (true? (py ctx "start.cancel()")))
                      (deliver gate true)
@@ -2275,10 +2275,10 @@
                                                   @release
                                                   (apply stop! args))}
                    (fn []
-                     (expect (true? (py ctx "old = await shell('sleep 30')\nold.cancel()")))
+                     (expect (true? (py ctx "old = await bash('sleep 30')\nold.cancel()")))
                      (expect (true? (deref entered 3000 nil)))
                      (expect (= [true "running" false]
-                                (py ctx (str "new = await shell('sleep 30')\n"
+                                (py ctx (str "new = await bash('sleep 30')\n"
                                              "[new.id != old.id, new.status, new.already_running]"))))))
                  (finally (deliver release true)))))))
   (it "reads a stale sample without waiting for the only refresh in a burst"
@@ -2294,7 +2294,7 @@
                                                            @release
                                                            {"rss_bytes" 8192})))}
               (fn []
-                (py ctx "sh = await shell('sleep 30', id='sampled')\nTrue")
+                (py ctx "sh = await bash('sleep 30', id='sampled')\nTrue")
                 (expect (= 4096 (poll #(py ctx "sh.snapshot().rss_bytes") some? 100)))
                 ;; The first sample is visible. Expire it without waiting for its TTL.
                 (swap! (:usage (#'shell/bg-entry sid "sampled"))
@@ -2313,7 +2313,7 @@
         (fn [_ ctx]
           (expect (= [true true true true]
                      (py ctx (str "import asyncio\n"
-                                  "sh = await shell(\"printf BEGIN; printf '%01000000d' 0; printf END; read word\", stdin='tty')\n"
+                                  "sh = await bash(\"printf BEGIN; printf '%01000000d' 0; printf END; read word\", stdin='tty')\n"
                                   "while 'END' not in sh.logs().out:\n    await asyncio.sleep(.02)\n"
                                   "snap = sh.snapshot()\nout = snap.out\n"
                                   "['BEGIN' not in out, out.endswith('END'), len(out) <= 262144, snap.offset > 0]")))))))
@@ -2333,68 +2333,74 @@
                                                             (deref release 10000 nil))
                                                           outcome))))}
                 (fn []
-                  (expect (true? (py ctx "old = await shell('printf old', id='reused')\nTrue")))
+                  (expect (true? (py ctx "old = await bash('printf old', id='reused')\nTrue")))
                   (expect (true? (deref retired 5000 nil)))
                   (expect (= ["exited" "old" 0 "new"]
-                             (py ctx (str "new = await shell('printf new', id='reused')\n"
-                                          "[old.snapshot().status, old.snapshot().out, old.snapshot().exit, (await new).out]"))))))
+                             (py ctx (str "new = await bash('printf new', id='reused', wait=30)\n"
+                                          "[old.snapshot().status, old.snapshot().out, old.snapshot().exit, new.out]"))))))
               (finally (deliver release true)))))))
   (it "keeps the final fields after a pump error"
       (with-shell-task-context
         (fn [_ ctx]
           (with-redefs [shell-log/drain! (fn [& _] (throw (ex-info "test pump error" {})))]
             (expect (= ["failed" true true]
-                       (py ctx (str "sh = await shell('sleep 30')\n"
-                                    "try:\n    await sh\nexcept RuntimeError:\n    pass\n"
+                       (py ctx (str "sh = await bash('sleep 30')\n"
+                                    "try:\n    wait(sh, timeout=30)\nexcept RuntimeError:\n    pass\n"
                                     "[sh.status, 'test pump error' in sh.note, isinstance(sh.out, str)]"))))))))
   (it "keeps the cancelled generation fields after awaiting and reusing its alias"
       (with-shell-task-context
         (fn [_ ctx]
           (expect (= ["stopped" true true true "new"]
                      (py ctx (str "import asyncio\n"
-                                  "old = await shell('printf old; read word', id='reused', stdin='tty')\n"
+                                  "old = await bash('printf old; read word', id='reused', stdin='tty')\n"
                                   "while 'old' not in old.logs().out:\n    await asyncio.sleep(.02)\n"
-                                  "old.cancel()\ntry:\n    await old\nexcept asyncio.CancelledError:\n    pass\n"
+                                  "old.cancel()\nwait(old, timeout=30)\n"
                                   "first = [old.status, old.out, old.exit]\n"
-                                  "new = await shell('printf new', id='reused')\n"
-                                  "new_result = await new\n"
+                                  "new = await bash('printf new', id='reused', wait=30)\n"
+                                  "new_result = new\n"
                                   "[old.status, old.out == 'old', isinstance(old.exit, int),"
                                   " first == [old.status, old.out, old.exit], new_result.out]"))))))))
 
-(defdescribe sandbox-run-wait-test
-  (it "gives the same completed shell result with and without await"
+(defdescribe bash-wait-option-test
+  (it "gives the finished fields when the command exits inside wait"
       (with-shell-task-context
         (fn [_ c]
-          (expect (= ["exited" 7 "first" "second" true]
-                     (py c (str "r = run('printf first; exit 7')\n"
-                                "s = await run('printf second')\n"
-                                "with __import__('contextlib').redirect_stdout(__import__('io').StringIO()) as out:\n"
-                                "    print(run('printf printed'))\n"
-                                "[r.status, r.exit, r.out, s.out, 'printed' in out.getvalue()]")))))))
+          (expect (= ["exited" 7 "first" "second"]
+                     (py c (str "r = await bash('printf first; exit 7', wait=30)\n"
+                                "s = await bash('printf second', wait=30)\n"
+                                "[r.status, r.exit, r.out, s.out]")))))))
   (it "starts independent commands together in gather"
       (with-shell-task-context
         (fn [_ c]
           (expect (= ["first", "second"]
                      (py c (str "from tempfile import TemporaryDirectory\n"
                                 "with TemporaryDirectory(dir='target') as d:\n"
-                                "    a, b = gather(run('while [ ! -f ready ]; do sleep .02; done; printf first', cwd=d, timeout=3),\n"
-                                "                  run('touch ready; printf second', cwd=d, timeout=3))\n"
+                                "    a, b = gather(bash('while [ ! -f ready ]; do sleep .02; done; printf first', cwd=d, wait=3),\n"
+                                "                  bash('touch ready; printf second', cwd=d, wait=3))\n"
                                 "[a.out, b.out]")))))))
-  (it "stops a command when the run time limit passes"
+  (it "keeps the process running when the wait limit passes"
       (with-shell-task-context
         (fn [_ c]
-          (expect (true? (py c (str "timed_out = False\n"
-                                   "try:\n"
-                                   "    run('sleep 30', timeout=.25)\n"
-                                   "except TimeoutError:\n"
-                                   "    timed_out = True\n"
-                                   "timed_out")))))))
+          (expect (= ["running" nil true]
+                     (py c (str "sh = await bash('sleep 30', wait=.25)\n"
+                                "state = [sh.status, sh.exit]\n"
+                                "sh.cancel()\n"
+                                "state + [True]")))))))
+  (it "refuses to await a handle and names the bounded wait"
+      (with-shell-task-context
+        (fn [_ c]
+          (expect (= [true true]
+                     (py c (str "sh = await bash('sleep 30')\n"
+                                "try:\n    await sh\n    msg = ''\nexcept TypeError as e:\n    msg = str(e)\n"
+                                "try:\n    wait(sh)\n    bare = ''\nexcept TypeError as e:\n    bare = str(e)\n"
+                                "sh.cancel()\n"
+                                "['wait(sh, timeout=seconds)' in msg, 'timeout' in bare]")))))))
   (it "leaves an observed shell running when the wait times out"
       (with-shell-task-context
         (fn [_ c]
           (expect (= [true true true true]
-                     (py c (str "sh = await shell('read word; printf %s \"$word\"', stdin='tty')\n"
-                                "other = await shell('sleep 30')\n"
+                     (py c (str "sh = await bash('read word; printf %s \"$word\"', stdin='tty')\n"
+                                "other = await bash('sleep 30')\n"
                                 "done, pending = wait(sh, timeout=.1)\n"
                                 "alive = not done and pending == {sh} and not sh.done()\n"
                                 "sh.type('kept')\n"
@@ -2403,45 +2409,26 @@
                                 "[alive, done == {sh} and pending == {other} and not other.done(), sh.out.endswith('kept'),"
                                 " peek_done == {sh} and not peek_pending]"))))))))
 
-(defdescribe sandbox-run-stop-test
-  (it "kills the process that run waits for on turn Stop"
+(defdescribe bash-wait-stop-test
+  (it "unwinds a bash wait on turn Stop and keeps the process running"
       (with-shell-task-context
         (fn [sid c]
-          (let [waiter (future (ep/run-python-block c "run('sleep 30')"))]
+          (let [waiter (future (ep/run-python-block c "await bash('sleep 30', id='waited', wait=60)"))]
             (try
               (let [pid (loop [n 0]
-                          (or (some (fn [id] (get-in (task/guest-task sid id) [:snapshot "pid"]))
-                                    (task/awaited-ids sid (get @@#'ep/block-calls c)))
+                          (or (some #(when (= "waited" (get % "id")) (get % "pid")) (resources/list-resources sid))
                               (when (< n 120) (Thread/sleep 25) (recur (inc n)))))]
                 (expect (some? pid))
+                (Thread/sleep 100)
                 (ep/interrupt-guest! c)
                 (expect (not= ::stuck (deref waiter 5000 ::stuck)))
-                (when pid (expect (shell-pid-gone? pid))))
+                (expect (some-> (java.lang.ProcessHandle/of (long pid)) (.orElse nil) (.isAlive))))
               (finally (future-cancel waiter))))))))
-
-(defdescribe shell-await-stop-test
-  (it "turn Stop kills only the shell awaited by that block"
-      (with-shell-task-context (fn [sid c]
-             (let [[wp bp] (py c (str "w = await shell('sleep 30', id='waited')\n"
-                                      "b = await shell('sleep 30', id='background')\n"
-                                      "[w.pid, b.pid]"))
-                   waiter (future (ep/run-python-block c "await w"))]
-               (try
-                 (loop [n 0]
-                   (when (and (< n 120) (not (some #(seq (:waiters %))
-                                                  (vals (get-in @@#'task/sessions [sid :entries])))))
-                     (Thread/sleep 25) (recur (inc n))))
-                 (ep/interrupt-guest! c)
-                 (expect (not= ::stuck (deref waiter 5000 ::stuck)))
-                 (expect (shell-pid-gone? wp))
-                 (expect (= [true true] (py c "await __import__('asyncio').sleep(.2)\n[w.cancelled(), not b.done()]")))
-                 (expect (false? (shell-pid-gone? bp)))
-                 (finally (future-cancel waiter))))))))
 
 (defdescribe shell-observation-stop-test
   (it "keeps the process alive when Stop interrupts a bounded observation"
       (with-shell-task-context (fn [sid c]
-             (let [[id pid] (py c "b = await shell('sleep 30', id='bounded')\n[b.task_id, b.pid]")
+             (let [[id pid] (py c "b = await bash('sleep 30', id='bounded')\n[b.task_id, b.pid]")
                    waiter (future (ep/run-python-block c "import asyncio\nawait asyncio.wait([b], timeout=60)"))]
                (try
                  (loop [n 0]
@@ -2465,14 +2452,14 @@
 
         (try (expect (= ["run" "hi" "echo hi"]
                         (py c
-                            (str "sh = await shell('echo hi')\nr = await sh\n"
+                            (str "r = await bash('echo hi', wait=30)\n"
                                  "[r['stage'], r['out'].strip(), r['command']]"))))
              ;; User report: a held handle stayed at `running` after `sh.wait(...)`; a
              ;; driving stage now answers into that handle, a log page does not.
              (expect (= ["run" "logs" true false]
                         (py c
                             (str
-                              "b = await shell('echo alive; sleep 30', id='pyjob')\n"
+                              "b = await bash('echo alive; sleep 30', id='pyjob')\n"
                               "l = b.logs(limit=10)\n"
                               "s = b.cancel()\n" "[b['stage'], l['stage'], s, s is b]"))))
              (finally (resources/stop-all! sid)))))
@@ -2489,7 +2476,7 @@
         (try (expect (= [true "running" true]
                         (py c
                             (str "import asyncio, time\n"
-                                 "sh = await shell('while true; do echo x; done',"
+                                 "sh = await bash('while true; do echo x; done',"
                                  " id='chatty')\n"
                                  "t0 = time.time()\n" "done, pending = await asyncio.wait([sh], timeout=1)\n"
                                  "took = time.time() - t0\n"
@@ -2510,13 +2497,13 @@
       (try
         (expect
           (=
-            [true "ShellTask" false true "exited" true false true]
+            [true "BashTask" false true "exited" true false true]
             (py
               c
               (str
-                "sh = await shell('read x; echo got $x', id='handle', stdin='tty')\n"
+                "sh = await bash('read x; echo got $x', id='handle', stdin='tty')\n"
                 "sent = sh.type('ready') is sh\n"
-                "await sh\n"
+                "wait(sh, timeout=30)\n"
                 "seen = ['got ready' in sh['out'], sh['status']]\n"
                 "stopped = sh.cancel()\n"
                 "[isinstance(sh, __import__('asyncio').Task), type(sh).__name__, 'shell_logs' in globals()]"
@@ -2534,9 +2521,9 @@
 
         (try (expect (= [true true true true]
                         (py c
-                            (str "sh = await shell('for i in $(seq 1 40); do echo line-$i;"
+                            (str "sh = await bash('for i in $(seq 1 40); do echo line-$i;"
                                  " done', id='walk')\n"
-                                 "await sh\n" "a = sh.logs(lines=3)\n"
+                                 "wait(sh, timeout=30)\n" "a = sh.logs(lines=3)\n"
                                  "b = sh.logs(n=3)\n" "head = sh.logs(0, 10)\n"
                                  "try:\n" "    sh.logs(nlines=3)\n"
                                  "    refusal = 'nothing was refused'\n" "except TypeError as e:\n"
@@ -2564,8 +2551,8 @@
                (= [true true true true true true true true true true]
                   (py c
                       (str
-                        "status_res = await shell('printf abcdefghij',"
-                        " id='text')\n" "await status_res\n"
+                        "status_res = await bash('printf abcdefghij',"
+                        " id='text', wait=30)\n"
                         "page = status_res.logs(-120)\n" "tail = page[-4000:]\n"
                         "lines = status_res.logs.splitlines()\n"
                         "[tail == page['out'], ('STATUS:' + page[-4:]) == 'STATUS:ghij',"
@@ -2595,8 +2582,8 @@
         (try (expect (= [true true true true true true true true "exited" true true true true]
                         (py c
                             (str
-                              "sh = await shell('printf abcdefghij', id='aliases')\n"
-                              "waited = await sh\n"
+                              "sh = await bash('printf abcdefghij', id='aliases', wait=30)\n"
+                              "waited = sh.snapshot()\n"
                               "try:\n" "    waited.output\n"
                               "    miss = 'nothing was refused'\n" "except AttributeError as e:\n"
                               "    miss = str(e)\n"
@@ -2606,7 +2593,7 @@
                               " waited.logs[-4:] == 'ghij', callable(waited.logs),"
                               " waited.status, waited.status == waited['status'],"
                               " waited.out == waited['out'], waited.exit == 0,"
-                              " miss.startswith(\"'shell' result has no attribute 'output'. Shape: {\") and 'out: str' in miss]"))))
+                              " miss.startswith(\"'bash' result has no attribute 'output'. Shape: {\") and 'out: str' in miss]"))))
              (finally (resources/stop-all! sid)))))
   (it
     "walks ready log windows with `next(page)` and a bounded `page.pages()` iterator"
@@ -2619,9 +2606,9 @@
       (try (expect
              (= [true true true true true true true true true true true]
                 (py c
-                    (str "sh = await shell('for i in $(seq 1 40); do echo line-$i;"
+                    (str "sh = await bash('for i in $(seq 1 40); do echo line-$i;"
                          " done', id='pages')\n"
-                         "await sh\n" "try:\n"
+                         "wait(sh, timeout=30)\n" "try:\n"
                          "    next(sh)\n" "    refusal = 'nothing was refused'\n"
                          "except TypeError as e:\n" "    refusal = str(e)\n"
                          "first = sh.logs(0, lines=10)\n" "second = next(first)\n"
@@ -2656,8 +2643,8 @@
 
         (try (expect (= [true true true]
                         (py c
-                            (str "sh = await shell('for i in $(seq 1 40); do echo line-$i;"
-                                 " done', id='back')\n" "await sh\n"
+                            (str "sh = await bash('for i in $(seq 1 40); do echo line-$i;"
+                                 " done', id='back')\n" "wait(sh, timeout=30)\n"
                                  "down = sh.logs(0, 10)\n"
                                  "further = sh.logs(down['next_offset'], 10)\n"
                                  "up = sh.logs(down['next_offset'], -10)\n" "sh.cancel()\n"
@@ -2685,7 +2672,7 @@
             (py
               c
               (str
-                "sh = await shell('sleep 30', id='stat')\n"
+                "sh = await bash('sleep 30', id='stat')\n"
                 "seen = [hasattr(sh, 'status'), callable(sh.status),"
                 " sh.status == sh['status'], sh['status'], sh['exit'] is None,"
                 " sh['log_path'].endswith('stat.log'),"
@@ -2694,7 +2681,7 @@
         (finally (resources/stop-all! sid)))))
   (it "removes the binding when the shell toggle is off"
       (let [before
-            (toggles/enabled? "shell")
+            (toggles/enabled? "bash")
 
             c
             (py-ctx {})
@@ -2704,21 +2691,21 @@
              :active-extensions (atom [])
              :python-context c}]
 
-        (try (toggles/set-enabled! "shell" false)
+        (try (toggles/set-enabled! "bash" false)
              (loop-env/sync-active-extension-symbols! env)
              (expect (= [false false true]
-                        (py c "['shell' in globals(), 'run' in globals(), callable(wait)]")))
+                        (py c "['bash' in globals(), 'run' in globals(), callable(wait)]")))
              ;; Discovery still names the tool and says why it is off.
-             (expect (= #{"run" "shell"} (set (py c "[i.name for i in apropos('^(run|shell)$')]"))))
-             (expect (str/includes? (str (py c "str(doc('shell'))"))
+             (expect (= #{"bash"} (set (py c "[i.name for i in apropos('^(run|bash)$')]"))))
+             (expect (str/includes? (str (py c "str(doc('bash'))"))
                                     (get ep/PROCESS_SURFACE "off")))
              ;; A handle that a block still holds says the same sentence.
              (expect (= (str "RuntimeError: " (get ep/PROCESS_SURFACE "off"))
                         (py c
-                            (str "try:\n    __VisShell__({'op': 'shell', 'id': 'held'}).logs()\n"
+                            (str "try:\n    __VisShell__({'op': 'bash', 'id': 'held'}).logs()\n"
                                  "except Exception as error:\n"
                                  "    said = f'{type(error).__name__}: {error}'\n" "said"))))
-             (finally (toggles/set-enabled! "shell" before)))))
+             (finally (toggles/set-enabled! "bash" before)))))
   ;; Regression, issue #106: turning Shell commands back ON from a settings
   ;; dialog left every session that was already open without the `shell` global
   ;; (and `subprocess` still raising) until the process restarted — only the
@@ -2726,7 +2713,7 @@
   ;; sessions, so a TUI flip refreshed nothing.
   (it "restores the binding in an already-open CACHED session on the flip alone"
       (let [before
-            (toggles/enabled? "shell")
+            (toggles/enabled? "bash")
 
             c
             (py-ctx {})
@@ -2739,15 +2726,15 @@
             cached
             (loop-env/cache-env! (str "shell-toggle-fanout-" (System/nanoTime)) env)]
 
-        (try (toggles/set-enabled! "shell" false)
+        (try (toggles/set-enabled! "bash" false)
              (loop-env/sync-active-extension-symbols! env)
-             (expect (false? (boolean (py c "'shell' in globals()"))))
+             (expect (false? (boolean (py c "'bash' in globals()"))))
              ;; No explicit sync and no HTTP handler: the toggle flip alone has
              ;; to reach this session's live Python globals.
-             (toggles/set-enabled! "shell" true)
-             (expect (= [true true] (py c "[callable(shell), callable(run)]")))
+             (toggles/set-enabled! "bash" true)
+             (expect (= [true false] (py c "[callable(bash), 'run' in globals()]")))
              (finally (swap! (deref #'loop-env/cache) dissoc (:id cached))
-                      (toggles/set-enabled! "shell" before)))))
+                      (toggles/set-enabled! "bash" before)))))
   ;; Regression, issue #345: `--toggles shell=true` with `--session-id` lost the
   ;; override. The turn worker built the session environment without the CLI
   ;; overrides, and the cold sandbox took its globals from that environment, not
@@ -2759,17 +2746,17 @@
             bound
             (atom ::not-run)]
 
-        (try (reset! (:config/toggles env) {"shell" false})
+        (try (reset! (:config/toggles env) {"bash" false})
              (with-redefs [turn/run-turn! (fn [environment & _]
                                             (reset! bound (:stdout (#'python-exec/run-python-code
                                                                     (ep/python-context environment)
-                                                                    "print('shell' in globals())"
+                                                                    "print('bash' in globals())"
                                                                     :env
                                                                     environment)))
                                             (throw (ex-info "stop after the sandbox check" {})))]
                (try (turn/turn! env
                                 [{:role "user" :content "probe"}]
-                                {:settings-snapshot {"shell" true}})
+                                {:settings-snapshot {"bash" true}})
                     (catch clojure.lang.ExceptionInfo _ nil)))
              (expect (= "True\n" @bound) (pr-str @bound))
              (finally (loop-env/dispose-environment! env)))))
@@ -2789,7 +2776,7 @@
                   (binding [rt/*eval-timeout-ms* 1000]
                     (#'python-exec/run-python-code
                      c
-                     "sh = await shell('sleep 2; echo done')\nprint((await sh)['out'].strip())\n"
+                     "sh = await bash('sleep 2; echo done', wait=30)\nprint(sh['out'].strip())\n"
                      :env
                      {:python-context c :session-id sid})))]
                (expect (not (:timeout? result)) (pr-str result))
@@ -2811,7 +2798,7 @@
                             (str "job = "
                                  (pr-str sid)
                                  "\n"
-                                 "b = await shell('echo ready; sleep 30', id=job)\n"
+                                 "b = await bash('echo ready; sleep 30', id=job)\n"
                                  "l = b.logs(limit=1)\n"
                                  "running = not b.done()\n"
                                  "s = b.cancel()\n" "[b['stage'], l['stage'], not running, s]"))))
@@ -2863,7 +2850,7 @@
              ;; parked, and the session it owned was unusable from then on.
              (it "unwinds a parked asyncio.wait at the cancel and REUSES the session"
                  (let [result (interrupt-during "shell-wait-cancel-test"
-                                                (str "import asyncio\nsh = await shell("
+                                                (str "import asyncio\nsh = await bash("
                                                      "'while true; do echo x; done',"
                                                      " id='parked')\n" "await asyncio.wait([sh], timeout=60)"))]
                    ;; The host interrupt can finish the block before the guest signal,
@@ -2872,11 +2859,11 @@
                    (expect (= :unwound (:outcome result)))
                    (expect (:reusable result)))))
 
-(defdescribe shell-run-cancel-test
+(defdescribe bash-run-cancel-test
              ;; Cancel a waiting block without killing the process it started.
              (it "unwinds an awaited shell Task and keeps the session usable"
-                 (let [result (interrupt-during "shell-run-cancel-test"
-                                                "sh = await shell('sleep 30', id='parked')\nr = await sh")]
+                 (let [result (interrupt-during "bash-run-cancel-test"
+                                                "sh = await bash('sleep 30', id='parked', wait=60)")]
                    (expect (= :unwound (:outcome result)))
                    (expect (:reusable result)))))
 
@@ -2928,7 +2915,7 @@
                  (with-shell-on
                    (fn []
                      (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                       (let [r (shell-run* {}
+                       (let [r (bash-run* {}
                                            "echo \"$$ $(ps -o pgid= -p $$ | tr -d ' ')\"; exit 5")
                              [pid pgid] (str/split (str/trim (get r "out")) #"\s+")]
 
@@ -2956,17 +2943,17 @@
                  (with-shell-on
                    (fn []
                      (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                       (let [probe (shell-run* {} "echo \"$$ $(ps -o pgid= -p $$ | tr -d ' ')\"")
+                       (let [probe (bash-run* {} "echo \"$$ $(ps -o pgid= -p $$ | tr -d ' ')\"")
                              [pid pgid] (str/split (str/trim (get probe "out")) #"\s+")
                              mine (own-pgid)]
 
                          (expect (= pid pgid))
                          (expect (not= pgid mine))
                          (when (and (= pid pgid) (some? pgid) (not= pgid mine))
-                           (let [r (shell-run* {} "kill -TERM 0; sleep 5; echo survived")]
+                           (let [r (bash-run* {} "kill -TERM 0; sleep 5; echo survived")]
                              (expect (not (str/includes? (str (get r "out")) "survived")))
                              (expect (not= 0 (get r "exit")))))
-                         (expect (= "alive\n" (get (shell-run* {} "echo alive") "out")))))))))
+                         (expect (= "alive\n" (get (bash-run* {} "echo alive") "out")))))))))
 
 ;; ── Keychain advisory (#90) ──────────────────────────────────────────────────
 ;; A confined `gh`/`git`/`security` fails with an opaque Security-framework line
@@ -2996,7 +2983,7 @@
       (with-shell-on
         (fn []
           (binding [workspace/*workspace-root* (workspace/trunk-root)]
-            (let [sid "shell-run-handle"
+            (let [sid "bash-run-handle"
                   env {:session-id sid}
                   r (:result (shell* env
                                      {"command" "printf 'early\\n'; sleep 1; printf 'late\\n'"}))
@@ -3017,7 +3004,7 @@
   (it "keeps a finished run's log readable by id after the process is gone"
       (with-shell-on (fn []
                        (binding [workspace/*workspace-root* (workspace/trunk-root)]
-                         (let [sid "shell-run-handle-fast"
+                         (let [sid "bash-run-handle-fast"
                                env {:session-id sid}
                                r (:result (shell* env {"command" "printf 'done\\n'"}))
                                id (get r "id")]
@@ -3066,7 +3053,7 @@
       (with-shell-on
         (fn []
           (binding [workspace/*workspace-root* (workspace/trunk-root)]
-            (let [sid "shell-handle-wait"
+            (let [sid "bash-handle-wait"
                   env {:session-id sid}
                   ;; A command that exits instantly can be over before the start
                   ;; call even answers, and then `exit` is already filled — the race
@@ -3350,8 +3337,8 @@
 
         (try (expect (= [true "audit-A" "audit-A" "audit-B"]
                         (py c
-                            (str "a = await shell('printf audit-A')\n" "await a\n"
-                                 "b = await shell('printf audit-B')\n" "await b\n"
+                            (str "a = await bash('printf audit-A', wait=30)\n"
+                                 "b = await bash('printf audit-B', wait=30)\n"
                                  "[a['id'] != b['id'], a.logs()['out'],"
                                  " a['out'], b.logs()['out']]"))))
              (finally (resources/stop-all! sid) (shell-log/delete-session-logs! sid))))))
@@ -3405,7 +3392,7 @@
             (let [sid "shell-ext-line-switch"
                   env {:session-id sid}]
 
-              (try (shell-bg* env "lines" "for i in $(seq 1 40); do echo line-$i; done")
+              (try (bash-bg* env "lines" "for i in $(seq 1 40); do echo line-$i; done")
                    (poll #(:result (shell* env {"op" "logs" "id" "lines"}))
                          #(str/includes? (str (get % "out")) "line-40"))
                    (let [lines-of (fn [r]
@@ -3434,7 +3421,7 @@
                          (let [sid "shell-ext-wait-alias"
                                env {:session-id sid}]
 
-                           (try (shell-bg* env "quick" "echo done")
+                           (try (bash-bg* env "quick" "echo done")
                                 (let [r (wait* env "quick" 20)]
                                   (expect (= 0 (get r "exit")))
                                   (expect (false? (get r "timed_out")))
@@ -3523,7 +3510,7 @@
              (it "states the shell rules in the core extension prompt only while shell is on"
                  (let [prompt-of
                        (fn [on?]
-                         (binding [toggles/*overrides* {"shell" on?}]
+                         (binding [toggles/*overrides* {"bash" on?}]
                            ((:ext/prompt-fn foundation/vis-extension) {})))
 
                        on
@@ -3532,5 +3519,5 @@
                        off
                        (prompt-of false)]
 
-                   (expect (str/includes? on "## Shell"))
-                   (expect (not (str/includes? off "## Shell"))))))
+                   (expect (str/includes? on "## Bash"))
+                   (expect (not (str/includes? off "## Bash"))))))

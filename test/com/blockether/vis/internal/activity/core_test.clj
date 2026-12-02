@@ -14,8 +14,8 @@
 
          common
          (merge {:operation operation :presenter :generic}
-                (when (and (= :shell (:presenter details))
-                           (contains? #{:shell :_shell-logs :_shell-wait :_shell-type :_shell-stop}
+                (when (and (= :bash (:presenter details))
+                           (contains? #{:bash :_bash-logs :_bash-wait :_bash-type :_bash-stop}
                                       operation))
                   {:activity (presenter/for-tool operation)})
                 (dissoc details :args))
@@ -338,7 +338,7 @@
             (event-pair ctx :grep :succeeded {:matches 3})
 
             [b-start* b-end*]
-            (event-pair ctx :shell :succeeded {:exit 0})
+            (event-pair ctx :bash :succeeded {:exit 0})
 
             b-start
             (assoc b-start* :event-sequence 2)
@@ -352,7 +352,7 @@
             state
             (activity/replay [a-start b-start b-end a-end])]
 
-        (expect (= [:grep :shell] (mapv :operation (:rows state))))
+        (expect (= [:grep :bash] (mapv :operation (:rows state))))
         (expect (= [:succeeded :succeeded] (mapv :state (:rows state))))
         (expect (= :succeeded (:state state)))
         (expect (= 2 (get-in state [:counts :succeeded])))))
@@ -466,7 +466,7 @@
             (activity/presentation state)]
 
         (expect (= 256 (count (:rows presentation))))))
-  ;; Regression, issues td-1ccd13 and td-574cf3: shell-handle groups replaced the
+  ;; Regression, issues td-1ccd13 and td-574cf3: bash-handle groups replaced the
   ;; command with a generic count or froze its transient `running` phrase into the
   ;; settled Activity receipt.
   (it
@@ -476,20 +476,20 @@
 
           pairs
           [(event-pair ctx
-                       :shell
+                       :bash
                        :succeeded
                        {"id" "build-1" "status" "running"}
-                       {:args ["npm test"] :presenter :shell :phrase "running: npm test"})
+                       {:args ["npm test"] :presenter :bash :phrase "running: npm test"})
            (event-pair ctx
-                       :_shell_logs
+                       :_bash_logs
                        :succeeded
                        {"id" "build-1" "out" "42 lines" "status" "running"}
-                       {:args ["build-1"] :presenter :shell})
+                       {:args ["build-1"] :presenter :bash})
            (event-pair ctx
-                       :_shell_wait
+                       :_bash_wait
                        :succeeded
                        {"id" "build-1" "exit" 0 "status" "exited"}
-                       {:args ["build-1" 30] :presenter :shell})]
+                       {:args ["build-1" 30] :presenter :bash})]
 
           snapshot
           (activity/snapshot (activity/replay (mapcat identity pairs)))
@@ -498,15 +498,15 @@
           (first (:rows snapshot))]
 
       (expect (= 1 (count (:rows snapshot))))
-      (expect (= :shell (:operation group)))
+      (expect (= :bash (:operation group)))
       (expect (= "npm test" (:summary group)))
       (expect (= (:argument-key (ffirst pairs)) (:argument-key group)))
       (expect (= (:argument-key group)
                  (:argument-key (first (:rows (activity/presentation snapshot))))))
       (expect (not= (:argument-key group) (:argument-key (first (second pairs)))))
-      (expect (= ["shell" "npm test"]
+      (expect (= ["bash" "npm test"]
                  ((juxt :operation :summary) (first (:rows (activity/presentation snapshot))))))
-      (expect (= [:shell :_shell_logs :_shell_wait] (mapv :operation (:children group))))))
+      (expect (= [:bash :_bash_logs :_bash_wait] (mapv :operation (:children group))))))
   ;; A shell handle is one current command, not a set of competing completed receipts.
   ;; Each individual call stays available in its chronological history.
   (it
@@ -516,28 +516,28 @@
 
           pairs
           [(event-pair ctx
-                       :shell
+                       :bash
                        :succeeded
                        {"id" "job-1" "command" "printf result" "status" "running"}
-                       {:args ["printf result"] :presenter :shell})
+                       {:args ["printf result"] :presenter :bash})
            (event-pair ctx
-                       :_shell-logs
+                       :_bash-logs
                        :succeeded
                        {"id" "job-1"
                         "command" "printf result"
                         "out" "early\nshared\n"
                         "err" "warning\n"
                         "status" "running"}
-                       {:args ["job-1"] :presenter :shell})
+                       {:args ["job-1"] :presenter :bash})
            (event-pair ctx
-                       :_shell-wait
+                       :_bash-wait
                        :succeeded
                        {"id" "job-1"
                         "command" "printf result"
                         "out" "shared\nlate\n"
                         "exit" 0
                         "status" "exited"}
-                       {:args ["job-1" 30] :presenter :shell})]
+                       {:args ["job-1" 30] :presenter :bash})]
 
           state
           (activity/replay (mapcat identity pairs))
@@ -569,23 +569,23 @@
 
           pairs
           [(event-pair ctx
-                       :shell
+                       :bash
                        :succeeded
                        {"id" "one" "command" "build" "status" "running"}
-                       {:args ["build"] :presenter :shell})
+                       {:args ["build"] :presenter :bash})
            (event-pair ctx
-                       :shell
+                       :bash
                        :succeeded
                        {"id" "two" "command" "other" "status" "running"}
-                       {:args ["other"] :presenter :shell})
+                       {:args ["other"] :presenter :bash})
            (event-pair ctx
-                       :_shell-wait :failed
-                       "connection lost" {:args ["one" 1] :presenter :shell})
+                       :_bash-wait :failed
+                       "connection lost" {:args ["one" 1] :presenter :bash})
            (event-pair ctx
-                       :_shell-logs
+                       :_bash-logs
                        :succeeded
                        {"id" "one" "command" "build" "out" "recovered" "exit" 0 "status" "exited"}
-                       {:args ["one"] :presenter :shell})]
+                       {:args ["one"] :presenter :bash})]
 
           state
           (activity/replay (mapcat identity pairs))
@@ -601,7 +601,7 @@
       (expect (= "build" (get-in one [:presentation "headline"])))
       (expect (= [["recovered" "stdout"]] (terminal-lines one)))
       (expect (some #(= "connection lost" (get % "text")) (section-blocks one)))
-      (expect (= ["shell" "_shell-wait" "_shell-logs"] (mapv :operation (:children one))))
+      (expect (= ["bash" "_bash-wait" "_bash-logs"] (mapv :operation (:children one))))
       (expect (= ["succeeded" "failed" "succeeded"] (mapv :state (:children one))))
       (expect (= 1 (get-in (:counts (activity/presentation state)) [:failed])))
       (expect (contract/valid-projection? (activity/presentation state)))))
@@ -611,18 +611,18 @@
 
             pairs
             [(event-pair ctx
-                         :shell
+                         :bash
                          :succeeded
                          {"id" "job" "command" "run" "out" "  " "status" "running"}
-                         {:args ["run"] :presenter :shell})
+                         {:args ["run"] :presenter :bash})
              (event-pair ctx
-                         :_shell-logs
+                         :_bash-logs
                          :succeeded
                          {"id" "job" "command" "run" "out" "tail" "status" "running"}
-                         {:args ["job"] :presenter :shell})
+                         {:args ["job"] :presenter :bash})
              (event-pair ctx
-                         :_shell-wait :failed
-                         "not responding" {:args ["job" 1] :presenter :shell})]
+                         :_bash-wait :failed
+                         "not responding" {:args ["job" 1] :presenter :bash})]
 
             group
             (first (:rows (activity/presentation (activity/replay (mapcat identity pairs)))))
@@ -752,21 +752,21 @@
           pairs
           (mapv (fn [n]
                   (event-pair ctx
-                              (if (zero? n) :shell :_shell_logs)
+                              (if (zero? n) :bash :_bash_logs)
                               :succeeded
                               {"id" "build-live" "out" (apply str (repeat 2000 "x"))}
-                              {:presenter :shell
-                               :activity (presenter/for-tool :shell)
+                              {:presenter :bash
+                               :activity (presenter/for-tool :bash)
                                :classification :mutation
                                :args (if (zero? n) ["npm test"] ["build-live"])}))
                 (range 24))
 
           running
           (first (event-pair ctx
-                             :shell
+                             :bash
                              :succeeded
                              nil
-                             {:presenter :shell :classification :mutation :args ["npm run lint"]}))
+                             {:presenter :bash :classification :mutation :args ["npm run lint"]}))
 
           state
           (activity/replay (concat (mapcat identity pairs) [running]))

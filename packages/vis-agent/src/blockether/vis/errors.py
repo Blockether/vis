@@ -134,7 +134,7 @@ class GatewayError(VisError, RuntimeError):
             )
         elif status == 400:
             reasons = definition("gateway", "error_response").get(
-                "x-vis-shell-argument-errors", {}
+                "x-vis-bash-argument-errors", {}
             )
             if reason := reasons.get(code):
                 message += f": {reason}"

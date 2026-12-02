@@ -28,7 +28,7 @@
 
    Contract:
      - Toggle ids are non-blank snake_case strings (`reasoning_level`,
-       `shell`, ...) — no keywords, namespaces, slashes, or kebab-case.
+       `bash`, ...) — no keywords, namespaces, slashes, or kebab-case.
        YAML config uses the same string verbatim (`reasoning_level: deep`).
      - A `:description` is ONE line within the portable bound owned by
        `com.blockether.vis.contract.toggle` — the settings row is a label
@@ -679,13 +679,31 @@
   ([id v] (wire-value nil id v))
   ([root id v] (spec-value (target-toggle-spec root id) v)))
 
+(def ^:private renamed-ids
+  "Old toggle ids that a saved config can still hold, as `{old new}`. The sandbox
+   `shell` tool is now `bash`."
+  {"shell" "bash"})
+
+(defn with-current-ids
+  "`values`, a YAML `toggles` map, with each old id renamed. When a map holds both ids,
+   the new id wins."
+  [values]
+  (if (map? values)
+    (reduce-kv (fn [m old new]
+                 (if (contains? m old)
+                   (cond-> (dissoc m old) (not (contains? m new)) (assoc new (get m old)))
+                   m))
+               values
+               renamed-ids)
+    values))
+
 (defn hydrate-from-config!
   "Bulk-apply values from the string-keyed YAML `toggles` map."
   [config-map]
   (let [persisted (get config-map "toggles")]
     (when (map? persisted)
       (let [reg @registry]
-        (doseq [[id v] persisted
+        (doseq [[id v] (with-current-ids persisted)
                 :when (and (string? id) (contains? reg id))]
 
           (try (set-value! id (coerce-config-value id v))

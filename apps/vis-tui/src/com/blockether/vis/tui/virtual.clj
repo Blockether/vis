@@ -1714,7 +1714,7 @@
                                                        ;; resets to its default. See
                                                        ;; `turn-identity` for the precedence.
                                                        :session-turn-id (turn-identity m)
-                                                       ;; Command turns (`!`/`!&` shell,
+                                                       ;; Command turns (`!`/`!&` Bash,
                                                        ;; registered slash) run LOCALLY with no
                                                        ;; provider call, so the zero-iteration
                                                        ;; spinner must not claim "Vis is calling
