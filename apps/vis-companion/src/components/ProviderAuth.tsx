@@ -768,7 +768,7 @@ export function useProviderAuth(
     setPending(null);
     setRedirectUrl('');
     setApiKey('');
-  }, [client, setFlow, setPending, stopPolling]);
+  }, [setFlow, setPending, stopPolling]);
 
   /**
    * What this machine can still add. Read on demand: the daemon answers with

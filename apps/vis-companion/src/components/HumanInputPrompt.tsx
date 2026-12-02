@@ -644,7 +644,10 @@ export function HumanInputFieldRow({
               options={options}
               values={chosen}
               noneLabel={empty}
-              onValuesChange={(next) => onChange(field.id, options.map(({ value }) => value).filter((value) => next.includes(value)))}
+              onValuesChange={(next) => {
+                const selected = new Set(next);
+                onChange(field.id, options.map(({ value }) => value).filter((value) => selected.has(value)));
+              }}
             />
           ) : (
             <Select
@@ -692,11 +695,12 @@ export function HumanInputFieldRow({
         </FieldShell>
       );
     }
+    const selected = new Set(chosen);
     return (
       <FieldShell field={field} {...(error ? { error } : {})}>
         <ChoiceList role={isMulti ? 'group' : 'radiogroup'} aria-label={field.label}>
           {options.map((option) => {
-            const on = isMulti ? chosen.includes(option.value) : value === option.value;
+            const on = isMulti ? selected.has(option.value) : value === option.value;
             return isMulti ? (
               <Checkbox
                 key={option.value}

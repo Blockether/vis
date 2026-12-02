@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { fetchArtifact } from '../lib/artifact-fetch';
 import { EDGE_ZONE_PX } from '../lib/edge-back';
 import { openPdf, type PdfPages, type PdfRangeSource, type RenderedPage } from '../lib/pdf-annotate';
 import { FIT_SCALE, type Transform } from '../lib/zoom-pan';
@@ -64,7 +65,7 @@ export const PdfReader = memo(function PdfReader({
   chrome: DocumentChrome;
 }) {
   const [page, setPage] = useState(1);
-  const [raster, setRaster] = useState(rasterScale(FIT_SCALE));
+  const [raster, setRaster] = useState(() => rasterScale(FIT_SCALE));
   const [source, setSource] = useState<ArrayBuffer | PdfRangeSource | null>(null);
   const [rendered, setRendered] = useState<RenderedPage | null>(null);
   const [status, setStatus] = useState('');
@@ -85,7 +86,7 @@ export const PdfReader = memo(function PdfReader({
     let live = true;
     void (async () => {
       try {
-        const bytes = await (await fetch(url)).arrayBuffer();
+        const bytes = await (await fetchArtifact(url)).arrayBuffer();
         if (live) setSource(bytes);
       } catch {
         if (live) setStatus('This PDF could not be opened.');

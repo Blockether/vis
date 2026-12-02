@@ -26,8 +26,10 @@ const SUMMARY_BYTE_LIMIT = activitySchema.$defs.section.properties.summary['x-vi
 const HANDLE_LIMIT = activitySchema.$defs.handle_id;
 const ASIDE_LIMIT = activitySchema.$defs.presentation.properties.aside;
 const CONTENT_SHAPES = activitySchema.$defs.content.items.oneOf;
-const ACTIVITY_STEPS = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'steps')!.properties.steps!;
-const ACTIVITY_BADGES = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'badge')!.properties.badges!;
+const activitySteps = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'steps')?.properties.steps;
+const activityBadges = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'badge')?.properties.badges;
+if (!activitySteps || !activityBadges) throw new Error('The activity schema needs steps and badges.');
+const CONTENT_LIMITS = { steps: activitySteps, badge: activityBadges };
 type TerminalSchema = {
   properties: {
     command: { maxItems: number; items: { maxLength: number } };
@@ -279,7 +281,7 @@ function activityContentFromWire(value: unknown): ActivityContent[] | null {
         const steps = b.type === 'steps';
         const key = steps ? 'steps' : 'badges';
         const items = b[key];
-        const { minItems, maxItems } = steps ? ACTIVITY_STEPS : ACTIVITY_BADGES;
+        const { minItems, maxItems } = CONTENT_LIMITS[b.type];
         if (!hasExactKeys(b, ['type', key]) || !Array.isArray(items) ||
           items.length < minItems || items.length > maxItems) return null;
         if (!items.every((item) => {

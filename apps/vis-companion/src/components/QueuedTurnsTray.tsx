@@ -135,17 +135,16 @@ export function QueuedTurnsTray({
             tabIndex={0}
             className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
-            <div role="list">
+            <ul role="list" className="m-0 list-none p-0">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving;
                 const isMarked = item.deliver === 'next_iteration';
                 const sendNow = running && canSendNow(item);
                 return (
-                  <div
+                  <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    role="listitem"
                     className={`flex items-center gap-2 border-t border-edge py-0.5 pr-2.5 first:border-t-0 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
@@ -243,10 +242,10 @@ export function QueuedTurnsTray({
                         <TrashIcon className="size-3.5" />
                       </IconButton>
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </div>
         </div>
       )}

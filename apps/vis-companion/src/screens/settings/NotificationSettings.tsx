@@ -68,7 +68,7 @@ export function NotificationsPanel({
 }
 
 function WebNotificationsPanel({ gateway }: { gateway: GatewayConn }) {
-  const [perm, setPerm] = useState<PushPermission>(webPushPermission());
+  const [perm, setPerm] = useState<PushPermission>(webPushPermission);
   const [subscription, setSubscription] = useState<PushSubscription | null>(null);
   const [notify, setNotify] = useState(false);
   // Nothing may be reported until the browser has answered: "Not connected"

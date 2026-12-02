@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type Ref } from 'react';
 import { Button, Spinner } from './ui';
 import {
   decodeFrame,
@@ -86,6 +86,10 @@ export function QrScanner({ onResult, onCancel }: Props) {
     onCancel();
   }
 
+  const finishScan = useEffectEvent(finish);
+  const cancelScan = useEffectEvent(cancel);
+  const stopScan = useEffectEvent(stopCamera);
+
   async function shootPhoto() {
     setPhase('busy');
     setError('');
@@ -118,14 +122,14 @@ export function QrScanner({ onResult, onCancel }: Props) {
         const native = await scanWithNativeScanner();
         if (cancelled) return;
         if (native) {
-          finish(native);
+          finishScan(native);
           return;
         }
       } catch (cause) {
         if (cancelled) return;
         const text = (cause as Error).message || '';
         if (/cancel/i.test(text)) {
-          cancel();
+          cancelScan();
           return;
         }
         // If native scanner startup itself fails, the in-webview scanner still
@@ -184,7 +188,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
           try {
             const hit = decodeFrame(video, canvas);
             if (hit) {
-              finish(hit);
+              finishScan(hit);
               return;
             }
           } catch {
@@ -198,7 +202,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
     void start();
     return () => {
       cancelled = true;
-      stopCamera();
+      stopScan();
     };
     // Mount-only: the camera must not restart on every render.
   }, []);

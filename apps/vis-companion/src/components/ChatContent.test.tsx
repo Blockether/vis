@@ -1463,7 +1463,7 @@ describe('the attachment rail', () => {
     } as unknown as GatewayClient;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({ blob: async () => new Blob(['<head></head>'], { type: 'text/html' }) })),
+      vi.fn(async () => ({ ok: true, blob: async () => new Blob(['<head></head>'], { type: 'text/html' }) })),
     );
     const create = URL.createObjectURL;
     const revoke = URL.revokeObjectURL;

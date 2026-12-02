@@ -11,8 +11,10 @@ let pdfjs: Promise<PdfLib> | null = null;
 /** pdf.js and its worker are ~1 MB: nothing loads until a page is read. */
 async function library(): Promise<PdfLib> {
   pdfjs ??= (async () => {
-    const lib = await import('pdfjs-dist');
-    const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+    const [lib, worker] = await Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]);
     lib.GlobalWorkerOptions.workerSrc = worker.default;
     return lib;
   })();
@@ -163,8 +165,9 @@ export async function openPdf(source: ArrayBuffer | PdfRangeSource): Promise<Pdf
       return raster;
     },
     keep(pageNumbers) {
+      const retained = new Set(pageNumbers);
       for (const [key, { page }] of drawn) {
-        if (!pageNumbers.includes(page)) drawn.delete(key);
+        if (!retained.has(page)) drawn.delete(key);
       }
     },
     close() {

@@ -27,7 +27,7 @@ it('hands original log bytes to the existing save/share boundary', async () => {
   });
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ blob: async () => blob })),
+    vi.fn(async () => ({ ok: true, blob: async () => blob })),
   );
   const view = render(<UserMessage attachments={[log]}>{''}</UserMessage>);
   fireEvent.click(view.getByRole('button', { name: `Save ${log.filename}` }));
@@ -35,6 +35,16 @@ it('hands original log bytes to the existing save/share boundary', async () => {
     expect(shareArtifact).toHaveBeenCalledWith(blob, log.filename, log.media_type),
   );
   expect(view.getByRole('status')).toHaveTextContent('Artifact saved.');
+});
+
+it('does not save the response body of a failed request', async () => {
+  const body = vi.fn(async () => new Blob(['not the file']));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, blob: body })));
+  const view = render(<UserMessage attachments={[log]}>{''}</UserMessage>);
+  fireEvent.click(view.getByRole('button', { name: `Save ${log.filename}` }));
+  expect(await view.findByText('Could not share file. Try again.')).toBeVisible();
+  expect(body).not.toHaveBeenCalled();
+  expect(shareArtifact).not.toHaveBeenCalled();
 });
 
 it('keeps a failed save retryable and missing bytes visible', async () => {
@@ -65,7 +75,7 @@ const clipDataUrl = `data:${clip.media_type};base64,${clip.base64}`;
 
 it('opens a sent clip on its first frame and shares its original bytes', async () => {
   const blob = new Blob(['clip'], { type: clip.media_type });
-  const fetchClip = vi.fn(async () => ({ blob: async () => blob }));
+  const fetchClip = vi.fn(async () => ({ ok: true, blob: async () => blob }));
   vi.stubGlobal('fetch', fetchClip);
   const revoked: string[] = [];
   class StubURL extends URL {

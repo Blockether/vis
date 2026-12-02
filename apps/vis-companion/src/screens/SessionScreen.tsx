@@ -1148,10 +1148,10 @@ export function SessionScreen({
   // fail or wait. The durable row is the proof that a wake and a cold start always hold.
   const liveTurnId = runningTurn?.id;
   useLayoutEffect(() => {
-    const started = queued.filter((row) => turnHasStarted(row.turnId, turns, liveTurnId));
-    if (!started.length) return;
+    const started = new Set(queued.filter((row) => turnHasStarted(row.turnId, turns, liveTurnId)));
+    if (started.size === 0) return;
     for (const row of started) noteQueueDelta(row.turnId, null);
-    setQueued((current) => current.filter((row) => !started.includes(row)));
+    setQueued((current) => current.filter((row) => !started.has(row)));
   }, [queued, turns, liveTurnId, noteQueueDelta]);
   const [queuePaused, setQueuePaused] = useState<QueuePausedInfo | null>(null);
   // In-flight snapshots must not undo a newer live pause or resume.
@@ -1413,6 +1413,11 @@ export function SessionScreen({
   const showJumpRef = useRef(false);
   const remainingMessagesRef = useRef(0);
   const runningTurnRef = useRef<ScreenRunningTurn | null>(runningTurnSeed?.turn ?? null);
+  const updateRunningTurn = useCallback((update: (turn: ScreenRunningTurn | null) => ScreenRunningTurn | null) => {
+    const next = update(runningTurnRef.current);
+    runningTurnRef.current = next;
+    setRunningTurn(next);
+  }, []);
   // Journal cursor of the newest event already folded into the running-turn bubble. The
   // hub replays a still-streaming turn from its `turn.started` on every
   // (re)subscribe; when the bubble was seeded from cache those frames are
@@ -2729,7 +2734,7 @@ export function SessionScreen({
         // keeps its snapshotted trace for exactly this case
         // (`:message-received`, channel_tui/state.clj). The next covered read
         // swaps in the persisted row.
-        setRunningTurn((turn) => {
+        updateRunningTurn((turn) => {
           if (!turn || turn.status !== 'running') return turn;
           const settledTurn: RunningTurn = {
             ...turn,
@@ -2737,7 +2742,6 @@ export function SessionScreen({
             progress: undefined,
             cancelling: false,
           };
-          runningTurnRef.current = settledTurn;
           return settledTurn;
         });
       }
@@ -4876,11 +4880,10 @@ export function SessionScreen({
           attachments: sent,
           comments: sentComments,
           onUploadProgress: (percent) =>
-            setRunningTurn((turn) => {
+            updateRunningTurn((turn) => {
               // Only OUR optimistic bubble, the one with no id, shows the upload.
               if (!turn || turn.id || turn.upload?.percent === percent) return turn;
               const next: RunningTurn = { ...turn, upload: { percent } };
-              runningTurnRef.current = next;
               return next;
             }),
       })
@@ -4900,12 +4903,11 @@ export function SessionScreen({
             pastes: pendingPastes,
           });
           void moveResubmittedTurn(submittedId);
-          setRunningTurn((turn) => {
+          updateRunningTurn((turn) => {
             // Only OUR optimistic bubble is reverted — it is the one with no id. A
             // `turn.started` that landed while the POST was in flight has already
             // replaced it and owns the rail.
             const next = turn && !turn.id ? previousLive : turn;
-            runningTurnRef.current = next;
             return next;
           });
         } else {
@@ -4914,12 +4916,11 @@ export function SessionScreen({
           // bubble is put back on its feet — the one with no id; a bubble that
           // already carries one was seeded by a gateway frame and owns its status.
           const unacknowledged = !runningTurnRef.current?.id;
-          setRunningTurn((turn) => {
+          updateRunningTurn((turn) => {
             if (!turn) return turn;
             const next: RunningTurn = turn.id
               ? { ...turn, id: submittedId }
               : { ...turn, id: submittedId, status: 'running', upload: undefined };
-            runningTurnRef.current = next;
             return next;
           });
           if (unacknowledged) setRunning(true);
@@ -4958,9 +4959,8 @@ export function SessionScreen({
     // its own — stealing it into the composer would send it twice.
     const backlog = queued;
     const reconcileRefusedStop = reconcileRefusedStopRef.current;
-    setRunningTurn((turn) => {
+    updateRunningTurn((turn) => {
       const next = turn ? { ...turn, cancelling: true, progress: undefined } : turn;
-      runningTurnRef.current = next;
       return next;
     });
     const stop = async () => {
@@ -4972,10 +4972,9 @@ export function SessionScreen({
         ? await client.cancelTurn(sid, liveTid)
         : await client.cancelCurrentTurn(sid);
       if (outcome && 'accepted' in outcome && outcome.accepted === false) {
-        setRunningTurn((turn) => {
+        updateRunningTurn((turn) => {
           if (!turn || turn.id !== liveTid) return turn;
           const next = { ...turn, cancelling: false };
-          runningTurnRef.current = next;
           return next;
         });
         reconcileRefusedStop?.();
@@ -5001,9 +5000,8 @@ export function SessionScreen({
     };
     await stop().catch((cause: unknown) => {
       // The stop never landed, so the affordance has to come back.
-      setRunningTurn((turn) => {
+      updateRunningTurn((turn) => {
         const next = turn ? { ...turn, cancelling: false } : turn;
-        runningTurnRef.current = next;
         return next;
       });
       setError((cause as Error).message);
@@ -5661,9 +5659,10 @@ export function SessionScreen({
     let attempt = 0;
     let reading = false;
     // A transcript row can be without bytes. It must not replace a copy that has them.
+    const pending = new Set(remaining);
     for (const turn of turnsRef.current) {
       if (
-        remaining.includes(turn.turn_id) &&
+        pending.has(turn.turn_id) &&
         turn.attachments?.length &&
         !client.cachedSentAttachments(sid, turn.turn_id)?.length
       ) {

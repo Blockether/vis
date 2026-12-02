@@ -231,8 +231,7 @@ export async function setPrimaryUrl(url: string | null): Promise<void> {
 export async function getPrimaryConnection(): Promise<GatewayConn | null> {
   const conns = await loadConnections();
   if (conns.length === 0) return null;
-  const stored = await getPrimaryUrl();
-  const legacy = await getActiveUrl();
+  const [stored, legacy] = await Promise.all([getPrimaryUrl(), getActiveUrl()]);
   const primary = conns.find((c) => c.url === stored || c.url === legacy) ?? conns[0];
   if (primary.url !== stored) await setPrimaryUrl(primary.url);
   return primary;

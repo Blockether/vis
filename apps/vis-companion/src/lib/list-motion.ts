@@ -38,6 +38,13 @@ export function useListMotion(containerRef: RefObject<HTMLElement | null>, keys:
   const last = useRef<{ signature: string; tops: Tops } | null>(null);
   const moving = useRef(new Map<HTMLElement, Animation>());
   useLayoutEffect(() => {
+    const slides = moving.current;
+    return () => {
+      for (const animation of slides.values()) animation.cancel();
+      slides.clear();
+    };
+  }, []);
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) {
       last.current = null;
@@ -80,8 +87,8 @@ export function useListMotion(containerRef: RefObject<HTMLElement | null>, keys:
       const settle = () => {
         if (moving.current.get(node) === animation) moving.current.delete(node);
       };
-      animation.addEventListener?.('finish', settle);
-      animation.addEventListener?.('cancel', settle);
+      animation.onfinish = settle;
+      animation.oncancel = settle;
     }
   });
 }

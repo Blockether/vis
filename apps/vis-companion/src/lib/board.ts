@@ -88,12 +88,18 @@ export interface BoardLane { id: string | null; title: string; count: number; co
 
 export function groupBoard(issues: readonly BoardIssue[], group: BoardGroup, people: readonly BoardPerson[], epics: readonly BoardEpic[]): BoardLane[] {
   const lanes = new Map<string | null, BoardLane>();
+  const titles = new Map<string, string>();
+  if (group === 'assignee') {
+    for (const person of people) if (!titles.has(person.id)) titles.set(person.id, person.name);
+  } else if (group === 'epic') {
+    for (const epic of epics) if (!titles.has(epic.id)) titles.set(epic.id, epic.title);
+  }
   for (const issue of orderBoard(issues)) {
     const id = boardLaneKey(issue, group);
     let lane = lanes.get(id);
     if (!lane) {
-      const title = group === 'assignee' ? (id === null ? 'Unassigned' : people.find((person) => person.id === id)?.name ?? id)
-        : group === 'epic' ? (id === null ? 'No epic' : epics.find((epic) => epic.id === id)?.title ?? id)
+      const title = group === 'assignee' ? (id === null ? 'Unassigned' : titles.get(id) ?? id)
+        : group === 'epic' ? (id === null ? 'No epic' : titles.get(id) ?? id)
         : id === null ? '' : boardWord(id);
       lane = { id, title, count: 0, columns: new Map() };
       lanes.set(id, lane);

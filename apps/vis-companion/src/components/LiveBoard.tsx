@@ -484,6 +484,8 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
   });
   const { drag, start, stop, blockClick, blockRelease } = useBoardDrag(seq, (id, drop) => move(id, boardPlace(issues, id, drop.column, drop.near)));
   const toggle = (held: string[], id: string) => held.includes(id) ? held.filter((one) => one !== id) : [...held, id];
+  const closedColumnIds = new Set(closedColumns);
+  const closedLaneIds = new Set(closedLanes);
   const totals = new Map<string, number>();
   for (const issue of issues) totals.set(issue.column, (totals.get(issue.column) ?? 0) + 1);
 
@@ -494,9 +496,9 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
     {failure && !selected && <Banner kind="err" role="alert">{failure}</Banner>}
     {node.columns.length === 0 ? <Text as="p" variant="description" className="py-4 text-center">No columns.</Text> :
       <div className={`overflow-x-auto overscroll-x-contain py-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent max-sm:max-h-[72dvh] max-sm:overflow-y-auto ${drag ? '' : 'max-sm:snap-x max-sm:snap-proximity'}`} data-board-scroll tabIndex={0} role="region" aria-label="Board columns">
-        <div className="grid min-w-full gap-2.5" style={{ gridTemplateColumns: node.columns.map((column) => closedColumns.includes(column.id) ? '2.75rem' : 'minmax(var(--board-column-width), 1fr)').join(' ') }}>
+        <div className="grid min-w-full gap-2.5" style={{ gridTemplateColumns: node.columns.map((column) => closedColumnIds.has(column.id) ? '2.75rem' : 'minmax(var(--board-column-width), 1fr)').join(' ') }}>
           {node.columns.map((column) => {
-            const closed = closedColumns.includes(column.id);
+            const closed = closedColumnIds.has(column.id);
             const total = totals.get(column.id) ?? 0;
             const over = column.limit !== undefined && total > column.limit;
             const Collapse = closed ? ChevronRight : ChevronLeft;
@@ -518,7 +520,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
           {lanes.length === 0 && <p className="col-span-full border-b border-edge bg-panel-2 p-3 text-ui text-dialog-hint">No issues</p>}
           {lanes.map((lane) => {
             const laneKey = JSON.stringify([group, lane.id]);
-            const laneClosed = group !== 'none' && closedLanes.includes(laneKey);
+            const laneClosed = group !== 'none' && closedLaneIds.has(laneKey);
             return <div className="contents" key={laneKey}>
               {group !== 'none' && <div className="col-span-full border-b border-edge bg-panel-2">
                 <div className="sticky left-0 inline-flex"><Button type="button" variant="quiet" className="inline-flex items-center gap-1.5" aria-expanded={!laneClosed}
@@ -529,7 +531,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
                 </Button></div>
               </div>}
               {!laneClosed && node.columns.map((column) => {
-                if (closedColumns.includes(column.id)) return <div key={column.id} className="min-w-0 border border-edge-strong bg-panel-2" />;
+                if (closedColumnIds.has(column.id)) return <div key={column.id} className="min-w-0 border border-edge-strong bg-panel-2" />;
                 const cards = lane.columns.get(column.id) ?? [];
                 const drop = drag?.drop?.column === column.id && drag.drop.lane === laneKey ? drag.drop : null;
                 return <div key={column.id} className={`flex min-h-32 min-w-0 flex-col gap-1.5 border bg-panel-2 p-1.5 ${drop ? 'border-accent' : 'border-edge-strong'}`} data-board-column={column.id} data-board-lane={laneKey}>
@@ -550,7 +552,7 @@ export function LiveBoard({ node, seq, onSelect, onAction }: {
             </div>;
           })}
           {canEdit && group !== 'none' && node.columns.map((column) => <div key={column.id} className="min-w-0">
-            {!closedColumns.includes(column.id) && <InlineCreate column={column} create={edit} />}
+            {!closedColumnIds.has(column.id) && <InlineCreate column={column} create={edit} />}
           </div>)}
         </div>
       </div>}

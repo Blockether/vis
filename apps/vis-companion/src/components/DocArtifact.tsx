@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { fetchArtifact } from '../lib/artifact-fetch';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import {
   attachmentBytes,
@@ -298,6 +299,10 @@ export function docAgentNote(data: unknown): string | null {
   return text.length > VIEW_AGENT_NOTE_MAX ? null : text;
 }
 
+async function readDocument(url: string): Promise<Blob> {
+  return (await fetchArtifact(url)).blob();
+}
+
 /**
  * The artifact itself, quarantined: markup renders in its own opaque-origin
  * frame, with no gateway credential and no parent callback. It sends the app
@@ -332,7 +337,7 @@ export const DocFrame = memo(function DocFrame({
     let made = '';
     void (async () => {
       try {
-        const page = await (await fetch(url)).blob();
+        const page = await readDocument(url);
         const bytes = withDocLinkBridge(new Uint8Array(await page.arrayBuffer()));
         if (!alive) return;
         let type = page.type;
@@ -559,7 +564,7 @@ export const DocOverlay = memo(function DocOverlay({
   // app exactly as one opened from the artifacts sheet does.
   const file = useFileActions(
     url && !failed
-      ? { name, mediaType: mime, load: async () => (await fetch(url)).blob() }
+      ? { name, mediaType: mime, load: () => readDocument(url) }
       : null,
   );
 

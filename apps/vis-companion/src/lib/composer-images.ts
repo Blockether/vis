@@ -69,8 +69,12 @@ export function restoreImageReferences(
     counter = Math.max(counter, Number(match[1]));
   const replacements = new Map<string, string>();
   const attachments = [...current];
+  const currentById = new Map<string, PendingAttachment>();
+  for (const attachment of current) {
+    if (!currentById.has(attachment.id)) currentById.set(attachment.id, attachment);
+  }
   for (const attachment of referencedAttachments(text, incoming)) {
-    const existing = current.find((item) => item.id === attachment.id);
+    const existing = currentById.get(attachment.id);
     if (existing) {
       if (attachment.reference && existing.reference)
         replacements.set(attachment.reference, existing.reference);

@@ -11,6 +11,7 @@ import {
   type VideoHTMLAttributes,
 } from 'react';
 
+import { fetchArtifact } from '../lib/artifact-fetch';
 import {
   archiveOpenVerb,
   keepArchive,
@@ -128,7 +129,7 @@ function useClipSrc(src: string): string | undefined {
     let made = '';
     void (async () => {
       try {
-        const blob = await (await fetch(src)).blob();
+        const blob = await (await fetchArtifact(src)).blob();
         if (!alive) return;
         made = URL.createObjectURL(blob);
         setLocal({ from: src, url: made });

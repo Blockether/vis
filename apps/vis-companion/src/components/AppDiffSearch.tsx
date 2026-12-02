@@ -57,7 +57,7 @@ export function useDiffSearch(
     for (const type of SCROLL_INPUTS) window.addEventListener(type, cancel, { capture: true, passive: true });
     window.addEventListener('keydown', onKey, true);
     return cancel;
-  }, [searchAnchor, currentResult?.start]);
+  }, [container, searchAnchor, currentResult?.start]);
   const moveMatch = (delta: number) => {
     if (!matches.length) return;
     const next = (matchIndex + delta + matches.length) % matches.length;

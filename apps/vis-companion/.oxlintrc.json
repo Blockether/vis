@@ -1,0 +1,9 @@
+{
+  "overrides": [
+    {
+      // React Doctor 0.9.23 crashes on useState() with no initial value next to a module store.
+      "files": ["**/src/components/ChatContent.tsx"],
+      "rules": { "react-doctor/prefer-use-sync-external-store": "off" }
+    }
+  ]
+}

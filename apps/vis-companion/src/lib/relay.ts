@@ -221,11 +221,9 @@ export async function registerForPush(
  * device list where a relayed registration appears as the grant.
  */
 export async function registeredIds(token: string): Promise<string[]> {
-  const ids = token ? [token] : [];
-  for (const held of await relayGrants()) {
-    if (!ids.includes(held.grant)) ids.push(held.grant);
-  }
-  return ids;
+  const ids = new Set(token ? [token] : []);
+  for (const held of await relayGrants()) ids.add(held.grant);
+  return [...ids];
 }
 
 /**

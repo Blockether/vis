@@ -815,7 +815,8 @@ export const ProjectGroup = memo(function ProjectGroup({
   // is the top of the project and needs no cursor at all. A cursor NAMES a row, so
   // the place survives everything the fleet does under the reader, which an offset
   // into an ordering recomputed per request could not (`state/list-sessions-page`).
-  const cursors = useRef(new Map<number, string>([[0, '']]));
+  const [initialCursors] = useState(() => new Map<number, string>([[0, '']]));
+  const cursors = useRef(initialCursors);
   // Deeper windows belong to this group. The client also snapshots each project's
   // head, so projects outside the machine's head window survive a remount.
   const pins = useRef<ProjectWindows>(new Map());

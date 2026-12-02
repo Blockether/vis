@@ -1127,8 +1127,8 @@ function makeArrows(links: Map<string, Link>, items: Iterable<Item>, down: boole
     const axis = acrossAxis(port.side);
     const length = axis === 'x' ? b.width : b.height;
     const at = cross - b[axis];
-    const others = groups.get(port.item)!.get(port.side)!.filter((one) => one !== port);
-    if (at < 6 || at > length - 6 || others.some((one) => Math.abs(one.point[axis] - cross) < PORT_STEP)) return false;
+    const group = groups.get(port.item)?.get(port.side);
+    if (!group || at < 6 || at > length - 6 || group.some((one) => one !== port && Math.abs(one.point[axis] - cross) < PORT_STEP)) return false;
     port.point = portPoint(b, outlineOf(port.item), port.side, at);
     return true;
   };

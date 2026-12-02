@@ -249,7 +249,7 @@ describe('links in a framed page', () => {
     const source = '<!DOCTYPE html><head></head><a href="https://example.org">x</a>';
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({ blob: async () => new Blob([source], { type: 'text/html; charset=utf-8' }) }),
+      vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob([source], { type: 'text/html; charset=utf-8' }) }),
     );
     const view = render(
       <DocFrame url="blob:shared" mime="text/html" name="links.html" onAgentNote={onAgentNote} />,
@@ -385,7 +385,7 @@ describe('an opened document', () => {
     const blob = new Blob(['%PDF'], { type: 'application/pdf' });
     const share = vi.fn(async (_data: ShareData) => undefined);
     // Node's Response cannot read a jsdom Blob: Node 22 throws, and later versions send "[object Blob]".
-    vi.stubGlobal('fetch', vi.fn(async () => ({ blob: async () => blob }) as Response));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => blob }) as Response));
     Object.defineProperty(navigator, 'share', { value: share, configurable: true });
     try {
       render(
@@ -414,6 +414,30 @@ describe('an opened document', () => {
       const band = screen.getByRole('heading', { name: 'shared.pdf' }).closest('header');
       expect(band).toHaveTextContent('shared.pdf');
       expect(band).not.toHaveTextContent('Artifact shared.');
+    } finally {
+      Reflect.deleteProperty(navigator, 'share');
+    }
+  });
+
+  it('does not share the body of an HTTP error', async () => {
+    const blob = vi.fn(async () => new Blob(['not the artifact']));
+    const share = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, blob })));
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+    try {
+      render(
+        <DocOverlay
+          name="missing.pdf"
+          mime="application/pdf"
+          url="blob:missing"
+          failed={false}
+          onClose={() => undefined}
+        />,
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not share artifact.');
+      expect(blob).not.toHaveBeenCalled();
+      expect(share).not.toHaveBeenCalled();
     } finally {
       Reflect.deleteProperty(navigator, 'share');
     }

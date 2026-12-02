@@ -103,7 +103,7 @@ export function useAppView(
   // Actions go to the owner one at a time, in the order the human made them: the
   // `change` of a field that loses focus reaches the owner before the click that
   // took the focus away.
-  const sending = useRef<Promise<unknown>>(Promise.resolve());
+  const sending = useRef<Promise<unknown> | null>(null);
   const echo = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const commit = useCallback((next: LiveViewModel | null) => {
@@ -195,7 +195,7 @@ export function useAppView(
 
   const act = useCallback(
     async (action: ViewAction) => {
-      const run = sending.current.then(() =>
+      const run = (sending.current ?? Promise.resolve()).then(() =>
         runAppAction(() =>
           sid === null ? client.globalAppAction(viewId, action) : client.viewAction(sid, viewId, action),
         ),

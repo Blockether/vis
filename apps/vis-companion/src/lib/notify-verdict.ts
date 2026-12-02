@@ -75,7 +75,8 @@ export function forgetNotifyVerdict(url: string): void {
  * filed under: its OS push token, or the relay grant it was registered with.
  */
 export function isHeldBy(devices: readonly PushDevice[], ids: readonly string[]): boolean {
-  return devices.some((device) => ids.includes(device.token_preview));
+  const held = new Set(ids);
+  return devices.some((device) => held.has(device.token_preview));
 }
 
 /**

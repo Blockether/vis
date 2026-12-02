@@ -1356,6 +1356,7 @@ export function App({ launch = null }: AppProps = {}) {
 
   // Primary owns the fleet order. Failures keep the last durable answer, and retries
   // never derive positions from health or response timing.
+  // eslint-disable-next-line react-doctor/no-set-state-after-await-in-effect -- Cleanup aborts the read before it can update the machine list.
   useEffect(() => {
     const owner = conns.find((conn) => conn.url === primary?.url);
     if (!owner?.id) return;

@@ -42,9 +42,12 @@ function readEnum<T extends string>(schema: { enum: string[]; default: string },
   return (schema.enum as readonly unknown[]).includes(raw) ? raw as T : schema.default as T;
 }
 
-const GRID_COLUMNS = viewSchema.$defs.component.oneOf.find(
+const gridColumns = viewSchema.$defs.component.oneOf.find(
   (branch) => branch.properties.type.const === 'grid',
-)!.properties.columns as { minimum: number; maximum: number };
+)?.properties.columns;
+const { minimum, maximum } = gridColumns ?? {};
+if (minimum === undefined || maximum === undefined) throw new Error('The view schema needs grid column limits.');
+const GRID_COLUMNS = { minimum, maximum };
 
 export function viewFlexLayout(raw: Record<string, unknown>): ViewFlexLayout {
   return {

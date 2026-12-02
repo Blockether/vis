@@ -5,7 +5,7 @@
  * cannot await (same reason as `project-fold.ts`); a browser without it simply starts
  * shown every time.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 const STORE_KEY = 'vis.sidebar';
 
@@ -29,11 +29,12 @@ export function writeSidebarShown(isShown: boolean): void {
 /** The sidebar's state and the one verb that flips it. */
 export function useSidebar(): [boolean, () => void] {
   const [isShown, setShown] = useState(readSidebarShown);
+  const shown = useRef(isShown);
   const toggle = useCallback(() => {
-    setShown((was) => {
-      writeSidebarShown(!was);
-      return !was;
-    });
+    const next = !shown.current;
+    shown.current = next;
+    setShown(next);
+    writeSidebarShown(next);
   }, []);
   return [isShown, toggle];
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// React Compiler as the app's ONLY React linter.
+// Check React Compiler diagnostics and compilation skips.
 //
 // `npm run lint` runs the compiler's full static analysis over every file under
 // `src/` — including files the bundle graph never reaches, which a build-time

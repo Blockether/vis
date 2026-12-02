@@ -90,6 +90,15 @@ describe('useListMotion', () => {
     expect(played.filter((one) => one.key === 'b')).toHaveLength(1);
   });
 
+  it('cancels the running slides when the list unmounts', () => {
+    const view = render(<List keys={['a', 'b']} />);
+    view.rerender(<List keys={['b', 'a']} />);
+    const slides = vi.mocked(HTMLElement.prototype.animate).mock.results.map(({ value }) => value as Animation);
+    expect(slides).toHaveLength(2);
+    view.unmount();
+    for (const slide of slides) expect(slide.cancel).toHaveBeenCalledOnce();
+  });
+
   it('slides both entries of a swap from their old places', () => {
     const view = render(<List keys={['a', 'b', 'c']} />);
     view.rerender(<List keys={['a', 'c', 'b']} />);

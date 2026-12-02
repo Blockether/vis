@@ -2814,7 +2814,7 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
         </button>
       )}
       {items.map((item) => item.isSeparator ? (
-        <div key={item.id} role="separator" className="my-1 border-t border-edge-strong" />
+        <hr key={item.id} className="my-1 border-0 border-t border-edge-strong" />
       ) : (
         <button
           key={item.id}

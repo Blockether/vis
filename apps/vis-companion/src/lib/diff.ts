@@ -18,8 +18,8 @@ export interface DiffEnvelope {
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-function keys(value: Record<string, unknown>, allowed: string[]): boolean {
-  return Object.keys(value).every((key) => allowed.includes(key));
+function keys(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => allowed.has(key));
 }
 function optionalText(
   value: Record<string, unknown>,
@@ -34,7 +34,8 @@ function optionalText(
 }
 
 /** Keys an envelope may carry: the schema's own, and `comments` from older snapshots. */
-const ENVELOPE_KEYS = [...Object.keys(schema.$defs.envelope.properties), 'comments'];
+const ENVELOPE_KEYS = new Set([...Object.keys(schema.$defs.envelope.properties), 'comments']);
+const SOURCE_KEYS = new Set(Object.keys(schema.$defs.source.properties));
 
 /** Validate the portable envelope before it is shown. Never normalize patch text. */
 export function parseDiff(text: string): DiffEnvelope {
@@ -45,7 +46,7 @@ export function parseDiff(text: string): DiffEnvelope {
     value.schema_version !== schema.$defs.envelope.properties.schema_version.const ||
     typeof value.patch !== 'string' ||
     !object(value.source) ||
-    !keys(value.source, Object.keys(schema.$defs.source.properties)) ||
+    !keys(value.source, SOURCE_KEYS) ||
     typeof value.source.type !== 'string' ||
     !optionalText(value.source, schema.$defs.source.properties)
   ) {

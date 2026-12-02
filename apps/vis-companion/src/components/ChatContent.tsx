@@ -19,6 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
+import { fetchArtifact } from '../lib/artifact-fetch';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { measureClamped, useClampMotion } from '../lib/clamp-motion';
 import { councilRequestContent } from '../lib/council-request';
@@ -3472,9 +3473,10 @@ const TraceSegment = memo(function TraceSegment({
     const forms = chunks.flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : []));
     // The stray views stay in session order, so the control still opens the newest view.
     // A THINKING row without code leaves them as runs below it.
+    const stray = new Set(strayViews);
     const views = liveViews.filter(
       (view) =>
-        (chunks.length > 0 && strayViews.includes(view)) ||
+        (chunks.length > 0 && stray.has(view)) ||
         forms.some((form) => liveOwnerMatches(view.owner, form.activity)),
     );
     const records = collapseAttachmentVersions(
@@ -5236,7 +5238,7 @@ function UserFileAttachment({
             let blob: Blob | undefined;
             if (asset) blob = asset.blob;
             if (blob == null) {
-              if (url) blob = await (await fetch(url)).blob();
+              if (url) blob = await (await fetchArtifact(url)).blob();
               else blob = await onLoad!(attachment);
             }
             if (archive) setNotice(await keepArchive(blob, name, media));
@@ -5578,7 +5580,7 @@ export const UserMessage = memo(function UserMessage({
                       name={att.filename || 'recording'}
                       mediaType={att.media_type}
                       noun="Recording"
-                      load={async () => asset?.blob ?? (await fetch(src)).blob()}
+                      load={async () => asset?.blob ?? (await fetchArtifact(src)).blob()}
                     />
                   ) : null
                 }
@@ -5605,7 +5607,7 @@ export const UserMessage = memo(function UserMessage({
                       name={att.filename || 'video'}
                       mediaType={att.media_type}
                       noun="Video"
-                      load={async () => asset?.blob ?? (await fetch(src)).blob()}
+                      load={async () => asset?.blob ?? (await fetchArtifact(src)).blob()}
                     />
                   ) : null
                 }

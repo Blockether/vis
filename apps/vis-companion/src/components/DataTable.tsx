@@ -278,7 +278,7 @@ export const DataTable = memo(function DataTable({
 }) {
   const artifact = useMemo(() => parseTableBlock(body), [body]);
   const grid = useMemo(() => parseCsv(artifact.csv), [artifact.csv]);
-  const header = grid[0] ?? [];
+  const header = useMemo(() => grid[0] ?? [], [grid]);
   const rows = useMemo<TableRow[]>(
     () => grid.slice(1).map((cells, index) => ({ key: index, cells })),
     [grid],

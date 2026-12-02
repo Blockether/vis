@@ -182,7 +182,7 @@ export function ProjectFolderSheet({
   onChoose: (root: string) => void | Promise<void>;
 }) {
   const words = WORDS[mode];
-  const [dir, setDir] = useState<string>(startingDir(startAt) ?? '~');
+  const [dir, setDir] = useState(() => startingDir(startAt) ?? '~');
   const [listing, setListing] = useState<{
     path: string;
     parent: string | null;
