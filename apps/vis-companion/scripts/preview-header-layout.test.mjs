@@ -110,7 +110,7 @@ it.runIf(process.env.CI)('keeps image and artifact headers compact with long nam
           await page.goto('http://127.0.0.1/?' + new URLSearchParams({ kind, name }));
           const title = page.getByRole('heading', { name, exact: true });
           await title.waitFor();
-          if (kind === 'artifact') await page.getByText('BIN · 1 B · ready to share').waitFor();
+          if (kind === 'artifact') await page.getByText('BIN · 1 B', { exact: true }).waitFor();
           const header = title.locator('xpath=ancestor::header');
           const close = header.getByRole('button', { name: 'Close ' + name, exact: true });
           const metrics = await title.evaluate((element) => {
@@ -170,7 +170,7 @@ it.runIf(process.env.CI)('keeps the artifact header height when the file is shar
       await page.goto('http://127.0.0.1/?' + new URLSearchParams({ kind: 'bare', name }));
       const bare = await headerHeight(page, name);
       await page.goto('http://127.0.0.1/?' + new URLSearchParams({ kind: 'artifact', name }));
-      await page.getByText('BIN · 1 B · ready to share').waitFor();
+      await page.getByText('BIN · 1 B', { exact: true }).waitFor();
       expect(await headerHeight(page, name)).toBeCloseTo(bare, 1);
       const download = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Download', exact: true }).click();
