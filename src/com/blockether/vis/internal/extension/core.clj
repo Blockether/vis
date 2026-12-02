@@ -1790,7 +1790,8 @@
 
         tasks
         (mapv (fn [ext]
-                (.submit ctx-workers ^Callable (bound-fn [] (ctx-contribution environment ext))))
+                (let [^Callable callback (bound-fn [] (ctx-contribution environment ext))]
+                  (.submit ctx-workers callback)))
               exts)
 
         deadline
