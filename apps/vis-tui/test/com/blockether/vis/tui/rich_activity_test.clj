@@ -328,6 +328,10 @@
                                         (when (str/includes? (glyphs row) "Build native") y))
                                       frame))]
           (expect (str/blank? (glyphs (nth frame (dec (long at)))))))
+        (let [at (first (keep-indexed (fn [y row]
+                                        (when (= bar row) y))
+                                      frame))]
+          (expect (str/blank? (glyphs (nth frame (dec (long at)))))))
         (doseq [row frame]
           (expect (= " " (:ch (first row)) (:ch (last row))))
           (expect (= (rgb t/terminal-bg) (:bg (first row)) (:bg (last row)))))
@@ -340,13 +344,13 @@
                                            (when (= bg (:bg cell)) x)))
                            row))))
         (let [bar-end (if (= width 40) end (- end 28))]
-          (expect (= (set (range 3 bar-end))
+          (expect (= (set (range 1 bar-end))
                      (into #{}
                            (keep-indexed (fn [x cell]
                                            (when (= "━" (:ch cell)) x)))
                            bar)))
           (expect (= (= width 40) (not (str/includes? (glyphs bar) "42/44")))))
-        (doseq [[row start glyph] [[bar 3 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "1"]]]
+        (doseq [[row start glyph] [[bar 1 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "1"]]]
           (expect (every? #(= " " (:ch %)) (take start row)))
           (expect (= glyph (:ch (nth row start)))))
         (let [x (str/index-of (glyphs section) "committed files")]
@@ -357,6 +361,32 @@
             (expect (str/ends-with? (str/trimr (glyphs section)) "runtime_test.clj:103"))
             (expect (some? x))
             (expect (every? #(= (rgb t/dialog-hint) (:fg %)) (subvec section x (+ x 20)))))))))
+  (it "keeps the first tally under the headline of a closed row"
+      (let [row
+            (-> test-receipt
+                (assoc-in [:presentation :content] [tally])
+                (assoc-in [:presentation :headline] "Clojure tests"))
+
+            entries
+            (#'render/activity-detail-entries
+             {:node-id "test"
+              :activity-rows [row]
+              :activity-expanded? (fn [k _]
+                                    (str/ends-with? (str k) "#band"))}
+             78
+             "fixture")
+
+            lines
+            (mapv :line entries)
+
+            at
+            (first (keep-indexed (fn [y line]
+                                   (when (str/includes? line "━") y))
+                                 lines))]
+
+        (expect (some? at))
+        (expect (str/blank? (str/replace (nth lines (dec (long at))) @#'render/activity-marker "")))
+        (expect (not-any? #(str/includes? % "committed files") lines))))
   (it "cuts the trail first, then keeps the end of the headline"
       (let [name-parts
             #'render/section-name-parts

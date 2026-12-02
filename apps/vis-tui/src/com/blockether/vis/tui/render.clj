@@ -7167,17 +7167,19 @@
           (activity-terminal-rows block (- (long width) text-col (long code-block-h-pad)) tail))))
 
 (defn- activity-component-entries
-  [block width col session-id]
-  ;; Components end where the step rows end: two columns stay free at the right edge.
-  (let [text-col (+ (long col) (long code-block-h-pad))]
-    (when-let [rows (rich/rows block (- (long width) text-col (long code-block-h-pad)) nil)]
-      (mapv (fn [row]
-              {:line (str activity-marker (activity-lead text-col) (:text row))
-               :meta {:session-id (str session-id)
-                      :kind :activity-component
-                      :content-col text-col
-                      :component-row row}})
-            rows))))
+  "Rows of one shared component from `col` plus `inset`. Components end where the step
+   rows end: two columns stay free at the right edge."
+  ([block width col session-id] (activity-component-entries block width col session-id code-block-h-pad))
+  ([block width col session-id inset]
+   (let [text-col (+ (long col) (long inset))]
+     (when-let [rows (rich/rows block (- (long width) text-col (long code-block-h-pad)) nil)]
+       (mapv (fn [row]
+               {:line (str activity-marker (activity-lead text-col) (:text row))
+                :meta {:session-id (str session-id)
+                       :kind :activity-component
+                       :content-col text-col
+                       :component-row row}})
+             rows)))))
 
 (defn- activity-markdown-entries
   [group width col session-id running?]
@@ -7879,7 +7881,7 @@
                                                        (or (:headline presentation)
                                                            (activity-step-lead row))
 
-                                                       content
+                                                       body
                                                        (activity-content-without-error
                                                          (activity-content-blocks (:content
                                                                                     presentation))
@@ -7887,6 +7889,17 @@
                                                                          (activity-evidence-kind %))
                                                                   (:text %))
                                                                (:evidence row)))
+
+                                                       ;; The first tally belongs to the head, as on
+                                                       ;; the web: it shows on a closed row too.
+                                                       head-tally
+                                                       (some #(when (= "tally" (some-> (:type %) name)) %)
+                                                             body)
+
+                                                       content
+                                                       (if head-tally
+                                                         (filterv #(not (identical? head-tally %)) body)
+                                                         body)
 
                                                        terminal
                                                        (some #(when (= "terminal" (:type %)) %)
@@ -8148,6 +8161,16 @@
                                                        (activity-diffs row)]
 
                                                    (cond-> [head]
+                                                     ;; One blank row under the headline; the bar starts
+                                                     ;; at the headline's own column.
+                                                     head-tally
+                                                     (into (cons blank
+                                                                 (activity-component-entries head-tally
+                                                                                             width
+                                                                                             col
+                                                                                             session-id
+                                                                                             0)))
+
                                                      (and (not open?) (= :running state) terminal)
                                                      (into (activity-terminal-entries terminal
                                                                                       width
@@ -8179,7 +8202,7 @@
                                                              session-id
                                                              (= :running state)
                                                              expanded?
-                                                             (boolean (seq content))))
+                                                             (boolean (or (seq content) head-tally))))
 
                                                      (and open? (or (seq touched) (seq diffs)))
                                                      (into (change-entries id touched diffs col))
