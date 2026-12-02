@@ -150,7 +150,7 @@
    `live-turn-mirror?` against A's turn - queued rows appeared in, and drained from,
    the wrong session - and A's `:cancelling-at-ms` was lost, so `cancel-self-heal-due?`
    could never time the stuck cancel out and `:cancelling?` wedged input forever."
-  [:session :workspace :workspace/root :title :messages :utilization :scroll :layout :input
+  [:session :workspace :workspace/root :title :messages :pending-attachment-words :utilization :scroll :layout :input
    :input-history :input-history-session-id :input-history-index :input-history-draft
    :slash-command-index :slash-command-hidden? :submitted-input :pending-sends :retracted-sends
    :queue-paused :queue-focus :queue-removed :queue-delete-revision
@@ -255,6 +255,27 @@
 (def ^:private empty-tab-template
   "The `empty-tab-state` value, built once: `tab-snapshot` runs on every dispatch."
   (empty-tab-state))
+
+(defn- apply-pending-attachment-words
+  "Apply completed reads to their user messages, including messages from a history page."
+  [{:keys [pending-attachment-words messages] :as tab}]
+  (if (seq pending-attachment-words)
+    (let [pending (into {} (map (juxt :turn-id identity)) pending-attachment-words)
+          applied (volatile! #{})
+          messages' (mapv (fn [message]
+                            (let [tid (:session-turn-id message)]
+                              (if-let [{:keys [cursor rows]} (when (= :user (:role message)) (get pending tid))]
+                                (do (vswap! applied conj tid)
+                                    (if (>= (long cursor) (long (:attachment-words-seq message 0)))
+                                      (assoc (chat/refresh-attachment-words message rows) :attachment-words-seq cursor)
+                                      message))
+                                message)))
+                          messages)]
+      (if (seq @applied)
+        (assoc tab :messages messages'
+          :pending-attachment-words (into [] (remove #(contains? @applied (:turn-id %))) pending-attachment-words))
+        tab))
+    tab))
 
 (defn- tab-snapshot
   "The tab's own keys of `db` over the empty tab state. A key present with a nil
@@ -405,7 +426,7 @@
   [db]
   (cond-> db
     (map? db)
-    sync-active-tab))
+    (-> apply-pending-attachment-words sync-active-tab)))
 
 (defn dispatch
   "Dispatch an event vector, e.g. (dispatch [:send-message \"hello\"]).
@@ -1356,7 +1377,7 @@
       (update-in db
                  [:tab-locals workspace-id]
                  (fn [snapshot]
-                   (tab-snapshot (f (merge db (empty-tab-state) snapshot)))))
+                   (tab-snapshot (apply-pending-attachment-words (f (merge db (empty-tab-state) snapshot))))))
       (f db))))
 
 (defn- tab-session-id
@@ -5958,11 +5979,8 @@
 (reg-event-fx
   :refresh-turn-attachment-words
   (fn [db [_ sid {:keys [turn-id seq]}]]
-    (let [tab-id (tab-id-for-session db sid)]
-      (when (and tab-id turn-id
-                 (some #(and (= :user (:role %)) (= turn-id (:session-turn-id %)))
-                       (:messages (db-for-tab db tab-id))))
-        {:fx [[:read-turn-attachment-words sid turn-id seq]]}))))
+    (when (and turn-id (tab-id-for-session db sid))
+      {:fx [[:read-turn-attachment-words sid turn-id seq]]})))
 
 (reg-event-db
   :apply-turn-attachment-words
@@ -5970,15 +5988,16 @@
     (if-let [tab-id (tab-id-for-session db sid)]
       (update-tab db tab-id
                   (fn [tab]
-                    (update tab :messages
-                            (fn [messages]
-                              (mapv (fn [message]
-                                      (if (and (= :user (:role message)) (= tid (:session-turn-id message))
-                                               (>= (long (or cursor 0)) (long (:attachment-words-seq message 0))))
-                                        (assoc (chat/refresh-attachment-words message rows)
-                                          :attachment-words-seq (or cursor 0))
-                                        message))
-                                    messages)))))
+                    (let [cursor (long (or cursor 0))
+                          pending (:pending-attachment-words tab)
+                          previous (some #(when (= tid (:turn-id %)) %) pending)]
+                      (if (> (long (:cursor previous 0)) cursor)
+                        tab
+                        (->> (conj (into [] (remove #(= tid (:turn-id %))) pending)
+                                   {:turn-id tid :cursor cursor :rows rows})
+                             (take-last 16)
+                             (vec)
+                             (assoc tab :pending-attachment-words))))))
       db)))
 
 (reg-event-fx
@@ -7918,7 +7937,10 @@
           (vis/worker-future "tui-recording-words"
                              #(when-let [rows (try (seq (vis/gateway-turn-attachments sid tid true))
                                                   (catch Exception _ nil))]
-                                (dispatch [:apply-turn-attachment-words sid tid cursor rows])))))
+                                (dispatch [:apply-turn-attachment-words sid tid cursor
+                                           (mapv (fn [row]
+                                                   (select-keys row ["source" "filename" "media_type" "transcription"]))
+                                                 rows)])))))
 
 (reg-fx :settle-turn-terminal-later
         (fn [workspace-id sid terminal]

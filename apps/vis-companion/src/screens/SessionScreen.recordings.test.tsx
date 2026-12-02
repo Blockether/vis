@@ -143,16 +143,79 @@ describe('pending recording reads', () => {
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(20);
   });
 
-  it('reads new words for a completed turn after its poll budget is spent', async () => {
+  const capableGateway = {
+    attachment_update_event: 'turn.attachment_updated',
+    features: {
+      attachments: { media_types: ['audio/mp4'] },
+      voice: { enabled: false, model: { status: 'unavailable' } },
+    },
+  };
+  const connected = { subscribeConnection: (notify: (live: boolean) => void) => { notify(true); return () => {}; } };
+
+  it('uses the initial read for words stored at insert without waiting for an event', async () => {
+    vi.useFakeTimers();
+    const [attachment] = pendingTurn.attachments;
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], iterations: [] };
+    const fetchTurnAttachments = vi.fn().mockResolvedValue([
+      { ...attachment, duration: 12, transcription_status: undefined, transcription: 'Words at insert.' },
+    ]);
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capableGateway,
+        capabilities: async () => capableGateway,
+        cachedRunningTurn: () => ({ turn, seq: 5 }),
+        fetchTurnAttachments,
+      },
+      subscriptions: connected,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
+    act(() => screen.getByText('TRANSCRIPTION').click());
+    expect(screen.getByText(/Words at insert\./)).toBeInTheDocument();
+  });
+
+  it('does not poll a pending running recording on a connected capable gateway', async () => {
+    vi.useFakeTimers();
+    const hub = subscriptionHub();
+    const [attachment] = pendingTurn.attachments;
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [attachment], iterations: [] };
+    const fetchTurnAttachments = vi.fn().mockResolvedValue([attachment]);
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capableGateway,
+        capabilities: async () => capableGateway,
+        cachedRunningTurn: () => ({ turn, seq: 5 }),
+        fetchTurnAttachments,
+      },
+      subscriptions: { ...hub, ...connected },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
+    fetchTurnAttachments.mockResolvedValue([{ ...attachment, duration: 12, transcription_status: 'silent' }]);
+    await act(async () => {
+      hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: turn.id, attachment_id: 'r', change: 'words' });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('NO SPEECH')).toBeInTheDocument();
+  });
+
+  it('reads a completed recording once, then reacts to its update event', async () => {
     vi.useFakeTimers();
     const hub = subscriptionHub();
     const fetchTurnAttachments = vi.fn().mockResolvedValue(pendingTurn.attachments);
     const view = renderSessionScreen({
-      client: { cachedTranscript: () => [pendingTurn], transcript: async () => [pendingTurn], fetchTurnAttachments },
-      subscriptions: hub,
+      client: {
+        cachedCapabilities: () => capableGateway,
+        capabilities: async () => capableGateway,
+        cachedTranscript: () => [pendingTurn],
+        transcript: async () => [pendingTurn],
+        fetchTurnAttachments,
+      },
+      subscriptions: { ...hub, ...connected },
     });
-    await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
-    expect(fetchTurnAttachments).toHaveBeenCalledTimes(20);
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
     const player = view.container.querySelector('audio');
     fetchTurnAttachments.mockResolvedValue([
       { ...pendingTurn.attachments[0], duration: 12, transcription_status: undefined, transcription: 'New words.' },
@@ -161,10 +224,64 @@ describe('pending recording reads', () => {
       hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: 'recorded-turn', attachment_id: 'r', change: 'words' });
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(fetchTurnAttachments).toHaveBeenCalledTimes(21);
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
     act(() => screen.getByText('TRANSCRIPTION').click());
     expect(screen.getByText(/New words\./)).toBeInTheDocument();
     expect(view.container.querySelector('audio')).toBe(player);
+  });
+
+  it('does not re-read evicted results when more recordings finish than fit in the cache', async () => {
+    vi.useFakeTimers();
+    const turns = Array.from({ length: 10 }, (_, index) => ({ ...pendingTurn, turn_id: `t${index}` }));
+    let reads = 0;
+    const fetchTurnAttachments = vi.fn(async () =>
+      ++reads <= turns.length
+        ? [{ ...pendingTurn.attachments[0], duration: 12, transcription_status: 'silent' }]
+        : pendingTurn.attachments,
+    );
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capableGateway,
+        capabilities: async () => capableGateway,
+        cachedTranscript: () => turns,
+        transcript: async () => turns,
+        fetchTurnAttachments,
+      },
+      subscriptions: connected,
+    });
+    for (let frame = 0; frame < 5; frame += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    }
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(turns.length);
+  });
+
+  it('evicts old attachment reads instead of retaining every turn’s payload', async () => {
+    vi.useFakeTimers();
+    const hub = subscriptionHub();
+    const turns = Array.from({ length: 10 }, (_, index) => ({
+      ...pendingTurn,
+      turn_id: `t${index}`,
+      attachments: [{ ...pendingTurn.attachments[0], id: `a${index}`, duration: 10, transcription_status: 'silent' }],
+    }));
+    const fetchTurnAttachments = vi.fn().mockImplementation(async (_sid: string, tid: string) => {
+      const turn = turns.find((row) => row.turn_id === tid)!;
+      return [{ ...turn.attachments[0], duration: 123 }];
+    });
+    renderSessionScreen({
+      client: { cachedTranscript: () => turns, transcript: async () => turns, fetchTurnAttachments },
+      subscriptions: hub,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    // Finish the two off-screen turns last; their reads should evict two visible rows.
+    for (const [index, turn] of [...turns.slice(2), ...turns.slice(0, 2)].entries()) {
+      await act(async () => {
+        hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100 + index, turn_id: turn.turn_id, attachment_id: `a${index}`, change: 'measures' });
+        await vi.advanceTimersByTimeAsync(1);
+      });
+    }
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(10);
+    expect(screen.getAllByText('0:00 / 2:03')).toHaveLength(6);
+    expect(screen.getAllByText('0:00 / 0:10')).toHaveLength(2);
   });
 
   // Session 1fb27f24: the compactor measured a memo in seconds, but the backoff

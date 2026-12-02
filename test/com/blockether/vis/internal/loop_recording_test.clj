@@ -363,6 +363,42 @@
 
 (defdescribe
   recording-update-event-test
+  (it "stores both initial outcomes and late terminal outcomes before the event"
+      (let [db (h/store)
+            sid (h/store-session! db {:channel :api})
+            tid (persistence/db-store-session-turn!
+                  db {:parent-session-id sid :user-request "Listen"
+                      :attachments [recording recording
+                                    (assoc recording :transcription-status at/SILENT)
+                                    (assoc recording :transcription "Already known")]})
+            request {:path-params {:sid (str sid) :tid (str tid)}
+                     :query-params {"transcription_only" "true"}}
+            taps (atom [])
+            tap (Object.)
+            saved #(persistence/db-list-turn-attachments db tid)]
+        (state/add-event-tap!
+          tap
+          (fn [id event]
+            (when (and (= (str sid) (str id)) (= "turn.attachment_updated" (get event "type")))
+              (swap! taps conj [(get event "change")
+                                (:transcription-status
+                                  (some #(when (= (:id %) (get event "attachment_id")) %) (saved)))]))))
+        (try
+          (expect (= [nil nil at/SILENT nil] (mapv :transcription-status (saved))))
+          (expect (= "Already known" (:transcription (last (saved)))))
+          (with-redefs [lp/db-info (constantly db)
+                        at/transcribe-attachments (fn [rows] (mapv #(assoc % :transcription-status at/SILENT) rows))
+                        at/request-attachments! (fn [rows & _]
+                                                  (mapv #(cond-> % (= 1 (:position %))
+                                                           (assoc :transcription-status at/UNAVAILABLE)) rows))]
+            (deref (#'turn/store-transcripts! db tid [recording]) 5000 ::timeout)
+            (#'turns-api/turn-attachments-handler request)
+            (#'turns-api/turn-attachments-handler request))
+          (expect (= [["words" at/SILENT] ["words" at/UNAVAILABLE]] @taps))
+          (expect (= [at/SILENT at/UNAVAILABLE at/SILENT nil] (mapv :transcription-status (saved))))
+          (expect (not (persistence/db-set-turn-attachment-transcription-status! db tid 3 at/SILENT)))
+          (expect (not (persistence/db-set-turn-attachment-transcription-status! db tid 0 at/PENDING)))
+          (finally (state/remove-event-tap! tap)))))
   (it "publishes each new field after it can be read on a completed turn"
       (let [db (h/store)
             sid (h/store-session! db {:channel :api})

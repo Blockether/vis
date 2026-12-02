@@ -4596,6 +4596,18 @@
           (vswap! handed-out assoc filename v)
           v)))))
 
+(defn- set-transcription-status!
+  "Store a terminal result without words. Return true only if it changed."
+  [db id status]
+  (let [[result] (execute! db
+                           {:insert-into :session_attachment_transcription_status
+                            :values [{:attachment_id id :status status}]
+                            :on-conflict [:attachment_id]
+                            :do-update-set {:fields [:status]
+                                            :where [:<> :session_attachment_transcription_status.status
+                                                    :excluded.status]}})]
+    (pos? (long (:next.jdbc/update-count result)))))
+
 (defn- store-turn-attachments!
   "Insert one `session_attachment` row per validated INBOUND user image attached
    to the turn - INLINE web/API uploads AND terminal-drop disk images alike.
@@ -4609,29 +4621,35 @@
   (let [next-version (version-allocator tx-info soul-id-s)]
     (doseq [[position att] (map-indexed vector (or attachments []))]
       (when-let [payload (attachment-payload-cols att)]
-        (execute! tx-info
-                  {:insert-into :session_attachment
-                   :values [(merge {:id (str (new-uuid))
-                                    :session_turn_soul_id soul-id-s
-                                    :session_turn_iteration_id nil
-                                    :tool_call_id nil
-                                    :position position
-                                    :kind (or (some-> (:kind att)
-                                                      name)
-                                              "image")
-                                    :media_type (str (:media-type att))
-                                    :filename (:filename att)
-                                    :reference (:reference att)
-                                    :version (next-version (:filename att))
-                                    :audience (attachments/normalize-audience (:audience att))
-                                    ;; The recording's own words, transcribed once on
-                                    ;; the way in - see the column's comment in V1.
-                                    :transcription (not-empty (str (:transcription att)))
-                                    ;; ...and the timed lines they were spoken in.
-                                    :transcription_segments (->segments-json
-                                                              (:transcription-segments att))
-                                    :created_at now}
-                                   payload)]})))))
+        (let [id (str (new-uuid))
+              status (:transcription-status att)]
+          (execute! tx-info
+                    {:insert-into :session_attachment
+                     :values [(merge {:id id
+                                      :session_turn_soul_id soul-id-s
+                                      :session_turn_iteration_id nil
+                                      :tool_call_id nil
+                                      :position position
+                                      :kind (or (some-> (:kind att)
+                                                        name)
+                                                "image")
+                                      :media_type (str (:media-type att))
+                                      :filename (:filename att)
+                                      :reference (:reference att)
+                                      :version (next-version (:filename att))
+                                      :audience (attachments/normalize-audience (:audience att))
+                                      ;; The recording's own words, transcribed once on
+                                      ;; the way in - see the column's comment in V1.
+                                      :transcription (not-empty (str (:transcription att)))
+                                      ;; ...and the timed lines they were spoken in.
+                                      :transcription_segments (->segments-json
+                                                                (:transcription-segments att))
+                                      :created_at now}
+                                     payload)]})
+          (when (and (attachments/audio-media-type? (:media-type att))
+                     (str/blank? (:transcription att))
+                     (attachments/terminal-transcription-status? status))
+            (set-transcription-status! tx-info id status)))))))
 
 (defn db-store-queued-turn-attachments!
   "Insert one `session_attachment` row per image of a queued message that the human
@@ -4814,8 +4832,7 @@
           (assoc :activity-id (:live_activity_id row)))))))
 
 (defn- with-audio
-  "`rows` with `:duration` and `:peaks` on each stored recording that the attachment
-   compactor measured. One read for all of them, and none when no row is audio."
+  "Add measures and terminal transcription status to stored recordings."
   [db-info rows]
   (let [ids (into []
                   (comp (filter #(str/starts-with? (str (:media-type %)) "audio/"))
@@ -4830,8 +4847,20 @@
                         (query! db-info
                                 {:select [:attachment_id :duration :peaks]
                                  :from :session_attachment_audio
-                                 :where [:in :attachment_id ids]}))]
-        (mapv #(merge % (get found (str (:id %)))) rows)))))
+                                 :where [:in :attachment_id ids]}))
+            statuses (into {}
+                           (map (juxt :attachment_id :status))
+                           (query! db-info
+                                   {:select [:attachment_id :status]
+                                    :from :session_attachment_transcription_status
+                                    :where [:in :attachment_id ids]}))]
+        (mapv (fn [row]
+                (let [id (str (:id row))
+                      status (get statuses id)]
+                  (cond-> (merge row (get found id))
+                    (and status (str/blank? (:transcription row)))
+                    (assoc :transcription-status status))))
+              rows)))))
 
 (defn- with-audio-groups
   "[[with-audio]] for each vector of rows in the map `groups`."
@@ -5751,6 +5780,26 @@
                                    :join [[:session_turn_soul :t] [:= :t.session_state_id :s.id]]
                                    :where [:= :t.id (->ref session-turn-soul-id)]}]})
                (turn-attachment-address tx-info (:id row)))}))))))
+
+(defn db-set-turn-attachment-transcription-status!
+  "Store a terminal result on an inbound recording that has no words yet.
+   Return its address only after the outcome changed."
+  [db-info tid position status]
+  (when (and (ds db-info) tid (some? position) (attachments/terminal-transcription-status? status))
+    (sqlite-write-tx!
+      db-info
+      (fn [tx-info]
+        (when-let [{:keys [id media_type transcription]}
+                   (query-one! tx-info
+                               {:select [:id :media_type :transcription]
+                                :from :session_attachment
+                                :where [:and [:= :session_turn_soul_id (->ref tid)]
+                                        [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil]
+                                        [:= :position position]]})]
+          (when (and (attachments/audio-media-type? media_type)
+                     (str/blank? transcription)
+                     (set-transcription-status! tx-info id status))
+            (turn-attachment-address tx-info id)))))))
 
 (defn db-append-iteration-attachment!
   "Append ONE artifact to an EXISTING iteration - a late artifact that the engine

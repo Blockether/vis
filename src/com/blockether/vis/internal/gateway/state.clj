@@ -1344,7 +1344,7 @@
   "Tell subscribers to read the new metadata, also when the turn already ended."
   [{:keys [session-id turn-id attachment-id]} change]
   (try (append-event! (str session-id)
-                      "turn.attachment_updated"
+                      gateway-contract/turn-attachment-updated-event
                       {:turn-id (str turn-id) :attachment-id (str attachment-id) :change (name change)})
        (catch Exception e
          (tel/log! {:level :warn :id ::turn-attachment-update-failed :error e}))))

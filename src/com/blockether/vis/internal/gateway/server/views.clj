@@ -494,6 +494,7 @@
        :addresses (reachable-addresses request)
        :compatibility (protocol/gateway-verdict request)
        :session-runtime-selection true
+       :attachment-update-event gateway-contract/turn-attachment-updated-event
        :features {:chat {:enabled true}
                   :attachments {:enabled true
                                 :transport "inline-base64"

@@ -399,28 +399,19 @@
    this must be handed the attachments as the turn saw them, never the offloaded copy
    (offload drops `:base64`, which is half of a recording's identity).
 
-   Best-effort: a transcript that never arrives simply leaves the column as it is."
+   Store words or a terminal result without words. Never store a pending status."
   [db-info session-turn-id attachments]
-  (when (and db-info
-             session-turn-id
-             (some #(attachments/audio-media-type? (:media-type %)) attachments))
+  (when (and db-info session-turn-id (some audio-transcribe/awaits-words? attachments))
     (future
       (try (doseq [[position before after]
-                   (map vector
-                        (range)
-                        attachments
-                        (audio-transcribe/transcribe-attachments attachments))
-
-                   :when (str/blank? (str (:transcription before)))
-                   :let [words
-                         (not-empty (str (:transcription after)))]
-                   :when words]
-
-             (persistance/db-set-turn-attachment-transcription! db-info
-                                                                session-turn-id
-                                                                position
-                                                                words
-                                                                (:transcription-segments after)))
+                   (map vector (range) attachments (audio-transcribe/transcribe-attachments attachments))
+                   :when (audio-transcribe/awaits-words? before)]
+             (if (str/blank? (:transcription after))
+               (when (attachments/terminal-transcription-status? (:transcription-status after))
+                 (persistance/db-set-turn-attachment-transcription-status!
+                   db-info session-turn-id position (:transcription-status after)))
+               (persistance/db-set-turn-attachment-transcription!
+                 db-info session-turn-id position (:transcription after) (:transcription-segments after))))
            (catch Throwable t
              (tel/log! {:level :warn
                         :id ::transcript-store-failed

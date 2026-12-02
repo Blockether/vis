@@ -1168,6 +1168,15 @@ CREATE TABLE session_attachment_audio (
 );
 
 -- =============================================================================
+-- Terminal transcription outcomes without words. Keep them out of the byte row.
+-- =============================================================================
+CREATE TABLE session_attachment_transcription_status (
+  attachment_id             TEXT PRIMARY KEY NOT NULL
+                            REFERENCES session_attachment(id) ON DELETE CASCADE,
+  status                    TEXT NOT NULL CHECK (status IN ('silent', 'unavailable'))
+);
+
+-- =============================================================================
 -- transcript full-text search (FTS5)
 --
 -- Session search used to be four `LIKE '%q%'` predicates over the whole

@@ -1511,6 +1511,7 @@
           (expect (= 1 (get body "version")))
           (expect (true? (get-in body ["features" "attachments" "enabled"])))
           (expect (= 8 (get-in body ["features" "attachments" "max_files"])))
+          (expect (= "turn.attachment_updated" (get body "attachment_update_event")))
           ;; INTAKE ceiling (25MB), not the 5MB provider cap: an oversize still is
           ;; squeezed on the way OUT rather than refused at upload.
           (expect (= (* 25 1024 1024) (get-in body ["features" "attachments" "max_file_bytes"])))

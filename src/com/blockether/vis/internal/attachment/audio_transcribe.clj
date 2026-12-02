@@ -467,8 +467,10 @@
 
 (defn awaits-words?
   "Is this attachment a recording that has no words yet?"
-  [{:keys [media-type transcription]}]
-  (and (attachments/audio-media-type? media-type) (str/blank? (str transcription))))
+  [{:keys [media-type transcription transcription-status]}]
+  (and (attachments/audio-media-type? media-type)
+       (str/blank? (str transcription))
+       (not (attachments/terminal-transcription-status? transcription-status))))
 
 (defn- walk-recordings
   "`attachments` with `answer-for` applied to every RECORDING that has no words yet,
@@ -484,8 +486,11 @@
                 attachment
                 (if-not (str/blank? (str transcription))
                   (dissoc attachment :transcription-status)
-                  (let [answer (answer-for attachment)]
-                    (cond-> (dissoc attachment :transcription-status)
+                  (let [answer (when (awaits-words? attachment) (answer-for attachment))]
+                    (cond-> attachment
+                      (:transcription answer)
+                      (dissoc :transcription-status)
+
                       (:transcription answer)
                       (assoc :transcription (:transcription answer))
 

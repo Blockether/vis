@@ -16183,6 +16183,10 @@
           "type": "boolean",
           "description": "True when the gateway accepts a runtime ID on session creation."
         },
+        "attachment_update_event": {
+          "const": "turn.attachment_updated",
+          "description": "The session event this gateway sends after it stores attachment measures, words, or a terminal transcription status."
+        },
         "features": {
           "type": "object"
         }

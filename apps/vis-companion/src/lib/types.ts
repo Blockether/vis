@@ -1194,6 +1194,8 @@ export interface GatewayCapabilities {
    * without re-scanning a pairing QR. Absent on older gateways.
    */
   addresses?: string[];
+  /** Session event emitted after the gateway stores new attachment metadata. */
+  attachment_update_event?: 'turn.attachment_updated';
   /** The gateway's own verdict on the caller that asked. */
   compatibility?: {
     is_compatible?: boolean;

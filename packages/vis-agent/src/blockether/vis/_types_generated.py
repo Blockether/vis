@@ -1818,6 +1818,7 @@ class Capabilities(TypedDict):
     addresses: NotRequired[list[str]]
     compatibility: NotRequired[ProtocolCompatibility]
     session_runtime_selection: NotRequired[bool]
+    attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
     features: dict[str, JSONValue]
 
 

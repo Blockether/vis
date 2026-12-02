@@ -35,6 +35,18 @@
 
 (defdescribe
   recording-update-test
+  (it "keeps an update received before the matching history page"
+      (let [user (assoc (chat/user-message "Listen") :session-turn-id "t1")
+            rows [{"id" "a1" "source" "user" "filename" "memo.wav" "media_type" "audio/wav"
+                   "transcription" "Words from the event."}]]
+        (reset! state/app-db {:session {:id "s1"} :active-tab-id "s1" :render-version 0
+                              :messages [] :scroll scroll/follow})
+        (with-redefs [vis/worker-future (fn [_ f] (f))
+                      vis/gateway-turn-attachments (fn [_ _ _] rows)]
+          (state/dispatch [:refresh-turn-attachment-words "s1" {:turn-id "t1" :seq 7}]))
+        (state/dispatch [:prepend-history "s1" {:messages [user] :has-more false} 0])
+        (expect (str/includes? (get-in @state/app-db [:messages 0 :text]) "Words from the event."))
+        (expect (empty? (:pending-attachment-words @state/app-db)))))
   (it "updates only the user message of the named turn"
       (let [user (assoc (chat/user-message "Listen") :session-turn-id "t1"
                         :recordings [{:path "original.wav"}])

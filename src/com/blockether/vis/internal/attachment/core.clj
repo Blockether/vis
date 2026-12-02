@@ -390,6 +390,11 @@
   [media-type]
   (contains? audio-media-types (str/lower-case (str/trim (str media-type)))))
 
+(defn terminal-transcription-status?
+  "Does this status end a recording’s transcription without words?"
+  [status]
+  (contains? #{"silent" "unavailable"} status))
+
 (def document-media-types
   "The one vocabulary for documents stored for the human and named to the model."
   {:pdf "application/pdf"

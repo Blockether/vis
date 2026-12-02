@@ -192,6 +192,10 @@
 
 (def job-event-types "All dedicated job-stream event names." (set (vals job-events)))
 
+(def turn-attachment-updated-event
+  "Session event for an attachment metadata change."
+  (get-in @source ["$defs" "capabilities" "properties" "attachment_update_event" "const"]))
+
 (def voice-job-event "Transcription job stream event name." (:transcribe job-events))
 
 (def ^:private notification-properties

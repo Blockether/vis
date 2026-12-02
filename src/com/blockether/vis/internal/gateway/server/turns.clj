@@ -681,23 +681,19 @@
                           (when-let [bs (persistance/db-read-attachment-bytes (lp/db-info) id)]
                             (.encodeToString (Base64/getEncoder) bs))))
                       (audio-transcribe/request-attachments! original))
-          ;; A cancelled/finished turn can outlive its joiner. Collecting its words
-          ;; must repair the durable row too, not only this one HTTP response.
-          _ (doseq [[before after] (map vector original refreshed)
-                    :let [position (:position before)
-                          words (:transcription after)]
-                    ;; Live/deduplicated rails have no durable ordinal. Their joiner
-                    ;; stores words from the original vector; only stored rows repair here.
-                    :when (and stored?
-                                (some? position)
-                               (not (str/blank? words))
-                               (not= words (:transcription before)))]
-
-              (persistance/db-set-turn-attachment-transcription! (lp/db-info)
-                                                                 tid
-                                                                 position
-                                                                 words
-                                                                 (:transcription-segments after)))
+          ;; A cancelled or finished turn can outlive its joiner. Repair the durable
+          ;; row too. Live and queued rows do not have a durable turn ordinal yet.
+          _ (when stored?
+              (doseq [[before after] (map vector original refreshed)
+                      :let [position (:position before)
+                            words (:transcription after)
+                            status (:transcription-status after)]
+                      :when (and (some? position) (audio-transcribe/awaits-words? before))]
+                (if (str/blank? words)
+                  (when (attachments/terminal-transcription-status? status)
+                    (persistance/db-set-turn-attachment-transcription-status! (lp/db-info) tid position status))
+                  (persistance/db-set-turn-attachment-transcription!
+                    (lp/db-info) tid position words (:transcription-segments after)))))
           ;; A recording or a clip streams through its id once the turn has stored it,
           ;; so its upload copy is never sent here.
           response (if transcription-only?

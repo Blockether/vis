@@ -351,6 +351,8 @@
   (db-finish-attachment-compaction! [db-info id stored compacted]
     "Write `compacted`, `{:bytes :codec :size}` and an optional new `:media-type`, for one
      taken attachment. The row changes only while it still holds the `stored` bytes `raw`.")
+  (db-set-turn-attachment-transcription-status! [db-info session-turn-soul-id position status]
+    "Store a terminal transcription outcome without words.")
   (db-set-attachment-audio! [db-info id audio]
     "Keep `audio`, `{:duration :peaks}`, of the stored recording `id`."))
 
@@ -557,6 +559,11 @@
 (def ^:private attachment-ops
   "Every `AttachmentStore` op forwarded to the backend."
   (assoc (into {} (map (juxt identity forward)) (keys (:sigs AttachmentStore)))
+    :db-set-turn-attachment-transcription-status!
+    (fn [db-info tid position status]
+      (let [address ((backend-op :db-set-turn-attachment-transcription-status!) db-info tid position status)]
+        (notify-turn-attachment-update! address :words)
+        (some? address)))
     :db-set-attachment-audio!
     (fn [db-info id audio]
       (notify-turn-attachment-update! ((backend-op :db-set-attachment-audio!) db-info id audio)

@@ -259,6 +259,8 @@ const RECORDING_READS = 20;
 
 /** The wait between reads of a recording that waits only for its duration and waveform. */
 const RECORDING_MEASURES_READ_MS = 2000;
+const RECORDING_EVENT_SAFETY_READ_MS = 60_000;
+const ATTACHMENT_ROW_CACHE_LIMIT = 8;
 
 /**
  * The wait after read `attempt` of a pending recording: 1, 2, 4 … 30 s while words
@@ -293,9 +295,11 @@ function recordingRows(
     const current = row.id && stored.find((item) => item.id === row.id);
     if (!current) return row;
     const measured = current.duration != null && row.duration == null;
-    const words = !!current.transcription && !row.transcription;
-    if (!measured && !words) return row;
-    const { transcription, transcription_segments, transcription_status } = words ? current : row;
+    const transcriptionReady = !row.transcription && (
+      !!current.transcription || (recordingAwaitsWords(row) && !recordingAwaitsWords(current))
+    );
+    if (!measured && !transcriptionReady) return row;
+    const { transcription, transcription_segments, transcription_status } = transcriptionReady ? current : row;
     return { ...(measured ? current : row), transcription, transcription_segments, transcription_status };
   });
 }
@@ -1040,7 +1044,14 @@ export function SessionScreen({
   // separate so an older transcript or the running-to-settled swap cannot undo them.
   const [attachmentRows, setAttachmentRows] = useState<ReadonlyMap<string, TranscriptAttachment[]>>(() => new Map());
   const rememberAttachmentRows = useCallback((tid: string, rows: TranscriptAttachment[]) => {
-    if (rows.length) setAttachmentRows((held) => new Map(held).set(tid, rows));
+    if (!rows.length) return;
+    setAttachmentRows((held) => {
+      const next = new Map(held);
+      next.delete(tid);
+      next.set(tid, rows);
+      if (next.size > ATTACHMENT_ROW_CACHE_LIMIT) next.delete(next.keys().next().value!);
+      return next;
+    });
   }, []);
   // Whether the turns on screen were confirmed against the gateway during THIS
   // visit. Cached rows paint the first frame, but a cached 'running' row is a
@@ -3051,6 +3062,7 @@ export function SessionScreen({
     // Probe the live answer first, then a voice-model answer, then the cache.
     const probe = async () => {
       const next = await client.capabilities(controller.signal);
+      if (active && next) setCapabilities(next);
       const engine = await chosenAsrEngine(next);
       const model = engine
         ? await client.voiceModel({ signal: controller.signal, engine })
@@ -3064,7 +3076,6 @@ export function SessionScreen({
     void probe()
       .then(({ next, model }) => {
         if (!active) return;
-        setCapabilities(next);
         setVoiceSupported(next.features.voice.enabled);
         setVoiceModel(model);
       })
@@ -5672,10 +5683,10 @@ export function SessionScreen({
   // The sender's own copy of a recording has its bytes but not the local transcript
   // the gateway started at upload. Revalidate while that transcript is pending; the
   // player below keeps its DOM identity while only the words underneath catch up.
-  const runningTurnAttachments = runningTurnId ? (attachmentRows.get(runningTurnId) ?? runningTurn?.attachments) : undefined;
-  const runningTurnNeedsAttachmentRefresh =
-    !runningTurnAttachments?.length ||
-    runningTurnAttachments.some(recordingAwaitsGateway);
+  const receivesAttachmentUpdates = connected && capabilities?.attachment_update_event === 'turn.attachment_updated';
+  const runningTurnAttachments = runningTurnId ? recordingRows(attachmentRows.get(runningTurnId), runningTurn?.attachments) : undefined;
+  const runningTurnHasPendingRecording = runningTurnAttachments?.some(recordingAwaitsGateway) ?? false;
+  const runningTurnNeedsAttachmentRefresh = !runningTurnAttachments?.length || runningTurnHasPendingRecording;
   useEffect(() => {
     if (!runningTurnId || !runningTurnNeedsAttachmentRefresh) return;
     const controller = new AbortController();
@@ -5684,10 +5695,16 @@ export function SessionScreen({
     // An older gateway never sends a duration: stop asking for it after a bound.
     let reads = 0;
     const applyRows = (rows: TranscriptAttachment[]) => {
-      if (cancelled || !rows.length) return;
+      if (cancelled) return;
       rememberAttachmentRows(runningTurnId, rows);
       reads += 1;
-      if (runningRecordingsPending(rows, reads)) timer = window.setTimeout(refresh, 1000);
+      // A read just before the turn lands has no durable ID yet. An outcome
+      // present at insert does not send an event, so give that read a safety retry.
+      const beforeInsert = receivesAttachmentUpdates && runningTurnHasPendingRecording &&
+        !rows.some((row) => row.id) && reads < RECORDING_READS;
+      if (beforeInsert || runningRecordingsPending(rows, reads)) {
+        timer = window.setTimeout(refresh, receivesAttachmentUpdates ? RECORDING_EVENT_SAFETY_READ_MS : 1000);
+      }
     };
     const refresh = async () => {
       try {
@@ -5702,11 +5719,12 @@ export function SessionScreen({
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh, rememberAttachmentRows]);
+  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh, runningTurnHasPendingRecording, receivesAttachmentUpdates, rememberAttachmentRows]);
 
-  // A recording can finish after its turn, or while this screen is closed. Recover
-  // its words on reopening too; a terminal model response is not an ASR terminal.
-  const pendingRecordingTurns = preservedTurns
+  // A recording can finish after its turn, or while this screen is closed.
+  // Use the transcript to start recovery. The bounded row cache can evict a
+  // result; that must not start a new read loop for the evicted turn.
+  const pendingRecordingTurns = turns
     .filter((turn) => turn.turn_id !== runningTurnId && turn.attachments?.some(recordingAwaitsGateway))
     .map((turn) => turn.turn_id)
     .join('|');
@@ -5715,8 +5733,9 @@ export function SessionScreen({
     const controller = new AbortController();
     let timer: number | undefined;
     let remaining = pendingRecordingTurns.split('|');
-    // Older gateways do not send `turn.attachment_updated`. Back off and stop
-    // after `RECORDING_READS`, or when the app is hidden.
+    // Check once for outcomes that were already stored when the turn landed.
+    // With a live stream, further reads are only a safety net for lost events.
+    // Older gateways still need the fast backoff loop.
     let attempt = 0;
     let reading = false;
     // A transcript row can be without bytes. It must not replace a copy that has them.
@@ -5760,7 +5779,9 @@ export function SessionScreen({
         .map(([id]) => id);
       const wordsPending = updates.some(([, rows]) => rows === null || rows.some(recordingAwaitsWords));
       if (remaining.length && attempt < RECORDING_READS)
-        timer = window.setTimeout(refresh, recordingReadDelay(attempt, wordsPending));
+        timer = window.setTimeout(refresh, receivesAttachmentUpdates
+          ? RECORDING_EVENT_SAFETY_READ_MS
+          : recordingReadDelay(attempt, wordsPending));
     };
     void refresh();
     // A wake resumes a paused or spent loop with a fresh budget.
@@ -5774,7 +5795,7 @@ export function SessionScreen({
       stopWake();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, sid, pendingRecordingTurns, rememberAttachmentRows]);
+  }, [client, sid, pendingRecordingTurns, receivesAttachmentUpdates, rememberAttachmentRows]);
 
   // The turn a fork is being cut through, so its own verb can say so while the
   // gateway copies the conversation. The fork is a session of its own; the app
