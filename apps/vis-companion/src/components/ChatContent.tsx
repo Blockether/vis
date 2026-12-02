@@ -1921,9 +1921,12 @@ const FormTrace = memo(function FormTrace({
   attachments,
   client,
   sid,
+  counted = false,
 }: {
   forms: TranscriptForm[];
   live?: boolean;
+  /** The step digest above already counts the Activity of these forms. */
+  counted?: boolean;
   /** Rise into place. Only a call streamed while the reader watches rises. */
   rises?: boolean;
   showCode: boolean;
@@ -1992,7 +1995,10 @@ const FormTrace = memo(function FormTrace({
         >
           {status && <span className="sr-only">{status}</span>}
           {detectedActivity && (
-            <ActivityPanel activity={forms.flatMap((source) => formActivity(source, live) ?? [])} />
+            <ActivityPanel
+              activity={forms.flatMap((source) => formActivity(source, live) ?? [])}
+              counted={counted}
+            />
           )}
         </div>
         {client && sid && (
@@ -3453,6 +3459,13 @@ const TraceSegment = memo(function TraceSegment({
   // running. A step painted below the row flashed its code until it folded in.
   // Mirrors the TUI (`render/render-step-digests`).
   const shownChunks = expanded ? chunks : [];
+  // One Activity under the digest repeats the digest counts, so its band does not count again.
+  // Mirrors the TUI (`render/render-step-digests`).
+  const counted =
+    digest &&
+    chunks
+      .flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : chunk.cards))
+      .filter((form) => formActivity(form, live)).length <= 1;
   // The digest keeps one control for its live views and recordings in both disclosure states.
   // Mirrors the TUI (`render/step-digest-lives`).
   const lives = useMemo(() => {
@@ -3542,6 +3555,7 @@ const TraceSegment = memo(function TraceSegment({
                     attachments={attachments}
                     client={client}
                     sid={sid}
+                    counted={counted}
                   />
                 ) : (
                   <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />

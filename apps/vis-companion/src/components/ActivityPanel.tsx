@@ -912,8 +912,9 @@ function ActivityStep({
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
   // failed belongs to the body, said once, under the head, to a reader who opened it.
   // Without a summary, the head carries the outcome: what the work produced, after an arrow.
-  const caption = presentation?.summary || presentation?.outcome || '';
-  const captionIsOutcome = !presentation?.summary && Boolean(presentation?.outcome);
+  // The tally counts the work, so a summary beside it says the same numbers a second time.
+  const caption = firstTally ? '' : presentation?.summary || presentation?.outcome || '';
+  const captionIsOutcome = Boolean(caption) && !presentation?.summary;
   const aside = presentation?.aside;
   const terminal = content?.find(
     (block): block is ActivityTerminalBlock => block.type === 'terminal',
@@ -1531,8 +1532,11 @@ function ActivityHistoryThread({
 /** Joined execution band. Hiding it retains disclosure state and silences live re-announcements. */
 export function ActivityPanel({
   activity: input,
+  counted = false,
 }: {
   activity?: ActivityProjection | ActivityProjection[];
+  /** The step digest above already counts this work and its failures. */
+  counted?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [copyError, setCopyError] = useState('');
@@ -1558,8 +1562,10 @@ export function ActivityPanel({
   const tally: readonly ActivityCostPart[] = [
     ...(partial
       ? [{ text: `${total} ${total === 1 ? 'operation' : 'operations'}`, tone: '' }]
-      : activityCostParts(activity)),
-    ...states,
+      : counted
+        ? []
+        : activityCostParts(activity)),
+    ...(counted ? [] : states),
   ];
   return (
     <section className="isolate min-w-0" aria-live="off" data-activity-axis>

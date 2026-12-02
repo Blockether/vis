@@ -2295,7 +2295,9 @@
             (strip-sentinels (strip-ansi (str/join "\n" (:lines payload))))]
 
         (expect (str/includes? body "ACTIVITY"))
-        (expect (str/includes? body "1 running · 1 mutation · 1 observation"))
+        (expect (str/includes? body "▾ 1 mutation · 1 observation · 1 running"))
+        ;; Regression, user report: the band repeated the counts of the digest row above it.
+        (expect (re-find #"ACTIVITY ▸ +COPY" body))
         (expect (not (str/includes? body "npm test")))))
   (it
     "uses the same trace renderer for live progress and cancelled bubbles"
@@ -8640,7 +8642,8 @@ h = 8"
                 at #(.indexOf ^String text ^String %)]
 
             (expect (= ["▾ 1 mutation · 3 observations" "▾ 3 observations"] (digests entries)))
-            (expect (= ["1 mutation · 3 observations" "3 observations"] (operations entries)))
+            ;; A lone band leaves its counts to the digest row; two bands keep their share.
+            (expect (= ["1 mutation · 3 observations"] (operations entries)))
             (expect (= 1 (count (reasoning entries))))
             ;; The note stays above its digest and does not repeat inside it.
             (expect (= 1 (count (re-seq #"Sources read" text))))

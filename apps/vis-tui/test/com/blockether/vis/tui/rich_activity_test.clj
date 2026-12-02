@@ -375,7 +375,8 @@
       (let [row
             (-> test-receipt
                 (assoc-in [:presentation :content] [tally])
-                (assoc-in [:presentation :headline] "Clojure tests"))
+                (assoc-in [:presentation :headline] "Clojure tests")
+                (assoc-in [:presentation :summary] "1 failed, 41 passed"))
 
             entries
             (#'render/activity-detail-entries
@@ -396,7 +397,9 @@
 
         (expect (some? at))
         (expect (str/blank? (str/replace (nth lines (dec (long at))) @#'render/activity-marker "")))
-        (expect (not-any? #(str/includes? % "committed files") lines))))
+        (expect (not-any? #(str/includes? % "committed files") lines))
+        ;; Regression, user report: the summary repeated the counts of the tally under it.
+        (expect (not-any? #(str/includes? % "1 failed, 41 passed") lines))))
   (it "cuts the trail first, then keeps the end of the headline"
       (let [name-parts
             #'render/section-name-parts

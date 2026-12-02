@@ -7800,7 +7800,7 @@
   "A joined Activity band, closed until the reader explicitly opens it.
    Disclosure choices inside the band remain independent of its outer fold."
   [{:keys [node-id activity-rows activity-expanded? activity-histories activity-sources
-           activity-fetch]} max-w session-id]
+           activity-fetch counted?]} max-w session-id]
   (let [rows
         (identity-memo operation-rows-memo activity-rows #(activity-operation-rows activity-rows))
 
@@ -8053,8 +8053,10 @@
                                                        caption
                                                        (when-not rich? (not-empty (:line summary-entry)))
 
+                                                       ;; The tally counts the work, so a summary beside it says
+                                                       ;; the same numbers a second time.
                                                        card-caption
-                                                       (when rich?
+                                                       (when (and rich? (not head-tally))
                                                          (some-> (:line summary-entry)
                                                                  not-empty
                                                                  (cond->> (:outcome? summary-entry) (str "→ "))))
@@ -8547,14 +8549,17 @@
       (let [states
             (frequencies (map activity-row-state activity-rows))
 
+            ;; The digest row above a lone band already counts its work and its failures.
             status
-            (str/join " · "
-                      (for [state
-                            [:running :failed :cancelled]
+            (if counted?
+              ""
+              (str/join " · "
+                        (for [state
+                              [:running :failed :cancelled]
 
-                            :when (get states state)]
+                              :when (get states state)]
 
-                        (str (get states state) " " (name state))))
+                          (str (get states state) " " (name state)))))
 
             operation-count
             (fn [rows]
@@ -8592,6 +8597,7 @@
                                query
                                "'")
                     (< (long shown) (long retained)) (str shown " of " retained " operations")
+                    counted? ""
                     :else (activity-cost-text {:rows activity-rows})))
 
             suffix
@@ -9013,7 +9019,7 @@
 (defn- format-iteration-entry-entries
   [entry code-width iteration-number &
    [{:keys [show-header? session-id detail-expansions session-turn-id live-preview?
-            show-python-code? summarize-steps? digest-closed? bubble-w]
+            show-python-code? summarize-steps? digest-closed? band-counted? bubble-w]
      :or {show-header? false
           live-preview? false
           show-python-code? true
@@ -9295,6 +9301,7 @@
                                       (some? success?) :ok
                                       :else (activity-row-tone activity))
                    :elapsed-ms duration-ms
+                   :counted? band-counted?
                    :activity-rows (:rows activity)
                    :activity-histories (vec (or (seq (:histories activity))
                                                 (when-let [history (:history activity)]
@@ -10516,6 +10523,10 @@
                                                  :section :iteration
                                                  :kind :digest})
                         open? (detail-expanded? detail-expansions session-id node-id false)
+                        ;; One band under the digest repeats the digest counts.
+                        counted? (<= (count (keep :activity forms)) 1)
+                        opened (fn [[idx entry]]
+                                 [[idx (cond-> entry counted? (assoc ::band-counted? true))]])
                         closed (fn [[idx entry]]
                                  [[idx
                                    (-> entry
@@ -10535,7 +10546,7 @@
                             ;; The note renders once, above its digest.
                             (render-iteration-entries
                               (update-in pairs [0 1] dissoc :assistant-prose :content-stream)
-                              (if open? vector closed)
+                              (if open? opened closed)
                               show-silent?
                               show-thinking?
                               true)))))))
@@ -10714,6 +10725,7 @@
             (let [visible (visible-iteration-entry entry show-silent?)
                   stripped (if show-thinking? visible (dissoc visible :thinking))
                   digest-closed? (boolean (::digest-closed? entry))
+                  band-counted? (boolean (::band-counted? entry))
                   iter-num (inc (long idx))
                   detail-scope-opts {:section :iteration
                                      :iteration-number iter-num
@@ -10724,7 +10736,7 @@
                      (iteration-fingerprint stripped) (long content-w) bubble-w
                      show-iteration-headers? (boolean show-thinking?) (boolean show-silent?)
                      (get settings :show-python-code true) summarize-steps? digest-closed?
-                     session-id session-turn-id
+                     band-counted? session-id session-turn-id
                      ;; Tool-badge / op-row disclosures are keyed
                      ;; `iter<N>:t<frag>:op<M>` — scoped by the TURN
                      ;; token, NOT the `iteration:t<frag>:i<N>` base
@@ -10740,6 +10752,7 @@
                               :show-python-code? (get settings :show-python-code true)
                               :summarize-steps? summarize-steps?
                               :digest-closed? digest-closed?
+                              :band-counted? band-counted?
                               :session-id session-id
                               :session-turn-id session-turn-id
                               :detail-expansions detail-expansions

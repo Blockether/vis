@@ -671,6 +671,21 @@ describe('what the iteration cost', () => {
     expect(parts.map((part) => part.text)).toEqual(['1 verification', '1 external action']);
   });
 
+  // Regression, user report: under a digest row that counts the same work, the band
+  // repeated "1 failed · 1 observation".
+  it('leaves the counts to the digest row that already says them', () => {
+    const projection = activityProjection();
+    const [first, ...rest] = projection.rows;
+    const activity = {
+      ...projection,
+      counts: { running: 0, succeeded: 1, failed: 1, cancelled: 0 },
+      rows: [{ ...first, state: 'failed' as const }, ...rest],
+    };
+    render(<ActivityPanel activity={activity} counted />);
+
+    expect(screen.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(/^ACTIVITY$/);
+  });
+
   // Rows past the first page have not arrived, so the rows present cannot say what
   // the rest cost: the header keeps the plain count until then.
   it('keeps the plain count while a history is only partly loaded', () => {

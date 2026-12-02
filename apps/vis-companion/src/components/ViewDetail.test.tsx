@@ -148,7 +148,7 @@ it('shows the first tally before disclosure and retains only later tallies insid
   expect(container.querySelectorAll('[data-view-tally]')).toHaveLength(2);
 });
 
-it('keeps rich titles above the optional summary and lets long titles wrap', () => {
+it('lets long rich titles wrap and says the counts once, in the tally', () => {
   const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
   const row = activity.rows[0];
   row.duration_ms = 14825;
@@ -159,8 +159,10 @@ it('keeps rich titles above the optional summary and lets long titles wrap', () 
   const heading = screen.getByRole('heading', { name: /Run Clojure tests/ });
   expect(headline).not.toHaveClass('truncate');
   expect(headline).toHaveClass('[overflow-wrap:anywhere]');
-  expect(heading).not.toHaveTextContent('1 failed, 41 passed');
-  expect(screen.getByText('1 failed, 41 passed')).toBeVisible();
+  // Regression, user report: the summary repeated the counts of the tally under it.
+  expect(heading).not.toHaveTextContent('1 failed');
+  expect(screen.queryByText('1 failed, 41 passed')).not.toBeInTheDocument();
+  expect(screen.getByText('42 / 44')).toBeVisible();
 });
 
 it('caps the shared compare label track and wraps complete labels inside it', () => {
