@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.14] - 2026-12-02
+
+### Fixed
+
+- Team: the Companion and the TUI show a cancelled turn of the leader as cancelled.
+
 ## [v0.8.13] - 2026-12-02
 
 ### Added
