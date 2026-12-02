@@ -266,7 +266,7 @@
   (let [lock
         (log-lock file)
 
-        raf
+        ^RandomAccessFile raf
         (locking lock
           (let [raf (RandomAccessFile. file "rw")]
             (try (.setLength raf 0) raf (catch Throwable t (.close raf) (throw t)))))
