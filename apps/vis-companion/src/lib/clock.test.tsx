@@ -73,6 +73,24 @@ describe('useClock', () => {
     view.unmount();
   });
 
+  it('wakes once a minute when only minute views listen', () => {
+    const view = render(<Time name="minute" stepMs={60_000} />);
+    const ticks = vi.spyOn(globalThis, 'setTimeout');
+    for (let i = 0; i < 120; i++) act(() => vi.advanceTimersByTime(1_000));
+    // From 10.4 s to 130.4 s: the minutes at 60 s and 120 s.
+    expect(ticks).toHaveBeenCalledTimes(2);
+    expect(renders.minute).toBe(3);
+    // A seconds view makes the clock tick each second, and the minute view still renders once a minute.
+    const second = render(<Time name="second" />);
+    ticks.mockClear();
+    for (let i = 0; i < 10; i++) act(() => vi.advanceTimersByTime(1_000));
+    expect(ticks).toHaveBeenCalledTimes(10);
+    expect(renders.minute).toBe(3);
+    second.unmount();
+    view.unmount();
+    expect(clockTimers()).toBe(0);
+  });
+
   it('starts again from the current second after a stop', () => {
     const first = render(<Time name="a" />);
     first.unmount();
