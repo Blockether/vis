@@ -18,7 +18,7 @@ afterEach(() => {
   clearDraftMessage(draftMessageKey(BASE, 's2'));
 });
 
-function gateway({ connected = true, expired = 0, queued = false } = {}) {
+function gateway({ connected = true, expired = 0, queued = false, unavailable = 0 } = {}) {
   const uploads: Upload[] = [];
   const turns: { idempotency_key: string; attachments: { upload_id: string }[] }[] = [];
   class Upload {
@@ -52,6 +52,9 @@ function gateway({ connected = true, expired = 0, queued = false } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== 'POST' || !url.endsWith('/turns')) return new Response('{}');
     turns.push(JSON.parse(String(init.body)));
+    if (turns.length === unavailable) {
+      return Response.json({ error: { message: 'Try again' } }, { status: 503 });
+    }
     return turns.length <= expired
       ? Response.json({ error: { type: 'invalid-upload', message: 'attachment upload is missing or expired' } }, { status: 400 })
       : Response.json({ turn_id: 't1', status: queued ? 'queued' : 'running' }, { status: 202 });
@@ -239,4 +242,24 @@ it('does not read the attachment bytes again after staging', async () => {
   await sent;
   expect(readBytes).not.toHaveBeenCalled();
   expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'from-draft' }]);
+});
+
+
+it.each([true, false])('retries the restored draft without re-uploading (connected at pick: %s)', async (connected) => {
+  const { uploads, turns } = gateway({ connected, unavailable: 1 });
+  await pick();
+  if (connected) await act(async () => uploads[0]?.finish('accepted'));
+  send();
+  if (!connected) {
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    await act(async () => uploads[0]?.finish('accepted'));
+  }
+  await screen.findByText('Try again');
+  await screen.findByRole('button', { name: 'Remove shot.png' });
+  send();
+  // Complete a duplicate if one was started, so the count is checked directly.
+  await act(async () => uploads[1]?.finish('duplicate'));
+  expect(uploads).toHaveLength(1);
+  expect(turns).toHaveLength(2);
+  expect(turns.map((turn) => turn.attachments[0]?.upload_id)).toEqual(['accepted', 'accepted']);
 });

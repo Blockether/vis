@@ -6317,20 +6317,26 @@ export class GatewayClient {
     if (!files.length) return this.postTurn(sid, request, options, clientId, []);
     for (const listener of turnSendingListeners) listener(sid, this.base, true);
     try {
-      const attachments = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
-      try {
-        return await this.postTurn(sid, request, options, clientId, attachments);
-      } catch (cause) {
-        if (
-          !(cause instanceof GatewayError) ||
-          cause.status !== 400 ||
-          (cause.body as { error?: { type?: string } } | null)?.error?.type !== 'invalid-upload'
-        ) {
-          throw cause;
+      for (let attempt = 0; ; attempt += 1) {
+        const batch = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
+        try {
+          const rows = batch.map(({ row }) => row);
+          const submitted = await this.postTurn(sid, request, options, clientId, rows);
+          for (const { upload } of batch) upload.discard();
+          return submitted;
+        } catch (cause) {
+          if (
+            !(cause instanceof GatewayError) ||
+            cause.status !== 400 ||
+            (cause.body as { error?: { type?: string } } | null)?.error?.type !== 'invalid-upload'
+          ) {
+            // A retry can still use the uploads that the gateway accepted.
+            throw cause;
+          }
+          // The gateway does not identify the missing upload. Send fresh IDs once.
+          for (const { upload } of batch) upload.discard();
+          if (attempt > 0) throw cause;
         }
-        // The gateway does not identify the missing upload. Send fresh IDs once.
-        const fresh = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
-        return await this.postTurn(sid, request, options, clientId, fresh);
       }
     } catch (cause) {
       for (const listener of turnSendingListeners) listener(sid, this.base, false);
@@ -6343,9 +6349,17 @@ export class GatewayClient {
 
   /** Upload a picked file now. It does not become part of a turn until Send. */
   stageTurnAttachment(sid: string, attachment: GatewayAttachment): void {
+    this.draftUpload(sid, attachment, true);
+  }
+
+  private draftUpload(
+    sid: string,
+    attachment: GatewayAttachment,
+    trackProgress: boolean,
+  ): StagedTurnAttachment {
     const key = attachmentUploadKey(attachment);
     const previous = this.draftUploads.get(key);
-    if (previous?.sid === sid && previous.isUsable()) return;
+    if (previous?.sid === sid && previous.isUsable()) return previous;
     previous?.discard();
     const controller = new AbortController();
     const listeners = new Set<AttachmentUploadProgress>();
@@ -6358,14 +6372,18 @@ export class GatewayClient {
     const result = this.uploadTurnAttachment(
       sid,
       attachment,
-      (bytes, size) => {
+      trackProgress ? (bytes, size) => {
         sent = bytes;
         total = size;
         for (const listener of listeners) listener(sent, total);
-      },
+      } : undefined,
       controller.signal,
     ).then((uploaded) => {
       expiresAt = Date.now() + ATTACHMENT_UPLOAD_TTL_MS;
+      if (!trackProgress) {
+        sent = uploaded.size;
+        total = uploaded.size;
+      }
       return uploaded;
     });
     // There may never be a Send. If there is one, its await still sees this error.
@@ -6388,6 +6406,7 @@ export class GatewayClient {
       },
     };
     this.draftUploads.set(key, staged);
+    return staged;
   }
 
   /** On exit, stop transfers but keep accepted uploads for the same draft. */
@@ -6402,7 +6421,7 @@ export class GatewayClient {
     sid: string,
     files: GatewayAttachment[],
     onUploadProgress?: (percent: number) => void,
-  ): Promise<UploadedAttachment[]> {
+  ): Promise<{ row: UploadedAttachment; upload: StagedTurnAttachment }[]> {
     const sent = files.map(() => 0);
     const totals = files.map(() => 0);
     const report = () => {
@@ -6422,27 +6441,34 @@ export class GatewayClient {
           totals[index] = size;
           if (hadProgress || bytes > 0) report();
         });
-        const key = attachmentUploadKey(attachment);
-        const early = this.draftUploads.get(key);
-        let uploaded: AttachmentUploadResult | undefined;
-        if (early?.sid === sid) this.draftUploads.delete(key);
-        if (early?.sid === sid && early.isUsable()) {
-          const stop = progress && early.observeProgress(progress);
+        const wait = async (upload: StagedTurnAttachment) => {
+          const stop = progress && upload.observeProgress(progress);
           try {
-            uploaded = await early.result;
-          } catch {
-            // A failed draft upload can be sent again below.
+            return await upload.result;
           } finally {
             stop?.();
           }
+        };
+        const early = this.draftUploads.get(attachmentUploadKey(attachment));
+        let upload = this.draftUpload(sid, attachment, Boolean(progress));
+        let uploaded: AttachmentUploadResult;
+        try {
+          uploaded = await wait(upload);
+        } catch (cause) {
+          if (upload !== early) throw cause;
+          // Retry a failed pick-time upload once at Send.
+          upload = this.draftUpload(sid, attachment, Boolean(progress));
+          uploaded = await wait(upload);
         }
-        uploaded ??= await this.uploadTurnAttachment(sid, attachment, progress);
         return {
-          upload_id: uploaded.upload_id,
-          filename: attachment.filename,
-          media_type: attachment.media_type,
-          size: uploaded.size,
-          reference: attachment.reference,
+          row: {
+            upload_id: uploaded.upload_id,
+            filename: attachment.filename,
+            media_type: attachment.media_type,
+            size: uploaded.size,
+            reference: attachment.reference,
+          },
+          upload,
         };
       }),
     );
@@ -6469,7 +6495,7 @@ export class GatewayClient {
       ? await this.uploadWithProgress<AttachmentUploadResult>(
           path, body, headers, (bytes) => onProgress(bytes, body.size), signal,
         )
-      : ((await this.requestFull<AttachmentUploadResult>('POST', path, body, undefined, headers))
+      : ((await this.requestFull<AttachmentUploadResult>('POST', path, body, signal, headers))
           .data as AttachmentUploadResult);
     onProgress?.(body.size, body.size);
     return uploaded;
