@@ -5,12 +5,15 @@ import { liveViewFromWire } from '../lib/live-view';
 const sample = copyCases.find(({ name }) => name === 'shared components in a test presentation')!;
 const receipt = activityProjectionFromWire(sample.projection)!.rows[0].presentation!;
 const testEvidence = receipt.sections![0];
+const lintSample = copyCases.find(({ name }) => name === 'shared code marks in a lint finding')!;
+const lintEvidence = activityProjectionFromWire(lintSample.projection)!.rows[0].presentation!.sections![0];
 
 export const SHARED_DETAIL_PROJECTION = sample.projection;
+export const SHARED_CODE_PROJECTION = lintSample.projection;
 export const SHARED_DETAIL_VIEW = liveViewFromWire({
   id: 'shared-components',
   title: 'Shared components',
-  nodes: [...receipt.content, ...testEvidence.content].map((block, index) => ({
+  nodes: [...receipt.content, ...testEvidence.content, ...lintEvidence.content].map((block, index) => ({
     ...block, id: `result-${index}`,
   })),
 })!;
@@ -35,11 +38,7 @@ export const CLOJURE_TESTS = run('clojure-tests', 'clj.run_tests', 14200, {
       { label: 'skipped', count: 0, tone: 'idle' },
     ],
   }],
-  sections: [{ ...testEvidence, summary: '[runtime_test.clj:103](https://example.com/src/runtime_test.clj#L103)', summary_format: 'markdown', content: [
-    testEvidence.content[0],
-    { type: 'code', language: 'clojure', start_line: 102, marks: [103], text:
-      '   manifest (read-manifest sid)\n(expect (= :success (:status result)))\n(expect (= ["fake_block"] steps))' },
-  ] }],
+  sections: [{ ...testEvidence, summary: '[runtime_test.clj:103](https://example.com/src/runtime_test.clj#L103)', summary_format: 'markdown', content: testEvidence.content }],
 });
 
 export const PYTHON_TESTS = run('python-tests', 'py.run_tests', 2800, {

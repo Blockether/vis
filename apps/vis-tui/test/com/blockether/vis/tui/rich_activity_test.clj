@@ -17,16 +17,22 @@
 
 (def ^:private widths [40 60 80 120 200])
 
-(def ^:private test-receipt
+(defn- copy-receipt
+  "The first row of the shared Activity copy case `case-name`."
+  [case-name]
   (->> (io/resource "vis-contract/fixtures/activity-copy.json")
        slurp
        json/read-json
        (tree-seq coll? seq)
-       (some #(when (= "shared components in a test presentation" (get % "name")) %))
+       (some #(when (= case-name (get % "name")) %))
        (#(get % "projection"))
        activity/from-wire
        :rows
        first))
+
+(def ^:private test-receipt (copy-receipt "shared components in a test presentation"))
+
+(def ^:private lint-receipt (copy-receipt "shared code marks in a lint finding"))
 
 (def ^:private tally (get-in test-receipt [:presentation :content 0]))
 
@@ -36,7 +42,7 @@
 
 (def ^:private comparison (get-in test-receipt [:presentation :sections 0 :content 0]))
 
-(def ^:private code (get-in test-receipt [:presentation :sections 0 :content 1]))
+(def ^:private code (get-in lint-receipt [:presentation :sections 0 :content 0]))
 
 (defn- live-view
   [block]
@@ -230,7 +236,7 @@
                    (:fg (first marked))))
         (expect (every? #(= (tint t/footer-error-fg) (:bg %))
                         (concat marked continuation marked-without)))
-        (expect (str/starts-with? (glyphs without-gutter) "  manifest"))
+        (expect (str/starts-with? (glyphs without-gutter) "(defn restore"))
         (expect (= ["one" "two"] (mapv (comp str/trimr glyphs) (live-frame plain width)))))))
   (it "draws step tones, a running mark, and spaced badge chips"
       (doseq [width widths]
@@ -289,7 +295,9 @@
 
         entries
         (#'render/activity-detail-entries
-         {:node-id "test" :activity-rows [test-row build-row] :activity-expanded? (constantly true)}
+         {:node-id "test"
+          :activity-rows [test-row (assoc lint-receipt :sequence 2 :duration-ms 900) build-row]
+          :activity-expanded? (constantly true)}
          (- width 2)
          "fixture")]
 
@@ -317,7 +325,7 @@
             expected (row-containing frame "expected")
             continuation (row-containing frame ":ready")
             actual (row-containing frame "actual")
-            source (row-containing frame "103 │")
+            source (row-containing frame "41 │")
             bar (row-containing frame "━━━")
             step (row-containing frame "◉ Run")
             badge (row-containing frame "needs postgres ×2")]
@@ -350,7 +358,7 @@
                                            (when (= "━" (:ch cell)) x)))
                            bar)))
           (expect (= (= width 40) (not (str/includes? (glyphs bar) "42/44")))))
-        (doseq [[row start glyph] [[bar 1 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "1"]]]
+        (doseq [[row start glyph] [[bar 1 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "4"]]]
           (expect (every? #(= " " (:ch %)) (take start row)))
           (expect (= glyph (:ch (nth row start)))))
         (let [x (str/index-of (glyphs section) "committed files")]

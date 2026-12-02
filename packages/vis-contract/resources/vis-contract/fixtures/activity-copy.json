@@ -362,14 +362,54 @@
                         "tone": "error"
                       }
                     ]
-                  },
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "text": "ACTIVITY\n\nclj.run_tests [failed]\n  1 failed, 41 passed\n  Run Clojure tests\n  1 failed, 41 passed\n  41 passed · 1 failed · 0 skipped (42 of 44)\n  Compile: ok · 18 s\n  Run: running\n  needs postgres ×2 · win32 only\n  runtime › run-turn! › restores its committed files\n  runtime_test.clj:103\n  form: (= :success (:status result))\n  expected: :success\n  actual: nil"
+  },
+  {
+    "name": "shared code marks in a lint finding",
+    "projection": {
+      "state": "failed",
+      "counts": {
+        "running": 0,
+        "succeeded": 0,
+        "failed": 1,
+        "cancelled": 0
+      },
+      "rows": [
+        {
+          "id": "copy-code",
+          "sequence": 1,
+          "operation": "clj.lint_code",
+          "presenter": "generic",
+          "signal": "observation",
+          "state": "failed",
+          "summary": "1 warning",
+          "resources": [],
+          "evidence": [],
+          "presentation": {
+            "headline": "Lint Clojure",
+            "summary": "1 warning",
+            "verdict": "failed",
+            "content": [],
+            "sections": [
+              {
+                "headline": "unused binding sid",
+                "summary": "runtime.clj:41",
+                "content": [
                   {
                     "type": "code",
-                    "text": "  manifest (read-manifest sid)\n  (expect (= :success (:status result)))",
+                    "text": "(defn restore [sid]\n  (let [sid (read-manifest)]\n    (commit! sid)))",
                     "language": "clojure",
-                    "start_line": 102,
+                    "start_line": 40,
                     "marks": [
-                      103
+                      41
                     ]
                   }
                 ]
@@ -379,6 +419,6 @@
         }
       ]
     },
-    "text": "ACTIVITY\n\nclj.run_tests [failed]\n  1 failed, 41 passed\n  Run Clojure tests\n  1 failed, 41 passed\n  41 passed · 1 failed · 0 skipped (42 of 44)\n  Compile: ok · 18 s\n  Run: running\n  needs postgres ×2 · win32 only\n  runtime › run-turn! › restores its committed files\n  runtime_test.clj:103\n  form: (= :success (:status result))\n  expected: :success\n  actual: nil\n    manifest (read-manifest sid)\n    (expect (= :success (:status result)))"
+    "text": "ACTIVITY\n\nclj.lint_code [failed]\n  1 warning\n  Lint Clojure\n  1 warning\n  unused binding sid\n  runtime.clj:41\n  (defn restore [sid]\n    (let [sid (read-manifest)]\n      (commit! sid)))"
   }
 ]

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '../dev/rich-activity';
+import { SHARED_CODE_PROJECTION, SHARED_DETAIL_PROJECTION, SHARED_DETAIL_VIEW } from '../dev/rich-activity';
 import { activityProjectionFromWire } from '../lib/activity';
 import { applyLivePatch, liveViewFromWire } from '../lib/live-view';
 import { ActivityPanel } from './ActivityPanel';
@@ -82,14 +82,18 @@ it('puts a quiet trail before a regular-weight headline on a section and a prese
 
 it('uses identical component DOM in Activity and Live View for the same wire blocks', () => {
   const activity = activityProjectionFromWire(structuredClone(SHARED_DETAIL_PROJECTION))!;
+  const lint = activityProjectionFromWire(structuredClone(SHARED_CODE_PROJECTION))!;
+  activity.rows.push({ ...lint.rows[0], sequence: 2 });
   const { container } = render(<>
     <ActivityPanel activity={activity} />
     <LiveViewPanel view={SHARED_DETAIL_VIEW} isSettled />
   </>);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   fireEvent.click(screen.getByRole('button', { name: /Run Clojure tests/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Lint Clojure/ }));
   const axis = container.querySelector<HTMLElement>('[data-activity-axis]')!;
   fireEvent.click(within(axis).getByRole('button', { name: /restores its committed files/ }));
+  fireEvent.click(within(axis).getByRole('button', { name: /unused binding sid/ }));
   for (const detail of ['tally', 'compare', 'steps', 'badges', 'code']) {
     const nodes = [...container.querySelectorAll(`[data-view-${detail}]`)];
     expect(nodes).toHaveLength(2);
