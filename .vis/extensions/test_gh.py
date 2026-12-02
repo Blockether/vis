@@ -1271,7 +1271,7 @@ def test_a_replacement_that_cannot_be_opened_is_named_with_the_reason(monkeypatc
     assert result.error == "gh run view 32146699999 failed: HTTP 404: Not Found"
 
 
-class ShellDouble(Future):
+class BashDouble(Future):
     def poll(self):
         return self.result() if self.done() else None
 
@@ -1293,7 +1293,7 @@ def test_capture_does_not_accept_partial_output_from_a_timed_out_process(monkeyp
         path.write_text('{"status": "completed"}')
         output_paths.append(path)
 
-        process = ShellDouble()
+        process = BashDouble()
         cancel = process.cancel
 
         def stop():
@@ -1309,7 +1309,7 @@ def test_capture_does_not_accept_partial_output_from_a_timed_out_process(monkeyp
         process.wait = timed_wait
         return process
 
-    monkeypatch.setattr(vis, "Shell", start)
+    monkeypatch.setattr(gh, "_Bash", start)
     exit_code, text = gh._capture("gh run view 42 --json status", seconds=1)
 
     assert exit_code != 0
@@ -1323,7 +1323,7 @@ def test_stop_during_a_cli_request_releases_the_process_and_reports_it(
 ):
     operations = []
     requested_logs = []
-    process = ShellDouble()
+    process = BashDouble()
     original_cancel = process.cancel
 
     def cancel():
@@ -1338,7 +1338,7 @@ def test_stop_during_a_cli_request_releases_the_process_and_reports_it(
         return native_wait(view, seconds)
 
     monkeypatch.setattr(gh, "_wait_for_view", stop_during_wait)
-    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh, "_Bash", lambda *_args, **_options: process)
     polls = []
 
     def poll():
@@ -1422,7 +1422,7 @@ def test_cli_terminal_results_keep_the_exit_status(
 ):
     operations = []
 
-    process = ShellDouble()
+    process = BashDouble()
     process.set_result({"status": "exited", "exit": exit_code})
     original_wait = process.wait
 
@@ -1431,7 +1431,7 @@ def test_cli_terminal_results_keep_the_exit_status(
         return original_wait(timeout)
 
     process.wait = observed_wait
-    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh, "_Bash", lambda *_args, **_options: process)
     if watching:
         with vis.View.open("CLI test", vis.ui.status("state", "Running")) as view:
             with gh._watch_commands(view):
@@ -1446,7 +1446,7 @@ def test_cli_terminal_results_keep_the_exit_status(
 def test_cli_deadline_is_not_extended_by_view_events(recorder, monkeypatch):
     now = [0.0]
     native_wait = gh._wait_for_view
-    process = ShellDouble()
+    process = BashDouble()
 
     def wait_with_changes(view, timeout):
         now[0] += min(0.1, timeout)
@@ -1456,7 +1456,7 @@ def test_cli_deadline_is_not_extended_by_view_events(recorder, monkeypatch):
 
     monkeypatch.setattr(gh.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(gh, "_wait_for_view", wait_with_changes)
-    monkeypatch.setattr(vis, "Shell", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh, "_Bash", lambda *_args, **_options: process)
     with vis.View.open("CLI test", vis.ui.button("go", "Go")) as view:
         with gh._watch_commands(view):
             exit_code, text = gh._capture("gh run view 42", seconds=0.3)
@@ -1522,7 +1522,7 @@ def test_device_login_keeps_the_oauth_code_inside_human_input(monkeypatch):
         return process
 
     monkeypatch.setattr(gh, "_capture", capture)
-    monkeypatch.setattr(gh.vis, "Shell", start)
+    monkeypatch.setattr(gh, "_Bash", start)
     monkeypatch.setattr(gh.vis.hitl, "ask", ask)
 
     result = gh.gh.login()
@@ -1591,7 +1591,7 @@ def test_cancelling_device_login_stops_the_waiting_process(monkeypatch):
             (0, "gh version 2") if command == "gh --version" else (1, "signed out")
         ),
     )
-    monkeypatch.setattr(gh.vis, "Shell", lambda *_args, **_options: process)
+    monkeypatch.setattr(gh, "_Bash", lambda *_args, **_options: process)
     monkeypatch.setattr(gh.vis.hitl, "ask", lambda *args, **kwargs: Cancelled())
 
     with pytest.raises(gh.GhMissing, match="cancelled by the human"):
