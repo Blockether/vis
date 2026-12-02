@@ -78,7 +78,7 @@ Held(k) == demand[k].stage # "idle" \/ StopHeld(k) \/ RejectedStartHeld(k)
 Warm(p) == procs[p].stage \in {"prewarm", "temp-close"}
 CanWarm(p) == procs[p].owner \in {"pool", "claim", "direct", "cleanup", "shutdown", "none"}
 
-\* worker.clj:413–437,1499–1505. These atom writes do not acquire the key lock.
+\* worker.clj:451–461,1607–1613. These atom writes do not acquire the key lock.
 RegisterPolicy == /\ profile = "core" /\ policy = "none"
                   /\ policy' = "set"
                   /\ UNCHANGED <<profile, procs, nextId, slot, demand, retired, poolOn,
@@ -100,7 +100,7 @@ ForgetRetirement == /\ profile = "core" /\ policy = "none" /\ "sandbox" \in reti
                                     keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                     stopKeys, keptChild>>
 
-\* worker.clj:306–322,1143–1192. Competing callers use the same key lock.
+\* worker.clj:306–327,1244–1275. Competing callers use the same key lock.
 BeginStart(k, m) == /\ AllowedKey(k) /\ (~Held(k) \/ ~CheckKeyLock)
                    /\ (k \notin retired \/ ~CheckRetirement) /\ slot[k] = 0
                    /\ (nextId <= MaxWorkers \/ (TrustedExtension(k) /\ Pool(Dir(k)) # {}))
@@ -127,7 +127,7 @@ RejectDead(k) == /\ AllowedKey(k) /\ ~Held(k) /\ k \notin retired
                                  keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                  stopKeys, keptChild>>
 
-\* worker.clj:961–966,980–996. Only record keys can take a spare.
+\* worker.clj:334–343,1069–1085. Only record keys can take a spare.
 \* PROPOSAL (handoff profile): compare the compatibility tuple at the claim.
 CanTake(k,p) == /\ poolOn /\ (TrustedExtension(k) \/ ~CheckSpareRole)
                 /\ procs[p].owner = "pool" /\ (procs[p].dir = Dir(k) \/ ~CheckSpareDir)
@@ -156,7 +156,7 @@ Refill(d) == /\ poolOn /\ d \in keptDirs /\ Pool(d) = {} /\ nextId <= MaxWorkers
              /\ UNCHANGED <<profile, slot, demand, policy, retired, poolOn, keptDirs,
                              selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:744–798. Capture the policy before submitting the native spawn.
+\* worker.clj:856–887. Capture the policy before submitting the native spawn.
 StartDirect(k) == /\ demand[k].stage = "fresh" /\ nextId <= MaxWorkers
                   /\ (k # "sandbox" \/ policy = "set" \/ ~CheckPolicy)
                   /\ demand[k].artifact \in storedArtifacts
@@ -176,7 +176,7 @@ FailBeforeSpawn(k) == /\ demand[k].stage = "fresh"
                                       keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                       stopKeys, keptChild>>
 
-\* worker.clj:535–562,789–851. A timeout does not cancel the native call.
+\* worker.clj:576–603,877–895. A timeout does not cancel the native call.
 NativeReturn(p) == /\ procs[p].stage = "spawn"
                    /\ procs' = [procs EXCEPT ![p].stage = "native-return"]
                    /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn,
@@ -208,7 +208,7 @@ Advance(p) == /\ LET x == procs[p] IN
                               keptDirs, selection, storedArtifacts, probe, shutdown,
                               stopKeys, keptChild>>
 
-\* worker.clj:939–954,970–1003,1188–1191. A taken spare may outlive its waiter.
+\* worker.clj:1050–1055,1059–1092,1273–1275. A taken spare may outlive its waiter.
 \* Queue cleanup without interrupting the future. Take timeout falls back to fresh start.
 AbandonStart(p, fallback) ==
     /\ LET x == procs[p] IN
@@ -228,7 +228,7 @@ FailSpare(p) == /\ procs[p].owner \in {"pool", "claim", "cleanup", "shutdown", "
                                 keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                 stopKeys, keptChild>>
 
-\* worker.clj:1130–1192. Publish runs before release of the key lock.
+\* worker.clj:1227–1275. Publish runs before release of the key lock.
 Publishable(k,p) == /\ procs[p].key = k /\ procs[p].owner \in {"direct", "claim"}
                     /\ demand[k].stage = "wait" /\ slot[k] = 0 /\ procs[p].stage = "ready"
 StartCurrent(k) == shutdown \in {"running", "returned"} /\ ~demand[k].missed
@@ -248,7 +248,7 @@ RejectOldStart(k,p) == /\ Publishable(k,p) /\ ~StartCurrent(k)
                        /\ UNCHANGED <<profile, nextId, slot, policy, retired, poolOn, keptDirs,
                                        selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:1366–1377,1482–1492,1539–1541. Remove under the key lock.
+\* worker.clj:1474–1485,1590–1600,1641–1654. Remove under the key lock.
 \* Snapshot stop threads keep their join entry until the lock-held stop call returns.
 BeginKeyStop(k, retire, keep, join) ==
     /\ AllowedKey(k) /\ ~Held(k) /\ slot[k] # 0
@@ -259,7 +259,7 @@ BeginKeyStop(k, retire, keep, join) ==
     /\ UNCHANGED <<profile, nextId, demand, policy, poolOn, keptDirs,
                     selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:1489–1492,1374–1376. Retire marks first and keeps the slot during diagnostics.
+\* worker.clj:1594–1600,1479–1484. Retire marks first and keeps the slot during diagnostics.
 EndRetireDiagnostic(p) ==
     /\ procs[p].owner = "retire-diagnostic"
     /\ slot' = [slot EXCEPT ![procs[p].key] = 0]
@@ -267,7 +267,7 @@ EndRetireDiagnostic(p) ==
     /\ UNCHANGED <<profile, nextId, demand, policy, retired, poolOn, keptDirs,
                     selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:895–912. Take the tree before closing the peer.
+\* worker.clj:987–998. Take the tree before closing the peer.
 CaptureStopTree(p) ==
     /\ procs[p].owner = "key-stop"
     /\ procs' = [procs EXCEPT ![p].owner = "key-tree", ![p].keep = @ /\ Alive(p)]
@@ -280,7 +280,7 @@ CloseStoppedPeer(p) ==
     /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn, keptDirs,
                     selection, storedArtifacts, probe, bad, shutdown, stopKeys>>
 
-\* worker.clj:913–925,1376. Finish the stop attempt before releasing the key.
+\* worker.clj:999–1014,1484. Finish the stop attempt before releasing the key.
 \* waitFor can also see exit before return; destroyForcibly need not wait for exit.
 FinishKeyStop(p) ==
     /\ procs[p].owner = "key-closed"
@@ -290,7 +290,7 @@ FinishKeyStop(p) ==
     /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn, keptDirs,
                     selection, storedArtifacts, probe, bad, shutdown, keptChild>>
 
-\* worker.clj:528–533,889–925,998–1003. Separate the stop attempt from disposal.
+\* worker.clj:569–574,978–1014,1087–1092. Separate the stop attempt from disposal.
 Reap(p) == /\ procs[p].owner \in {"cleanup", "shutdown"}
            /\ (procs[p].stage \in {"ready", "exited"}
                \/ (procs[p].owner = "cleanup" /\ ~procs[p].spare /\
@@ -324,7 +324,7 @@ PeerClose(p) == /\ procs[p].owner = "installed" /\ procs[p].open
                                 keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                 stopKeys, keptChild>>
 
-\* worker.clj:1134–1140. onExit may run after a replacement is published.
+\* worker.clj:1233–1242. onExit may run after a replacement is published.
 Sweep(p) == /\ procs[p].stage = "exited" /\ procs[p].callback
             /\ ~Held(procs[p].key)
             /\ (slot[procs[p].key] = p \/ ~CheckSweep)
@@ -338,7 +338,7 @@ SkipSweep(p) == /\ procs[p].stage = "exited" /\ procs[p].callback
                 /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn, keptDirs,
                                 selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:1058–1108. A reply can arrive before a stop and be checked after it.
+\* worker.clj:1147–1197. A reply can arrive before a stop and be checked after it.
 StartProbe(k) == /\ probe.stage = "idle" /\ Alive(slot[k]) /\ k \notin retired
                  /\ probe' = [stage |-> "wait", key |-> k, pid |-> slot[k]]
                  /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
@@ -358,7 +358,7 @@ ProbeFinish == /\ probe.stage \in {"wait", "reply"}
                /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
                                keptDirs, selection, storedArtifacts, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:1005–1023. Prune and take both detach entries under the spares lock.
+\* worker.clj:1077–1109. Prune and take both detach entries under the spares lock.
 Prune(d) == /\ d \in keptDirs
             /\ keptDirs' = keptDirs \ {d}
             /\ procs' = [p \in WorkerGeneration |-> IF p \in Pool(d)

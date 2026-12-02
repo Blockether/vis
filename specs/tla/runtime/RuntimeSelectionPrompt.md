@@ -1,110 +1,110 @@
 # RuntimeSelectionPrompt
 
-**The Python-only baseline passes.** An extra `runtime_id` on an old gateway is
-ignored. This is a compatibility limit, not a bug in the existing Python-only
-contract. **PROPOSAL passes** at both checked bounds. All thirteen proposal fault cases fail as
-intended.
+The historical Python-only check and the modern check pass at the tested bounds.
+The current gateway reads `runtime_id`. The modern model also checks PROPOSAL
+rules that the current code does not enforce. Its thirteen fault cases fail as
+expected.
 
-## Baseline and code map
+## Historical compatibility check
 
-Paths below are relative to `src/com/blockether/vis/internal/`.
+`LegacyCreate` models an old gateway that does not read `runtime_id`. A raw
+request for Babashka can succeed and still create a Python session. The failure
+of `ExplicitLegacyChoice` shows why a client cannot use a successful response as
+proof of support. This check does not send an HTTP request to a real gateway.
 
-- `LegacyCreate`: `gateway/server/sessions.clj:221-241` reads known fields and
-  has no `runtime_id` branch. It returns a created session for an otherwise valid
-  request with that extra key. `LegacyRetry`: `gateway/state.clj:8316-8341`
-  shares the first result for the key while its local cache entry is valid.
-- `LegacyPrompt` and `LegacyRequest`: `context/prompt.clj:720-795` adds one
-  Python sandbox section to the turn context; `loop/iteration.clj:804,2382-2389`
-  uses the tool vector and stable context; `loop/transcript.clj:2263-2294` makes
-  `py3` the only provider tool.
-- `LegacyRun`: `gateway/server/turns.clj:230-249` accepts `code`; `loop.clj:432-456`
-  takes the session turn lock and invokes the Python executor directly.
+## Current code
 
-The compatibility test sends a raw create request for Babashka to the legacy
-endpoint. `LegacyCreate` accepts it at step 1 without reading the extra key.
-The resulting session has the same Python prompt, tool and execution route as
-an omitted-id request. The failure of `ExplicitLegacyChoice` confirms why a
-new client must not infer non-Python support from a successful create. The test
-model does not send an HTTP request to a real gateway.
+Clojure paths start at `src/com/blockether/vis/internal/`.
 
-## PROPOSAL (spec sections 3.2 and 3.3)
+- **Capability.** `gateway/server/views.clj:487-496` advertises
+  `session_runtime_selection`. The SDK checks this field before it sends a
+  non-Python create (`packages/vis-agent/src/blockether/vis/_backend/_routes.py:1424-1431,1445-1450,1541-1548`).
+- **Create and retry.** `gateway/server/sessions.clj:181-185,229-258` defaults an
+  omitted ID to Python. `gateway/state.clj:8364-8368,8388-8391` checks availability
+  and passes the ID to the store. `session/runtime.clj:51-67` refuses unknown or
+  unavailable IDs. For one key in the process cache, `gateway/state.clj:8460-8463,8476-8493`
+  keeps the first successful result and removes the cache entry if create fails.
+  The response reads the actual runtime (`gateway/state.clj:8331-8335`). An
+  update cannot change it (`gateway/server/sessions.clj:763-772`).
+- **Boot and binding.** `gateway/server.clj:2453-2460` activates the catalog at
+  start. `runtime/activation.clj:17-52,93-98` keeps one boot view per process.
+  Python is built in; the optional installed guest is Babashka. The session
+  environment binds the adapter and saves the digest for an optional package
+  (`loop/environment.clj:540-550,630-632,885-889`). `session/runtime.clj:69-97`
+  uses that adapter for prompt text, the tool and readiness checks.
+- **Prompt and tool.** `context/prompt.clj:372-376,681-726` gets the default
+  core text and the turn's runtime section from the adapter. `loop/transcript.clj:2270-2285`
+  returns one tool: `py3` for Python (`runtime/python_surface.clj:52-66`) or `bb`
+  for Babashka (`runtime/babashka.clj:332-345`). `loop/iteration.clj:884-901,1145-1157`
+  checks the non-Python guest before it builds the provider request and accepts
+  only the session's tool in the reply. The block uses the pinned adapter
+  (`runtime/execution.clj:24-38`; `runtime/python.clj:23-26`).
+- **Child prompt.** `loop/iteration.clj:2460-2477` can use the parent hand-off
+  (`session/agents.clj:486-507`) when the runtime IDs match. With a different ID,
+  it builds a new prefix. It does not remove a section from a copied prefix or
+  compare package digests for this check.
+- **Reopen.** `runtime/activation.clj:54-91` uses the saved digest or refuses
+  the binding. It does not substitute a newer digest. `runtime/artifact.clj:49-78,95-125`
+  claims exact bytes and keeps the optional package of a saved session. The
+  session pin remains after deletion. `RuntimeActivation` covers the store rules.
+- **Direct run.** `gateway/server/turns.clj:231-258` refuses non-Python sessions
+  on `/run`. `loop.clj:436-460` holds the session lock and uses the block executor;
+  it does not call a model provider.
 
-- `Probe` and `Admission`: send a non-Python request only to a gateway that
-  advertised runtime selection. A modern gateway resolves the first successful
-  request against its own boot catalog. An omitted id selects Python. A first
-  request for an unknown or unavailable runtime gets a refusal and does not
-  reserve the idempotency key.
-- `Replay`: an accepted key returns the first successful session, even if a
-  retry asks for another runtime. A modern response reads the session's
-  `RuntimeId`; an old response has no runtime field. The model covers one key
-  in the create cache's lifetime. It does not assume a durable replay key across
-  restart, expiration, or session deletion. The route can change once between
-  probe and create, even to another gateway that advertises the same feature.
-  The client must match the receipt's gateway identity to the receiver before
-  it uses the feature. Moving the route does not refresh the receipt.
-- Session start binds the immutable `RuntimeId` and one artifact ref. That ref
-  selects the prompt source, tool descriptor and worker. `SelectNextCatalog`
-  changes the next gateway's selection, not the current boot view. The
-  `RuntimeActivation` model owns the publication, process claim and GC rules.
-- A child can inherit a parent's stable prefix (`session/agents.clj:483-504`;
-  `loop/iteration.clj:2377-2389`). `InheritPrefix` records the runtime ref in
-  that prefix, which can differ from the child's. `BuildPrompt` strips the
-  inherited runtime section and writes exactly one section from the child's
-  binding. The model inspects both the newly written and the inherited section
-  slots at the send. It does not model other prompt text or its serialization.
-- `BuildTool` uses the session ref. A worker can be lost after either part is
-  built, including after both are built but before `Send`. The assembled parts
-  can stay, but `Send` checks that the worker is ready. A replacement before
-  or after send must use the same artifact or give an explicit error. This
-  assumes `WorkerLifecycle` can start or refuse the pinned artifact and
-  `SessionTurnRuntime` does not migrate parked or resumed work. The trusted
-  Python extension host is not part of guest selection.
-- `Reopen` replaces the serving gateway at an idle boundary after the old
-  catalog is superseded. The new gateway can use the saved ref only if it can
-  claim that exact artifact. Otherwise it reports an explicit refusal and
-  blocks future work for that session. A newer digest for the same runtime is
-  not a substitute. Retention is an input: `RuntimeActivation` owns the atomic
-  claim and the store decides whether the saved ref is still present. No create
-  key crosses this replacement.
-- `RunWithoutId` models the legacy direct route. It may run Python on a Python
-  session. A non-Python session receives an explicit refusal. The model begins
-  this action after it can take the session lock; it does not model lock wait,
-  execution results, or a new direct route with an explicit runtime id.
+## PROPOSAL and limits
 
-Weak fairness applies only to reporting worker bootstrap or recovery success or
-failure. There is no fairness assumption for creating sessions, sending provider
-requests, running blocks, or closing a turn. An idle state is permitted. The
-owner must still decide how long the store retains an old digest after its last
-claim ends. The model covers both presence and absence at reopen, not that
-retention policy. It does not model session detail, list or snapshot routes,
-public schemas, JS/TS, or the choice of tool names. Those routes must use the
-same immutable `RuntimeId` in the implementation.
+- **Match the capability response to the receiver.** `Probe`, `MoveCreateRoute`
+  and `Admission` check that the same gateway answers the probe and receives the
+  create. The SDK checks the feature field but does not bind it to a gateway
+  identity across the two requests.
+- **Check worker readiness at send.** `Send` requires a ready worker at the
+  modeled send step, also if the worker was lost after assembly. In the code,
+  `loop/iteration.clj:884-901,975-976` checks and sends in separate steps. Python
+  does not have that pre-send guest check. The model's guarantee is stronger.
+- **Worker replacement.** `ReadyWorker` can recover a lost worker inside the
+  turn. The code need not recover and continue that turn. For a failed non-Python
+  block, `runtime/execution.clj:40-68` can retire the environment. The next lock
+  acquisition can rebuild it (`loop/environment.clj:2567-2591`) with the saved
+  binding, or fail. `WorkerLifecycle` and `SessionTurnRuntime` cover their own
+  recovery and turn rules. The trusted Python extension host is out of scope.
+
+`InheritPrefix` and `BuildPrompt` use separate slots to check that no inherited
+runtime section reaches the provider with a new one. These slots do not model
+the code's prefix choice. `Reopen` takes artifact availability as an input; it
+does not model loss of a durable pin during normal collection. The two Python
+refs in `Catalog` are model inputs, not saved Python package digests. The model
+also omits other prompt text, lock wait, block results and public list, detail
+and snapshot routes. The create cache does not promise replay across a process
+restart or expiry. Session deletion is outside these bounds.
+
+Weak fairness applies only to worker bootstrap and recovery. No fairness rule
+requires a create, provider request, block, or turn end. The model permits idle.
 
 ## Checks
 
 EveryState standalone check, one worker, deadlock check on. Times are one
 local sample. Depth counts the initial state. Failure counts are search prefixes.
-The baseline has one legacy gateway, one key and one turn. The small proposal
-has one modern gateway, one key and one turn. The adversarial proposal checks
+The historical check has one legacy gateway, one key and one turn. The small
+modern check has one gateway, one key and one turn. The adversarial check covers
 legacy and modern endpoints, up to two turns, Python at two digests and Babashka
 at one digest. A new boot catalog can omit Babashka and advance Python's digest.
 Worker loss and recovery can repeat without changing the saved session binding.
 One inherited prefix, one pre-create route change and one post-create reopen are
-in scope. The small proposal can change route between two modern gateways.
+in scope. The small modern check can change route between two modern gateways.
 
 | Configuration | Verdict | Distinct / generated | Depth | ms |
 |---|---|---:|---:|---:|
 | `RuntimeSelectionPrompt.cfg` (omitted id) | PASS, exhaustive | 17 / 47 | 7 | 2.23 |
 | Inline raw create on old gateway (expected failure) | FAIL `ExplicitLegacyChoice` | 2 / 2 | 2 | 1.72 |
-| Small proposal (inline bounds) | PASS, exhaustive | 9,550 / 74,504 | 15 | 245.51 |
+| Small modern check (inline bounds) | PASS, exhaustive | 9,550 / 74,504 | 15 | 245.51 |
 | `RuntimeSelectionPrompt.adversarial.cfg` | PASS, exhaustive | 29,602 / 232,641 | 18 | 864.47 |
 
 For the raw legacy check, replace `BaselineInit` with `RawLegacyInit` in the
-baseline configuration and add `INVARIANT ExplicitLegacyChoice`. For the small
-proposal, set `Gateways = {"modern"}` and `TurnLimit = 1` in the adversarial
+historical configuration and add `INVARIANT ExplicitLegacyChoice`. For the small
+modern check, set `Gateways = {"modern"}` and `TurnLimit = 1` in the adversarial
 configuration. Pass this configuration text to `t.check(path, config=...)`.
 
-The proposal fault cases use the adversarial bounds without fairness. Each changes one guard or
+The modern fault cases use the adversarial bounds without fairness. Each changes one guard or
 transition. The checker reports the named invariant, not a parse error or a
 deadlock. These cases show the following traces:
 

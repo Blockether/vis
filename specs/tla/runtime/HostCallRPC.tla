@@ -87,7 +87,7 @@ TypeOK == /\ profile \in Profiles /\ epoch \in 1..MaxEpoch /\ channel \in {"up",
 
 HostPending == {"pending", "queued", "wire", "guest", "reply"}
 
-\* worker.clj:1198–1221. The host can revoke after a handler passes its check.
+\* worker.clj:1305–1328. The host can revoke after a handler passes its check.
 Assign == /\ channel = "up" /\ admitted = "new" /\ admitted' = "assigned"
           /\ cut' = [cut EXCEPT !.frame = profile \in CancelProfiles, !.activation = IF profile \in {"cancel", "multi", "timeout"} THEN "active" ELSE "notStarted"]
           /\ UNCHANGED <<profile, epoch, channel, callbacks, work, abandoned, control, snapshot,
@@ -98,7 +98,7 @@ Revoke == /\ admitted = "assigned" /\ profile \in {"namespace", "thread-allow"}
           /\ UNCHANGED <<profile, epoch, channel, callbacks, work, abandoned, control, snapshot,
                         queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* extensions.clj:2354–2358; Worker.java:206–215. The host frame precedes guest call registration.
+\* extensions.clj:2373–2379; Worker.java:206–215. The host frame precedes guest call registration.
 ActivateTarget == /\ channel = "up" /\ profile = "retry" /\ cut.frame /\ cut.activation = "notStarted"
                   /\ cut' = [cut EXCEPT !.activation = "active"]
                   /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
@@ -111,7 +111,7 @@ EndTarget == /\ profile = "retry" /\ cut.activation = "active"
              /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
                            snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* host.clj:136. The frame can disappear between a false result and the retry.
+\* host.clj:129-137. The frame can disappear between a false result and the retry.
 CloseHostFrame == /\ profile = "retry" /\ cut.frame /\ cut.activation = "ended"
                   /\ cut' = [cut EXCEPT !.frame = FALSE]
                   /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
@@ -172,7 +172,7 @@ EnterServing(c) == /\ callbacks[c].pc = "running"
                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
                                  queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
-\* worker.clj:233–258; host.clj:335–365. Record the check at dispatch, not at effect time.
+\* worker.clj:234–259; host.clj:345–375. Record the check at dispatch, not at effect time.
 CanDispatch == Caller = "session1" /\ admitted = "assigned"
 Authorize(c) == /\ callbacks[c].pc = "start"
                 /\ callbacks' = IF CanDispatch \/ ~CheckAdmission
@@ -181,7 +181,7 @@ Authorize(c) == /\ callbacks[c].pc = "start"
                                  ELSE [callbacks EXCEPT ![c].pc = "denied"]
                 /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control,
                                snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
-\* host.clj:362–365. A claimed reply does not roll back an effect or stop all handlers.
+\* host.clj:372–375. A claimed reply does not roll back an effect or stop all handlers.
 Effect(c) == /\ callbacks[c].pc = "allowed" /\ profile # "nested"
              /\ callbacks' = [callbacks EXCEPT ![c].pc = "ready", ![c].effect = TRUE]
              /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control,
@@ -204,7 +204,7 @@ QueueWork == /\ work = "pending" /\ ~io.writerStopped /\ work' = "queued"
              /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, abandoned, control, snapshot,
                            queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
-\* worker_peer.clj:147–152,199–200. Submit after writer shutdown throws.
+\* worker_peer.clj:147–158,217–218. Submit after writer shutdown throws.
 RejectWork == /\ work = "pending" /\ io.writerStopped /\ work' = "sendFailed"
               /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, abandoned, control, snapshot,
                             queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
@@ -235,7 +235,7 @@ LocalCancelWait == /\ profile = "disconnect" /\ ~abandoned /\ work \in HostPendi
                    /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, control, snapshot,
                                  queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker.clj:1284–1295,1312. The caller waits on a separate control future.
+\* worker.clj:1386–1402,1420. The caller waits on a separate control future.
 StartCancel == /\ channel = "up" /\ profile \in CancelProfiles /\ cut.frame /\ control = "idle"
                /\ control' = "starting"
                /\ cut' = [cut EXCEPT !.attempt = 1, !.observer = "waiting"]
@@ -247,7 +247,7 @@ RunControlFuture == /\ control = "starting" /\ ~cut.cancellation /\ control' = "
                     /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned,
                                   snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker.clj:1296–1309. Only Task kind :cancel takes this snapshot.
+\* worker.clj:1403–1417. Only Task kind :cancel takes this snapshot.
 TakeCancelSnapshot == /\ control = "running"
                       /\ snapshot' = {c \in Ids : callbacks[c].serving}
                       /\ queuedAtSnapshot' = {c \in Ids : callbacks[c].pc \in {"queued", "running"} /\ Invocation(c) = "target"}
@@ -289,7 +289,7 @@ WriteAck == /\ cut.guest \in {"positive", "negative"} /\ channel = "up"
             /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
                           snapshot, queuedAtSnapshot, missed, oldReply, workEpoch>>
 
-\* worker_peer.clj:187–192. A late reply can settle the promise after the caller times out.
+\* worker_peer.clj:205–210. A late reply can settle the promise after the caller times out.
 PumpAck == /\ ~io.hostEOF /\ Len(io.toHost) > 0 /\ Head(io.toHost) \in {PositiveLine, NegativeLine}
            /\ cut' = [cut EXCEPT !.reply = IF Head(io.toHost) = PositiveLine THEN "positive" ELSE "negative",
                                 !.lateAck = cut.observer = "timeout" /\ cut.result = "error"]
@@ -297,27 +297,27 @@ PumpAck == /\ ~io.hostEOF /\ Len(io.toHost) > 0 /\ Head(io.toHost) \in {Positive
            /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
                          snapshot, queuedAtSnapshot, missed, oldReply, workEpoch>>
 
-\* worker_peer.clj:153–162. The request thread reads the promise after the pump delivers it.
+\* worker_peer.clj:159–168. The request thread reads the promise after the pump delivers it.
 ReadControlReply == /\ control = "sent" /\ cut.reply # "none"
                     /\ control' = "result"
                     /\ cut' = [cut EXCEPT !.result = IF cut.reply = "eof" THEN "error" ELSE cut.reply]
                     /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned,
                                   snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* worker.clj:1312–1317. A deadline can expire while the socket stays open.
+\* worker.clj:1420–1425. A deadline can expire while the socket stays open.
 TimeOutControl == /\ profile = "timeout" /\ channel = "up" /\ cut.observer = "waiting" /\ control # "done"
                   /\ cut' = [cut EXCEPT !.observer = "timeout"]
                   /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
                                 snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* worker.clj:1320; cancellation.clj:66–69,92–104. A future not started can be cancelled.
+\* worker.clj:1428; cancellation.clj:66–69,92–104. A future not started can be cancelled.
 CancelControlFuture == /\ cut.observer = "timeout" /\ ~cut.cancellation
                        /\ cut' = [cut EXCEPT !.cancellation = TRUE]
                        /\ control' = IF control = "starting" THEN "done" ELSE control
                        /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned,
                                      snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* worker_peer.clj:70–79,153. The write wait preserves interrupt; the reply wait can throw.
+\* worker_peer.clj:70–80,159. The write wait preserves interrupt; the reply wait can throw.
 InterruptControlWait == /\ cut.cancellation /\ control = "sent"
                         /\ control' = "result"
                         /\ cut' = [cut EXCEPT !.result = "error"]
@@ -327,7 +327,7 @@ InterruptControlWait == /\ cut.cancellation /\ control = "sent"
 \* With at most three inserts, the Clojure map iterates in insertion order.
 KeepIds(q, ids) == SelectSeq(q, LAMBDA c : c \in ids)
 
-\* worker.clj:261–269,1306–1309. One atomic removal claims all selected IDs.
+\* worker.clj:262–270,1405–1417. One atomic removal claims all selected IDs.
 CancelSelection == {c \in Ids : /\ callbacks[c].serving
                                 /\ ~UseInvocation \/ Invocation(c) = "target"
                                 /\ ~UseSnapshot \/ c \in snapshot}
@@ -347,7 +347,7 @@ ClaimCancelReplies == /\ control = "result" /\ control' = "claimed"
                       /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, snapshot,
                                     queuedAtSnapshot, oldReply, workEpoch>>
 
-\* worker.clj:266–268. Interrupt one handler, then wait for its write before moving to the next.
+\* worker.clj:267–269. Interrupt one handler, then wait for its write before moving to the next.
 InterruptSelectedHandler(c) == /\ control = "claimed" /\ cut.sending = 0 /\ Front(cut.batch, c)
                                /\ cut' = [cut EXCEPT !.sending = c]
                                /\ callbacks' = [callbacks EXCEPT ![c].taskCancelled = TRUE]
@@ -372,7 +372,10 @@ ObserveControl == /\ control = "done" /\ cut.observer = "waiting"
                   /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
                                 snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* worker.clj:1332–1343. Only false retries. Re-read the active frame after the delay.
+\* worker.clj:1392–1393,1440–1451. A false reply or nil starts the retry delay.
+\* While there is no live worker, the loop checks the frame every 10 ms and
+\* sends no request. The host call clears the frame when it ends (host.clj:129–137).
+\* The model omits these polls for safety checks because they have no guest effect.
 WaitToRetry == /\ profile = "retry" /\ cut.observer = "negative" /\ cut.attempt = 1 /\ ~cut.retryReady
                /\ cut' = [cut EXCEPT !.retryReady = TRUE]
                /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, control,
@@ -386,7 +389,7 @@ RetryCancel == /\ profile = "retry" /\ cut.frame /\ cut.attempt = 1 /\ cut.retry
                /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work, abandoned, snapshot,
                              queuedAtSnapshot, missed, oldReply, workEpoch, io>>
 
-\* worker_peer.clj:202–208; worker.clj:259. A losing normal handler just returns.
+\* worker_peer.clj:220–226; worker.clj:260. A losing normal handler just returns.
 NormalClaim(c) == /\ callbacks[c].pc \in {"ready", "denied"}
                   /\ callbacks[c].serving \/ ~CheckClaim
                   /\ callbacks' = [callbacks EXCEPT ![c].pc = "done", ![c].serving = FALSE,
@@ -401,7 +404,7 @@ LosingHandlerReturns(c) == /\ callbacks[c].pc \in {"ready", "denied"} /\ ~callba
 MaySendReply(c) == /\ callbacks[c].send = "claimed"
                    /\ "cancel" \notin callbacks[c].owners \/ cut.sending = c
 
-\* worker_peer.clj:50–79. All host writes go on the same FIFO executor.
+\* worker_peer.clj:22–33,51–80. All host writes go on the same FIFO executor.
 QueueReply(c) == /\ MaySendReply(c) /\ ~io.writerStopped
                  /\ callbacks' = [callbacks EXCEPT ![c].send = "queued"]
                  /\ io' = [io EXCEPT !.writes = Append(@, c)]
@@ -413,7 +416,7 @@ RejectReply(c) == /\ MaySendReply(c) /\ io.writerStopped
                   /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
                                 queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker_peer.clj:62–76. Flush only the head. A waiter may get a write error before either pump sees EOF.
+\* worker_peer.clj:62–80. Flush only the head. A waiter may get a write error before either pump sees EOF.
 FlushHost(ok) == /\ Len(io.writes) > 0
                  /\ LET token == Head(io.writes) IN
                     /\ ok \/ channel = "down" \/ (profile \in {"disconnect", "timeout"} /\ ~ok)
@@ -428,7 +431,7 @@ FlushHost(ok) == /\ Len(io.writes) > 0
                  /\ UNCHANGED <<profile, epoch, channel, admitted, abandoned, snapshot,
                                queuedAtSnapshot, missed, oldReply, workEpoch>>
 
-\* Worker.java:326–330. The guest takes the next line, independently of the write caller.
+\* Worker.java:316–332. The guest takes the next line, independently of the write caller.
 GuestReadsReply(c) == /\ ~io.guestEOF /\ Front(io.toGuest, c)
                       /\ callbacks' = IF callbacks[c].wait = "waiting"
                                       THEN [callbacks EXCEPT ![c].send = "read", ![c].wait = "reply"] ELSE callbacks
@@ -436,7 +439,7 @@ GuestReadsReply(c) == /\ ~io.guestEOF /\ Front(io.toGuest, c)
                       /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control,
                                     snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
-\* worker.clj:894–909. Lifecycle stop first drains existing promises, then closes the socket.
+\* worker.clj:978–998. Lifecycle stop first drains existing promises, then closes the socket.
 DrainForStop == /\ profile = "disconnect" /\ channel = "up" /\ ~io.lifecycleDrain
                 /\ io' = [io EXCEPT !.lifecycleDrain = TRUE]
                 /\ work' = IF work \in HostPending THEN "eof" ELSE work
@@ -448,7 +451,7 @@ LoseTransport == /\ channel = "up" /\ CanLoseTransport /\ channel' = "down"
                  /\ UNCHANGED <<profile, epoch, admitted, callbacks, work, abandoned, control, snapshot,
                                queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker_peer.clj:195–200. The host drains its own pending, then shuts down its executors.
+\* worker_peer.clj:213–218. The host drains its own pending, then shuts down its executors.
 ObserveHostEOF == /\ channel = "down" /\ ~io.hostEOF
                   /\ io' = [io EXCEPT !.hostEOF = TRUE, !.toHost = <<>>]
                   /\ work' = IF work \in HostPending THEN "eof" ELSE work
@@ -475,7 +478,7 @@ ObserveGuestEOF == /\ channel = "down" /\ ~io.guestEOF
                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
                                  queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
-\* worker.clj:807–817; worker_peer.clj:34–48. The new peer cannot settle an old promise.
+\* worker.clj:890–909; worker_peer.clj:35–49. The new peer cannot settle an old promise.
 Reconnect == /\ profile = "disconnect" /\ io.writerStopped /\ io.guestEOF /\ epoch < MaxEpoch
              /\ epoch' = epoch + 1 /\ channel' = "up" /\ admitted' = "new"
              /\ io' = [EmptyIO EXCEPT !.oldWork = work]

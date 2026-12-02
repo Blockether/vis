@@ -211,7 +211,7 @@ RemoveRecord(h, ok, requireReturn, requireClear) ==
   /\ UNCHANGED <<host, child, sockets, helpers, eligible, examined, callback, retried, liveSockets, noStart,
                  listed, seen, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* server.clj:2924-2956. A sweep does not lock other Vis processes.
+\* server.clj:2926-2934. A sweep does not lock other Vis processes.
 FinishBoot(h) ==
   /\ host[h] = "boot"
   /\ step[h] = "read"
@@ -227,7 +227,7 @@ SpawnClaim(h) ==
   /\ UNCHANGED <<host, child, sockets, helpers, eligible, examined, callback, retried,
                  liveSockets, noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* jail.clj:727-733; pinned Jail.java:201-215. The directory exists before fork.
+\* jail.clj:727-733; pinned Jail.java:201-216. The directory exists before fork.
 MakeSocket(h, requireRecord) ==
   /\ h # 3
   /\ host[h] \in {"ready", "closing", "ownSweep", "swept"}
@@ -267,7 +267,7 @@ ParentLost(h) ==
   /\ UNCHANGED <<host, records, sockets, helpers, eligible, examined, callback, retried, liveSockets,
                  noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* server.clj:3013-3018; jail.clj:336-345. A host shutdown sweep keeps its record.
+\* server.clj:3013-3018; jail.clj:336-343. A host shutdown sweep keeps its record.
 BeginStop(h) ==
   /\ host[h] = "ready"
   /\ host' = [host EXCEPT ![h] = "closing"]
@@ -288,7 +288,7 @@ ExitChild(h) ==
   /\ UNCHANGED <<host, records, sockets, helpers, eligible, examined, callback,
                  retried, liveSockets, noStart, listed, seen, target, step, liveChildKill, liveSocketReap, skippedReuse>>
 
-\* Pinned Jail.java:210; SocketDirectory.java:108-124,136-149. Exit starts
+\* Pinned Jail.java:211; SocketDirectory.java:108-124,136-149. Exit starts
 \* a daemon delete. The path remains in Java LIVE until the attempt returns.
 StartCallback(h) ==
   /\ IsLive(h)

@@ -17,20 +17,20 @@ Base == [attempt |-> 0, spawns |-> 0, wakes |-> [w \in Wakes |-> "none"], wakeEn
          entries |-> {}, cancelled |-> {}, grant |-> 0, history |-> {}, bad |-> {}]
 Init == s = Base
 
-\* gateway/state.clj:9100-9159,9214-9264. Same-key/same-input retry returns the prior row.
+\* gateway/state.clj:9270-9311,9380-9419. Same-key/same-input retry returns the prior row.
 Spawn == /\ s.spawns < 2
          /\ s.attempt = 0
          /\ s.parent = "live"
          /\ s' = [s EXCEPT !.attempt = 1, !.spawns = @ + 1, !.row = "queued", !.turn = "queued", !.grant = 1]
 RetrySpawn == s.attempt > 0 /\ UNCHANGED vars
 
-\* gateway/state.clj:7192-7223. Managed wake uses the ordinary turn slot.
+\* gateway/state.clj:7233-7260. Managed wake uses the ordinary turn slot.
 TurnStarted == /\ s.turn = "queued"
                /\ s.row = "queued"
                /\ (s.turnMode = "raw" \/ s.grant = s.attempt)
                /\ s' = [s EXCEPT !.turn = "running"]
 
-\* session/agents.clj:506-528; persistance/sqlite/core.clj:6606-6620.
+\* session/agents.clj:509-531; persistance/sqlite/core.clj:6608-6623.
 ClaimIteration == /\ s.turn = "running"
                   /\ s.row \in {"queued", "running"}
                   /\ s.q \notin {"waiting", "answered"}
@@ -39,13 +39,13 @@ ClaimIteration == /\ s.turn = "running"
                   /\ s' = [s EXCEPT !.row = "running", !.used = @ + 1,
                              !.claimed = TRUE, !.handoff = FALSE]
 
-\* session/agents.clj:529-540. One extra handoff, unless ask-budget renews it once.
+\* session/agents.clj:532-543,1868-1873. One extra handoff, unless ask-budget renews it once.
 Handoff == /\ s.turn = "running" /\ s.row = "running"
            /\ s.used = s.budget /\ s.claimed /\ ~s.handoff /\ s.budgetRead # s.attempt
            /\ s.q \notin {"waiting", "answered"}
            /\ s' = [s EXCEPT !.handoff = TRUE]
 
-\* session/agents.clj:532-548; sqlite/core.clj:6564-6581. The write checks the sampled attempt and exhaustion.
+\* session/agents.clj:532-548; sqlite/core.clj:6552-6572. The write checks the sampled attempt and exhaustion.
 ExhaustionReady == /\ s.turn = "running" /\ s.row \in {"queued", "running"}
                    /\ s.used = s.budget /\ (~s.claimed \/ s.handoff)
                    /\ s.q \notin {"waiting", "answered"}
@@ -62,20 +62,20 @@ CommitExhaustion == /\ s.budgetRead # 0
 SerialExhaustion == /\ ~SplitBudgetWrite /\ ExhaustionReady
                     /\ s' = [s EXCEPT !.row = "budget_limited"]
 
-\* session/agents.clj:1741-1750. A durable entry and a live wait are different state.
+\* session/agents.clj:1794-1806. A durable entry and a live wait are different state.
 Question(k) == /\ s.turn = "running" /\ s.row = "running" /\ s.budgetRead # s.attempt
                /\ s.parent = "live" /\ s.q = "none"
                /\ s' = [s EXCEPT !.q = "waiting", !.kind = k, !.entries = @ \cup {s.attempt}, !.budgetBefore = s.budget]
 
-\* session/agents.clj:1899-1919; persistance/sqlite/core.clj:6656-6668.
+\* session/agents.clj:1952-1973; persistance/sqlite/core.clj:6658-6670.
 \* An extension changes the durable budget even when there is no request. The reply is separate.
 Extend == /\ s.attempt > 0 /\ s.parent = "live" /\ s.budget < MaxBudget
           /\ s' = [s EXCEPT !.budget = @ + 1]
 ReplyCommitted == /\ s.q = "waiting" /\ s.parent = "live" /\ s.row = "running"
                   /\ s' = [s EXCEPT !.q = "answered"]
 
-\* session/agents.clj:1756-1768,1815-1820. A cancel wins even if a reply is saved.
-\* session/agents.clj:1002-1009,1756-1768. Task cancel is visible before the child row changes.
+\* session/agents.clj:1809-1816,1817-1821. A cancel wins even if a reply is saved.
+\* session/agents.clj:1011-1018,1809-1816. Task cancel is visible before the child row changes.
 AttemptCancelled == s.row = "cancelled" \/ s.attempt \in s.taskCancel
 ReadReply == /\ s.q = "answered"
              /\ ~AttemptCancelled
@@ -91,7 +91,7 @@ RenewHandoff == /\ s.kind = "budget" /\ s.q = "closed" /\ s.handoff /\ ~s.renewe
                 /\ s' = [s EXCEPT !.handoff = FALSE, !.renewed = TRUE,
                            !.bad = IF s.budgetAfter > s.budgetBefore THEN @ \cup {"renewal"} ELSE @]
 
-\* gateway/state.clj:8852-8869. The DB cancel precedes the turn interrupt and unwind.
+\* gateway/state.clj:9005-9023. The DB cancel precedes the turn interrupt and unwind.
 RequestTaskCancel == /\ s.turn \in {"queued", "running"}
                      /\ s.attempt \notin s.taskCancel /\ s.row # "cancelled"
                      /\ s' = [s EXCEPT !.taskCancel = @ \cup {s.attempt}]
@@ -100,13 +100,17 @@ Cancel == /\ s.turn \in {"queued", "running"}
           /\ s' = [s EXCEPT !.row = "cancelled", !.cancelled = @ \cup {s.attempt},
                      !.turn = IF s.turn = "queued" THEN "idle" ELSE @]
 
-\* gateway/state.clj:5228-5265. The backstop can archive the cancelled turn while its
-\* old worker still holds a read. Cancellation closes a waiting question at this boundary.
+\* gateway/state.clj:5262-5304,6457-6474. The backstop archives the cancelled turn.
+\* The question wait sees the cancel and removes its entry in finally
+\* (session/agents.clj:1809-1821). CancelBackstop does not model the interval
+\* when the turn is archived but the old question is still open. A leader reply in
+\* that interval is stored (council/core.clj:341-396), but it has no effect: the cancel
+\* blocks the wake and the wait does not return it. So NoReplyAfterCancel still holds.
 CancelBackstop == /\ SplitBudgetWrite /\ s.turn = "running" /\ s.row = "cancelled"
                   /\ s' = [s EXCEPT !.turn = "idle",
                               !.q = IF @ \in {"waiting", "answered"} THEN "closed" ELSE @]
 
-\* gateway/state.clj:4520-4541; session/agents.clj:630-658,752-793.
+\* gateway/state.clj:4573-4581; session/agents.clj:636-664,758-799.
 \* Durable child end, ordinary turn archive and attempt Task settlement share agent-lock.
 TurnSettled(result) == /\ s.turn = "running" /\ s.budgetRead # s.attempt
                        /\ s.q \notin {"waiting", "answered"}
@@ -115,14 +119,14 @@ TurnSettled(result) == /\ s.turn = "running" /\ s.budgetRead # s.attempt
                               !.row = IF s.row \in {"cancelled", "budget_limited"} THEN @
                                       ELSE IF s.handoff THEN "budget_limited" ELSE result]
 
-\* session/agents.clj:752-793: classification of the provider failure belongs to the provider path.
+\* session/agents.clj:758-799: classification of the provider failure belongs to the provider path.
 ProviderFailed == TurnSettled("failed")
 
-\* council/core.clj:221-244; gateway/state.clj:7158-7177,7192-7229,9359-9385.
+\* council/core.clj:221-241; gateway/state.clj:7129-7144,7229-7267,9512-9538.
 \* Model a successful hand-off; an unavailable wake leaves its entry and the old attempt.
 OfferWake(w, mode) == /\ s.turn = "idle" /\ s.row \in Terminal /\ s.wakes[w] = "none"
                 /\ s' = [s EXCEPT !.wakes[w] = "pending", !.wakeEntries = @ \cup {w}, !.wakeMode[w] = mode]
-\* session/agents.clj:84-93,2080-2084; gateway/state.clj:7224-7258,8083-8099,9406-9415.
+\* session/agents.clj:84-93,2116-2134; gateway/state.clj:7195-7214,7233-7263,8145-8153,9460-9469.
 \* A split raw read holds agent-lock until the wake binds a turn or refuses admission.
 ReadHoldingLock(w) == s.wakes[w] = "pending" /\ s.leaderChecks[w] # 0
 WakeHoldsLock == \E w \in Wakes : ReadHoldingLock(w)
@@ -146,13 +150,13 @@ FollowUp(w) == /\ s.wakes[w] = "pending"
                       !.bad = @ \cup (IF s.row = "cancelled" /\ s.parent = "stopped" THEN {"restart"} ELSE {})
                                 \cup (IF SplitLeaderRead /\ s.wakeMode[w] = "raw" /\ s.row = "cancelled"
                                          /\ s.leaderChecks[w] # s.leaderRun THEN {"leader"} ELSE {})]
-\* gateway/state.clj:8930-8936,9368-9378. The follow-up sets its own grant before submit.
+\* gateway/state.clj:9083-9089,9522-9538. The follow-up sets its own grant before submit.
 BindGrant == /\ s.turnMode = "explicit" /\ s.turn = "queued" /\ s.row = "queued" /\ s.grant # s.attempt
              /\ s' = [s EXCEPT !.grant = s.attempt]
 RefuseWake(w) == /\ s.wakes[w] = "pending"
                  /\ s' = [s EXCEPT !.wakes[w] = "refused"]
 
-\* session/agents.clj:1737-1767; gateway/state.clj:9274-9282,9307-9316.
+\* session/agents.clj:1784-1821; gateway/state.clj:8145-8153,9427-9435.
 StopLeader == /\ s.parent # "stopped"
               /\ s' = [s EXCEPT !.parent = "stopped"]
 ParentSuspends == /\ s.parent = "live" /\ s' = [s EXCEPT !.parent = "human"]

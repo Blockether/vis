@@ -13,7 +13,7 @@ Engine paths start at `src/com/blockether/vis/internal`. Java paths start at
 | Take the store lock, then resolve or install the runtime library | `python/runtime.clj:150–181`; `paths.clj:465–487` |
 | Download, stage, move and check the cold library file | `python/runtime.clj:85–135,150–167` |
 | Check the cached library file and require a process-lifetime claim before return | `python/runtime.clj:174–188`; `paths.clj:489–510` |
-| Keep the current pin and latest version. Judge and delete an eligible tree under the same store lock. | `foundation/housekeeping.clj:403–411,695–717` |
+| Keep the current pin and latest version. Judge and delete an eligible tree under the same store lock. | `foundation/housekeeping.clj:350–370,403–411,695–717` |
 | Bind one standalone jail provider in the process. Verify resource bytes, ABI and advertised fields. | `resources/vis-jail/release.edn`; `JailProvider.java:60–105,108–134,149–157`; `Jail.java:65–92` |
 | Start a managed process through that provider, not through the interpreter library | `sandbox/jail.clj:711–743`; `Jail.java:179–215` |
 
@@ -22,7 +22,17 @@ cached tree before the caller claimed it. The shared store lock prevents that
 ordering. The caller does not return the path if the file check or claim fails.
 A completed claim protects the tree after the store lock is released.
 
+The PID is part of the archive name (`python/runtime.clj:157–163`). The
+store lock lets only one caller in that process use the name at a time.
+Each cleanup candidate in the model meets the age limit. Code tests age
+only if a directory has no claim (`foundation/housekeeping.clj:372–386`).
+A free claim does not need an age test. An in-use claim always blocks
+deletion. For the old candidate, the model and code give the same result.
+
 ## PROPOSAL: standalone artifact
+
+The current provider does not take a temporary store claim at load time.
+The current spawn does not check policy receipts.
 
 - Stage bytes outside the live store. Verify their digest against the expected
   digest before publish. Publish a complete, immutable tree. Reject bad bytes

@@ -48,14 +48,14 @@ Paths in this section are relative to `src/com/blockether/vis/internal/`.
 
 | Model action | Code |
 | --- | --- |
-| Queue, direct submit, admit, cancel | `gateway/state.clj:6618–6665,6787–6824,6900–6950,6982–7031,7064–7088,7992–8022` |
-| Worker vs cancel hook, semaphore, lease, count | `gateway/state.clj:780–799,6483–6507,6529–6572` |
-| Timer release, land, condemn | `gateway/state.clj:5247-5251,5283-5290,5417-5429,6448-6458` |
-| Terminal claim, store, archive, emit | `gateway/state.clj:5124–5175,5352–5385,627–673,6239–6267,6390–6430`; `loop/turn.clj:612–629` |
-| Park, forced drain, restart eligibility | `gateway/state.clj:5756–5788,6239–6240,6270–6272,7371–7508,8138–8158` |
-| Sample, lock, check, detach, rebuild | `loop/environment.clj:2294–2341,2380–2473,2487–2516` |
-| Policy epoch, readiness | `loop/environment.clj:1042–1112`; `python/env.clj:1688–1716` |
-| Reaper and explicit close | `loop/environment.clj:1545-1573`; `loop.clj:458–477` |
+| Queue, direct submit, admit, cancel | `gateway/state.clj:6627–6636,6666–6700,6823–6859,6936–6968,7013–7036,7080–7127,8145–8171` |
+| Worker vs cancel hook, semaphore, lease, count | `gateway/state.clj:783–811,6530–6566,6583–6608` |
+| Timer release, land, condemn | `gateway/state.clj:5256-5260,5288-5299,5428-5443,6457-6467` |
+| Terminal claim, store, archive, emit | `gateway/state.clj:5173–5211,5384–5417,630–676,6278–6306,6379–6421,6457–6474`; `loop/turn.clj:613–630` |
+| Park, forced drain, restart eligibility | `gateway/state.clj:5771–5820,6278–6280,6278–6280,6307–6310,7482–7579,8287–8324` |
+| Sample, lock, check, detach, rebuild | `loop/environment.clj:2418–2465,2504–2538,2567–2597,2611–2640` |
+| Policy epoch, readiness | `loop/environment.clj:1078–1144`; `python/env.clj:1700–1728` |
+| Reaper and explicit close | `loop/environment.clj:1545-1573`; `loop.clj:462–481` |
 
 - **WorkerLifecycle:** Detach retires the captured sandbox but does not wait
   for the old host thread, or fully dispose its environment.
@@ -76,7 +76,7 @@ the environment and before archive releases the run. The two mutants remove
 one actual check each: the terminal winner check or the callback pin check.
 The claimed stage locates the callback in control flow, not a third source
 guard. Session deletion can drop the registry pin before asynchronous
-teardown (`gateway/state.clj:11070-11080`).
+teardown (`gateway/state.clj:11124-11134`).
 
 The idle reaper takes the sampled lock and tests identity again before disposal.
 If the successor replaced A with B, the reaper must not dispose B under A's
@@ -85,9 +85,9 @@ replacement happens during disposal of A.
 
 ## Park and terminal ownership
 
-`gateway/state.clj:5180-5197` chooses one winner in the per-turn `.compute`.
+`gateway/state.clj:5189-5206` chooses one winner in the per-turn `.compute`.
 The landing path checks the run again within that transition. The park path
-publishes its registry fence only after it wins (`:5788-5805`). The checked-in
+publishes its registry fence only after it wins (`:5797-5814`). The checked-in
 park configuration explores both orders and checks that a parked run cannot
 land or emit an old event. The separate run-check configuration injects a
 changed live key between the outer and inner reads to test the inner guard
@@ -99,32 +99,25 @@ installs a successor key without first winning the transition.
 The permit and event-order probes describe schedules of the abstract model.
 The checked-in turn and reaper configs do not assert these separate predicates.
 
-### The timer can miss an acquired permit
+### Permit probes can show orders that the lock prevents
 
-`NoMissedAbandon` fails in 4 steps. The worker takes the semaphore slot
-but has not set `permit-held?`. The cancel timer runs its release CAS. The
-CAS sees false, so it leaves the slot held and continues to the terminal
-path. The worker can release after it resumes and unwinds; this trace does
-not prove a permanent leak.
+The worker and timer use the same lock for one lease (`gateway/state.clj:783–811`).
+The worker takes the semaphore slot, increases `turns-executing`, and sets
+the lease state before it releases the lock. Release first closes the lease.
+If the lease held a slot, release decreases the count and returns the slot
+before it releases the lock. A lease that the timer already closed cannot
+acquire a slot. The count is for diagnostics, not admission.
 
-`NonnegativeExecuting` fails in 6 steps. If the timer instead wins after
-the flag set but before the worker increments `turns-executing`, the timer
-decrements the count to -1. This is a diagnostic count; its value does not
-control semaphore admission.
-
-`gateway/state.clj:780–794,6505–6507` separates acquire, flag and count.
-`:5244–5252,6490–6496,796–799` permits both release schedules. The model
-assumes the worker can stay paused past the timer grace.
-
-**PROPOSAL:** Give one cancellable ownership transition control of acquisition
-and abandonment, with a rule for a cancelled worker that acquires late.
-Do not use the execution count as a permit record.
+The split model actions include the effect of the locked operations but also
+let the timer run between the parts of acquisition. `NoMissedAbandon` and
+`NonnegativeExecuting` fail on these extra schedules. Neither failure shows
+an order that the timer can follow in the current code.
 
 ### A direct submit need not wait for terminal publication
 
 `NoDirectBeforeEmit` fails in 6 steps. Archive clears the old pin, so a
 concurrent direct submit can reserve the slot before the old worker appends
-the terminal event. `gateway/state.clj:642–665,6982–7031,7064–7088`. This
+the terminal event. `gateway/state.clj:645–668,7013–7036,7080–7127`. This
 trace shows the current order; it is not a new event-order requirement.
 
 ## Checker results

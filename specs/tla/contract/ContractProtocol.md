@@ -8,11 +8,11 @@ A normal API call reaches the handler only when both peers support the advertise
 
 | Rule | Source |
 |---|---|
-| `protocol`, `min_client`, and `min_gateway` come from the handshake schema. The gateway builds its handshake from those constants. | `packages/vis-contract/resources/vis-contract/schema/gateway.json:12431–12466`; `packages/vis-contract/src/com/blockether/vis/contract/gateway.clj:9–19,375–382` |
+| `protocol`, `min_client`, and `min_gateway` come from the handshake schema. The gateway builds its handshake from those constants. | `packages/vis-contract/resources/vis-contract/schema/gateway.json:6085–6121`; `packages/vis-contract/src/com/blockether/vis/contract/gateway.clj:9–19,375–382` |
 | Read the request headers, reject an absent version, and compare the two floors. When a floor is absent, use that peer's version. | `src/com/blockether/vis/internal/gateway/runtime.clj:202–232`; `packages/vis-contract/src/com/blockether/vis/contract/gateway.clj:472–477,512–554` |
 | Exempt probe routes. Other calls get 426 on a refusal. If the verdict throws instead, the error wrapper returns 500. | `packages/vis-contract/resources/vis-contract/schema/gateway.json:1819–1829,2194–2213`; `src/com/blockether/vis/internal/gateway/server.clj:1647–1686,1688–1703,2140–2148` |
 | TUI sends the protocol headers and checks the `/healthz` handshake with the shared verdict. | `apps/vis-tui/src/com/blockether/vis/tui/client.clj:91–95,333–364` |
-| Companion sends schema-derived headers and checks the gateway version and minimum client version. | `apps/vis-companion/src/lib/compat.ts:16–41,63–88,153–164`; `apps/vis-companion/src/lib/gateway.ts:2058–2065` |
+| Companion sends schema-derived headers and checks the gateway version and minimum client version. | `apps/vis-companion/src/lib/compat.ts:16–41,63–88,153–164`; `apps/vis-companion/src/lib/gateway.ts:2082–2091` |
 | SDK gets its constants from the schema. It sends its headers and compares the advertised integer version and floor from `/v1/capabilities`. | `packages/vis-agent/src/blockether/vis/_backend/_transport.py:20–21`; `packages/vis-agent/src/blockether/vis/_backend/gateway.py:156–168,314–315,675–681` |
 
 ## Bounds and results

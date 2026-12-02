@@ -2,7 +2,7 @@
 EXTENDS Naturals, FiniteSets
 
 \* JailOwnerReap owns owner matching and native cleanup. Its input is OwnerRecord,
-\* not a library path (sandbox/jail.clj:244-280,299-315).
+\* not a library path (sandbox/jail.clj:242-273,287-334).
 \* ShellPtyHandles, McpStdio and WorkerLifecycle own the users of the process pin.
 \* JailEgress owns how the provider uses an admitted network policy.
 VARIABLES b, s
@@ -50,7 +50,8 @@ ReleaseCold(w, phase) == [b EXCEPT !.pc[w] = phase,
                            !.os = IF @ = w THEN "none" ELSE @,
                            !.jvm[Jvm(w)] = IF @ = w THEN "none" ELSE @]
 
-\* python/runtime.clj:85-135,157-163. One private payload for each caller.
+\* python/runtime.clj:85-135,157-163. The archive name contains the PID.
+\* The store lock lets only one caller in that process use the name at a time.
 Download(w) ==
     /\ b.pc[w] = "download"
     /\ b' = [b EXCEPT !.pc[w] = "stage"]
@@ -104,8 +105,11 @@ OldReturn ==
     /\ b.oldRead = "claim-done"
     /\ b' = [b EXCEPT !.oldRead = IF b.oldTree THEN "returned" ELSE "missing"]
 
-\* foundation/housekeeping.clj:403-411,695-711. Old is eligible by age and
-\* version. Judgment and delete hold the same OS store lock as resolution.
+\* foundation/housekeeping.clj:372-386,403-411,695-717. Each cleanup candidate
+\* in the model meets the age limit. Code tests age only if a directory has no
+\* claim. A free claim does not need an age test. An in-use claim blocks deletion
+\* in both cases. The age rule gives the same result for the old candidate.
+\* The same OS store lock protects resolution and the decision to delete.
 JudgeOld(lockFree) ==
     /\ b.oldTree /\ ~b.oldClaim /\ ~b.gcJudged /\ lockFree
     /\ b' = [b EXCEPT !.gcJudged = TRUE]
@@ -275,9 +279,9 @@ DropRollback ==
 
 Running(g) == s.pin[g] # "none" /\ g \notin s.dead
 Claimed(d) == s.load = d \/ (\E g \in Hosts : Running(g) /\ s.pin[g] = d)
-\* PROPOSAL 3.1, Jail.java:66-89,333-345. Check selection and take a
-\* provisional claim under the same lock as GC. Release the store lock
-\* before native loading, but keep the claim until binding or failure.
+\* PROPOSAL 3.1. The current loader does not take this claim (Jail.java:65-92,340-354).
+\* Read the selection and take a temporary claim under the cleanup lock.
+\* Release the lock before native loading. Keep the claim until binding or failure.
 BeginLoad(fresh) ==
     /\ s.lock = "none" /\ s.load \notin Digests /\ "newHost" \notin s.dead
     /\ s.selection \in s.installed \cap s.digestOK /\ fresh
@@ -301,8 +305,9 @@ CommitGc(d) ==
     /\ s' = [s EXCEPT !.lock = "none", !.installed = @ \ {d},
                      !.digestOK = @ \ {d}, !.receipts = {k \in @ : k[1] # d}]
 
-\* PROPOSAL 3.1, sandbox/jail.clj:677-714. Only enabled policy needs a receipt.
-\* No weaker profile or process creation route can satisfy an enabled policy.
+\* PROPOSAL 3.1. The current spawn does not check receipts (sandbox/jail.clj:711-743).
+\* Require a receipt only for an enabled policy. A weaker profile or a different
+\* spawn route is not sufficient for an enabled policy.
 ExactReceipt(g) == <<s.pin[g], s.host[1], s.host[2]>> \in s.receipts
 \* Check known fields against the profile; do not silently drop an unknown key.
 ProfileAllows(f) ==
@@ -344,7 +349,7 @@ ManagedUnconfined(g) ==
     /\ CanRequest(g) /\ HasProvider(g)
     /\ s' = [s EXCEPT !.launch = "unconfined"]
 
-\* PROPOSAL 3.1, sandbox/jail.clj:299-315. An old OwnerRecord and its
+\* PROPOSAL 3.1, sandbox/jail.clj:287-334. An old OwnerRecord and its
 \* resources survive the old process and do not hold its artifact claim.
 \* Success may use a different digest. Failure leaves the owner record.
 SweepOld ==

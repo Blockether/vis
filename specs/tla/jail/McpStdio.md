@@ -13,13 +13,13 @@ The paths below start at `src/com/blockether/vis/internal`. `core.clj` and
 | --- | --- |
 | `ObserveInvalid`, `Drop("health")` | `core.clj:419–432,664–679`. Reconcile passes the observed entry. Detach tests its identity while it holds the monitor. |
 | `ReadSpec`, `ReadSlot`, `CheckExisting`, `Drop("ensure")`, `ReturnExisting`, `ResumeLookup` | `core.clj:419–426,455–467,629–645`. The pool read can precede the monitor. Recheck eligibility and entry identity under the monitor for detach or reuse. Close outside the monitor. |
-| `Begin`, `Handshake`, `FailHandshake`, `ChooseLegacy`, `RetryLegacy` | `core.clj:469–498`; `client.clj:874–898,1628–1653,1704–1726`. A handshake and prelist complete before the publication decision. The model includes closing the first process before a legacy retry. |
+| `Begin`, `Handshake`, `FailHandshake`, `ChooseLegacy`, `RetryLegacy` | `core.clj:469–498`; `client.clj:874–900,1648–1673,1724–1746`. A handshake and prelist complete before the publication decision. The model includes closing the first process before a legacy retry. |
 | `CheckAccept`, `CheckWinner`, `Publish`, `ReturnConnected` | `core.clj:499–517`. Check eligibility, winner spec and winner liveness. Check candidate liveness if no winner qualifies. After closing the losers, recheck eligibility, identity and liveness before return. |
-| `Edit`, `Kill`, `Drop("operator")` | `core.clj:609–616,629–645`. Config and kill checks determine eligibility. An operator can detach by key. |
+| `Edit`, `Kill`, `Drop("operator")` | `core.clj:629–645,1223–1227`. Config and kill checks determine eligibility. An operator can detach by key. |
 | `Clear`, `SnapshotClearKeys`, `FinishSplitClear` | `core.clj:419–426,731–742`. Remove the in-memory session spec, get the keys, and detach the current entry for each key under one pool monitor. Close afterward. |
 | `BeginClose`, `CloseStdin`, `FinishClose`, `Exit` | `client.clj:797–823,868–872`. Use the captured process outside the pool monitor. Explicit close drains pending requests before it closes stdin or stops the process. It does not wait for EOF. |
 | `MarkEOF`, `ScanPending`, `RemoveEOF`, `OfferEOF`, `FinishSweep` | `client.clj:703–708,846–862`. Close admission before draining the pending map. The model uses one drain for explicit close and EOF. It does not model two concurrent drains. EOF is not necessary to start the explicit drain. |
-| `CheckOpen`, `ReadReply`, `RemoveReply`, `OfferReply`, `Emit`, `Flush`, `Poll`, `Cleanup` | `client.clj:696–745,834–841`. Check closed state and register under the pending monitor. Bytes can arrive before flush returns. The reader must claim a pending entry before it can offer a result. |
+| `CheckOpen`, `ReadReply`, `RemoveReply`, `OfferReply`, `Emit`, `Flush`, `Poll`, `Cleanup` | `client.clj:696–763,834–841`. Check closed state and register under the pending monitor. Bytes can arrive before flush returns. The reader must claim a pending entry before it can offer a result. |
 
 ## Bounds and assumptions
 
@@ -42,9 +42,14 @@ The paths below start at `src/com/blockether/vis/internal`. `core.clj` and
   the elapsed time. The model keeps its optional fairness rules, but the
   runner configs check safety, not progress properties.
 - Code can observe child exit after a liveness sample. The checks apply at
-  publication or return checks, not at a caller's first use. Global config
-  mutation is not modeled as holding the pool monitor. `NoPublishAfterConfigChange`
-  and `LiveAtAdoption` are stronger checks, not requirements of these configs.
+  publication or return checks, not at a caller's first use.
+- The eligibility read and the managed config write and delete take the same
+  pool monitor (`core.clj:499–507,1016–1034,1067–1083`). The model permits
+  `Edit` between `CheckAccept` and `Publish`, and uses a separate action to
+  detach the old entry. The managed code does not permit this order. It updates
+  the config and detaches the old entry under the same monitor.
+  `NoPublishAfterConfigChange` and `LiveAtAdoption` are stronger checks, not
+  requirements of these configs.
 
 ## EveryState checks
 

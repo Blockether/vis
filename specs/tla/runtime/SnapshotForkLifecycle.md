@@ -10,11 +10,11 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 | Model action | Code |
 |---|---|
 | `SaveLock`, `SaveCommit`, `SaveAbort` | `python/env.clj:2626-2635`; `session/checkpoint.clj:61-63,211-249,261-285`. Stage source and values as one revision. Atomically select both refs, or retain the prior refs on failure. |
-| `ForkRow`, `ForkCommit`, `ForkRollback` | `gateway/state.clj:9583-9610`; `persistance/sqlite/core.clj:6980-6983,7147-7150`. The copy callback runs inside the row transaction. A failed callback rolls back the row. The gateway cleans staged files on failure and announces the destination only after success. |
+| `ForkRow`, `ForkCommit`, `ForkRollback` | `gateway/state.clj:9636-9664`; `persistance/sqlite/core.clj:6968-6971,7135-7138`. The copy callback runs inside the row transaction. A failed callback rolls back the row. The gateway cleans staged files on failure and announces the destination only after success. |
 | `ForkSelect`, `ForkCopySpill`, `ForkCopyDefs` | `python/env.clj:2750-2789`. Hold both snapshot locks in session ID order. Reject a tombstoned source or target. Reject a pruned ID after the last usable checkpoint in the requested prefix. A whole fork can use live state only with no turn snapshots or prune history. Publish one target catalog. |
-| `FenceDelete`, `Dispose`, `Clean` | `gateway/state.clj:11094-11102` fences after DB deletion and before scheduling teardown. `python/env.clj:2583-2593`; `session/checkpoint.clj:186-192` keep the tombstone while removing the files. The model assumes the initial fence write succeeds. |
+| `FenceDelete`, `Dispose`, `Clean` | `gateway/state.clj:11148-11172` fences after DB deletion and before scheduling teardown. `python/env.clj:2583-2593`; `session/checkpoint.clj:186-192` keep the tombstone while removing the files. The model assumes the initial fence write succeeds. |
 | `RestoreDefs` | `session/checkpoint.clj:287-293`; `python/env.clj:2885-2904`. Read and materialize one selected revision; replay uses those bytes after unlock. |
-| `Prune` | `gateway/state.clj:10816-10857`; `python/env.clj:2645-2686`. Serialize with snapshot work and retain pruned IDs in the catalog. The bounded check protects the copy set under the source lock. |
+| `Prune` | `gateway/state.clj:10980-11021`; `python/env.clj:2645-2686`. Serialize with snapshot work and retain pruned IDs in the catalog. The bounded check protects the copy set under the source lock. |
 
 A pending DB row is not an open session. A staged artifact is not a selected
 revision. The stress profile permits independently scheduled catalog cleanup.

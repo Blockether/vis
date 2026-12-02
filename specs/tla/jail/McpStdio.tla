@@ -52,7 +52,7 @@ Handoff == profile = "handoff"
 HasEdit == profile = "edit" \/ Handoff
 HasClear == profile = "stop" /\ Scoped
 
-\* foundation/mcp/core.clj:982-1016,1032-1062,1136-1167,1188-1205. Config precedes disconnect.
+\* foundation/mcp/core.clj:1016-1034,1067-1083,1146-1156,1158-1189,1223-1227. Config precedes disconnect.
 Edit(rev) == /\ HasEdit /\ wanted = 1 /\ rev # wanted
              /\ IF Handoff THEN (rev = 2 /\ child[1].call = "waiting") ELSE TRUE
              /\ wanted' = rev /\ disconnect' = ~Scoped
@@ -100,20 +100,20 @@ CheckExisting == /\ lookup.phase = "entry"
                           IF child[g].rev = lookup.rev /\ Live(g) THEN "reuse" ELSE "evict"]
                  /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, child, faults>>
 
-\* core.clj:455-461. Only the pool read, not the spawn, saw an empty slot.
+\* core.clj:456-471. Only the pool read, not the spawn, saw an empty slot.
 Begin(g) == /\ lookup.phase = "spawn" /\ Free(g)
             /\ IF Wire THEN (slot = Null /\ g = lookup.rev) ELSE TRUE
             /\ child' = [child EXCEPT ![g] = Opened(lookup.rev)]
             /\ lookup' = EmptyLookup
             /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, faults>>
 
-\* core.clj:458. The recursive ensure keeps the old spec and waits for close.
+\* core.clj:463-467. The recursive ensure keeps the old spec and waits for close.
 ResumeLookup == /\ lookup.phase = "afterClose"
                 /\ IF lookup.handle = Null THEN TRUE ELSE CloseFinished(lookup.handle)
                 /\ lookup' = [lookup EXCEPT !.phase = "spec", !.handle = Null]
                 /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, child, faults>>
 
-\* client.clj:1628-1653,1704-1726. Close returns before the legacy spawn.
+\* client.clj:1648-1673,1724-1746. Close returns before the legacy spawn.
 ChooseLegacy(g) == /\ profile = "life" /\ child[g].stage = "hello" /\ ~Live(g)
                    /\ child' = [child EXCEPT ![g].stage = "retry"]
                    /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, lookup, faults>>
@@ -130,7 +130,9 @@ FailHandshake(g) == /\ profile = "life" /\ child[g].stage = "hello"
                     /\ child' = [child EXCEPT ![g].stage = "retire"]
                     /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, lookup, faults>>
 
-\* core.clj:499-507. Config writers and the reader do not take the pool monitor.
+\* The eligibility read and managed writes and deletes take the pool monitor
+\* (core.clj:499-507,1016-1034,1067-1083). The model permits Edit during
+\* publication. The managed code does not permit that order.
 CheckAccept(g) == /\ child[g].stage = "ready" /\ lock = EmptyLock
                   /\ lock' = [EmptyLock EXCEPT !.owner = g, !.permit = Accept(child[g].rev)]
                   /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lookup, child, faults>>
@@ -298,7 +300,7 @@ Register(g) == /\ child[g].call = "checked"
                /\ child' = [child EXCEPT ![g].call = "registered", ![g].pending = TRUE]
                /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, lookup, faults>>
 
-\* client.clj:724-742,813-820. Bytes can reach the child before flush returns.
+\* client.clj:730-738,834-841. Bytes can reach the child before flush returns.
 Emit(g) == /\ child[g].call = "registered" /\ child[g].running /\ ~StdinClosed(g)
            /\ child' = [child EXCEPT ![g].call = "sent"]
            /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, lookup, faults>>
@@ -329,7 +331,7 @@ OfferReply(g) == /\ child[g].delivery = "replyClaim"
                  /\ child' = [child EXCEPT ![g].delivery = "replyOffer", ![g].reader = "read"]
                  /\ UNCHANGED <<profile, wanted, killed, disconnect, slot, seen, clearing, lock, lookup, faults>>
 
-\* client.clj:594-614,728-742. The inbox outcome and finally removal are distinct.
+\* client.clj:594-614,738-763. The inbox outcome and finally removal are distinct.
 Poll(g) == /\ child[g].call = "waiting"
            /\ child' = [child EXCEPT ![g].call = CASE child[g].delivery = "replyOffer" -> "reply"
                                              [] child[g].delivery = "eofOffer" -> "streamError"

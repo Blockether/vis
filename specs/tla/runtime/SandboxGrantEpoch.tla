@@ -33,7 +33,7 @@ Init ==
 Effective == IF g.live = None THEN env.saved ELSE g.live
 Busy == turn # "idle"
 
-\* gateway/state.clj:8930-8944. The parent writes the store before updating the
+\* gateway/state.clj:9083-9089. The parent writes the store before updating the
 \* live record. Other grant writes are serialized; child work can run here.
 WriteGrant ==
     /\ ~g.publishing
@@ -41,7 +41,7 @@ WriteGrant ==
     /\ g' = [g EXCEPT !.durable = @ + 1, !.publishing = TRUE]
     /\ UNCHANGED <<env, reload, turn, block, entry, violations>>
 
-\* sandbox/jail.clj:147-154. Broadcast can delay this step. No live owner
+\* sandbox/jail.clj:137-144. Broadcast can delay this step. No live owner
 \* means there is no record to update. Use the owner at publication time.
 PublishGrant ==
     /\ g.publishing
@@ -50,7 +50,7 @@ PublishGrant ==
                       !.stale = (g.owner # 0)]
     /\ UNCHANGED <<env, reload, turn, block, entry, violations>>
 
-\* loop/environment.clj:698-715; sandbox/jail.clj:134-139. Claim replaces
+\* loop/environment.clj:721-734; sandbox/jail.clj:124-129. Claim replaces
 \* any live record before the new environment reads the durable grant.
 OwnSuccessor ==
     /\ turn \in {"idle", "recycle"}
@@ -61,7 +61,7 @@ OwnSuccessor ==
     /\ env' = [env EXCEPT !.opening = "read"]
     /\ UNCHANGED <<reload, turn, block, entry, violations>>
 
-\* loop/environment.clj:423-443,708-715. A write before this read can be in
+\* loop/environment.clj:430-450,727-734. A write before this read can be in
 \* the snapshot before the writer publishes it to the new live record.
 ReadDurable ==
     /\ env.opening = "read"
@@ -69,7 +69,7 @@ ReadDurable ==
                           !.config = reload.epoch]
     /\ UNCHANGED <<g, reload, turn, block, entry, violations>>
 
-\* loop/environment.clj:2305-2309,2324-2337. Install a lazy slot, stamp it
+\* loop/environment.clj:952-959,1503-1516,2429-2433,2448-2461. Install a lazy slot, stamp it
 \* with the current reload epoch, then dispose the old environment.
 InstallSuccessor ==
     /\ env.opening = "install"
@@ -81,7 +81,7 @@ InstallSuccessor ==
                ELSE turn
     /\ UNCHANGED <<g, reload, block, entry, violations>>
 
-\* loop/environment.clj:394-396; sandbox/jail.clj:141-145. A late release
+\* loop/environment.clj:401-403; sandbox/jail.clj:131-135. A late release
 \* from owner 1 must not erase owner 2 or its pending grant.
 ReleaseOwner1(matches) ==
     /\ (turn \in {"idle", "disposeOld"} \/
@@ -101,7 +101,7 @@ ReleaseOwner1(matches) ==
 
 Release == ReleaseOwner1(g.owner = 1)
 
-\* loop/environment.clj:1042-1107. A reload bumps the global stamp, compares
+\* loop/environment.clj:1078-1144. A reload bumps the global stamp, compares
 \* the captured cache entry, then advances that entry or tries idle disposal.
 BumpReload ==
     /\ reload.step = "idle"
@@ -140,8 +140,10 @@ TryReloadClose ==
     /\ reload' = [reload EXCEPT !.step = "idle"]
     /\ UNCHANGED <<g, turn, block, entry, violations>>
 
-\* loop/environment.clj:2443-2473,2487-2503. Only turn admission checks the
-\* reload stamp. A reload can also race the completed admission check.
+\* loop/environment.clj:1115-1130,2611-2619. Idle close also checks the epoch,
+\* but only turn entry rebuilds for a stale epoch.
+\* CloseIfIdle and CheckTurnPolicy keep close and rebuild separate, so a reload
+\* can occur after the turn checks the epoch.
 LockTurn ==
     /\ ~Busy
     /\ env.opening = "idle"
@@ -163,7 +165,7 @@ OpenTurn ==
     /\ turn' = "active"
     /\ UNCHANGED <<g, env, reload, block, entry, violations>>
 
-\* loop/environment.clj:2504-2516. The unlocked path can close a stale slot
+\* loop/environment.clj:2628-2640. The unlocked path can close a stale slot
 \* later; it must race other lock acquisitions after this step.
 UnlockTurn ==
     /\ turn = "active"
@@ -172,7 +174,7 @@ UnlockTurn ==
     /\ env' = [env EXCEPT !.afterUnlock = TRUE]
     /\ UNCHANGED <<g, reload, block, entry, violations>>
 
-\* loop/python_exec.clj:855-874. A busy turn can request its next block
+\* loop/python_exec.clj:885-927,940-942. A busy turn can request its next block
 \* without comparing settings epochs, but still refreshes the live grant.
 StartBlock ==
     /\ turn = "active"
@@ -182,7 +184,7 @@ StartBlock ==
                                     !.start = Effective]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* python/env.clj:1653-1671,841-858. Clean skips refresh; the slot can be
+\* python/env.clj:1671-1688,841-858. Clean skips refresh; the slot can be
 \* lazy, ready, or a failed lazy delay. The stale path reads under the lock.
 ReadGrant ==
     /\ block.step = "check"
@@ -205,14 +207,14 @@ ReadPending ==
     /\ env' = [env EXCEPT !.slot = None, !.slotFailed = FALSE, !.audit = None]
     /\ UNCHANGED <<g, reload, turn, entry, violations>>
 
-\* loop/environment.clj:734,759-786; python/worker.clj:425-437,769-798.
+\* loop/environment.clj:751-756,778-805; python/worker.clj:463-474,855-887.
 \* The OS launch snapshot is independent of the captured grant record.
 ReadLaunch ==
     /\ block.step = "launch"
     /\ block' = [block EXCEPT !.step = "build", !.launch = Effective]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* python/env.clj:841-873,1462-1468,1672-1676. A lazy delay caches failure.
+\* python/env.clj:841-873,1465-1477,1671-1688. A lazy delay caches failure.
 \* A failed forced replacement is not installed and does not acknowledge.
 LazyBuildFails ==
     /\ block.step = "build"
@@ -248,7 +250,7 @@ Acknowledge(matches) ==
 
 Ack == Acknowledge(block.captured = g.live)
 
-\* loop/python_exec.clj:879-909. Capture the grant before audit options.
+\* loop/python_exec.clj:885-915. Capture the grant before audit options.
 \* On the jailed path it does not supply the RPC read/write roots.
 ReadAuditOptions ==
     /\ block.step = "auditOptions"
@@ -256,7 +258,7 @@ ReadAuditOptions ==
                               !.admitEpoch = g.live, !.admitOwner = g.owner]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* python/env.clj:1302-1313. policy-fn and roots-fn have distinct live reads.
+\* python/env.clj:1311-1322. policy-fn and roots-fn have distinct live reads.
 \* With a policy, the jailed path uses policy, not roots, to make the payload.
 ReadAuditPolicy ==
     /\ block.step = "auditPolicy"
@@ -268,7 +270,7 @@ ReadAuditRoots ==
     /\ block' = [block EXCEPT !.step = "auditSend", !.roots = Effective]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* python/env.clj:1302-1319. A policy or roots error, or empty read set,
+\* python/env.clj:1311-1328. A policy or roots error, or empty read set,
 \* propagates before eval. A confine RPC error can precede guest apply or follow it.
 AuditReadFails ==
     /\ block.step \in {"auditPolicy", "auditRoots", "auditSend"}
@@ -296,7 +298,7 @@ AuditReturns ==
     /\ block' = [block EXCEPT !.step = "enter", !.auditDoneLive = Effective]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* loop/python_exec.clj:914-921. This read is the point of admission.
+\* loop/python_exec.clj:920-927. This read is the point of admission.
 \* Owner and epoch represent identity at this bound; stale cannot be admitted.
 CurrentGrant == block.admitOwner = env.cached /\ block.admitOwner = g.owner /\
                 block.admitEpoch = g.live /\ ~g.stale

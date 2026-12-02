@@ -4,7 +4,7 @@ CONSTANTS RuntimeIds, Installers, Hosts
 VARIABLES b, a
 vars == <<b, a>>
 
-\* bin/vis-agent:119-126,147-154,1286-1291,1374-1385. The writer stages and
+\* bin/vis-agent:121-128,149-156,1288-1330,1376-1387. The writer stages and
 \* validates a release before renaming the selection and rollback record.
 Record(selected, rollback) == [selected |-> selected, rollback |-> rollback]
 BundleInit == /\ a = "unused"
@@ -38,8 +38,10 @@ CacheInit == /\ a = "unused"
              /\ b = [mode |-> "cache", reader |-> "idle", claimed |-> FALSE,
                        tree |-> TRUE, judged |-> FALSE]
 ReaderHoldsStore == b.reader \in {"resolved", "claim-done"}
-\* python/runtime.clj:169-188; paths.clj:465-509. Resolve, require a claim,
-\* and return under the store lock. A failed claim returns no path.
+\* python/runtime.clj:169-188; paths.clj:465-509,518-535. The store lock
+\* covers resolution and the required claim, not the public return.
+\* A failed claim returns no path. After a successful claim, the sweeper
+\* cannot remove this tree, so the model can release the lock at return.
 ResolvePython(sharedLock) == /\ b.tree /\ b.reader = "idle" /\ sharedLock
                              /\ b' = [b EXCEPT !.reader = "resolved"]
 ClaimPython(ok, required) == /\ b.reader = "resolved"

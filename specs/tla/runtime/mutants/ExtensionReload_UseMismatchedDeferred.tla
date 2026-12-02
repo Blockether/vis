@@ -79,8 +79,8 @@ KeyGeneration == IF workerSlot # 0 THEN workerSlot
 \* worker.clj:348-379. Refuse selection, open and registration for the closed key.
 
 
-\* extensions.clj:5813-5848. A forced request claims a successor. A join
-\* reads the existing flight and does not change it (5719-5736,5850-5858).
+\* extensions.clj:5826-5846. A forced request claims a successor. A join
+\* reads the existing flight and does not change it (5732-5749,5826-5831).
 Claim(r) ==
     /\ r = current + 1
     /\ current' = r
@@ -88,7 +88,7 @@ Claim(r) ==
     /\ UNCHANGED <<registration, held, snapshots, deferred, manifest, registry, closePhase,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5774-5785. Wait for the predecessor, then check identity.
+\* extensions.clj:5783-5793. Wait for the predecessor, then check identity.
 StartPrepare(r) ==
     /\ flight[r].phase = "wait"
     /\ \A p \in Requests : p < r => flight[p].phase = "reported"
@@ -97,7 +97,7 @@ StartPrepare(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry, closePhase,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:4538-4559,5165-5187,5255-5263. Plans are an input from
+\* extensions.clj:5132-5155,5179-5200,5225-5231. Plans are an input from
 \* trusted discovery and preparation. A failed plan can include denied admission.
 Prepare(r, p) ==
     /\ flight[r].phase = "prepare"
@@ -107,7 +107,7 @@ Prepare(r, p) ==
     /\ UNCHANGED <<current, registration, held, deferred, manifest, registry, closePhase,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5788-5798. The check is under the load lock. A request
+\* extensions.clj:5800-5811. The check is under the load lock. A request
 \* that claims the scope later does not take this right away.
 EnterPublication(r) ==
     /\ flight[r].phase = "prepared"
@@ -117,7 +117,7 @@ EnterPublication(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry, closePhase,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5255-5263,5330-5339,4836-4851. The manifest read
+\* extensions.clj:5268-5276,5343-5357,4853-4868. The manifest read
 \* takes place under the load gate. A missing file or non-matching inputs
 \* lead to eager evaluation. A hit is an input match, not a trust decision.
 ReadCandidate(r, hit) ==
@@ -131,7 +131,7 @@ ReadCandidate(r, hit) ==
        /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry,
                        closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:4977-5004 for a global load; 5367-5402 for a
+\* extensions.clj:4992-5006 for a global load; 5374-5415 for a
 \* failure or removal. Record eligibility before the cleanup decision.
 \* A failed replacement at a new path can retain the old package row.
 EditRegistry(r) ==
@@ -146,7 +146,7 @@ EditRegistry(r) ==
        /\ UNCHANGED <<current, registration, held, snapshots, manifest, closePhase,
                        contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:4853-4878,5348-5359. A manifest write is best effort.
+\* extensions.clj:4870-4895,5343-5373. A manifest write is best effort.
 \* It runs after registry registration but before the loaded entry is swapped.
 SaveManifest(r, wrote) ==
     /\ flight[r].phase = "registry"
@@ -156,7 +156,7 @@ SaveManifest(r, wrote) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5350-5360,5392-5403. The global registry can already
+\* extensions.clj:5361-5373,5405-5415. The global registry can already
 \* show a replacement when loaded still points to the old registration.
 \* Failure at the same path does not enter the removal branch at all.
 EditLoaded(r, selected) ==
@@ -172,7 +172,7 @@ EditLoaded(r, selected) ==
        /\ UNCHANGED <<current, snapshots, deferred, manifest, closePhase,
                        contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5414-5427. Cached session surfaces get the new catalog
+\* extensions.clj:5421-5436. Cached session surfaces get the new catalog
 \* before the old registration contexts are marked and retired.
 NotifyCatalog(r) ==
     /\ flight[r].phase = "applied"
@@ -180,7 +180,7 @@ NotifyCatalog(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5428-5433,2061-2072. Mark the workers with a realization
+\* extensions.clj:5441-5443,2075-2086. Mark the workers with a realization
 \* of the retired source, not a future realization that has not published.
 MarkStale(r) ==
     /\ flight[r].phase = "notified"
@@ -190,7 +190,7 @@ MarkStale(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5433-5437,4698-4710. With no queued hook, retire the
+\* extensions.clj:5444-5450,4719-4731. With no queued hook, retire the
 \* old registration under the context lock. An opening shared call keeps its lease.
 RetireRegistration(r) ==
     /\ flight[r].phase = "marked"
@@ -202,7 +202,7 @@ RetireRegistration(r) ==
     /\ UNCHANGED <<current, registration, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5438-5447,2074-2119. Attempt idle retirement before
+\* extensions.clj:5451-5454,2088-2133. Attempt idle retirement before
 \* releasing the load lock. A busy worker remains stale for a later attempt.
 CanRestart == workerStale /\ ~Busy
 CheckStaleWorker(r) ==
@@ -216,7 +216,7 @@ CheckStaleWorker(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, calls, oldEOF, admission>>
 
-\* extensions.clj:5503-5513,5788-5799. The outer finally releases the scan roots.
+\* extensions.clj:5108-5114,5798-5812. The outer finally releases the scan roots.
 UnlockPublication(r) ==
     /\ flight[r].phase = "restart-checked"
     /\ flight' = [flight EXCEPT ![r].phase = "unlocked"]
@@ -232,7 +232,7 @@ ReleaseScan(r) ==
     /\ UNCHANGED <<current, registration, held, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:5843-5847. A flight can publish and still report
+\* extensions.clj:5853-5861. A flight can publish and still report
 \* superseded. The successor cannot prepare until this delivery.
 Report(r) ==
     /\ \/ flight[r].phase = "released"
@@ -244,7 +244,7 @@ Report(r) ==
     /\ UNCHANGED <<current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:136-147,1963-1981,2010-2031,4912-4937. Deferred
+\* extensions.clj:143-152,1982-2000,2029-2050,4944-4954. Deferred
 \* publication uses the manifest read by ReadCandidate. The first
 \* shared call holds a lease, then checks the result of live evaluation.
 StartDeferred(r) ==
@@ -261,7 +261,7 @@ ResolveDeferred(r, ok) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1977-1981,4936-4937. Remove the pending opener and
+\* extensions.clj:1996-2000,4953-4954. Remove the pending opener and
 \* invalidate the saved file before discarding the context and refusing the call.
 ClearPendingOpener(r) ==
     /\ deferred[r] = "mismatch"
@@ -283,7 +283,7 @@ RefuseDeferred(r) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:142-147. Remove the pending opener after a successful
+\* extensions.clj:143-152. Remove the pending opener after a successful
 \* evaluation before handing control back to the requested operation.
 ClearMatchedOpener(r) ==
     /\ deferred[r] = "matched"
@@ -291,7 +291,7 @@ ClearMatchedOpener(r) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:136-147,1968-1981. Only a successful opener returns
+\* extensions.clj:143-154,1982-2000. Only a successful opener returns
 \* to invoke the requested callable.
 RunDeferred(r) ==
     /\ deferred[r] \in {"ready-to-call", "mismatch"}
@@ -312,7 +312,7 @@ Collect(s) ==
     /\ UNCHANGED <<flight, current, registration, held, deferred, manifest, registry,
                     closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:2261-2284. Check the sandbox and capture the source row
+\* extensions.clj:2265-2304. Check the sandbox and capture the source row
 \* before taking session-contexts. All sites in this model remain compatible.
 CheckSandbox(c) ==
     /\ calls[c].stage = "idle"
@@ -328,7 +328,7 @@ Select(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:2121-2128,2157-2170. A busy old realization can be used
+\* extensions.clj:2135-2142,2175-2190. A busy old realization can be used
 \* again if the callable still matches. Other callers wait for a build.
 Usable(c) == local # 0 /\ (local = calls[c].source \/
                           (\E k \in Callers : HasLease(k) /\ calls[k].source = local))
@@ -359,7 +359,7 @@ ClaimBuild(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, local, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
-\* extensions.clj:2173-2174,629-647,1988. Namespace open can start a
+\* extensions.clj:2193-2195,636-665,2007. Namespace open can start a
 \* trusted process and wait for worker RPCs before a lifecycle row exists.
 OpenBuild ==
     /\ contextBuild.stage = "reserved"
@@ -378,7 +378,7 @@ PinBuild ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1992-2008. Evaluation happens after the reference is
+\* extensions.clj:2007-2027. Evaluation happens after the reference is
 \* recorded. If the root is already gone, DropBuild models a failed import.
 EvaluateBuild ==
     /\ contextBuild.stage = "pinned"
@@ -409,7 +409,7 @@ PublishBuild ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
-\* extensions.clj:2140-2143,2173-2182. Includes an ordinary build failure.
+\* extensions.clj:2007-2027,2192-2202. Includes an ordinary build failure.
 DropBuild ==
     /\ ContextLockFree
     /\ contextBuild.stage # "none"
@@ -419,7 +419,7 @@ DropBuild ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1812-1822,2327-2344. The lock protects the retire check
+\* extensions.clj:1831-1841,2346-2364. The lock protects the retire check
 \* and increment, but not the earlier resolution. A lost target runs no code.
 Acquire(c) ==
     /\ ContextLockFree
@@ -429,9 +429,9 @@ Acquire(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:120,176-183,2346-2358. run-in reads the key from
-\* context-workers before live takes the worker lock. If the mapping is
-\* gone it falls back to the shared key, which this model does not follow.
+\* extensions.clj:120-127,183-190,2350-2368. Acquire records the key under
+\* the context lock. The admitted call uses this key even if the mapping is gone.
+\* ResolveWorkerKey adds no new key choice. SelectPeer still checks admission.
 ResolveWorkerKey(c) ==
     /\ calls[c].stage = "leased"
     /\ ~calls[c].forgotten
@@ -439,7 +439,7 @@ ResolveWorkerKey(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* worker.clj:1143-1167,1198-1202.
+\* worker.clj:1244-1275,1305-1308.
 \* live selects a worker under its key lock and can start a new one.
 \* The peer returned by live remains the target even if the slot changes.
 SelectPeer(c) ==
@@ -466,7 +466,7 @@ RegisterPeerCall(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
-\* worker_peer.clj:50-79,147-152. A send uses its bound peer; on a
+\* worker_peer.clj:50-79,153-158. A send uses its bound peer; on a
 \* closed channel it can fail without a guest receiving the request.
 OldSocketClosed == closePhase \in {"socket-closed", "worker-stopped", "closed"}
 FlushPeerCall(c) ==
@@ -484,7 +484,7 @@ FailPeerSend(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:2337-2344,2359-2362. Abstract the bounded retry after a
+\* extensions.clj:2346-2358,2359-2364. Abstract the bounded retry after a
 \* lost target as a refusal; cancellation before acquisition owns no lease.
 RefuseOrWithdraw(c) ==
     /\ \/ calls[c].stage \in {"checked", "selected", "ready"}
@@ -495,14 +495,14 @@ RefuseOrWithdraw(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1834-1843,2357-2366. The caller can stop waiting first.
+\* extensions.clj:1853-1862,2379-2387. The caller can stop waiting first.
 CancelWaiter(c) ==
     /\ calls[c].stage = "running"
     /\ calls' = [calls EXCEPT ![c].stage = "cancelled"]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1838-1843. Reply or peer exit resolves the promise.
+\* extensions.clj:1853-1862. Reply or peer exit resolves the promise.
 SettleReply(c) ==
     /\ calls[c].stage \in {"running", "cancelled", "detached"}
     /\ (calls[c].peer # 1 \/ ~oldEOF)
@@ -510,7 +510,7 @@ SettleReply(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:1824-1843. Do not release on local cancellation alone.
+\* extensions.clj:1843-1862. Do not release on local cancellation alone.
 Release(c) ==
     /\ ContextLockFree
     /\ calls[c].stage \in {"replied", "cancelled"}
@@ -520,7 +520,7 @@ Release(c) ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:2074-2115,5531-5540. A stale trusted worker drains;
+\* extensions.clj:2088-2133,5544-5553. A stale trusted worker drains;
 \* closing a session is a different action and stops its peer.
 RetireStaleWorker ==
     /\ ContextLockFree
@@ -543,7 +543,7 @@ MarkClosing ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* worker.clj:1366-1377. Remove the stopped process from the worker slot.
+\* worker.clj:1474-1485. Remove the stopped process from the worker slot.
 RequestWorkerStop ==
     /\ closePhase = "marked"
     /\ closePhase' = "stopping"
@@ -551,7 +551,7 @@ RequestWorkerStop ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     contextBuild, local, calls, workerStale, stoppedBusy, oldEOF, admission>>
 
-\* worker.clj:894-897. The stop drain takes only the promises present
+\* worker.clj:983-986. The stop drain takes only the promises present
 \* then. Settlement does not release the counted leases.
 SettleStoppedPeer ==
     /\ closePhase = "stopping"
@@ -561,14 +561,14 @@ SettleStoppedPeer ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* worker.clj:898-909. Close the channel after settling existing replies.
+\* worker.clj:984-998. Close the channel after settling existing replies.
 CloseWorkerSocket ==
     /\ closePhase = "settled"
     /\ closePhase' = "socket-closed"
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* worker_peer.clj:195-200. The pump drains only the old peer on EOF.
+\* worker_peer.clj:212-218. The pump drains only the old peer on EOF.
 \* It need not run before worker stop returns or before rows are removed.
 DrainOldEOF ==
     /\ OldSocketClosed
@@ -581,15 +581,16 @@ DrainOldEOF ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot>>
 
-\* worker.clj:909-926,1371-1376. Stop returns after process cleanup. At
-\* this point the worker lock is free again, but the context lock is not.
+\* worker.clj:998-1014,1479-1485. Stop returns after the cleanup attempt.
+\* It releases the worker lock, but not the context lock. The process can still run.
+\* FinishWorkerStop tracks the return, not process exit, so it covers both orders.
 FinishWorkerStop ==
     /\ closePhase = "socket-closed"
     /\ closePhase' = "worker-stopped"
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:4734-4744,1786-1803. Forget cached contexts only after
+\* extensions.clj:4756-4766,1843-1851. Forget cached contexts only after
 \* worker stop returns. Forgetting a lease does not settle a late RPC.
 \* Late host release is a no-op on a forgotten row.
 DiscardSessionRows ==

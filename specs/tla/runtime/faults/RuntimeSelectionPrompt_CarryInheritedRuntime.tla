@@ -4,24 +4,24 @@ CONSTANTS Gateways, TurnLimit
 VARIABLES b, s
 vars == <<b, s>>
 
-\* Baseline: the old endpoint accepts an extra key but does not read it.
+\* Historical check: a Python-only gateway did not read an extra runtime_id.
 LegacyInit(req) ==
     /\ s = "unused"
     /\ b = [request |-> req, created |-> FALSE, retry |-> FALSE, turn |-> "idle",
              prompt |-> "none", tool |-> "none", run |-> "none"]
 BaselineInit == LegacyInit("omitted")
 RawLegacyInit == LegacyInit("babashka")
-\* gateway/server/sessions.clj:221-241 and gateway/state.clj:8316-8341.
+\* Current create and retry: gateway/server/sessions.clj:181-185,229-258 and gateway/state.clj:8444-8493.
 LegacyCreate == /\ ~b.created /\ b' = [b EXCEPT !.created = TRUE]
 LegacyRetry == /\ b.created /\ ~b.retry /\ b' = [b EXCEPT !.retry = TRUE]
-\* context/prompt.clj:720-795; loop/iteration.clj:804,2382-2389;
-\* loop/transcript.clj:2263-2294. There is only one guest language.
+\* The legacy actions have one runtime. Current Python still uses py3:
+\* runtime/python_surface.clj:52-66; loop/transcript.clj:2270-2285.
 LegacyPrompt == /\ b.created /\ b.turn = "idle"
                 /\ b' = [b EXCEPT !.prompt = "python", !.turn = "prompt"]
 LegacyRequest == /\ b.turn = "prompt"
                   /\ b' = [b EXCEPT !.tool = "py3", !.turn = "sent"]
 LegacyFinish == /\ b.turn = "sent" /\ b' = [b EXCEPT !.turn = "done"]
-\* gateway/server/turns.clj:230-249 and loop.clj:432-456.
+\* The current /run route is still Python only: gateway/server/turns.clj:231-258; loop.clj:436-460.
 LegacyRun == /\ b.created /\ b.turn \in {"idle", "done"}
               /\ b' = [b EXCEPT !.run = "python"]
 BaselineNext == (LegacyCreate \/ LegacyRetry \/ LegacyPrompt \/ LegacyRequest \/ LegacyFinish
@@ -35,7 +35,8 @@ PythonOnly == /\ (b.turn \in {"sent", "done"} => b.prompt = "python" /\ b.tool =
               /\ (b.run # "none" => b.created /\ b.run = "python")
 ExplicitLegacyChoice == (b.created /\ b.request # "omitted") => b.request = "python"
 
-\* PROPOSAL. Artifact refs identify all metadata and worker bits as one unit.
+\* The modern check includes current code and PROPOSAL rules. Only optional
+\* packages such as Babashka have saved digests. The two Python refs are model inputs.
 Py1 == <<"python", "v1">>
 Py2 == <<"python", "v2">>
 Bb1 == <<"babashka", "v1">>
@@ -49,8 +50,8 @@ Epochs == {"old", "new"}
 Routes == {"initial", "replacement"}
 ReopenResults == {"none", "refused", "opened"}
 
-\* A modern gateway takes a boot view of the catalog, not the next selection.
-\* A legacy gateway has no runtime feature or runtime_id readback.
+\* runtime/activation.clj:27-52,93-98 fixes the process boot view.
+\* The legacy gateway in this check has no runtime feature or runtime_id readback.
 ProposalInit ==
     /\ b = "unused"
     /\ \E g \in Gateways, epoch \in Epochs :
@@ -86,15 +87,14 @@ WireRuntime(r) == IF s.gateway = "legacy" THEN "none" ELSE r
 Probe == /\ s.probe = "none" \/ s.probedRoute # s.route
          /\ s' = [s EXCEPT !.probedRoute = s.route,
                            !.probe = IF s.gateway = "legacy" THEN "legacy" ELSE "runtime-id"]
-\* One endpoint change before create. Keep the old capability receipt.
+\* PROPOSAL: after the route changes, a receipt from the old gateway cannot permit a non-Python create.
 MoveCreateRoute(g) == /\ s.session = NoneRef /\ s.route = "initial"
                       /\ s' = [s EXCEPT !.route = "replacement", !.gateway = g]
 SelectNextCatalog == /\ s.gateway = "modern" /\ s.desired = "old"
                      /\ s' = [s EXCEPT !.desired = "new"]
 
-\* One key within the lifetime of the gateway's create cache. A replay
-\* returns the first successful row even if the request changed. A denied
-\* request does not reserve the key. Clients record the confirmed binding.
+\* gateway/state.clj:8460-8463,8476-8493. A replay keeps the first session and its
+\* runtime for the cache lifetime. A failed create removes its cache entry.
 Admission(req, gated) ==
     LET d == ServerSelection(req) IN
     /\ gated
@@ -111,10 +111,11 @@ Deny(req) ==
     /\ ~Negotiated(req) \/ (s.session = NoneRef /\ ServerSelection(req) = NoneRef)
     /\ s' = [s EXCEPT !.reply = "refused", !.actual = "none"]
 
-\* Session start fixes the descriptor, prompt source and worker artifact ref.
-\* Prompt and descriptor assembly still happen as separate actions.
-\* session/agents.clj:483-504 and loop/iteration.clj:2377-2389:
-\* the child can carry a parent's stable prefix into its first turn.
+\* loop/environment.clj:540-550,885-889 binds the session adapter.
+\* loop/iteration.clj:2460-2477 reuses a parent prefix only for the same runtime ID.
+\* The model keeps a separate parent ref and removes its runtime section. The
+\* code does not do that edit: it uses the compatible prefix or builds a new one.
+\* PROPOSAL: Send checks readiness at send. The code checks earlier for a non-Python guest.
 InheritPrefix(parentRef) ==
     /\ s.session # NoneRef /\ s.turns = 0 /\ s.inherited = NoneRef
     /\ parentRef # NoneRef
@@ -125,8 +126,8 @@ StartTurn ==
     /\ s' = [s EXCEPT !.step = "boot", !.turns = @ + 1]
 NextArtifact == Catalog(s.desired, s.session[1])
 
-\* Replacement uses the saved ref if that exact artifact can be claimed.
-\* Retained is an input from the artifact store, not a catalog default.
+\* runtime/activation.clj:54-91 claims the exact saved digest or refuses it.
+\* The model selects availability. The store keeps a pin for saved session rows.
 Reopen(retained, exactOnly) ==
     LET d == IF retained THEN s.session ELSE IF exactOnly THEN NoneRef ELSE NextArtifact IN
     /\ s.session # NoneRef /\ s.step = "idle" /\ s.reopened = "none"
@@ -157,8 +158,8 @@ CloseTurn == /\ s.step \in {"sent", "error"}
              /\ s' = [s EXCEPT !.step = "idle", !.prompt = NoneRef, !.tool = NoneRef,
                                !.worker = NoneRef, !.sections = 0, !.carried = NoneRef]
 
-\* The legacy /run shape does not identify a runtime. It must not be used
-\* to route code to a non-Python interpreter. Take the normal session lock.
+\* gateway/server/turns.clj:247-258 rejects a non-Python session on /run.
+\* loop.clj:436-460 holds the session lock while it runs the block.
 RunWithoutId(requirePython) ==
     /\ s.session # NoneRef /\ s.reopened # "refused" /\ s.step = "idle"
     /\ s' = [s EXCEPT !.run = IF requirePython /\ s.session[1] # "python" THEN "refused"

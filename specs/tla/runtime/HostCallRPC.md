@@ -12,9 +12,9 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 | `TakeCancelSnapshot` and control request | `python/worker.clj:1386–1429`. A Task cancel takes the snapshot before it sends control. Its `finally` finishes only matching callbacks that were in the snapshot. |
 | `ClaimCancelReplies`, `NormalClaim` | `python/worker.clj:249–270`; `python/worker_peer.clj:220–226`. Cancel removes the set, cancels its tasks, and sends replies one at a time. A normal handler sends only if it still owns the entry. |
 | `Authorize`, `Effect` | `python/worker.clj:223–260`. A connection must own the caller; a trusted guest thread can name a caller only for an allowed operation. |
-| Register outbound work and write | `python/worker_peer.clj:50–79,139–168`. Outbound waits are separate from callback tasks. A timeout is not proof of guest completion. |
+| Register outbound work and write | `python/worker_peer.clj:51–80,139–168`. Outbound waits are separate from callback tasks. A timeout is not proof of guest completion. |
 | Pump reply and EOF | `python/worker_peer.clj:200–218`. A reply settles the outbound wait for its ID. Host EOF drains the old peer's pending waits and stops its executors. |
-| Retry after false | `python/worker.clj:1440–1451`. A new attempt checks the active invocation again. |
+| Retry after false or `nil` | `python/worker.clj:1392–1393,1440–1451`. With no live worker, the loop sends no request and checks the frame every 10 ms. The host clears the frame when the call ends (`python/host.clj:129–137`). The safety checks omit these polls because they have no guest effect. This does not give a time limit for the host call. |
 
 ## Scope and bounds
 

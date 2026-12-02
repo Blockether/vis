@@ -7,16 +7,20 @@ separate artifact-store protocol.
 
 Paths other than `bin/vis-agent` are relative to `src/com/blockether/vis/internal/`.
 
-- `StageBundle`: `bin/vis-agent:1286-1291,1374-1385` stages the files in an
-  unselected release directory. `CommitBundle`: `:147-154` checks the bundle and
-  replaces its selection and rollback ref with one rename. `:119-126` reads
+- `StageBundle`: `bin/vis-agent:1288-1330,1376-1387` stages the files in an
+  unselected release directory. `CommitBundle`: `:149-156` checks the bundle and
+  replaces its selection and rollback ref with one rename. `:121-128` reads
   that selection once. `StopUpdate` can occur on either side of that rename.
-  A reader captures the selected and rollback refs before or after the rename.
+  The launcher uses only the selected ref. The writer reads both refs from one
+  record (`:136-143`). `CaptureBundle` keeps both fields to check the complete
+  record. The atomic rename gives the same selected ref to the launcher.
   An incomplete stage reports failure without changing the selected release.
 - `ResolvePython`, `ClaimPython`, `ReturnPython`: `python/runtime.clj:169-188`
   holds the runtime store lock during resolution or install and the required
-  cache claim. `paths.clj:465-509` defines the process and OS locks and fails a
-  required claim if the shared file lock is unavailable.
+  cache claim. The public function returns after it releases the lock.
+  `paths.clj:465-509` defines the locks and fails a required claim if the shared
+  file lock is unavailable. The claim stays active, so the modeled sweeper
+  cannot remove this tree between lock release and return.
 - `JudgePython`, `RemovePython`: `foundation/housekeeping.clj:372-411,695-717`
   holds the same store lock from the claim check through removal. The model
   starts with one old eligible directory and excludes the configured pin and

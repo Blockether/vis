@@ -12,26 +12,29 @@ Paths in this table are relative to `src/com/blockether/vis/internal/`.
 | One `SessionId` and one named alias, with an owner and a new generation for each process | `foundation/shell.clj:1045,1061–1085,1736–1796,1856–1876` |
 | Re-issue only for the same origin, command, and working directory; no re-issue while stopping | `foundation/shell.clj:1111–1146,1817–1837` |
 | Named attach, token-bound reads and sends; an open log request keeps its captured generation path | `foundation/shell.clj:1750–1753,1829–1837,2169–2193,2248–2287,2488–2501` |
-| SDK cancel requests a Task interrupt; a deadline can wait for the alias lock; stop checks the exit atom | `task.clj:355–379`, `foundation/shell.clj:1320–1347,1656–1671,1797–1803,2498–2499` |
-| OS exit does not retire the alias. The pump drains, waits, then retires the captured entry under the alias lock. The old Task row stays live until settlement publishes it. A successor can start before that publication. | `foundation/pty.clj:43–82`, `foundation/shell.clj:1300–1317,1363–1378,1673–1700`, `task.clj:133–177` |
-| Native spawn, bridge start, Task registration, and alias publication are separate steps. The bridge can accept before the shell is visible. | `foundation/shell.clj:1747–1796`, `foundation/pty_bridge.clj:172–222` |
-| PTY bridge accept, registration, detach, and stop; the bridge is optional | `foundation/pty_bridge.clj:169–222,285–305` |
-| The managed spawn retains scratch. The `Process.onExit` callback releases it. | `foundation/shell.clj:544–553`, `sandbox/jail.clj:711–743`, `paths.clj:603–611` |
-| Idle eviction releases the environment lease, not the child lease. A live Task blocks eviction. Other worker children can stay alive. | `loop/environment.clj:1563–1571`; `python/worker.clj:999–1013` |
+| SDK cancel requests a Task interrupt; a deadline can wait for the alias lock; stop checks the exit atom | `task.clj:384–425`, `foundation/shell.clj:1320–1347,1656–1671,1797–1803,2498–2499` |
+| OS exit does not retire the alias. The pump drains, waits, then retires the captured entry under the alias lock. The old Task row stays live until settlement publishes it. A successor can start before that publication. | `foundation/pty.clj:43–82`, `foundation/shell.clj:1300–1317,1363–1378,1673–1700`, `task.clj:149–196` |
+| Native spawn, bridge start, Task registration, and alias publication are separate steps. The bridge can accept before the shell is visible. | `foundation/shell.clj:1747–1796`, `foundation/pty_bridge.clj:160–230` |
+| PTY bridge accept, registration, detach, and stop; the bridge is optional | `foundation/pty_bridge.clj:167–224,299–310` |
+| The managed spawn retains scratch. The `Process.onExit` callback releases it. | `foundation/shell.clj:544–553`, `sandbox/jail.clj:711–743`, `paths.clj:613–621` |
+| Idle eviction releases the environment lease, not the child lease. A live Task blocks eviction. Other worker children can stay alive. | `loop/environment.clj:415–416,1563–1571`; `python/worker.clj:999–1013` |
 
 ## Bridge shutdown
 
 `reset-vals!` replaces the client set with `nil` and returns the old set
-(`foundation/pty_bridge.clj:217–222`). A concurrent accept can still return a
+(`foundation/pty_bridge.clj:218–223`). A concurrent accept can still return a
 socket. If it registers before the reset, the snapshot contains it. If it
 registers after the reset, the swap refuses it and the accept loop closes it
-(`:204–212`). The listener closes after the captured sockets. The old witness
+(`:205–213`). The listener closes after the captured sockets. The old witness
 required a separate set reset and is now the `SplitSnapshot` mutation.
 
 The bridge can accept before Task or alias publication. Its accept thread
-starts at `foundation/pty_bridge.clj:215`; the shell calls it before Task
+starts at `foundation/pty_bridge.clj:224`; the shell calls it before Task
 registration and alias publication (`foundation/shell.clj:1760–1796`).
 `NoClientBeforeTask` describes this reachability check, not a safety requirement.
+If startup throws after a successful bind, the bridge closes the listener
+and removes its socket file before it returns the error
+(`foundation/pty_bridge.clj:226–230`).
 
 ## Bounds and assumptions
 

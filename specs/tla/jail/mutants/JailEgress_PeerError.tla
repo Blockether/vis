@@ -34,26 +34,26 @@ Init == /\ lane \in Lanes
                      missedCached |-> FALSE, servedUnpublished |-> FALSE]
         /\ peer = [observed |-> "local", classified |-> FALSE]
 
-\* sandbox/gateway.clj:178-184; loop/environment.clj:745-755.
+\* sandbox/gateway.clj:165-171; loop/environment.clj:764-774.
 \* Order zero means that the token has never been used. Removal does not free it.
 Register(t) ==
     /\ auth.order[t] = 0
     /\ auth' = [auth EXCEPT !.order[t] = Cardinality({n \in Tokens : auth.order[n] # 0}) + 1,
                              !.live = @ \cup {t}]
 
-\* sandbox/gateway.clj:222-229,253-266. The listener and CA are independent of tokens.
+\* sandbox/gateway.clj:211-218,242-262. The listener and CA are independent of tokens.
 StartShared == /\ ~auth.shared
                /\ auth' = [auth EXCEPT !.shared = TRUE]
 StartCA == /\ ~auth.ca
            /\ auth' = [auth EXCEPT !.ca = TRUE]
 
-\* sandbox/gateway.clj:299-345. Reserve the port before its accept thread starts.
+\* sandbox/gateway.clj:295-315,322-344,367-372. Reserve the port before its accept thread starts.
 ReserveDoor == /\ ~auth.doorBound
                /\ auth' = [auth EXCEPT !.doorBound = TRUE]
 
 CanUseSlot(t) == auth.slot = 0 \/ auth.slot = Session(t)
 
-\* sandbox/gateway.clj:362-379. Fold append and the first force under the door lock.
+\* sandbox/gateway.clj:361-378. Fold append and the first force under the door lock.
 \* No slot for another session means that it must use the shared listener.
 Attach(t) ==
     /\ auth.shared /\ auth.ca /\ auth.doorBound /\ auth.disposing = 0
@@ -63,7 +63,7 @@ Attach(t) ==
                             !.firstOwner = IF @ = 0 THEN Session(t) ELSE @,
                             !.members = @ \cup {t}, !.doorServing = TRUE]
 
-\* sandbox/gateway.clj:193-199. Lookup does not take this lock.
+\* sandbox/gateway.clj:180-186. Lookup does not take this lock.
 BeginUnregister(t) ==
     /\ auth.disposing = 0 /\ t \in auth.live
     /\ auth' = [auth EXCEPT !.disposing = t, !.members = @ \ {t}]
@@ -71,14 +71,14 @@ FinishUnregister ==
     /\ auth.disposing # 0
     /\ auth' = [auth EXCEPT !.live = @ \ {auth.disposing}, !.disposing = 0]
 
-\* egress_proxy.clj:1252-1262. Zero stands for an absent or unknown token.
+\* egress_proxy.clj:1256-1266. Zero stands for an absent or unknown token.
 OpenShared(t) ==
     /\ auth.shared /\ auth.req.stage = "idle"
     /\ auth' = [auth EXCEPT !.req = [EmptyRequest EXCEPT !.selected = t, !.stage = "resolve"]]
 
 DoorAdmits(c) == c \in {"local", "own", "error"}
 
-\* sandbox/gateway.clj:272-297; egress_proxy.clj:1334-1340.
+\* sandbox/gateway.clj:268-293; egress_proxy.clj:1346-1352.
 OpenDoor(c) ==
     /\ auth.doorServing /\ auth.req.stage = "idle"
     /\ auth' = [auth EXCEPT !.req = [EmptyRequest EXCEPT !.door = TRUE, !.fromPeer = c,
@@ -87,7 +87,7 @@ OpenDoor(c) ==
 
 IsNewest(t) == \A u \in auth.members : auth.order[t] >= auth.order[u]
 
-\* sandbox/gateway.clj:317-318,370-372. The token read precedes the registry read.
+\* sandbox/gateway.clj:311-312,369-372. The token read precedes the registry read.
 ReadDoorToken(t) ==
     /\ auth.req.stage = "select"
     /\ IF auth.members = {} THEN t = 0 ELSE t \in auth.members /\ IsNewest(t)
@@ -96,7 +96,7 @@ ReadDoorToken(t) ==
 
 TokenPolicy(t) == IF t \in auth.live THEN "session" ELSE "deny"
 
-\* sandbox/gateway.clj:207-220; egress_proxy.clj:1258-1278.
+\* sandbox/gateway.clj:194-209; egress_proxy.clj:1262-1282.
 \* Policy use can outlast this read. Record the fact at the read, not at teardown.
 Resolve ==
     LET t == auth.req.selected IN
@@ -104,7 +104,7 @@ Resolve ==
     /\ auth' = [auth EXCEPT !.req.stage = "done", !.req.wasLive = t \in auth.live,
                             !.req.result = TokenPolicy(t)]
 
-\* sandbox/gateway.clj:212-215. The registered policy call can throw.
+\* sandbox/gateway.clj:199-204. The registered policy call can throw.
 ResolveFault ==
     LET t == auth.req.selected IN
     /\ auth.req.stage = "resolve" /\ t \in auth.live
@@ -114,7 +114,7 @@ ResolveFault ==
 FinishRequest == /\ auth.req.stage = "done"
                  /\ auth' = [auth EXCEPT !.req = EmptyRequest]
 
-\* gateway/server.clj:3013-3023. The process ends; listener lifetime ends with it.
+\* gateway/server.clj:3013-3025. The process ends; listener lifetime ends with it.
 EndProxyProcess ==
     auth' = [auth EXCEPT !.ended = TRUE, !.shared = FALSE, !.ca = FALSE,
                          !.doorBound = FALSE, !.doorServing = FALSE,
@@ -235,7 +235,7 @@ PortsNext ==
     \/ Sweep \/ ReadOtherPorts
     \/ \E obs \in Observations, ok \in BOOLEAN : CheckOtherPort(obs, ok, TRUE, TRUE, TRUE)
 
-\* sandbox/gateway.clj:272-291; gateway/server.clj:2353-2369.
+\* sandbox/gateway.clj:268-287; gateway/server.clj:2353-2370.
 \* The API classifies either known jailed peer as confined. A check error gives false.
 CheckGateway(c) == peer' = [observed |-> c, classified |-> c \in {"own", "other"}]
 

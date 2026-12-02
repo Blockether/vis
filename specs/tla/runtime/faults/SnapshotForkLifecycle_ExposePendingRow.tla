@@ -3,8 +3,8 @@ EXTENDS Naturals
 
 \* SandboxPersistence owns the bytes and guest calls. Catalog publication
 \* selects one complete revision (session/checkpoint.clj:234-244).
-\* SessionTurnRuntime owns turn admission and bounded close (loop.clj:424-477).
-\* CouncilChildTurn owns child admission and handoff (gateway/state.clj:9198-9266).
+\* SessionTurnRuntime owns turn admission and bounded close (loop.clj:428-481).
+\* CouncilChildTurn owns child admission and handoff (gateway/state.clj:9348-9419).
 CONSTANTS SessionCount, LastTurn, Keep, Stress, Faults
 VARIABLES rows, disk, save, fork, restore, badFork, badPrune, forkImage, forkLost, proposal
 vars == <<rows, disk, save, fork, restore, badFork, badPrune, forkImage, forkLost>>
@@ -83,7 +83,7 @@ SaveAbort ==
   /\ save' = "done"
   /\ UNCHANGED <<rows, disk, fork, restore, badFork, badPrune, forkImage, forkLost>>
 
-\* gateway/state.clj:9583-9600; persistance/sqlite/core.clj:6980-6983,7147-7150.
+\* gateway/state.clj:9636-9654; persistance/sqlite/core.clj:7049-7065,7135-7138.
 \* Reserve a pending row in the write transaction. No reader sees it yet.
 ForkRow(s, d, k, early) ==
   /\ fork.phase = "idle" /\ Active(s) /\ s < d /\ rows[d].status = "absent"
@@ -93,8 +93,8 @@ ForkRow(s, d, k, early) ==
                               !.mapped = k, !.whole = (k = rows[s].cut)]
   /\ UNCHANGED <<disk, save, restore, badFork, badPrune, forkImage, forkLost>>
 
-\* Council child creates no saved defs or fork turns (gateway/state.clj:9227-9266,
-\* persistance/sqlite/core.clj:6937-6941). It can get a model-input checkpoint, not a file.
+\* Council child creates no saved defs or fork turns (gateway/state.clj:9374-9402,
+\* persistance/sqlite/core.clj:6939-6943). It can get a model-input checkpoint, not a file.
 ChildRow(s, d) ==
   /\ Stress
   /\ Active(s) /\ s < d /\ rows[d].status = "absent"
@@ -150,7 +150,7 @@ ForkCopyDefs ==
   /\ UNCHANGED <<rows, save, restore, badPrune, forkLost>>
 
 \* The database commit makes a ready destination visible. The gateway can
-\* register and broadcast it only after this step (gateway/state.clj:9608-9610).
+\* register and broadcast it only after this step (gateway/state.clj:9662-9664).
 ForkCommitIf(ready) ==
   /\ fork.phase # "idle" /\ ready /\ rows[fork.dst].status \in {"pending", "active"}
   /\ rows' = [rows EXCEPT ![fork.dst] = Row("active", fork.mapped)]
@@ -159,8 +159,8 @@ ForkCommitIf(ready) ==
 ForkCommit == ForkCommitIf(fork.phase = "ready")
 
 \* Read the turn list and prune under the file lock; keep the window plus the last
-\* checkpoint before it. Zero retention removes turn states only (python/env.clj:2745-2782,
-\* gateway/state.clj:10816-10856,11035-11048, loop/python_exec.clj:942-954).
+\* checkpoint before it. Zero retention removes turn states only (python/env.clj:2645-2686,
+\* gateway/state.clj:10980-11021,11204-11217, loop/python_exec.clj:998-1007).
 Prune(s, keep) ==
   /\ Active(s)
   /\ Free(s)
@@ -178,7 +178,7 @@ Prune(s, keep) ==
              (Copying /\ s = fork.src /\ (gone \cap fork.pins) # {}))
   /\ UNCHANGED <<save, fork, restore, badFork, forkImage, forkLost>>
 
-\* DB delete and the tombstone precede background teardown (gateway/state.clj:11094-11102).
+\* DB delete and the tombstone precede background teardown (gateway/state.clj:11148-11172).
 DeleteRow(s) ==
   /\ Active(s)
   /\ rows' = [rows EXCEPT ![s].status = "deleted"]
@@ -189,7 +189,7 @@ FenceDelete(s) ==
   /\ rows' = [rows EXCEPT ![s].status = "fenced"]
   /\ UNCHANGED <<disk, save, fork, restore, badFork, badPrune, forkImage, forkLost>>
 
-\* Close can force-dispose after waiting for the turn lock (loop.clj:458-477).
+\* Close can force-dispose after waiting for the turn lock (loop.clj:462-480).
 Dispose(s) ==
   /\ rows[s].status = "fenced"
   /\ rows' = [rows EXCEPT ![s].status = "disposed"]

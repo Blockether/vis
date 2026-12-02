@@ -25,7 +25,7 @@ Init == /\ head = 0 /\ floor = 0 /\ ring = <<>>
         /\ queue = <<>> /\ need = {} /\ gap = 0 /\ last = 0 /\ output = <<>>
         /\ retiredRead = FALSE
 
-\* state.clj:1250-1321; replay_ring.clj:107-189. Size cap stands for count/bytes.
+\* state.clj:904-953,1034-1046,1283-1333; replay_ring.clj:107-189. Size cap stands for count/bytes.
 \* A missing descriptor clears the ring but the live sink still sees the event.
 \* The terminal ends this turn. An ephemeral frame after it is allowed.
 Publish(k) ==
@@ -48,14 +48,14 @@ Publish(k) ==
     /\ UNCHANGED <<rejected, tries, asked, base, ahead, plan, page, through, captureFloor,
                    gap, last, output, retiredRead>>
 
-\* wire.clj:60-86; state.clj:1274-1288. A colliding map never consumes a cursor.
+\* wire.clj:60-86; state.clj:1283-1308. A colliding map never consumes a cursor.
 RejectWire ==
     /\ Stress /\ ~rejected /\ head < MaxSeq
     /\ rejected' = TRUE
     /\ UNCHANGED <<head, floor, ring, kind, phase, tries, asked, base, ahead, plan,
                    page, through, captureFloor, queue, need, gap, last, output, retiredRead>>
 
-\* server.clj:802-849. Effective cursor resolves before capture. The reduced
+\* server.clj:803-850,1023-1031. Effective cursor resolves before capture. The reduced
 \* running-turn rewind is 0; after the terminal use the present high-water.
 Resolve(req) ==
     /\ phase = "off" /\ tries < (IF Stress THEN 2 ELSE 1)
@@ -67,7 +67,7 @@ Resolve(req) ==
     /\ UNCHANGED <<head, floor, ring, kind, rejected, plan, page, through,
                    captureFloor, queue, need, gap, last, output, retiredRead>>
 
-\* state.clj:1040-1059,1112-1117,1487-1504. Capture and sink registration share the lock.
+\* state.clj:1052-1071,1124-1129,1500-1517,1528-1531. Capture and sink registration share the lock.
 Capture(mode) ==
     /\ phase = "resolve"
     /\ LET win == SelectSeq(ring, LAMBDA i : i > base)
@@ -94,7 +94,7 @@ Ready ==
     /\ UNCHANGED <<head, floor, ring, kind, rejected, tries, asked, base, ahead,
                    plan, page, through, captureFloor, queue, need, output, retiredRead>>
 
-\* state.clj:1096-1104,1119-1132; server.clj:1043-1054. Check and read under one lock.
+\* state.clj:1098-1116,1131-1144; server.clj:1044-1055. Check and read under one lock.
 \* A loaded page is independent of later removal. A page is one row in this model.
 AbortReplay(corrupt) ==
     /\ plan' = <<>> /\ page' = 0 /\ retiredRead' = retiredRead
@@ -113,7 +113,7 @@ ReadPage ==
     /\ UNCHANGED <<head, kind, rejected, tries, asked, base, ahead,
                    through, captureFloor, queue, need, output>>
 
-\* state.clj:1061-1070,1096-1104. A corrupt body clears the current ring.
+\* state.clj:1073-1082,1108-1116. A corrupt body clears the current ring.
 ReadCorrupt ==
     /\ Stress /\ phase = "replay" /\ page = 0 /\ plan # <<>>
     /\ Head(plan) \in Elems(ring)
@@ -121,14 +121,14 @@ ReadCorrupt ==
     /\ UNCHANGED <<head, kind, rejected, tries, asked, base, ahead,
                    through, captureFloor, queue, need, output>>
 
-\* server.clj:1010-1018. An oversized body yields an elision with the same cursor.
+\* server.clj:645-659,1011-1019. An oversized body yields an elision with the same cursor.
 \* Record the cursor, not the payload bytes, for both normal frames and elisions.
 Allows(n) == n > last \/ ~CheckMonotonic
 Write(n) == IF Allows(n)
             THEN /\ output' = Append(output,n) /\ last' = n
             ELSE UNCHANGED <<output,last>>
 
-\* server.clj:1010-1018,1048-1054. Coverage changes only if write! accepts the marker.
+\* server.clj:1011-1019,1049-1055. Coverage changes only if write! accepts the marker.
 WriteGap == /\ phase = "marker" /\ phase' = "replay"
             /\ IF Allows(through) THEN /\ gap' = through /\ last' = through
                                   ELSE UNCHANGED <<gap,last>>
@@ -139,7 +139,7 @@ WritePage == /\ phase = "replay" /\ page # 0 /\ Write(page) /\ page' = 0
              /\ UNCHANGED <<head, floor, ring, kind, rejected, phase, tries, asked, base, ahead,
                             plan, through, captureFloor, queue, need, gap, retiredRead>>
 
-\* server.clj:1043-1072. One writer; finish replay before draining the queue.
+\* server.clj:963-973,1044-1073. One writer; finish replay before draining the queue.
 Live == /\ phase = "replay" /\ page = 0 /\ plan = <<>> /\ phase' = "live"
         /\ UNCHANGED <<head, floor, ring, kind, rejected, tries, asked, base, ahead, plan,
                        page, through, captureFloor, queue, need, gap, last, output, retiredRead>>

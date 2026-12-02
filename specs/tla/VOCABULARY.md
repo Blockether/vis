@@ -6,27 +6,27 @@ this file. Each model states, in its header, the assumptions that another model 
 | Name | Meaning | Code anchor |
 |---|---|---|
 | `SessionId` | Session identity. | `gateway/state.clj` |
-| `TurnRunKey` | One run of one turn; a resumed turn gets a new key. | `gateway/state.clj:5124-5185` |
+| `TurnRunKey` | One run of one turn; a resumed turn gets a new key. | `gateway/state.clj:5173-5206` |
 | `InvocationId` | One sandbox block (call id). | `loop/python_exec.clj` |
 | `CallbackId` | One host call from the guest, per direction and transport epoch. | `python/worker_peer.clj` |
-| `WorkerIdentity` | Worker key: sandbox, shared trusted, or per-session trusted. | `python/worker.clj:331-351` |
+| `WorkerIdentity` | Worker key: sandbox, shared trusted, or per-session trusted. | `python/worker.clj:329-346,377-381,1233-1241` |
 | `WorkerGeneration` | One started process for one key; a replacement is a new generation. | `python/worker.clj` |
 | `TransportEpoch` | One connection between host and worker. | `python/worker_peer.clj` |
-| `GrantEpoch` | One version of the live sandbox grant of a session. | `sandbox/jail.clj:132-185` |
-| `ContextLease` | A use of a trusted extension context that holds it open. | `python/extensions.clj:1781-1843` |
+| `GrantEpoch` | One version of the live sandbox grant of a session. | `sandbox/jail.clj:124-164` |
+| `ContextLease` | A use of a trusted extension context that holds it open. | `python/extensions.clj:1831-1862` |
 | `EffectOwner` | The (session, run, invocation, generation) that may commit an effect, incl. a snapshot publish. | - |
 | `JailGeneration` | The loaded jail library of one host process (one per process). | `Jail.java:66-89` |
-| `OwnerRecord` | Jail owner record: host PID + start time. | `sandbox/jail.clj:240-327` |
+| `OwnerRecord` | Jail owner record: host PID + start time. | `sandbox/jail.clj:236-264,318-334` |
 | `PolicyProfile` | Capability profile of a jail (live-path Unix, copy-in Windows). | `visjail.h` |
-| `ManagedLaunch` | Spawn through `sandbox/jail.clj:677-708` (shell, PTY, MCP stdio, worker). | `sandbox/jail.clj` |
+| `ManagedLaunch` | Spawn through `sandbox/jail.clj:711-743` (shell, PTY, MCP stdio, worker). | `sandbox/jail.clj` |
 | `RuntimeId` | Guest runtime of a session (python, babashka, javascript, typescript); immutable per session. | - |
 | `FormatId`, `FormatVersion` | Persistence format of one runtime; a reader accepts only known pairs. | - |
-| `TurnSlot` | Persisted turn identity for a checkpoint. Not `TurnRunKey`. | `gateway/state.clj:10822-10856` |
-| `SnapshotRevision` | One immutable, committed artifact set. Not `WorkerGeneration`. | `python/env.clj:2371-2925` |
+| `TurnSlot` | Persisted turn identity for a checkpoint. Not `TurnRunKey`. | `session/checkpoint.clj:234-244` |
+| `SnapshotRevision` | One immutable, committed artifact set. Not `WorkerGeneration`. | `python/env.clj:2517-2551,2619-2635` |
 | `SnapshotManifest` | Verified runtime, format, name inventory, native-language helper source refs and value blob refs with digests. | - |
-| `SnapshotRef` | Host pointer to a revision: live, or one `TurnSlot`. | `python/env.clj:2625-2660` |
+| `SnapshotRef` | Host pointer to a revision: live, or one `TurnSlot`. | `session/checkpoint.clj:234-244,287-293` |
 | `SnapshotPin` | Durable GC claim on a revision (restore, fork copy, active reader). | - |
-| `SessionEpoch` | Durable deletion fence of a session; a publish after it fails. Not `GrantEpoch`. | `gateway/state.clj:10940-11003` |
+| `SessionEpoch` | Durable deletion fence of a session; a publish after it fails. Not `GrantEpoch`. | `gateway/state.clj:11148-11156` and `session/checkpoint.clj:186-192,213-224` |
 
 ## Rules for each model
 - Files: `<Name>.tla`, `<Name>.cfg` (small, exhaustive), optional `<Name>.adversarial.cfg`, `mutants/<Name>_<guard>.tla`,

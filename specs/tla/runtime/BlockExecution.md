@@ -9,11 +9,11 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 | Model step | Code |
 |---|---|
 | `Stamp`, `SetFlag`, `Drain`, `ReadRegistration`, `Register` | `session/cancellation.clj:177–196,225–237`. The cancel lock orders reason, flag and drain. A concurrent insert either joins the batch or sees the closed registry and fires inline. |
-| Cancel hook, catch and disposal | `loop/python_exec.clj:699–708,718–726`. The catch stops the block before it removes the hook. |
+| Cancel hook, catch and disposal | `loop/python_exec.clj:703–712,722–730`. The catch stops the block before it removes the hook. |
 | Tag, reply registration, send and clear | `python/env.clj:1781–1797`; `python/worker_peer.clj:139–159`. Clearing the old tag checks the call ID. The guest reply and host future are different completions. |
 | Snapshot and target selection | `python/env.clj:1771–1779,1808–1819`. The wall does not stop or wait on awaited Tasks. |
-| Interrupt, watch and retire | `loop/python_exec.clj:99–191,734–742`. The wall waits before it cancels the future on a false answer. A future that throws does not count as complete in that wait. Retirement claims the worker once. |
-| Recover stdout and renew | `loop/python_exec.clj:758–770`; `python/env.clj:1634–1663`; `session/cancellation.clj:141–148`. The slot lock guards disposal and the cancel lock guards the final update. |
+| Interrupt, watch and retire | `loop/python_exec.clj:99–191,739–746`. The wall waits before it cancels the future on a false answer. A future that throws does not count as complete in that wait. Retirement claims the worker once. |
+| Recover stdout and renew | `loop/python_exec.clj:762–774`; `python/env.clj:1634–1663`; `session/cancellation.clj:141–148`. The slot lock guards disposal and the cancel lock guards the final update. |
 
 ## Scope and bounds
 

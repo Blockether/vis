@@ -2,9 +2,9 @@
 EXTENDS Integers, FiniteSets
 
 \* One SessionId; one live state and one checkpoint at a persisted TurnSlot.
-\* BlockExecution: a timeout can keep globals (loop/python_exec.clj:722-765).
+\* BlockExecution: a timeout can keep globals (loop/python_exec.clj:739-784).
 \* WorkerLifecycle: a replacement has a new WorkerGeneration and does not replay
-\* the old InvocationId (python/env.clj:1625-1651).
+\* the old InvocationId (python/env.clj:1634-1663).
 \* Save and read use the same snapshot lock (session/checkpoint.clj:211-249,287-293).
 \* Read materializes one revision before guest replay (python/env.clj:2885-2898).
 CONSTANTS Cases, Targets
@@ -60,7 +60,7 @@ Init == /\ p = 0
 
 \* The outcome is known before checkpoint; a timed-out block can have
 \* changed globals. This records changes, not a transaction in the guest.
-\* loop/python_exec.clj:722-765,903-942; python/env.clj:2510-2537.
+\* loop/python_exec.clj:739-784,942-985; python/env.clj:2619-2635.
 BlockOutcome == /\ step = "start"
                 /\ step' = "block"
                 /\ expected' = IF scenario \in {"retired", "stale"} THEN 1 ELSE 2
@@ -68,7 +68,7 @@ BlockOutcome == /\ step = "start"
                                lastCommit, notice, target, readState, found, report>>
 
 \* python/env.clj:2626-2635; session/checkpoint.clj:222-233;
-\* loop/python_exec.clj:1002-1011. Refusal keeps the old ref and reports it.
+\* loop/python_exec.clj:1008-1017. Refusal keeps the old ref and reports it.
 Capture == /\ step = "block"
            /\ LET denied == scenario = "retired" \/ scenario = "timeout"
                   over == scenario \in {"budget", "utf8"}
@@ -108,7 +108,7 @@ StartIndependentRead == /\ step = "block" /\ scenario = "concurrentRead" /\ read
                         /\ UNCHANGED <<scenario, step, generation, live, turn, staged, expected,
                                        lastCommit, notice, target, found, report>>
 
-\* session/checkpoint.clj:214-226. A newer admission changes only the catalog
+\* session/checkpoint.clj:158-173,214-226. A newer admission changes only the catalog
 \* owner here, not the selected ref. The old request still presents its
 \* captured owner (1), worker generation and expected revision.
 CapturedOwner == [invocation |-> 1, workerGeneration |-> 1]
@@ -134,7 +134,10 @@ Restart(t) == /\ step \in {"block", "capture", "blob", "idle"}
               /\ UNCHANGED <<scenario, live, turn, staged, expected,
                              lastCommit, notice, found, report>>
 
-\* Only source entries marked :lost can ask for a spill file (env.clj:2880).
+\* python/env.clj:2893-2898. Only the legacy read uses the guest report's :lost
+\* entries to select spill files. The current read restores files from the
+\* manifest before it reads the report.
+\* NeedsSpill records which spill the reader can restore in each case.
 NeedsSpill == Contents(readState.snap)["spill"] # 0
 SpillView == CurrentTarget
 Unreadable == SourceFile(readState) # 0 /\

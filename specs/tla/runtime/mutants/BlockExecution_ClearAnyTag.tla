@@ -54,7 +54,7 @@ Register == /\ s.hook = "read-open"
                     THEN [s EXCEPT !.hook = "claimed", !.synchronous = TRUE]
                     ELSE [s EXCEPT !.hook = "queued", !.phase = "await"]
 
-\* python_exec.clj:607-675; env.clj:1769-1785,2329-2332.
+\* python_exec.clj:624-701; env.clj:1781-1797,2341-2345.
 \* The first host future can run before its hook is ready.
 TagCall == /\ s.waiter = "queued" /\ ~s.down
            /\ s' = [s EXCEPT !.waiter = "running", !.guest = "tagged", !.callOpen = TRUE, !.activeTag = 1]
@@ -70,9 +70,9 @@ SendCall == /\ s.guest = "writing" /\ ~s.down
 \* Worker.java:206-230: dispatch installs a call target; exit removes it.
 EnterGuest == /\ s.guest = "sent" /\ s' = [s EXCEPT !.guest = "entered"]
 ExitGuest == /\ s.guest = "entered" /\ s' = [s EXCEPT !.guest = "exited"]
-\* worker_peer.clj:164-208: the real reply belongs to the first request.
+\* worker_peer.clj:200-210: the real reply belongs to the first request.
 ReceiveFirstReply == /\ s.guest = "exited" /\ s' = [s EXCEPT !.guest = "replied"]
-\* env.clj:1780-1785: clear the host tag as the host exits. A cancelled
+\* env.clj:1792-1797: clear the host tag as the host exits. A cancelled
 \* waiter can leave even while its RPC reply is owed.
 CanClearTag == TRUE
 UntagCall == /\ s.callOpen
@@ -100,7 +100,7 @@ CheckDeadline == /\ s.phase = "await" /\ s.sample # "none"
                          ELSE [s EXCEPT !.sample = "none"]
 TakeResult == /\ s.phase = "await" /\ s.waiter \in {"ok", "error"}
               /\ s' = [s EXCEPT !.phase = "dispose", !.sample = "none"]
-\* python_exec.clj:705-713: deref can throw when the future was cancelled,
+\* python_exec.clj:722-730: deref can throw when the future was cancelled,
 \* or the host await thread was interrupted. The catch runs a distinct stop
 \* before finally disposes the hook, without joining its unwind watcher.
 ThrowAwait == /\ s.phase = "await"
@@ -108,7 +108,7 @@ ThrowAwait == /\ s.phase = "await"
               /\ s' = [s EXCEPT !.phase = "await-error", !.sample = "none", !.awaitFailed = TRUE]
 AfterAwaitStop == /\ s.phase = "await-error" /\ s.stop["await-error"].stage = "returned"
                   /\ s' = [s EXCEPT !.phase = "dispose"]
-\* cancellation.clj:189-191. Dispose does not revoke a hook that drain
+\* cancellation.clj:194-196. Dispose does not revoke a hook that drain
 \* already took. Dispose precedes the wall stop, but follows the catch stop.
 DisposeHook == /\ s.phase = "dispose"
                /\ s' = [s EXCEPT !.hook = IF @ = "queued" THEN "disposed" ELSE @,
@@ -116,7 +116,7 @@ DisposeHook == /\ s.phase = "dispose"
                                          ELSE IF s.awaitFailed \/ s.waiter = "error"
                                               THEN "stdout-error" ELSE "result"]
 
-\* python_exec.clj:159-164,686-695,725-729; env.clj:1759-1767.
+\* python_exec.clj:163-179,703-712,739-746; env.clj:1771-1779.
 \* The snapshot is before the control request. One real reply is enough.
 ReadBeforeRetire == /\ s.phase = "before"
                     /\ s' = [s EXCEPT !.phase = "wall", !.before = s.retired]
@@ -126,11 +126,11 @@ Snapshot(k) == /\ s.stop[k].stage = "idle"
                     [] OTHER -> s.phase = "await-error"
                /\ s' = [s EXCEPT !.stop[k].stage = "select", !.stop[k].snap = StillOwed,
                                   !.hook = IF k = "hook" THEN "started" ELSE @]
-\* env.clj:1797-1807 reads the invocation after the reply snapshot.
+\* env.clj:1808-1819 reads the invocation after the reply snapshot.
 SelectTarget(k) == /\ s.stop[k].stage = "select"
                    /\ s' = [s EXCEPT !.stop[k].stage = "control",
                                       !.stop[k].target = s.activeTag = 1]
-\* worker.clj:1194-1196,1279-1320; Worker.java:225-230,316-325.
+\* worker.clj:1301-1303,1386-1438; Worker.java:225-230,316-325.
 \* False is legal before dispatch or after exit. No target is also false.
 \* Failure and expiry are not false.
 Resolve(k, a) == /\ s.stop[k].stage = "control"
@@ -141,7 +141,7 @@ Resolve(k, a) == /\ s.stop[k].stage = "control"
                  /\ s' = [s EXCEPT !.stop[k].stage = IF a \in {"error", "deadline"}
                                                     THEN "retire" ELSE "answered",
                                     !.stop[k].answer = a]
-\* python_exec.clj:181-191,734-742. Even a false wall answer needs a wait. The wall joins, but
+\* python_exec.clj:181-191,739-746. Even a false wall answer needs a wait. The wall joins, but
 \* the cancel hook returns without waiting. False also cancels the waiter.
 WatchIfNeeded(k) == /\ s.stop[k].stage = "answered"
                     /\ s' = [s EXCEPT !.stop[k].stage = "finish",
@@ -161,7 +161,7 @@ FinishStop(k) == /\ IF k = "wall" THEN s.stop[k].stage = "joined"
                                     !.waiter = IF s.stop[k].answer # "true" /\ ~WaiterDone
                                                THEN "cancelled" ELSE @]
 
-\* python_exec.clj:130-152. Guest replies are different from the host future.
+\* python_exec.clj:139-161. Guest replies are different from the host future.
 FutureReady(k) == IF k = "wall" THEN s.waiter = "ok" ELSE WaiterDone
 WatchReady(k) == FutureReady(k) /\ ~Taken(k)
 WatchComplete(k) == /\ s.stop[k].watch = "watching" /\ WatchReady(k)
@@ -170,7 +170,7 @@ WatchComplete(k) == /\ s.stop[k].watch = "watching" /\ WatchReady(k)
 WatchDeadline(k) == /\ s.stop[k].watch = "watching" /\ ~WatchReady(k)
                     /\ s' = [s EXCEPT !.stop[k].watch = "retire"]
 
-\* python_exec.clj:100-128; env.clj:1743-1755. The CAS marks retirement
+\* python_exec.clj:109-137; env.clj:1755-1767. The CAS marks retirement
 \* before teardown returns. A losing attempt does not wait for the owner.
 CanClaim == ~s.retired
 Retire(k, w) == /\ (IF w THEN s.stop[k].watch ELSE s.stop[k].stage) = "retire"
@@ -185,7 +185,7 @@ FinishRetire(k, w) == /\ (IF w THEN s.stop[k].watch ELSE s.stop[k].stage) = "own
                                      !.stop[k].watch = IF w THEN "done" ELSE @,
                                      !.waiter = IF WaiterDone THEN @ ELSE "cancelled"]
 
-\* python_exec.clj:725-757: after control returns, read retirement, recover
+\* python_exec.clj:742-774: after control returns, read retirement, recover
 \* stdout, then read the turn flag before calling env/renew-python-sandbox!.
 AfterWallStop == /\ s.phase = "wall" /\ s.stop["wall"].stage = "returned"
                  /\ s' = [s EXCEPT !.phase = "stdout", !.after = s.retired]
@@ -196,7 +196,7 @@ RecoverOutput == /\ s.phase \in {"stdout", "stdout-error"}
 ReadRenewal == /\ s.phase = "decide"
                /\ s' = [s EXCEPT !.phase = IF s.after /\ ~s.before /\ ~s.flag
                                            THEN "renew" ELSE "result"]
-\* env.clj:1612-1623,1634-1651: dispose and renewal serialize on the slot.
+\* env.clj:1621-1632,1655-1663: dispose and renewal serialize on the slot.
 \* Renewal creates an unbuilt slot; this action does not start a process.
 DisposeEnv == /\ Adversarial /\ (s.phase \in {"stdout", "decide", "renew"}
                                  \/ (s.phase = "published" /\ s.next \in {"submitted", "context", "tagged", "sent"}))
@@ -209,7 +209,7 @@ CommitRenewal == /\ s.phase = "renew"
                                !.outputBeforeRenew = ~CanRenew \/ s.output # "none",
                                !.renewAfterFlag = CanRenew /\ s.flag,
                                !.renewAfterDispose = CanRenew /\ s.disposed]
-\* python_exec.clj:759-809: publish one envelope and clear the block owner.
+\* python_exec.clj:776-828: publish one envelope and clear the block owner.
 Publish == /\ s.phase = "result"
            /\ s' = [s EXCEPT !.phase = "published",
                               !.outcome = IF s.expired THEN "timeout"
@@ -218,21 +218,21 @@ Publish == /\ s.phase = "result"
 \* cancellation does not recall a submission that already passed this gate.
 SubmitNext == /\ FollowNext /\ s.phase = "published" /\ s.next = "none" /\ ~s.flag
               /\ s' = [s EXCEPT !.next = "submitted"]
-\* python_exec.clj:855-902; env.clj:820-858. Resolve the current slot or
+\* python_exec.clj:885-927; env.clj:829-867. Resolve the current slot or
 \* refuse a retired one. A replacement is built on this separate entry.
 ResolveNextContext == /\ s.next = "submitted"
                       /\ s' = IF s.disposed \/ (s.retired /\ ~s.renewed)
                                THEN [s EXCEPT !.next = "refused"]
                                ELSE [s EXCEPT !.next = "context",
                                                !.nextGeneration = IF s.renewed THEN 2 ELSE 1]
-\* env.clj:2310-2332,1769-1785. The captured context can be closed
+\* env.clj:2322-2345,1781-1787. The captured context can be closed
 \* before the next host future passes the dispose check and tags its call.
 TagNext == /\ s.next = "context"
            /\ s' = IF s.disposed
                     THEN [s EXCEPT !.next = "refused"]
                     ELSE [s EXCEPT !.next = "tagged", !.nextInvocation = 2,
                                     !.activeTag = IF s.nextGeneration = 1 THEN 2 ELSE @]
-\* worker.clj:1198-1221; Worker.java:206-230,316-329. A dead worker
+\* worker.clj:1252-1275; Worker.java:206-230,316-329. A dead worker
 \* cannot accept this request. A later tag never reuses the first call ID.
 NextWorkerDown == s.disposed \/ (s.nextGeneration = 1 /\ s.down)
 SendNext == /\ s.next = "tagged"

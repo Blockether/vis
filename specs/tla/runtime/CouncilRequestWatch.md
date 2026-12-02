@@ -9,10 +9,10 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 | Model step | Code |
 |---|---|
 | `Register`, `Recheck` | `session/agents.clj:1108–1143`. An open request settles the watch at once. Else the watch waits, and the idle check runs after the registration (`:1141`). |
-| `Register` row | `session/agents.clj:1122`; `task.clj:60–61,233`. `:listed? false` keeps the watch out of each client row, Task snapshot and durable intent. |
-| `Ask` | `session/agents.clj:1145`. A committed request settles each pending watch with a batch. |
-| `ChildEnd`, `SettleIdle` | `gateway/state.clj:4580`; `session/agents.clj:1099–1106`. The child row ends first, then the check reads the children of the leader. |
-| `TurnEnd` | `gateway/state.clj:4558`; `session/agents.clj:1083–1097`. Each end of a turn, also a stop, runs `finish-turn!`. |
+| `Register` row | `session/agents.clj:1122`; `task.clj:60–77,82–85,232–235`. `:listed? false` keeps the watch out of each client row, Task snapshot and durable intent. |
+| `Ask` | `session/agents.clj:1145–1155,1794–1801`. A committed request settles each pending watch with a batch. |
+| `ChildEnd`, `SettleIdle` | `gateway/state.clj:4573–4585`; `session/agents.clj:1099–1106`. The child row ends first, then the check reads the children of the leader. |
+| `TurnEnd` | `gateway/state.clj:4557–4563`; `session/agents.clj:1083–1097`. Each end of a turn, also a stop, runs `finish-turn!`. |
 
 ## Scope and properties
 

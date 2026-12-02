@@ -13,10 +13,16 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 |---|---|
 | `Capture`, `StageLiveBlob` | `python/env.clj:2626-2635` rejects missing or oversized source. `session/checkpoint.clj:261-285` stages values, helper source and the manifest in one private revision. A failed stage removes the candidate. |
 | `CommitRefs`, `SourceWriteError` | `session/checkpoint.clj:61-63,222-249` writes the catalog atomically. Both refs select the staged revision in that write. A failure or refusal retains the old refs. |
-| Budget refusal | `session/checkpoint.clj:222-233` records a refusal with the prior revision. `loop/python_exec.clj:1002-1011` returns the receipt and a notice. |
+| Budget refusal | `session/checkpoint.clj:222-233` records a refusal with the prior revision. `loop/python_exec.clj:1008-1017` returns the receipt and a notice. |
 | `ReadSource`, `RestoreAndReport` | `session/checkpoint.clj:287-293`; `python/env.clj:2802-2823,2885-2918` materializes one revision under the snapshot lock and records restore failures. If the catalog selects no revision, it can read the legacy format instead. |
 | `StartIndependentRead`, `CommitRefs` | Materialize the old revision before the writer starts. The writer holds the same lock from capture through commit (`session/checkpoint.clj:213-249,287-293`). Guest replay can overlap that writer after the reader releases the lock (`python/env.clj:2891-2898`). An old pinned read is not a stale save. `NoOldName` checks the commit lineage for an ordinary restore; `NoMixedRestore` checks the pinned read. |
-| Timeout, replacement | `loop/python_exec.clj:986-991` retires a context after a discarded invocation. `python/env.clj:2626-2635`; `session/checkpoint.clj:222-249` check the writer before publication. |
+| Timeout, replacement | `loop/python_exec.clj:992-997` retires a context after a discarded invocation. `python/env.clj:2626-2635`; `session/checkpoint.clj:222-249` check the writer before publication. |
+
+The legacy read uses the guest report's `:lost` entries to choose spill
+files. The current read restores spill files from the manifest before it
+reads that report (`python/env.clj:2893–2898`). `NeedsSpill` records the
+eligible spill for each case. The model does not track the order of guest
+calls within `RestoreAndReport`.
 
 The small profile checks replacement, deletion, a committed empty state and
 a legacy spill entry the guest does not request.

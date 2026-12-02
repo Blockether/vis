@@ -8,10 +8,10 @@ The gateway sends at most 1 MiB per SSE frame. If it cannot send a body, it send
 
 | Rule | Source |
 |---|---|
-| The session-frame stamp sets `session_id`, `seq` and `type`. A ready frame has `cursor`. The elision envelope keeps the original routing fields and reason. | `packages/vis-contract/src/com/blockether/vis/contract/gateway.clj:389–408,429–440`; `packages/vis-contract/resources/vis-contract/schema/gateway.json:13064–13093,19650–19700` |
-| Before publish, the state loop makes the payload canonical. The SSE writer serializes that shape to UTF-8 and checks the limit on the complete encoded frame. | `src/com/blockether/vis/internal/gateway/state.clj:1274–1321`; `packages/vis-contract/src/com/blockether/vis/contract/wire.clj:108–116,123–129`; `src/com/blockether/vis/internal/gateway/server/transport/sse.clj:8–46` |
+| The session-frame stamp sets `session_id`, `seq` and `type`. A ready frame has `cursor`. The elision envelope keeps the original routing fields and reason. | `packages/vis-contract/src/com/blockether/vis/contract/gateway.clj:389–408,429–440`; `packages/vis-contract/resources/vis-contract/schema/gateway.json:6480–6483,6723–6753,6826–6846,13339–13376` |
+| Before publish, the state loop makes the payload canonical. The SSE writer serializes that shape to UTF-8 and checks the limit on the complete encoded frame. | `src/com/blockether/vis/internal/gateway/state.clj:1283–1333`; `packages/vis-contract/src/com/blockether/vis/contract/wire.clj:108–116,123–129`; `src/com/blockether/vis/internal/gateway/server/transport/sse.clj:8–46` |
 | Skip the SSE `id:` on fleet frames. If ordinary encoding exceeds the cap, encode `event.elided`. If the frame is already a marker, keep it. Drop optional `view_id` and `turn_id` if needed. | `src/com/blockether/vis/internal/gateway/server/transport/sse.clj:48–66`; `src/com/blockether/vis/internal/gateway/state.clj:1608–1622,1651–1664` |
-| TUI reads UTF-8 lines and Companion accumulates decoded chunks. Both parse complete data. They do not use the SDK byte counter. | `apps/vis-tui/src/com/blockether/vis/tui/client.clj:1997–2038`; `apps/vis-companion/src/lib/gateway.ts:731–775` |
+| TUI reads UTF-8 lines and Companion accumulates decoded chunks. Both parse complete data. They do not use the SDK byte counter. | `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2002–2041`; `apps/vis-companion/src/lib/gateway.ts:731–775` |
 | SDK buffers a line across reads. Every `_append` call adds one byte to the size, even if the appended bytes do not end at a line break. | `packages/vis-agent/src/blockether/vis/_backend/gateway.py:67,211–262` |
 
 ## Bounds and results

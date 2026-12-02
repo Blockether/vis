@@ -29,7 +29,9 @@ T == s.task[s.owner]
 DeadGatewayOwner(o) == s.crashed /\ o \in OldOwners
 \* Task keys model distinct numbers in one persisted session. Fresh has a new number.
 
-\* task.clj:232-247; sqlite/core.clj:9006-9021. The intent precedes the in-memory row.
+\* task.clj:222-243; sqlite/core.clj:9008-9023. The intent precedes the in-memory row.
+\* An unlisted Task (listed? false: a council.changed watch) has no client row and no intent.
+\* It ends with its turn (CouncilRequestWatch), so this model does not include it.
 \* Hold registration and work admission are merged here; no work has started yet.
 Start(manual) == /\ Live /\ (s.owner # Fresh \/ ~manual) /\ T.row = "absent" /\ ~T.dead /\ ~DeadGatewayOwner(s.owner)
                  /\ s' = [s EXCEPT !.task[s.owner] =
@@ -37,7 +39,7 @@ Start(manual) == /\ Live /\ (s.owner # Fresh \/ ~manual) /\ T.row = "absent" /\ 
                              !.hold = IF manual THEN "none" ELSE "owned",
                              !.view = "open"]]
 
-\* task.clj:20-26,82-91,228; gateway/state.clj:9439-9443.
+\* task.clj:28-34,95-101,248; gateway/state.clj:9592-9596.
 \* FIFO outbox; local state and durable publication are not one commit.
 PublishStart(o) == /\ Live /\ s.task[o].row # "absent" /\ s.task[o].journal = "absent"
                   /\ s' = [s EXCEPT !.task[o].journal = "running", !.task[o].pendingStartReceipt = TRUE]
@@ -56,13 +58,13 @@ ReceiveEnd(o) == /\ Live
                  /\ s' = [s EXCEPT !.task[o].startIntent = FALSE, !.task[o].intent = "none",
                                     !.task[o].pendingEndReceipt = FALSE, !.task[o].endReceipt = TRUE]
 
-\* loop/python_exec.clj:333-347,633-637; activity/block.clj:170-195,214-230.
+\* loop/python_exec.clj:546-549,651-654,788-789,816-817; activity/block.clj:170-195,214-230.
 ActivityStart == /\ Live /\ T.hold = "owned" /\ T.activity = "none" /\ T.row = "running"
                  /\ s' = [s EXCEPT !.task[s.owner].activity = "running"]
 BlockEnd == /\ Live /\ s.owner # Fresh /\ T.row = "running" /\ T.block = "open"
             /\ s' = [s EXCEPT !.task[s.owner].block = "ended"]
 
-\* python/host.clj:274-284,321-327; task.clj:36,434-473,550-559.
+\* python/host.clj:282-292,323-339; task.clj:44-48,251-257,454-493,570-579.
 Await(w) == /\ Live /\ s.owner # Fresh /\ T.row = "running" /\ T.block = "open"
             /\ w \notin (T.wait \cup T.released)
             /\ s' = [s EXCEPT !.task[s.owner].wait = @ \cup {w}]
@@ -76,20 +78,20 @@ Probe(foreign) == /\ Live /\ s.owner # Fresh /\ T.row # "absent"
                   /\ LET returnsRow == ~foreign
                      IN s' = [s EXCEPT !.foreignRead = @ \/ (foreign /\ returnsRow)]
 
-\* task.clj:364-391. A request reserves cancellation; the callback runs outside the lock.
+\* task.clj:384-411. A request reserves cancellation; the callback runs outside the lock.
 Cancel == /\ Live /\ s.owner # Fresh /\ T.row = "running" /\ T.claim = "none" /\ T.interrupt = "none"
           /\ s' = [s EXCEPT !.task[s.owner].interrupt = "pending"]
 InterruptReturns == /\ Live /\ T.interrupt = "pending"
                     /\ s' = [s EXCEPT !.task[s.owner].interrupt = "returned"]
 
-\* task.clj:133-157,262-269. Ticket and closing flag protect the claim. Use ordinary
+\* task.clj:149-173,282-289. Ticket and closing flag protect the claim. Use ordinary
 \* manual settlement here: if interrupted, it waits for the interrupt callback.
 Claim(o, outcome) == /\ Live /\ s.owner # Fresh /\ o = s.owner /\ s.task[o].row = "running"
                      /\ s.task[o].claim = "none"
                      /\ s' = [s EXCEPT !.task[o].claim =
                                  IF T.manual /\ T.interrupt # "none" THEN "cancelled" ELSE outcome]
 
-\* task.clj:158-162; activity/block.clj:142-168. Close the captured view and release Activity.
+\* task.clj:143-147,173-178; activity/block.clj:142-168. Close the captured view and release Activity.
 Release(o) == /\ Live /\ s.task[o].claim \in End /\ s.task[o].view = "open"
               /\ (s.task[o].interrupt # "pending" \/ ~s.task[o].manual)
               /\ s' = [s EXCEPT !.task[o].view = "closed",
@@ -106,7 +108,7 @@ StoreEndIntent(o) == /\ Live /\ o = s.owner /\ T.row = "running"
                      /\ T.claim \in End /\ T.view = "closed" /\ T.staged = "none"
                      /\ s' = [s EXCEPT !.task[o].intent = T.claim, !.task[o].staged = T.claim]
 
-\* task.clj:163-178. The lock makes waiter release and row settlement non-interleaving.
+\* task.clj:179-196. The lock makes waiter release and row settlement non-interleaving.
 CommitEnd(o) == /\ Live /\ o = s.owner /\ s.task[o].claim \in End
                 /\ s.task[o].row = "running" /\ s.task[o].view = "closed"
                 /\ T.staged = T.claim
@@ -114,7 +116,7 @@ CommitEnd(o) == /\ Live /\ o = s.owner /\ s.task[o].claim \in End
                                   !.task[o].wait = {}, !.task[o].released = @ \cup T.wait,
                                   !.task[o].ended = @ + 1]
 
-\* python/worker.clj:1130-1140; task.clj:577-607. Death, sweep, release, and
+\* python/worker.clj:1227-1242; task.clj:597-629. Death, sweep, release, and
 \* replacement are separate. A stale exit notification cannot sweep the live successor.
 WorkerDeath == /\ AllowWorkerDeath /\ Live /\ ~T.dead /\ ~DeadGatewayOwner(s.owner)
                /\ s' = [s EXCEPT !.task[s.owner].dead = TRUE]
@@ -137,7 +139,7 @@ SweepCleanup(o) == /\ Live /\ s.task[o].cleanup
 ReplaceWorker == /\ Live /\ s.owner < MaxOwners /\ T.swept /\ ~s.crashed
                  /\ s' = [s EXCEPT !.owner = @ + 1]
 
-\* task.clj:8-26,82-85; process death drops both registry and publication jobs.
+\* task.clj:8-13,28-34,95-101; process death drops both registry and publication jobs.
 \* SQLite Activity and previously delivered journal events survive.
 Crash == /\ AllowCrash /\ Live /\ ~s.crashed
          /\ s' = [s EXCEPT !.mode = "down", !.crashed = TRUE,
@@ -155,7 +157,7 @@ StartGateway == /\ s.mode = "down"
                 /\ s' = [s EXCEPT !.mode = "up", !.recovered = ~RepairOnStart,
                         !.owner = IF CompetingTask THEN Fresh ELSE @]
 
-\* gateway/state.clj:7336-7340,7360-7381. Repair the durable intent of a dead owner.
+\* gateway/state.clj:7342-7349,7369-7390. Repair the durable intent of a dead owner.
 PlanRepairWithMatch(o, key) == /\ RepairOnStart /\ Live /\ s.crashed /\ s.task[o].repair = "none"
                  /\ DeadGatewayOwner(o)
                  /\ key = o

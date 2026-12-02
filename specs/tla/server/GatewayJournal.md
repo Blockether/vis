@@ -12,7 +12,7 @@ Paths start at `src/com/blockether/vis/internal/gateway/`.
 | `Regrow` | `journal.clj:977-1009,1283-1295` | A later append can grow the replacement past the old offset before the first drain of the new generation. |
 | `Trim`, `AppendRow` | `journal.clj:713-728,977-991` | Find the last LF and remove any suffix before appending. A JSON object with no LF is still incomplete. |
 | `Timeout`, `Receipt` | `journal.clj:993-1009,1039-1044,1093-1113` | A writer confirms success after close and publication. A timeout does not cancel the write. A receipt is not an fsync. |
-| `Reserve`, `LocalPublish`, `Restart` | `journal.clj:1134-1154,1330-1374`; `state.clj:1295-1329` | Commit a sequence range under a disk lock before an event uses it. Read the stored floor and complete lines on restart. A transient event can skip the journal, but it does not skip sequence reservation. |
+| `Reserve`, `LocalPublish`, `Restart` | `journal.clj:1134-1154,1330-1374`; `state.clj:1185-1194,1295-1333` | Commit a sequence range under a disk lock before an event uses it. Read the stored floor and complete lines on restart. A transient event can skip the journal, but it does not skip sequence reservation. |
 | `ClaimReap`, `RecoverLocal` | `journal.clj:1156-1173,1428-1456,1467-1488`; `state.clj:1368-1375` | Claim orphan recovery once per watcher process. Try to write a synthetic terminal and deliver it locally. A local delivery gets a new sequence, not the producer's sequence. |
 
 ## Equal-length replacement

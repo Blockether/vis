@@ -52,7 +52,7 @@ PumpOwnsAlias(g) ==
     /\ Closing(g) \/ shell[g].bridge = "closed"
 Stopping(g) == shell[g].stopped \/ shell[g].cancel # "none"
 
-\* shell.clj:1747-1755,1856-1876; jail.clj:688-711. The alias lock
+\* shell.clj:1747-1755,1856-1876; jail.clj:722-743. The alias lock
 \* stays held from the spawn check through publication. A failed native
 \* spawn releases its lease and does not publish a generation.
 Spawn(g, origin) ==
@@ -63,8 +63,9 @@ Spawn(g, origin) ==
     /\ shell' = [shell EXCEPT ![g].phase = "alive", ![g].owner = origin, ![g].pin = TRUE]
     /\ UNCHANGED <<current, reader, cacheOpen, childAlive, fault>>
 
-\* shell.clj:1760-1796; pty_bridge.clj:214. Accept starts before either
-\* the Task row or alias is visible. A bridge failure leaves no listener.
+\* shell.clj:1760-1796; pty_bridge.clj:224-230. The accept thread starts before
+\* the Task row or alias is visible. If startup throws after a successful bind,
+\* the bridge closes the listener and removes the socket file before it returns the error.
 StartBridge(g, bridge) ==
     /\ g = current + 1 /\ launch = "spawned"
     /\ launch' = "bridgeReady"
@@ -120,7 +121,7 @@ ReadLog ==
     /\ reader' = NoGen
     /\ UNCHANGED <<current, launch, shell, cacheOpen, childAlive>>
 
-\* shell.clj:1663-1671,2498-2499; task.clj:355-379. SDK cancellation
+\* shell.clj:1663-1671,2498-2499; task.clj:384-425. SDK cancellation
 \* uses a Task generation, not an alias. The callback can run later.
 RequestCancel(g) ==
     /\ RunningTask(g) /\ HasProcess(g) /\ ~PumpOwnsAlias(g) /\ shell[g].cancel = "none"
@@ -134,7 +135,7 @@ QueueDeadline(g) ==
     /\ shell' = [shell EXCEPT ![g].deadline = TRUE]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* shell.clj:1320-1335; pty_bridge.clj:216-222. Stop requests a kill and
+\* shell.clj:1320-1335; pty_bridge.clj:218-223. Stop requests a kill and
 \* closes the bridge. It does not prove that the process has exited.
 BeginClose(g) == IF shell[g].bridge = "open" THEN "pendingStop" ELSE shell[g].bridge
 
@@ -169,7 +170,7 @@ Unpin(g) ==
     /\ shell' = [shell EXCEPT ![g].pin = FALSE]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* shell.clj:1300-1317,1673-1700; task.clj:133-177. Pump retirement
+\* shell.clj:1300-1317,1673-1700; task.clj:149-196. Pump retirement
 \* checks identity under the alias lock. Task settlement waits for cancel.
 \* The pending deadline callback is not part of Task settlement.
 CanRetire(g) ==
@@ -187,13 +188,13 @@ Retire(g) ==
     /\ shell' = [shell EXCEPT ![g].phase = "retired"]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* task.clj:156-177 publishes the terminal row after the alias lock is free.
+\* task.clj:172-196 publishes the terminal row after the alias lock is free.
 SettleTask(g) ==
     /\ RunningTask(g) /\ AliasFree(g)
     /\ shell' = [shell EXCEPT ![g].taskLive = FALSE]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* pty_bridge.clj:204-222. The reset both takes the snapshot and closes
+\* pty_bridge.clj:205-223. The reset both takes the snapshot and closes
 \* admission. Close captured sockets and then the listener outside that step.
 CloseSnapshot(g, atomic) ==
     /\ shell[g].bridge = "pendingStop"
@@ -229,7 +230,7 @@ RegisterClient(g, requireOpen) ==
     /\ fault' = fault \cup (IF ~AdmissionOpen(g) /\ ~requireOpen THEN {"lateAdmission"} ELSE {})
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive>>
 
-\* pty_bridge.clj:169-173,184-199,285-305. Client EOF or detach drops
+\* pty_bridge.clj:167-171,181-199,299-310. Client EOF or detach drops
 \* the connection, not the process or its scratch lease.
 Detach(g, preserveProcess) ==
     /\ shell[g].client \in {"registered", "untracked"}

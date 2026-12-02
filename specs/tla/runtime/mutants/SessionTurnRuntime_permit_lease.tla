@@ -45,7 +45,7 @@ CanRelease(r) == r \in x.granted
 Owned(e) == x.owners[x.lockOf[e]]
 CanBuild == x.last < EnvLimit
 
-\* gateway/state.clj:6900-6950, 6982-7031, 7064-7088.
+\* gateway/state.clj:6936-6968, 7013-7036, 7080-7127.
 SubmitQueued ==
     /\ x.phase[2] = "unused" /\ x.pin # 0
     /\ (~Wedge \/ x.cancelled)
@@ -53,14 +53,14 @@ SubmitQueued ==
 SubmitDirect ==
     /\ x.phase[2] = "unused" /\ x.pin = 0
     /\ x' = [x EXCEPT !.pin = 2, !.phase[2] = "pending", !.directBeforeEmit = x.stage[1] # "emitted"]
-\* gateway/state.clj:6618-6665, 6787-6824. This is the after-terminal drain path.
+\* gateway/state.clj:6627-6636,6666-6700, 6823-6859. This is the after-terminal drain path.
 Admit ==
     /\ x.pin = 0 /\ x.phase[2] = "queued" /\ x.stage[1] = "emitted"
     /\ (x.outcome[1] # "cancelled" \/ x.postCancel)
     \* If the old run failed, this action is an explicit user resume.
     /\ x' = [x EXCEPT !.pin = 2, !.phase[2] = "pending"]
 
-\* gateway/state.clj:6483-6505, 6551-6572. The worker and hook race for one ticket.
+\* gateway/state.clj:6540-6566, 6583-6608. The worker and hook race for one ticket.
 StartWorker(r) ==
     /\ x.phase[r] = "pending"
     /\ x' = [x EXCEPT !.phase[r] = "await"]
@@ -72,7 +72,7 @@ CancelSignal ==
 CancelPending ==
     /\ x.phase[1] = "pending" /\ x.cancelled
     /\ x' = [x EXCEPT !.phase[1] = "cancelHook"]
-\* gateway/state.clj:780-794,6505-6507. The semaphore, flag and gauge are distinct.
+\* gateway/state.clj:783-801,6530-6548. The semaphore, flag and gauge are distinct.
 AcquirePermit(r) ==
     /\ x.phase[r] = "await" /\ x.free > 0 /\ ~(r = 1 /\ x.cancelled)
     /\ x' = [x EXCEPT !.phase[r] = "acquired", !.semHeld = @ \cup {r},
@@ -87,7 +87,7 @@ WaitCancelled ==
     /\ x.phase[1] \in {"await", "permit", "sampled"} /\ x.cancelled /\ ~Rescue
     /\ x' = [x EXCEPT !.phase[1] = "out", !.sample[1] = 0]
 
-\* loop/environment.clj:2294-2309, 2445-2454. The wait keeps the sampled entry.
+\* loop/environment.clj:2418-2433, 2567-2579. The wait keeps the sampled entry.
 Build ==
     /\ x.cache = 0 /\ CanBuild
     /\ \E r \in Runs : x.phase[r] = "permit"
@@ -110,7 +110,7 @@ CheckIdentity(r) ==
     /\ x.phase[r] = "locked" /\ e = x.cache
     /\ x' = [x EXCEPT !.phase[r] = "checked", !.staleAdmission = @ \/ e # x.cache]
 
-\* loop/environment.clj:2380-2399, 2455-2473. A busy condemned lock can stay held.
+\* loop/environment.clj:2504-2538, 2575-2597. A busy condemned lock can stay held.
 DetachBusy(r) ==
     LET e == x.sample[r] IN
     /\ x.phase[r] = "sampled" /\ e = x.cache /\ e \in x.condemned
@@ -123,12 +123,12 @@ DetachUnsafe(r) ==
     /\ x' = [x EXCEPT !.cache = 0, !.retired = @ \cup {e}, !.owners[x.lockOf[e]] = 0,
                       !.sample[r] = 0, !.phase[r] = "permit"]
 
-\* python/env.clj:1688-1716. A live worker can fail the readiness check.
+\* python/env.clj:1700-1728. A live worker can fail the readiness check.
 LoseReady ==
     /\ Profile = "turn" /\ x.phase[1] = "out" /\ x.cache = 1
     /\ Owned(1) = 0 /\ x.probe = "ready"
     /\ x' = [x EXCEPT !.probe = "unsafe"]
-\* loop/environment.clj:1042-1112, 2311-2341, 2487-2503. Recycle keeps the lock.
+\* loop/environment.clj:1078-1144, 2435-2465, 2611-2627. Recycle keeps the lock.
 Reload ==
     /\ Profile = "turn" /\ x.reload = "none" /\ x.cache = 1
     /\ x' = [x EXCEPT !.reload = "changed", !.policyStale = TRUE]
@@ -146,7 +146,7 @@ Enter(r) ==
             ELSE [x EXCEPT !.phase[r] = "inside", !.entered = @ \cup {r},
                            !.condemned = @ \ {e}]
 
-\* loop.clj:424-430 and loop/environment.clj:2504-2516. Leave uses the held lock.
+\* loop.clj:428-434 and loop/environment.clj:2628-2640. Leave uses the held lock.
 Leave(r) ==
     LET e == x.sample[r] IN
     /\ IF x.phase[r] = "checked" THEN e # x.cache ELSE x.phase[r] = "inside"
@@ -154,13 +154,13 @@ Leave(r) ==
     /\ ~(Rescue /\ r = 1)
     /\ (~Reaper \/ r = 2 \/ x.timer = "done")
     /\ x' = [x EXCEPT !.owners[x.lockOf[e]] = 0, !.phase[r] = "out", !.sample[r] = 0]
-\* loop.clj:458-477. Explicit close can force disposal; it is not the idle reaper.
+\* loop.clj:462-481. Explicit close can force disposal; it is not the idle reaper.
 Close ==
     /\ Profile = "turn" /\ x.close = "none" /\ x.cache # 0
     /\ x' = [x EXCEPT !.close = "done", !.retired = @ \cup {x.cache},
                       !.disposed = @ \cup {x.cache}, !.cache = 0]
 
-\* gateway/state.clj:5244-5257. Lease release comes before the session pin read.
+\* gateway/state.clj:5283-5304. Lease release comes before the session pin read.
 TimerRelease ==
     /\ x.cancelled /\ x.timer = "idle"
     /\ (~Wedge \/ x.phase[2] = "queued")
@@ -174,8 +174,8 @@ TimerReleaseDone ==
 TimerRead ==
     /\ x.timer = "released"
     /\ x' = [x EXCEPT !.timer = IF x.pin = 1 THEN "willLand" ELSE "done"]
-\* gateway/state.clj:5124-5175, 6241-6267, 6340-6379, 6414-6430.
-\* loop/turn.clj:612-629 claims and writes before the turn lock is released.
+\* gateway/state.clj:5173-5211, 6278-6306, 6379-6397, 6398-6421.
+\* loop/turn.clj:613-630 claims and writes before the turn lock is released.
 Claim(r, timer, outcome) ==
     /\ x.stage[r] = "none"
     /\ IF timer THEN r = 1 /\ x.timer = "willLand" /\ ~x.timerTried
@@ -198,14 +198,17 @@ Archive(r) ==
 Emit(r) ==
     /\ x.stage[r] = "archived"
     /\ x' = [x EXCEPT !.stage[r] = "emitted"]
-\* gateway/state.clj:6490-6495, 6529. A thawed worker runs its own finally.
+\* gateway/state.clj:6530-6538, 6565. A thawed worker runs its own finally.
 WorkerRelease(r) ==
     /\ x.phase[r] \in {"out", "cancelHook"}
     /\ (x.stage[r] = "emitted" \/ x.fromTimer[r])
     /\ x' = IF CanRelease(r)
             THEN [x EXCEPT !.phase[r] = "releasing", !.leases = @ \ {r}, !.releaseCount = @ \cup {r}]
             ELSE [x EXCEPT !.phase[r] = "done"]
-\* gateway/state.clj:796-799. The flag CAS precedes the gauge and semaphore updates.
+\* gateway/state.clj:783-811. One lock per lease covers semaphore acquire,
+\* count, and lease state. Release clears the lease, decrements the count,
+\* and returns the permit under that lock.
+\* The split release actions keep this update order and allow extra schedules.
 CountRelease(r) ==
     /\ r \in x.releaseCount
     /\ x' = [x EXCEPT !.releaseCount = @ \ {r}, !.releaseSlot = @ \cup {r}, !.executing = @ - 1]
@@ -216,7 +219,7 @@ WorkerReleaseDone(r) ==
     /\ x.phase[r] = "releasing" /\ r \notin (x.releaseCount \cup x.releaseSlot)
     /\ x' = [x EXCEPT !.phase[r] = "done"]
 
-\* gateway/state.clj:5247-5251,5283-5290,5417-5429,6448-6458.
+\* gateway/state.clj:5256-5260,5288-5299,5428-5443,6457-6467.
 \* The landing path invokes the callback only after a successful claim,
 \* while the current turn still holds the pin and before terminal persistence.
 \* The claim stage is the callback control point, not another source guard.
@@ -234,13 +237,13 @@ SkipCondemn ==
     /\ x.timer = "willLand" /\ x.stage[1] # "none" /\ ~x.fromTimer[1]
     /\ x' = [x EXCEPT !.timer = "done"]
 
-\* gateway/state.clj:11070-11080 drops the session before asynchronous close.
+\* gateway/state.clj:11124-11134 drops the session before asynchronous close.
 DropPinDuringCallback ==
     /\ Profile = "turn" /\ x.timer = "willLand" /\ x.fromTimer[1]
     /\ x.stage[1] = "claimed" /\ x.pin = 1 /\ x.close = "none"
     /\ x' = [x EXCEPT !.pin = 0, !.close = "pin-dropped", !.phase[2] = "dropped"]
 
-\* loop/environment.clj:1545-1573. Forced pressure can use zero idle time.
+\* loop/environment.clj:1545-1573,1632-1648,1662-1680. Forced pressure can use zero idle time.
 ReadReap ==
     /\ Reaper /\ x.reap = "idle" /\ x.cache # 0
     /\ x' = [x EXCEPT !.reapSample = x.cache, !.reap = "sampled"]
@@ -279,11 +282,11 @@ CoreNext ==
     \/ \E r \in Runs, ok \in BOOLEAN : Persist(r, ok)
 
 \* Park uses one turn ID and two run keys. Restart stops all old JVM threads.
-\* gateway/state.clj:6270-6272, 6551-6572, 8138-8158.
+\* gateway/state.clj:6278-6280,6307-6310, 6583-6608, 8287-8324.
 ForceDrain ==
     /\ q.gateway = "old" /\ ~q.token /\ ~q.parked
     /\ q' = [q EXCEPT !.token = TRUE]
-\* gateway/state.clj:5180-5197,5788-5805. Park and landing compete at
+\* gateway/state.clj:5189-5206,5797-5814. Park and landing compete at
 \* one compute. Publishing the park marker is later than winning.
 TakePark ==
     /\ q.gateway = "old" /\ q.claim = "none" /\ q.runKey = 1 /\ q.row = "running"
@@ -300,7 +303,7 @@ TakeOldClaim(innerCurrent, excludesPark) ==
     /\ q' = [q EXCEPT !.claim = "land", !.staleClaim = q.claim = "park" \/ q.runKey # 1,
                       !.rejectedClaim = q.runKey # 1]
 \* Abstract input for the run-key check: a new live key replaces the old key
-\* between the outer read and the inner read (gateway/state.clj:5171-5197).
+\* between the outer read and the inner read (gateway/state.clj:5180-5206).
 ChangeLiveRun ==
     /\ Profile = "park-run-check" /\ q.gateway = "old" /\ q.read = "accept"
     /\ q.runKey = 1 /\ q.claim = "none"
@@ -315,7 +318,7 @@ EmitOldTerminal ==
 Restart ==
     /\ q.gateway = "old" /\ q.parked
     /\ q' = [q EXCEPT !.gateway = "new", !.claim = "none", !.read = "none", !.token = FALSE]
-\* gateway/state.clj:7392-7412, 7432-7479. Check durable row, claim, then recheck.
+\* gateway/state.clj:7492-7512, 7532-7579. Check durable row, claim, then recheck.
 ReadResume ==
     /\ q.gateway = "new" /\ q.parked /\ ~q.checked /\ q.row = "running" /\ ~q.newer
     /\ q' = [q EXCEPT !.checked = TRUE]

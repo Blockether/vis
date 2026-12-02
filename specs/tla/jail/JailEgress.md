@@ -11,11 +11,11 @@ Engine paths start at `src/com/blockether/vis/internal`.
 
 | Model step | Code |
 | --- | --- |
-| Register or remove an environment token | `sandbox/gateway.clj:165–187`; `loop/environment.clj:745–768`. Two tokens for one session can overlap. |
+| Register or remove an environment token | `sandbox/gateway.clj:165–187`; `loop/environment.clj:390–391,764–774`. Two tokens for one session can overlap. |
 | Publish the shared proxy's bound port, then start service | `sandbox/gateway.clj:242–262`. On failure the bound socket closes. |
 | Reserve front doors before their accept loops start. Attach a token to the first session's slot. | `sandbox/gateway.clj:295–379` |
 | Classify the peer, select a token, read the registry or deny on policy error | `sandbox/gateway.clj:194–209,268–315,367–373` |
-| Classify a known jail connection on the Gateway API. A peer lookup error does not classify it as jailed. | `sandbox/gateway.clj:268–293`; `gateway/server.clj:2347–2371` |
+| Classify a known jail connection on the Gateway API. A peer lookup error does not classify it as jailed. | `sandbox/gateway.clj:268–287`; `gateway/server.clj:2346–2371` |
 | Start Jetty, then publish the control-plane port through proxy sync | `gateway/server.clj:2252–2264,2596–2617,2641–2645`; `gateway/server/proxy.clj:116–122,175–185` |
 | Bind the optional forward proxy, publish its port, then start service | `gateway/server/proxy.clj:124–156` |
 | Replace one owner record or withdraw the caller's record | `sandbox/gateway.clj:98–122,147–155`; `gateway/server/proxy.clj:187–194` |

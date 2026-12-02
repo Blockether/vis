@@ -10,12 +10,12 @@ Paths in this table start at `src/com/blockether/vis/internal/gateway/`, except 
 
 | Model action | Source | Rule |
 |---|---|---|
-| `Publish`, `RejectWire` | `state.clj:1022–1034,1274–1321`; `wire.clj:60–93`; `event_store.clj:42–82`; `replay_ring.clj:107–189` | Convert the payload before taking the lock. A wire key collision throws before the sequence changes. The lock covers sequence allocation, descriptor retention and fan-out. If body storage returns a missing descriptor, clear the ring and advance its floor to the current seq, but still fan out the canonical event. |
-| `Resolve` | `server.clj:802–849`; `state.clj:1720–1756` | Resolve a requested cursor before capture. A negative, ahead or old cursor can start from the running turn, or from the current high-water if it is idle. |
-| `Capture` | `state.clj:1040–1059,1112–1117,1487–1504` | Capture the ring descriptors and their `through` and `floor` values under the same lock as sink registration. Settled mode omits stream frames for a turn whose terminal is in the captured window. |
+| `Publish`, `RejectWire` | `state.clj:1034–1046,1283–1333`; `wire.clj:60–93`; `event_store.clj:42–82`; `replay_ring.clj:107–189` | Convert the payload before taking the lock. A wire key collision throws before the sequence changes. The lock covers sequence allocation, descriptor retention and fan-out. If body storage returns a missing descriptor, clear the ring and advance its floor to the current seq, but still fan out the canonical event. |
+| `Resolve` | `server.clj:803–850,1023–1031`; `state.clj:1733–1769` | Resolve a requested cursor before capture. A negative, ahead or old cursor can start from the running turn, or from the current high-water if it is idle. |
+| `Capture` | `state.clj:1052–1071,1124–1129,1500–1517,1528–1531` | Capture the ring descriptors and their `through` and `floor` values under the same lock as sink registration. Settled mode omits stream frames for a turn whose terminal is in the captured window. |
 | `Ready` | `server.clj:1033–1042` | Send the effective cursor first. Then send a gap if the requested or effective cursor is below the captured floor, or if the requested cursor was ahead. |
-| `ReadPage`, `ReadCorrupt` | `state.clj:1061–1070,1086–1132`; `server.clj:1043–1054` | Check and read under one lock. A damaged body clears the current ring; a retired descriptor stops the old plan. Both paths attempt a repair marker at the captured `through`. `WriteGap` records coverage only when the normal seq guard accepts that marker. |
-| `WritePage`, `Live`, `Drain`, `Disconnect` | `server.clj:726–763,1010–1018,1043–1077`; `server/transport/sse.clj:53–72` | Use one socket writer. End replay before the live queue is drained. Skip an event at or below the last cursor. Elision keeps the cursor. A full queue closes the connection. |
+| `ReadPage`, `ReadCorrupt` | `state.clj:1073–1082,1098–1116,1131–1144`; `server.clj:1044–1055` | Check and read under one lock. A damaged body clears the current ring; a retired descriptor stops the old plan. Both paths attempt a repair marker at the captured `through`. `WriteGap` records coverage only when the normal seq guard accepts that marker. |
+| `WritePage`, `Live`, `Drain`, `Disconnect` | `server.clj:727–765,993–1019,1044–1077`; `server/transport/sse.clj:53–72` | Use one socket writer. End replay before the live queue is drained. Skip an event at or below the last cursor. Elision keeps the cursor. A full queue closes the connection. |
 
 ## Bounds and results
 
@@ -50,7 +50,7 @@ The cases below are in `faults/`.
 
 - The stress retry is a check at the writer. It is not a claim that atomic capture puts the same event in the replay plan and the queue.
 - `StableDrain` applies after the last bounded append. It assumes weak fairness for ready, page load, page write, live cutover and queue drain. It also assumes weak fairness for a pending repair marker. It allows a disconnect. The safety checks do not assume fairness.
-- A client applies `subscription.ready` and honors an explicit gap. TUI cursor handling is in `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2265–2280`. This model does not check client redraw or transcript repair.
+- A client applies `subscription.ready` and honors an explicit gap. TUI cursor handling is in `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2270–2285`. This model does not check client redraw or transcript repair.
 - Canonicalization rejects colliding keys before append. The model checks sequence and routing, not all JSON values or later per-client transforms. It treats an oversized frame as an elision at the same cursor. A body read failure is distinct from invalid input.
 - `GatewayJournal` owns cursor reuse after restart and the foreign journal. This model does not prove that the local sequence survives a crash or that a durable terminal can always be replayed. It does not cover session deletion, multiple feeds on a socket, or polling.
 

@@ -8,12 +8,18 @@ Paths are relative to `src/com/blockether/vis/internal/`.
 
 | Model step | Code |
 |---|---|
-| `ReadLeader`, `FollowUp`, `RefuseWake` | `gateway/state.clj:7186–7205,7224–7258,9406–9415`; `session/agents.clj:84–93,2073–2084`. The queue check rejects a stopped leader for a cancelled child. |
-| `StopLeader` | `gateway/state.clj:8083–8102`. The stop mark takes the wake lock. |
-| `ObserveExhaustion`, `CommitExhaustion` | `session/agents.clj:532–549`; `persistance/sqlite/core.clj:6564–6581`. SQL compares the current count to the limit and compares the sample's status, resume fields, start time and iteration count. The model uses an attempt label instead of those row fields. |
-| `Cancel` | `gateway/state.clj:8936–8966`. Cancel writes the child status before it interrupts the child. |
-| Explicit `FollowUp` and grant | `gateway/state.clj:9029–9035,9437–9450`. Explicit admission is one bounded successful action here. |
-| Child terminal row and Task | `gateway/state.clj:4566–4582`. It archives the child turn and settles its attempt Task. |
+| `ReadLeader`, `FollowUp`, `RefuseWake` | `gateway/state.clj:7195–7214,7195–7214,7233–7263,9460–9469`; `session/agents.clj:84–93,2116–2134`. The queue check rejects a stopped leader for a cancelled child. |
+| `StopLeader` | `gateway/state.clj:8145–8153`. The stop mark takes the wake lock. |
+| `ObserveExhaustion`, `CommitExhaustion` | `session/agents.clj:532–549`; `persistance/sqlite/core.clj:6552–6572`. SQL compares the current count to the limit and compares the sample's status, resume fields, start time and iteration count. The model uses an attempt label instead of those row fields. |
+| `Cancel` | `gateway/state.clj:8995–9023`. Cancel writes the child status before it interrupts the child. |
+| Explicit `FollowUp` and grant | `gateway/state.clj:9083–9089,9512–9538`. Explicit admission is one bounded successful action here. |
+| Child terminal row and Task | `gateway/state.clj:4573–4586`. It archives the child turn and settles its attempt Task. |
+
+The backstop can archive the turn before the old worker returns
+(`gateway/state.clj:5262–5304,6457–6474`). The question wait sees the cancel
+and removes its entry in `finally` (`session/agents.clj:1809–1821`).
+`CancelBackstop` closes the question when it archives the turn, so it does
+not show an archived turn with its old question still open.
 
 ## Scope and properties
 
