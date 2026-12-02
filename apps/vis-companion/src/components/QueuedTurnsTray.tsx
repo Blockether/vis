@@ -120,12 +120,15 @@ export function QueuedTurnsTray({
               </Button>
             )}
           </div>
+          {/* User report: the list showed about 7 rows and moved sideways. A row is 36px on
+              touch and 32px with a mouse, plus a 1px rule, so the height stops at four rows. The
+              touch reach of the × goes past the right edge, so the list clips the x axis. */}
           <div
             ref={list}
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="max-h-64 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px]"
+            className="max-h-[calc(4*2.25rem+3px)] touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain mouse:max-h-[calc(4*2rem+3px)] focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px]"
           >
             <div role="list">
               {queued.map((item, index) => {
