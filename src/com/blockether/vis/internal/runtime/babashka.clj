@@ -17,6 +17,7 @@
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.foundation.shim-ls :as shim-ls]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.worker :as worker]
             [com.blockether.vis.internal.python.worker-peer :as peer]
@@ -244,6 +245,22 @@
     (reset! (:active context) {})
     (reset! (:tools context) {})
     ((:close! context))))
+
+(defn- capture-hang!
+  "Save hang.json before the host stops a worker that did not answer. A guest
+   error and Stop are planned stops and save nothing."
+  [{:keys [peer ^Process process session]} reason]
+  (worker/capture-hang-evidence!
+    (str "babashka:" session)
+    (.pid process)
+    #(let [rpc (peer/rpc-snapshot peer)
+           dir (doto (io/file (paths/ensure-log-date-dir!) (str "babashka-" (.pid process) "-" (util/now-ms)))
+                 (.mkdirs))]
+       (worker/write-hang-report! dir {:worker (str "babashka:" session)
+                                       :runtime "babashka"
+                                       :pid (.pid process)
+                                       :reason reason
+                                       :rpc rpc}))))
 
 (defn- bash-capability!
   [sid tools {:strs [id token]}]
@@ -505,6 +522,11 @@
          (catch Exception e
            (let [timeout? (= :vis/python-worker-timeout (:type (ex-data e)))
                  awaited (task/awaited-ids sid call)]
+             ;; A closed context is a planned stop: Stop or a replaced worker.
+             (when-not @(:closed? context)
+               (capture-hang! context (if timeout?
+                                        "the block did not finish before its deadline"
+                                        "its control plane stopped answering")))
              (close-context! context)
              (doseq [id awaited] (task/cancel! sid id :turn :interrupt))
              (cond-> (assoc (result) :stdout (stdout)

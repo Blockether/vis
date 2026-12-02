@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.loop.turn :as turn]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.activation :as activation]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
@@ -254,6 +255,15 @@
              (artifact/release! store ref))
            (checkpoint/delete-tree! dir)))))
 
+(defn- hang-reports
+  "hang.json files that the host saved for this Babashka worker process."
+  [^Process process]
+  (let [prefix (str "babashka-" (.pid process) "-")]
+    (->> (.listFiles (io/file (paths/log-date-dir)))
+         (filter #(str/starts-with? (.getName ^java.io.File %) prefix))
+         (map #(io/file % "hang.json"))
+         (filter #(.isFile ^java.io.File %)))))
+
 (defdescribe
   babashka-lifecycle
   (around-each [f] (with-worker-deadline f))
@@ -335,7 +345,16 @@
                     (expect (= :refused (get-in r [:snapshot :status])))
                     (expect (= revision (second (checkpoint/read-live sid identity))))
                     (expect (= "42\n" (:stdout (guest/run-block! env "(println answer)" nil))))
-                    (expect (not (identical? first (runtime/context env))))))))))))
+                    (expect (not (identical? first (runtime/context env))))
+                    ;; Only a worker that did not answer leaves hang evidence.
+                    (let [reports (hang-reports (:process first))]
+                      (if timeout?
+                        (let [report (json/read-json (slurp (clojure.core/first reports)))]
+                          (expect (= 1 (count reports)))
+                          (expect (= {"runtime" "babashka" "schema_version" 1}
+                                     (select-keys report ["runtime" "schema_version"])))
+                          (expect (seq (get report "jvm_threads"))))
+                        (expect (empty? reports))))))))))))
     (it "gives the model a restored worker after a failed block in the same turn"
       (with-runtime-store
         (fn [dir open! activate!]
@@ -379,7 +398,8 @@
                   (expect (= :refused (get-in result [:snapshot :status]))))
                 (expect (= prior (second (checkpoint/read-live sid identity))))
                 (expect (= "42\n" (:stdout (guest/run-block! env "(println answer)" nil))))
-                (expect (not (identical? worker (runtime/context env))))))))))
+                (expect (not (identical? worker (runtime/context env))))
+                (expect (empty? (hang-reports (:process worker))))))))))
     (it "opens an older pin after a new boot selects another package"
       (with-runtime-store
         (fn [dir open! activate!]

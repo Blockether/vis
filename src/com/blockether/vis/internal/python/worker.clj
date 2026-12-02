@@ -1499,48 +1499,34 @@
           (assoc :path (:path setup))))
       (or setup {:status :unavailable :reason :not-configured}))))
 
-(defn- write-hang-diagnostic!
-  [k state reason]
-  (let [^File log
-        (:log state)
-
-        ^Process process
-        (:process state)
-
-        file
-        (io/file (.getParent log) "hang.json")
+(defn write-hang-report!
+  "Write `report` with limited JVM stacks to `dir`/hang.json, atomically and
+   private to the user. Return the absolute path. Python and Babashka workers
+   both use this format."
+  [^File dir report]
+  (let [file
+        (io/file dir "hang.json")
 
         jvm-stacks
         (Thread/getAllStackTraces)
 
-        ;; Capture the stalled operation before diagnostic control changes last-RPC metadata.
-        rpc
-        (child/rpc-snapshot (:peer state))
-
-        python-stacks
-        (python-stack-diagnostic! state)
-
         report
-        {:schema-version 1
-         :worker (str k)
-         :pid (.pid process)
-         :recorded-ms (util/now-ms)
-         :jvm-thread-count (count jvm-stacks)
-         :reason (str reason)
-         :rpc rpc
-         :python-stacks python-stacks
-         :jvm-threads (mapv (fn [[^Thread thread stack]]
-                              {:id (.threadId thread)
-                               :name (.getName thread)
-                               :state (str (.getState thread))
-                               :stack (mapv str (take 64 stack))})
-                            (take 128
-                                  (sort-by (fn [[^Thread thread _]]
-                                             (.threadId thread))
-                                           jvm-stacks)))}
+        (assoc report
+          :schema-version 1
+          :recorded-ms (util/now-ms)
+          :jvm-thread-count (count jvm-stacks)
+          :jvm-threads (mapv (fn [[^Thread thread stack]]
+                               {:id (.threadId thread)
+                                :name (.getName thread)
+                                :state (str (.getState thread))
+                                :stack (mapv str (take 64 stack))})
+                             (take 128
+                                   (sort-by (fn [[^Thread thread _]]
+                                              (.threadId thread))
+                                            jvm-stacks))))
 
         staged
-        (Files/createTempFile (.toPath (.getParentFile file))
+        (Files/createTempFile (.toPath dir)
                               ".hang-"
                               ".json"
                               (into-array FileAttribute
@@ -1556,38 +1542,61 @@
          (.getAbsolutePath file)
          (finally (Files/deleteIfExists staged)))))
 
-(defn- capture-hang-diagnostic!
-  "Capture before socket close or process kill. Failure, cancellation or slow disk
-   must not prevent retirement. No guest code, arguments, replies or exception text
-   enter the report; local stack frames can still contain file and function names."
+(defn- write-hang-diagnostic!
   [k state reason]
+  (let [^File log
+        (:log state)
+
+        ;; Capture the stalled operation before diagnostic control changes last-RPC metadata.
+        rpc
+        (child/rpc-snapshot (:peer state))]
+
+    (write-hang-report! (.getParentFile log)
+                        {:worker (str k)
+                         :runtime "python"
+                         :pid (.pid ^Process (:process state))
+                         :reason (str reason)
+                         :rpc rpc
+                         :python-stacks (python-stack-diagnostic! state)})))
+
+(defn capture-hang-evidence!
+  "Run `write!`, which returns the report path, for at most [[HANG_DIAGNOSTIC_MS]],
+   and log the result. Call it only before the host stops a worker that did not
+   answer, never for a planned stop. Failure, cancellation or slow disk must not
+   prevent the stop. No guest code, arguments, replies or exception text enter
+   the report; local stack frames can still contain file and function names."
+  [worker pid write!]
   (let [interrupted?
         (Thread/interrupted)
 
         capture
-        (cancellation/worker-future "vis-python-hang-diagnostic"
-                                    #(write-hang-diagnostic! k state reason)
-                                    {:platform? true})]
+        (cancellation/worker-future "vis-python-hang-diagnostic" write! {:platform? true})]
 
     (try (let [path (deref capture HANG_DIAGNOSTIC_MS ::timed-out)]
            (tel/log! {:level :warn
                       :id ::hang-diagnostic
-                      :data (cond-> {:worker (str k)
-                                     :pid (.pid ^Process (:process state))
+                      :data (cond-> {:worker worker
+                                     :pid pid
                                      :status (if (= ::timed-out path) :timed-out :written)}
                               (string? path)
                               (assoc :path path))}
                      (if (= ::timed-out path)
-                       "Python worker hang evidence timed out; retirement will continue"
-                       "Python worker hang evidence collected before retirement")))
+                       "Worker hang evidence timed out; the stop will continue"
+                       "Worker hang evidence collected before the stop")))
          (catch Throwable error
            (when (instance? InterruptedException error) (.interrupt (Thread/currentThread)))
            (tel/log! {:level :warn
                       :id ::hang-diagnostic
-                      :data {:worker (str k) :status :failed :error-type (str (class error))}}
-                     "Could not collect Python worker hang evidence; retirement will continue"))
+                      :data {:worker worker :status :failed :error-type (str (class error))}}
+                     "Could not collect worker hang evidence; the stop will continue"))
          (finally (future-cancel capture)
                   (when interrupted? (.interrupt (Thread/currentThread)))))))
+
+(defn- capture-hang-diagnostic!
+  [k state reason]
+  (capture-hang-evidence! (str k)
+                          (.pid ^Process (:process state))
+                          #(write-hang-diagnostic! k state reason)))
 
 (defn retire-worker!
   "Stop `k` and prevent a restart until it is rebuilt or disposed. By default,

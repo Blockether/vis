@@ -36,6 +36,22 @@ This configuration does not run guest code or prove that the engine admits
 another block in the same turn. `SandboxPersistence` checks the checkpoint
 publication rule separately.
 
+## Hang evidence
+
+`BlockExecution.evidence.cfg` checks one rule for both runtimes. The host saves
+`hang.json` only for a worker that did not answer: a timeout, a failed control
+request, or a cancel without a confirmed unwind. A guest error and a Stop with a
+confirmed unwind are planned stops, and the host saves nothing for them. The
+host tries the capture before it stops the worker. The capture can fail, but it
+does not prevent the stop. The report is JSON, the same format as the gateway
+`report.json`.
+
+| Model step | Code |
+|---|---|
+| `EndBlock` | Python: `loop/python_exec.clj` `retire-python-context-once!`. Babashka: `runtime/babashka.clj` `eval-block!`. A closed Babashka context is a planned stop. |
+| `SaveEvidence` | `python/worker.clj` `capture-hang-evidence!` and `write-hang-report!`. |
+| `StopWorker` | `python/worker.clj` `retire-worker!`; `runtime/babashka.clj` `close-context!`. |
+
 ## Results
 
 `BlockExecution.cfg` and `BlockExecution.adversarial.cfg` pass exhaustively. An empty initial snapshot is not a reason to skip the wall wait. A hook commit after a drain of an empty vector sees a different registry state. A cancel after the early flag read cannot install a replacement slot at the final update. `BlockExecution.rollback.cfg` passes for both
@@ -50,6 +66,8 @@ runtimes (24 distinct states).
 | `OverwriteReason` | `FirstReason` |
 | `RenewCancelled` | `NoRenewWhenCancelled` |
 | `RenewDisposed` | `NoRenewWhenDisposed` |
+| `EvidenceOnDiscard` | `EvidenceOnlyWhenUnanswered` |
+| `StopWithoutEvidence` | `EvidenceBeforeStop` |
 | `SkipEmptyWallWatch` | `NonCancelledTimeoutSafe` |
 
 The cases below are in `faults/`.
@@ -58,5 +76,6 @@ The cases below are in `faults/`.
 |---|---|
 | `OpenRegistry` | `NoLostHook` |
 | `TimeoutWithoutRollback` | `TimeoutRollsBack` |
+| `EdnEvidence` | `EvidenceIsJson` |
 
 `ClearAnyTag` enables the await fault to keep a late clear reachable without dropping the wall wait. Run `bin/check-tla --only BlockExecution` from the Vis root.

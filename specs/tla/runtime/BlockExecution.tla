@@ -340,4 +340,40 @@ RollbackType == /\ s.pin \in {GuestPin(r, 1) : r \in GuestIds}
                 /\ s.seen \in (SavedValues \cup {"none", "dirty"})
 TimeoutRollsBack == s.step = "entered" => s.seen = s.saved
 TimeoutReplacesContext == s.step = "entered" => s.generation = 2
+
+\* Hang evidence, the same rule for both guests. Python: python_exec.clj
+\* retire-python-context-once! and worker.clj retire-worker!. Babashka:
+\* babashka.clj eval-block! catch. A guest error and a Stop with a confirmed
+\* unwind are planned stops. A timeout, failed control and an unconfirmed
+\* unwind are "unanswered". Capture is bounded and can fail, but the host
+\* tries it before the stop. The report is JSON, as the gateway report.
+StopReasons == {"error", "cancel", "unanswered"}
+InitEvidence == \E r \in GuestIds :
+    s = [runtime |-> r, step |-> "running", reason |-> "none", report |-> "none"]
+EndBlock(why) == /\ s.step = "running"
+                 /\ s' = [s EXCEPT !.step = "stopping", !.reason = why]
+\* worker/capture-hang-evidence!; the result is written, timed out or failed.
+SaveEvidence(onlyUnanswered, format) ==
+    /\ s.step = "stopping" /\ s.report = "none"
+    /\ onlyUnanswered => s.reason = "unanswered"
+    /\ \E result \in {format, "failed"} : s' = [s EXCEPT !.report = result]
+\* close-context! or stop-worker! kills the process after the capture.
+StopWorker(beforeStop) ==
+    /\ s.step = "stopping"
+    /\ beforeStop => (s.reason = "unanswered" => s.report # "none")
+    /\ s' = [s EXCEPT !.step = "stopped"]
+FinishEvidence == s.step = "stopped" /\ UNCHANGED s
+EvidenceWith(onlyUnanswered, beforeStop, format) ==
+    \/ \E why \in StopReasons : EndBlock(why)
+    \/ SaveEvidence(onlyUnanswered, format)
+    \/ StopWorker(beforeStop)
+    \/ FinishEvidence
+EvidenceNext == EvidenceWith(TRUE, TRUE, "json")
+EvidenceType == /\ s.runtime \in GuestIds
+                /\ s.step \in {"running", "stopping", "stopped"}
+                /\ s.reason \in StopReasons \cup {"none"}
+                /\ s.report \in {"none", "json", "edn", "failed"}
+EvidenceOnlyWhenUnanswered == s.report # "none" => s.reason = "unanswered"
+EvidenceBeforeStop == (s.step = "stopped" /\ s.reason = "unanswered") => s.report # "none"
+EvidenceIsJson == s.report \in {"none", "json", "failed"}
 ====

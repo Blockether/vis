@@ -2,6 +2,7 @@
 # bin/check-tla compares each check with this file.
 BlockExecution.adversarial.cfg pass
 BlockExecution.cfg pass
+BlockExecution.evidence.cfg pass
 BlockExecution.rollback.cfg pass
 CouncilChildTurn.adversarial.cfg pass
 CouncilChildTurn.cfg pass
@@ -49,6 +50,9 @@ faults/BlockExecution_OpenRegistry.cfg fail NoLostHook
 faults/BlockExecution_TimeoutWithoutRollback.cfg fail TimeoutRollsBack
 mutants/BlockExecution_SkipEmptyWallWatch.cfg fail NonCancelledTimeoutSafe
 mutants/BlockExecution_RenewCancelled.cfg fail NoRenewWhenCancelled
+mutants/BlockExecution_EvidenceOnDiscard.cfg fail EvidenceOnlyWhenUnanswered
+mutants/BlockExecution_StopWithoutEvidence.cfg fail EvidenceBeforeStop
+faults/BlockExecution_EdnEvidence.cfg fail EvidenceIsJson
 mutants/CouncilChildTurn_BudgetFence.cfg fail OnlyExhaustedWrites
 mutants/CouncilChildTurn_GrantBound.cfg fail GrantBelongsToAttempt
 mutants/CouncilChildTurn_HandoffRenewal.cfg fail RenewOnlyWithoutIncrease

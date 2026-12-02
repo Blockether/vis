@@ -49,6 +49,8 @@ The test suites do so to keep their logs in `target/`.
 | Managed Clojure nREPL output | `vis-nrepl-<project>-<id>.log` | Text |
 | Bash output of the standalone Python SDK | `outside/shell-<id>.log` | Text |
 | Gateway hang evidence | `gateway-hang-<id>/report.json` | JSON |
+| Hang evidence of a Python worker | `pyext-<worker-id>/hang.json` | JSON |
+| Hang evidence of a Babashka worker | `babashka-<PID>-<time>/hang.json` | JSON |
 | JVM performance recording | `vis-<client-or-gateway>-<PID>-<UTC-start>.jfr` | Java Flight Recorder |
 
 A Bash result gives its exact `log_path`. The path stays the same after midnight and after a
@@ -173,6 +175,18 @@ waits at most 500 ms, and it skips a new capture while one runs.
 `report.json` holds the session and turn IDs, and the observed phase or the cancellation reason.
 It also holds up to 256 platform-thread stacks of 64 frames each, with the thread of the stalled
 turn first. This snapshot comes from inside the process and does not list JVM virtual threads.
+
+### When a sandbox worker stops answering
+
+Before Vis stops a Python or Babashka worker that did not answer, it saves `hang.json`. A block
+timeout and a failed control request cause this report. For a Python worker, a Stop that the
+worker did not confirm also causes it. A block that ends with an error does not cause a report.
+Vis stops that worker on purpose to discard the changes of the block. A Stop of a Babashka block
+does not cause a report either.
+
+`hang.json` holds the worker PID, the reason, the active and last completed RPC calls, and up to 128
+JVM thread stacks. For a Python worker, the report also gives the result of the capture to
+`python-stacks.log`.
 
 ### When the whole JVM stops answering
 
