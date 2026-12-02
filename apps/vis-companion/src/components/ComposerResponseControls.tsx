@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { BranchIcon, FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
+import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { Menu, MENU_WIDTH, MenuItem, MenuNote } from './Menu';
+import { Menu, MENU_WIDTH, MenuItem } from './Menu';
 import { MetaButton } from './ui';
 
 type CycleControl = {
@@ -40,24 +40,10 @@ export type ComposerResponseControlsModel = {
   verbosity?: CycleControl;
   thinking?: ToggleControl;
   speed?: CycleControl;
-  /** The git branch of the workspace; absent outside git. */
-  branch?: BranchControl;
 };
 
-type BranchControl = {
-  /** The checked-out branch; `null` on a detached HEAD. */
-  value: string | null;
-  /** The local branches, newest commit first. */
-  choices: readonly string[];
-  /** A turn runs or a switch is in flight; the gateway refuses a switch then. */
-  busy: boolean;
-  /** Reads the list again, so the menu shows branches made since the last read. */
-  refresh: () => void | Promise<void>;
-  choose: (branch: string) => void | Promise<void>;
-};
-
-function Divider({ className = '' }: { className?: string }) {
-  return <span aria-hidden="true" className={`h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2 ${className}`} />;
+function Divider() {
+  return <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />;
 }
 
 /**
@@ -120,65 +106,6 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
       </MetaButton>
       {menu && (
         <Menu label={control.label} at={menu} onDismiss={close}>
-          {control.choices.map((choice) => (
-            <MenuItem
-              key={choice}
-              title={choice}
-              badge={choice === control.value ? 'current' : undefined}
-              onSelect={() => {
-                close();
-                if (choice !== control.value) void control.choose(choice);
-              }}
-            />
-          ))}
-        </Menu>
-      )}
-    </>
-  );
-}
-
-/** The branch chip opens the local branches, and a tap on a row switches the workspace to it. */
-function BranchChoice({ control }: { control: BranchControl }) {
-  const [menu, setMenu] = useState<MenuPosition | null>(null);
-  const close = useCallback(() => setMenu(null), []);
-  // Escape closes the list before the screen reads it as "cancel the turn".
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [menu, close]);
-  const value = control.value ?? 'detached';
-
-  return (
-    <>
-      <MetaButton
-        isPicker
-        density="compact"
-        className="min-w-0 shrink"
-        onMouseDown={keepKeyboard}
-        onClick={(event) => {
-          void control.refresh();
-          setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH));
-        }}
-        disabled={control.busy}
-        aria-busy={control.busy}
-        aria-haspopup="dialog"
-        aria-expanded={menu !== null}
-        aria-label={`Branch — ${value}, choose a branch`}
-        title={`Branch: ${value} — choose a branch`}
-      >
-        <BranchIcon className="size-3 shrink-0" />
-        <span className="truncate">{value}</span>
-      </MetaButton>
-      {menu && (
-        <Menu label="Branch" at={menu} onDismiss={close}>
-          {control.choices.length === 0 && <MenuNote>No local branches.</MenuNote>}
           {control.choices.map((choice) => (
             <MenuItem
               key={choice}
@@ -321,13 +248,7 @@ export function ComposerResponseControls({
         </>
       )}
 
-      {(controls.branch || trailing) && (
-        <div className="ml-auto flex min-w-0 shrink items-center gap-1 mouse:gap-1.5">
-          {trailing && <div className="peer flex empty:hidden">{trailing}</div>}
-          {trailing && controls.branch && <Divider className="peer-empty:hidden" />}
-          {controls.branch && <BranchChoice control={controls.branch} />}
-        </div>
-      )}
+      {trailing && <div className="ml-auto flex min-w-0 shrink items-center empty:hidden">{trailing}</div>}
     </div>
   );
 }
