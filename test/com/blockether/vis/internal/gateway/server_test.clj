@@ -639,6 +639,46 @@
               (expect (= (:base64 attachment) (get returned "base64"))))))))))
 
 (defdescribe
+  staged-upload-cache-and-errors
+  (it "evicts the oldest upload when the cache is full"
+      (let [sid (random-uuid)
+            staged (atom {})
+            row (fn [at] {:sid sid :created-at at :bytes (byte-array 1)})]
+        (with-redefs-fn {#'turns-api/pending-uploads staged}
+          (fn []
+            (doseq [at (range 64)]
+              (#'turns-api/store-upload! (str at) (row at)))
+            (#'turns-api/store-upload! "new" (row 64))
+            (expect (= 64 (count @staged)))
+            (expect (contains? @staged "new"))
+            (expect (not (contains? @staged "0")))
+            (expect (contains? @staged "1"))))))
+  (it "names only the unavailable upload IDs in the contract error"
+      (let [sid (random-uuid)
+            now (System/currentTimeMillis)
+            staged (atom {"present" {:sid sid :created-at now :filename "notes.txt"
+                                     :media-type "text/plain" :bytes (byte-array 1)}
+                          "foreign" {:sid (random-uuid) :created-at now}
+                          "expired" {:sid sid :created-at (- now 600001) :filename "old.txt"
+                                     :media-type "text/plain" :bytes (byte-array 1)}})]
+        (with-redefs-fn {#'turns-api/pending-uploads staged
+                         #'state/session-archived? (constantly false)}
+          (fn []
+            (let [response (#'turns-api/submit-turn-handler
+                            {:path-params {:sid (str sid)}
+                             :body (java.io.ByteArrayInputStream.
+                                     (.getBytes (wire/json-str
+                                                  {:request "Review the files"
+                                                   :attachments (mapv (fn [id] {:upload_id id})
+                                                                      ["present" "missing" "foreign" "expired"])})
+                                                "UTF-8"))})
+                  body (wire/parse-json (:body response))]
+              (expect (= 400 (:status response)))
+              (expect (= "invalid-upload" (get-in body ["error" "type"])))
+              (expect (= ["missing" "foreign" "expired"] (get-in body ["error" "upload_ids"])))
+              (expect (document/valid-json? "gateway" "error_response" body))))))))
+
+(defdescribe
   audio-upload-starts-transcription-before-turn-submit
   (it
     "audio upload starts transcription before turn submit"

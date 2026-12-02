@@ -52,10 +52,7 @@
                                         (<= (+ total (alength ^bytes (:bytes upload)))
                                             (long pending-upload-budget-bytes)))
                                  (assoc kept upload-id upload)
-                                 (let [[oldest-id] (apply min-key
-                                                     (fn [[id value]]
-                                                       [(:created-at value) id])
-                                                     kept)]
+                                 (let [[oldest-id] (apply min-key (comp :created-at val) kept)]
                                    (recur (dissoc kept oldest-id)))))))))
 
 (defn- upload-limit
@@ -142,19 +139,23 @@
             (http/json-response 201 {:upload_id upload-id :size (alength bytes)})))))))
 
 (defn- resolve-upload-attachments
-  "The body's attachment rows in the engine's keyword shape. JSON keys convert
-   once here; an `upload_id` row becomes its staged upload, or nil when that
-   upload is missing, expired or belongs to another session."
+  "Resolve staged uploads and collect the IDs that are not available."
   [sid rows]
-  (mapv (fn [row]
-          (if-let [upload-id (:upload-id row)]
-            (when-let [{stored-sid :sid :as upload} (@pending-uploads upload-id)]
-              (when (= sid stored-sid)
-                (cond-> (refresh-upload-transcription upload)
-                  (attachments/image-reference row)
-                  (assoc :reference (attachments/image-reference row)))))
-            row))
-        (wire/->engine (or rows []))))
+  (let [uploads @pending-uploads
+        now (util/now-ms)]
+    (reduce (fn [result row]
+              (if-let [upload-id (:upload-id row)]
+                (let [{stored-sid :sid :keys [created-at] :as upload} (get uploads upload-id)]
+                  (if (and upload (= sid stored-sid)
+                           (<= (- now (long created-at)) (long upload-ttl-ms)))
+                    (update result :attachments conj
+                            (cond-> (refresh-upload-transcription upload)
+                              (attachments/image-reference row)
+                              (assoc :reference (attachments/image-reference row))))
+                    (update result :missing-ids conj upload-id)))
+                (update result :attachments conj row)))
+            {:attachments [] :missing-ids []}
+            (wire/->engine (or rows [])))))
 
 (defn- path-tid [request] (get-in request [:path-params :tid]))
 
@@ -184,11 +185,11 @@
             archived?
             (state/session-archived? sid)
 
-            attachments
+            {:keys [attachments missing-ids]}
             (when-not archived? (resolve-upload-attachments sid (get body "attachments")))
 
             missing-upload?
-            (some nil? attachments)
+            (or (seq missing-ids) (some nil? attachments))
 
             comments
             (when-not (or archived? missing-upload?)
@@ -215,7 +216,8 @@
         (when (:turn result) (gw-view/clear-comments! sid (:drafts comments)))
         (cond archived? (http/session-archived-409 sid)
               missing-upload?
-              (http/error-response 400 :invalid-upload "attachment upload is missing or expired")
+              (http/error-response 400 :invalid-upload "attachment upload is missing or expired"
+                                   :upload-ids (filterv string? missing-ids))
               (:turn result) (http/json-response (if (:idempotent? result) 200 202) (:turn result))
               (= :turn-in-progress (:error result))
               (http/error-response 409

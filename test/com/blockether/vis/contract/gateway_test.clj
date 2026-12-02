@@ -208,6 +208,13 @@
           (expect (not (document/valid-json? "gateway"
                                              "error_response"
                                              (assoc-in body ["error" field] value)))))))
+  (it "validates the attachment upload IDs in error responses"
+      (let [body (contract/error-body :invalid-upload "Attachment upload is unavailable."
+                                      {:upload-ids ["upload-1"]})]
+        (expect (document/valid-json? "gateway" "error_response" body))
+        (doseq [value ["upload-1" [1] [nil]]]
+          (expect (not (document/valid-json? "gateway" "error_response"
+                                             (assoc-in body ["error" "upload_ids"] value)))))))
   (it "validates stamped events and refuses unknown event names"
       (let [event (contract/stamp-session-event {"text" "hello"} "s1" 7 9 "turn.started")]
         (expect (document/valid-json? "gateway" "session_event" event))

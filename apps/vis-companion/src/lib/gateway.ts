@@ -6325,16 +6325,17 @@ export class GatewayClient {
           for (const { upload } of batch) upload.discard();
           return submitted;
         } catch (cause) {
-          if (
-            !(cause instanceof GatewayError) ||
-            cause.status !== 400 ||
-            (cause.body as { error?: { type?: string } } | null)?.error?.type !== 'invalid-upload'
-          ) {
+          const error = cause instanceof GatewayError && cause.status === 400
+            ? (cause.body as { error?: { type?: string; upload_ids?: string[] } } | null)?.error
+            : undefined;
+          if (error?.type !== 'invalid-upload') {
             // A retry can still use the uploads that the gateway accepted.
             throw cause;
           }
-          // The gateway does not identify the missing upload. Send fresh IDs once.
-          for (const { upload } of batch) upload.discard();
+          const ids = Array.isArray(error.upload_ids) ? new Set(error.upload_ids) : undefined;
+          const missing = ids ? batch.filter(({ row }) => ids.has(row.upload_id)) : [];
+          // Older gateways do not identify the files. Refresh all IDs in that case.
+          for (const { upload } of missing.length ? missing : batch) upload.discard();
           if (attempt > 0) throw cause;
         }
       }

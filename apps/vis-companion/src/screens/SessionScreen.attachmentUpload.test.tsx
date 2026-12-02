@@ -18,7 +18,9 @@ afterEach(() => {
   clearDraftMessage(draftMessageKey(BASE, 's2'));
 });
 
-function gateway({ connected = true, expired = 0, queued = false, unavailable = 0 } = {}) {
+function gateway({ connected = true, expired = 0, queued = false, unavailable = 0, missingIds }: {
+  connected?: boolean; expired?: number; queued?: boolean; unavailable?: number; missingIds?: string[];
+} = {}) {
   const uploads: Upload[] = [];
   const turns: { idempotency_key: string; attachments: { upload_id: string }[] }[] = [];
   class Upload {
@@ -56,7 +58,7 @@ function gateway({ connected = true, expired = 0, queued = false, unavailable = 
       return Response.json({ error: { message: 'Try again' } }, { status: 503 });
     }
     return turns.length <= expired
-      ? Response.json({ error: { type: 'invalid-upload', message: 'attachment upload is missing or expired' } }, { status: 400 })
+      ? Response.json({ error: { type: 'invalid-upload', message: 'attachment upload is missing or expired', upload_ids: missingIds } }, { status: 400 })
       : Response.json({ turn_id: 't1', status: queued ? 'queued' : 'running' }, { status: 202 });
   }));
   const client = new GatewayClient({ url: BASE });
@@ -262,4 +264,29 @@ it.each([true, false])('retries the restored draft without re-uploading (connect
   expect(uploads).toHaveLength(1);
   expect(turns).toHaveLength(2);
   expect(turns.map((turn) => turn.attachments[0]?.upload_id)).toEqual(['accepted', 'accepted']);
+});
+
+
+it('re-uploads only the file named in the invalid-upload response', async () => {
+  const { uploads, turns } = gateway({ expired: 1, missingIds: ['missing'] });
+  const input = screen.getByLabelText('Choose attachment files');
+  fireEvent.change(input, {
+    target: { files: ['one.png', 'two.png'].map((name) => new File([PNG], name, { type: 'image/png' })) },
+  });
+  await screen.findByRole('button', { name: 'Remove two.png' });
+  expect(uploads).toHaveLength(2);
+  await act(async () => {
+    uploads[0]?.finish('present');
+    uploads[1]?.finish('missing');
+  });
+  send();
+  await waitFor(() => expect(uploads.length).toBeGreaterThan(2));
+  expect(uploads).toHaveLength(3);
+  await act(async () => uploads[2]?.finish('fresh'));
+  expect(turns).toHaveLength(2);
+  expect(turns[1]?.idempotency_key).toBe(turns[0]?.idempotency_key);
+  expect(turns[1]?.attachments).toMatchObject([
+    { filename: 'one.png', upload_id: 'present' },
+    { filename: 'two.png', upload_id: 'fresh' },
+  ]);
 });

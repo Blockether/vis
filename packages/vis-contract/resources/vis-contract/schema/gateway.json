@@ -12766,6 +12766,13 @@
               "type": "integer",
               "minimum": 1,
               "description": "Configured encoder token limit for one decision question."
+            },
+            "upload_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Requested attachment upload IDs that are not available for this turn."
             }
           },
           "required": [
