@@ -27,7 +27,12 @@
   []
   (loop-env/create-environment
     (svar/make-router
-      [{:id :fixture :api-key "test" :base-url "http://127.0.0.1:1/v1" :models [{:name "model"}]}])
+      ;; A wide window: a proactive transport fold at a small default window would drop the
+      ;; session delta that these tests read, and its token estimate depends on earlier tests.
+      [{:id :fixture
+        :api-key "test"
+        :base-url "http://127.0.0.1:1/v1"
+        :models [{:name "model" :context 200000}]}])
     {:db :memory}))
 
 (defdescribe
@@ -654,7 +659,8 @@
             (loop-env/create-environment (svar/make-router [{:id :fixture
                                                              :api-key "test"
                                                              :base-url "http://127.0.0.1:1/v1"
-                                                             :models [{:name "model"}]}])
+                                                             :models [{:name "model"
+                                                                       :context 200000}]}])
                                          {:db :memory :channel :cli})
 
             requests
