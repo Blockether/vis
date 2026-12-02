@@ -494,6 +494,17 @@ describe('leader row', () => {
     expect(tableRows()[0]).toBe('leaderBoth subagents finished, and each replied with the text it was given:12s (waited 0s)done');
   });
 
+  // User request 2026-12-02: a leader row with only its time and status repeats the session.
+  it.each([true, false])('shows a leader without a note only in the timeline (wide: %s)', (isWide) => {
+    wide(isWide);
+    renderOpen(<TurnAgents {...props} agents={team} leader={leaderLane(T0 - 10_000, T0 + 20_000)} />);
+    expect(document.querySelector('[data-leader-row]')).toBeNull();
+    expect(tableRows()).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    const lanes = within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem').map((lane) => lane.textContent?.split(' ')[0]);
+    expect(lanes[0]).toBe('L');
+  });
+
   it('marks the leader of a stored turn that ended in an error or a stop as failed', () => {
     wide(true);
     renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(turn('interrupted'))} />);

@@ -580,10 +580,13 @@ interface TableProps {
 // The table of one team. A row opens the session of its agent; a task that did not start has no
 // session yet, so its row is disabled. A wide screen shows the note of
 // each agent beside its title. The time bars of the team on one axis show on every screen.
+// The table shows the leader only with a note: its time and status alone tell nothing that the
+// session does not show (user decision). The chart always draws its lane.
 function AgentTable(props: TableProps) {
   const isWide = useWide();
   if (props.isTimeline && hasTimeline(props.rows, props.leader)) return <TeamChart {...props} />;
-  return isWide ? <WideAgentTable {...props} /> : <PhoneAgentTable {...props} />;
+  const table = { ...props, leader: props.leader?.note ? props.leader : undefined };
+  return isWide ? <WideAgentTable {...table} /> : <PhoneAgentTable {...table} />;
 }
 
 // The end of the first line of a phone row: the time, then the status.
@@ -820,7 +823,7 @@ export interface TeamProps {
 }
 
 /**
- * The subagents of one turn as a table in a frame: the team line with its time, then the row of the leader, then one row for each agent in spawn order. An agent
+ * The subagents of one turn as a table in a frame: the team line with its time, then the row of the leader when it has a note, then one row for each agent in spawn order. An agent
  * row opens the session of its agent; the leader row opens nothing. The dock shows the table without the frame. A subagent never asks a person: its
  * leader answers it, so a row has no question and no control for one. In the transcript the frame starts folded to its team line (user decision);
  * the line opens the table, and Timeline opens it with the time bars.

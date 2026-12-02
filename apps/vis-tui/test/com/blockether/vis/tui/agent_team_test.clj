@@ -908,6 +908,39 @@
             (expect (= [\┴ \┬ \│] (mapv #(nth (nth text (+ at (long %))) rail) [-1 1 2])))
             (expect (not= \│ (nth leader rail)) "The leader line crosses the place of the rail")
             (expect (re-find #"^├[─┼┬]+┤$" (nth text (inc at)))))))))
+  ;; User request 2026-12-02: a leader row with only its time and status repeats the session.
+  (it "shows a leader without a note only in the timeline"
+      (let [messages
+            (@#'chat/turns->messages
+             [{"turn_id" "turn-1"
+               "request" "go"
+               "status" "completed"
+               "created_at" (- now-ms 200000)
+               "duration_ms" 200000
+               "iterations" [{"id" "i1"
+                              "position" 1
+                              "forms" [{"code" "council.run([task])" "duration_ms" 50000}]}]
+               "agents" [(agent-row 1 "completed" "title" "Read docs" "finished_at" now-ms)]}])
+
+            leader
+            {:start (- now-ms 90000)
+             :steps [{:forms [{:code "council.run([a])" :duration-ms 20000}]}]}]
+
+        (with-redefs [team/summary (constantly nil)]
+          (let [card (some :agent-team-card (team/decorate-messages messages "leader"))]
+            (expect (= ["s1"] (mapv :session-id (:rows card))) "The card has no leader row")))
+        (with-redefs [team/summary (constantly {:agents every-state})]
+          (team/toggle-dock! "leader")
+          (try (expect (not-any? #(str/includes? % "LEADER")
+                                 (team/dock-text "leader" "turn-1" 120 now-ms leader)))
+               (expect (= (team/dock-height "leader" "turn-1" 120)
+                          (team/dock-height "leader" "turn-1" 120 leader)))
+               (team/toggle-timeline! "leader")
+               (expect (some #(str/includes? % "LEADER")
+                             (team/dock-text "leader" "turn-1" 120 now-ms leader))
+                       "The timeline keeps the leader lane")
+               (finally (when (team/dock-timeline? "leader") (team/toggle-timeline! "leader"))
+                        (team/toggle-dock! "leader"))))))
   (it "puts the running leader first in the dock and counts only agents"
       (with-redefs [team/summary (constantly {:agents every-state})]
         (team/toggle-dock! "leader")

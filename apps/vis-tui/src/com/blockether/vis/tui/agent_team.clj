@@ -1252,15 +1252,14 @@
 
 (defn card
   "The team block data of team `team-id` from `agents`, or nil when the team has no agent. The
-   row of the leader turn `leader` (see `leader-row`) comes first. `decorate-messages` adds the
+   row of the leader turn `leader` (see `leader-row`) comes first when it has a note: without one
+   it tells nothing that the session does not show (user decision). `decorate-messages` adds the
    fold state: `:session-id`, `:node-id`, `:expanded?` and the stored `:clock` of the team."
   ([team-id agents] (card team-id agents nil))
   ([team-id agents leader]
    (when-let [rows (seq (turn-rows team-id agents))]
-     (let [rows (into (if-let [row (leader-row leader)]
-                        [row]
-                        [])
-                      rows)]
+     (let [row (leader-row leader)
+           rows (into (if (:now row) [row] []) rows)]
        {:team-id team-id :rows rows :columns (row-columns rows)}))))
 
 (defn card-entries
@@ -1705,10 +1704,10 @@
   "The dock of `sid` above the prompt at `cols` columns: `{:line}` maps, one for each screen row.
    One blank line stands above the frame. A folded dock shows the team line in a frame. An open
    dock adds the agent table or, after `toggle-timeline!`, the timeline. The row of the running
-   turn `leader` (see `leader-row`) stands first and does not scroll. A dock narrower than the
-   table stacks each agent on its own lines. With `max-lines`, an open dock shows fewer agent rows
-   so that it takes at most that many lines, and folds when no agent row fits. Empty without a
-   docked team."
+   turn `leader` (see `leader-row`) stands first and does not scroll; the table shows it only
+   with a note. A dock narrower than the table stacks each agent on its own lines. With
+   `max-lines`, an open dock shows fewer agent rows so that it takes at most that many lines, and
+   folds when no agent row fits. Empty without a docked team."
   ([sid running-turn cols] (dock-lines sid running-turn cols nil nil))
   ([sid running-turn cols leader] (dock-lines sid running-turn cols leader nil))
   ([sid running-turn cols leader max-lines]
@@ -1754,7 +1753,8 @@
                          {:line line})
                        (-> [{:kind :gap} {:kind :top} (assoc head :mode mode)]
                            (into (case mode
-                                   :table (dock-table-lines leader shown more iw)
+                                   ;; The table shows the leader only with a note; the timeline always.
+                                   :table (dock-table-lines (when (:now leader) leader) shown more iw)
                                    :timeline (dock-timeline-lines leader shown more)
                                    nil))
                            (conj {:kind :bottom})))))
