@@ -41,6 +41,12 @@
 
     (when (.isFile file) file)))
 
+(defdescribe babashka-package-requirement
+             (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
+               (it "has the staged Babashka package for this host"
+                   (expect (some? (package-file))
+                           "Run bin/stage-babashka-package before the Babashka tests."))))
+
 (defn- router
   []
   (svar/make-router [{:id :lmstudio
@@ -51,6 +57,12 @@
 (defn- temp-dir
   []
   (.toFile (Files/createTempDirectory "vis-bb-test-" (make-array FileAttribute 0))))
+
+(defn- denied-read-source
+  [file]
+  ;; Linux masks a denied file with an empty read. Seatbelt refuses the read.
+  (str "(println (try (let [text (slurp " (pr-str (.getPath ^java.io.File file))
+       ")] (if (empty? text) :denied text)) (catch Exception _ :denied))) "))
 
 (defn- run-turn!
   [env forms requests]
@@ -116,8 +128,7 @@
                     (str "(println (say who)) (println (vis/show "
                          (pr-str (.getPath allowed))
                          ")) "
-                         "(println (try (slurp " (pr-str (.getPath denied))
-                         ") (catch Exception _ :denied)))"
+                         (denied-read-source denied)
                          "(println (get (vis/run \"printf shell-ok\") \"out\"))")]
                    requests)
                  request (first @requests)
@@ -131,8 +142,7 @@
                                        (str "(println (say who)) (println (vis/show "
                                             (pr-str (.getPath allowed))
                                             ")) "
-                                            "(println (try (slurp " (pr-str (.getPath denied))
-                                            ") (catch Exception _ :denied)))"
+                                            (denied-read-source denied)
                                             "(println (get (vis/run \"printf shell-ok\") \"out\")) "
                                             "(println (get-in (vis/wait (vis/shell \"printf handle-ok\")) [\"value\" \"out\"])) "
                                             "(println (if (resolve 'council/read) :council-ready :council-missing))")

@@ -138,7 +138,30 @@
 
     {:exit (.waitFor process) :out @out :pid (.pid process)}))
 
-(defn- sandbox-applicable? [] (and (pj/supported?) (not (runtime/jailed?))))
+(defn- sandbox-applicable?
+  ([] (sandbox-applicable? (System/getProperty "os.name") (System/getenv)))
+  ([os env]
+   (let [required ({"Mac OS X" "VIS_REQUIRE_MACOS_SANDBOX_E2E"
+                    "Linux" "VIS_REQUIRE_LINUX_SANDBOX_E2E"} os)
+         applicable? (and (pj/supported?) (not (runtime/jailed?)))]
+     (when (and required (= "1" (get env required)) (not applicable?))
+       (throw (ex-info (str required "=1 requires a supported jail and an unjailed test process.")
+                       {:os os})))
+     applicable?)))
+
+(defdescribe sandbox-requirement
+             (it "fails an unavailable jail only when required on this host"
+                 (with-redefs [pj/supported? (constantly false)]
+                   (let [mac {"VIS_REQUIRE_MACOS_SANDBOX_E2E" "1"}
+                         linux {"VIS_REQUIRE_LINUX_SANDBOX_E2E" "1"}]
+                     (expect (false? (sandbox-applicable? "Linux" mac)))
+                     (expect (false? (sandbox-applicable? "Mac OS X" linux)))
+                     (expect (throws-with-msg? clojure.lang.ExceptionInfo
+                                               #"VIS_REQUIRE_MACOS_SANDBOX_E2E=1"
+                                               #(sandbox-applicable? "Mac OS X" mac)))
+                     (expect (throws-with-msg? clojure.lang.ExceptionInfo
+                                               #"VIS_REQUIRE_LINUX_SANDBOX_E2E=1"
+                                               #(sandbox-applicable? "Linux" linux)))))))
 
 (defn- pattern-enforcing-host?
   "True where the OS takes a deny PATTERN as written, so a file created after the

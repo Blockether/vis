@@ -9,6 +9,10 @@ on:
     branches: [main]
     paths-ignore: ['examples/**']
   workflow_call:
+    inputs:
+      verify-tla:
+        type: boolean
+        default: false
 # New branch pushes supersede older checks. A reusable release check has its
 # caller's workflow/ref, so it neither waits for nor cancels ordinary main CI.
 # Tagged release verification must finish even when main advances.
@@ -17,6 +21,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
 
 jobs:
+  tla:
+    if: inputs.verify-tla
+    uses: ./.github/workflows/tla.yml
+
   # Full test suite on Linux + macOS only. vis embeds CPython (FFM),
   # so tests use the build JDK from .graalvm-version
   # via ./.github/actions/setup-graalvm-25, i.e. the exact JDK the
@@ -157,9 +165,11 @@ jobs:
         run: |
           bin/prepare-jvm
           clojure -M -e "(require '[com.blockether.vis.internal.speech.sherpa :as sherpa] '[com.blockether.vis.internal.python.runtime :as python-runtime]) (prn (sherpa/ensure-native!)) (prn (python-runtime/ensure-library!)) (let [r (python-runtime/pip-install! [\"jsonschema>=4.23,<5\" \"pydantic==2.14.1\" \"referencing>=0.28.4\"])] (println (:out r)) (System/exit (int (:exit r))))"
-      - name: Stage Babashka for the macOS jail test
-        if: runner.os == 'macOS'
-        run: bin/stage-babashka-package macos-arm64 target/vis-runtime-babashka-macos-arm64.tar.gz
+      - name: Stage Babashka for the jail test
+        if: runner.os == 'macOS' || matrix.part == 'other'
+        env:
+          BABASHKA_PLATFORM: ${{ runner.os == 'macOS' && 'macos-arm64' || 'linux-x64' }}
+        run: bin/stage-babashka-package "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.9.2"
@@ -194,6 +204,7 @@ jobs:
           # pasta enforcement. The test namespace fails if either runner cannot.
           VIS_REQUIRE_MACOS_SANDBOX_E2E: ${{ runner.os == 'macOS' && '1' || '0' }}
           VIS_REQUIRE_LINUX_SANDBOX_E2E: ${{ runner.os == 'Linux' && '1' || '0' }}
+          VIS_REQUIRE_BABASHKA_E2E: ${{ (runner.os == 'macOS' || matrix.part == 'other') && '1' || '0' }}
           # Every runner needs an explicit heap: GitHub's hosted macOS image has
           # less memory than Linux, whose default quarter-RAM heap also exhausted.
           JAVA_TOOL_OPTIONS: ${{ env.JAVA_TOOL_OPTIONS }} ${{ runner.os == 'macOS' && '-Xmx5g' || '-Xmx10g' }}

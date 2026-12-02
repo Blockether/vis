@@ -5,10 +5,33 @@ name: TLA+ models
 on:
   push:
     branches: [main]
-    paths: ["specs/tla/**", "bin/check-tla", ".github/workflows/tla.yml"]
+    paths:
+      - specs/tla/**
+      - bin/check-tla
+      - .github/workflows/tla.yml
+      - src/com/blockether/vis/internal/runtime/**
+      - src/com/blockether/vis/internal/session/**
+      - src/com/blockether/vis/internal/sandbox/**
+      - src/com/blockether/vis/internal/python/**
+      - src/com/blockether/vis/internal/loop/**
+      - src/com/blockether/vis/internal/loop.clj
   pull_request:
-    paths: ["specs/tla/**", "bin/check-tla", ".github/workflows/tla.yml"]
+    paths:
+      - specs/tla/**
+      - bin/check-tla
+      - .github/workflows/tla.yml
+      - src/com/blockether/vis/internal/runtime/**
+      - src/com/blockether/vis/internal/session/**
+      - src/com/blockether/vis/internal/sandbox/**
+      - src/com/blockether/vis/internal/python/**
+      - src/com/blockether/vis/internal/loop/**
+      - src/com/blockether/vis/internal/loop.clj
   workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: tla-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/') }}
 
 permissions:
   contents: read

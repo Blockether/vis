@@ -5,6 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.gateway.client :as gateway-client]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.native-binary-test :as binary]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
@@ -80,7 +81,7 @@
 
 (defn- start-provider!
   "An OpenAI-dialect stub that answers from the request body and records each inference body."
-  []
+  [respond]
   (let [asked
         (atom [])
 
@@ -104,7 +105,7 @@
                                                      "/models"))
 
                                 payload
-                                (.getBytes ^String (if catalog? "{\"data\":[]}" (reply body))
+                                (.getBytes ^String (if catalog? "{\"data\":[]}" (respond body))
                                            StandardCharsets/UTF_8)]
 
                             (when-not catalog? (swap! asked conj body))
@@ -147,7 +148,7 @@
          (when-not (.isAlive process) (throw (ex-info "Owned native gateway exited" {}))))))
 
 (defn- start-gateway!
-  [^File bin ^File dir port]
+  [^File bin ^File dir port & [runtime-package-dir]]
   (let [^java.util.List argv
         [(.getAbsolutePath bin) (str "-Duser.home=" (.getAbsolutePath dir))
          (str "-Djava.io.tmpdir=" (.getAbsolutePath dir)) "gateway" "start" "--host" "127.0.0.1"
@@ -164,6 +165,8 @@
         (.environment pb)]
 
     (.putAll environment (#'binary/native-environment))
+    (when runtime-package-dir
+      (.put environment "VIS_RUNTIME_PACKAGE_DIR" runtime-package-dir))
     (doseq [key ["VIS_GATEWAY_URL" "VIS_GATEWAY_TOKEN" "VIS_GATEWAY_MANAGED"]]
       (.remove environment key))
     (.start pb)))
@@ -228,6 +231,74 @@
       (io/copy (io/file "test-native/com/blockether/vis/fixtures" name)
                (io/file extensions name)))))
 
+(defn- babashka-package-file
+  ^File []
+  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
+        arch ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))]
+    (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))))
+
+(defdescribe
+  native-babashka-session-test
+  (when (or (.isFile (babashka-package-file)) (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E")))
+    (it
+      "runs a jailed Babashka block through the native gateway"
+      (let [archive (babashka-package-file)
+            bin (#'binary/require-binary)
+            dir (#'binary/temp-dir "vis-native-bb-")
+            packages (io/file dir "packages")
+            allowed (io/file dir "open.txt")
+            denied (io/file dir "closed.txt")
+            code (str "(println (slurp " (pr-str (.getCanonicalPath allowed)) ")) "
+                      "(println (try (let [text (slurp " (pr-str (.getCanonicalPath denied))
+                      ")] (if (empty? text) :denied text)) (catch Exception _ :denied)))")
+            respond (fn [body]
+                      (let [request (json/read-json body)
+                            stream? (true? (get request "stream"))]
+                        (if (some tool-result? (get request "messages"))
+                          ((if stream? @#'binary/stream-body @#'binary/whole-body) "Done")
+                          (#'binary/tool-body "bb" code 1 stream?))))
+            {:keys [server asked port]} (start-provider! respond)
+            gateway-port (with-open [socket (ServerSocket. 0)] (.getLocalPort socket))
+            process (atom nil)]
+        (try
+          (expect (.isFile archive)
+                  "Run bin/stage-babashka-package before the native Babashka test.")
+          (.mkdirs packages)
+          (io/copy archive (io/file packages "babashka.tar.gz"))
+          (spit (io/file packages "catalog")
+                (str "babashka " (util/sha256-hex (Files/readAllBytes (.toPath archive))) "\n"))
+          (spit allowed "native-bb-open-text")
+          (spit denied "native-bb-closed-text")
+          (#'binary/overlay! dir port)
+          (spit (io/file dir ".vis/config.yml")
+                "titling:\n  mode: disabled\njail:\n  enabled: true\n  filesystem:\n    deny_read: [closed.txt]\n"
+                :append true)
+          (reset! process (start-gateway! bin dir gateway-port (.getCanonicalPath packages)))
+          (with-redefs-fn {#'gateway-client/ensure-gateway!
+                           (constantly {:host "127.0.0.1" :port gateway-port :remote? true})
+                           #'gateway-client/client-id (atom nil)
+                           #'gateway-client/release-hook-installed? (atom true)}
+            (fn []
+              (await-health! @process)
+              (let [runtimes (get (request-json! :get "/v1/runtimes" {}) "runtimes")
+                    session (request-json! :post "/v1/sessions"
+                                           {:body {:channel "api"
+                                                   :root (.getCanonicalPath dir)
+                                                   :runtime_id "babashka"}})
+                    turn (run-turn! (get session "id") "native-babashka smoke test")
+                    output (tool-output asked)]
+                (expect (some #(and (= "babashka" (get % "id")) (true? (get % "available")))
+                              runtimes)
+                        (pr-str runtimes))
+                (expect (= "babashka" (get session "runtime_id")))
+                (expect (= "completed" (get turn "status")) (pr-str turn))
+                (expect (str/includes? output "native-bb-open-text") output)
+                (expect (str/includes? output ":denied") output)
+                (expect (not (str/includes? output "native-bb-closed-text")) output))))
+          (finally
+            (try (when @process (stop-gateway! @process))
+                 (finally (.stop server 0) (#'binary/delete-tree! dir)))))))))
+
 (defdescribe
   native-session-api-test
   (it
@@ -239,7 +310,7 @@
           (#'binary/require-binary)
 
           {:keys [server asked port]}
-          (start-provider!)
+          (start-provider! reply)
 
           gateway-port
           (with-open [socket (ServerSocket. 0)]

@@ -118,8 +118,8 @@ jobs:
           # There is no flag left to win with: the next time this cliff is hit the
           # fix is a BIGGER BUILDER (an 8-core/32 GB larger runner, or a
           # self-hosted 32 GB box), or less reachable code — not more tuning.
-          - { os: ubuntu-22.04, bin: target/vis, asset: vis-agent-linux-x64.tar.gz, tui_asset: vis-tui-linux-x64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
-          - { os: ubuntu-22.04-arm, bin: target/vis, asset: vis-agent-linux-arm64.tar.gz, tui_asset: vis-tui-linux-arm64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
+          - { os: ubuntu-22.04, platform: linux-x64, bin: target/vis, asset: vis-agent-linux-x64.tar.gz, tui_asset: vis-tui-linux-x64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
+          - { os: ubuntu-22.04-arm, platform: linux-arm64, bin: target/vis, asset: vis-agent-linux-arm64.tar.gz, tui_asset: vis-tui-linux-arm64.tar.gz, extra_args: '-J-Xmx14g -J-Xms8g -J-XX:+UseParallelGC -H:DeadlockWatchdogInterval=0' }
           # macOS arm64 is NOT in this matrix: it needs its own heap sizing and
           # its own runner, so it is the SEPARATE `macos` job below, on our own
           # labelled Apple-silicon builder. Every hosted macOS class GitHub
@@ -298,9 +298,14 @@ jobs:
         env:
           VIS_NATIVE_BIN: ${{ matrix.bin }}
         run: clojure -M:test-native --namespace com.blockether.vis.native-speech-startup-test
+      - name: Stage Babashka for the native session test
+        env:
+          BABASHKA_PLATFORM: ${{ matrix.platform }}
+        run: bin/stage-babashka-package "$BABASHKA_PLATFORM" "target/vis-runtime-babashka-$BABASHKA_PLATFORM.tar.gz"
       - name: Test the native binaries
         shell: bash
         env:
+          VIS_REQUIRE_BABASHKA_E2E: '1'
           VIS_NATIVE_BIN: ${{ matrix.bin }}
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui
         run: clojure -M:test-native
@@ -648,9 +653,12 @@ jobs:
           HOME="$VIS_MACOS_SIGNING_HOME" bin/sign-macos-release \
             --entitlements bin/vis-tui-macos.entitlements \
             --notarize-only apps/vis-tui/target/vis-tui apps/vis-tui/target/libjsound.dylib
+      - name: Stage Babashka for the native session test
+        run: bin/stage-babashka-package macos-arm64 target/vis-runtime-babashka-macos-arm64.tar.gz
       - name: Test the native binaries
         shell: bash
         env:
+          VIS_REQUIRE_BABASHKA_E2E: '1'
           VIS_NATIVE_BIN: target/vis
           VIS_TUI_NATIVE_BIN: target/tui-release-bundle/vis-tui
         run: clojure -M:test-native

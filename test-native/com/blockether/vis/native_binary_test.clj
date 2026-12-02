@@ -972,11 +972,11 @@
                  code]
                 300)))
 
-(defn- python-tool-body
-  [code call-number stream?]
+(defn- tool-body
+  [tool-name code call-number stream?]
   (let [call {:id (str "native-interrupt-" call-number)
               :type "function"
-              :function {:name "py3" :arguments (json/write-json-str {:code code})}}]
+              :function {:name tool-name :arguments (json/write-json-str {:code code})}}]
     (if stream?
       (str (json-chunk (json/write-json-str {:index 0
                                              :delta {:role "assistant"
@@ -991,6 +991,10 @@
                                        :message {:role "assistant" :content nil :tool_calls [call]}
                                        :finish_reason "tool_calls"}]
                             :usage {:prompt_tokens 1 :completion_tokens 2 :total_tokens 3}}))))
+
+(defn- python-tool-body
+  [code call-number stream?]
+  (tool-body "py3" code call-number stream?))
 
 (defdescribe
   native-python-worker-log-test

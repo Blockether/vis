@@ -30,6 +30,8 @@ jobs:
     name: Verify release source
     needs: prepare
     uses: ./.github/workflows/ci.yml
+    with:
+      verify-tla: true
     secrets: inherit
 
   prepare:
