@@ -156,70 +156,78 @@
         send
         (:send pty)
 
-        server
-        (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
-          (.bind (UnixDomainSocketAddress/of p)))
+        bound? (volatile! false)
+        server (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
+    (try
+      (.bind server (UnixDomainSocketAddress/of p))
+      (vreset! bound? true)
+      (let [clients
+            (atom #{})
 
-        clients
-        (atom #{})
+            drop!
+            (fn [^SocketChannel ch unsub]
+              (when unsub (try (unsub) (catch Throwable _ nil)))
+              (swap! clients disj ch)
+              (try (.close ch) (catch Throwable _ nil)))
 
-        drop!
-        (fn [^SocketChannel ch unsub]
-          (when unsub (try (unsub) (catch Throwable _ nil)))
-          (swap! clients disj ch)
-          (try (.close ch) (catch Throwable _ nil)))
+            on-client
+            (fn [^SocketChannel ch]
+              (when replay-fn
+                (try (let [ba (replay-fn)]
+                       (when (and ba (pos? (alength ^bytes ba))) (write-all! ch ba)))
+                     (catch Throwable _ nil)))
+              (let [unsub (add-listener (fn [^bytes ba]
+                                          (try (write-all! ch ba) (catch Throwable _ (drop! ch nil)))))]
+                (doto (Thread. ^Runnable
+                               (fn []
+                                 (try (let [buf (ByteBuffer/allocate 4096)]
+                                        (loop []
 
-        on-client
-        (fn [^SocketChannel ch]
-          (when replay-fn
-            (try (let [ba (replay-fn)]
-                   (when (and ba (pos? (alength ^bytes ba))) (write-all! ch ba)))
-                 (catch Throwable _ nil)))
-          (let [unsub (add-listener (fn [^bytes ba]
-                                      (try (write-all! ch ba) (catch Throwable _ (drop! ch nil)))))]
-            (doto (Thread. ^Runnable
-                           (fn []
-                             (try (let [buf (ByteBuffer/allocate 4096)]
-                                    (loop []
+                                          (.clear buf)
+                                          (let [n (.read ch buf)]
+                                            (when (>= n 0)
+                                              (when (pos? n)
+                                                (.flip buf)
+                                                (let [ba (byte-array n)]
+                                                  (.get buf ba)
+                                                  (send ba)))
+                                              (recur)))))
+                                      (catch Throwable _ nil)
+                                      (finally (drop! ch unsub))))
+                               "vis-pty-bridge-client")
+                  (.setDaemon true)
+                  (.start))))
 
-                                      (.clear buf)
-                                      (let [n (.read ch buf)]
-                                        (when (>= n 0)
-                                          (when (pos? n)
-                                            (.flip buf)
-                                            (let [ba (byte-array n)]
-                                              (.get buf ba)
-                                              (send ba)))
-                                          (recur)))))
-                                  (catch Throwable _ nil)
-                                  (finally (drop! ch unsub))))
-                           "vis-pty-bridge-client")
-              (.setDaemon true)
-              (.start))))
+            accept
+            (fn []
+              (try (loop []
 
-        accept
-        (fn []
-          (try (loop []
+                     (when @clients
+                       (when-let [ch (.accept server)]
+                         ;; A nil client set marks shutdown. Admission and the
+                         ;; shutdown snapshot are atomic changes to the same set.
+                         (if (contains? (swap! clients (fn [open socket]
+                                                         (when open (conj open socket))) ch) ch)
+                           (on-client ch)
+                           (drop! ch nil)))
+                       (recur)))
+                   (catch Throwable _ nil)))
 
-                 (when @clients
-                   (when-let [ch (.accept server)]
-                     ;; A nil client set marks shutdown. Admission and the
-                     ;; shutdown snapshot are atomic changes to the same set.
-                     (if (contains? (swap! clients (fn [open socket]
-                                                     (when open (conj open socket))) ch) ch)
-                       (on-client ch)
-                       (drop! ch nil)))
-                   (recur)))
-               (catch Throwable _ nil)))]
-
-    (doto (Thread. ^Runnable accept "vis-pty-bridge-accept") (.setDaemon true) (.start))
-    {:path (str p)
-     :stop (fn []
-             (let [[open] (reset-vals! clients nil)]
-               (doseq [^SocketChannel ch open]
-                 (try (.close ch) (catch Throwable _ nil))))
-             (try (.close server) (catch Throwable _ nil))
-             (try (Files/deleteIfExists p) (catch Throwable _ nil)))}))
+            bridge
+            {:path (str p)
+             :stop (fn []
+                     (let [[open] (reset-vals! clients nil)]
+                       (doseq [^SocketChannel ch open]
+                         (try (.close ch) (catch Throwable _ nil))))
+                     (try (.close server) (catch Throwable _ nil))
+                     (try (Files/deleteIfExists p) (catch Throwable _ nil)))}]
+        (doto (Thread. ^Runnable accept "vis-pty-bridge-accept") (.setDaemon true) (.start))
+        bridge)
+      (catch Throwable t
+        (try (.close server) (catch Throwable _ nil))
+        (when @bound?
+          (try (Files/deleteIfExists p) (catch Throwable _ nil)))
+        (throw t)))))
 
 ;; Client — the human's raw-terminal attach (`vis-agent extension shell attach <id>`)
 

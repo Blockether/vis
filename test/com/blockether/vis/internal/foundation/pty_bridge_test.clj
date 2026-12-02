@@ -149,6 +149,23 @@
                      (expect (not (.isAlive accept-thread)))
                      (expect (= -1 (.read ch (ByteBuffer/allocate 1))))))
                  (finally (deliver resume true) (stop)))))))
+  (it "removes the socket when bridge startup fails after bind"
+      (let [path (tmp-sock)
+            socket-file (File. ^String path)
+            caller (Thread/currentThread)
+            failure (ex-info "Bridge startup failed" {})
+            make-atom atom]
+        (try (let [caught (with-redefs [clojure.core/atom (fn [& args]
+                                                         (if (and (identical? caller (Thread/currentThread))
+                                                                  (= [#{}] args))
+                                                           (throw failure)
+                                                           (apply make-atom args)))]
+                            (try (pb/serve! {:path path :pty {}})
+                                 nil
+                                 (catch clojure.lang.ExceptionInfo e e)))]
+               (expect (identical? failure caught))
+               (expect (not (.exists socket-file))))
+             (finally (.delete socket-file)))))
   (it "attach! returns exit code 2 for a missing socket"
       (expect (= 2
                  (pb/attach! {:socket (str (File.
