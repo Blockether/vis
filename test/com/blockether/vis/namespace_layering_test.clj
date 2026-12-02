@@ -74,10 +74,10 @@
     [base
      [util error import paths content format system-trust jfr activity config.toggles perf
       native-libs sounds janitor bus runtime.artifact speech.transcode]]
-    ;; The session store and the attachment blobs it persists.
+    ;; The session store, the attachment blobs it persists and the store of shell run logs.
     [persistance
      [persistance attachment.core attachment.storage attachment.image-convert attachment.compactor
-      attachment.audio-compact attachment.codec]]
+      attachment.audio-compact attachment.codec foundation.shell-log]]
     ;; Merged configuration and the catalogs it reads.
     [config
      [config extension.registry extension.manifest provider.catalog provider.credential-command
@@ -87,7 +87,7 @@
      [extension provider workspace session channel sandbox attachment external-opener context python
       inference speech decisions docs council automation view gateway.client gateway.resources
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
-      foundation.housekeeping foundation.mpl-capture foundation.shell-log runtime.python-surface
+      foundation.housekeeping foundation.mpl-capture runtime.python-surface
       runtime.execution]]
     ;; Built-in extensions over the services.
     [extensions [foundation python.extensions python.test-runner runtime.babashka runtime.activation]]
