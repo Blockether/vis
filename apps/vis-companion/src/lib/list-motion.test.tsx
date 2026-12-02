@@ -90,6 +90,39 @@ describe('useListMotion', () => {
     expect(played.filter((one) => one.key === 'b')).toHaveLength(1);
   });
 
+  it('slides both entries of a swap from their old places', () => {
+    const view = render(<List keys={['a', 'b', 'c']} />);
+    view.rerender(<List keys={['a', 'c', 'b']} />);
+    expect(played).toEqual([
+      { key: 'c', frames: [{ transform: 'translateY(40px)' }, { transform: 'none' }] },
+      { key: 'b', frames: [{ transform: 'translateY(-40px)' }, { transform: 'none' }] },
+    ]);
+  });
+
+  // Two quick moves of one queued row: the second slide starts where the entry is on
+  // screen, not at its old layout place, so the row does not jump between the moves.
+  it('continues a second quick move from where the running slide holds the entry', () => {
+    const view = render(<List keys={['a', 'b', 'c']} />);
+    view.rerender(<List keys={['a', 'c', 'b']} />);
+    const first = vi.mocked(HTMLElement.prototype.animate).mock.results[0]?.value as Animation;
+    // Halfway: `c` still stands 20 px below its new place.
+    shifts.set('c', 20);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      (node) =>
+        ({
+          transform: `matrix(1, 0, 0, 1, 0, ${shifts.get((node as HTMLElement).getAttribute(MOTION_KEY) ?? '') ?? 0})`,
+        }) as CSSStyleDeclaration,
+    );
+    played = [];
+    view.rerender(<List keys={['c', 'a', 'b']} />);
+    expect(first.cancel).toHaveBeenCalled();
+    // On screen `c` was at 60 px (40 + 20); its new place is 0 px.
+    expect(played.find((one) => one.key === 'c')).toEqual({
+      key: 'c',
+      frames: [{ transform: 'translateY(60px)' }, { transform: 'none' }],
+    });
+  });
+
   it('stays still while the same entries render again', () => {
     const view = render(<List keys={['a', 'b']} />);
     view.rerender(<List keys={['a', 'b']} />);

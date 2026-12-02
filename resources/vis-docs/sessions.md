@@ -275,22 +275,30 @@ the shells, REPLs, and Tasks that the subagent started.
 Press **Enter** to send. If no turn runs, the message starts one. If a turn runs, the message goes
 to the queue below the progress display.
 
-Queued messages run in the order that you sent them. After a failed turn, the queue pauses until
-you resume it. The queue stays when the gateway restarts.
+Queued messages run in queue order, from the top. A new message goes to the bottom. After a failed
+turn, the queue pauses until you resume it. The queue and its order stay when the gateway restarts.
 
-To edit a queued message:
+To change the queue:
 
-- In the terminal, press **↑** to move the newest queued message back into the composer.
-- In the desktop or phone app, choose the message to edit it, or choose **×** to remove it.
+- In the terminal, press **Ctrl+X q e** to select a queued row. Press **↑** or **↓** to select
+  another row and **Shift+↑** or **Shift+↓** to move it. **K** and **J** also move it. Press
+  **Enter** to edit the row in the composer or **Delete** to remove it. In the empty composer,
+  **↑** moves the bottom queued message back into the composer.
+- In the desktop or phone app, choose **Move up** or **Move down** at the start of a row to move
+  it. Choose the pencil to edit the message in the composer, or the bin to remove it.
+
+An edited message keeps its place in the queue when you send it again. All your terminals and apps
+show the same order.
 
 ### Send a queued message now
 
 Send a queued message now when the running turn must read it first.
 
 - In the terminal, press **Ctrl+X q s** to send the whole queue. To send one message, click
-  **Send it now** at the end of its row, or press **Ctrl+X q** and its row number.
+  **Send** at the end of its row. You can also press **Ctrl+X q** and the place of its row, from 1
+  at the top.
 - In the desktop or phone app, choose **Send all now** in the queue header. To send one message,
-  choose **Send it now** on its row.
+  choose **Send** on its row.
 
 A sent message shows **next iter** on its row, and its button changes to **Unsend**. **Unsend**
 makes the message wait for the end of the turn again.

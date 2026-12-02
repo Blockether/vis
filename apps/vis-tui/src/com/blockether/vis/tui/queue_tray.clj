@@ -16,7 +16,7 @@
   "Above these content cells a row shows `next iter` in its own column."
   70)
 
-(def ^:private send-label "The button of a row that sends it at the next step." "Send it now")
+(def ^:private send-label "The button of a row that sends it at the next step." "Send")
 
 (def ^:private unsend-label "The button of a marked row: it goes back to the turn end." "Unsend")
 
@@ -29,7 +29,7 @@
 
 (def ^:private button-width
   "Cells of the button column: the widest button, so a press never moves a column."
-  (long (p/display-width (button-text send-label "C-x q 9"))))
+  (long (apply max (map #(p/display-width (button-text % "C-x q 9")) [send-label unsend-label]))))
 
 (defn- content-width ^long [cols] (max 1 (- (long cols) 6)))
 
@@ -164,24 +164,22 @@
 
 (defn row-cells
   "The cells of tray row `row` at `iw` content cells: `[width parts align]` vectors. A part is
-   `[text ink bold? bg]`. The number, the words, `next iter` on a wide tray and the button,
-   right-aligned in its column so it touches the right border."
-  [{:keys [n text buttons? wide? send checked?]} iw]
+   `[text ink bold? bg]`. The words, `next iter` on a wide tray and the button, right-aligned in
+   its column so it touches the right border. A row has no number: a person can move the rows."
+  [{:keys [text buttons? wide? send checked?]} iw]
   (let [state?
         (and buttons? wide?)
 
         text-w
         (max 1
              (- (+ (long iw) (if buttons? 1 0))
-                2
-                3
                 (if buttons? (+ 3 (long button-width)) 0)
                 (if state? (+ 3 (count marked-label)) 0)))
 
         words
         (str (when checked? "✓ ") text)]
 
-    (cond-> [[2 [[(str "#" n) :accent true]]] [text-w [[(p/ellipsize words text-w) :fg false]]]]
+    (cond-> [[text-w [[(p/ellipsize words text-w) :fg false]]]]
       state?
       (conj [(count marked-label) [[(if (:marked? send) marked-label "") :accent false]]])
       buttons?

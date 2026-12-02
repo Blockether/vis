@@ -4,6 +4,7 @@ import type { GatewayClient } from '../lib/gateway';
 import { isCommandRequest } from '../lib/gateway';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
+import { MOTION_KEY, useListMotion } from '../lib/list-motion';
 import { ChevronIcon, PencilIcon, TrashIcon } from './icons';
 import { Button, IconButton, MetaButton } from './ui';
 
@@ -52,6 +53,9 @@ export function QueuedTurnsTray({
   const markable = running ? queued.filter(canSendNow) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
   const list = useRef<HTMLDivElement>(null);
+  // A moved row slides to its new place, so the eye can follow it. The rows have no
+  // entry style: a move inserts the row node again, and that style faded it out and back.
+  useListMotion(list, queued.map((item) => item.turnId));
   const sendAllNow = () => {
     setSendingAll(true);
     void client
@@ -140,8 +144,9 @@ export function QueuedTurnsTray({
                 return (
                   <div
                     key={item.turnId}
+                    {...{ [MOTION_KEY]: item.turnId }}
                     role="listitem"
-                    className={`flex items-center gap-2 border-t border-edge py-0.5 pr-2.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex items-center gap-2 border-t border-edge py-0.5 pr-2.5 first:border-t-0 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
@@ -168,8 +173,8 @@ export function QueuedTurnsTray({
                         </IconButton>
                       </div>
                     )}
+                    {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
-                      <span className="shrink-0 text-ui font-bold text-accent-ink">#{index + 1}</span>
                       <span className="min-w-0 flex-1 truncate px-1 text-ui text-dialog-foreground">
                         {item.preview ||
                           item.attachments.map((attachment) => attachment.filename).join(', ') ||
@@ -218,7 +223,7 @@ export function QueuedTurnsTray({
                               .finally(() => markBusy(item.turnId, false));
                           }}
                         >
-                          {isMarked ? 'Unsend' : 'Send it now'}
+                          {isMarked ? 'Unsend' : 'Send'}
                         </Button>
                       )}
                       <IconButton

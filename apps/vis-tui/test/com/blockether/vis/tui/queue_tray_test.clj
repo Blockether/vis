@@ -39,11 +39,13 @@
   (it "shows send all now on the band and a button on each markable row"
       (expect (str/includes? (line-with running 130 "QUEUED") "QUEUED · 4"))
       (expect (str/includes? (line-with running 130 "QUEUED") "send all now (C-x q s)"))
-      (expect (str/includes? (line-with running 130 "#1") "Send it now (C-x q 1)"))
+      (expect (str/includes? (line-with running 130 "first queued") "Send (C-x q 1)"))
+      ;; A person can move the rows, so a row shows no number.
+      (expect (not-any? #(re-find #"#\d" %) (queue-tray/text running 130)))
       (expect (not (str/includes? (line-with running 130 "/help") "Send")))
-      (expect (str/includes? (line-with running 130 "#3") "unsent: local only"))
-      (expect (not (str/includes? (line-with running 130 "#3") "Send")))
-      (let [marked (line-with running 130 "#4")]
+      (expect (str/includes? (line-with running 130 "local only") "unsent: local only"))
+      (expect (not (str/includes? (line-with running 130 "local only") "Send")))
+      (let [marked (line-with running 130 "third queued")]
         (expect (str/includes? marked "next iter"))
         (expect (str/includes? marked "Unsend (C-x q 4)"))))
   (it "drops send all now once every markable row is marked"
@@ -56,7 +58,7 @@
       (let [queue (assoc running :pending (subvec pending 0 2))]
         (expect (str/includes? (line-with queue 130 "QUEUED") "QUEUED · 2"))
         (expect (not (str/includes? (line-with queue 130 "QUEUED") "send all")))
-        (expect (str/includes? (line-with queue 130 "#1") "Send it now"))))
+        (expect (str/includes? (line-with queue 130 "first queued") "Send"))))
   (it "shows no send control while the queue is held"
       (let [queue (assoc running :running? false :paused {:reason "turn_failed"})]
         (expect (str/includes? (line-with queue 130 "QUEUED") "QUEUED · 4 · paused"))
@@ -88,7 +90,7 @@
   (it "checks marked rows, hides the buttons and names the focus keys"
       (let [queue (assoc running :focus {:index 1 :marked #{"t1"} :undo? true})
             text (queue-tray/text queue 130)]
-        (expect (str/includes? (line-with queue 130 "#1") "✓ first queued message"))
+        (expect (str/includes? (line-with queue 130 "first queued") "✓ first queued message"))
         (expect (= [false true false false]
                    (mapv (comp boolean :selected?) (filter #(= :row (:kind %)) (queue-tray/lines queue 130)))))
         (expect (not-any? #(str/includes? % "Send") text))

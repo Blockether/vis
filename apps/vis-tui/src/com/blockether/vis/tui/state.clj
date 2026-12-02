@@ -154,7 +154,7 @@
    :input-history :input-history-session-id :input-history-index :input-history-draft
    :slash-command-index :slash-command-hidden? :submitted-input :pending-sends :retracted-sends
    :queue-paused :queue-focus :queue-removed :queue-delete-revision
-   :queue-order-revision :queue-edit-position :pastes :paste-counter :image-counter :attachments
+   :queue-order-revision :queue-move-echoes :queue-edit-position :pastes :paste-counter :image-counter :attachments
    :attachment-feedback :attachment-focus? :attachment-index :loading? :cancel-token :cancelling?
    :cancelling-at-ms :cancel-awaiting-client-id :gateway-turn-id :live-turn-client-id :progress
    :turn-start-ms :liveness-probed-at-ms :gateway-resynced-at-ms :live-trace-repair :refused-stop-probe
@@ -190,6 +190,7 @@
    :queue-removed nil
    :queue-delete-revision nil
    :queue-order-revision nil
+   :queue-move-echoes nil
    :queue-edit-position nil
    :pastes {}
    :paste-counter 0
@@ -2923,6 +2924,7 @@
                     :scroll scroll/follow
                     :input (input/empty-input)
                     :queue-edit-position nil
+                    :queue-move-echoes nil
                     :submitted-input nil
                     :pastes {}
                     :paste-counter 0
@@ -6348,7 +6350,9 @@
                 (let [tab (db-for-tab db workspace-id)]
                   (if (and (= sid (get-in tab [:session :id]))
                            (= revision (:queue-order-revision tab)))
-                    (update-tab db workspace-id #(apply-queue-order % turn-ids))
+                    (update-tab db workspace-id #(-> %
+                                                     (dissoc :queue-move-echoes)
+                                                     (apply-queue-order turn-ids)))
                     db))))
 
 (reg-event-fx
@@ -6363,7 +6367,18 @@
          :as chunk}]]
     (let [workspace-id (or workspace-id (current-tab-id db))]
       (cond (not (and workspace-id turn-id)) {:db db}
-            (= :move op) {:db (update-tab db workspace-id #(apply-queue-order % queue))}
+            ;; Each local move waits for its own echo. During a quick burst, the echo of an
+            ;; earlier step must not pull the row back. Any other order is the gateway truth.
+            (= :move op)
+            {:db (update-tab db
+                             workspace-id
+                             (fn [tab]
+                               (let [[echo & more] (:queue-move-echoes tab)]
+                                 (if (and echo (= echo (filterv (set echo) queue)))
+                                   (assoc tab :queue-move-echoes (vec more))
+                                   (-> tab
+                                       (dissoc :queue-move-echoes)
+                                       (apply-queue-order queue))))))}
             (and (contains? #{:add :update} op) (submission-retracted? db workspace-id client-id))
             {:db (update-tab db
                              workspace-id
@@ -6609,7 +6624,10 @@
                       target (when index (+ (long index) (long delta)))
                       sid (get-in db [:session :id])]
                   (if (and sid tid target (< -1 (long target) (count order)))
-                    {:db (apply-queue-order db (assoc order index (get order target) target tid))
+                    {:db (-> db
+                             (apply-queue-order (assoc order index (get order target) target tid))
+                             (update :queue-move-echoes (fnil conj [])
+                                     (assoc order index (get order target) target tid)))
                      :fx [[:gateway-move-queued sid tid (inc (long target)) (current-tab-id db) order
                            (inc (long (or (:queue-order-revision db) 0)))]]}
                     {:db db}))))
@@ -6768,7 +6786,7 @@
                      :fx [[:gateway-mark-queued sid turn-id deliver workspace-id]]}))))
 
 (reg-event-fx :queue-send-nth
-              ;; C-x 1-9: press the ` Send it now ` / ` Unsend ` button of queue row `n`
+              ;; C-x 1-9: press the ` Send ` / ` Unsend ` button of queue row `n`
               ;; (1-based, top row first). A row without a button does nothing.
               (fn [db [_ workspace-id n]]
                 (let [workspace-id

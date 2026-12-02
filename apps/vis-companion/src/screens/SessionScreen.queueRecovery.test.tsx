@@ -461,6 +461,75 @@ describe('queue order', () => {
     expect(editor()).toHaveValue('Other request');
   });
 
+  // Two clients move rows at the same time. The gateway applies the moves one by one and
+  // sends each order; the last order it sends must win on screen.
+  it('keeps the gateway order when a peer move lands while its own move waits', async () => {
+    const events = subscriptionHub();
+    const reply = deferred<void>();
+    const moveQueuedTurn = vi.fn(() => reply.promise);
+    await act(async () => {
+      renderSessionScreen({
+        client: { cachedQueuedTurns: () => [waiting, other, last], moveQueuedTurn },
+        subscriptions: events,
+      });
+    });
+    fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ }));
+    expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'last', 2);
+    expect(queuedRow(2)).toHaveTextContent('Last request');
+    // A second tap waits for the first reply.
+    fireEvent.click(within(queuedRow(2)).getByRole('button', { name: /Move up/ }));
+    expect(moveQueuedTurn).toHaveBeenCalledTimes(1);
+
+    act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'other', queue: ['other', 'waiting', 'last'] }));
+    await waitFor(() => expect(queuedRow(1)).toHaveTextContent('Other request'));
+    expect(queuedRow(3)).toHaveTextContent('Last request');
+    await act(async () => reply.resolve());
+    // The reply alone does not bring back the local guess.
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+    expect(queuedRow(3)).toHaveTextContent('Last request');
+    act(() => events.emit({ type: 'turn.queued.moved', seq: 2, turn_id: 'last', queue: ['other', 'last', 'waiting'] }));
+    await waitFor(() => expect(queuedRow(2)).toHaveTextContent('Last request'));
+    expect(queuedRow(3)).toHaveTextContent('Next request');
+    expect(within(queuedRow(2)).getByRole('button', { name: /Move up/ })).toBeEnabled();
+  });
+
+  it('takes a later gateway order over the reply of its own move', async () => {
+    const events = subscriptionHub();
+    const moveQueuedTurn = vi.fn().mockResolvedValue(undefined);
+    await act(async () => {
+      renderSessionScreen({
+        client: { cachedQueuedTurns: () => [waiting, other, last], moveQueuedTurn },
+        subscriptions: events,
+      });
+    });
+    await act(async () => fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ })));
+    expect(queuedRow(2)).toHaveTextContent('Last request');
+    act(() => events.emit({ type: 'turn.queued.moved', seq: 1, turn_id: 'waiting', queue: ['last', 'other', 'waiting'] }));
+    await waitFor(() => expect(queuedRow(1)).toHaveTextContent('Last request'));
+    expect(queuedRow(3)).toHaveTextContent('Next request');
+  });
+
+  it('keeps the moved order when the first row starts during the move', async () => {
+    const events = subscriptionHub();
+    const reply = deferred<void>();
+    await act(async () => {
+      renderSessionScreen({
+        client: { cachedQueuedTurns: () => [waiting, other, last], moveQueuedTurn: vi.fn(() => reply.promise) },
+        subscriptions: events,
+      });
+    });
+    fireEvent.click(within(queuedRow(3)).getByRole('button', { name: /Move up/ }));
+    act(() =>
+      events.emit({ type: 'turn.started', seq: 1, turn_id: 'waiting', request: 'Next request', is_queued: true } as unknown as SseEvent),
+    );
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
+    expect(queuedRow(1)).toHaveTextContent('Last request');
+    await act(async () => reply.resolve());
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(queuedRow(1)).toHaveTextContent('Last request');
+    expect(queuedRow(2)).toHaveTextContent('Other request');
+  });
+
   it('uses a live move even if an older queue read resolves later', async () => {
     vi.useFakeTimers();
     const events = subscriptionHub();

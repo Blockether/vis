@@ -4026,6 +4026,24 @@
             (expect (= [:gateway-move-queued "c1" "t-3" 2 :main] (subvec (first fx) 0 5)))
             (expect (= ["t-3" "t-2" "t-1"] (mapv :turn-id (:pending-sends mirrored))))
             (expect (= 0 (get-in mirrored [:queue-focus :index])))))
+      (it "keeps a quick burst of moves still while the gateway echoes the steps"
+          (let [once (:db (run focused [:queue-focus-reorder -1]))
+                twice (:db (run once [:queue-focus-reorder -1]))
+                echo-1 (:db (run twice [:sync-queued-turn :main
+                                         {:op :move :turn-id "t-3" :queue ["t-1" "t-3" "t-2"]}]))
+                echo-2 (:db (run echo-1 [:sync-queued-turn :main
+                                          {:op :move :turn-id "t-3" :queue ["t-3" "t-1" "t-2"]}]))
+                peer (:db (run echo-1 [:sync-queued-turn :main
+                                        {:op :move :turn-id "t-2" :queue ["t-2" "t-1" "t-3"]}]))]
+            (expect (= ["t-3" "t-1" "t-2"] (mapv :turn-id (:pending-sends twice))))
+            (expect (= ["t-3" "t-1" "t-2"] (mapv :turn-id (:pending-sends echo-1)))
+                    "The echo of the first step does not pull the row back")
+            (expect (= 0 (get-in echo-1 [:queue-focus :index])))
+            (expect (= ["t-3" "t-1" "t-2"] (mapv :turn-id (:pending-sends echo-2))))
+            (expect (empty? (:queue-move-echoes echo-2)))
+            (expect (= ["t-2" "t-1" "t-3"] (mapv :turn-id (:pending-sends peer)))
+                    "An order that is not an echo is the gateway truth")
+            (expect (= 2 (get-in peer [:queue-focus :index])))))
       (it "puts an edited middle row back in place when the draft is queued"
           (let [selected (:db (run focused [:queue-focus-select 2]))
                 edited (:db (run selected [:queue-focus-edit]))
