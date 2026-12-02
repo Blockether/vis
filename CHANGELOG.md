@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.12] - 2026-12-02
+
 ### Fixed
 
 - Review: the review app runs Git again. Version 0.8.11 removed `Shell` from the SDK, and the review app still used it through `vis-lang-interface` 5.0.0.
+- Extensions: Vis pins `vis-lang-interface` 5.2.0, `vis-lang-python` 2.0.2, `vis-lang-clojure` 2.0.2 and `vis-lang-javascript` 0.3.1. These versions start processes with `vis.Bash`. Before, a language extension failed with `module 'blockether.vis' has no attribute 'Shell'`.
+
+### Changed
+
+- Python: Vis writes the hang report of a Python worker as `hang.json` in wire JSON, not as `hang.edn`.
 
 ## [v0.8.11] - 2026-12-02
 
