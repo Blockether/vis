@@ -7407,7 +7407,7 @@ ext.tool(beta_version, tag='observation')
                                 "subdirectory" folder}))]
       (with-fresh-loaded
         {"old/current/extension.py" missing-api
-         "old/current/receipt.json" (receipt "acme/old" "")
+         "old/current/receipt.json" (receipt "acme/monorepo" "")
          "nested/current/extension.py" "from blockether.vis import extension\n"
          "nested/current/receipt.json" (receipt "acme/monorepo" "plugins/nested")
          "third-party/current/extension.py" "import not_a_vis_dependency_fixture\n"
@@ -7417,13 +7417,14 @@ ext.tool(beta_version, tag='observation')
           (let [failures (pyx/load-failures)
                 failed (fn [suffix] (some #(when (str/ends-with? (:file %) suffix) %) failures))]
             (expect (= 4 (:failed result)))
-            (doseq [[suffix command] [["old/current/extension.py" "vis-agent extension update acme/old --trust"]
+            (doseq [[suffix command] [["old/current/extension.py"
+                                        "vis-agent extension update acme/monorepo --trust --subdirectory ."]
                                       ["nested/current/extension.py"
                                        "vis-agent extension update acme/monorepo --trust --subdirectory plugins/nested"]]
                     :let [{:keys [error] :as failure} (failed suffix)]]
               (expect (str/includes? error "older Vis API"))
               (expect (str/includes? error command))
-              (expect (str/includes? (#'pyx/failure-summary failure) command)))
+              (expect (str/includes? (#'pyx/failure-summary failure) (str "`" command "`"))))
             (doseq [suffix ["local.py" "third-party/current/extension.py"]]
               (expect (str/includes? (#'pyx/failure-summary (failed suffix))
                                      "Fix the extension or its configuration")))))))))

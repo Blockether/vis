@@ -3653,11 +3653,12 @@
                     (and (string? subdirectory) (not (re-find #"\p{Cntrl}" subdirectory))))
             (str " This installed release was made for an older Vis API. Run `vis-agent extension update "
                  source " --trust"
-                 (when (seq subdirectory)
+                 (if (seq subdirectory)
                    (str " --subdirectory "
                         (if (re-matches #"[A-Za-z0-9_./-]+" subdirectory)
                           subdirectory
-                          (str "'" (str/replace subdirectory "'" "'\\''") "'"))))
+                          (str "'" (str/replace subdirectory "'" "'\\''") "'")))
+                   " --subdirectory .")
                  (when project-root " --project")
                  "`, then run /reload.")))))))
 
