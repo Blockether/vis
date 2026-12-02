@@ -357,6 +357,8 @@
 (defprotocol SessionReadStore
   "Session read operations of a persistence backend, with the `Store` dispatch. They
    are a separate protocol for the same JVM method-size limit as `AutomationStore`."
+  (db-with-read-snapshot [db-info f]
+    "Call `f` with a store that reads one snapshot. Finish all reads before `f` returns.")
   (db-session-turn-window [db-info session-ref limit offset])
   (db-previous-session-request-usage [db-info session-ref current-turn-ref])
   (db-session-fold-count [db-info session-ref]

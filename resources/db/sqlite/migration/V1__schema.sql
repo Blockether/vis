@@ -663,6 +663,39 @@ BEGIN
   END;
 END;
 
+-- One revision per changed turn state. Row -1 supplies the initial revision of
+-- older states, and changes if the store repairs these triggers. No backfill.
+CREATE TABLE session_turn_replay_revision (
+  id INTEGER PRIMARY KEY,
+  turn_state_id TEXT UNIQUE REFERENCES session_turn_state(id) ON DELETE CASCADE,
+  revision TEXT NOT NULL
+);
+
+INSERT INTO session_turn_replay_revision (id, revision) VALUES (-1, hex(randomblob(16)));
+
+CREATE TRIGGER trg_session_turn_replay_revision_insert
+AFTER INSERT ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
+  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
+END;
+
+CREATE TRIGGER trg_session_turn_replay_revision_update
+AFTER UPDATE ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_replay_revision (turn_state_id, revision) VALUES (NEW.session_turn_state_id, hex(randomblob(16)))
+  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
+END;
+
+CREATE TRIGGER trg_session_turn_replay_revision_delete
+AFTER DELETE ON session_turn_iteration
+BEGIN
+  INSERT INTO session_turn_replay_revision (turn_state_id, revision)
+  SELECT OLD.session_turn_state_id, hex(randomblob(16))
+  WHERE EXISTS (SELECT 1 FROM session_turn_state WHERE id = OLD.session_turn_state_id)
+  ON CONFLICT(turn_state_id) DO UPDATE SET revision = excluded.revision;
+END;
+
 -- Each distinct root list of request health, stored once. Request health names it by digest.
 CREATE TABLE request_roots (
   digest TEXT PRIMARY KEY NOT NULL,

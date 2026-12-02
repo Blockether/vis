@@ -73,7 +73,7 @@
           (expect (= [:fixture :fixture] (mapv :provider rows)))
           (expect (= ["fixture-model" "fixture-model"] (mapv :model rows)))
           (expect (every? #(= #{:id :position :status :created-at :provider :model
-                                :local-command-candidate?}
+                                :local-command-candidate? :replay-revision}
                               (set (keys %)))
                           rows))
           (expect (= [] (get actual (str empty-tid))))

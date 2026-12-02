@@ -1750,6 +1750,9 @@
         (= :memory (:mode db-info)) (locking sqlite-write-lock (sqlite-transaction! db-info "BEGIN DEFERRED" f))
         :else (sqlite-transaction! db-info "BEGIN DEFERRED" f)))
 
+(defn db-with-read-snapshot [db-info f]
+  (if (ds db-info) (sqlite-read-tx! db-info f) (f db-info)))
+
 ;; Workspace - trunk-native work units
 
 (defn- row->workspace
@@ -8064,7 +8067,7 @@
 (defn db-list-session-turns-iterations-meta
   "Byte-free latest-state iteration metadata, keyed by string turn ID.
 
-   Read identity, position, status, creation time and actual provider/model.
+   Read identity, position, status, creation time, actual provider/model and replay revision.
    A SQL-only slash-prefix check marks local-command candidates for exact tag verification.
    Never return code or select/thaw forms, thinking, council data or attachments. Nil
    IDs are ignored, duplicates read once, and missing/empty turns map to [].
@@ -8081,6 +8084,7 @@
                                            :position (:position row)
                                            :status (->kw-back (:status row))
                                            :created-at (->date (:created_at row))
+                                            :replay-revision (:replay_revision row)
                                            :local-command-candidate?
                                            (= 1 (long (or (:local_command_candidate row) 0)))}
                                     (some? (:llm_actual_provider row))
@@ -8096,9 +8100,11 @@
                                       "CASE WHEN i.llm_actual_provider IS NULL AND "
                                       "ltrim(i.code, char(9)||char(10)||char(13)||' ') LIKE '/%' "
                                       "THEN 1 ELSE 0 END AS local_command_candidate, "
-                                      "s.session_turn_soul_id AS turn_id "
+                                      "s.session_turn_soul_id AS turn_id, "
+                                      "COALESCE(r.revision, (SELECT revision FROM session_turn_replay_revision WHERE id = -1)) AS replay_revision "
                                       "FROM session_turn_iteration i "
                                       "JOIN session_turn_state s ON s.id = i.session_turn_state_id "
+                                      "LEFT JOIN session_turn_replay_revision r ON r.turn_state_id = s.id "
                                       "WHERE s.session_turn_soul_id IN ("
                                       (str/join "," (repeat (count batch) "?"))
                                       ") AND s.version = (SELECT MAX(latest.version) "

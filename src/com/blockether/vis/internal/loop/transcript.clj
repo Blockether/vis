@@ -185,6 +185,9 @@
   [status]
   (contains? terminal-incomplete-turn-statuses status))
 
+(defn- settled-turn-status? [status]
+  (or (= :done status) (terminal-incomplete-turn-status? status)))
+
 (defn- interrupted-turn-status? [status] (contains? interrupted-turn-statuses status))
 
 (def ^:private live-record-media-type "application/vnd.vis.live+ndjson")
@@ -1114,19 +1117,27 @@
   [scope k]
   (str "vis_" (str/replace (str scope) "/" "_") "_" k))
 
+(defn- settled-step-options [environment]
+  (let [{:keys [name source-param]} (runtime/session-provider-tool environment)]
+    [name (or source-param "code") (runtime/python-session? environment)]))
+
+(defn- rekey-call [ids item k]
+  (if-let [id (get ids (get item k))]
+    (assoc item k id)
+    (dissoc item k)))
+
 (defn- settled-step
   "One stored iteration of a prior turn as a trailer entry. Its python calls are
    restated as one assistant message: the model's prose, then one `tool_use` per
    call. Forms and live-view records are re-keyed to the same calls, so each
    `tool_result` answers its `tool_use`. A form of another tool keeps its output
    without a call. A slash iteration or an unread body replays nothing."
-  [environment rec body attachments]
+  [[tool-name source-param python?] rec body]
   (let [forms
         (if (or (nil? body) (user-slash-iteration? body)) [] (vec (:forms body)))
 
-        {tool-name :name source-param :source-param} (runtime/session-provider-tool environment)
         accepted (cond-> #{tool-name}
-                   (runtime/python-session? environment) (into #{nil "python_execution"}))
+                   python? (into #{nil "python_execution"}))
         call-ids
         (into []
               (comp (filter #(contains? accepted
@@ -1143,18 +1154,12 @@
         (mapv (fn [id]
                 {:id (id-of id)
                  :name tool-name
-                 :input {(or source-param "code") (str/join "\n\n"
+                 :input {source-param (str/join "\n\n"
                                           (keep #(when (= id (:svar/tool-call-id %))
                                                    (not-empty
                                                      (str (or (:src %) (:source %) (:code %)))))
                                                 forms))}})
               call-ids)
-
-        rekey
-        (fn [m k]
-          (if-let [id (id-of (get m k))]
-            (assoc m k id)
-            (dissoc m k)))
 
         prose
         (some-> (:assistant-prose body)
@@ -1162,21 +1167,131 @@
                 str/trim
                 not-empty)]
 
-    (cond-> (assoc rec
-              :forms-vec (mapv #(rekey % :svar/tool-call-id) forms)
-              :attachments (mapv #(rekey % :tool-call-id) attachments))
-      (seq calls)
-      (assoc :tool-calls
-        calls :assistant-message
-        {:role "assistant"
-         :content
-         (into (if prose [{:type "text" :text prose}] []) (map #(assoc % :type "tool_use")) calls)})
+    [(cond-> (assoc rec
+               :forms-vec (mapv #(rekey-call id-of % :svar/tool-call-id) forms)
+               :attachments [])
+       (seq calls)
+       (assoc :tool-calls
+         calls :assistant-message
+         {:role "assistant"
+          :content
+          (into (if prose [{:type "text" :text prose}] []) (map #(assoc % :type "tool_use")) calls)})
 
-      (:council-input body)
-      (assoc :council-input (:council-input body))
+       (:council-input body)
+       (assoc :council-input (:council-input body))
 
-      (seq (:user-input body))
-      (assoc :user-input (:user-input body)))))
+       (seq (:user-input body))
+       (assoc :user-input (:user-input body)))
+     id-of]))
+
+(defn- add-step-attachments [[rec ids] db attachments]
+  (if (seq attachments)
+    (assoc rec :attachments (mapv #(rekey-call ids (assoc % ::attachment-db db) :tool-call-id) attachments))
+    rec))
+
+(defn- replay-weight ^long [value]
+  (+ (if-let [m (meta value)] (replay-weight m) 0)
+     (cond (string? value) (* 2 (count value))
+           (bytes? value) (+ 16 (alength ^bytes value))
+           (map? value) (reduce-kv (fn [^long n k v]
+                                   (+ n 32 (replay-weight k) (replay-weight v)))
+                                 32 value)
+           (coll? value) (reduce (fn [^long n v] (+ n 16 (replay-weight v))) 32 value)
+           (symbol? value) (+ 32 (replay-weight (name value)) (replay-weight (namespace value)))
+           (or (nil? value) (keyword? value)) 0
+           (or (boolean? value) (char? value) (int? value) (float? value)
+               (uuid? value) (inst? value)) 32
+           ;; Do not keep values of unknown size (for example, Java objects in error data).
+           :else (* 64 1024 1024))))
+
+(defn- settled-turn-cache [max-entries max-weight max-turn-weight]
+  (util/bounded-memoize (fn [_ load] (when load (load)))
+                        max-entries max-weight
+                        (fn [[[_store & key]] steps]
+                          (let [weight (+ (replay-weight [key steps])
+                                          (* 512 (count steps)))]
+                            (if (and steps (<= weight max-turn-weight)) weight Long/MAX_VALUE)))
+                        first))
+
+(def ^:private cached-settled-turn-steps
+  ;; Do not let a single large turn evict the cache for every other turn.
+  (settled-turn-cache 1024 (* 64 1024 1024) (* 2 1024 1024)))
+
+(defn- load-settled-turn-steps
+  "Replay the visible steps of prior turns. Read all misses together.
+   Iteration IDs and the store revision identify the saved bodies. The key uses
+   only visible records, so a change to fold coverage changes the key, but
+   an edit to a fold's gist does not. Boundaries and attachments are not cached."
+  [environment store session-id steps]
+  (when (seq steps)
+    (let [db (:db-info environment)
+          options (settled-step-options environment)
+          turns (mapv (fn [recs]
+                        (let [turn-id (::turn-id (first recs))
+                              revision (::replay-revision (first recs))
+                              recs (mapv #(dissoc % ::turn-id ::replay-revision) recs)
+                              k (when (and store (some? revision)) [store session-id turn-id revision options recs])]
+                          {:key k
+                           :records recs
+                           :hit (when k (cached-settled-turn-steps k nil))}))
+                      (partition-by ::turn-id steps))
+          misses (remove :hit turns)
+          bodies (persistance/db-list-iterations db
+                                                  (mapcat #(map :iteration-id (:records %)) misses)
+                                                  provider-history-read-opts)]
+      (into {}
+            (mapcat (fn [{:keys [key records hit]}]
+                      (or hit
+                          (let [load #(mapv (fn [rec]
+                                             (let [id (str (:iteration-id rec))]
+                                               [id (settled-step options rec (get bodies id))]))
+                                           records)]
+                            (if (and key (every? #(contains? bodies (str (:iteration-id %))) records))
+                              (cached-settled-turn-steps key load)
+                              (load))))))
+            turns))))
+
+(defn- read-prior-steps
+  [environment store session-id current-turn-id turn-position summaries]
+  (let [db (:db-info environment)
+        turns (filter #(and (not= (str (:id %)) (str current-turn-id))
+                            (settled-turn-status? (:status %))
+                            (or (nil? turn-position) (< (long (:position %)) (long turn-position))))
+                (persistance/db-list-session-turns-meta db session-id))
+        history (provider-history-metadata db (map :id turns))
+        turns (remove #(contains? (:local-turn-ids history) (str (:id %))) turns)
+        boundary (fn [turn edge]
+                   [(str "t" (:position turn) "/" (name edge))
+                    {:turn/boundary edge
+                     :turn/position (:position turn)
+                     :turn/id (:id turn)
+                     :preserved-thinking/replay? false}])
+        step (fn [turn iteration]
+               [(str (:id iteration))
+                {::turn-id (:id turn)
+                 ::replay-revision (:replay-revision iteration)
+                 :iteration-id (:id iteration)
+                 :iteration-scope (str "t" (:position turn) "/i" (:position iteration))
+                 :llm-provider (:provider iteration)
+                 :llm-model (:model iteration)
+                 :preserved-thinking/replay? false}])
+        compacted (apply-summaries (into []
+                                         (mapcat (fn [turn]
+                                                   (concat
+                                                     [(boundary turn :request)]
+                                                     (for [iteration (get (:iterations history)
+                                                                          (str (:id turn)))
+                                                           :when (= :done (:status iteration))]
+
+                                                       (step turn iteration))
+                                                     [(boundary turn :closing)])))
+                                         turns)
+                                   summaries)
+        visible (into [] (comp (map second) (remove :collapsed?)) compacted)
+        steps (filter :iteration-id visible)
+        replay (perf/timed :context/settled-turn-steps
+                           (load-settled-turn-steps environment store (str session-id) steps))]
+    {:entries compacted :visible visible :steps steps :replay replay}))
 
 (defn prior-turn-trailer
   "The conversation before the current turn as trailer entries, oldest first:
@@ -1185,44 +1300,19 @@
    Fold summaries apply before any iteration body, artifact or turn row is read,
    so a collapsed entry costs no read. Synthetic slash turns stay local-only;
    the current turn, running turns and later turns are excluded. Nothing here
-   replays provider-native reasoning (`:preserved-thinking/replay? false`)."
+   replays provider-native reasoning (`:preserved-thinking/replay? false`).
+   Turn status, step revisions and step bodies share a read snapshot. Turn
+   boundary messages and attachment metadata still use separate reads."
   [environment current-turn-id turn-position summaries]
   (when-let [session-id (:session-id environment)]
     (let [db (:db-info environment)
-          turns (remove #(or (= (str (:id %)) (str current-turn-id))
-                             (= :running (:status %))
-                             (and turn-position (<= (long turn-position) (long (:position %)))))
-                  (persistance/db-list-session-turns-meta db session-id))
-          history (provider-history-metadata db (map :id turns))
-          turns (remove #(contains? (:local-turn-ids history) (str (:id %))) turns)
-          boundary (fn [turn edge]
-                     [(str "t" (:position turn) "/" (name edge))
-                      {:turn/boundary edge
-                       :turn/position (:position turn)
-                       :turn/id (:id turn)
-                       :preserved-thinking/replay? false}])
-          step (fn [turn iteration]
-                 [(str (:id iteration))
-                  {:iteration-id (:id iteration)
-                   :iteration-scope (str "t" (:position turn) "/i" (:position iteration))
-                   :llm-provider (:provider iteration)
-                   :llm-model (:model iteration)
-                   :preserved-thinking/replay? false}])
-          compacted (apply-summaries (into []
-                                           (mapcat (fn [turn]
-                                                     (concat
-                                                       [(boundary turn :request)]
-                                                       (for [iteration (get (:iterations history)
-                                                                            (str (:id turn)))
-                                                             :when (= :done (:status iteration))]
-
-                                                         (step turn iteration))
-                                                       [(boundary turn :closing)])))
-                                           turns)
-                                     summaries)
-          visible (into [] (comp (map second) (remove :collapsed?)) compacted)
-          step-ids (keep :iteration-id visible)
-          bodies (persistance/db-list-iterations db step-ids provider-history-read-opts)
+          {:keys [entries visible steps replay]}
+          (persistance/db-with-read-snapshot
+            db
+            #(read-prior-steps (assoc environment :db-info %)
+                               (or (:dispose-once db) (:datasource db))
+                               session-id current-turn-id turn-position summaries))
+          step-ids (map :iteration-id steps)
           artifacts (persistance/db-list-iterations-attachments-meta db step-ids)
           messages (turn-boundary-messages db
                                            session-id
@@ -1237,12 +1327,9 @@
                      (assoc rec
                        :turn/messages
                        (get-in messages [(str (:turn/id rec)) (:turn/boundary rec)] []))]
-                    :else [pos
-                           (settled-step environment rec
-                                         (get bodies (str (:iteration-id rec)))
-                                         (mapv #(assoc % ::attachment-db db)
-                                               (get artifacts (str (:iteration-id rec)))))]))
-            compacted))))
+                    :else (let [id (str (:iteration-id rec))]
+                             [pos (add-step-attachments (get replay id) db (get artifacts id))])))
+            entries))))
 
 (defn- resume-note
   "The note that a park leaves for the model of the resumed turn. A forced park
@@ -1295,16 +1382,17 @@
         bodies
         (persistance/db-list-iterations db ids provider-history-read-opts)
 
+        options
+        (settled-step-options environment)
+
         artifacts
         (persistance/db-list-iterations-attachments-meta db ids)]
 
     {:iteration (reduce max 0 (keep :position stored))
      :steps (conj (mapv (fn [[k rec]]
-                          [k
-                           (settled-step environment rec
-                                         (get bodies (str (:iteration-id rec)))
-                                         (mapv #(assoc % ::attachment-db db)
-                                               (get artifacts (str (:iteration-id rec)))))])
+                          [k (add-step-attachments (settled-step options rec (get bodies k))
+                                                    db
+                                                    (get artifacts k))])
                         recs)
                   [(str "t" position "/resume")
                    {:turn/boundary :resume

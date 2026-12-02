@@ -620,8 +620,10 @@
     (.executeUpdate st sql)))
 
 (def ^:private derived-table-fills
-  "Statements that fill derived tables from their source rows."
-  {"session_turn_stats"
+  "Statements that fill derived tables. The replay revision table needs only its seed."
+  {"session_turn_replay_revision"
+   "INSERT INTO session_turn_replay_revision (id, revision) VALUES (-1, hex(randomblob(16)))"
+   "session_turn_stats"
    "INSERT INTO session_turn_stats (session_soul_id, turn_count, answer_count, last_status, latest_turn_at)
     WITH sessions AS MATERIALIZED (SELECT id, session_soul_id FROM session_state), t AS (
       SELECT ss.session_soul_id AS sid, ts.request_kind AS kind, ts.created_at AS created_at,
@@ -674,7 +676,7 @@
         (re-seq #"'(?:''|[^'])*'|[\w]+|[^\s]" sql)))
 
 (defn- derived-schema-match?
-  [^java.sql.Connection conn objects]
+  [^java.sql.Connection conn objects strict-table?]
   (with-open [st (.prepareStatement conn
                                     "SELECT sql FROM sqlite_master WHERE type = ? AND name = ?")]
     (every? (fn [{:keys [kind name sql]}]
@@ -682,7 +684,7 @@
               (.setString st 2 name)
               (with-open [rs (.executeQuery st)]
                 (and (.next rs)
-                     (or (and (= "table" kind) (not (re-find #"(?i)using\s+fts5" sql)))
+                     (or (and (not strict-table?) (= "table" kind) (not (re-find #"(?i)using\s+fts5" sql)))
                          (= (schema-sql-key sql) (schema-sql-key (.getString rs "sql")))))))
             objects)))
 
@@ -698,7 +700,7 @@
 (defn- current-request-index?
   "True when the store has exactly the canonical request index objects."
   [^java.sql.Connection conn objects]
-  (and (derived-schema-match? conn objects)
+  (and (derived-schema-match? conn objects false)
        (= (set (request-index-triggers conn))
           (into #{} (comp (filter #(= "trigger" (:kind %))) (map :name)) objects))))
 
@@ -726,6 +728,14 @@
                  (.executeUpdate transaction "COMMIT")
                  (catch Throwable error (.executeUpdate transaction "ROLLBACK") (throw error)))))))))
 
+(defn- replay-revision-triggers
+  [^java.sql.Connection conn]
+  (with-open [st (.createStatement conn)
+              rs (.executeQuery st (str "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+                                        "AND name GLOB 'trg_session_turn_replay_revision_*'"))]
+    (loop [names #{}]
+      (if (.next rs) (recur (conj names (.getString rs "name"))) names))))
+
 (defn- install-derived-tables!
   "Install or repair each derived table, its triggers, and its data in one transaction.
    An older Vis can drop a trigger during column repair. Restore it and fill the table
@@ -739,16 +749,23 @@
                     triggers (filterv #(and (= "trigger" (:kind %))
                                             (str/starts-with? (:name %) trigger-prefix))
                                objects)
-                    schema (into [ddl] triggers)]
-              :when (and ddl (not (derived-schema-match? conn schema)))]
+                    schema (into [ddl] triggers)
+                    rebuild? (= "session_turn_replay_revision" table)
+                    trigger-names (into #{} (map :name) triggers)
+                    current? #(and (derived-schema-match? conn schema rebuild?)
+                                   (or (not rebuild?) (= trigger-names (replay-revision-triggers conn))))]
+              :when (and ddl (not (current?)))]
 
         (with-open [transaction (.createStatement conn)]
           (.executeUpdate transaction "BEGIN IMMEDIATE")
-          (try (when-not (derived-schema-match? conn schema)
-                 (when (empty? (existing-columns conn table)) (execute-ddl! conn (:sql ddl)))
-                 (doseq [{:keys [name]} triggers]
-                   (execute-ddl! conn (str "DROP TRIGGER IF EXISTS " name)))
-                 (execute-ddl! conn (str "DELETE FROM " table))
+          (try (when-not (current?)
+                 (doseq [name (if rebuild? (replay-revision-triggers conn) trigger-names)]
+                   (execute-ddl! conn (str "DROP TRIGGER IF EXISTS \"" (str/replace name "\"" "\"\"") "\"")))
+                 (if rebuild?
+                   (do (execute-ddl! conn (str "DROP TABLE IF EXISTS " table))
+                       (execute-ddl! conn (:sql ddl)))
+                   (do (when (empty? (existing-columns conn table)) (execute-ddl! conn (:sql ddl)))
+                       (execute-ddl! conn (str "DELETE FROM " table))))
                  (execute-ddl! conn fill)
                  (doseq [{:keys [sql]} triggers]
                    (execute-ddl! conn sql)))
