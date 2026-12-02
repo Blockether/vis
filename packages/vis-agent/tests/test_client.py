@@ -38,6 +38,7 @@ from blockether.vis.errors import (
     VisTimeout,
 )
 from blockether.vis.types import Event
+from jsonschema import Draft202012Validator
 from local_http import LocalHTTPServer
 
 _HANDSHAKE = definition("gateway", "handshake")["properties"]
@@ -672,11 +673,98 @@ def test_reconnect_exhaustion_and_client_close_release_streams():
             next(other)
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["whole", "split"])
+def test_sse_frame_at_the_byte_limit_is_read_with_any_chunking(split):
+    from blockether.vis._backend.gateway import _Frames
+
+    event = {
+        "schema": 1,
+        "seq": 1,
+        "session_id": "s",
+        "ts": 0,
+        "type": "session.title_updated",
+        "title": "界",
+    }
+
+    def encode():
+        data = json.dumps(
+            event, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        return f"id: 1\nevent: {event['type']}\ndata: {data}\n\n".encode()
+
+    gateway = schema("gateway")
+    cap = gateway["x-vis-sse-frame-max-bytes"]
+    event["title"] += "a" * (cap - len(encode()))
+    Draft202012Validator({**gateway, "$ref": "#/$defs/session_event"}).validate(event)
+    wire = encode()
+    assert len(wire) == cap
+
+    cuts = [0, len(wire)]
+    if split:
+        cuts[1:1] = [1, wire.index("界".encode()) + 1, cap // 2, cap - 1]
+    reader = _Frames()
+    decoded = [
+        item
+        for lo, hi in zip(cuts[:-1], cuts[1:], strict=True)
+        for item in reader.feed(wire[lo:hi])
+    ]
+    assert decoded == [(event["type"], event)]
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_session_stream_does_not_read_past_a_throwing_consumer(is_async):
+    streams = []
+
+    def respond(method, path, body):
+        if result := compatible(method, path, body):
+            return result
+        spec = parse_qs(urlsplit(path).query)["sids"][0]
+        streams.append(spec)
+        cursor = int(spec.rsplit(":", 1)[1])
+        events = [
+            {"type": "turn.progress", "session_id": "s", "seq": n}
+            for n in range(cursor + 1, 3)
+        ]
+        return 200, b"".join(map(frame, events)), "text/event-stream"
+
+    async def exercise_async(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session="s"):
+            session = await aio.Session.current()
+            async with aclosing(session.events(reconnects=1, retry_delay=0)) as events:
+                with pytest.raises(RuntimeError, match="consumer failed"):
+                    async for event in events:
+                        assert event.seq == 1
+                        raise RuntimeError("consumer failed")
+                assert events.cursor == 1
+            assert streams == ["s:0"]
+            async with aclosing(
+                session.events(cursor=events.cursor, reconnects=0)
+            ) as resumed:
+                assert (await anext(resumed)).seq == 2
+
+    with endpoint(respond) as (url, _):
+        if is_async:
+            asyncio.run(exercise_async(url))
+        else:
+            with Client.gateway(url) as client:
+                session = _session(client, "s")
+                with session.events(reconnects=1, retry_delay=0) as events:
+                    with pytest.raises(RuntimeError, match="consumer failed"):
+                        for event in events:
+                            assert event.seq == 1
+                            raise RuntimeError("consumer failed")
+                    assert events.cursor == 1
+                assert streams == ["s:0"]
+                with session.events(cursor=events.cursor, reconnects=0) as resumed:
+                    assert next(resumed).seq == 2
+    assert streams == ["s:0", "s:1"]
+
+
 def test_oversized_frame_is_refused():
     def respond(method, path, body):
         return compatible(method, path, body) or (
             200,
-            b"data: " + b"x" * 1048576,
+            b"data: " + b"x" * schema("gateway")["x-vis-sse-frame-max-bytes"],
             "text/event-stream",
         )
 

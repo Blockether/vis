@@ -7056,14 +7056,15 @@ export class GatewayClient {
     const pendingRepairs = new Set<string>();
     const repair = async (sid: string, signal: AbortSignal) => {
       if (cursors.has(sid)) {
+        let snapshot: SseEvent | undefined;
         try {
-          const snapshot = await this.repairSessionEvents(sid, signal);
-          if (signal.aborted) return;
-          if (cursors.has(sid)) onEvent(snapshot);
+          snapshot = await this.repairSessionEvents(sid, signal);
         } catch (error) {
           // Reconnect will deliver session.deleted if the session is gone.
           if (!(error instanceof GatewayError) || error.status !== 404) throw error;
         }
+        if (signal.aborted) return;
+        if (snapshot && cursors.has(sid)) onEvent(snapshot);
       }
       pendingRepairs.delete(sid);
     };
@@ -7141,56 +7142,54 @@ export class GatewayClient {
                 // progress rides its own job stream under `VOICE_JOB_EVENT`, is
                 // not an engine event, and never enters this reducer.
                 if (frameName === VOICE_JOB_EVENT) return;
+                let event: SseEvent;
                 try {
-                  const event = decodeActivity(JSON.parse(json)) as SseEvent;
-                  if (event.type === 'event.elided') {
-                    decodeActivity = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
-                  }
-                  const sid =
-                    typeof event.session_id === 'string'
-                      ? event.session_id
-                      : typeof event.sid === 'string'
-                        ? event.sid
-                        : '';
-                  // Deliver FIRST, then advance the cursor: an event whose
-                  // handler failed must replay on reconnect, never be skipped.
-                  // Fleet frames use an independent sequence, even when they name
-                  // a watched session. Only session frames own replay cursors.
-                  const rewind = event.type === 'subscription.ready' && event.scope !== 'fleet' &&
-                    cursors.has(sid) && typeof event.cursor === 'number' && event.cursor < (requested.get(sid) ?? -1);
-                  if (rewind) {
-                    pendingRepairs.add(sid);
-                    onEvent({
-                      type: 'event.elided', session_id: sid, cursor: event.cursor,
-                      event_type: 'replay', reason: 'replay_unavailable',
-                    });
-                  }
-                  if (event.type !== 'event.elided') onEvent(event);
-                  if (event.scope !== 'fleet') {
-                    if (
-                      sid &&
-                      cursors.has(sid) &&
-                      (event.type === 'subscription.ready' ||
-                        event.type === 'event.elided') &&
-                      typeof event.cursor === 'number'
-                    ) {
-                      cursors.set(sid, event.cursor);
-                      this.rememberSessionCursor(sid, event.cursor);
-                    } else if (sid && cursors.has(sid) && typeof event.seq === 'number') {
-                      const advanced = Math.max(cursors.get(sid) ?? -1, event.seq);
-                      cursors.set(sid, advanced);
-                      this.rememberSessionCursor(sid, advanced);
-                    }
-                  }
-                  if (event.type === 'event.elided') {
-                    if (sid && event.scope !== 'fleet') pendingRepairs.add(sid);
-                    onEvent(event);
-                  }
-                  if ((rewind || event.type === 'event.elided') && pendingRepairs.has(sid)) {
-                    return repair(sid, attemptSignal);
-                  }
+                  event = decodeActivity(JSON.parse(json)) as SseEvent;
                 } catch {
                   // Ignore one malformed frame without ending sibling sessions.
+                  return;
+                }
+                if (event.type === 'event.elided') {
+                  decodeActivity = activityStreamDecoder(TURN_TERMINAL_EVENT_TYPES);
+                }
+                const sid =
+                  typeof event.session_id === 'string'
+                    ? event.session_id
+                    : typeof event.sid === 'string'
+                      ? event.sid
+                      : '';
+                // Deliver FIRST, then advance the cursor: an event whose
+                // handler failed must replay on reconnect, never be skipped.
+                // Fleet frames use an independent sequence, even when they name
+                // a watched session. Only session frames own replay cursors.
+                const rewind = event.type === 'subscription.ready' && event.scope !== 'fleet' &&
+                  cursors.has(sid) && typeof event.cursor === 'number' && event.cursor < (requested.get(sid) ?? -1);
+                if (rewind) {
+                  onEvent({
+                    type: 'event.elided', session_id: sid, cursor: event.cursor,
+                    event_type: 'replay', reason: 'replay_unavailable',
+                  });
+                }
+                onEvent(event);
+                if (event.scope !== 'fleet') {
+                  if (
+                    sid &&
+                    cursors.has(sid) &&
+                    (event.type === 'subscription.ready' ||
+                      event.type === 'event.elided') &&
+                    typeof event.cursor === 'number'
+                  ) {
+                    cursors.set(sid, event.cursor);
+                    this.rememberSessionCursor(sid, event.cursor);
+                  } else if (sid && cursors.has(sid) && typeof event.seq === 'number') {
+                    const advanced = Math.max(cursors.get(sid) ?? -1, event.seq);
+                    cursors.set(sid, advanced);
+                    this.rememberSessionCursor(sid, advanced);
+                  }
+                }
+                if (sid && event.scope !== 'fleet' && (rewind || event.type === 'event.elided')) {
+                  pendingRepairs.add(sid);
+                  return repair(sid, attemptSignal);
                 }
               },
               () => {

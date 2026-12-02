@@ -3005,9 +3005,9 @@
 
 (defn- open-sse-events!
   "Open ONE SSE connection for `sid` from `cursor` and read it with
-   [[read-sse-frames!]]. For each parsed event: advance `cursor*` (highest `:seq`
-   seen) then call `(handle event)`. When `handle` returns a truthy value, stop
-   and return it (a terminal signal); otherwise keep reading. Returns `[:closed]`
+   [[read-sse-frames!]]. For each parsed event: call `(handle event)` then advance
+   `cursor*`. When `handle` returns a truthy value, stop and return it (a terminal
+   signal); otherwise keep reading. Returns `[:closed]`
    on EOF; throws `ex-info` with `:http-status` on a non-200 response."
   [sid cursor cursor* handle]
   (let [response (sse-response! sid cursor)]
@@ -3017,9 +3017,10 @@
     (with-open [^InputStream in (:body response)]
       (read-sse-frames! in
                         (fn [event]
-                          (when-let [s (get event "seq")]
-                            (swap! cursor* max (long s)))
-                          (handle event))
+                          (let [outcome (handle event)]
+                            (when-let [s (get event "seq")]
+                              (swap! cursor* max (long s)))
+                            outcome))
                         nil))))
 
 (defn- mux-sids-param
@@ -3074,7 +3075,8 @@
 (defn- open-mux-events!
   "Open ONE multiplexed SSE connection for the current session set and read it
    with [[read-sse-frames!]]. Each parsed event is demuxed by `:session_id`:
-   advance that session's cursor, then call its sink. Bails with
+   call its sinks, then advance that session's cursor. A sink failure stops the
+   attempt so the next connection can replay the frame. Bails with
    `[:epoch-changed]` the moment the session set is edited (so the caller
    reconnects with the new set) and `[:closed]` on EOF/drop. Throws with
    `:http-status` on a non-200."
@@ -3100,9 +3102,9 @@
                                 {:keys [sinks cursor-atom]} (get (:subs @mux) esid)]
 
                             (when (seq sinks)
-                              (mux-advance-cursor! cursor-atom event)
                               (doseq [[_ sink] sinks]
-                                (try (sink event) (catch Throwable _ nil)))))
+                                (sink event))
+                              (mux-advance-cursor! cursor-atom event)))
                           nil)
                         (fn []
                           (when (not= my-epoch (:epoch @mux)) [:epoch-changed]))))))

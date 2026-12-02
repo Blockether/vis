@@ -1,10 +1,8 @@
 ContractProtocol.cfg pass
 ContractFrame.cfg pass
-# baseline: defect of the modeled code — The SDK counts a cut inside a line as an extra byte.
-ContractFrame.adversarial.cfg fail BoundedFrameReadable
+ContractFrame.adversarial.cfg pass
 ContractCursor.cfg pass
-# baseline: defect of the modeled code — After a Companion callback throws, the next success can skip that frame on reconnect.
-ContractCursor.adversarial.cfg fail AcknowledgedPrefix
+ContractCursor.adversarial.cfg pass
 mutants/ContractProtocol_RequireVersion.cfg fail UnversionedCallGets426
 mutants/ContractProtocol_ClientFloor.cfg fail GatewayClientFloor
 mutants/ContractProtocol_GatewayFloor.cfg fail ClientGatewayFloor

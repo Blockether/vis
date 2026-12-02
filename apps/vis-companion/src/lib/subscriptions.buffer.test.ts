@@ -89,6 +89,25 @@ describe('running-turn replay buffer', () => {
   });
 });
 
+it('delivers a replayed event when a listener failed on the first attempt', () => {
+  const { client, streams } = streamClient();
+  hub = new SessionSubscriptionHub(client);
+  const seen: SseEvent[] = [];
+  const failure = new Error('listener failed');
+  let failed = false;
+  hub.subscribeSession('s', (event) => {
+    if (!failed) {
+      failed = true;
+      throw failure;
+    }
+    seen.push(event);
+  });
+  const emit = streams.at(-1)!.emit;
+  expect(() => emit(turn[0]!)).toThrow(failure);
+  emit(turn[0]!);
+  expect(seen).toEqual([turn[0]]);
+});
+
 // A `vis.notice` notice is live only: a screen that mounts during the turn must not show it again.
 describe('session notifications', () => {
   it('reach the live screen once and never the replay of a running turn', () => {

@@ -683,11 +683,11 @@ export class SessionSubscriptionHub {
     if (event.type === 'event.elided') {
       this.buffers.delete(sid);
       this.forgetCoverage(sid);
+      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
       if (typeof event.cursor === 'number') this.delivered.set(sid, event.cursor);
       else if (typeof event.seq === 'number') {
         this.delivered.set(sid, Math.max(event.seq, this.delivered.get(sid) ?? -1));
       }
-      for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
       return;
     }
     if (event.type === 'subscription.ready') {
@@ -710,8 +710,8 @@ export class SessionSubscriptionHub {
     if (event.type === 'notification') {
       const seq = typeof event.seq === 'number' ? event.seq : null;
       if (seq !== null && seq <= (this.delivered.get(sid) ?? -1)) return;
-      if (seq !== null) this.delivered.set(sid, seq);
       for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
+      if (seq !== null) this.delivered.set(sid, seq);
       return;
     }
     if (this.superseded.has(sid)) return;
@@ -757,9 +757,10 @@ export class SessionSubscriptionHub {
       }
       return;
     }
-    if (seq !== null) this.delivered.set(sid, seq);
     for (const listener of this.sessionListeners.get(sid) ?? []) listener(event);
     for (const listener of this.fleetListeners) listener(event);
+    // The transport can replay a frame if a listener throws. Do not suppress it.
+    if (seq !== null) this.delivered.set(sid, seq);
   }
 
   /** What the hub holds per session, for the memory overlay (`perf.ts`). */

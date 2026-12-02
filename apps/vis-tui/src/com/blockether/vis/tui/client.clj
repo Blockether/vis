@@ -2276,28 +2276,31 @@
   [sid]
   (get @stream-seen* (str sid)))
 
-(defn- advance-session-cursor!
-  "Apply an explicit reset and mark a frame that rewinds the cursor."
-  [cursor* event]
+(defn- deliver-session-event!
+  "Deliver a frame, marking an explicit rewind, then acknowledge its cursor."
+  [cursor* event handle]
   (let [type (get event "type")
         ready? (= "subscription.ready" type)
         elided? (= "event.elided" type)
         reset? (or ready?
                    (and elided? (or (= "subscription.ready" (get event "event_type"))
                                     (= "replay_unavailable" (get event "reason")))))
-        cursor (get event "cursor")]
-    (if (and reset? (number? cursor))
-      (let [[before after] (reset-vals! cursor* (long cursor))]
-        (cond-> event (< (long after) (long before)) (assoc "is_repair" true)))
-      (do (when-let [seq (get event "seq")]
-            (swap! cursor* max (long seq)))
-          event))))
+        cursor (get event "cursor")
+        explicit-cursor? (and reset? (number? cursor))
+        outcome (handle (cond-> event
+                          (and explicit-cursor? (< (long cursor) (long @cursor*)))
+                          (assoc "is_repair" true)))]
+    (if explicit-cursor?
+      (reset! cursor* (long cursor))
+      (when-let [seq (get event "seq")]
+        (swap! cursor* max (long seq))))
+    outcome))
 
 (defn- open-sse-events!
   "Open ONE SSE connection for `sid` from `cursor` and read it with
-   [[read-sse-frames!]]. For each parsed event: advance `cursor*` (highest `:seq`
-   seen) then call `(handle event)`. When `handle` returns a truthy value, stop
-   and return it (a terminal signal); otherwise keep reading. Returns `[:closed]`
+   [[read-sse-frames!]]. For each parsed event: call `(handle event)` then advance
+   `cursor*`. When `handle` returns a truthy value, stop and return it (a terminal
+   signal); otherwise keep reading. Returns `[:closed]`
    on EOF; throws `ex-info` with `:http-status` on a non-200 response."
   [sid cursor cursor* handle]
   (let [response (sse-response! sid cursor)]
@@ -2308,7 +2311,7 @@
       (read-sse-frames! in
                         (fn [event]
                           (note-stream-seen! sid)
-                          (handle (advance-session-cursor! cursor* event)))
+                          (deliver-session-event! cursor* event handle))
                         nil))))
 
 (defn- mux-sids-param
@@ -2336,7 +2339,8 @@
 (defn- open-mux-events!
   "Open ONE multiplexed SSE connection for the current session set and read it
    with [[read-sse-frames!]]. Each parsed event is demuxed by `:session_id`:
-   advance that session's cursor, then call its sink. Bails with
+   call its sinks, then advance that session's cursor. A sink failure stops the
+   attempt so the next connection can replay the frame. Bails with
    `[:epoch-changed]` the moment the session set is edited (so the caller
    reconnects with the new set) and `[:closed]` on EOF/drop. Throws with
    `:http-status` on a non-200."
@@ -2366,9 +2370,10 @@
 
                             (when (seq sinks)
                               (note-stream-seen! esid)
-                              (let [event (advance-session-cursor! cursor-atom event)]
-                                (doseq [[_ sink] sinks]
-                                  (try (sink event) (catch Throwable _ nil))))))
+                              (deliver-session-event! cursor-atom event
+                                                      (fn [event]
+                                                        (doseq [[_ sink] sinks]
+                                                          (sink event))))))
                           nil)
                         (fn []
                           (when (not= my-epoch (:epoch @mux)) [:epoch-changed]))))))

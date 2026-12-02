@@ -48,6 +48,7 @@ from blockether.vis._backend._transport import (
     _segment,
 )
 from blockether.vis._binding import Binding
+from blockether.vis._contracts import schema
 from blockether.vis._wire import _LazyModule, to_wire
 
 if TYPE_CHECKING:
@@ -64,7 +65,7 @@ _OPERATIONS = {
     for method, spec in entry["operations"].items()
 }
 _LEASE_TIMEOUT = _LEASE_POLICY["keepalive_timeout_ms"] / 1000
-_MAX_FRAME = 1024 * 1024
+_MAX_FRAME = schema("gateway")["x-vis-sse-frame-max-bytes"]
 _GZIP_MIN_BYTES = 1024
 
 
@@ -229,7 +230,7 @@ class _Frames:
                 self._cr = False
                 start = end + 1
                 continue
-            self._append(chunk[start:end])
+            self._append(chunk[start:end], newline=True)
             line = self._line
             self._line = bytearray()
             self._cr = chunk[end] == 13
@@ -255,8 +256,8 @@ class _Frames:
             self._cr = False
             self._append(chunk[start:])
 
-    def _append(self, part: bytes) -> None:
-        self._size += len(part) + 1
+    def _append(self, part: bytes, *, newline: bool = False) -> None:
+        self._size += len(part) + int(newline)
         if self._size > _MAX_FRAME:
             raise errors.ProtocolError("event frame exceeds 1 MiB")
         self._line.extend(part)

@@ -50,7 +50,7 @@ The cases below are in `faults/`.
 
 - The stress retry is a check at the writer. It is not a claim that atomic capture puts the same event in the replay plan and the queue.
 - `StableDrain` applies after the last bounded append. It assumes weak fairness for ready, page load, page write, live cutover and queue drain. It also assumes weak fairness for a pending repair marker. It allows a disconnect. The safety checks do not assume fairness.
-- A client applies `subscription.ready` and honors an explicit gap. TUI cursor handling is in `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2270–2285`. This model does not check client redraw or transcript repair.
+- A client applies `subscription.ready` and honors an explicit gap. TUI cursor handling is in `apps/vis-tui/src/com/blockether/vis/tui/client.clj:2279–2297`. This model does not check client redraw or transcript repair.
 - Canonicalization rejects colliding keys before append. The model checks sequence and routing, not all JSON values or later per-client transforms. It treats an oversized frame as an elision at the same cursor. A body read failure is distinct from invalid input.
 - `GatewayJournal` owns cursor reuse after restart and the foreign journal. This model does not prove that the local sequence survives a crash or that a durable terminal can always be replayed. It does not cover session deletion, multiple feeds on a socket, or polling.
 

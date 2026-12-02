@@ -1089,6 +1089,53 @@
   (let [body (apply str (map #(str "data: " (wire/json-str %) "\n\n") events))]
     (java.io.ByteArrayInputStream. (.getBytes ^String body "UTF-8"))))
 
+(defdescribe session-cursor-after-delivery
+  (it "does not acknowledge or read past a failed blocking handler"
+      (let [cursor (atom 3)
+            seen (atom [])
+            failure (ex-info "handler failed" {})
+            events [{"session_id" "s" "seq" 4} {"session_id" "s" "seq" 5}]]
+        (with-redefs-fn {(rv 'sse-response!) (fn [_ _] {:status 200 :body (sse-body events)})}
+          (fn []
+            (expect (identical? failure
+                                (try ((rv 'open-sse-events!) "s" @cursor cursor
+                                      (fn [event]
+                                        (swap! seen conj (get event "seq"))
+                                        (throw failure)))
+                                     (catch Exception e e))))
+            (expect (= [4] @seen))
+            (expect (= 3 @cursor))))))
+  (it "reconnects the mux before a later frame can skip a failed sink"
+      (let [cursor (atom 3)
+            seen (atom [])
+            paths (atom [])
+            failed? (atom false)
+            failure (ex-info "sink failed" {})
+            sink (fn [event]
+                   (when-let [seq (get event "seq")]
+                     (when (compare-and-set! failed? false true) (throw failure))
+                     (swap! seen conj seq)))
+            mux (atom {:epoch 1 :subs {"s" {:cursor-atom cursor :sinks {:listener sink}}}})]
+        (with-redefs-fn {(rv 'mux) mux
+                         (rv 'target!) (constantly nil)
+                         (rv 'ensure-client!) (constantly nil)
+                         (rv 'gw-send!) (fn [_ _ path _]
+                                          (swap! paths conj path)
+                                          (let [requested (parse-long (second (re-find #"sids=s:(\d+)" path)))
+                                                events (mapv (fn [seq] {"session_id" "s" "seq" seq})
+                                                             (filter #(< requested %) [4 5]))]
+                                            {:status 200 :body (sse-body events)}))}
+          (fn []
+            (expect (identical? failure
+                                (try ((rv 'open-mux-events!) 1)
+                                     (catch Exception e e))))
+            (expect (empty? @seen))
+            (expect (= 3 @cursor))
+            (expect (= [:closed] ((rv 'open-mux-events!) 1)))
+            (expect (= [4 5] @seen))
+            (expect (= 5 @cursor))
+            (expect (= ["3" "3"] (mapv #(second (re-find #"sids=s:(\d+)" %)) @paths))))))))
+
 (defdescribe speech-elision-recovers-the-job
   (it "reads the full job before checking whether it completed"
       (doseq [[direction kind] [[:transcribe "voice"] [:synthesize "speech"]]]

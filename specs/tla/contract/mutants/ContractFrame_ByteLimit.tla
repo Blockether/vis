@@ -46,10 +46,9 @@ Encode == /\ phase = "input"
           /\ phase' = "wire"
           /\ UNCHANGED <<input, reader, cuts, accepted>>
 
-\* SDK feed charges one extra byte per cut inside a line. Each newline
-\* also costs one, which is correct for the LF frames the gateway emits.
+\* A read cut does not add a byte. Count each LF once.
 Decode == /\ phase = "wire"
-          /\ accepted' = (reader # "sdk" \/ frame.size + cuts <= Cap)
+          /\ accepted' = (reader # "sdk" \/ frame.size <= Cap)
           /\ phase' = "read"
           /\ UNCHANGED <<input, reader, cuts, frame>>
 Done == /\ phase = "read"

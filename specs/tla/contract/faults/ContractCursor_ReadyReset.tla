@@ -9,7 +9,8 @@ vars == <<scenario, client, attempt, phase, cursor, effective, nextSeq, delivere
 
 Init == /\ scenario \in Scenarios
         /\ client \in IF scenario = "foreign" THEN {"sdk"}
-                       ELSE IF scenario = "failure" \/ scenario = "fleet" THEN {"companion"}
+                       ELSE IF scenario = "failure" THEN {"tui", "companion", "engine"}
+                       ELSE IF scenario = "fleet" THEN {"companion"}
                        ELSE {"sdk", "tui", "companion"}
         /\ attempt = 0 /\ phase = "closed" /\ faulted = FALSE
         /\ cursor = CASE scenario = "rewind" -> Head + 1
@@ -66,11 +67,11 @@ Receive == /\ phase = "open" /\ nextSeq <= Head
            /\ nextSeq' = nextSeq + 1
            /\ UNCHANGED <<scenario, client, attempt, phase, effective, faulted>>
 
-\* Companion catches a thrown ordinary handler and keeps reading. It does
-\* not ack that frame, but a later success advances past it.
-HandlerThrows == /\ phase = "open" /\ scenario = "failure" /\ ~faulted /\ nextSeq < Head
-                 /\ nextSeq' = nextSeq + 1 /\ faulted' = TRUE
-                 /\ UNCHANGED <<scenario, client, attempt, phase, cursor, effective, delivered>>
+\* A thrown callback stops delivery on this attempt without moving the cursor.
+HandlerThrows == /\ phase = "open" /\ scenario = "failure" /\ ~faulted /\ nextSeq <= Head
+                 /\ phase' = IF attempt < Attempts THEN "closed" ELSE "stopped"
+                 /\ faulted' = TRUE
+                 /\ UNCHANGED <<scenario, client, attempt, cursor, effective, nextSeq, delivered>>
 
 Disconnect == /\ phase = "open" /\ attempt < Attempts
               /\ phase' = "closed"
@@ -78,7 +79,7 @@ Disconnect == /\ phase = "open" /\ attempt < Attempts
 Complete == /\ phase = "open" /\ nextSeq > Head
             /\ phase' = "complete"
             /\ UNCHANGED <<scenario, client, attempt, cursor, effective, nextSeq, delivered, faulted>>
-Done == /\ phase \in {"complete", "rejected", "foreignDelivered"}
+Done == /\ phase \in {"complete", "rejected", "foreignDelivered", "stopped"}
         /\ UNCHANGED vars
 Next == Open \/ Echo \/ FinishControl \/ FleetFrame \/ ForeignFrame \/ Receive
         \/ HandlerThrows \/ Disconnect \/ Complete \/ Done
@@ -86,7 +87,7 @@ Next == Open \/ Echo \/ FinishControl \/ FleetFrame \/ ForeignFrame \/ Receive
 ReadyEchoApplied == phase = "echoed" => cursor = effective
 FleetCursorIsolated == scenario = "fleet" => cursor <= Head
 ForeignSessionRejected == phase # "foreignDelivered"
-AcknowledgedPrefix == (phase \in {"echoed", "open", "complete", "closed"}
+AcknowledgedPrefix == (phase \in {"echoed", "open", "complete", "closed", "stopped"}
                        /\ (attempt > 0 \/ scenario # "rewind")) =>
                          /\ cursor = Len(delivered)
                          /\ \A i \in 1..Len(delivered) : delivered[i] = i

@@ -9068,6 +9068,7 @@
     "voice-id": "The speech voice id.",
     "watch-id": "The watch id."
   },
+  "x-vis-sse-frame-max-bytes": 1048576,
   "x-vis-client-lease": {
     "ttl_ms": 120000,
     "touch_ms": 5000,

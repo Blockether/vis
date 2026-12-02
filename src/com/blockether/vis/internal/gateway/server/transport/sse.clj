@@ -5,7 +5,7 @@
   (:import [java.io BufferedWriter ByteArrayOutputStream OutputStream OutputStreamWriter]
            [java.nio.charset StandardCharsets]))
 
-(def max-frame-bytes (* 1024 1024))
+(def max-frame-bytes gateway-contract/max-sse-frame-bytes)
 
 (defn- frame-bytes
   ^bytes [seq event-name body]

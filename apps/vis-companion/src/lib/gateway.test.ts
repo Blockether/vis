@@ -183,6 +183,43 @@ describe('GatewayClient event-stream hard deadline', () => {
       stop();
     }
   });
+  it('reconnects from the last successful event when a handler throws', async () => {
+    vi.useFakeTimers();
+    const cursors = new Map([['s1', 3]]);
+    const frame = (seq: number) => `data: ${JSON.stringify({ type: 'turn.started', session_id: 's1', seq })}\n\n`;
+    const fetches = vi.fn(async (url: string) => {
+      const spec = new URL(url).searchParams.get('sids');
+      const cursor = Number(spec?.split(':')[1]);
+      return new Response([4, 5, 6].filter((seq) => seq > cursor).map(frame).join(''));
+    });
+    vi.stubGlobal('fetch', fetches);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    const failure = new Error('handler failed');
+    const onError = vi.fn();
+    const received: number[] = [];
+    let failed = false;
+    const stop = client.streamSessionEvents(cursors, (event) => {
+      if (event.seq === 5 && !failed) {
+        failed = true;
+        throw failure;
+      }
+      if (typeof event.seq === 'number') received.push(event.seq);
+    }, { onError });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toEqual([4]);
+      expect(cursors.get('s1')).toBe(4);
+      expect(client.cachedSessionCursor('s1')).toBe(4);
+      expect(onError).toHaveBeenCalledWith(failure);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(new URL(fetches.mock.calls[1]![0]).searchParams.get('sids')).toBe('s1:4');
+      expect(received).toEqual([4, 5, 6]);
+    } finally {
+      stop();
+    }
+  });
+
   it('repairs an elision without skipping the next session event', async () => {
     vi.useFakeTimers();
     const frames = [
