@@ -236,7 +236,7 @@ vis-agent switch dev                      # newest main source, always JVM
 releases, and the published betas, and marks the entry of the installed build. It needs GitHub
 only for the published lists. If Vis cannot read them, you can still name a version.
 
-A commit of 7 to 40 hexadecimal characters selects the published beta of that commit. If no
+A commit of 7 to 40 lowercase hexadecimal characters selects the published beta of that commit. If no
 published beta has that commit, or more than one beta matches, the switch stops and installs
 nothing. A release has no commit identifier. Name it by its version.
 

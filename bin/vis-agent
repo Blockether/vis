@@ -1647,7 +1647,7 @@ Usage: vis-agent switch list
   dev            Newest main source, always run on the JVM.
   vX.Y.Z         That stable release.
   beta-<commit>  That published beta build.
-  <commit>       The published beta of that commit: 7 to 40 hex characters.
+  <commit>       The published beta of that commit: 7 to 40 lowercase hex characters.
 
   A switch downloads the bundle it names and records the selection, so later
   launches use it. Use --keep-gateway to leave a running gateway alone.
@@ -1719,21 +1719,27 @@ vis_switch_mark() {
   esac
 }
 
-# The one published beta tag whose commit starts with `$1`. Fails when GitHub
-# lists no such beta, or more than one.
+# The beta tag of the commit that starts with `$1`. A full commit needs no lookup:
+# `update` checks that its beta is published and complete. A shorter commit must
+# match exactly one beta tag. Git tags need no paging and include no draft.
 vis_switch_commit_tag() {
-  local prefix="$1" tags matches count
-  tags="$(vis_release_tags)"
-  [[ -n "$tags" ]] || die "switch: GitHub does not list the published builds now" \
-    "Name the beta tag: vis-agent switch beta-<commit>"
-  matches="$(grep -E "^beta-$prefix" <<< "$tags" || true)"
+  local prefix="$1" json matches count
+  if (( ${#prefix} == 40 )); then
+    printf 'beta-%s\n' "$prefix"
+    return 0
+  fi
+  json="$(vis_github_api "repos/$vis_repo_slug/git/matching-refs/tags/beta-$prefix" 2>/dev/null)" ||
+    die "switch: GitHub does not list the beta tags now" \
+      "Give the full 40-character commit: vis-agent switch <commit>"
+  matches="$(grep -oE "refs/tags/beta-$prefix[0-9a-f]*" <<< "$json" | sed 's#^refs/tags/##' |
+    grep -E '^beta-[0-9a-f]{40}$' | sort -u || true)"
   count="$(grep -c . <<< "$matches" || true)"
   case "$count" in
     1) printf '%s\n' "$matches" ;;
-    0) die "switch: no published beta was built from commit $prefix" \
+    0) die "switch: no beta was built from commit $prefix" \
          "A release is selected by its version, for example vis-agent switch v0.8.8." \
          "Run: vis-agent switch list" ;;
-    *) die "switch: commit $prefix matches $count published betas" \
+    *) die "switch: commit $prefix matches $count betas" \
          "Give more characters of the commit." ;;
   esac
 }
@@ -2229,7 +2235,7 @@ vis_prepare_dev_web() {
   fi
   for cmd in node npm; do
     command -v "$cmd" >/dev/null 2>&1 || die "web: building the web app from source needs '$cmd' on PATH" \
-      "Install Node.js and npm, or use a release installation: vis-agent update"
+      "Install Node.js and npm, or use a release installation: vis-agent update --track release"
   done
   log="$vis_home/logs/web-build.log"
   mkdir -p "${log%/*}" && : >"$log" || die "web: cannot write the build log $log"

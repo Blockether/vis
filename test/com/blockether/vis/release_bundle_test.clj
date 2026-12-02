@@ -2733,33 +2733,47 @@
           beta
           (str "beta-" commit)
 
+          ref
+          (fn [tag] (str "{\"ref\":\"refs/tags/" tag "\",\"object\":{}}"))
+
           dir
           (.toFile (Files/createTempDirectory "vis-switch" (make-array FileAttribute 0)))
 
           script
           (str switch-prelude
+               "vis_repo_slug=example/vis\n"
                "vis_do_update() { printf 'update %s\\n' \"$*\"; }\n"
                "vis_switch_list() { printf 'listed\\n'; }\n"
                "vis_switch_usage() { printf 'usage\\n' >&2; }\n"
-               "vis_release_tags() { cat \"$TEST_DIR/tags\"; }\n"
+               "vis_github_api() { printf '%s\\n' \"$1\" >> \"$TEST_DIR/api\"; cat \"$TEST_DIR/refs\"; }\n"
                (launcher-function launcher "vis_switch_commit_tag")
                (launcher-function launcher "vis_do_switch")
                "vis_do_switch \"$@\"\n")
 
           run!
-          (fn [tags & args]
-            (spit (io/file dir "tags") tags)
-            (run-bash (into ["bash" (.getPath (io/file dir "switch.sh"))] args)
-                      {"TEST_DIR" (.getPath dir) "TEST_BETA" beta}))]
+          (fn [refs id]
+            (io/delete-file (io/file dir "api") true)
+            (if refs (spit (io/file dir "refs") refs) (io/delete-file (io/file dir "refs") true))
+            (let [result (run-bash ["bash" (.getPath (io/file dir "switch.sh")) id]
+                                   {"TEST_DIR" (.getPath dir) "TEST_BETA" beta})
+                  api (io/file dir "api")]
+              (assoc result :api (if (.exists api) (slurp api) ""))))]
 
       (try (spit (io/file dir "switch.sh") script)
-           (doseq [id ["abc1234" commit]]
-             (let [{:keys [exit output]} (run! (str "v0.8.8\n" beta "\nbeta-ffff\n") id)]
-               (expect (zero? exit) output)
-               (expect (= (str "update --track beta " beta) (str/trim output)) output)))
-           (doseq [[tags id] [[(str "v0.8.8\n" beta "\n") "1234567"]
-                              [(str beta "\nbeta-abc1234eeee\n") "abc1234"] ["" "abc1234"]]]
-             (let [{:keys [exit output]} (run! tags id)]
+           ;; A prefix asks GitHub for the matching beta tags; a full commit needs no lookup.
+           (let [{:keys [exit output api]} (run! (str "[" (ref beta) "]") "abc1234")]
+             (expect (zero? exit) output)
+             (expect (= (str "update --track beta " beta) (str/trim output)) output)
+             (expect (= "repos/example/vis/git/matching-refs/tags/beta-abc1234\n" api) api))
+           (let [{:keys [exit output api]} (run! nil commit)]
+             (expect (zero? exit) output)
+             (expect (= (str "update --track beta " beta) (str/trim output)) output)
+             (expect (= "" api) api))
+           (doseq [[refs id] [["[]" "1234567"]
+                              [(str "[" (ref beta) "," (ref (str "beta-abc1234" (apply str (repeat 33 "e")))) "]")
+                               "abc1234"]
+                              [nil "abc1234"]]]
+             (let [{:keys [exit output]} (run! refs id)]
                (expect (not (zero? exit)) (str id "\n" output))
                (expect (not (str/includes? output "update --track")) (str id "\n" output))))
            (finally (delete-tree! dir)))))

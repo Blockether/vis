@@ -332,7 +332,7 @@ fi
 if [[ -z "$release_tag" ]]; then
   echo "Update this track: vis-agent update --track $track"
 fi
-echo "Return to the latest complete stable release: vis-agent update"
+echo "Return to the latest complete stable release: vis-agent update --track release"
 
 if (( ! path_configured )); then
   cat <<EOF
