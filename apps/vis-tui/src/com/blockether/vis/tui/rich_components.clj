@@ -196,6 +196,7 @@
           groups))
 
 (defn- tally-rows
+  "The bar takes the whole width; the counts follow on their own rows, as on the web."
   [{:keys [segments total]} width]
   (let [active
         (filterv #(pos? (:count %)) segments)
@@ -210,9 +211,10 @@
         {:count (max 1 left)}
 
         shares
-        (cond-> active
-          (or (pos? left) (empty? active))
-          (conj track))
+        (vec (take width
+                   (cond-> active
+                     (or (pos? left) (empty? active))
+                     (conj track))))
 
         counts
         (mapv (fn [{:keys [label count tone]}]
@@ -220,40 +222,19 @@
                  {:text (str " " (p/expand-tabs (flat-text label))) :fg t/dialog-hint}])
               (if (seq active) active (take 1 segments)))
 
-        inline-groups
-        (cond-> counts
-          total
-          (conj [{:text (str seen "/" total) :fg t/dialog-hint}]))
-
-        inline-counts
-        (vec (apply concat (interpose [{:text "  "}] inline-groups)))
-
-        inline-bar-w
-        (- (long width) 2 (runs-width inline-counts))
-
-        inline?
-        (>= inline-bar-w 12)
-
-        bar-w
-        (if inline? inline-bar-w (long width))
-
-        shares
-        (vec (take bar-w shares))
+        groups
+        (if total (into [[{:text (str seen " / " total) :fg t/code-result-fg}]] counts) counts)
 
         bar
         (mapv (fn [{:keys [tone]} cells]
                 {:text (apply str (repeat cells \━))
                  :fg (if tone (tone-ink (keyword tone)) t/code-border-fg)})
               shares
-              (bar-widths (mapv :count shares) bar-w))]
+              (bar-widths (mapv :count shares) width))]
 
-    (if inline?
-      [(segment-row :rich-bar (into (conj bar {:text "  "}) inline-counts))]
-      (let [groups
-            (if total (into [[{:text (str seen " / " total) :fg t/dialog-hint}]] counts) counts)]
-        (into [(segment-row :rich-bar bar)]
-              (map #(segment-row :rich-line %))
-              (pack groups width 2))))))
+    (into [(segment-row :rich-bar bar)]
+          (map #(segment-row :rich-line %))
+          (pack groups width 2))))
 
 (defn- code-lines
   [text language]
@@ -476,6 +457,13 @@
 
                nil)
              (mapv #(assoc % :component-width width)))))
+
+(defn rule
+  "One edge line across `width`, as the web border between the sections of a rich row."
+  [width]
+  (let [width (max 1 (long width))]
+    [(assoc (segment-row :rich-line [{:text (apply str (repeat width \─)) :fg t/code-border-fg}])
+       :component-width width)]))
 
 (defn paint-segments!
   "Paint styled segments inside a measured span. Leave the rest of the row alone."

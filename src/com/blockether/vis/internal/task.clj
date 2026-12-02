@@ -58,7 +58,7 @@
        (mapv public-row)))
 
 (defn- wire-row [entry]
-  (when entry
+  (when (and entry (not (false? (:listed? entry))))
     (let [{:keys [id kind] :as row} (:row entry)]
       (cond-> (assoc row :name (str id " " (or (:public-name entry) (name kind))))
         (:cancel-reason row) (update :cancel-reason #(str/replace (name %) "-" "_"))
@@ -208,8 +208,8 @@
     (if (> (count line) (long label-cap)) (str (subs line 0 (dec (long label-cap))) "…") line)))
 
 (defn- register!
-  [session {:keys [kind name label origin detachable? guest-data guest? public-name]
-            :or {kind :tool detachable? true guest? true}} extra]
+  [session {:keys [kind name label origin detachable? guest-data guest? public-name listed?]
+            :or {kind :tool detachable? true guest? true listed? true}} extra]
   (let [sid (str session)
         ticket (Object.)
         parent-path (when (and *ticket* (= sid (first *task*))) (apply key-for *task*))]
@@ -229,14 +229,15 @@
                           :view-ids [] :detached false}
                    label (assoc :label label))
             row-for (fn [n] (let [id (str "t" n)] (assoc base :id id :name (str id " " name))))
-            {:keys [number] :as durability} (when-let [reserve @durable-reserver]
+            ;; An unlisted Task has no client row, so it has no durable intent to repair.
+            {:keys [number] :as durability} (when-let [reserve (when listed? @durable-reserver)]
                                                (reserve sid minimum
                                                         #(wire-row {:row (row-for %) :public-name public-name})))
             n (or number minimum)
             {:keys [id] :as row} (row-for n)]
         (swap! sessions update sid assoc :sequence n
                :entries (assoc (get-in @sessions [sid :entries]) id
-                               (merge {:row row :number n :signal (promise) :detachable? detachable?
+                               (merge {:row row :number n :signal (promise) :detachable? detachable? :listed? listed?
                                        :ticket ticket :guest? guest? :guest-data guest-data
                                        :public-name public-name :durability durability}
                                       extra)))

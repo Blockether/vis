@@ -1069,9 +1069,47 @@
       (assoc watchers owner remaining)
       (dissoc watchers owner))))
 
+(def ^:private active-child-statuses
+  "Stored statuses of a child that can still open a request."
+  #{"queued" "running" "waiting"})
+
+(defn- active-children?
+  "Whether a child of `owner` can still ask it a question or request budget or files."
+  [db owner]
+  (let [live? (or (get @runtime :live?) (constantly false))]
+    (boolean (some #(or (contains? active-child-statuses (:status %)) (live? (str (:session_id %))))
+                   (siblings db owner)))))
+
+(defn- end-watches!
+  "Take each pending request watch of `owner` and settle it with `(outcome after)`."
+  [owner outcome]
+  (let [ended (locking questions
+                (let [watches (vals (get @request-watchers owner))]
+                  (swap! request-watchers dissoc owner)
+                  watches))]
+    (doseq [[after finish] ended] (finish (outcome after)))))
+
+;; Regression, user report: a council.changed watch stayed in the Task panel for hours after
+;; the turn that made it ended. specs/tla/runtime/CouncilRequestWatch.tla holds the rules.
+(defn end-request-watches!
+  "Cancel each pending council.changed watch of `owner`. Each turn end calls it, also a cancel."
+  [owner]
+  (end-watches! (str owner) (constantly {:state :cancelled})))
+
+(defn settle-idle-watches!
+  "End each pending watch of `owner` with an empty batch when no child of `owner` is active."
+  [db owner]
+  (when (and owner (not (active-children? db owner)))
+    (let [owner (str owner)]
+      (end-watches! owner (fn [after]
+                            {:state :done
+                             :value {:cursor (str request-epoch ":" owner ":" after) :requests []}})))))
+
 (defn watch-requests!
-  "Observe committed child requests newer than `after`, or all open requests when it is nil."
-  [owner after]
+  "Observe committed child requests newer than `after`, or all open requests when it is nil.
+   The watch is not a client Task row. It ends with a request, with the turn, or when no child
+   of `owner` is active."
+  [db owner after]
   (let [owner (str owner)
         after (request-position owner after)
         watch (task/call-id)
@@ -1081,6 +1119,7 @@
         (task/start-manual! owner {:name "council.changed()" :origin host/*task-origin*
                                   :guest-data {:readiness :council :cancel-on-await false}
                                   :public-name "council.changed"
+                                  :listed? false
                                   :detachable? false :external-settlement? true}
                             (fn [_]
                               (when-let [complete!
@@ -1094,43 +1133,14 @@
                      (do (reset! handoff complete!)
                          (or (request-batch owner after)
                              (do (swap! request-watchers assoc-in [owner watch]
-                                        [after #(finish complete! {:state :done :value %})]) nil)))))]
+                                        [after #(finish complete! %)]) nil)))))]
     (cond
       (= :stopped decision) (finish complete! {:state :cancelled})
-      decision (finish complete! {:state :done :value decision}))
+      decision (finish complete! {:state :done :value decision})
+      ;; After the registration: a child that ended before it also ends this watch.
+      :else (settle-idle-watches! db owner))
     (cond-> (task/guest-task owner (:id row))
       (map? decision) (assoc :value decision))))
-
-(defn- install-request! [owner child request]
-  (let [ready (locking questions
-                (swap! questions assoc child (assoc request :recipient owner :sequence (vswap! request-sequence #(inc (long %)))))
-                (let [ready (into [] (keep (fn [[id [after complete]]]
-                                             (when-let [batch (request-batch owner after)]
-                                               [id complete batch])))
-                                  (get @request-watchers owner))]
-                  (when (seq ready)
-                    (swap! request-watchers remove-watches owner (map first ready)))
-                  ready))]
-    (doseq [[_ complete batch] ready] (complete batch))))
-
-(defn- remove-request! [child entry-id]
-  (locking questions
-    (when (= entry-id (get-in @questions [child :entry_id]))
-      (swap! questions dissoc child))))
-
-(defn changed
-  "Return a Task that ends when a child asks a question or requests budget or files.
-   The result has `cursor` and `requests`. Each request has `session_id` and `entry_id`.
-   Omit `after` to read all open requests. Use the last cursor to wait for new requests.
-   A request that is open when you start the watch can settle the Task at once.
-   If another Task wins the wait, reuse the pending watch or cancel it.
-   Cancelling the watch does not cancel the child."
-  ([env] (changed env {}))
-  ([env opts]
-   (when-let [extra (seq (dissoc opts "after" :after))]
-     (fail! :invalid-request (str "Unknown option: " (ffirst extra))))
-   (result :council.changed
-           {:__vis_host_task__ (watch-requests! (:session-id env) (get opts "after" (:after opts)))})))
 
 (defn- request-changed
   "Watch of `questions`: tell the runtime about each child whose open request opened, changed or

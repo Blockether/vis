@@ -786,6 +786,9 @@
              (reset! calls [])
              (expect (= 200 (:status (patch-turn {:request "new text" :deliver "turn_end"}))))
              (expect (= [[sid "q1" {:request "new text" :deliver "turn_end"}]] @calls))
+             (reset! calls [])
+             (expect (= 200 (:status (patch-turn {:queue_position 2}))))
+             (expect (= [[sid "q1" {:queue-position 2}]] @calls))
              ;; A command cannot be steered: 409 with the gateway's reason.
              (reset! answer {:error :not-steerable
                              :status "queued"

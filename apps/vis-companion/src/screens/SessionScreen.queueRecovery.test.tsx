@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
 import type { QueuedTurn, Session, SseEvent } from '../lib/types';
+import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
+import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
 
 afterEach(() => {
   cleanup();
+  clearDraftMessage(draftMessageKey('http://gateway.example.com', 's1'));
   vi.useRealTimers();
 });
 
@@ -347,5 +350,139 @@ describe('a queued turn that started while the app was away', () => {
     );
     await advance(150);
     expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
+  });
+});
+
+const other = { ...waiting, turnId: 'other', request: 'Other request', preview: 'Other request' };
+const last = { ...waiting, turnId: 'last', request: 'Last request', preview: 'Last request' };
+const queuedRow = (position: number) => screen.getAllByRole('listitem')[position - 1];
+
+describe('queue order', () => {
+  it('moves a row up and down and rolls back a refused move', async () => {
+    const firstMove = deferred<void>();
+    const moveQueuedTurn = vi.fn()
+      .mockReturnValueOnce(firstMove.promise)
+      .mockRejectedValueOnce(new Error('The turn is no longer queued.'));
+    await act(async () => {
+      renderSessionScreen({
+        client: { cachedQueuedTurns: () => [waiting, other], moveQueuedTurn },
+      });
+    });
+    expect(within(queuedRow(1)).getByRole('button', { name: /Move up/ })).toBeDisabled();
+    expect(within(queuedRow(2)).getByRole('button', { name: /Move down/ })).toBeDisabled();
+
+    fireEvent.click(within(queuedRow(2)).getByRole('button', { name: /Move up/ }));
+    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 1);
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+    await act(async () => firstMove.resolve());
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+
+    fireEvent.click(within(queuedRow(1)).getByRole('button', { name: /Move down/ }));
+    expect(moveQueuedTurn).toHaveBeenLastCalledWith('s1', 'other', 2);
+    expect(queuedRow(2)).toHaveTextContent('Other request');
+    expect(await screen.findByText('The turn is no longer queued.')).toBeVisible();
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+  });
+
+  it.each([false, true])('uses the edited row’s place on submit (clear draft: %s)', async (clear) => {
+    const events = subscriptionHub();
+    const deleteQueuedTurn = vi.fn().mockResolvedValue(undefined);
+    const submitTurn = vi.fn(async () => {
+      events.emit({ type: 'turn.queued', seq: 1, turn_id: 'edited', request: 'New text' });
+      return { turn_id: 'edited', status: 'queued' };
+    });
+    const moveQueuedTurn = vi.fn(async () => {
+      events.emit({ type: 'turn.queued.moved', seq: 2, turn_id: 'edited', queue: ['waiting', 'edited', 'last'] });
+    });
+    await act(async () => {
+      renderSessionScreen({
+        client: {
+          cachedQueuedTurns: () => [waiting, other, last],
+          deleteQueuedTurn,
+          submitTurn,
+          moveQueuedTurn,
+        },
+        subscriptions: events,
+      });
+    });
+    const editor = screen.getByLabelText('Message Vis');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 2' }));
+    await waitFor(() => expect(editor).toHaveValue('Other request'));
+    if (clear) fireEvent.change(editor, { target: { value: '' } });
+    fireEvent.change(editor, { target: { value: 'New text' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ })));
+    expect(deleteQueuedTurn).toHaveBeenCalledWith('s1', 'other');
+    expect(submitTurn).toHaveBeenCalledWith('s1', 'New text', expect.anything());
+    if (clear) expect(moveQueuedTurn).not.toHaveBeenCalled();
+    else expect(moveQueuedTurn).toHaveBeenCalledWith('s1', 'edited', 2);
+    await waitFor(() => expect(queuedRow(clear ? 3 : 2)).toHaveTextContent('New text'));
+  });
+
+  it('keeps the first place when two edited rows share a draft and the screen opens again', async () => {
+    let rows = [waiting, other, last];
+    const client = {
+      cachedQueuedTurns: () => rows,
+      deleteQueuedTurn: vi.fn(async (_sid: string, id: string) => {
+        rows = rows.filter((row) => row.turnId !== id);
+      }),
+      submitTurn: vi.fn().mockResolvedValue({ turn_id: 'merged', status: 'queued' }),
+      moveQueuedTurn: vi.fn().mockResolvedValue(undefined),
+    };
+    const view = renderSessionScreen({ client });
+    const editor = () => screen.getByLabelText('Message Vis');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 3' }));
+    await waitFor(() => expect(editor()).toHaveValue('Last request'));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' }));
+    await waitFor(() => expect(editor()).toHaveValue('Last request\n\nNext request'));
+    view.unmount();
+
+    await act(async () => renderSessionScreen({ client }));
+    expect(editor()).toHaveValue('Last request\n\nNext request');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /^(Send|Queue) message$/ })));
+    expect(client.moveQueuedTurn).toHaveBeenCalledWith('s1', 'merged', 1);
+  });
+
+  it('keeps an edited row in its own draft if the session changes before the delete reply', async () => {
+    const reply = deferred<void>();
+    const deleteQueuedTurn = vi.fn(() => reply.promise);
+    const view = renderSessionScreen({
+      client: {
+        cachedQueuedTurns: (sid: string) => sid === 's1' ? [waiting, other, last] : [],
+        deleteQueuedTurn,
+      },
+    });
+    const editor = () => screen.getByLabelText('Message Vis');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 2' }));
+    expect(deleteQueuedTurn).toHaveBeenCalled();
+    await act(async () => view.rerenderSession('s2'));
+    await act(async () => reply.resolve());
+    expect(editor()).toHaveValue('');
+    await act(async () => view.rerenderSession('s1'));
+    expect(editor()).toHaveValue('Other request');
+  });
+
+  it('uses a live move even if an older queue read resolves later', async () => {
+    vi.useFakeTimers();
+    const events = subscriptionHub();
+    const staleRead = deferred<Session>();
+    await act(async () => {
+      renderSessionScreen({
+        client: { session: () => staleRead.promise, cachedQueuedTurns: () => [waiting, other, last] },
+        subscriptions: events,
+      });
+    });
+    expect(queuedRow(1)).toHaveTextContent('Next request');
+    const payload = { turn_id: 'other', queue: ['other', 'waiting'] };
+    const schema = gatewaySchema.$defs.turn_queued_moved_payload;
+    expect(Object.keys(payload).sort()).toEqual([...schema.required].sort());
+    expect(typeof payload.queue[0]).toBe(schema.properties.queue.items.type);
+    act(() => events.emit({ type: 'turn.queued.moved', seq: 1, ...payload }));
+    await advance(150);
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+    expect(queuedRow(3)).toHaveTextContent('Last request');
+
+    await act(async () => staleRead.resolve(sessionFixture()));
+    expect(queuedRow(1)).toHaveTextContent('Other request');
+    expect(queuedRow(3)).toHaveTextContent('Last request');
   });
 });

@@ -31,6 +31,8 @@ export interface DraftMessage {
   /** Highest paste id handed out, so a restored composer keeps numbering. */
   counter: number;
   imageCounter?: number;
+  /** Where this draft goes if the gateway queues it. */
+  queuePosition?: number;
   /** Images and files staged in the composer, unsent work exactly like the text. */
   attachments: PendingAttachment[];
   /** Last touched, for pruning. */
@@ -146,6 +148,11 @@ function parseStore(raw: string | null, bytes: StoredBytes): DraftMessageStore {
         pastes: Array.isArray(message.pastes) ? (message.pastes as ComposerPaste[]) : [],
         attachments: parseAttachments((message as { attachments?: unknown }).attachments, bytes),
         counter: typeof message.counter === 'number' ? message.counter : 0,
+        queuePosition:
+          typeof message.queuePosition === 'number' &&
+          Number.isSafeInteger(message.queuePosition) && message.queuePosition > 0
+            ? message.queuePosition
+            : undefined,
         imageCounter: typeof message.imageCounter === 'number' ? message.imageCounter : 0,
         at: typeof message.at === 'number' ? message.at : 0,
       };
@@ -224,6 +231,7 @@ export function writeDraftMessage(
     attachments?: Iterable<PendingAttachment>;
     counter?: number;
     imageCounter?: number;
+    queuePosition?: number;
   },
 ): void {
   const current = (store ??= {});
@@ -253,6 +261,7 @@ export function writeDraftMessage(
     if (
       previous &&
       previous.text === text &&
+      previous.queuePosition === message.queuePosition &&
       sameKeys(
         previous.pastes.map((paste) => paste.token),
         pastes.map((paste) => paste.token),
@@ -268,6 +277,7 @@ export function writeDraftMessage(
       attachments,
       counter: message.counter ?? 0,
       imageCounter: message.imageCounter ?? 0,
+      queuePosition: message.queuePosition,
       at: Date.now(),
     };
   }

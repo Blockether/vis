@@ -3108,6 +3108,7 @@ SessionEventType: TypeAlias = Literal[
     "turn.queued",
     "turn.queued.deleted",
     "turn.queued.drained",
+    "turn.queued.moved",
     "turn.queued.sent",
     "turn.queued.updated",
     "turn.started",
@@ -5082,6 +5083,16 @@ class TurnQueuedDrainedData(TypedDict):
     ts: int
 
 
+class TurnQueuedMovedData(TypedDict):
+    """The `data` of an event of type `turn.queued.moved`."""
+
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    queue: list[str]
+    schema: int
+    ts: int
+
+
 class TurnQueuedSentData(TypedDict):
     """The `data` of an event of type `turn.queued.sent`."""
 
@@ -5796,6 +5807,14 @@ if TYPE_CHECKING:
         turn_id: str
         data: TurnQueuedDrainedData
 
+    class TurnQueuedMovedEvent(Event):
+        """An event of type `turn.queued.moved`."""
+
+        type: Literal["turn.queued.moved"]
+        seq: int
+        turn_id: str
+        data: TurnQueuedMovedData
+
     class TurnQueuedSentEvent(Event):
         """An event of type `turn.queued.sent`."""
 
@@ -5922,6 +5941,7 @@ if TYPE_CHECKING:
         | TurnQueuedEvent
         | TurnQueuedDeletedEvent
         | TurnQueuedDrainedEvent
+        | TurnQueuedMovedEvent
         | TurnQueuedSentEvent
         | TurnQueuedUpdatedEvent
         | TurnStartedEvent

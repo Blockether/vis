@@ -7441,6 +7441,121 @@
                   (when open? (activity-content-entries content width inset session-id running?)))))
       (map-indexed vector sections))))
 
+(defn- activity-card-section-entries
+  "Show the sections of a rich row as the web card does: an edge line before each
+   section, the trail over the name, the summary at the right, and the body at the
+   same left edge as the row's headline."
+  [sections row-id node-id width col session-id running? expanded?]
+  (vec
+    (mapcat
+      (fn [[index section]]
+        (let [room
+              (max 1 (- (long width) (long col) 2))
+
+              summary-entry
+              (activity-summary-entry section)
+
+              summary
+              (not-empty (:line summary-entry))
+
+              content
+              (activity-content-blocks (:content section))
+
+              section-key
+              (str row-id ":section:" index)
+
+              openable?
+              (boolean (seq content))
+
+              open?
+              (and openable? (expanded? section-key false))
+
+              mark
+              (when openable? (if open? " ▾" " ▸"))
+
+              trail
+              (seq (:trail section))
+
+              headline-text
+              (p/expand-tabs (rich/flat-text (:headline section)))
+
+              trail-full
+              (when trail
+                (str (str/join " › " (map (comp p/expand-tabs rich/flat-text) trail)) " ›"))
+
+              gap
+              (if summary 2 0)
+
+              ;; The name keeps its room first. The summary gives way down to 42 % of
+              ;; the row, as on the web.
+              summary-w
+              (if summary
+                (min (p/display-width summary)
+                     (max (- room
+                             gap
+                             (if trail-full
+                               (p/display-width trail-full)
+                               (+ (p/display-width headline-text) (p/display-width (str mark)))))
+                          (quot (* room 42) 100)))
+                0)
+
+              name
+              (fit-section-name headline-text
+                                (max 1 (- room (p/display-width (str mark))
+                                          (if trail 0 (+ gap summary-w)))))
+
+              trail-text
+              (when trail-full
+                (ellipsize-front trail-full (max 1 (- room gap summary-w))))
+
+              ;; The summary ends where the step rows end, two columns before the edge.
+              with-summary
+              (fn [left]
+                (if summary
+                  (let [free (max 0 (- room (p/display-width left) gap))
+                        shown (p/ellipsize summary free)
+                        pad (+ gap (- free (p/display-width shown)))]
+                    [(str left (activity-lead pad) shown)
+                     (+ (long col) (p/display-width left) pad)])
+                  [left nil]))
+
+              head
+              (fn [left parts summary?]
+                (let [[text at] (if summary? (with-summary left) [left nil])
+                      prefix (str (activity-lead col) text)]
+                  {:line (str activity-marker prefix)
+                   :meta {:session-id (str session-id)
+                          :item-id row-id
+                          :kind :activity-row
+                          :headline-prefix prefix
+                          :summary-prefix prefix
+                          :summary-width (- (long width) 2)
+                          :links (when at (activity-summary-links summary-entry at))
+                          :node-id (when openable? (str node-id ":" section-key))
+                          :collapsed? (not open?)
+                          :operation-col col
+                          :operation-label (str (:trail parts) (:headline parts))
+                          :trail-section? true
+                          :name-parts parts}}))
+
+              rule
+              (first (rich/rule room))]
+
+          (concat [{:line (str activity-marker (activity-lead col) (:text rule))
+                    :meta {:session-id (str session-id)
+                           :kind :activity-component
+                           :content-col col
+                           :component-row rule}}]
+                  (when trail-text [(head trail-text {:trail trail-text :headline ""} true)])
+                  [(head (str name mark) {:trail "" :headline name} (not trail-text))]
+                  (when open?
+                    (activity-content-entries content
+                                              width
+                                              (- (long col) (long code-block-h-pad))
+                                              session-id
+                                              running?)))))
+      (map-indexed vector sections))))
+
 (defn- activity-group-row
   [id label rows children]
   (if (= 1 (count rows))
@@ -7908,6 +8023,14 @@
                                                        sections
                                                        (presentation-sections row)
 
+                                                       ;; A row with shared components is a card, as on the web: its body,
+                                                       ;; sections and summary keep the headline's left edge.
+                                                       rich?
+                                                       (boolean (or head-tally
+                                                                    (some rich/shared? content)
+                                                                    (some #(some rich/shared? (activity-content-blocks (:content %)))
+                                                                          sections)))
+
                                                        summary-entry
                                                        (when presentation
                                                          (if-let [error (:error-summary row)]
@@ -7928,7 +8051,13 @@
                                                                entry))))
 
                                                        caption
-                                                       (not-empty (:line summary-entry))
+                                                       (when-not rich? (not-empty (:line summary-entry)))
+
+                                                       card-caption
+                                                       (when rich?
+                                                         (some-> (:line summary-entry)
+                                                                 not-empty
+                                                                 (cond->> (:outcome? summary-entry) (str "→ "))))
 
                                                        separator
                                                        (cond (:outcome? summary-entry) " → "
@@ -8161,6 +8290,18 @@
                                                        (activity-diffs row)]
 
                                                    (cond-> [head]
+                                                     ;; A rich row shows its summary under the headline, open or closed.
+                                                     card-caption
+                                                     (conj (let [shown (p/ellipsize card-caption (max 1 (- (long width) (long col) 2)))]
+                                                             {:line (str activity-marker (activity-lead col) shown)
+                                                              :meta (merge meta-base
+                                                                           {:kind :activity-component
+                                                                            :item-id id
+                                                                            :content-col col
+                                                                            :component-row {:kind :rich-line
+                                                                                            :text shown
+                                                                                            :segments [{:text shown :fg t/dialog-hint}]}})}))
+
                                                      ;; One blank row under the headline; the bar starts
                                                      ;; at the headline's own column.
                                                      head-tally
@@ -8178,10 +8319,14 @@
                                                                                       session-id
                                                                                       3))
 
+                                                     ;; Space under the tally, as on the web, before the body.
+                                                     (and open? head-tally (seq content))
+                                                     (conj blank)
+
                                                      (and open? (seq content))
                                                      (into (activity-content-entries content
                                                                                      width
-                                                                                     col
+                                                                                     (if rich? (- (long col) (long code-block-h-pad)) col)
                                                                                      session-id
                                                                                      (= :running
                                                                                         state)))
@@ -8193,16 +8338,19 @@
                                                      (conj detail-row)
 
                                                      (and open? (seq sections))
-                                                     (into (activity-section-entries
-                                                             sections
-                                                             id
-                                                             node-id
-                                                             width
-                                                             col
-                                                             session-id
-                                                             (= :running state)
-                                                             expanded?
-                                                             (boolean (or (seq content) head-tally))))
+                                                     (into (if rich?
+                                                             (activity-card-section-entries sections id node-id width col session-id
+                                                                                            (= :running state) expanded?)
+                                                             (activity-section-entries
+                                                               sections
+                                                               id
+                                                               node-id
+                                                               width
+                                                               col
+                                                               session-id
+                                                               (= :running state)
+                                                               expanded?
+                                                               (boolean (or (seq content) head-tally)))))
 
                                                      (and open? (or (seq touched) (seq diffs)))
                                                      (into (change-entries id touched diffs col))
@@ -10666,10 +10814,10 @@
    `focus` is set it names the focus keys, and `u undo` while a removal can come back."
   [focus]
   (if focus
-    (str "↑↓ select · Space mark · Enter edit · s send now · l send later · Del remove"
+    (str "↑↓ select · K/J move · Space mark · Enter edit · s send now · l send later · Del remove"
          (when (:undo? focus) " · u undo")
          " · Esc back")
-    (str (keymap/label-for :queue-edit) " edit, send, remove or merge a message")))
+    (str (keymap/label-for :queue-edit) " move, edit, send or remove a message")))
 
 (defn- margin-row?
   "True for outer spacing: whitespace or an iteration pad. Filled Code, Activity

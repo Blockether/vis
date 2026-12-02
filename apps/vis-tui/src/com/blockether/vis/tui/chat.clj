@@ -1336,6 +1336,10 @@
         (event-get event :request-preview)
         (assoc :preview-text (event-get event :request-preview)))
 
+      "turn.queued.moved"
+      {:phase :queue-sync :op :move :turn-id (event-get event :turn-id)
+       :queue (event-get event :queue)}
+
       "turn.queued.deleted"
       ;; A plain delete carries nothing extra. A delete that is the fallout of a
       ;; USER CANCEL carries `reason "cancelled"` plus the dropped row's text
@@ -1940,7 +1944,7 @@
    show the SAME elapsed time), so the caller can ATTACH and stream it live (see
    state/:attach-running-turn) instead of showing frozen history. Any queued
    backlog rides along as `:queued-turns`
-   `[{:turn-id .. :client-id .. :text .. :queued-at-ms ..}]` (oldest first) so the
+   `[{:turn-id .. :client-id .. :text .. :queued-at-ms ..}]` in queue order so the
    tab mirrors the gateway's server-side queue on open; `:client-id` is the
    submitter's own correlation id, so a channel recognises which rows it submitted
    by id instead of by request text. `:running-client-id` is the
@@ -1984,8 +1988,6 @@
          queued-turns (->> turns
                            (filter (fn [t]
                                      (= "queued" (str (get t "status")))))
-                           (sort-by (fn [t]
-                                      (or (get t "queued_at") 0)))
                            (mapv (fn [t]
                                    {:turn-id (get t "turn_id")
                                     :text (get t "request")

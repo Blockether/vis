@@ -4,7 +4,7 @@ import type { GatewayClient } from '../lib/gateway';
 import { isCommandRequest } from '../lib/gateway';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
-import { PencilIcon } from './icons';
+import { ChevronIcon, PencilIcon } from './icons';
 import { Button, CloseButton, IconButton, MetaButton } from './ui';
 
 type QueuedTurnsTrayProps = {
@@ -17,8 +17,10 @@ type QueuedTurnsTrayProps = {
    * the Send now buttons stay hidden: an unmarked row waits for the turn end as before.
    */
   running: boolean;
+  moving?: boolean;
+  onMove: (item: QueuedTurn, position: number) => void;
   /** Take the row out of the queue and put it back in the composer, images included. */
-  onEdit: (item: QueuedTurn) => Promise<void>;
+  onEdit: (item: QueuedTurn, position: number) => Promise<void>;
   onError: (message: string) => void;
 };
 
@@ -37,14 +39,16 @@ export function QueuedTurnsTray({
   queued,
   paused,
   running,
+  moving = false,
+  onMove,
   onEdit,
   onError,
 }: QueuedTurnsTrayProps) {
-  // The gateway is the one writer of the queue. A mutation marks the row busy,
-  // but never hides or rewrites it before the daemon confirms its own truth.
+  // The screen previews moves. Other actions wait for the gateway.
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [resuming, setResuming] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
+  const canMove = queued.length > 1;
   const markable = running ? queued.filter(canSendNow) : [];
   const unmarked = markable.filter((item) => item.deliver !== 'next_iteration');
   const list = useRef<HTMLDivElement>(null);
@@ -100,7 +104,7 @@ export function QueuedTurnsTray({
 
       {/* The queue shares the composer's flat square frame above the dock. */}
       {queued.length > 0 && (
-        <div className="mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
+        <div className="@container mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
           <div className="flex items-center gap-1.5 border-b border-edge-strong bg-dialog-title px-2.5 py-1 font-mono text-meta font-bold text-dialog-title-foreground">
             QUEUED · {queued.length}
             {/* Primary brings its own ink pair; the page ink vanishes on the dark band. */}
@@ -119,92 +123,117 @@ export function QueuedTurnsTray({
               </Button>
             )}
           </div>
-          {/* User report: the list showed about 7 rows and moved sideways. A row is 36px on
-              touch and 32px with a mouse, plus a 1px rule, so the height stops at four rows. The
-              touch reach of the × goes past the right edge, so the list clips the x axis. */}
+          {/* Limit the tray to four rows and keep it from scrolling sideways. */}
           <div
             ref={list}
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className="max-h-[calc(4*2.25rem+3px)] touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain mouse:max-h-[calc(4*2rem+3px)] focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px]"
+            className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*3rem+3px)] mouse:max-h-[calc(4*2rem+3px)] @max-[26rem]:max-h-[calc(4*4.25rem+3px)] mouse:@max-[26rem]:max-h-[calc(4*3rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
             <div role="list">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
+                const actionsDisabled = isBusy || moving;
                 const isMarked = item.deliver === 'next_iteration';
                 const sendNow = running && canSendNow(item);
                 return (
                   <div
                     key={item.turnId}
                     role="listitem"
-                    className={`flex items-center gap-2 border-t border-edge px-2.5 py-0.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex items-center gap-2 border-t border-edge px-2.5 py-0.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none${canMove ? ' @max-[26rem]:flex-wrap @max-[26rem]:gap-y-0' : ''}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    <span className="shrink-0 font-mono text-ui font-bold text-accent-ink">
-                      #{index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate px-1 font-mono text-ui text-dialog-foreground">
-                      {item.preview ||
-                        item.attachments.map((attachment) => attachment.filename).join(', ') ||
-                        '(empty)'}
-                    </span>
-                    {/* User decision: edit in the composer, where a picture can join the text. */}
-                    <IconButton
-                      label={`Edit queued message ${index + 1}`}
-                      title="Edit in the composer"
-                      variant="quiet"
-                      disabled={isBusy}
-                      onClick={() => {
-                        markBusy(item.turnId, true);
-                        void onEdit(item)
-                          .catch(report)
-                          .finally(() => markBusy(item.turnId, false));
-                      }}
-                    >
-                      <PencilIcon className="size-3.5" />
-                    </IconButton>
-                    {isMarked && (
-                      <span className="shrink-0 font-mono text-meta text-accent-ink">next iter</span>
-                    )}
-                    {/* A command row has no Send now button; × stays at the row end. */}
-                    {sendNow && (
-                      <Button
-                        aria-label={
-                          isMarked
-                            ? `Unsend queued message ${index + 1}`
-                            : `Send queued message ${index + 1} now`
-                        }
-                        title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
-                        // A marked row shows the accent fill and the label of the undo.
-                        variant={isMarked ? 'primary' : 'secondary'}
-                        density="inline"
-                        className="shrink-0"
-                        disabled={isBusy}
+                    <div className={`flex min-w-0 flex-1 items-baseline gap-2 font-mono ${canMove ? '@max-[26rem]:basis-full' : ''}`}>
+                      <span className="shrink-0 text-ui font-bold text-accent-ink">#{index + 1}</span>
+                      <span className="min-w-0 flex-1 truncate px-1 text-ui text-dialog-foreground">
+                        {item.preview ||
+                          item.attachments.map((attachment) => attachment.filename).join(', ') ||
+                          '(empty)'}
+                      </span>
+                      {isMarked && (
+                        <span className="shrink-0 text-meta text-accent-ink">next iter</span>
+                      )}
+                    </div>
+                    <div className={`ml-auto flex items-center gap-2 ${canMove ? '@max-[26rem]:w-full' : ''}`}>
+                      {canMove && (
+                        <div className="flex @max-[26rem]:mr-auto">
+                          <IconButton
+                            label={`Move up queued message ${index + 1}`}
+                            title="Move up"
+                            variant="quiet"
+                            className="size-11 after:content-none"
+                            disabled={moving || busyIds.size > 0 || index === 0}
+                            onClick={() => onMove(item, index)}
+                          >
+                            <ChevronIcon open className="size-4 rotate-180" />
+                          </IconButton>
+                          <IconButton
+                            label={`Move down queued message ${index + 1}`}
+                            title="Move down"
+                            variant="quiet"
+                            className="size-11 after:content-none"
+                            disabled={moving || busyIds.size > 0 || index === queued.length - 1}
+                            onClick={() => onMove(item, index + 2)}
+                          >
+                            <ChevronIcon open className="size-4" />
+                          </IconButton>
+                        </div>
+                      )}
+                      {/* User decision: edit in the composer, where a picture can join the text. */}
+                      <IconButton
+                        label={`Edit queued message ${index + 1}`}
+                        title="Edit in the composer"
+                        variant="quiet"
+                        disabled={actionsDisabled}
                         onClick={() => {
-                          const deliver = isMarked ? 'turn_end' : 'next_iteration';
                           markBusy(item.turnId, true);
-                          void client
-                            .markQueuedTurn(sid, item.turnId, deliver)
+                          void onEdit(item, index + 1)
                             .catch(report)
                             .finally(() => markBusy(item.turnId, false));
                         }}
                       >
-                        {isMarked ? 'Unsend' : 'Send it now'}
-                      </Button>
-                    )}
-                    <CloseButton
-                      label={`Remove queued message ${index + 1}`}
-                      isStandalone
-                      className="-mr-2"
-                      disabled={isBusy}
-                      onClick={() => {
-                        markBusy(item.turnId, true);
-                        void client
-                          .deleteQueuedTurn(sid, item.turnId)
-                          .catch(report)
-                          .finally(() => markBusy(item.turnId, false));
-                      }}
-                    />
+                        <PencilIcon className="size-3.5" />
+                      </IconButton>
+                      {/* A command row has no Send now button; × stays at the row end. */}
+                      {sendNow && (
+                        <Button
+                          aria-label={
+                            isMarked
+                              ? `Unsend queued message ${index + 1}`
+                              : `Send queued message ${index + 1} now`
+                          }
+                          title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
+                          // A marked row shows the accent fill and the label of the undo.
+                          variant={isMarked ? 'primary' : 'secondary'}
+                          density="inline"
+                          className="shrink-0"
+                          disabled={actionsDisabled}
+                          onClick={() => {
+                            const deliver = isMarked ? 'turn_end' : 'next_iteration';
+                            markBusy(item.turnId, true);
+                            void client
+                              .markQueuedTurn(sid, item.turnId, deliver)
+                              .catch(report)
+                              .finally(() => markBusy(item.turnId, false));
+                          }}
+                        >
+                          {isMarked ? 'Unsend' : 'Send it now'}
+                        </Button>
+                      )}
+                      <CloseButton
+                        label={`Remove queued message ${index + 1}`}
+                        isStandalone
+                        className="-mr-2"
+                        disabled={actionsDisabled}
+                        onClick={() => {
+                          markBusy(item.turnId, true);
+                          void client
+                            .deleteQueuedTurn(sid, item.turnId)
+                            .catch(report)
+                            .finally(() => markBusy(item.turnId, false));
+                        }}
+                      />
+                    </div>
                   </div>
                 );
               })}

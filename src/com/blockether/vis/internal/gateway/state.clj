@@ -4554,6 +4554,8 @@
   ;; Before the turn leaves the registry: a wake that sees the session idle sees the hold too.
   (note-rate-limit! sid patch)
   (note-stop! sid patch)
+  ;; A council.changed watch belongs to the turn that made it. An end and a cancel close it.
+  (agents/end-request-watches! sid)
   ;; A subagent's background shells, REPLs and Tasks end with its turn. Nothing else stops them,
   ;; and a leftover can hold a shared lock for hours. Before the result: the leader sees them gone.
   (when (agents/info (lp/db-info) sid)
@@ -4574,6 +4576,8 @@
                            row)))]
         ;; Before the result: the leader that it wakes sees the tasks that start now.
         (settle-after-end! db sid)
+        ;; The last active child is gone: no request can come, so the leader's watch ends.
+        (agents/settle-idle-watches! db (:parent_id child))
         (try (report-agent-outcome! db sid tid finished)
              (catch Exception e
                (tel/log! {:level :warn
@@ -7912,10 +7916,35 @@
     (seq (:attachment_previews turn))
     (assoc :attachment_previews (:attachment_previews turn))))
 
+(defn- queued-turn-ids
+  "The IDs of the queued turns of session record `entry`, in queue order."
+  [entry]
+  (into []
+        (filter #(= "queued" (get-in entry [:turns % :status])))
+        (distinct (:turn-order entry))))
+
+(defn- move-queued
+  "Move queued turn `tid` of session record `entry` to 1-based `queue-position`
+   among the queued turns. A position past the end moves it to the end. The
+   other turns keep their places in `:turn-order`."
+  [entry tid queue-position]
+  (let [queued (queued-turn-ids entry)
+        others (filterv #(not= tid %) queued)
+        at (min (dec (long queue-position)) (count others))
+        moved (into (conj (subvec others 0 at) tid) (subvec others at))
+        slots (volatile! moved)]
+    (assoc entry
+      :turn-order (mapv (fn [id]
+                          (if (= "queued" (get-in entry [:turns id :status]))
+                            (let [next-id (first @slots)] (vswap! slots subvec 1) next-id)
+                            id))
+                        (distinct (:turn-order entry))))))
+
 (defn update-queued-turn!
   "Change a queued turn: its prompt text (`:request`), its delivery mode
-   (`:deliver`, `turn_end` or `next_iteration`), or both. Returns the updated turn
-   or an error.
+   (`:deliver`, `turn_end` or `next_iteration`), its 1-based place among the
+   queued turns (`:queue-position`), or more than one. Returns the updated turn
+   or an error. A move emits `turn.queued.moved` with the new queue order.
 
    The row's presentation is re-derived from the NEW text: image chips are
    re-resolved and the stale `:display_request` (which described the text the
@@ -7925,9 +7954,13 @@
    `next_iteration` marks the row for delivery into the running turn at its next
    step ([[take-marked-queued!]]). A slash or bang command runs only as its own
    turn, so marking one answers `:not-steerable`. `turn_end` clears the mark."
-  [sid tid {:keys [request deliver] :as changes}]
-  (cond (not (or (contains? changes :request) (contains? changes :deliver)))
-        {:error :invalid-request :message "request or deliver is required"}
+  [sid tid {:keys [request deliver queue-position] :as changes}]
+  (cond (not (or (contains? changes :request)
+                 (contains? changes :deliver)
+                 (contains? changes :queue-position)))
+        {:error :invalid-request :message "request, deliver or queue_position is required"}
+        (and (contains? changes :queue-position) (not (pos-int? queue-position)))
+        {:error :invalid-request :message "queue_position must be a positive integer"}
         (and (contains? changes :request) (or (not (string? request)) (str/blank? request)))
         {:error :invalid-request :message "request must be a non-blank string"}
         (and (contains? changes :deliver)
@@ -7935,6 +7968,9 @@
         {:error :invalid-request :message "deliver must be turn_end or next_iteration"}
         :else
         (let [decision
+              (volatile! nil)
+
+              orders
               (volatile! nil)
 
               existing
@@ -7986,14 +8022,27 @@
                                                  request))
 
                                   (contains? changes :deliver)
-                                  (assoc-in [:turns tid :deliver] deliver)))))))
+                                  (assoc-in [:turns tid :deliver] deliver)
+
+                                  (contains? changes :queue-position)
+                                  (as-> e
+                                    (let [moved (move-queued e tid queue-position)]
+                                      (vreset! orders [(queued-turn-ids e) (queued-turn-ids moved)])
+                                      moved))))))))
           (let [[kind status] @decision]
             (case kind
               :updated
-              (do (append-event! sid
-                                 "turn.queued.updated"
-                                 (queued-row-updated-payload (turn-record sid tid))
-                                 {:store? false})
+              (do (when (or (contains? changes :request) (contains? changes :deliver))
+                    (append-event! sid
+                                   "turn.queued.updated"
+                                   (queued-row-updated-payload (turn-record sid tid))
+                                   {:store? false}))
+                  (when-let [[before after] @orders]
+                    (when (not= before after)
+                      (append-event! sid
+                                     "turn.queued.moved"
+                                     {:turn_id tid :queue after}
+                                     {:store? false})))
                   {:turn (get-turn sid tid)})
 
               :missing

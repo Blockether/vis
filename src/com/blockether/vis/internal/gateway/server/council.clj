@@ -2,7 +2,8 @@
   "Council and agent-team routes for one session."
   (:require [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.gateway.server.http :as http]
-            [com.blockether.vis.internal.gateway.state :as state]))
+            [com.blockether.vis.internal.gateway.state :as state]
+            [com.blockether.vis.internal.loop :as lp]))
 
 (defn- agents-handler
   [operation]
@@ -91,7 +92,7 @@
              (when-not (and (map? body) (every? #{"after" :after} (keys body)))
                (agents/fail! :invalid-request "Expected a Council cursor object"))
              (http/json-response
-               (select-keys (agents/watch-requests! sid (get body "after" (:after body)))
+               (select-keys (agents/watch-requests! (lp/db-info) sid (get body "after" (:after body)))
                             [:id :kind :name :value])))
            (catch clojure.lang.ExceptionInfo e
              (if (= :invalid-request (:error (ex-data e)))

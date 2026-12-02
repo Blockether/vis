@@ -6164,6 +6164,52 @@
                  (expect (= "second queued" (get-in @registry [sid :turns q2 :request]))))))
            (finally (swap! registry dissoc sid)))))
   (it
+    "moves a queued turn to a new queue place and emits the new order"
+    (let [registry
+          @#'state/registry
+
+          sid
+          (str "queue-move-" (java.util.UUID/randomUUID))
+
+          events
+          (atom [])
+
+          row
+          (fn [tid]
+            {:turn_id tid :session_id sid :status "queued" :request tid :deliver "turn_end"})]
+
+      (try
+        (swap! registry assoc
+          sid
+          {:next-seq 0
+           :current-turn "r0"
+           :turns {"r0" {:turn_id "r0" :session_id sid :status "running" :request "run"}
+                   "qa" (row "qa")
+                   "qb" (row "qb")
+                   "qc" (row "qc")}
+           :turn-order ["r0" "qa" "qb" "qc"]})
+        (with-redefs-fn {#'state/append-event! (fn [_sid type payload & _]
+                                                 (swap! events conj [type payload])
+                                                 nil)}
+          (fn []
+            (expect (= "qc" (get-in (state/update-queued-turn! sid "qc" {:queue-position 1})
+                                    [:turn "turn_id"])))
+            (expect (= ["qc" "qa" "qb"] (mapv #(get % "turn_id") (state/list-queued-turns sid))))
+            (expect (= ["r0" "qc" "qa" "qb"] (get-in @registry [sid :turn-order])))
+            ;; A place past the end moves the turn to the end.
+            (state/update-queued-turn! sid "qc" {:queue-position 9})
+            (expect (= ["qa" "qb" "qc"] (mapv #(get % "turn_id") (state/list-queued-turns sid))))
+            ;; The same place changes nothing and emits nothing.
+            (state/update-queued-turn! sid "qc" {:queue-position 3})
+            (expect (= [["turn.queued.moved" {:turn_id "qc" :queue ["qc" "qa" "qb"]}]
+                        ["turn.queued.moved" {:turn_id "qc" :queue ["qa" "qb" "qc"]}]]
+                       @events))
+            (expect (= :invalid-request
+                       (:error (state/update-queued-turn! sid "qa" {:queue-position 0}))))
+            (expect (= :not-queued
+                       (:error (state/update-queued-turn! sid "r0" {:queue-position 1}))))))
+        (finally (swap! registry dissoc sid)))))
+  (it
     "rejects an invalid deliver value and refuses to steer a command"
     (let [registry
           @#'state/registry

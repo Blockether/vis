@@ -1760,6 +1760,8 @@ export interface RecordingTranscription {
 export interface SseEvent {
   event_type?: string;
   reason?: string;
+  /** `turn.queued.moved` only: queued turn IDs in their new order. */
+  queue?: string[];
   /** The ready snapshot was read after a stream gap, not after a new subscription. */
   is_repair?: boolean;
   extension_wait?: ExtensionWait;

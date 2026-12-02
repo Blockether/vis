@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 import { STORY_QUEUED_TURNS, STORY_QUEUE_CLIENT, STORY_QUEUE_PAUSED } from '../dev/story-data';
@@ -14,13 +15,27 @@ const meta = {
     paused: STORY_QUEUE_PAUSED,
     running: true,
     onEdit: () => Promise.resolve(),
+    onMove: () => {},
     onError: () => {},
   },
-  render: (args) => (
-    <div className="w-[min(24rem,calc(100vw-2rem))]">
-      <QueuedTurnsTray {...args} />
-    </div>
-  ),
+  render: function QueuePreview(args) {
+    const [queued, setQueued] = useState(args.queued);
+    return (
+      <div className="w-[min(24rem,calc(100vw-2rem))]">
+        <QueuedTurnsTray
+          {...args}
+          queued={queued}
+          onMove={(item, position) => {
+            setQueued((current) => {
+              const next = current.filter((row) => row.turnId !== item.turnId);
+              next.splice(position - 1, 0, item);
+              return next;
+            });
+          }}
+        />
+      </div>
+    );
+  },
 } satisfies Meta<typeof QueuedTurnsTray>;
 
 export default meta;

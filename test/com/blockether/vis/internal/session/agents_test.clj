@@ -648,7 +648,7 @@
                            @finish-publish)
                          entry)))
               (with-redefs [ps/db-council-get (fn [_ id] (get @entries id))]
-                (let [watch (agents/watch-requests! leader nil)
+                (let [watch (agents/watch-requests! db leader nil)
                       asking (future (outcome #(agents/ask (child first-child) "Which parser?" {:reply_timeout_s 12})))]
                   (try
                     (let [entry-id (deref published 2000 nil)]
@@ -658,13 +658,13 @@
                       (deliver finish-publish true)
                       (let [first-batch (:value (wait-for watch))
                             after (:cursor first-batch)
-                            next-watch (agents/watch-requests! leader after)
+                            next-watch (agents/watch-requests! db leader after)
                             files (future (outcome #(agents/ask-files (child second-child) {"write" ["/w/b/**"]} "For docs" {:reply_timeout_s 12})))]
                         (expect (= [{:session_id first-child :entry_id entry-id}] (:requests first-batch)))
                         (try
                           (let [file-batch (:value (wait-for next-watch))
-                                both (:value (wait-for (agents/watch-requests! leader nil)))
-                                later (agents/watch-requests! leader (:cursor both))]
+                                both (:value (wait-for (agents/watch-requests! db leader nil)))
+                                later (agents/watch-requests! db leader (:cursor both))]
                             (expect (= [second-child] (mapv :session_id (:requests file-batch))))
                             (expect (= [first-child second-child] (mapv :session_id (:requests both))))
                             (expect (= :running (:state (task/state leader (:id later)))))
@@ -694,7 +694,7 @@
                             (expect (= "For docs" (get-in (agents/open-request second-child) [:files :reason])))
                             (outcome #(agents/operation! owner :answer {:session_id first-child :text "Use Clojure"}))
                             (expect (= "Use Clojure" (deref asking 3000 ::timeout)))
-                            (let [budget-watch (agents/watch-requests! leader (:cursor both))
+                            (let [budget-watch (agents/watch-requests! db leader (:cursor both))
                                   budget (future (outcome #(agents/ask-budget (child first-child) 2 "More tests" {:reply_timeout_s 12})))]
                               (try
                                 (expect (= [first-child] (mapv :session_id (get-in (wait-for budget-watch) [:value :requests]))))
@@ -878,7 +878,7 @@
                   changed (ns-resolve 'com.blockether.vis.internal.session.agents 'watch-requests!)]
               (expect (some? changed))
               (when changed
-                (let [ready (changed leader nil)
+                (let [ready (changed db leader nil)
                       answer (task/await! leader (:id ready) {:timeout-ms 500})]
                   (expect (= :done (:state answer)))
                   (expect (= [{:session_id child :entry_id (get r "question_entry_id")}]

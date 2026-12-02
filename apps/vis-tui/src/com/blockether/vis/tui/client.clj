@@ -1452,6 +1452,11 @@
   [sid tid deliver]
   (send-json! "PATCH" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid)) {:deliver deliver}))
 
+(defn move-queued-turn!
+  "Move one turn to its 1-based position in the session queue."
+  [sid tid position]
+  (send-json! "PATCH" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid)) {:queue-position position}))
+
 (defn send-queue-now!
   "Mark EVERY markable queued turn of `sid` for the next step of the running turn.
    Returns `{\"marked\" [...] \"skipped\" [...]}`; commands are skipped."
@@ -2706,6 +2711,7 @@
 (def gateway-turn-attachments turn-attachments)
 
 (def gateway-mark-queued-turn! mark-queued-turn!)
+(def gateway-move-queued-turn! move-queued-turn!)
 
 (def gateway-send-queue-now! send-queue-now!)
 

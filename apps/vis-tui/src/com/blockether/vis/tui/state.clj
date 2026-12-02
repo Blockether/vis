@@ -153,7 +153,8 @@
   [:session :workspace :workspace/root :title :messages :utilization :scroll :layout :input
    :input-history :input-history-session-id :input-history-index :input-history-draft
    :slash-command-index :slash-command-hidden? :submitted-input :pending-sends :retracted-sends
-   :queue-paused :queue-focus :queue-removed :queue-delete-revision :pastes :paste-counter :image-counter :attachments
+   :queue-paused :queue-focus :queue-removed :queue-delete-revision
+   :queue-order-revision :queue-edit-position :pastes :paste-counter :image-counter :attachments
    :attachment-feedback :attachment-focus? :attachment-index :loading? :cancel-token :cancelling?
    :cancelling-at-ms :cancel-awaiting-client-id :gateway-turn-id :live-turn-client-id :progress
    :turn-start-ms :liveness-probed-at-ms :gateway-resynced-at-ms :live-trace-repair :refused-stop-probe
@@ -188,6 +189,8 @@
    :queue-focus nil
    :queue-removed nil
    :queue-delete-revision nil
+   :queue-order-revision nil
+   :queue-edit-position nil
    :pastes {}
    :paste-counter 0
    :image-counter 0
@@ -270,7 +273,7 @@
 (defn- composer-draft
   [tab]
   (when (or (not (str/blank? (input/input->text (:input tab)))) (seq (:attachments tab)))
-    (select-keys tab [:input :pastes :paste-counter :attachments :image-counter])))
+    (select-keys tab [:input :pastes :paste-counter :attachments :image-counter :queue-edit-position])))
 
 (defn- forget-session-draft
   [db sid]
@@ -2919,6 +2922,7 @@
                     :messages (or history [])
                     :scroll scroll/follow
                     :input (input/empty-input)
+                    :queue-edit-position nil
                     :submitted-input nil
                     :pastes {}
                     :paste-counter 0
@@ -3861,6 +3865,9 @@
                   :attachment-index (min (long (or (:attachment-index db) 0))
                                          (max 0 (dec (count attachments))))
                   :attachment-focus? (boolean (and (:attachment-focus? db) (seq attachments))))
+          (and (nil? (:input-history-index db)) (str/blank? text) (empty? attachments))
+          (dissoc :queue-edit-position)
+
           (not-any? :image-number attachments)
           (assoc :image-counter 0)
 
@@ -3937,20 +3944,27 @@
                       (composer-attachments/remove-attachment (:attachments db) attachment-id)
 
                       last-index
-                      (max 0 (dec (count attachments)))]
+                      (max 0 (dec (count attachments)))
+
+                      new-input
+                      (if-let [number (:image-number attachment)]
+                        (input/remove-input-token (:input db) (input/image-reference number))
+                        (:input db))]
 
                   (cond-> (assoc db
+                            :input new-input
                             :attachments attachments
                             :attachment-index (min (long (or (:attachment-index db) 0)) last-index)
                             :attachment-focus? (boolean (and (:attachment-focus? db)
                                                              (seq attachments))))
-                    (not-any? :image-number attachments)
-                    (assoc :image-counter 0)
+                    (and (:queue-edit-position db)
+                         (nil? (:input-history-index db))
+                         (empty? attachments)
+                         (str/blank? (input/input->text new-input)))
+                    (dissoc :queue-edit-position)
 
-                    (:image-number attachment)
-                    (update :input
-                            input/remove-input-token
-                            (input/image-reference (:image-number attachment)))))))
+                    (not-any? :image-number attachments)
+                    (assoc :image-counter 0)))))
 
 (reg-event-db :hide-slash-command-suggestions
               (fn [db _]
@@ -4918,6 +4932,8 @@
       (or image-counter 0) :attachments
       (vec (or attachments [])))))
 
+(declare edit-queued)
+
 (reg-event-fx
   :history-up
   (fn [db _]
@@ -4940,36 +4956,12 @@
           (vec (or (:pending-sends db) []))]
 
       (cond
-        ;; Empty box + something queued → pull the most recently
-        ;; queued submission back for editing, popping it off the
+        ;; Empty box + something queued → pull the last row
+        ;; back for editing, popping it off the
         ;; queue (its paste snapshot rides along). Also drops the real
         ;; gateway queued record so it never auto-drains behind our back.
         (and (nil? cur-idx) (str/blank? input-text) (seq pending))
-        (let [entry
-              (peek pending)
-
-              tid
-              (:turn-id entry)
-
-              sid
-              (get-in db [:session :id])]
-
-          {:db (assoc db
-                 :input (text->input-state (:text entry))
-                 :pending-sends (pop pending)
-                 :pastes (or (:pastes entry) {})
-                 :paste-counter (or (:paste-counter entry) 0)
-                 :image-counter (or (:image-counter entry) 0)
-                 :attachments (vec (or (:attachments entry) []))
-                 :input-history-index nil
-                 :input-history-draft nil
-                 :slash-command-index 0
-                 ;; Pulled back from the QUEUE, not typed — same rule as a
-                 ;; history recall below: the overlay stays shut until edited.
-                 :slash-command-hidden? true)
-           :fx (cond-> []
-                 (and sid tid)
-                 (conj [:gateway-delete-queued sid tid (current-tab-id db) entry true]))})
+        (edit-queued db [(dec (count pending))] "Nothing is queued")
         (empty? history) {:db db}
         :else (let [new-idx
                     (if (nil? cur-idx) (dec (count history)) (max 0 (dec (long cur-idx))))
@@ -5020,6 +5012,7 @@
               (fn [db _]
                 (assoc db
                   :input (input/empty-input)
+                  :queue-edit-position nil
                   :input-history-index nil
                   :input-history-draft nil
                   :slash-command-index 0
@@ -5591,7 +5584,8 @@
     (:is-bare opts)
     (assoc :pastes
       nil :attachments
-      [])))
+      [] :queue-edit-position
+      nil)))
 
 (defn- with-input-reset
   "`fx` plus the editor reset when `opts` has `:reset-input?`. Only the event that
@@ -5600,6 +5594,10 @@
   (cond-> (vec fx)
     (:reset-input? opts)
     (conj [:dispatch [:reset-input]])))
+
+(defn- insert-queue-row
+  [rows index row]
+  (into (conj (subvec rows 0 index) row) (subvec rows index)))
 
 (defn- enqueue-message-result
   [db workspace-id text & [opts]]
@@ -5618,13 +5616,22 @@
         session
         (:session source-db)
 
+        pending
+        (vec (:pending-sends source-db))
+
+        edit-position
+        (when-not (:input-history-index source-db) (:queue-edit-position source-db))
+
+        insert-at
+        (if edit-position (min (dec (long edit-position)) (count pending)) (count pending))
+
         last-row
-        (peek (vec (or (:pending-sends source-db) [])))
+        (peek pending)
 
         ;; Reject only a machine-fast duplicate of the last in-flight submission. Slower
         ;; identical prompts are deliberate user input and must remain visible.
         dup?
-        (and (= text (:text last-row))
+        (and (nil? edit-position) (= text (:text last-row))
              (or (boolean (:awaiting-ack? last-row))
                  (let [t (:queued-at-ms last-row)]
                    ;; A NEGATIVE age is not "just now": the row may carry the GATEWAY's clock
@@ -5686,7 +5693,15 @@
               (assoc :awaiting-ack? true))
 
             gw-fx
-            (when gateway? [[:gateway-enqueue workspace-id session entry nil nil {} workspace]])]
+            (when gateway?
+              [[:gateway-enqueue workspace-id session
+                (cond-> entry
+                  edit-position
+                  ;; Earlier in-flight submissions reach the gateway first on the FIFO lane.
+                  (assoc :queue-position
+                    (inc (count (filter #(or (:turn-id %) (:awaiting-ack? %))
+                                        (subvec pending 0 insert-at))))))
+                nil nil {} workspace]])]
 
         {:db (update-tab db
                          workspace-id
@@ -5704,7 +5719,8 @@
                                ;; broadcast, whichever lands first).
                                (update :pending-sends
                                        (fn [q]
-                                         (conj (vec (or q [])) entry)))
+                                         (insert-queue-row (vec q) insert-at entry)))
+                               (cond-> (not (:is-bare opts)) (dissoc :queue-edit-position))
                                (remember-input text))))
          ;; The QUEUED row shows the message at once, so the queue adds no toast.
          :fx (with-input-reset gw-fx opts)}))))
@@ -5741,7 +5757,11 @@
           preview-text
           (input/collapse-paste-placeholders text pastes)]
 
-      (cond (:loading? source-db) (enqueue-message-result db workspace-id text opts)
+      (cond (or (:loading? source-db)
+                (and (:queue-edit-position source-db)
+                     (nil? (:input-history-index source-db))
+                     (some :turn-id (:pending-sends source-db))))
+            (enqueue-message-result db workspace-id text opts)
             (nil? (:session source-db)) {:db db}
             :else
             (let [workspace
@@ -5788,6 +5808,7 @@
                                    (assoc (pending-assistant-for text)
                                      :client-turn-id client-turn-id))
                            (remember-input full-text)
+                           (cond-> (not (:is-bare opts)) (dissoc :queue-edit-position))
                            ;; Sending re-pins to the bottom: one atomic FOLLOW
                            ;; reset replaces the whole `:scroll` value, so no
                            ;; in-flight animation target can dangle and flash the
@@ -6276,7 +6297,7 @@
     entries))
 
 (defn- restore-entries-to-input
-  "Append queued submissions `entries` (oldest first) to tab `w`'s composer.
+  "Append queued submissions `entries` in queue order to tab `w`'s composer.
 
    A DRAFT, never a send: text, paste registries and staged attachment ownership
    return together. Stable content ids deduplicate files while preserving order."
@@ -6289,7 +6310,7 @@
             texts (into (if (str/blank? cur-text) [] [cur-text]) (:texts images))
             combined (str/join "\n\n" (remove str/blank? texts))
             merged-pastes (reduce merge (or (:pastes w) {}) (map :pastes entries))
-            merged-counter (apply max 0 (:paste-counter w 0) (map #(:paste-counter % 0) entries))
+            merged-counter (apply max (or (:paste-counter w) 0) (map #(or (:paste-counter %) 0) entries))
             attachments (:attachments images)]
 
         (assoc w
@@ -6301,18 +6322,48 @@
           :input-history-index nil
           :input-history-draft nil)))))
 
+(defn- apply-queue-order
+  "Order the rows named by the gateway without moving or adding other rows."
+  [tab turn-ids]
+  (let [rows (:pending-sends tab)
+        rank (zipmap turn-ids (range))
+        listed? #(contains? rank (:turn-id %))
+        ordered (sort-by (comp rank :turn-id) (filter listed? rows))
+        selected (render/queued-row-key (get rows (get-in tab [:queue-focus :index])))
+        pending (loop [rows (seq rows) ordered (seq ordered) result []]
+                  (if-let [row (first rows)]
+                    (if (listed? row)
+                      (recur (next rows) (next ordered) (conj result (first ordered)))
+                      (recur (next rows) ordered (conj result row)))
+                    result))
+        index (when selected
+                (first (keep-indexed #(when (= selected (render/queued-row-key %2)) %1) pending)))]
+    (cond-> (-> tab
+                (assoc :pending-sends pending)
+                (update :queue-order-revision (fnil inc 0)))
+      (some? index) (assoc-in [:queue-focus :index] index))))
+
+(reg-event-db :reconcile-queue-move
+              (fn [db [_ workspace-id sid revision turn-ids]]
+                (let [tab (db-for-tab db workspace-id)]
+                  (if (and (= sid (get-in tab [:session :id]))
+                           (= revision (:queue-order-revision tab)))
+                    (update-tab db workspace-id #(apply-queue-order % turn-ids))
+                    db))))
+
 (reg-event-fx
   :sync-queued-turn
   ;; Reconcile queue mirrors by gateway turn ID. Adds are idempotent, updates rewrite
-  ;; text, deletes remove rows, and live or retracted turns can never be resurrected
-  ;; by late events.
+  ;; text, moves change order, and deletes remove rows. Live or retracted turns cannot return
+  ;; on late events.
   (fn [db
        [_ workspace-id
-        {:keys [op turn-id client-id text preview-text reason deliver attachments]
+        {:keys [op turn-id client-id text preview-text reason deliver attachments queue]
          mine-hint? :mine?
          :as chunk}]]
     (let [workspace-id (or workspace-id (current-tab-id db))]
       (cond (not (and workspace-id turn-id)) {:db db}
+            (= :move op) {:db (update-tab db workspace-id #(apply-queue-order % queue))}
             (and (contains? #{:add :update} op) (submission-retracted? db workspace-id client-id))
             {:db (update-tab db
                              workspace-id
@@ -6460,6 +6511,7 @@
         (mapv pending idxs)]
 
     {:entries entries
+     :position (when-let [index (first idxs)] (inc (long index)))
      :db (update-tab db
                      tab-id
                      (fn [w]
@@ -6474,27 +6526,30 @@
                entries)}))
 
 (defn- edit-queued
-  "Put queued rows `idxs` (0-based, oldest first) of the current tab back in the composer,
+  "Put queued rows `idxs` (0-based, in queue order) of the current tab back in the composer,
    below the draft and in queue order. Notifies `missing` when no row is there."
   [db idxs missing]
-  (let [{:keys [db entries fx]} (take-queued db (current-tab-id db) idxs restore-entries-to-input)]
+  (let [{:keys [db entries fx position]}
+        (take-queued db (current-tab-id db) idxs restore-entries-to-input)]
     (if (empty? entries)
       {:db db :fx [[:notify missing :info 1500]]}
       ;; Like an ArrowUp recall: the slash overlay stays shut until the text changes.
       {:db (assoc db
              :slash-command-index 0
-             :slash-command-hidden? true)
+             :slash-command-hidden? true
+             :queue-edit-position (min (long (or (:queue-edit-position db) position))
+                                       (long position)))
        ;; `true`: the rows came back to the editor, so their images come too.
        :fx (mapv #(conj % true) fx)})))
 
-(defn- newest-index [db] (dec (count (:pending-sends (db-for-tab db (current-tab-id db))))))
+(defn- last-queued-index [db] (dec (count (:pending-sends (db-for-tab db (current-tab-id db))))))
 
-;; Put queued row `n` (1-based, oldest first; nil for the newest) back in the composer.
+;; Put queued row `n` (1-based; nil for the last row) back in the composer.
 (reg-event-fx :queue-edit-nth
               (fn [db [_ n]]
                 (edit-queued db
-                             [(if n (dec (long n)) (newest-index db))]
-                             (if (and n (not (neg? (long (newest-index db)))))
+                             [(if n (dec (long n)) (last-queued-index db))]
+                             (if (and n (not (neg? (long (last-queued-index db)))))
                                (str "No queued message " n)
                                "Nothing is queued"))))
 
@@ -6525,7 +6580,7 @@
     (if (seq picked) picked (if (get pending index) [index] []))))
 
 (reg-event-fx :queue-focus
-              ;; C-x e: the keys act on the Queued block until Esc. The newest row, next to
+              ;; C-x q e: the keys act on the Queued block until Esc. The last row, next to
               ;; the prompt, is selected first.
               (fn [db _]
                 (if (empty? (:pending-sends db))
@@ -6544,6 +6599,20 @@
                     (and (:queue-focus db) (pos? n))
                     (update-in [:queue-focus :index]
                                #(max 0 (min (dec n) (+ (long (or % 0)) (long delta)))))))))
+
+(reg-event-fx :queue-focus-reorder
+              (fn [db [_ delta]]
+                (let [rows (vec (:pending-sends db))
+                      tid (:turn-id (get rows (get-in db [:queue-focus :index])))
+                      order (into [] (keep :turn-id) rows)
+                      index (first (keep-indexed #(when (= tid %2) %1) order))
+                      target (when index (+ (long index) (long delta)))
+                      sid (get-in db [:session :id])]
+                  (if (and sid tid target (< -1 (long target) (count order)))
+                    {:db (apply-queue-order db (assoc order index (get order target) target tid))
+                     :fx [[:gateway-move-queued sid tid (inc (long target)) (current-tab-id db) order
+                           (inc (long (or (:queue-order-revision db) 0)))]]}
+                    {:db db}))))
 
 (reg-event-db :queue-focus-select
               (fn [db [_ n]]
@@ -7284,7 +7353,8 @@
   "Read one tab's gateway mirrors before a repair request."
   [db tab-id]
   (select-keys (db-for-tab db tab-id) [:live-views :app-views :pane-close-revision
-                                         :pending-sends :queue-paused :queue-delete-revision]))
+                                         :pending-sends :queue-paused :queue-delete-revision
+                                         :queue-order-revision]))
 
 (defn- repair-live-panes
   [tab before views]
@@ -7354,7 +7424,8 @@
                   (update-tab db tab-id
                               (fn [tab]
                                 (cond-> (repair-live-panes tab before views)
-                                  (= (:queue-delete-revision before) (:queue-delete-revision tab))
+                                  (and (= (:queue-delete-revision before) (:queue-delete-revision tab))
+                                       (= (:queue-order-revision before) (:queue-order-revision tab)))
                                   (repair-queue tab-id before queue))))
                   db)))
 
@@ -8303,6 +8374,27 @@
                         (catch Throwable t (= 404 (:http-status (ex-data t)))))]
       (when-not deleted? (try (vis/gateway-cancel-turn! sid tid) (catch Throwable _ nil))))))
 
+(defn- move-queued-on-gateway!
+  "Set the queue position. If the gateway refuses it, read the current order."
+  [sid tid position workspace-id previous-order previous-revision]
+  (try (vis/gateway-move-queued-turn! sid tid position)
+       (catch Throwable t
+         (let [revision (:queue-order-revision (db-for-tab @app-db workspace-id))
+               order (try (some->> (get (vis/queued-turns sid) "turns")
+                                   (mapv #(get % "turn_id")))
+                          (catch Throwable _ nil))]
+           (if order
+             (dispatch [:reconcile-queue-move workspace-id sid revision order])
+             (dispatch [:reconcile-queue-move workspace-id sid previous-revision previous-order]))
+           (try (vis/notify! (str "Could not move the queued message: " (ex-message t))
+                             :level :warn :ttl-ms 3000)
+                (catch Throwable _ nil))))))
+
+(reg-fx :gateway-move-queued
+        (fn [sid tid position workspace-id previous-order revision]
+          (gateway-queue-io!
+            (fn [] (move-queued-on-gateway! sid tid position workspace-id previous-order revision)))))
+
 (reg-fx
   :gateway-enqueue
   ;; Register a busy-time submission as a REAL gateway queued turn (the ONE queue
@@ -8407,15 +8499,24 @@
                       ;; the gateway record instead, so this ack and the `turn.queued`
                       ;; broadcast racing it obey the SAME single rule. Enforcing it here
                       ;; as well would still leave the broadcast free to resurrect the row.
-                      (dispatch [:sync-queued-turn workspace-id
-                                 {:op :add
-                                  :turn-id tid
-                                  :client-id client-id
-                                  :text (or (get turn "request") agent-text)
-                                  :preview-text (or (get turn "request_preview")
-                                                    display-text
-                                                    (get turn "request")
-                                                    agent-text)}])
+                      (do
+                        (dispatch [:sync-queued-turn workspace-id
+                                   {:op :add
+                                    :turn-id tid
+                                    :client-id client-id
+                                    :text (or (get turn "request") agent-text)
+                                    :preview-text (or (get turn "request_preview")
+                                                      display-text
+                                                      (get turn "request")
+                                                      agent-text)}])
+                        (when-let [position (:queue-position entry)]
+                          (let [tab (db-for-tab @app-db workspace-id)
+                                order (into [] (keep :turn-id) (:pending-sends tab))]
+                            (when (and (= sid (get-in tab [:session :id]))
+                                       (some #{tid} order))
+                              (move-queued-on-gateway! sid tid position workspace-id
+                                                       (conj (filterv #(not= tid %) order) tid)
+                                                       (:queue-order-revision tab))))))
                       ;; Accepted but already RUNNING (the session went idle
                       ;; inside the round-trip): there is no queue row to keep.
                       ;; Drop the optimistic row through the ONE writer — the

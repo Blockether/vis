@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [charred.api :as json]
             [com.blockether.vis.contract.activity :as activity]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.content :as content]
@@ -923,6 +924,16 @@
                (expect false)
                (catch clojure.lang.ExceptionInfo e (expect (identical? disconnect e))))))))
 
+(defdescribe resume-queue-order-test
+  (it "preserves the gateway order when opening a session"
+      (with-redefs [chat/resolve-resume-id (constantly "s1")
+                    chat/apply-open-tools! (constantly nil)
+                    vis/gateway-soul (constantly {"status" "idle"})
+                    vis/gateway-list-turns (constantly [{"turn_id" "q2" "status" "queued" "queued_at" 2}
+                                                       {"turn_id" "q1" "status" "queued" "queued_at" 1}])
+                    chat/history-page (constantly {:messages []})]
+        (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns (chat/resume-session "s1"))))))))
+
 (defdescribe
   queue-sync-event-chunk-test
   ;; Queue lifecycle events (from ANY sibling channel) project to :queue-sync
@@ -938,6 +949,11 @@
           (= {:phase :queue-sync :op :add :turn-id "q1" :text "hi" :client-id "cid-1"}
              (g->c
                {"type" "turn.queued" "turn_id" "q1" "request" "hi" "idempotency_key" "cid-1"}))))
+    (it "turn.queued.moved carries the new order"
+        (let [payload {"turn_id" "q2" "queue" ["q2" "q1"]}]
+          (expect (document/valid-json? "gateway" "turn_queued_moved_payload" payload))
+          (expect (= {:phase :queue-sync :op :move :turn-id "q2" :queue ["q2" "q1"]}
+                     (g->c (assoc payload "type" "turn.queued.moved"))))))
     (it "turn.queued.updated projects to :update"
         (expect (= {:phase :queue-sync :op :update :turn-id "q1" :text "hi2"}
                    (g->c {"type" "turn.queued.updated" "turn_id" "q1" "request" "hi2"}))))

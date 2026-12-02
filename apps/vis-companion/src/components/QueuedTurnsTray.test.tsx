@@ -44,6 +44,7 @@ describe('queued turns tray', () => {
       <QueuedTurnsTray
         client={gateway()}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[{ ...queued[0], request: preview, preview }]}
         paused={null}
@@ -61,6 +62,7 @@ describe('queued turns tray', () => {
       <QueuedTurnsTray
         client={gateway()}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[
           { ...queued[0], request: '', preview: '' },
@@ -87,6 +89,7 @@ describe('queued turns tray', () => {
         queued={queued}
         paused={null}
         running={false}
+        onMove={() => {}}
         onEdit={onEdit}
         onError={onError}
       />,
@@ -94,7 +97,7 @@ describe('queued turns tray', () => {
 
     const pencil = screen.getByRole('button', { name: 'Edit queued message 1' });
     fireEvent.click(pencil);
-    expect(onEdit).toHaveBeenCalledWith(queued[0]);
+    expect(onEdit).toHaveBeenCalledWith(queued[0], 1);
     expect(pencil).toBeDisabled();
     await waitFor(() => expect(onError).toHaveBeenCalledWith('queue changed first'));
     expect(pencil).toBeEnabled();
@@ -111,6 +114,7 @@ describe('queued turns tray', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={queued}
         paused={{ held: 2, reason: 'turn_failed' }}
@@ -137,6 +141,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[queued[0], second]}
         paused={null}
@@ -166,6 +171,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[queued[0], { ...second, deliver: 'next_iteration' }]}
         paused={null}
@@ -189,6 +195,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[queued[0], second]}
         paused={null}
@@ -207,6 +214,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[
           { ...queued[0], deliver: 'next_iteration' },
@@ -226,6 +234,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[queued[0], second]}
         paused={null}
@@ -240,6 +249,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[
           { ...second, turnId: 'cmd-1', request: '/compact', preview: '/compact' },
@@ -257,6 +267,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={client}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[{ ...second, turnId: 'cmd-1', request: '/compact', preview: '/compact' }, second]}
         paused={null}
@@ -281,6 +292,7 @@ describe('send now', () => {
       <QueuedTurnsTray
         client={gateway()}
         sid="session-1"
+        onMove={() => {}}
         onEdit={noEdit}
         queued={[queued[0]]}
         paused={null}

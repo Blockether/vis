@@ -291,7 +291,8 @@
 
 (defn- update-queued-turn-handler
   "PATCH /sessions/:sid/turns/:tid — change a queued turn's text (`request`), its
-   delivery mode (`deliver`: `turn_end` or `next_iteration`), or both."
+   delivery mode (`deliver`: `turn_end` or `next_iteration`), its 1-based place in
+   the queue (`queue_position`), or more than one."
   [request]
   (let [sid
         (http/path-sid request)
@@ -308,7 +309,10 @@
           (assoc :request (get body "request"))
 
           (contains? body "deliver")
-          (assoc :deliver (get body "deliver")))
+          (assoc :deliver (get body "deliver"))
+
+          (contains? body "queue_position")
+          (assoc :queue-position (get body "queue_position")))
 
         result
         (if sid (state/update-queued-turn! sid tid changes) {:error :turn-not-found})]

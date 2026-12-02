@@ -119,9 +119,9 @@
 
         (expect (= (live-frame block width) (activity-frame block width)))))
   (it
-    "puts counts beside a bar of at least 12 cells and below shorter bars"
-    (doseq [[width shares] [[39 [36 1 2]] [40 [10 1 1]] [60 [30 1 1]] [80 [49 1 2]] [120 [86 2 4]]
-                            [200 [160 4 8]]]]
+    "puts the counts under a bar that fills the width, as the web does"
+    (doseq [[width shares] [[39 [36 1 2]] [40 [37 1 2]] [60 [56 1 3]] [80 [74 2 4]] [120 [112 3 5]]
+                            [200 [186 5 9]]]]
       (let [[row counts :as rows] (live-frame tally width)
             bar (vec (take-while #(= "━" (:ch %)) row))
             show (fn [cells]
@@ -135,18 +135,17 @@
                    (mapv (fn [xs]
                            [(count xs) (:fg (first xs))])
                          (partition-by :fg bar))))
-        (if (= width 39)
-          (expect (= "42 / 44  41 passed  1 failed" (show counts)))
-          (do (expect (= 1 (count rows)))
-              (expect (= "41 passed  1 failed  42/44" (show (drop (count bar) row))))))
+        (expect (= width (count bar)))
+        (expect (= 2 (count rows)))
+        (expect (= "42 / 44  41 passed  1 failed" (show counts)))
         (expect (= rows
                    (live-frame (update tally :segments conj {:label "skipped" :count 0 :tone :idle})
                                width)))
-        (let [[zero] (live-frame (assoc (dissoc tally :total)
+        (let [[_ zero] (live-frame (assoc (dissoc tally :total)
                                    :segments [{:label "passed" :count 0 :tone :ok}
                                               {:label "failed" :count 0 :tone :error}])
                                  width)]
-          (expect (= "0 passed" (show (drop-while #(= "━" (:ch %)) zero)))))
+          (expect (= "0 passed" (show zero))))
         (let [[bar] (live-frame (dissoc (assoc-in tally [:segments 0 :count] 100000) :total) width)]
           (expect (= 1
                      (count (filter #(and (= "━" (:ch %))
@@ -326,12 +325,13 @@
             continuation (row-containing frame ":ready")
             actual (row-containing frame "actual")
             source (row-containing frame "41 │")
+            trail (some->> section (.indexOf ^java.util.List frame) dec (nth frame))
             bar (row-containing frame "━━━")
             step (row-containing frame "◉ Run")
             badge (row-containing frame "needs postgres ×2")]
 
         (expect (nil? error))
-        (expect (every? some? [section expected continuation actual source bar step badge]))
+        (expect (every? some? [section trail expected continuation actual source bar step badge]))
         (let [at (first (keep-indexed (fn [y row]
                                         (when (str/includes? (glyphs row) "Build native") y))
                                       frame))]
@@ -344,31 +344,33 @@
           (expect (= " " (:ch (first row)) (:ch (last row))))
           (expect (= (rgb t/terminal-bg) (:bg (first row)) (:bg (last row)))))
         (doseq [[row start bg]
-                [[expected 14 (tint t/status-ok)] [continuation 14 (tint t/status-ok)]
-                 [actual 14 (tint t/footer-error-fg)] [source 5 (tint t/footer-error-fg)]]]
+                [[expected 10 (tint t/status-ok)] [continuation 10 (tint t/status-ok)]
+                 [actual 10 (tint t/footer-error-fg)] [source 1 (tint t/footer-error-fg)]]]
           (expect (= (set (range start end))
                      (into #{}
                            (keep-indexed (fn [x cell]
                                            (when (= bg (:bg cell)) x)))
                            row))))
-        (let [bar-end (if (= width 40) end (- end 28))]
-          (expect (= (set (range 1 bar-end))
-                     (into #{}
-                           (keep-indexed (fn [x cell]
-                                           (when (= "━" (:ch cell)) x)))
-                           bar)))
-          (expect (= (= width 40) (not (str/includes? (glyphs bar) "42/44")))))
-        (doseq [[row start glyph] [[bar 1 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "4"]]]
+        (expect (= (set (range 1 end))
+                   (into #{}
+                         (keep-indexed (fn [x cell]
+                                         (when (= "━" (:ch cell)) x)))
+                         bar)))
+        ;; A rich row is one card: its body and sections keep the headline's left edge.
+        (doseq [[row start glyph] [[bar 1 "━"] [step 1 "◉"] [badge 2 "n"] [source 1 "4"]
+                                   [trail 1 nil] [section 1 nil]]]
           (expect (every? #(= " " (:ch %)) (take start row)))
-          (expect (= glyph (:ch (nth row start)))))
+          (expect (if glyph (= glyph (:ch (nth row start))) (not= " " (:ch (nth row start))))))
         (let [x (str/index-of (glyphs section) "committed files")]
           (expect (not-any? :bold (subvec section x (+ x 15)))))
-        (if (< width 80)
-          (expect (not (str/includes? (glyphs section) "runtime ›")))
-          (let [x (str/index-of (glyphs section) "runtime › run-turn! ›")]
-            (expect (str/ends-with? (str/trimr (glyphs section)) "runtime_test.clj:103"))
-            (expect (some? x))
-            (expect (every? #(= (rgb t/dialog-hint) (:fg %)) (subvec section x (+ x 20)))))))))
+        (when (>= width 60)
+          (expect (str/ends-with? (str/trimr (glyphs trail)) "runtime_test.clj:103")))
+        (expect (every? #(= (rgb t/dialog-hint) (:fg %)) (subvec trail 1 4)))
+        (let [y (.indexOf ^java.util.List frame trail)]
+          (expect (= (set (range 1 end))
+                     (into #{}
+                           (keep-indexed (fn [x cell] (when (= "─" (:ch cell)) x)))
+                           (nth frame (dec y)))))))))
   (it "keeps the first tally under the headline of a closed row"
       (let [row
             (-> test-receipt

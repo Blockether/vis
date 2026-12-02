@@ -1715,6 +1715,27 @@ export interface QueueDelta {
   row: QueuedTurn | null;
 }
 
+export interface QueueOrderDelta {
+  at: number;
+  order: readonly string[];
+}
+
+/** Put known rows in gateway order. Keep any later arrivals at the end. */
+export function reorderQueuedTurns(rows: QueuedTurn[], order: readonly string[]): QueuedTurn[] {
+  const remaining = new Map(rows.map((row) => [row.turnId, row]));
+  const ordered: QueuedTurn[] = [];
+  for (const id of order) {
+    const row = remaining.get(id);
+    if (!row) continue;
+    ordered.push(row);
+    remaining.delete(id);
+  }
+  ordered.push(...remaining.values());
+  return ordered.length === rows.length && ordered.every((row, index) => row === rows[index])
+    ? rows
+    : ordered;
+}
+
 /**
  * Fold a `?status=queued` re-read into the deltas that arrived while it was in
  * flight.
@@ -1732,7 +1753,8 @@ export interface QueueDelta {
  * delta NEWER than it wins over the read: a newer row replaces the read's copy in
  * place (an edit, or a `→` mark or unmark), and a newer removal drops it. `forget`
  * names the ids whose removal the read has just written back into the cache, to be
- * dropped there too.
+ * dropped there too. The newest move applies to the merged rows if it came
+ * during the read.
  *
  * `deltas` is the caller's live journal and is pruned in place.
  */
@@ -1740,6 +1762,7 @@ export function mergeQueueBacklog(
   rows: QueuedTurn[],
   deltas: Map<string, QueueDelta>,
   readStartedAt: number,
+  move?: QueueOrderDelta | null,
 ): { rows: QueuedTurn[]; forget: string[] } {
   const byId = new Map(rows.map((row) => [row.turnId, row]));
   const appended: QueuedTurn[] = [];
@@ -1761,8 +1784,9 @@ export function mergeQueueBacklog(
     const current = byId.get(row.turnId);
     return current ? [current] : [];
   });
+  const merged = [...kept, ...appended];
   return {
-    rows: [...kept, ...appended],
+    rows: move && move.at >= readStartedAt ? reorderQueuedTurns(merged, move.order) : merged,
     forget,
   };
 }
@@ -4447,6 +4471,15 @@ export class GatewayClient {
     if (next.length !== rows.length) writeSnapshot(key, next);
   }
 
+  /** Apply the live queue order to the snapshot used when the session opens again. */
+  noteQueuedTurnOrder(sid: string, order: readonly string[]): void {
+    const key = this.snapshotKey('queued', sid);
+    const rows = readSnapshot<QueuedTurn[]>(key);
+    if (!rows) return;
+    const next = reorderQueuedTurns(rows, order);
+    if (next !== rows) writeSnapshot(key, next);
+  }
+
   /** Drop every snapshot of one session — it is gone or is being replaced. */
   forgetSession(sid: string): void {
     this.forgetProjectHeads(sid, this.cachedSession(sid)?.workspace?.root);
@@ -6416,6 +6449,15 @@ export class GatewayClient {
     );
   }
 
+  /** Move a queued turn to a 1-based place in the session queue. */
+  moveQueuedTurn(sid: string, tid: string, queuePosition: number): Promise<unknown> {
+    return this.request(
+      'PATCH',
+      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}`,
+      { queue_position: queuePosition },
+    );
+  }
+
   /**
    * `→` on one queued row: `next_iteration` delivers it into the running turn at
    * its next step, `turn_end` keeps it for the turn end. The gateway mirrors the
@@ -6458,7 +6500,6 @@ export class GatewayClient {
         (turn): turn is Record<string, unknown> =>
           turn !== null && typeof turn === 'object' && !Array.isArray(turn),
       )
-      .sort((a, b) => Number(a.queued_at ?? 0) - Number(b.queued_at ?? 0))
       .map(queuedTurnFromWire)
       .filter((row) => row.turnId !== '');
     const rows = reconcileRows(this.cachedQueuedTurns(sid), fetched);

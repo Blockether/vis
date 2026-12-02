@@ -3442,6 +3442,7 @@
 
                    (expect (= "queued msg" (input/input->text (:input result))))
                    (expect (= ["first"] (mapv :text (:pending-sends result))))
+                   (expect (= 2 (:queue-edit-position result)))
                    (expect (= {1 {:id 1 :content "p"}} (:pastes result)))
                    (expect (= 1 (:paste-counter result)))))
              (it "ArrowUp with a non-empty box browses input-history, leaving the queue intact"
@@ -4014,6 +4015,52 @@
                   "A missing row number keeps the selection")
           (expect (= :notify (ffirst (:fx (run (assoc db :pending-sends []) [:queue-focus])))))
           (expect (nil? (:queue-focus (:db (run focused [:queue-blur]))))))
+      (it "moves the selected row and follows it when another client moves the queue"
+          (let [{moved :db fx :fx} (run focused [:queue-focus-reorder -1])
+                down (:db (run moved [:queue-focus-reorder 1]))
+                mirrored (:db (run moved [:sync-queued-turn :main
+                                          {:op :move :turn-id "t-1" :queue ["t-3" "t-2" "t-1"]}]))]
+            (expect (= ["t-1" "t-3" "t-2"] (mapv :turn-id (:pending-sends moved))))
+            (expect (= 1 (get-in moved [:queue-focus :index])))
+            (expect (= ["t-1" "t-2" "t-3"] (mapv :turn-id (:pending-sends down))))
+            (expect (= [:gateway-move-queued "c1" "t-3" 2 :main] (subvec (first fx) 0 5)))
+            (expect (= ["t-3" "t-2" "t-1"] (mapv :turn-id (:pending-sends mirrored))))
+            (expect (= 0 (get-in mirrored [:queue-focus :index])))))
+      (it "puts an edited middle row back in place when the draft is queued"
+          (let [selected (:db (run focused [:queue-focus-select 2]))
+                edited (:db (run selected [:queue-focus-edit]))
+                {queued :db fx :fx} (run edited [:enqueue-message "Changed" :main])
+                reset-db (:db (run edited [:reset-input]))
+                fresh (:db (run reset-db [:enqueue-message "New" :main]))]
+            (expect (= ["first" "Changed" "third"] (mapv :text (:pending-sends queued))))
+            (expect (= 2 (get-in fx [0 3 :queue-position])))
+            (expect (= ["first" "third" "New"] (mapv :text (:pending-sends fresh))))))
+      (it "does not move the selected row before the gateway accepts it"
+          (let [unacked (assoc-in focused [:pending-sends 2] {:text "waiting" :client-id "cid"})
+                {result :db fx :fx} (run unacked [:queue-focus-reorder -1])]
+            (expect (= unacked result))
+            (expect (empty? fx))))
+      (it "moves the edited turn on the gateway after its queued acknowledgement"
+          (let [edited (:db (run db [:queue-edit-nth 2]))
+                {queued :db [enqueue] :fx} (run edited [:send-message "Changed" :main])
+                moves (atom [])]
+            (reset! state/app-db queued)
+            (with-redefs [vis/gateway-submit-turn! (fn [_ _]
+                                                      {:turn {"turn_id" "new" "status" "queued"}})
+                          vis/gateway-move-queued-turn! (fn [& args] (swap! moves conj args))]
+              (await-enqueue! (apply (get @@#'state/fx-registry :gateway-enqueue) (rest enqueue)))
+              (expect (= [["c1" "new" 2]] @moves))
+              (expect (= ["t-1" "new" "t-3"] (mapv :turn-id (:pending-sends @state/app-db)))))))
+      (it "restores the gateway order if a move fails"
+          (let [{moved :db [effect] :fx} (run focused [:queue-focus-reorder -1])]
+            (reset! state/app-db moved)
+            (with-redefs [vis/gateway-move-queued-turn! (fn [& _] (throw (ex-info "No move" {})))
+                          vis/queued-turns (constantly {"turns" [{"turn_id" "t-1"} {"turn_id" "t-2"}
+                                                               {"turn_id" "t-3"}]})
+                          vis/notify! (constantly nil)]
+              (await-enqueue! (apply (get @@#'state/fx-registry :gateway-move-queued) (rest effect)))
+              (expect (= ["t-1" "t-2" "t-3"] (mapv :turn-id (:pending-sends @state/app-db))))
+              (expect (= 2 (get-in @state/app-db [:queue-focus :index]))))))
       (it "merges the marked rows into the draft, oldest first, and ends the focus"
           (let [marked
                 (-> focused
@@ -4030,6 +4077,7 @@
             (expect (= #{"t-1" "t-3"} (get-in marked [:queue-focus :marked])))
             (expect (= "draft\n\nfirst\n\nthird" (input/input->text (:input db))))
             (expect (= ["second"] (mapv :text (:pending-sends db))))
+            (expect (= 1 (:queue-edit-position db)))
             (expect (nil? (:queue-focus db)))
             (expect (= ["t-1" "t-3"] (mapv #(nth % 2) fx)))))
       (it "removes the selected row, and u queues it again with a new client id"

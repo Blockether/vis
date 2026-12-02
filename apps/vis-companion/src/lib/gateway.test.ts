@@ -53,6 +53,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('GatewayClient queue order', () => {
+  it('sends the one-based queue position in a PATCH', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ turn_id: 'turn-2' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const firstPlace = gatewaySchema.$defs.turn_queue_edit.properties.queue_position.minimum;
+    await new GatewayClient(conn).moveQueuedTurn('session/1', 'turn/2', firstPlace);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${conn.url}/v1/sessions/session%2F1/turns/turn%2F2`,
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ queue_position: 1 });
+  });
+
+  it('keeps gateway order in both queue snapshot routes', async () => {
+    const rows = [{ turn_id: 'turn-2', queued_at: 20 }, { turn_id: 'turn-1', queued_at: 10 }];
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ turns: rows })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 's1', queued_turns: rows }))));
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    expect((await client.queuedTurns('s1')).turns.map((row) => row.turnId)).toEqual(['turn-2', 'turn-1']);
+    await client.session('s1', undefined, true);
+    expect(client.cachedQueuedTurns('s1')?.map((row) => row.turnId)).toEqual(['turn-2', 'turn-1']);
+  });
+});
+
 describe('GatewayClient turn submission', () => {
   // The list behind an open session reads its new order when a message is accepted.
   it('tells every listener about each accepted message, from any client', async () => {

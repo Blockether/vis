@@ -1113,8 +1113,9 @@
 
 (defn queue-focus-event
   "The event of `key` while C-x q e focuses the queue, or nil for a key that ends the focus
-   and goes on, C-g included. Arrows and 1-9 select, Space marks, Enter edits, `s` and `l`
-   send now or later, Delete removes, `u` brings removed rows back and Esc ends the focus."
+   and goes on, C-g included. Arrows and 1-9 select, K and J move the selected row, Space
+   marks, Enter edits, `s` and `l` send now or later, Delete removes, `u` brings removed rows
+   back and Esc ends the focus."
   [^KeyStroke key]
   (let [ktype
         (.getKeyType key)
@@ -1130,6 +1131,8 @@
           (= KeyType/Escape ktype) [:queue-blur]
           (nil? c) nil
           (keymap/queue-row-index c) [:queue-focus-select (keymap/queue-row-index c)]
+          (= \K (char c)) [:queue-focus-reorder -1]
+          (= \J (char c)) [:queue-focus-reorder 1]
           (= \space (char c)) [:queue-focus-mark]
           (= \s (char c)) [:queue-focus-deliver gateway-contract/queued-turn-deliver-next-iteration]
           (= \l (char c)) [:queue-focus-deliver gateway-contract/default-queued-turn-deliver]

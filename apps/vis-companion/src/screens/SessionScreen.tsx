@@ -139,7 +139,9 @@ import {
   mergeQueueBacklog,
   onSettingChange,
   queuedTurnFromWire,
+  reorderQueuedTurns,
   type QueueDelta,
+  type QueueOrderDelta,
 } from '../lib/gateway';
 import { noticeOf } from '../lib/notification';
 import { useNotices } from '../lib/use-notices';
@@ -1015,6 +1017,7 @@ export function SessionScreen({
   ]);
   const attachmentsRef = useRef(attachments);
   const imageCounterRef = useRef(peekDraftMessage(draftMessageId).imageCounter ?? 0);
+  const draftQueuePositionRef = useRef(peekDraftMessage(draftMessageId).queuePosition);
   // This snapshot drives suggestions, not the native editor. Typing updates it
   // at transition priority so the screen cannot block the next keyboard event.
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
@@ -1109,6 +1112,10 @@ export function SessionScreen({
   // Queue reads can race newer live removals. Accept a row only when its last live
   // delta predates the read that returned it.
   const queueDeltasRef = useRef(new Map<string, QueueDelta>());
+  const queueOrderRef = useRef<QueueOrderDelta | null>(null);
+  // Preview a move without changing the order used to recover from a refusal.
+  const [queueMove, setQueueMove] = useState<{ order: string[]; preview: boolean } | null>(null);
+  const visibleQueue = queueMove?.preview ? reorderQueuedTurns(queued, queueMove.order) : queued;
   const noteQueueDelta = useCallback(
     (tid: string, row: QueuedTurn | null) => {
       if (!tid) return;
@@ -1117,11 +1124,21 @@ export function SessionScreen({
     },
     [client, sid],
   );
+  const noteQueueOrder = useCallback(
+    (order: readonly string[]) => {
+      queueOrderRef.current = { at: Date.now(), order };
+      client.noteQueuedTurnOrder(sid, order);
+      setQueued((current) => reorderQueuedTurns(current, order));
+    },
+    [client, sid],
+  );
   const acceptQueueBacklog = useCallback(
     (rows: QueuedTurn[], readStartedAt: number) => {
-      const merged = mergeQueueBacklog(rows, queueDeltasRef.current, readStartedAt);
+      const move = queueOrderRef.current;
+      const merged = mergeQueueBacklog(rows, queueDeltasRef.current, readStartedAt, move);
       // The read has just rewritten the snapshot with the stale rows in it.
       for (const tid of merged.forget) client.forgetQueuedTurn(sid, tid);
+      if (move && move.at >= readStartedAt) client.noteQueuedTurnOrder(sid, move.order);
       setQueued(merged.rows);
     },
     [client, sid],
@@ -1484,6 +1501,7 @@ export function SessionScreen({
     turnId: string | undefined,
     request: string,
     images: PendingAttachment[] = [],
+    edit?: { position: number; stored: boolean },
   ) => {
     if (!turnId) return;
     const done = restoredQueueRef.current;
@@ -1507,7 +1525,27 @@ export function SessionScreen({
       (images.length
         ? images
         : (client.cachedSentAttachments(sid, turnId) ?? []).filter(hasAttachmentBytes).map(pendingFromGateway));
-    if (text || attachments.length) restoreComposerImages(text, attachments);
+    if (edit?.stored) {
+      const draft = peekDraftMessage(draftMessageId);
+      const restored = restoreImageReferences(draft.text, draft.attachments, text, attachments, draft.imageCounter ?? 0);
+      const pastes = new Map(draft.pastes.map((paste) => [paste.id, paste]));
+      for (const [id, paste] of authored?.pastes ?? []) if (!pastes.has(id)) pastes.set(id, paste);
+      writeDraftMessage(draftMessageId, {
+        text: [draft.text.trimEnd(), restored.text].filter(Boolean).join('\n\n'),
+        attachments: restored.attachments,
+        counter: Math.max(draft.counter, ...pastes.keys()),
+        imageCounter: restored.counter,
+        pastes: pastes.values(),
+        queuePosition: Math.min(draft.queuePosition ?? edit.position, edit.position),
+      });
+      return;
+    }
+    if (text || attachments.length) {
+      if (edit) {
+        draftQueuePositionRef.current = Math.min(draftQueuePositionRef.current ?? edit.position, edit.position);
+      }
+      restoreComposerImages(text, attachments);
+    }
     if (authored?.pastes.size) {
       setPastes((current) => {
         const next = new Map(current);
@@ -1515,23 +1553,54 @@ export function SessionScreen({
         return next;
       });
     }
-  }, [client, sid, restoreComposerImages]);
+  }, [client, sid, draftMessageId, restoreComposerImages]);
   // The pencil on a queued row: the row leaves the queue and comes back into the
   // composer whole, so the person can change it or add a picture and send it again.
   // The gateway holds the bytes of a row that another device queued. Nothing leaves
   // the queue before they arrive, and nothing enters the composer before it leaves.
   const editQueued = useCallback(
-    async (item: QueuedTurn) => {
+    async (item: QueuedTurn, position: number) => {
+      const visit = intakeGenerationRef.current;
       const images =
         authoredQueueRef.current.has(item.turnId) || !item.attachments.length
           ? []
           : (await client.fetchTurnAttachments(sid, item.turnId)).filter(hasAttachmentBytes).map(pendingFromGateway);
+      if (visit !== intakeGenerationRef.current) return;
       await client.deleteQueuedTurn(sid, item.turnId);
-      restoreCancelledQueued(item.turnId, item.request, images);
+      if (visit !== intakeGenerationRef.current) {
+        // The row is gone. Save it to its own draft, not to the composer now open.
+        client.forgetQueuedTurn(sid, item.turnId);
+        await readDraftMessage(draftMessageId);
+        restoreCancelledQueued(item.turnId, item.request, images, { position, stored: true });
+        return;
+      }
+      noteQueueDelta(item.turnId, null);
+      setQueued((current) => current.filter((row) => row.turnId !== item.turnId));
+      restoreCancelledQueued(item.turnId, item.request, images, { position, stored: false });
       requestAnimationFrame(() => composerRef.current?.focus());
     },
-    [client, sid, restoreCancelledQueued],
+    [client, sid, draftMessageId, noteQueueDelta, restoreCancelledQueued],
   );
+  const moveQueued = (item: QueuedTurn, position: number) => {
+    if (queueMove) return;
+    const visit = intakeGenerationRef.current;
+    const previous = queueOrderRef.current;
+    const order = queued.filter((row) => row.turnId !== item.turnId).map((row) => row.turnId);
+    order.splice(position - 1, 0, item.turnId);
+    setQueueMove({ order, preview: true });
+    void client.moveQueuedTurn(sid, item.turnId, position)
+      .then(() => {
+        if (visit === intakeGenerationRef.current && queueOrderRef.current === previous) {
+          noteQueueOrder(order);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (visit === intakeGenerationRef.current) setError((cause as Error).message);
+      })
+      .finally(() => {
+        if (visit === intakeGenerationRef.current) setQueueMove(null);
+      });
+  };
   // The bytes are kept on the CLIENT, not in this screen: leaving the session
   // unmounts `SessionScreen`, and a running turn whose images lived only in screen
   // state came back text-only until the persisted row landed on top.
@@ -1615,7 +1684,10 @@ export function SessionScreen({
     setCancelledTurnSnapshots(cancelledTurnSeed(client, sid));
     settlingTurnRef.current = null;
     setSettlingTurn(null);
+    queueDeltasRef.current.clear();
+    queueOrderRef.current = null;
     setQueued(client.cachedQueuedTurns(sid) ?? []);
+    setQueueMove(null);
     setQueuePaused(null);
     runningTurnRef.current = seed?.turn ?? null;
     const seededTurn = seed?.turn;
@@ -1630,6 +1702,7 @@ export function SessionScreen({
     setEditingPaste(null);
     pasteCounterRef.current = 0;
     imageCounterRef.current = peekDraftMessage(draftMessageId).imageCounter ?? 0;
+    draftQueuePositionRef.current = peekDraftMessage(draftMessageId).queuePosition;
     // The composer belongs to ONE session. Everything else here is reset per sid;
     // leaving the prompt behind meant the text typed for the previous session
     // stayed in the box, got re-recorded under THIS session's draft-message key,
@@ -3376,6 +3449,13 @@ export function SessionScreen({
             );
             break;
           }
+          case 'turn.queued.moved': {
+            if (!Array.isArray(event.queue)) break;
+            const order = event.queue.filter((id) => typeof id === 'string');
+            noteQueueOrder(order);
+            setQueueMove((current) => current ? { ...current, preview: false } : current);
+            break;
+          }
           case 'turn.queued.deleted':
             noteQueueDelta(tid, null);
             setQueued((current) => current.filter((item) => item.turnId !== tid));
@@ -3676,6 +3756,7 @@ export function SessionScreen({
     subscriptions,
     onBack,
     noteQueueDelta,
+    noteQueueOrder,
     restoreCancelledQueued,
     handOverSettledRow,
   ]);
@@ -4030,6 +4111,9 @@ export function SessionScreen({
     void readDraftMessage(draftMessageId).then((message) => {
       if (cancelled) return;
       if (message.text || message.attachments.length > 0) {
+        if (!composerRef.current?.value && !attachmentsRef.current.length) {
+          draftQueuePositionRef.current = draftQueuePositionRef.current ?? message.queuePosition;
+        }
         setPrompt((current) => current || message.text);
         setPastes((current) =>
           current.size ? current : new Map(message.pastes.map((paste) => [paste.id, paste])),
@@ -4052,6 +4136,7 @@ export function SessionScreen({
   // debounced by the store; leaving/backgrounding must not save an older snapshot.
   const recordComposerDraft = useCallback(
     (text: string) => {
+      if (!text.trim() && !attachmentsRef.current.length) draftQueuePositionRef.current = undefined;
       if (!draftMessageReadyRef.current) return;
       writeDraftMessage(draftMessageId, {
         text,
@@ -4059,6 +4144,7 @@ export function SessionScreen({
         attachments: attachmentsRef.current,
         imageCounter: imageCounterRef.current,
         counter: pasteCounterRef.current,
+        queuePosition: draftQueuePositionRef.current,
       });
     },
     [draftMessageId, pastes, attachments],
@@ -4606,6 +4692,25 @@ export function SessionScreen({
       return;
     }
 
+    const queuePosition = draftQueuePositionRef.current;
+    draftQueuePositionRef.current = undefined;
+    const visit = intakeGenerationRef.current;
+    const restoreQueuePosition = () => {
+      if (queuePosition !== undefined && visit === intakeGenerationRef.current) {
+        draftQueuePositionRef.current = Math.min(draftQueuePositionRef.current ?? queuePosition, queuePosition);
+      }
+    };
+    const moveResubmittedTurn = async (turnId: string) => {
+      if (queuePosition === undefined) return;
+      try {
+        await client.moveQueuedTurn(sid, turnId, queuePosition);
+      } catch (cause) {
+        if (visit === intakeGenerationRef.current) {
+          setError(`Could not restore the queue position: ${(cause as Error).message}`);
+        }
+      }
+    };
+
     if (command === '/sessions') {
       setPrompt('');
       onBack();
@@ -4707,6 +4812,8 @@ export function SessionScreen({
           runningTurnRef.current = started;
           setSubmitScrollRequest((request) => request + 1);
           setRunningTurn(started);
+        } else {
+          void moveResubmittedTurn(queuedId);
         }
         if (composerRef.current?.value === '' && !attachmentsRef.current.length) {
           imageCounterRef.current = 0;
@@ -4714,6 +4821,7 @@ export function SessionScreen({
         }
       };
       await send().catch((cause: unknown) => {
+        restoreQueuePosition();
         restoreComposerImages(authoredRequest, pendingAttachments, true);
         setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
@@ -4791,6 +4899,7 @@ export function SessionScreen({
             attachments: pendingAttachments,
             pastes: pendingPastes,
           });
+          void moveResubmittedTurn(submittedId);
           setRunningTurn((turn) => {
             // Only OUR optimistic bubble is reverted — it is the one with no id. A
             // `turn.started` that landed while the POST was in flight has already
@@ -4824,6 +4933,7 @@ export function SessionScreen({
         setRunning(false);
         runningTurnRef.current = null;
         setRunningTurn(null);
+        restoreQueuePosition();
         restoreComposerImages(authoredRequest, pendingAttachments, true);
         setPastes((current) => new Map([...pendingPastes, ...current]));
         showSendRefusal(cause);
@@ -6621,9 +6731,11 @@ export function SessionScreen({
                 key={sid}
                 client={client}
                 sid={sid}
-                queued={queued}
+                queued={visibleQueue}
                 paused={queuePaused}
                 running={running}
+                moving={queueMove !== null}
+                onMove={moveQueued}
                 onEdit={editQueued}
                 onError={setError}
               />

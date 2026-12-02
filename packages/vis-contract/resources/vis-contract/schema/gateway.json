@@ -6265,7 +6265,7 @@
           "request_schema": "turn_queue_edit",
           "tag": "mutation",
           "summary": "Edit a queued turn",
-          "description": "Change the text or delivery mode of a queued turn and emit `turn.queued.updated` when it changes. Use `turn_end` to deliver after the running turn, or `next_iteration` to deliver into it. A turn that is not queued returns 409.",
+          "description": "Change the text, delivery mode or queue place of a queued turn. A change of text or delivery mode emits `turn.queued.updated`. Use `turn_end` to deliver after the running turn, or `next_iteration` to deliver into it. A change of `queue_position` emits `turn.queued.moved` with the new queue order. A turn that is not queued returns 409.",
           "section": "Queue",
           "statuses": {
             "200": {
@@ -10393,6 +10393,11 @@
             "turn_end",
             "next_iteration"
           ]
+        },
+        "queue_position": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The new 1-based place of the turn among the queued turns. A number past the end moves the turn to the end."
         }
       }
     },
@@ -12967,6 +12972,11 @@
           "const": "turn.queued.drained",
           "x-vis-queue-mirror": true,
           "x-vis-payload": "turn_queued_drained_payload"
+        },
+        {
+          "const": "turn.queued.moved",
+          "x-vis-queue-mirror": true,
+          "x-vis-payload": "turn_queued_moved_payload"
         },
         {
           "const": "turn.queued.sent",
@@ -19314,6 +19324,36 @@
       "required": [
         "turn_id",
         "into_turn_id"
+      ]
+    },
+    "turn_queued_moved_payload": {
+      "type": "object",
+      "description": "The payload of turn.queued.moved: the queued turn turn_id moved, and queue holds the IDs of all queued turns in the new order.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queue": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "turn_id",
+        "queue"
       ]
     },
     "turn_queued_updated_payload": {

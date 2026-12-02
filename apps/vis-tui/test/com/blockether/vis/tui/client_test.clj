@@ -2,11 +2,22 @@
   (:require [babashka.http-client :as http]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as client]
             [com.blockether.vis.tui.paths :as paths]
             [taoensso.telemere :as tel]
             [lazytest.core :refer [defdescribe expect it]]))
+
+(defdescribe move-queued-turn-test
+  (it "patches the queued turn with a 1-based position"
+      (with-redefs-fn {#'client/send-json! vector}
+        (fn []
+          (let [[method path body] (client/gateway-move-queued-turn! "s1" "q1" 2)
+                payload (wire/->wire body)]
+            (expect (= ["PATCH" "/v1/sessions/s1/turns/q1"] [method path]))
+            (expect (= {"queue_position" 2} payload))
+            (expect (document/valid-json? "gateway" "turn_queue_edit" payload)))))))
 
 ;; Review: a tab that opened read each app body two times: in the replay list of
 ;; the session and in the read of the app.
@@ -978,7 +989,7 @@
         (expect (= 2 (get event' "iteration")))))
   (it "a SIBLING turn's queue lifecycle events forward (cross-TUI queue mirror)"
       (doseq [type ["turn.queued" "turn.queued.updated" "turn.queued.deleted" "turn.queued.drained"
-                    "turn.queued.sent"]]
+                    "turn.queued.sent" "turn.queued.moved"]]
         (expect (= :forward (first (client/sse-event-action {"type" type "turn_id" "OTHER"} "t1")))
                 type)))
   (it "a sibling turn's non-queue events are dropped"
