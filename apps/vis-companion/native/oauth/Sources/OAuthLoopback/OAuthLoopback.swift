@@ -10,6 +10,7 @@ public final class OAuthLoopback {
   private let state: String
   private let expiresAt: Date
   private var listeners: [DispatchSourceRead] = []
+  private let closing = DispatchGroup()
   private var connections: [UUID: DispatchIO] = [:]
   private var timer: Timer?
   private var claimed = false
@@ -99,6 +100,31 @@ public final class OAuthLoopback {
       return
     }
     self.completion = completion
+    guard bind() else { return }
+    timer = Timer.scheduledTimer(
+      withTimeInterval: max(0.001, expiresAt.timeIntervalSinceNow), repeats: false
+    ) {
+      [weak self] _ in self?.finish(.failure(.expired))
+    }
+    ready()
+  }
+
+  /// iOS can reclaim a listening socket while the app is suspended (TN2277), and then the
+  /// browser cannot connect. Call after a return to the foreground: close and bind again.
+  public func resume() {
+    guard !done, !claimed, !listeners.isEmpty else { return }
+    for listener in listeners { listener.cancel() }
+    listeners.removeAll()
+    // Bind after the old descriptors close, so the port is free again.
+    closing.notify(queue: .main) { [weak self] in
+      guard let self, !self.done, !self.claimed, self.listeners.isEmpty else { return }
+      _ = self.bind()
+    }
+  }
+
+  public func cancel() { finish(.failure(.cancelled)) }
+
+  private func bind() -> Bool {
     let host = redirect.host!
     let families =
       host == "localhost" ? [AF_INET, AF_INET6] : [host == "127.0.0.1" ? AF_INET : AF_INET6]
@@ -106,7 +132,7 @@ public final class OAuthLoopback {
       let fd = socket(family, SOCK_STREAM, 0)
       guard fd >= 0 else {
         finish(.failure(.unavailable))
-        return
+        return false
       }
       _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
       _ = fcntl(fd, F_SETFL, O_NONBLOCK)
@@ -139,7 +165,7 @@ public final class OAuthLoopback {
       guard bound == 0, listen(fd, 8) == 0 else {
         Darwin.close(fd)
         finish(.failure(.unavailable))
-        return
+        return false
       }
       let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
       source.setEventHandler { [weak self] in
@@ -147,19 +173,16 @@ public final class OAuthLoopback {
         let client = accept(fd, nil, nil)
         if client >= 0 { self.receive(client) }
       }
-      source.setCancelHandler { Darwin.close(fd) }
+      closing.enter()
+      source.setCancelHandler { [closing] in
+        Darwin.close(fd)
+        closing.leave()
+      }
       listeners.append(source)
       source.resume()
     }
-    timer = Timer.scheduledTimer(
-      withTimeInterval: max(0.001, expiresAt.timeIntervalSinceNow), repeats: false
-    ) {
-      [weak self] _ in self?.finish(.failure(.expired))
-    }
-    ready()
+    return true
   }
-
-  public func cancel() { finish(.failure(.cancelled)) }
 
   private func receive(_ fd: Int32) {
     guard !done, !claimed, connections.count < 8 else {

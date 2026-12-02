@@ -19,6 +19,16 @@ public class OAuthLoopbackPlugin: CAPPlugin, CAPBridgedPlugin,
   private var receiver: OAuthLoopback?
   private var browser: ASWebAuthenticationSession?
 
+  public override func load() {
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification,
+      object: nil)
+  }
+  /// A payment or a mail link in another app suspends Vis. Then iOS can reclaim the port.
+  @objc private func foreground() {
+    DispatchQueue.main.async { [weak self] in self?.receiver?.resume() }
+  }
+
   @objc public func authorize(_ call: CAPPluginCall) {
     DispatchQueue.main.async { [weak self] in
       guard let self, self.pending == nil, let id = call.getString("flowId"), !id.isEmpty,
@@ -99,6 +109,7 @@ public class OAuthLoopbackPlugin: CAPPlugin, CAPBridgedPlugin,
     if let url { call.resolve(["url": url]) } else { call.reject("Sign-in closed or expired.") }
   }
   deinit {
+    NotificationCenter.default.removeObserver(self)
     receiver?.cancel()
     browser?.cancel()
   }

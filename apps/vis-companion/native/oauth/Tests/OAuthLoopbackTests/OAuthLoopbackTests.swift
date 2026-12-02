@@ -97,6 +97,35 @@ final class OAuthLoopbackTests: XCTestCase {
     XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("test-code"))
     await fulfillment(of: [complete], timeout: 3)
   }
+  @MainActor func testResumeBindsThePortAgain() async throws {
+    // iOS can reclaim a listening socket of a suspended app; a foreground return binds again.
+    let server = try receiver()
+    let ready = expectation(description: "listener ready")
+    let complete = expectation(description: "one return")
+    server.start(
+      ready: { ready.fulfill() },
+      completion: { result in
+        XCTAssertEqual(
+          try? result.get(), "http://localhost:53692/callback?state=test-state&code=test-code",
+          String(describing: result))
+        complete.fulfill()
+      })
+    await fulfillment(of: [ready], timeout: 3)
+    server.resume()
+    server.resume()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    let session = URLSession(configuration: .ephemeral)
+    defer {
+      session.invalidateAndCancel()
+      server.cancel()
+    }
+    var valid = URLRequest(
+      url: URL(string: "http://127.0.0.1:53692/callback?state=test-state&code=test-code")!)
+    valid.setValue("localhost:53692", forHTTPHeaderField: "Host")
+    let (_, response) = try await session.data(for: valid)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    await fulfillment(of: [complete], timeout: 3)
+  }
   @MainActor func testCancellationAndExpiryReleaseThePort() async throws {
     for seconds in [60.0, 0.1] {
       let server = try receiver(seconds: seconds)
