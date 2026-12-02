@@ -747,6 +747,55 @@
                          {:type :vis/python-worker :socket (str socket)}
                          error)))))
 
+(defn start-runtime-peer!
+  "Start a verified guest with the session jail and the worker control transport."
+  [base-policy cwd boot-paths argv extra-environment serve]
+  (when-not base-policy
+    (throw (ex-info "A session worker requires a launch policy" {})))
+  @stop-on-exit
+  (let [control-dir (create-control-dir!)
+        socket (.resolve control-dir "control.sock")
+        directory (or cwd (str control-dir))
+        deadline (start-deadline (System/nanoTime))
+        paths {:run-directory (str control-dir) :control-socket (str socket) :boot-read-paths boot-paths}
+        process-ref (volatile! nil)]
+    (try
+      (let [names (socket-names socket directory)
+            policy (process-jail/runtime-worker-policy base-policy paths paths)]
+        (with-open [server (ServerSocketChannel/open StandardProtocolFamily/UNIX)]
+          (bind-control! server (:bind names) socket)
+          (let [^Process process (spawn-within!
+                                   #(process-jail/spawn! (argv (:dial names)) directory policy
+                                      {:merge-stderr? true :extra-environment extra-environment})
+                                   deadline)]
+            (vreset! process-ref process)
+            (try
+              ;; Only the control channel can report block output. Do not retain
+              ;; process output, which could contain data the model did not print.
+              (.start (doto (Thread. ^Runnable
+                              #(try (with-open [in (.getInputStream process)]
+                                      (.transferTo in (java.io.OutputStream/nullOutputStream)))
+                                    (catch IOException _ nil))
+                              "vis-runtime-worker-output")
+                        (.setDaemon true)))
+              (if-let [accepted (await-worker-connection server process deadline)]
+                (let [peer (child/peer-over accepted)
+                      thread (Thread. ^Runnable #(child/pump! peer serve (constantly "The runtime worker stopped."))
+                                "vis-runtime-worker-pump")]
+                  (.setDaemon thread true)
+                  (.start thread)
+                  {:process process :peer peer :deadline deadline
+                   :close! (fn [] (try (.close ^SocketChannel (:channel peer))
+                                       (finally (.destroyForcibly process))))})
+                (throw (ex-info "The runtime worker did not connect."
+                         {:exit (when-not (.isAlive process) (.exitValue process))})))
+              (catch Throwable t (discard! process) (throw t))))))
+      (finally
+        (Files/deleteIfExists socket)
+        (if-let [^Process process @process-ref]
+          (.thenRun (.onExit process) ^Runnable #(Files/deleteIfExists control-dir))
+          (Files/deleteIfExists control-dir))))))
+
 (defn- start!
   "Start `k` behind its live session policy and answer it connected. The parent
    binds first; the run directory is the worker's only host-owned writable grant."

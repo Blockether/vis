@@ -961,7 +961,9 @@
                   :runtime/guest (when-not (= runtime-id runtime/python-id)
                                    (delay
                                      (let [environment @environment-atom
-                                           context (runtime/start! guest-adapter {:environment environment})]
+                                           context (runtime/start! guest-adapter
+                                                     {:environment environment
+                                                      :bindings (merge env-bindings (:custom-bindings @state-atom))})]
                                        (try
                                          (runtime/restore! guest-adapter context session-id)
                                          (sync-extension-symbols-into! context environment

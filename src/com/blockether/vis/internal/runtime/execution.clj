@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.runtime.execution
   "Host execution and checkpoint gates for session runtimes."
-  (:require [com.blockether.vis.internal.context.loop :as ctx-loop]
+  (:require [clojure.string :as str]
+            [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -56,8 +57,11 @@
                 8))
             (cond-> result
               save (assoc :snapshot save)
-              (contains? #{:refused :failed :unavailable} (:status save))
-              (update :stdout #(str % (when (seq %) "\n") "Runtime snapshot " (name (:status save)) ".\n"))))
+              (contains? #{:refused :failed :unavailable :partial} (:status save))
+              (update :stdout #(str % (when (seq %) "\n") "Runtime snapshot " (name (:status save))
+                                    (when-let [omitted (seq (sort (keys (:omissions save))))]
+                                      (str ": missing " (str/join ", " omitted)))
+                                    ".\n"))))
           (catch Throwable t
             (reset! (:runtime/retired? environment) true)
             (runtime/close! adapter environment)

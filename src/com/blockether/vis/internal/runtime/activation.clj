@@ -3,6 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.runtime.artifact :as artifact]
+            [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.session.runtime :as runtime])
   (:import [java.io File]))
 
@@ -92,6 +93,6 @@
 
 (def ^:private boot-catalog
   ;; Optional adapter code is part of the engine, never found in a package.
-  (delay (activate! (System/getenv "VIS_RUNTIME_PACKAGE_DIR") {})))
+  (delay (activate! (System/getenv "VIS_RUNTIME_PACKAGE_DIR") {"babashka" babashka/adapter})))
 
 (defn activate-boot-catalog! [] @boot-catalog)
