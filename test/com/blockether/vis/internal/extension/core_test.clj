@@ -292,6 +292,15 @@
 
                    (expect (= root (get-in ctx [:project :ctx-root])))
                    (expect (= root (get-in ctx [:project :cwd])))))
+             (it "reuses platform workers across context builds"
+                 (let [ext {:ext/name "test.ctx-worker"
+                            :ext/ctx-fn (fn [_]
+                                          (let [thread (Thread/currentThread)]
+                                            {"thread" (.threadId thread)
+                                             "virtual" (.isVirtual thread)}))}
+                       results (repeatedly 30 #(extension/ctx-contributions {} [ext]))]
+                   (expect (every? #(false? (get % "virtual")) results))
+                   (expect (< (count (set (map #(get % "thread") results))) 15))))
              ;; #396: the first callback of a Python extension starts its worker.
              (it "runs the callbacks in parallel and merges them in extension order"
                  (let [root

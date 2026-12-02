@@ -43,6 +43,7 @@
             [taoensso.telemere :as tel])
   (:import (java.io ByteArrayOutputStream InputStream)
            (java.net URL)
+           (java.util.concurrent Callable Future SynchronousQueue ThreadPoolExecutor TimeUnit TimeoutException)
            (java.util.jar JarEntry JarFile)))
 
 ;; Tool-result contract
@@ -1752,6 +1753,21 @@
    its own error, and below the 120 s stall limit of a turn."
   75000)
 
+(defonce ^:private ^ThreadPoolExecutor ctx-workers
+  ;; Keep blocking callbacks off the virtual-thread scheduler. If all workers
+  ;; are busy, start another instead of putting a callback in a queue. Stop
+  ;; workers after 10 seconds of idle time.
+  (ThreadPoolExecutor. 0 Integer/MAX_VALUE 10 TimeUnit/SECONDS (SynchronousQueue.)
+                       (-> (Thread/ofPlatform)
+                           (.name "vis-ctx-contribution-" 1)
+                           (.daemon true)
+                           (.inheritInheritableThreadLocals false)
+                           (.factory))))
+
+(defn- await-ctx-contribution [^Future task left-ms]
+  (try (.get task left-ms TimeUnit/MILLISECONDS)
+       (catch TimeoutException _ ::timeout)))
+
 (defn ctx-contributions
   "Return merged structured `ctx` contributions for active extensions.
 
@@ -1766,18 +1782,15 @@
    never blocks a turn.
 
    The callbacks run in parallel, because the first one of a Python extension
-   starts its worker (#396). Each runs on its own thread, so the caller can stop
-   the wait for a callback that does not answer. The merge keeps the extension
-   order."
+   starts its worker (#396). The caller can stop the wait for a callback that
+   does not answer. The merge keeps the extension order."
   [environment active-extensions]
   (let [exts
         (filterv :ext/ctx-fn active-extensions)
 
         tasks
         (mapv (fn [ext]
-                (cancellation/worker-future "vis-ctx-contribution"
-                                            (bound-fn [] (ctx-contribution environment ext))
-                                            {:platform? true}))
+                (.submit ctx-workers ^Callable (bound-fn [] (ctx-contribution environment ext))))
               exts)
 
         deadline
@@ -1788,7 +1801,7 @@
                          (max 0 (quot (- deadline (System/nanoTime)) 1000000))
 
                          contribution
-                         (deref task left-ms ::timeout)]
+                         (await-ctx-contribution task left-ms)]
 
                      (cond (map? contribution)
                            (deep-merge acc contribution)
@@ -1811,7 +1824,7 @@
                                acc))))
                  {}
                  (map vector exts tasks))
-         (finally (run! future-cancel tasks)))))
+         (finally (run! #(.cancel ^Future % true) tasks)))))
 
 (defn- tool-result->public-value
   [result]
