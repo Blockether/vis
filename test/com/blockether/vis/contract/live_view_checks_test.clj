@@ -67,6 +67,29 @@
                             (pr-str (contract/live-view-faults
                                       {"title" "T" "nodes" [{"id" "n" "type" "MARKERVALUE"}]}
                                       true))))))
+  (it "checks an add-node op without the faults of its node tree"
+      ;; A gateway used one core for hours: each block of a review app sent a node of
+      ;; 139 nodes, and each check gave about 1000 dropped faults for each node.
+      (let [node
+            {"type" "group"
+             "id" "g"
+             "title" "G"
+             "children" (mapv #(hash-map "type" "text" "id" (str "t" %) "text" "x") (range 400))}
+
+            patch
+            {"view_id" "v" "seq" 1 "ops" [{"op" "add-node" "node_spec" node "after" ""}]}
+
+            _
+            (contract/live-patch-lines patch)
+
+            started
+            (System/nanoTime)
+
+            lines
+            (contract/live-patch-lines patch)]
+
+        (expect (= ["/ops/0/after - the value matches none of the allowed forms (oneOf)"] lines))
+        (expect (< (/ (- (System/nanoTime) started) 1e6) 250.0))))
   (it "names a node without a type as null, as every host does"
       (expect (= ["/op - the set op does not apply to a node of type null (op_target)"]
                  (contract/live-op-target-lines nil "x" {"op" "set" "text" "y"}))))

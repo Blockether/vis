@@ -1874,11 +1874,16 @@
   {"id" "view" "channel_ids" ["app"] "timeout_ms" 0 "seq" 0 "created_at" 1})
 
 (defn- wire-tree
-  [nodes]
-  (mapcat (fn [node]
-            (when (map? node)
-              (cons node (when (container? (get node "type")) (wire-tree (get node "children"))))))
-          (when (sequential? nodes) nodes)))
+  "Each node of `nodes` and, at any depth, the children of each node for which `descend?`
+   is true of its type: [[container?]] by default."
+  ([nodes] (wire-tree nodes container?))
+  ([nodes descend?]
+   (mapcat (fn [node]
+             (when (map? node)
+               (cons node
+                     (when (descend? (get node "type"))
+                       (wire-tree (get node "children") descend?)))))
+           (when (sequential? nodes) nodes))))
 
 (defn- pressable?
   [node]
@@ -2014,6 +2019,11 @@
           tree
           (wire-tree nodes)
 
+          ;; The commands in a menu or a diff toolbar have their own `maxItems` bound, so
+          ;; the node bound counts only the layout, as the SDK does.
+          laid-out
+          (wire-tree nodes layout-container?)
+
           most
           (long (:max-nodes view-defaults))
 
@@ -2041,10 +2051,10 @@
                                  (array-map "id")
                                  (document/named-line "/nodes" "repeated_node_id")
                                  vector)
-                        (when (> (count tree) most)
+                        (when (> (count laid-out) most)
                           [(document/named-line "/nodes"
                                                 "too_many_nodes"
-                                                {"count" (count tree) "limit" most})])
+                                                {"count" (count laid-out) "limit" most})])
                         (when (> picture-total (long (:view-bytes picture-bounds)))
                           [(document/named-line "/nodes"
                                                 "picture_budget"
@@ -2137,16 +2147,23 @@
    `live_op` variant that its `op` names, as a node is checked against its own
    `component` variant: a report against the whole union stops before the faults of
    the chosen form. The node of an `add-node` op is left to the node check after the
-   op, which names the node. Each case is in `live-view-checks.json`."
+   op, which names the node. An empty map stands in for that node here: a large node
+   tree against the `component` union gives many faults, and this check drops them all.
+   Each case is in `live-view-checks.json`."
   [path op decl?]
   (if-let [index (when (map? op) (get live-op-index (get op "op")))]
-    (let [lines (document/explain-lines
-                  (update (document/explain "view" (str "live_op/oneOf/" index) op)
-                          :errors
-                          (partial remove
-                                   #(str/starts-with? (str (:instanceLocation %)) "/node_spec")))
-                  op
-                  path)]
+    (let [shape
+          (cond-> op
+            (contains? op "node_spec") (assoc "node_spec" {}))
+
+          lines
+          (document/explain-lines
+            (update (document/explain "view" (str "live_op/oneOf/" index) shape)
+                    :errors
+                    (partial remove
+                             #(str/starts-with? (str (:instanceLocation %)) "/node_spec")))
+            shape
+            path)]
       (if (seq lines) lines (canvas-picture-lines (get op "cards") (str path "/cards") true decl?)))
     (let [table (get (document/message-table) "keywords")]
       (if (map? op)

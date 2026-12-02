@@ -2633,6 +2633,426 @@
       }
     },
     {
+      "name": "the commands in a menu do not count toward the node bound",
+      "view": {
+        "title": "Checks",
+        "nodes": [
+          {
+            "id": "n0",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n1",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n2",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n3",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n4",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n5",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n6",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n7",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n8",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n9",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n10",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n11",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n12",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n13",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n14",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n15",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n16",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n17",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n18",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n19",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n20",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n21",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n22",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n23",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n24",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n25",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n26",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n27",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n28",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n29",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n30",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n31",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n32",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n33",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n34",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n35",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n36",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n37",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n38",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "n39",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "more",
+            "type": "menu",
+            "label": "More",
+            "children": [
+              {
+                "id": "b0",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b1",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b2",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b3",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b4",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b5",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b6",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b7",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b8",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b9",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b10",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b11",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b12",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b13",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b14",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b15",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b16",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b17",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b18",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b19",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b20",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b21",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b22",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b23",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b24",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b25",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b26",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b27",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b28",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b29",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b30",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b31",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b32",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b33",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b34",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b35",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b36",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b37",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b38",
+                "type": "button",
+                "label": "B"
+              },
+              {
+                "id": "b39",
+                "type": "button",
+                "label": "B"
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "class": "ok",
+        "cards": [],
+        "text": []
+      }
+    },
+    {
       "name": "a shortcut on a view that is not an app is a view fault",
       "view": {
         "title": "T",
