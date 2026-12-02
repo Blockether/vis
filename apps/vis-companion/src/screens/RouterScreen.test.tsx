@@ -4,9 +4,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { STORY_PROVIDERS, STORY_ROUTER_CLIENT, STORY_SESSION } from '../dev/story-data';
-import type { GatewayClient } from '../lib/gateway';
-import type { RouterProvider } from '../lib/types';
+import {
+  STORY_FLEET_CLIENT,
+  STORY_ROUTER_CLIENT,
+  STORY_SESSION,
+} from '../dev/story-data';
 import { ProviderRouterDialog } from './RouterScreen';
 
 const noop = () => {};
@@ -57,47 +59,77 @@ describe('the model picker stands in the session it pins', () => {
   });
 });
 
-// Regression, issue #406: every signed-out provider offered the same OAuth wording, and
-// its button opened machine settings without the provider it was pressed for.
-describe('a signed-out provider opens its own row in machine settings', () => {
-  const signedOut = (id: string, auth_kind: RouterProvider['auth_kind']): RouterProvider => ({
-    ...STORY_PROVIDERS[0],
-    id,
-    label: id.toUpperCase(),
-    is_default: false,
-    auth_kind,
-    status: { is_authenticated: false, auth_state: 'unverified' },
+// Reported: the picker listed signed-out providers that have no model to pick.
+describe('the picker lists only signed-in providers', () => {
+  it('leaves a signed-out account and every rank out', () => {
+    openFleet();
+    expect(screen.queryByText('GitHub Copilot')).toBeNull();
+    expect(screen.queryByText('(default)')).toBeNull();
+    expect(screen.queryByText('(fallback)')).toBeNull();
+    expect(screen.getByText('Anthropic')).toBeTruthy();
   });
-  const fleet = [
-    signedOut('token-plan', 'api-key'),
-    signedOut('oauth-plan', 'oauth'),
-    signedOut('minted', 'command'),
-  ];
-  const client = {
-    ...STORY_ROUTER_CLIENT,
-    cachedRouter: () => fleet,
-    router: async () => fleet,
-  } as unknown as GatewayClient;
+});
 
-  it.each([
-    ['token-plan', 'Enter API key — machine settings'],
-    ['oauth-plan', 'Sign in — machine settings'],
-    ['minted', 'Open in machine settings'],
-  ])('names the step of %s and passes its id', (id, label) => {
+const openFleet = () => {
+  cleanup();
+  render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={noop} />);
+};
+
+// Reported: the collapsed row cut `Codex 5h quota (%)` before its value, so the
+// number the line was for never showed.
+describe('an open account shows each quota window as a meter', () => {
+  it('names the window without the provider or the unit and gives its value', () => {
+    openFleet();
+    fireEvent.click(screen.getByRole('button', { name: /^OpenAI Codex/ }));
+    const meter = screen.getByRole('meter', { name: '5h left' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('14');
+    expect(screen.getByText(/^14% left · resets in 2h$/)).toBeTruthy();
+    expect(screen.queryByText(/quota \(%\)/)).toBeNull();
+  });
+});
+
+// Reported: a degraded account said the same message in its row and again in its fold.
+describe('a degraded account says what is wrong once', () => {
+  it('shows the warning in the row and not again when it opens', () => {
+    openFleet();
+    fireEvent.click(screen.getByRole('button', { name: /^Google Antigravity/ }));
+    expect(screen.getAllByText('Could not check the account limits.')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /gemini-4-hydrogen/ })).toBeTruthy();
+  });
+});
+
+// Reported: a model could be found only by opening each provider in turn.
+describe('the model search crosses every signed-in provider', () => {
+  it('lists each match with its provider and picks the first on Enter', async () => {
     cleanup();
+    const onPicked = vi.fn();
     const onClose = vi.fn();
-    const onManageProviders = vi.fn();
     render(
       <ProviderRouterDialog
-        client={client}
+        client={STORY_FLEET_CLIENT}
         sid={STORY_SESSION.id}
         onClose={onClose}
-        onManageProviders={onManageProviders}
+        onPicked={onPicked}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(id.toUpperCase()) }));
-    fireEvent.click(screen.getByRole('button', { name: label }));
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(onManageProviders.mock.calls).toEqual([[id]]);
+    const search = screen.getByRole('searchbox', { name: 'Search models' });
+    fireEvent.change(search, { target: { value: 'sol mini' } });
+    const list = screen.getByRole('list', { name: 'Matching models' });
+    expect(list.textContent).toBe('gpt-6.2-sol-miniOpenAI Codex');
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await vi.waitFor(() =>
+      expect(onPicked).toHaveBeenCalledWith({ provider: 'openai-codex', model: 'gpt-6.2-sol-mini' }),
+    );
+  });
+
+  it('clears the query on Escape and keeps the picker open', () => {
+    cleanup();
+    const onClose = vi.fn();
+    render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={onClose} />);
+    const search = screen.getByRole('searchbox', { name: 'Search models' }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'opus' } });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search.value).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

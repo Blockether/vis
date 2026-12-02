@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { STORY_DEVICE_AUTH } from '../dev/story-data';
+import { STORY_DEVICE_AUTH, STORY_FLEET_PROVIDERS, storyProviderAuth } from '../dev/story-data';
 import { ProviderRows } from './ProviderAuth';
 
 /**
@@ -22,4 +22,9 @@ type Story = StoryObj<typeof meta>;
 
 export const DeviceAuthorization: Story = {
   args: { auth: STORY_DEVICE_AUTH },
+};
+
+/** The same fleet the model picker shows, so the two screens can be compared. */
+export const Fleet: Story = {
+  args: { auth: storyProviderAuth(STORY_FLEET_PROVIDERS) },
 };

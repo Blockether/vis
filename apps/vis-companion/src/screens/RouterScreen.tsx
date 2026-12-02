@@ -1,18 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
-import { BandButton, Banner, Button, DialogFrame, Fold, ListRow, Modal } from '../components/ui';
-import { ChevronIcon, MARK_NUDGE, RefreshIcon, SettingsIcon } from '../components/icons';
 import {
+  BandButton,
+  Banner,
+  CloseButton,
+  DialogFrame,
+  Fold,
+  Input,
+  ListRow,
+  Modal,
+  Text,
+} from '../components/ui';
+import { CheckIcon, RefreshIcon, SearchIcon, SettingsIcon } from '../components/icons';
+import {
+  ProviderLimitMeters,
+  ProviderSummary,
   defaultFirstProviders,
   isProviderAuthed,
   preferredModelFirst,
-  providerLimitsLine,
-  providerSignInVerb,
-  providerStatusMark,
+  providerAuthState,
   providerStatusLine,
   useProviderFleet,
 } from '../components/ProviderAuth';
+import { providerQuotaMark, useMinuteClock } from '../components/provider-limits';
 
 interface Props {
   client: GatewayClient;
@@ -32,11 +43,26 @@ interface Props {
   onManageProviders?: (providerId?: string) => void;
 }
 
-/** The button of a signed-out provider names its own sign-in step, not OAuth for all (#406). */
-function signInLabel(provider: RouterProvider): string {
-  const verb = providerSignInVerb(provider);
-  return verb ? `${verb} — machine settings` : 'Open in machine settings';
+/**
+ * The one line under a provider name. A rejected or degraded account says why, once;
+ * a healthy one says how many models it has.
+ */
+function pickerDetail(provider: RouterProvider): { text: string; isAlarm: boolean } {
+  const state = providerAuthState(provider);
+  if (state === 'rejected' || state === 'degraded') {
+    return { text: providerStatusLine(provider), isAlarm: true };
+  }
+  const count = `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`;
+  const limitsError = provider.limits?.error?.message;
+  return { text: limitsError ? `${count} · ${limitsError}` : count, isAlarm: false };
 }
+
+/** Every word of the query is in the model or the provider name. */
+function matchesQuery(provider: RouterProvider, model: string, words: string[]): boolean {
+  const hay = `${model} ${provider.label} ${provider.id}`.toLowerCase();
+  return words.every((word) => hay.includes(word));
+}
+
 
 /**
  * Pick the model this session runs on. Nothing here signs in or out: provider
@@ -63,6 +89,8 @@ export function ProviderRouterDialog({
   const canPick = Boolean(sid || onChoose);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const now = useMinuteClock();
 
   const loadPref = useCallback(
     async (signal?: AbortSignal) => {
@@ -89,7 +117,7 @@ export function ProviderRouterDialog({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       onClose();
     };
@@ -121,6 +149,29 @@ export function ProviderRouterDialog({
       fleet.setErr((e as Error).message);
     }
     setPicking(null);
+  }
+
+  // A signed-out account has nothing to pick; machine settings signs it in.
+  const rows = defaultFirstProviders(providers ?? []).filter(isProviderAuthed);
+  const hasModels = canPick && rows.some((provider) => provider.models.length > 0);
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = rows.flatMap((provider) =>
+    provider.models
+      .filter((model) => matchesQuery(provider, model, words))
+      .map((model) => ({ provider, model })),
+  );
+
+  // Escape clears a search before it closes the picker; Enter takes the first match.
+  function onSearchKey(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape' && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
+      setQuery('');
+    } else if (event.key === 'Enter' && words.length > 0 && matches[0]) {
+      event.preventDefault();
+      void pick(matches[0].provider, matches[0].model);
+    }
   }
 
   function manageProviders(providerId?: string) {
@@ -168,87 +219,152 @@ export function ProviderRouterDialog({
           </>
         }
       >
-        <div className="space-y-3 p-3 sm:p-4">
-          {err && <Banner kind="err">{err.text}</Banner>}
-          {note && <Banner kind="ok">{note.text}</Banner>}
+        {hasModels && (
+          <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
+            <Input
+              type="search"
+              enterKeyHint="go"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              icon={<SearchIcon className="size-4" />}
+              action={query && <CloseButton label="Clear model search" onClick={() => setQuery('')} />}
+              aria-label="Search models"
+              placeholder="Search models"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
+          </div>
+        )}
 
-          {providers === null && (
-            <p className="py-8 text-center font-mono text-body text-dialog-hint">Loading models…</p>
-          )}
+        {(err || note) && (
+          <div className="space-y-2 p-3 sm:p-4">
+            {err && <Banner kind="err">{err.text}</Banner>}
+            {note && <Banner kind="ok">{note.text}</Banner>}
+          </div>
+        )}
 
-          {providers?.length === 0 && (
-            <p className="py-8 text-center font-mono text-body text-dialog-hint">
-              No providers configured.
+        {providers === null && (
+          <p className="py-6 text-center">
+            <Text variant="description">Loading models…</Text>
+          </p>
+        )}
+
+        {providers !== null && rows.length === 0 && (
+          <p className="py-6 text-center">
+            <Text variant="description">No signed-in providers.</Text>
+          </p>
+        )}
+
+        {words.length > 0 ? (
+          matches.length > 0 ? (
+            <ul aria-label="Matching models" className="divide-y divide-edge">
+              {matches.map(({ provider, model }) => (
+                <li key={`${provider.id}:${model}`}>
+                  <ModelRow
+                    model={model}
+                    aside={provider.label}
+                    isActive={pref?.provider === provider.id && pref?.model === model}
+                    isBusy={picking === `${provider.id}:${model}`}
+                    onPick={() => void pick(provider, model)}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="py-6 text-center">
+              <Text variant="description">No model matches “{query.trim()}”.</Text>
             </p>
-          )}
+          )
+        ) : (
+          <div className="divide-y divide-edge">
+            {rows.map((provider) => {
+              const open = expanded === provider.id;
+              const detail = pickerDetail(provider);
 
-          {defaultFirstProviders(providers ?? []).map((provider) => {
-            const status = providerStatusMark(provider);
-            const limits = providerLimitsLine(provider);
-            const open = expanded === provider.id;
-            const authed = isProviderAuthed(provider);
+              return (
+                <div key={provider.id}>
+                  <ListRow
+                    className="min-w-0 gap-3"
+                    onClick={() => setExpanded(open ? null : provider.id)}
+                    aria-expanded={open}
+                  >
+                    <ProviderSummary
+                      provider={provider}
+                      detail={detail.text}
+                      isAlarm={detail.isAlarm}
+                      mark={providerQuotaMark(provider)}
+                      isOpen={open}
+                      isRankShown={false}
+                    />
+                  </ListRow>
 
-            return (
-              <div key={provider.id} className="border border-edge-strong bg-panel-2">
-                <ListRow
-                  onClick={() => setExpanded(open ? null : provider.id)}
-                  aria-expanded={open}
-                >
-                  <span className="shrink-0" aria-label={status.label} title={status.label}>
-                    <status.Mark className={`${MARK_NUDGE} ${status.tone}`} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-body font-bold text-white">
-                      {provider.label}
-                    </span>
-                    <span className="block truncate font-mono text-meta text-dialog-hint">
-                      {limits ?? `${provider.models.length} models`}
-                    </span>
-                  </span>
-                  <ChevronIcon open={open} className="size-3.5 text-dialog-hint" />
-                </ListRow>
-
-                <Fold isOpen={open} className="space-y-2 border-t border-edge-strong p-3">
-                  <p className="font-mono text-meta text-dialog-hint">
-                    {providerStatusLine(provider)}
-                  </p>
-
-                  {!authed && (
-                    <Button className="w-full" onClick={() => manageProviders(provider.id)}>
-                      {signInLabel(provider)}
-                    </Button>
-                  )}
-
-                  {canPick && provider.models.length > 0 && (
-                    <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {preferredModelFirst(provider.models, provider.default_model).map(
-                        (model) => {
-                          const active = pref?.provider === provider.id && pref?.model === model;
-                          return (
-                            <li key={model} className="min-w-0">
-                              <ListRow
-                                isFramed
-                                isSelected={active}
-                                disabled={picking === `${provider.id}:${model}`}
-                                onClick={() => void pick(provider, model)}
-                                aria-pressed={active}
-                              >
-                                <span className="min-w-0 flex-1 truncate font-mono text-ui">
-                                  {model}
-                                </span>
-                              </ListRow>
-                            </li>
-                          );
-                        },
-                      )}
-                    </ul>
-                  )}
-                </Fold>
-              </div>
-            );
-          })}
-        </div>
+                  <Fold isOpen={open} className="border-t border-edge-strong bg-panel-2">
+                    <ProviderLimitMeters
+                      provider={provider}
+                      now={now}
+                      className="border-b border-edge px-3 py-3 last:border-b-0 sm:px-4"
+                    />
+                    {canPick && provider.models.length > 0 && (
+                      <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">
+                        {preferredModelFirst(provider.models, provider.default_model).map((model) => (
+                          <li key={model}>
+                            <ModelRow
+                              model={model}
+                              isActive={pref?.provider === provider.id && pref?.model === model}
+                              isBusy={picking === `${provider.id}:${model}`}
+                              onPick={() => void pick(provider, model)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Fold>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </DialogFrame>
     </Modal>
+  );
+}
+
+/** One model to pick: its whole name, its rank or provider, and a tick when pinned. */
+function ModelRow({
+  model,
+  aside,
+  isActive,
+  isBusy,
+  onPick,
+}: {
+  model: string;
+  aside?: string | null;
+  isActive: boolean;
+  isBusy: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <ListRow
+      density="compact"
+      className="min-w-0 gap-3"
+      isSelected={isActive}
+      disabled={isBusy}
+      aria-pressed={isActive}
+      onClick={onPick}
+    >
+      <Text variant="option" className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {model}
+      </Text>
+      {aside && (
+        <Text variant="meta" className="shrink-0">
+          {aside}
+        </Text>
+      )}
+      <span className="flex w-4 shrink-0 justify-center text-accent-ink" aria-hidden>
+        {isActive && <CheckIcon className="size-4" />}
+      </span>
+    </ListRow>
   );
 }

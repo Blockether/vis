@@ -1164,6 +1164,145 @@ export const STORY_PROVIDERS: RouterProvider[] = [
   },
 ];
 
+const HOUR = 3_600_000;
+const pct = (id: string, label: string, remaining: number, resetsInMs: number) => ({
+  id,
+  label,
+  used: 100 - remaining,
+  limit: 100,
+  remaining,
+  window: { kind: 'rolling', resets_at_ms: Date.now() + resetsInMs },
+});
+
+/**
+ * A full machine fleet, as a person sees it on a busy gateway: two ranked accounts
+ * with quota windows, a long model list, an unlimited key, a degraded account and
+ * one never signed in.
+ */
+export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
+  {
+    id: 'anthropic',
+    is_managed: false,
+    label: 'Anthropic',
+    auth_kind: 'oauth',
+    models: ['claude-opus-5-5', 'claude-sonnet-5', 'claude-haiku-5', 'claude-opus-4-6'],
+    is_default: true,
+    default_model: 'claude-opus-5-5',
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: true, auth_state: 'verified', account_type: 'Max', source: 'auth-file' },
+    limits: {
+      status: 'ok',
+      dynamic: {
+        limits: [
+          pct('claude-5h', 'Claude 5h', 72, 2.2 * HOUR),
+          pct('claude-7d', 'Claude 7d', 48, 76 * HOUR),
+        ],
+      },
+    },
+  },
+  {
+    id: 'openai-codex',
+    is_managed: false,
+    label: 'OpenAI Codex',
+    auth_kind: 'oauth',
+    models: ['gpt-6.2-sol', 'gpt-6.2-sol-mini', 'gpt-5.6-terra'],
+    is_default: false,
+    default_model: null,
+    is_fallback: true,
+    fallback_model: 'gpt-6.2-sol',
+    status: { is_authenticated: true, auth_state: 'verified', account_type: 'Pro', source: 'auth-file' },
+    limits: {
+      status: 'ok',
+      dynamic: {
+        limits: [
+          pct('codex-5h', 'Codex 5h quota (%)', 14, 1.9 * HOUR),
+          pct('codex-7d', 'Codex 7d quota (%)', 46, 96 * HOUR),
+        ],
+      },
+    },
+  },
+  {
+    id: 'alibaba-token-plan',
+    is_managed: false,
+    label: 'Alibaba Token Plan',
+    auth_kind: 'api-key',
+    models: [
+      'deepseek-v4.1-flash',
+      'deepseek-v4.1',
+      'qwen4-max',
+      'qwen4-plus',
+      'qwen4-coder-plus',
+      'qwen4-coder-flash',
+      'qwen4-235b-a22b-thinking',
+      'qwen4-vl-max',
+      'kimi-k3',
+      'glm-5.1',
+      'minimax-m3',
+      'qwq-plus-latest',
+      'qwen-long-context-1m-preview-2027-01',
+    ],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: true, auth_state: 'verified', source: 'config' },
+  },
+  {
+    id: 'openrouter',
+    is_managed: false,
+    label: 'OpenRouter',
+    auth_kind: 'api-key',
+    models: ['anthropic/claude-opus-5', 'google/gemini-4-pro', 'x-ai/grok-5'],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: true, auth_state: 'verified', source: 'env-var' },
+    limits: {
+      status: 'ok',
+      dynamic: { limits: [{ id: 'credits', label: 'Credits', is_unlimited: true }] },
+    },
+  },
+  {
+    id: 'google-antigravity',
+    is_managed: true,
+    label: 'Google Antigravity',
+    auth_kind: 'oauth',
+    models: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'claude-opus-4-6-thinking'],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: {
+      is_authenticated: true,
+      auth_state: 'degraded',
+      warning: 'Could not check the account limits.',
+    },
+  },
+  {
+    id: 'github-copilot',
+    is_managed: false,
+    label: 'GitHub Copilot',
+    auth_kind: 'oauth',
+    models: ['gpt-5.6-terra'],
+    is_default: false,
+    default_model: null,
+    is_fallback: false,
+    fallback_model: null,
+    status: { is_authenticated: false, auth_state: 'unverified', detail: 'Not signed in' },
+  },
+];
+
+/** The model picker over the full fleet, pinned to the default model. */
+export const STORY_FLEET_CLIENT = {
+  cachedRouter: () => STORY_FLEET_PROVIDERS,
+  router: async () => STORY_FLEET_PROVIDERS,
+  onProviderLimits: () => () => {},
+  sessionModel: async () => ({ provider: 'anthropic', model: 'claude-opus-5-5' }),
+  setSessionModel: async (_sid: string, provider: string, model: string) => ({ provider, model }),
+} as unknown as GatewayClient;
+
 /** The model picker's existing gateway seam, settled locally for a deterministic story. */
 export const STORY_ROUTER_CLIENT = {
   cachedRouter: () => STORY_PROVIDERS,

@@ -46,6 +46,7 @@ import {
   IconButton,
   Input,
   ListRow,
+  MetaButton,
   Select,
   Switch,
   Text,
@@ -1696,15 +1697,14 @@ export function McpServersPanel({
                 trailing={
                   needsSignIn && (
                     <span className="flex items-center pe-3 sm:pe-4">
-                      <Button
-                        variant="secondary"
-                        density="compact"
+                      <MetaButton
+                        isPicker
                         aria-label={`Sign in to ${server.name}`}
                         disabled={!idle}
                         onClick={() => void rowActions.authorize(server)}
                       >
                         Sign in
-                      </Button>
+                      </MetaButton>
                     </span>
                   )
                 }
@@ -1764,7 +1764,7 @@ export function McpServersPanel({
                       title={state.label}
                     >
                       <Text variant="meta" tone="inherit">
-                        {server.enabled ? state.word : ''}
+                        {server.enabled && !needsSignIn ? state.word : ''}
                       </Text>
                     </span>
                     <ChevronIcon

@@ -370,6 +370,8 @@ it.each([false, true])(
     fireEvent.click(screen.getByRole('button', { name: 'Use 1 reset' }));
     await screen.findByText('Limits reset. Your task has not been resent.');
     await waitFor(() => expect(screen.getByTestId('other-quota')).toHaveTextContent(/^0$/));
-    await screen.findByText('Weekly 100% left');
+    await waitFor(() =>
+      expect(screen.getByRole('meter', { name: 'Weekly left' })).toHaveAttribute('aria-valuenow', '100'),
+    );
   },
 );

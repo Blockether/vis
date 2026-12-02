@@ -9,6 +9,16 @@ import type {
   RouterProvider,
 } from '../lib/types';
 import { ProviderLimitReset } from './ProviderLimitReset';
+import {
+  humanMs,
+  percentLeft,
+  limitRowRank,
+  limitRowText,
+  providerQuotaMark,
+  limitLabel,
+  limitValue,
+  useMinuteClock,
+} from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import {
@@ -19,6 +29,7 @@ import {
   IconButton,
   Input,
   ListRow,
+  MetaButton,
   Text,
 } from './ui';
 import {
@@ -108,15 +119,6 @@ export function providerStatusMark(provider: RouterProvider) {
   }
 }
 
-/** `12m`, `3h`, `6d` — coarse on purpose: this is a hint, not a countdown. */
-function humanMs(ms: number): string {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 60) return `${Math.max(1, minutes)}m`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h`;
-  return `${Math.round(hours / 24)}d`;
-}
-
 /**
  * The daemon reports WHERE a credential came from as a machine token
  * (`auth-file`, `env-var`, …); say it in words instead.
@@ -162,76 +164,6 @@ export function providerStatusLine(provider: RouterProvider): string {
 }
 
 /**
- * A `note` only reads as a QUOTA when it is short (`100.0% remaining`). Longer
- * prose ("OpenAI Codex did not report this quota window.") is an explanation,
- * not a value, and would bury the real numbers in a one-line summary.
- */
-const QUOTA_NOTE_MAX = 24;
-
-function quotaNote(row: ProviderLimitRow): string | null {
-  const note = row.note?.trim();
-  return note && note.length <= QUOTA_NOTE_MAX ? note : null;
-}
-
-/**
- * A percentage window: the provider reports a 0-100 scale (`limit` 100) rather
- * than raw token counts. The gateway fills `remaining` for those, and the TUI
- * footer renders exactly that number — so this surface must read `remaining`
- * too, or the same account shows `6%` here and `94%` there.
- */
-function percentRemaining(row: ProviderLimitRow): number | null {
-  if (typeof row.limit !== 'number' || row.limit !== 100) return null;
-  if (typeof row.remaining === 'number') return Math.round(row.remaining);
-  if (typeof row.used === 'number') return Math.round(100 - row.used);
-  return null;
-}
-
-/**
- * Percent of a metered window that is still left. A count window (GitHub Copilot
- * premium requests: `remaining` 300 of `limit` 1500) has no 0-100 scale, so it
- * reads `remaining` against `limit`.
- */
-function percentLeft(row: ProviderLimitRow): number | null {
-  const percent = percentRemaining(row);
-  if (percent !== null) return percent;
-  if (row.is_unlimited || typeof row.limit !== 'number' || row.limit <= 0) return null;
-  if (typeof row.remaining !== 'number') return null;
-  return Math.round((Math.max(0, row.remaining) / row.limit) * 100);
-}
-
-/**
- * Summary order, as the engine's `limit-row-pressure` ranks it: 0 for a window
- * with a number, 1 for an unlimited window, 2 for an unreported window. An
- * unlimited window rejects no request, so it must not take the place of one
- * that does.
- */
-function limitRowRank(row: ProviderLimitRow): number {
-  if (row.is_unlimited) return 1;
-  if (percentRemaining(row) !== null) return 0;
-  if (typeof row.used === 'number' && typeof row.limit === 'number' && row.limit > 0) return 0;
-  return quotaNote(row) !== null ? 0 : 2;
-}
-
-/**
- * One quota window in words. Providers are inconsistent on purpose here: some
- * send `used`/`limit`, some only a short note, some neither (the window exists
- * but went unreported), so each case gets its own honest rendering rather than
- * a fabricated `0%`.
- */
-function limitRowText(row: ProviderLimitRow): string | null {
-  const label = row.label?.trim();
-  if (!label) return null;
-  if (row.is_unlimited) return `${label} unlimited`;
-  const left = percentRemaining(row);
-  if (left !== null) return `${label} ${left}% left`;
-  if (typeof row.used === 'number' && typeof row.limit === 'number' && row.limit > 0) {
-    return `${label} ${Math.round((row.used / row.limit) * 100)}% used`;
-  }
-  const note = quotaNote(row);
-  return note ? `${label} ${note}` : label;
-}
-
-/**
  * The daemon's limits REPORT condensed to one line — `Claude 5h 16% · Claude
  * 7d 66%`. The report is the raw provider payload (`dynamic.limits`), so a
  * provider that reports nothing yields null rather than an empty shell.
@@ -250,12 +182,132 @@ export function providerLimitsLine(provider: RouterProvider): string | null {
   return text || null;
 }
 
-/** The quota window closest to running out, for the collapsed row. */
-function providerQuotaMark(provider: RouterProvider): string | null {
-  const rows = provider.limits?.dynamic?.limits;
-  if (!rows?.length) return null;
-  const left = rows.map(percentLeft).filter((value): value is number => value !== null);
-  return left.length ? `${Math.min(...left)}%` : null;
+/** Less than a fifth left is the err ink, less than half the warn ink. */
+function meterFill(left: number): string {
+  if (left < 20) return 'bg-err';
+  if (left <= 50) return 'bg-warn';
+  return 'bg-ok';
+}
+
+/**
+ * THE LIMITS OF ONE ACCOUNT, one meter for each window. The words say the value,
+ * so the fill ink only repeats it; a window without a number has no meter.
+ * Settings and the model picker paint the same meters.
+ */
+export function ProviderLimitMeters({
+  provider,
+  now,
+  className = '',
+}: {
+  provider: RouterProvider;
+  now: number;
+  className?: string;
+}) {
+  const rows = [...(provider.limits?.dynamic?.limits ?? [])].sort(
+    (a, b) => limitRowRank(a) - limitRowRank(b),
+  );
+  const shown = rows
+    .map((row) => ({ row, label: limitLabel(row, provider.label) }))
+    .filter((item): item is { row: ProviderLimitRow; label: string } => item.label !== null);
+  if (!shown.length) return null;
+  return (
+    <ul aria-label={`${provider.label} limits`} className={`space-y-2.5 ${className}`}>
+      {shown.map(({ row, label }, index) => {
+        const left = percentLeft(row);
+        const resetAt = row.window?.resets_at_ms;
+        const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
+        return (
+          <li key={row.id ?? `${label}-${index}`} className="min-w-0">
+            <span className="flex min-w-0 items-baseline gap-3">
+              <Text variant="meta" className="min-w-0 flex-1 truncate text-white">
+                {label}
+              </Text>
+              <Text variant="meta" className="shrink-0 tabular-nums">
+                {limitValue(row)}
+                {reset && ` · resets in ${reset}`}
+              </Text>
+            </span>
+            {left !== null && (
+              <span
+                role="meter"
+                aria-label={`${label} left`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={left}
+                className="meter-track mt-1 block h-1.5 w-full bg-edge"
+              >
+                <span
+                  className={`block h-full ${meterFill(left)}`}
+                  style={{ width: `${Math.max(0, Math.min(100, left))}%` }}
+                />
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * THE FACE OF ONE PROVIDER ROW: its name, its rank, one line of detail, the most
+ * urgent quota and the fold mark. Settings and the model picker show the same
+ * face, so a provider looks the same on both screens.
+ */
+export function ProviderSummary({
+  provider,
+  detail,
+  isAlarm = false,
+  mark,
+  isOpen,
+  isRankShown = true,
+}: {
+  provider: RouterProvider;
+  detail: string;
+  /** The model picker shows no rank: a pick there is for one session only. */
+  isRankShown?: boolean;
+  /** A rejected or degraded account: the detail wraps, in the ink of its state. */
+  isAlarm?: boolean;
+  mark?: string | null;
+  /** Undefined draws no chevron: the row has nothing to fold. */
+  isOpen?: boolean;
+}) {
+  const alarm = providerAuthState(provider) === 'rejected' ? 'text-err' : 'text-warn';
+  return (
+    <>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <Text variant="label" className="truncate">
+            {provider.label}
+          </Text>
+          {isRankShown && provider.is_default && (
+            <Text variant="meta" className="shrink-0">
+              (default)
+            </Text>
+          )}
+          {isRankShown && provider.is_fallback && (
+            <Text variant="meta" className="shrink-0">
+              (fallback)
+            </Text>
+          )}
+        </span>
+        <Text
+          variant="meta"
+          className={isAlarm ? `mt-0.5 block whitespace-normal ${alarm}` : 'mt-0.5 block truncate'}
+        >
+          {detail}
+        </Text>
+      </span>
+      {mark && (
+        <Text variant="meta" className="shrink-0 tabular-nums">
+          {mark}
+        </Text>
+      )}
+      {isOpen !== undefined && (
+        <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" aria-hidden />
+      )}
+    </>
+  );
 }
 
 /** The two ranks the fleet has. A model wears one of them, or neither. */
@@ -1438,6 +1490,7 @@ function ProviderThinkingMenu({
  */
 export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: string }) {
   const { providers, pending } = auth;
+  const now = useMinuteClock();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState<string | null>(null);
   /** The provider whose model list is open, the rank it will tag, and where it hangs. */
@@ -1496,16 +1549,15 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
     // No rows leave this div empty; hidden, it adds no second rule under its band's divider.
     <div className="divide-y divide-edge empty:hidden">
       {rows.map((provider) => {
-        const status = providerStatusMark(provider);
         const authed = isProviderAuthed(provider);
         const rejected = providerAuthState(provider) === 'rejected';
         const isProbing = pending === `status:${provider.id}`;
         const mark = providerQuotaMark(provider);
         const isOpen = authed && expanded.has(provider.id);
         const panelId = `provider-limits-${provider.id}`;
-        const limitLines = (provider.limits?.dynamic?.limits ?? [])
-          .map(limitRowText)
-          .filter((line): line is string => line !== null);
+        const hasLimits = (provider.limits?.dynamic?.limits ?? []).some(
+          (row) => limitLabel(row, provider.label) !== null,
+        );
 
         if (removing === provider.id && !provider.is_managed)
           return (
@@ -1598,14 +1650,13 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               trailing={
                 !authed && (
                   <span className="flex items-center pe-3 sm:pe-4">
-                    <Button
-                      variant="secondary"
-                      density="compact"
+                    <MetaButton
+                      isPicker
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >
                       {rejected ? 'Connect' : 'Sign in'}
-                    </Button>
+                    </MetaButton>
                   </span>
                 )
               }
@@ -1632,45 +1683,13 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     if (!isOpen) void auth.recheck(provider.id);
                   }}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Text variant="label" className="truncate">
-                        {provider.label}
-                      </Text>
-                      {provider.is_default && (
-                        <Text variant="meta" className="shrink-0">
-                          (default)
-                        </Text>
-                      )}
-                      {provider.is_fallback && (
-                        <Text variant="meta" className="shrink-0">
-                          (fallback)
-                        </Text>
-                      )}
-                    </span>
-                    <Text
-                      variant="meta"
-                      className={rejected ? 'mt-0.5 block whitespace-normal text-err' : 'mt-0.5 block truncate'}
-                    >
-                      {providerRowLine(provider)}
-                    </Text>
-                  </span>
-                  {authed && (
-                    <>
-                      <Text
-                        variant="meta"
-                        className="shrink-0"
-                        title={providerLimitsLine(provider) ?? status.label}
-                      >
-                        {mark ?? ''}
-                      </Text>
-                      <ChevronIcon
-                        open={isOpen}
-                        className="size-3 shrink-0 text-dialog-hint"
-                        aria-hidden
-                      />
-                    </>
-                  )}
+                  <ProviderSummary
+                    provider={provider}
+                    detail={providerRowLine(provider)}
+                    isAlarm={rejected}
+                    mark={authed ? (mark ?? '') : null}
+                    isOpen={authed ? isOpen : undefined}
+                  />
                 </ListRow>
               </div>
             </SwipeActions>
@@ -1683,17 +1702,11 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 <Text as="p" variant="section">
                   Limits
                 </Text>
-                {limitLines.length > 0 ? (
-                  <ul className="space-y-1">
-                    {limitLines.map((line, index) => (
-                      <li key={`${provider.id}-limit-${index}`}>
-                        <Text variant="meta">{line}</Text>
-                      </li>
-                    ))}
-                  </ul>
+                {hasLimits ? (
+                  <ProviderLimitMeters provider={provider} now={now} />
                 ) : !isProbing ? (
                   <Text as="p" variant="description">
-                    {provider.limits?.dynamic?.note ?? 'No limits reported by this provider.'}
+                    {provider.limits?.dynamic?.note ?? 'No limits reported.'}
                   </Text>
                 ) : null}
                 {authed && provider.id === 'openai-codex' && (
