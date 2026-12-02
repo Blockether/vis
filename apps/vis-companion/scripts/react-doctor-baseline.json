@@ -126,7 +126,7 @@
   "src/components/ReferenceAttachment.tsx react-hooks-js/set-state-in-effect 7e799c798864f2b5cad674053a9bb3a5974f623299c5afbcb38a186622ccab49": 1,
   "src/components/SearchMessages.tsx react-doctor/no-array-index-as-key c456b52de9d3f7caadd118661e89d8aa744425addf520a33feac76b16ab9207a": 1,
   "src/components/SearchMessages.tsx react-doctor/no-high-complexity-react-function dd5b59b1b7bae112fea141c2ef703959cec5e9862eeea00b0bc645872d5fc4e8": 1,
-  "src/components/SessionHeader.tsx react-doctor/no-high-complexity-react-function b349d141b835c4bc3e4599e60c5b7b224f17f84869b3e21ed479712d49e38520": 1,
+  "src/components/SessionHeader.tsx react-doctor/no-high-complexity-react-function 0364a009904a31930a41cf5e905ea45a6189810fdfbc6d112461465f3a290fe3": 1,
   "src/components/SessionHealth.tsx react-doctor/no-high-complexity-react-function 37faf66f87ff2eb6ef4d37062fa5d26f75896c6bc525b0c87b2c1fe4925ec3a4": 1,
   "src/components/SessionList.tsx react-doctor/no-giant-component ba2d22f8067ab2e1370905cb2b9c85bda06147bc1c71833d58fb28bbf3f0a815": 1,
   "src/components/SessionList.tsx react-doctor/no-high-complexity-react-function 41a149443a5d3671da1f08f69bae39b476be7f52f5469236a92e4ebd12bb8d30": 1,

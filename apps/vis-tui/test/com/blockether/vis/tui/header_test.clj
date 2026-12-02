@@ -180,7 +180,7 @@
             copy-hit
             (some #(when (= :copy-id (:kind %)) %) (.current interactions/hit-map))]
 
-        (expect (= (+ 1 (count "[python] Chat") vh/slot-gap-cols) (:col (write-by-text status-text))))
+        (expect (= (+ 1 (count "Chat") vh/slot-gap-cols) (:col (write-by-text status-text))))
         (expect (nil? (write-by-text notification)))
         (expect (= {:row 1 :col expected-id-col :width id-w} (:bounds copy-hit))))))
   (it "does not render stale ready voice status forever"
@@ -210,7 +210,8 @@
 (defdescribe
   single-session-title-test
   ;; User request: the session title stands at the left edge, not in the middle.
-  (it "puts the runtime and title at the left edge and registers no tab targets"
+  ;; User report 2026-12-02: the header must not tell the session runtime.
+  (it "puts only the title at the left edge and registers no tab targets"
       (let [db
             {:title "Current conversation"
              :session {:id "123e4567-e89b-12d3-a456-426614174000"
@@ -223,9 +224,10 @@
             (paint-header-grid 160 db)
 
             start
-            (.indexOf ^String row "[pilot] Current conversation")]
+            (.indexOf ^String row "Current conversation")]
 
         (expect (= 1 start))
+        (expect (not (str/includes? row "pilot")))
         (expect (not (str/includes? row "Other conversation")))
         (expect (not (str/includes? row "Outdated label")))
         (expect (not (str/includes? row " + ")))

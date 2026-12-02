@@ -22,7 +22,7 @@ import {
   SettingsIcon,
   ZenIcon,
 } from './icons';
-import { BAND_EDGE_CLASS, BandLabel, IconButton, SidebarToggle } from './ui';
+import { BAND_EDGE_CLASS, IconButton, SidebarToggle } from './ui';
 
 const GOAL_STATUS = Object.fromEntries(
   gatewaySchema.$defs.session_goal.properties.status.oneOf.map(({ const: status, title }) => [
@@ -92,7 +92,6 @@ export type SessionHeaderModel = Readonly<{
   /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
   agentPath?: AgentPath;
   sessionId: string;
-  runtimeId?: string;
   connected: boolean;
   goal?: SessionGoal | null;
   artifacts: Readonly<{ count: number; isOpen: boolean }>;
@@ -266,9 +265,6 @@ export function SessionHeader({
             }`}
           />
           <span className="shrink-0">{model.connected ? 'Connected' : 'Reconnecting'}</span>
-          {model.runtimeId && (
-            <BandLabel tone="hint">Runtime: {model.runtimeId}</BandLabel>
-          )}
           {goal && (
             <>
               <span aria-hidden="true" className="shrink-0">

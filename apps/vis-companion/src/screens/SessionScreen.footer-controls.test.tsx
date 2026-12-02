@@ -46,9 +46,17 @@ const toggle = (id: string, label: string, value: string, choices: string[]) => 
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('shows the runtime reported by the session', () => {
+// User report 2026-12-02: the header told the session runtime, which is not news to the user.
+it('does not show the session runtime in the header', () => {
   renderSessionScreen({ session: sessionFixture({ runtime_id: 'babashka' }) });
-  expect(screen.getByText('Runtime: babashka')).toBeInTheDocument();
+  expect(screen.queryByText(/Runtime:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/babashka/)).not.toBeInTheDocument();
+});
+
+// User report 2026-12-02: a new session showed one plain line instead of the Vis mark and its prompt.
+it('shows the brand mark and the prompt in a new session', async () => {
+  renderSessionScreen({ client: { transcript: () => Promise.resolve([]) } });
+  expect(await screen.findByText('What would you like to work on?')).toBeInTheDocument();
 });
 
 describe('composer response controls', () => {

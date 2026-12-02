@@ -81,7 +81,7 @@ const emptyClient = new Proxy(client, {
 export const Empty: Story = {
   args: { client: emptyClient },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText('Send a message to start.')).toBeVisible();
+    await expect(await canvas.findByText('What would you like to work on?')).toBeVisible();
   },
 };
 
