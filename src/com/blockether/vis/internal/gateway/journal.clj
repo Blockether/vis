@@ -614,13 +614,20 @@
   "Record that this process consumed `off` bytes of `generation`. `head` is its first full line.
    Callers hold [[tail-lock]]."
   [sid off head generation]
-  (swap! tails update
-    (str sid)
-    (fn [t]
-      (assoc (or t {:lock (Object.)})
-        :off (long off)
-        :head head
-        :generation generation)))
+  (let [k (str sid)]
+    (swap! tails (fn [m]
+                   (let [t (get m k)]
+                     ;; An idle journal leaves its tail as it is: no new map on each poll.
+                     (if (and t
+                              (== (long off) (long (:off t)))
+                              (identical? head (:head t))
+                              (= generation (:generation t)))
+                       m
+                       (assoc m
+                         k (assoc (or t {:lock (Object.)})
+                             :off (long off)
+                             :head head
+                             :generation generation)))))))
   nil)
 
 (defn- skip-own-bytes!
@@ -1250,6 +1257,28 @@
 ;; loop that runs in every vis process.
 (defonce ^:private drain-buf (atom (byte-array 0)))
 
+(defn- drain-buffer
+  "The reused read buffer of [[drain-file!]], with room for at least `n` bytes."
+  [^long n]
+  (let [^bytes b @drain-buf]
+    (if (>= (alength b) n) b (reset! drain-buf (byte-array n)))))
+
+(defn- head-unchanged?
+  "True when the open file still starts with the line `head`, byte for byte. It reads into the
+   reused buffer and makes no String: each poll checks the head of every tracked journal, and
+   [[read-head!]] there allocated about 12 KB for each idle journal (#544)."
+  [^RandomAccessFile raf ^long len ^String head]
+  (let [n (.length head)]
+    (and (< n len)
+         (let [^bytes buf (drain-buffer (inc n))]
+           (and (== (inc n) (read-at! raf 0 buf (inc n)))
+                (== 10 (aget buf n))
+                (loop [i 0]
+                  (cond (== i n) true
+                        (== (bit-and 0xff (aget buf i)) (int (.charAt head (unchecked-int i))))
+                        (recur (inc i))
+                        :else false)))))))
+
 (defn- deliver-line!
   "Deliver one journal line of `sid`. True when it was a line of another process."
   [sid ^String line]
@@ -1281,7 +1310,7 @@
         (read-journal! f
           (fn [^RandomAccessFile raf generation']
             (let [len (.length raf)
-                  head' (read-head! raf len)
+                  head' (if (and head (head-unchanged? raf len head)) head (read-head! raf len))
                   same-head? (and head (= head head'))
                   rewritten? (or (not= generation generation') (not= head head') (> off0 len))
                   off (if rewritten?
@@ -1296,9 +1325,7 @@
                     (let [want (int (- len off))
                           ;; Reuse one growable buffer across polls (single tailer thread) so
                           ;; steady-state tailing allocates NOTHING — no per-drain byte-array.
-                          ^bytes buf
-                          (let [^bytes b @drain-buf]
-                            (if (>= (alength b) want) b (reset! drain-buf (byte-array want))))
+                          ^bytes buf (drain-buffer want)
                           ;; The open file stays on one generation through a replacement.
                           remaining (int (read-at! raf off buf want))]
 

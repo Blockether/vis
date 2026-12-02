@@ -531,7 +531,28 @@
               (expect (< (.length f) len))
               (#'journal/drain-file! sid f)
               (expect (= ["turn.started" "content.delta" "turn.completed"]
-                         (mapv #(get % "type") @capture)))))))))
+                         (mapv #(get % "type") @capture))))))))
+  (it "does not copy the head of an unchanged journal on each poll (#544)"
+      ;; The tailer drains each tracked session about ten times a second. A copy of a
+      ;; 64 KiB head on each drain filled the 5 GB heap of a busy gateway.
+      (with-temp-journal
+        (fn [capture write!]
+          (let [sid "idle-head"
+                f (#'journal/session-file sid)
+                ^com.sun.management.ThreadMXBean bean
+                (java.lang.management.ManagementFactory/getThreadMXBean)
+                thread-id (.getId (Thread/currentThread))]
+            (write! sid [(assoc (turn-started "peer" dead-pid sid "T1")
+                           :text (apply str (repeat 65536 "x")))])
+            (#'journal/drain-file! sid f)
+            (expect (= 1 (count @capture)))
+            (dotimes [_ 200]
+              (#'journal/drain-file! sid f))
+            (let [before (.getThreadAllocatedBytes bean thread-id)]
+              (dotimes [_ 100]
+                (#'journal/drain-file! sid f))
+              (expect (< (/ (- (.getThreadAllocatedBytes bean thread-id) before) 100) 16384)))
+            (expect (= 1 (count @capture)) "An unchanged journal delivers nothing"))))))
 
 (defdescribe
   closed-session-test
