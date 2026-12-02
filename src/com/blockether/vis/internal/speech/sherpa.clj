@@ -210,6 +210,8 @@
 
 (defn- provision!
   [token]
+  ;; Each branch loads an ORT. A user-supplied path does not go through ensure-ort!.
+  (runtime/telemetry-off!)
   (let [given
         (System/getProperty native-path-property)
 

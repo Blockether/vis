@@ -57,6 +57,11 @@
 
 (def ^:private telemetry-disabled (delay (disable-telemetry!)))
 
+(defn telemetry-off!
+  "Turn off the ORT and DJL usage reports once. Call it before a native loader starts ORT."
+  []
+  @telemetry-disabled)
+
 (def shared-platforms
   "Platforms built and tested with both ONNX Runtime Java and Sherpa JNI."
   #{"osx-aarch64" "linux-x64" "linux-aarch64"})
@@ -160,7 +165,7 @@
    An explicit Java native path is respected when complete. Other platforms
    retain their independent upstream loaders."
   []
-  @telemetry-disabled
+  (telemetry-off!)
   (let [token (platform-token)]
     (if-not (contains? shared-platforms token)
       {:source :upstream :platform token}

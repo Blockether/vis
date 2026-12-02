@@ -211,6 +211,20 @@
                       (if previous-sherpa
                         (System/setProperty sherpa/native-path-property previous-sherpa)
                         (System/clearProperty sherpa/native-path-property)))))))
+  (it
+    "turns off ONNX Runtime telemetry for a user-supplied Sherpa directory"
+    ;; This branch does not call ensure-ort!. A telemetry thread that stays on
+    ;; uploads usage data and can abort the process at exit.
+    (let [previous (System/getProperty sherpa/native-path-property)
+          calls (atom 0)]
+      (try (System/setProperty sherpa/native-path-property "/user/sherpa")
+           (with-redefs [sherpa/installed? (constantly true)
+                         runtime/telemetry-off! #(swap! calls inc)]
+             (expect (= :property (:source (#'sherpa/provision! (sherpa/platform-token)))))
+             (expect (= 1 @calls)))
+           (finally (if previous
+                      (System/setProperty sherpa/native-path-property previous)
+                      (System/clearProperty sherpa/native-path-property))))))
   (it "carries NO other platform's libraries"
       ;; the classpath is where the 51 MB used to sit: every foreign platform
       ;; must be absent from it, downloaded or not.
