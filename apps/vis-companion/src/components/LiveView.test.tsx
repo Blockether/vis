@@ -469,7 +469,10 @@ describe('the log toolbar', () => {
     expect(copy).toHaveTextContent('Copy');
     fireEvent.click(copy);
 
-    expect(await screen.findByRole('button', { name: 'Copied' })).toHaveTextContent('Copied');
+    // The tick alone answers the press: the word stays "Copy", never "Copied" beside the tick.
+    const copied = await screen.findByRole('button', { name: 'Copied' });
+    expect(copied).toHaveTextContent(/^Copy$/);
+    expect(copied.querySelector('svg.lucide-check')).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith('line 0\nline 1\n  indented\tcell  \n\nend');
   });
 

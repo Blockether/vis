@@ -49,7 +49,10 @@ describe('SessionHeader', () => {
     // The clipboard answers nothing on its own, so the row keeps the panel standing and
     // says so itself.
     expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
-    await waitFor(() => expect(rows[1]).toHaveTextContent('copied'));
+    // The tick alone answers the press: no second "copied" word beside it.
+    await waitFor(() => expect(rows[1].querySelector('svg.lucide-check')).toBeInTheDocument());
+    expect(rows[1]).not.toHaveTextContent(/copied/i);
+    expect(screen.getByRole('status')).toHaveTextContent('Session id copied');
   });
 
   it('offers Export in the menu, and a press asks for the formats under the menu control', () => {

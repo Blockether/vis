@@ -173,7 +173,7 @@ export function SessionHeader({
     if (kebab.current) setMenu(menuPosition(kebab.current.getBoundingClientRect(), MENU_WIDTH));
   }, [asked]);
   // WHAT THE CLIPBOARD ANSWERED, worn by the row that asked it. Copying is silent, so
-  // the row leaves the menu standing and reports in its own badge for a moment; a verb
+  // the row leaves the menu standing and reports in its own mark for a moment; a verb
   // that closes the panel under the thumb that pressed it reports nothing at all.
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
   const copyReset = useRef<number | undefined>(undefined);
@@ -350,7 +350,6 @@ export function SessionHeader({
           <MenuItem
             title="Copy session id"
             meta={shortId}
-            badge={copy ?? undefined}
             icon={
               copy === 'copied' ? (
                 <CheckIcon className="size-3.5 text-ok" />
@@ -364,6 +363,10 @@ export function SessionHeader({
               void copySessionId();
             }}
           />
+          {/* The mark is the only visible answer; a screen reader hears it here. */}
+          <span role="status" className="sr-only">
+            {copy === 'copied' ? 'Session id copied' : copy === 'failed' ? 'Could not copy the session id' : ''}
+          </span>
           {commands.exportSession && (
             <MenuItem
               title="Export"

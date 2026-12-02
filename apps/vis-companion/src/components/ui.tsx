@@ -684,8 +684,8 @@ export function CopyChip({
   // chip drops its paper for the page's ink and joins the row of quiet controls every
   // other header in the app already wears.
   //
-  // The minimum width keeps "Copy" and "Copied" the same box, so the chip never jumps
-  // under the finger that just pressed it — but only while the word is THERE. Where a
+  // The word stays; only the mark answers the press, so the chip never says "Copied"
+  // twice. The minimum width keeps the box steady while the word is THERE. Where a
   // phone header has room for the mark alone, the box goes square instead of holding a
   // word's worth of air open beside the control next to it.
   const face =
@@ -719,7 +719,7 @@ export function CopyChip({
         <CopyIcon className="size-3 opacity-60" />
       )}
       <span className={`min-w-0 truncate ${density === 'compact' ? 'hidden sm:inline' : ''}`}>
-        {isCopying ? 'Copying…' : isCopied ? 'Copied' : children}
+        {children}
       </span>
       {failure}
     </button>
