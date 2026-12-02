@@ -660,7 +660,7 @@
                "    if [[ $VIS_TEST_INTERRUPT == after ]]; then kill -KILL \"$PPID\"; fi ;;\n"
                "  *) exec /bin/mv \"$@\" ;;\n" "esac\n")))}
         (fn [{:keys [exit output bin launcher env]}]
-          (expect (= 137 exit) output)
+          (expect (not (zero? exit)) output)
           (let [command ["bash" (.getAbsolutePath ^File launcher)]
                 active (active-native-dir bin)
                 stamp (slurp (io/file active "vis-agent-native.build"))
@@ -680,6 +680,30 @@
               (expect (zero? exit) output)
               (expect (str/includes? (:output (run-bash (conj command "--version") env))
                                      "new-runtime")))))))))
+
+(defdescribe native-rollback-test
+  (it "swaps the native release and rollback record as one selection"
+      (with-native-install-fixture
+        {:installed? true}
+        (fn [{:keys [exit output bin launcher env]}]
+          (expect (zero? exit) output)
+          (let [command ["bash" (.getAbsolutePath ^File launcher)]
+                first-release (active-native-dir bin)
+                update! #(run-bash (into command ["update" "--keep-gateway"]) env)
+                rollback! #(run-bash (conj command "rollback") env)]
+            (spit (io/file first-release "vis-agent-native.build") "9.9.8 old release now\n")
+            (spit (io/file first-release "vis-agent-python/libvispython.so") "old sidecar")
+            (let [updated (update!)
+                  second-release (active-native-dir bin)]
+              (expect (zero? (:exit updated)) (:output updated))
+              (expect (not= first-release second-release))
+              (let [result (rollback!)]
+                (expect (zero? (:exit result)) (:output result)))
+              (expect (= first-release (active-native-dir bin)))
+              (expect (= "old sidecar" (slurp (io/file (active-native-dir bin) "vis-agent-python/libvispython.so"))))
+              (let [result (rollback!)]
+                (expect (zero? (:exit result)) (:output result)))
+              (expect (= second-release (active-native-dir bin)))))))))
 
 (defdescribe
   production-install-test

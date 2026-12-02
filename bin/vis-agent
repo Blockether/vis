@@ -126,6 +126,46 @@ native_bundle_dir() {
   fi
 }
 
+# Only writers need the store lock. Readers see one whole record and release
+# directories stay in place, including between wrapper resolution and exec.
+native_bundle_commit_locked() {
+  set -e
+  local root="$1" next="$2" stamp selected="" rollback="" previous="" record
+  if [[ -f "$root/vis-agent-native.build" ]]; then
+    IFS= read -r stamp < "$root/vis-agent-native.build" || true
+    if [[ "$stamp" =~ [[:space:]]bundle=(release[.][[:alnum:]]+)$ ]]; then
+      selected="${BASH_REMATCH[1]}"
+    fi
+    if [[ "$stamp" =~ [[:space:]]rollback=(release[.][[:alnum:]]+)[[:space:]]bundle= ]]; then
+      rollback="${BASH_REMATCH[1]}"
+    fi
+  fi
+  if [[ "$next" == rollback ]]; then
+    [[ -n "$rollback" ]] || { echo "No previous native release to select." >&2; return 1; }
+    next="$rollback"
+  fi
+  local dir="$root/.vis-native-bundles/$next"
+  [[ -x "$dir/vis-agent-native" && -x "$dir/vis-agent" && -s "$dir/vis-agent-native.build" ]] ||
+    { echo "The requested native release is incomplete." >&2; return 1; }
+  [[ -z "$selected" ]] || previous=" rollback=$selected"
+  record="$(mktemp "$root/.vis-native-bundles/.selection.XXXXXX")"
+  trap 'rm -f -- "$record"' EXIT
+  printf '%s%s bundle=%s\n' "$(head -n1 "$dir/vis-agent-native.build")" "$previous" "$next" > "$record"
+  mv -f "$record" "$root/vis-agent-native.build"
+}
+
+native_bundle_commit() {
+  local root="$1" next="$2" lock="$1/.vis-native-bundles/.store.lock" script
+  script="$(declare -f native_bundle_commit_locked)"$'\nnative_bundle_commit_locked "$@"'
+  if command -v flock >/dev/null 2>&1; then
+    flock "$lock" bash -c "$script" vis-native-bundle "$root" "$next"
+  elif command -v lockf >/dev/null 2>&1; then
+    lockf -k "$lock" bash -c "$script" vis-native-bundle "$root" "$next"
+  else
+    die "Cannot lock the native release store. Install flock or lockf."
+  fi
+}
+
 # Resolve the public command through symlinks, even when it started a paired launcher.
 launcher_invoked="${VIS_NATIVE_BUNDLE_INVOKED:-${BASH_SOURCE[0]}}"
 launcher_path="${VIS_NATIVE_BUNDLE_LAUNCHER:-$launcher_invoked}"
@@ -1153,7 +1193,7 @@ update_native() {
   require_cmd tar "the native runtime"
   if vis_gh_ready; then say "downloading through the GitHub CLI (gh); VIS_NO_GH=1 uses curl"; fi
   local asset dl release_url downloads archive unpack native_root native_dir tui_asset tui_dl tui_archive tui_unpack web_dl web_archive web_unpack
-  local native_version native_commit native_track _native_metadata release_tag tui_library
+  local native_version native_commit native_track _native_metadata release_tag tui_library cleanup
   asset="$(vis_platform_asset)"
   local sums sums_dl checked="" named=0 pinned_beta=0
   if [[ -n "$target" && "$target" != latest ]]; then named=1; fi
@@ -1244,9 +1284,11 @@ update_native() {
   (( keep_gateway )) || release_stale_gateway
 
   downloads="$(mktemp -d "${TMPDIR:-/tmp}/vis-native-download.XXXXXX")"
-  unpack=""
-  trap 'rm -rf ${unpack:+"$unpack"} "$downloads"' EXIT
+  printf -v cleanup 'rm -rf -- %q' "$downloads"
+  trap "$cleanup" EXIT
   unpack="$(mktemp -d "$native_root/.vis-native-bundles/release.XXXXXX")"
+  printf -v cleanup 'rm -rf -- %q %q' "$unpack" "$downloads"
+  trap "$cleanup" EXIT
   archive="$downloads/engine.tar.gz"
   tui_archive="$downloads/tui.tar.gz"
   tui_unpack="$downloads/tui"
@@ -1334,15 +1376,13 @@ update_native() {
   fi
   [[ -z "$web_dl" ]] || mv -f "$web_unpack/vis-web" "$unpack/"
 
-  # The stamp is also the selection record. The single rename publishes the
-  # wrapper, engine and sidecars together. An unselected directory is not used.
-  # Keep old directories: a running gateway can still use their sidecars.
+  # Publish the complete release and the rollback ref with one rename. After
+  # handing off to the writer, failure must not remove a published directory.
   local publish_dir="$unpack"
-  printf '%s bundle=%s\n' "$(head -n1 "$unpack/vis-agent-native.build")" "${unpack##*/}" > "$unpack/.selection"
   rm -rf "$downloads"
-  # The exit trap must not remove a directory after its record is published.
   unpack=""
-  mv -f "$publish_dir/.selection" "$native_root/vis-agent-native.build"
+  trap - EXIT
+  native_bundle_commit "$native_root" "${publish_dir##*/}"
   if (( ! want_tui )) && [[ -e "$native_dir/vis-tui" || -e "$native_dir/$tui_library" ]]; then
     say "removed the terminal client (not a selected component)"
   fi
@@ -1394,6 +1434,7 @@ Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev
 
          Every update without --track or a beta tag selects release, even after beta or dev.
          A successful update records the selection for subsequent launches.
+         vis-agent rollback selects the preceding native release.
          Native updates include the matching Python worker and the selected components.
          Each download must match the SHA256SUMS of its release before it is unpacked.
          An installed desktop app of that track is refreshed too; none is installed for you.
@@ -2442,6 +2483,16 @@ case "${1:-}" in
     # Git and curl need the same corporate roots as the runtime they update.
     configure_system_trust "$(runtime_effective)" 1
     vis_do_update "$@"
+    ;;
+  rollback)
+    [[ "$#" == 1 ]] || die "Usage: vis-agent rollback"
+    [[ "$(read_state "$vis_track_file")" != dev ]] || die "Rollback requires the native track."
+    rollback_root="$bin_dir"
+    if (( launcher_is_git_owned )); then rollback_root="$vis_install_dir"; fi
+    [[ -d "$rollback_root/.vis-native-bundles" ]] || die "No previous native release to select."
+    native_bundle_commit "$rollback_root" rollback
+    say "Selected the previous native release. A running gateway keeps its release until it stops."
+    exit 0
     ;;
   switch)
     shift
