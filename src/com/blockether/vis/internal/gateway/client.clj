@@ -809,6 +809,18 @@
                   (<= (.toEpochMilli ^java.time.Instant started) (+ (long registry-ms) 1000)))
           handle)))))
 
+(def ^:private SIGNAL_EXIT_MS
+  "How long a daemon has to end after SIGTERM before SIGKILL. The daemon halts itself
+   when its shutdown takes more than 30 s."
+  35000)
+
+(defn- await-handle-exit!
+  "Block up to `ms` until the process of `handle` ends. Returns true when it ended."
+  [^java.lang.ProcessHandle handle ms]
+  (try (.get (.onExit handle) (long ms) java.util.concurrent.TimeUnit/MILLISECONDS)
+       true
+       (catch java.util.concurrent.TimeoutException _ false)))
+
 (defn- kill-registered-daemon!
   "Last resort for a daemon that stopped answering: signal the pid its own registry
    entry claims. A wedged daemon - event loop stuck, shutdown hook deadlocked, JVM
@@ -820,14 +832,16 @@
    port still being held; [[registered-daemon-handle]] refuses everything else, so
    a stranger is never signalled. SIGTERM first, because the daemon's own shutdown
    hook is what releases sessions, sandboxes and child processes; SIGKILL only if
-   the port is still held after it. Returns {:signal :term|:kill|nil :stopped? bool}."
-  [db {:keys [host port pid]}]
+   the process is still alive after [[SIGNAL_EXIT_MS]]. The daemon closes its port
+   at the start of its shutdown, so a free port does not show that the process ended.
+   Returns {:signal :term|:kill|nil :stopped? bool}."
+  [db {:keys [pid]}]
   (if-let [handle (registered-daemon-handle db pid)]
     (do (.destroy ^java.lang.ProcessHandle handle)
-        (if (await-port-free! host port 3000)
+        (if (await-handle-exit! handle SIGNAL_EXIT_MS)
           {:signal :term :stopped? true}
           (do (.destroyForcibly ^java.lang.ProcessHandle handle)
-              {:signal :kill :stopped? (await-port-free! host port 3000)})))
+              {:signal :kill :stopped? (await-handle-exit! handle 3000)})))
     {:signal nil :stopped? false}))
 
 (defn- acknowledged-stop
@@ -874,11 +888,7 @@
                              (= (long pid) (long (or (:pid entry) -1)))
                              (not= (long pid) (.pid (java.lang.ProcessHandle/current))))
                     (registered-daemon-handle db pid))]
-    (try (.get (.onExit ^java.lang.ProcessHandle handle)
-               (long DAEMON_EXIT_MS)
-               java.util.concurrent.TimeUnit/MILLISECONDS)
-         true
-         (catch java.util.concurrent.TimeoutException _ false))
+    (await-handle-exit! handle DAEMON_EXIT_MS)
     false))
 
 (defn stop-daemon!

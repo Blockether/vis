@@ -1313,6 +1313,23 @@
                    (expect (= :term (:escalated result)))
                    (expect (= ["/tmp/wedged/vis.db" fake-entry] @killed)))))
 
+;; Regression (reported: `vis-agent gateway stop` said "stopped by SIGTERM", but the
+;; daemon closed its port and then hung in its shutdown hook until a SIGQUIT).
+(defdescribe a-signalled-daemon-is-stopped-only-when-its-process-ends
+             (it "a daemon that frees its port but does not end gets SIGKILL"
+                 (let [p (.start (ProcessBuilder. ^java.util.List
+                                                  ["/bin/sh" "-c" "trap '' TERM; exec sleep 60"]))
+                       handle (.toHandle p)]
+                   (try (Thread/sleep 300)
+                        (let [result (with-redefs-fn {(rv 'registered-daemon-handle) (constantly handle)
+                                                      (rv 'await-port-free!) (constantly true)
+                                                      (rv 'SIGNAL_EXIT_MS) 300}
+                                       (fn []
+                                         ((rv 'kill-registered-daemon!) "/tmp/x/vis.db" fake-entry)))]
+                          (expect (= {:signal :kill :stopped? true} result))
+                          (expect (not (.isAlive handle))))
+                        (finally (.destroyForcibly p))))))
+
 (defdescribe a-pid-that-is-not-provably-ours-is-never-signalled
              (it "a dead pid, or none at all, escalates to nothing"
                  (with-redefs-fn {#'discovery/pid-alive? (constantly false)}

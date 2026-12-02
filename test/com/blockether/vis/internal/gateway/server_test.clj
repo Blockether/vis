@@ -45,6 +45,7 @@
     [com.blockether.vis.internal.gateway.wiring :as wiring]
     [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
     [com.blockether.vis.internal.sandbox.jail :as process-jail]
+    [taoensso.telemere :as tel]
     [com.blockether.vis.contract.wire :as wire]
     [com.blockether.vis.internal.gateway.server.transport.sse :as sse]
     [com.blockether.vis.internal.persistance.core :as persistance]
@@ -4854,6 +4855,48 @@
            (finally (restore installed)))
       (expect (nil? @@(rv 'signal-forensics))
               "restoring clears the installed marker so a later daemon can re-install"))))
+
+;; Regression (reported: a gateway hung after `gateway stop`; SIGTERM and three
+;; Ctrl-C did nothing, because `System/exit` blocks while the hook runs).
+(defdescribe
+  a-shutdown-that-hangs-halts-the-process
+  (it "the watchdog halts when the hook still runs after the limit"
+      (let [halted (promise)
+            release (promise)
+            hook (Thread. ^Runnable (fn [] @release))
+            previous @@(rv 'shutdown-thread)]
+        (.start hook)
+        (try (with-redefs-fn {(rv 'SHUTDOWN_LIMIT_MS) 50
+                              (rv 'halt!) (fn [status] (deliver halted status))
+                              #'process-jail/end-owner-run! (constantly nil)
+                              #'tel/stop-handlers! (constantly nil)}
+               (fn []
+                 (.join ^Thread ((rv 'watch-shutdown!) hook) 5000)
+                 (expect (= 1 (deref halted 0 :none)))))
+             (finally (deliver release true)
+                      (reset! @(rv 'shutdown-thread) previous)))))
+  (it "the watchdog does nothing when the hook ends in time"
+      (let [halted (promise)
+            hook (Thread. ^Runnable (fn [] nil))
+            previous @@(rv 'shutdown-thread)]
+        (.start hook)
+        (try (with-redefs-fn {(rv 'SHUTDOWN_LIMIT_MS) 5000
+                              (rv 'halt!) (fn [status] (deliver halted status))}
+               (fn []
+                 (.join ^Thread ((rv 'watch-shutdown!) hook) 6000)
+                 (expect (= :none (deref halted 0 :none)))))
+             (finally (reset! @(rv 'shutdown-thread) previous)))))
+  (it "a second stopping signal during the shutdown halts"
+      (let [halted (promise)
+            previous @@(rv 'shutdown-thread)]
+        (reset! @(rv 'shutdown-thread) (Thread/currentThread))
+        (try (with-redefs-fn {(rv 'halt!) (fn [status] (deliver halted status))
+                              #'process-jail/end-owner-run! (constantly nil)
+                              #'tel/stop-handlers! (constantly nil)}
+               (fn []
+                 ((rv 'exit-on-signal!) "INT" 2)
+                 (expect (= 130 (deref halted 0 :none)))))
+             (finally (reset! @(rv 'shutdown-thread) previous))))))
 
 (defdescribe
   a-stray-signal-never-stops-a-detached-daemon

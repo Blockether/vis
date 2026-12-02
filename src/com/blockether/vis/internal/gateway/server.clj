@@ -2847,6 +2847,58 @@
                        (transient {})
                        (Thread/getAllStackTraces))))
 
+(def ^:private SHUTDOWN_LIMIT_MS
+  "How long the shutdown hook can run before the process halts: the turn drain (8 s at
+   most), the resource reap and the worker stop."
+  30000)
+
+;; The thread of the running shutdown hook, or nil before the shutdown starts.
+(defonce ^:private shutdown-thread (atom nil))
+
+(defn- halt!
+  "End the process at once. The shutdown hooks do not run again."
+  [status]
+  (.halt (Runtime/getRuntime) (int status)))
+
+(defn- halt-stuck-shutdown!
+  "End a shutdown that does not finish. A hook that hangs blocks each later
+   `System/exit`, so SIGTERM and Ctrl-C cannot stop the process. Log where the stop
+   thread waits, end the confined processes, flush the log, then halt."
+  [reason status]
+  (let [frames (when-let [^Thread t @shutdown-thread] (mapv str (take 40 (.getStackTrace t))))]
+    (try (tel/log! :error
+                   ["gateway: shutdown did not finish -" reason "- halting; stop thread at"
+                    (str/join " <- " frames)])
+         (catch Throwable _ nil))
+    (deref (future (try (process-jail/end-owner-run!) (catch Throwable _ nil))
+                   (try (tel/stop-handlers!) (catch Throwable _ nil)))
+           5000
+           nil)
+    (halt! status)))
+
+(defn- watch-shutdown!
+  "Record `hook` as the shutdown thread. Halt the process when it still runs after
+   [[SHUTDOWN_LIMIT_MS]]. Returns the watchdog thread."
+  [^Thread hook]
+  (reset! shutdown-thread hook)
+  (doto (Thread. ^Runnable
+                 (fn []
+                   (try (.join hook (long SHUTDOWN_LIMIT_MS))
+                        (when (.isAlive hook)
+                          (halt-stuck-shutdown! (str "limit of " SHUTDOWN_LIMIT_MS " ms") 1))
+                        (catch InterruptedException _ nil)))
+                 "vis-gateway-shutdown-watchdog")
+    (.setDaemon true)
+    (.start)))
+
+(defn- exit-on-signal!
+  "Exit for a stopping signal. While the shutdown hook runs, `System/exit` blocks for
+   ever, so a repeated signal halts the process."
+  [signal-name signum]
+  (if @shutdown-thread
+    (halt-stuck-shutdown! (str "repeated SIG" signal-name) (+ 128 (long signum)))
+    (System/exit (+ 128 (long signum)))))
+
 (defn- install-signal-forensics!
   "Name — and, when it is collateral, SURVIVE — the signal that reaches a daemon.
 
@@ -2895,7 +2947,7 @@
                                                ["gateway: received SIG" (.getName s) "- stopping;"
                                                 (running-turn-count) "turn(s) running"]))
                                    (catch Throwable _ nil))
-                                 (when (= :exit action) (System/exit (+ 128 (.getNumber s))))))))]
+                                 (when (= :exit action) (exit-on-signal! (.getName s) (.getNumber s)))))))]
                    (assoc acc nm prev))
                  (catch Throwable _ acc)))
              {}
@@ -3006,6 +3058,7 @@
       (Runtime/getRuntime)
       (Thread. ^Runnable
                (fn []
+                 (watch-shutdown! (Thread/currentThread))
                  ;; Name the caller while the stack still exists: an
                  ;; in-process `System/exit` (extension, library,
                  ;; compiled script) leaves no other trace at all.
