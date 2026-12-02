@@ -2,6 +2,7 @@
 # bin/check-tla compares each check with this file.
 BlockExecution.adversarial.cfg pass
 BlockExecution.cfg pass
+BlockExecution.rollback.cfg pass
 CouncilChildTurn.adversarial.cfg pass
 CouncilChildTurn.cfg pass
 CouncilLeaderWake.cfg pass
@@ -23,9 +24,11 @@ RuntimeActivation.cache.cfg pass
 RuntimeSelectionPrompt.adversarial.cfg pass
 RuntimeSelectionPrompt.cfg pass
 SandboxGrantEpoch.adversarial.cfg pass
+SandboxGrantEpoch.babashka.cfg pass
 SandboxGrantEpoch.cfg pass
 SandboxPersistence.adversarial.cfg pass
 SandboxPersistence.cfg pass
+SandboxPersistence.manifest.cfg pass
 SessionTurnRuntime.adversarial.cfg pass
 SessionTurnRuntime.cfg pass
 SessionTurnRuntime.park.cfg pass
@@ -34,6 +37,7 @@ SnapshotForkLifecycle.adversarial.cfg pass
 SnapshotForkLifecycle.cfg pass
 SnapshotForkLifecycle_PruneWait.cfg pass
 WorkerLifecycle.adversarial.cfg pass
+WorkerLifecycle.babashka.cfg pass
 WorkerLifecycle.cfg pass
 mutants/BlockExecution_ClearAnyTag.cfg fail NoOldClear
 mutants/BlockExecution_FutureOnly.cfg fail NoFalseUnwind
@@ -42,6 +46,7 @@ mutants/BlockExecution_NoWallRecheck.cfg fail NoParkedExpiry
 mutants/BlockExecution_OverwriteReason.cfg fail FirstReason
 mutants/BlockExecution_RenewDisposed.cfg fail NoRenewWhenDisposed
 faults/BlockExecution_OpenRegistry.cfg fail NoLostHook
+faults/BlockExecution_TimeoutWithoutRollback.cfg fail TimeoutRollsBack
 mutants/BlockExecution_SkipEmptyWallWatch.cfg fail NonCancelledTimeoutSafe
 mutants/BlockExecution_RenewCancelled.cfg fail NoRenewWhenCancelled
 mutants/CouncilChildTurn_BudgetFence.cfg fail OnlyExhaustedWrites
@@ -132,12 +137,14 @@ faults/RuntimeSelectionPrompt_StaleProbe.cfg fail CapabilityFromReceiver
 mutants/SandboxGrantEpoch_AckBySession.cfg fail OnlyCurrentGrantCanAck
 mutants/SandboxGrantEpoch_NoAdmissionCheck.cfg fail FreshEntryAfterAckAndAudit
 mutants/SandboxGrantEpoch_ReleaseBySession.cfg fail OnlyOwnerCanRelease
+mutants/SandboxGrantEpoch_StaleBabashkaAdmission.cfg fail CurrentGrantAtEntry
 faults/SandboxPersistence_NoBudgetNotice.cfg fail NoSilentBudgetLoss
 faults/SandboxPersistence_NoRefusalReceipt.cfg fail RefusalNamesRetainedRevision
 faults/SandboxPersistence_UnpinnedRestore.cfg fail NoMixedRestore
 faults/SandboxPersistence_NoDigestCheck.cfg fail RestoreIsReported
 faults/SandboxPersistence_NoDurableReceipt.cfg fail ReceiptSurvives
 faults/SandboxPersistence_NoGCPin.cfg fail PinKeepsRevision
+mutants/SandboxPersistence_LateWorkerCheckpoint.cfg fail OwnerAndTimeoutFence
 mutants/SandboxPersistence_NoCatalogOwnerCheck.cfg fail NoOldOverwrite
 faults/SandboxPersistence_NoInvocationFence.cfg fail OwnerAndTimeoutFence
 faults/SandboxPersistence_NoLiveCommitFence.cfg fail NoMixedRestore
@@ -147,6 +154,7 @@ faults/SandboxPersistence_NoRevisionFence.cfg fail OwnerAndTimeoutFence
 faults/SandboxPersistence_NoRunFence.cfg fail OwnerAndTimeoutFence
 mutants/SandboxPersistence_NoSpillEligibility.cfg fail NoOldName
 mutants/SandboxPersistence_NoTimeoutFence.cfg fail NoTimedOutSave
+mutants/SandboxPersistence_WrongRuntimeRestore.cfg fail RestoreMatchesRuntime
 faults/SandboxPersistence_NoTimeoutIsolation.cfg fail OwnerAndTimeoutFence
 faults/SandboxPersistence_NoTurnCommitFence.cfg fail NoMixedRestore
 faults/SandboxPersistence_NoTurnRevisionFence.cfg fail OwnerAndTimeoutFence

@@ -1,5 +1,5 @@
 ---- MODULE BlockExecution ----
-EXTENDS Naturals
+EXTENDS Naturals, GuestRuntimeIdentity
 
 \* One SessionId and TurnRunKey, two InvocationIds, two WorkerGenerations.
 \* WorkerLifecycle owns process fences; HostCallRPC owns reply and peer identity.
@@ -311,4 +311,33 @@ RetirementOwnerFinishes == \A k \in Paths :
     /\ (s.stop[k].watch = "owned") ~> (s.stop[k].watch # "owned")
 StopSettles == \A k \in Paths : (s.stop[k].stage # "idle") ~>
               (s.stop[k].stage = "returned" /\ s.stop[k].watch \in {"idle", "done"})
+
+\* Target for both adapters, after the host stops a timed-out block.
+\* The first block writes live state but does not publish a checkpoint.
+\* A second block in the same turn must see only the saved value.
+SavedValues == {"v1", "v2"}
+InitRollback == \E r \in GuestIds, saved \in SavedValues :
+    s = [step |-> "running", pin |-> GuestPin(r, 1), format |-> GuestFormat(r),
+         generation |-> 1, saved |-> saved, live |-> saved, seen |-> "none"]
+WriteGuestState == /\ s.step = "running" /\ s.live = s.saved
+                   /\ s' = [s EXCEPT !.live = "dirty"]
+TimeOut == /\ s.step = "running"
+           /\ s' = [s EXCEPT !.step = "timed-out"]
+ResolveAfterTimeout(rollback) ==
+    /\ s.step = "timed-out"
+    /\ s' = [s EXCEPT !.step = "ready", !.generation = IF rollback THEN 2 ELSE @,
+                      !.live = IF rollback THEN s.saved ELSE @]
+EnterAfterTimeout == /\ s.step = "ready"
+                     /\ s' = [s EXCEPT !.step = "entered", !.seen = s.live]
+FinishRollback == s.step = "entered" /\ UNCHANGED s
+RollbackWith(rollback) == WriteGuestState \/ TimeOut \/ ResolveAfterTimeout(rollback) \/
+                          EnterAfterTimeout \/ FinishRollback
+RollbackNext == RollbackWith(TRUE)
+RollbackType == /\ s.pin \in {GuestPin(r, 1) : r \in GuestIds}
+                /\ s.format = GuestFormat(s.pin[1]) /\ s.generation \in 1..2
+                /\ s.step \in {"running", "timed-out", "ready", "entered"}
+                /\ s.saved \in SavedValues /\ s.live \in (SavedValues \cup {"dirty"})
+                /\ s.seen \in (SavedValues \cup {"none", "dirty"})
+TimeoutRollsBack == s.step = "entered" => s.seen = s.saved
+TimeoutReplacesContext == s.step = "entered" => s.generation = 2
 ====

@@ -1,5 +1,5 @@
 ---- MODULE SandboxGrantEpoch ----
-EXTENDS Integers
+EXTENDS Integers, GuestRuntimeIdentity
 
 \* WorkerLifecycle owns process loss. BlockExecution owns guest execution.
 \* SessionTurnRuntime owns abnormal turn detachment. Live grants use neither lock.
@@ -16,12 +16,12 @@ BlankBlock == [step |-> "idle", id |-> 0, tries |-> 0, start |-> None,
                auditDoneLive |-> None, admitEpoch |-> None, admitOwner |-> 0]
 NoEntry == [os |-> None, audit |-> None, current |-> None, start |-> None,
             ack |-> None, auditDoneLive |-> None, config |-> None,
-            reload |-> None]
+            reload |-> None, grantCurrent |-> TRUE]
 
-Init ==
+InitFor(runtime) ==
     /\ g = [owner |-> 1, durable |-> 0, publishing |-> FALSE,
             live |-> None, stale |-> FALSE, oldReleased |-> FALSE]
-    /\ env = [cached |-> 1, opening |-> "idle", saved |-> 0, config |-> 0,
+    /\ env = [runtime |-> runtime, cached |-> 1, opening |-> "idle", saved |-> 0, config |-> 0,
               stamp |-> 0, slot |-> 0, slotFailed |-> FALSE,
               retired |-> FALSE, afterUnlock |-> FALSE, audit |-> 0]
     /\ reload = [epoch |-> 0, step |-> "idle", checkedOwner |-> 0]
@@ -29,6 +29,9 @@ Init ==
     /\ block = BlankBlock
     /\ entry = NoEntry
     /\ violations = [release |-> FALSE, ack |-> FALSE, failure |-> FALSE]
+
+Init == InitFor("python")
+InitBabashka == InitFor("babashka")
 
 Effective == IF g.live = None THEN env.saved ELSE g.live
 Busy == turn # "idle"
@@ -250,11 +253,12 @@ Acknowledge(matches) ==
 
 Ack == Acknowledge(block.captured = g.live)
 
-\* loop/python_exec.clj:885-915. Capture the grant before audit options.
-\* On the jailed path it does not supply the RPC read/write roots.
+\* Capture the grant before entry in both runtimes. Only Python sends
+\* audit options over RPC (loop/python_exec.clj:885-915).
 ReadAuditOptions ==
     /\ block.step = "auditOptions"
-    /\ block' = [block EXCEPT !.step = "auditPolicy", !.options = g.live,
+    /\ block' = [block EXCEPT !.step = IF env.runtime = "python" THEN "auditPolicy" ELSE "enter",
+                              !.options = g.live,
                               !.admitEpoch = g.live, !.admitOwner = g.owner]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
@@ -299,7 +303,7 @@ AuditReturns ==
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
 \* loop/python_exec.clj:920-927. This read is the point of admission.
-\* Owner and epoch represent identity at this bound; stale cannot be admitted.
+\* Target for runtime/execution.clj: also check Babashka at this point.
 CurrentGrant == block.admitOwner = env.cached /\ block.admitOwner = g.owner /\
                 block.admitEpoch = g.live /\ ~g.stale
 EnterIf(current) ==
@@ -307,7 +311,7 @@ EnterIf(current) ==
     /\ entry' = [os |-> env.slot, audit |-> env.audit, current |-> Effective,
                  start |-> block.start, ack |-> block.ack,
                  auditDoneLive |-> block.auditDoneLive, config |-> env.config,
-                 reload |-> reload.epoch]
+                 reload |-> reload.epoch, grantCurrent |-> CurrentGrant]
     /\ block' = [block EXCEPT !.step = "running"]
     /\ UNCHANGED <<g, env, reload, turn, violations>>
 
@@ -341,7 +345,7 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
 TypeOK ==
     /\ g \in [owner : 0..2, durable : Epochs, publishing : BOOLEAN,
              live : MaybeEpochs, stale : BOOLEAN, oldReleased : BOOLEAN]
-    /\ env \in [cached : 1..2, opening : {"idle", "read", "install"}, saved : Epochs,
+    /\ env \in [runtime : GuestIds, cached : 1..2, opening : {"idle", "read", "install"}, saved : Epochs,
                config : 0..MaxReloads, stamp : 0..MaxReloads, slot : MaybeEpochs,
                slotFailed : BOOLEAN, retired : BOOLEAN, afterUnlock : BOOLEAN,
                audit : MaybeEpochs]
@@ -358,7 +362,7 @@ TypeOK ==
     /\ block.admitOwner \in 0..2
     /\ entry \in [os : MaybeEpochs, audit : MaybeEpochs, current : MaybeEpochs,
                  start : MaybeEpochs, ack : MaybeEpochs, auditDoneLive : MaybeEpochs,
-                 config : None..MaxReloads, reload : None..MaxReloads]
+                 config : None..MaxReloads, reload : None..MaxReloads, grantCurrent : BOOLEAN]
     /\ violations \in [release : BOOLEAN, ack : BOOLEAN, failure : BOOLEAN]
 
 OnlyOwnerCanRelease == ~violations.release
@@ -368,7 +372,9 @@ FailedBuildKeepsGrantPending == ~violations.failure
 StableGrantAtEntry ==
     (entry.current # None /\ entry.current = entry.start) =>
         /\ entry.os = entry.current
-        /\ entry.audit = entry.current
+        /\ (env.runtime = "python" => entry.audit = entry.current)
+
+CurrentGrantAtEntry == entry.grantCurrent /\ (entry.current # None => entry.os = entry.current)
 
 \* Select the race after successful
 \* audit return for the acknowledged grant, not any earlier race.

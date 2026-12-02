@@ -1,5 +1,5 @@
 ---- MODULE WorkerLifecycle ----
-EXTENDS Naturals
+EXTENDS Naturals, GuestRuntimeIdentity
 
 \* Assumptions: HostCallRPC owns reply and EOF behavior per TransportEpoch.
 \* SandboxGrantEpoch owns the policy snapshot returned by launch-policy!.
@@ -26,12 +26,16 @@ NoKey == "none"
 Artifacts == {1, 2}
 HandOffProfiles == {"handoff", "handoff-runtime", "handoff-protocol", "handoff-environment"}
 HandOff == profile \in HandOffProfiles
-\* Selection ID and descriptor fields are distinct. A profile changes one field at a time.
-RuntimeId(g) == IF g = 2 /\ profile = "handoff-runtime" THEN "pilot" ELSE "python"
-ArtifactGeneration(g) == IF profile = "handoff" THEN g ELSE 1
+SandboxProfile == profile \in {"core", "core-babashka"}
+\* The session has a fixed pin. A new catalog does not change it.
+RuntimeId(g) == IF profile = "core-babashka" \/ (g = 2 /\ profile = "handoff-runtime")
+                THEN "babashka" ELSE "python"
+ArtifactGeneration(g) == IF profile \in {"handoff", "core-babashka"} THEN g ELSE 1
+ArtifactPin(g) == GuestPin(RuntimeId(g), ArtifactGeneration(g))
+SessionPin == ArtifactPin(1)
 Protocol(g) == IF profile = "handoff-protocol" THEN g ELSE 1
 Environment(g, dir) == <<dir, IF profile = "handoff-environment" THEN g ELSE 1>>
-Compatibility(g, role, dir) == <<RuntimeId(g), ArtifactGeneration(g), Protocol(g),
+Compatibility(g, role, dir) == <<ArtifactPin(g), GuestFormat(RuntimeId(g)), Protocol(g),
                                  role, Environment(g, dir), JailGeneration>>
 Stage == {"unused", "spawn", "native-return", "connect", "bootstrap",
           "prewarm", "temp-close", "ready", "exited"}
@@ -63,7 +67,7 @@ Init == /\ profile \in Profiles
         /\ stopKeys = {}
         /\ keptChild = "none"
 
-AllowedKey(k) == CASE profile = "core" -> k = "sandbox"
+AllowedKey(k) == CASE SandboxProfile -> k = "sandbox"
                   [] profile = "shared" -> k = "shared"
                   [] profile \in {"pool", "same-dir"} -> TrustedExtension(k)
                   [] profile = "shutdown" -> k = "trustedA"
@@ -79,22 +83,22 @@ Warm(p) == procs[p].stage \in {"prewarm", "temp-close"}
 CanWarm(p) == procs[p].owner \in {"pool", "claim", "direct", "cleanup", "shutdown", "none"}
 
 \* worker.clj:451–461,1607–1613. These atom writes do not acquire the key lock.
-RegisterPolicy == /\ profile = "core" /\ policy = "none"
+RegisterPolicy == /\ SandboxProfile /\ policy = "none"
                   /\ policy' = "set"
                   /\ UNCHANGED <<profile, procs, nextId, slot, demand, retired, poolOn,
                                   keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                   stopKeys, keptChild>>
-LiftRetirement == /\ profile = "core" /\ policy = "set" /\ "sandbox" \in retired
+LiftRetirement == /\ SandboxProfile /\ policy = "set" /\ "sandbox" \in retired
                   /\ retired' = retired \ {"sandbox"}
                   /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, poolOn,
                                   keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                   stopKeys, keptChild>>
-ForgetPolicy == /\ profile = "core" /\ policy = "set" /\ slot["sandbox"] = 0
+ForgetPolicy == /\ SandboxProfile /\ policy = "set" /\ slot["sandbox"] = 0
                 /\ policy' = "none"
                 /\ UNCHANGED <<profile, procs, nextId, slot, demand, retired, poolOn,
                                 keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                                 stopKeys, keptChild>>
-ForgetRetirement == /\ profile = "core" /\ policy = "none" /\ "sandbox" \in retired
+ForgetRetirement == /\ SandboxProfile /\ policy = "none" /\ "sandbox" \in retired
                     /\ retired' = retired \ {"sandbox"}
                     /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, poolOn,
                                     keptDirs, selection, storedArtifacts, probe, bad, shutdown,
@@ -229,7 +233,9 @@ FailSpare(p) == /\ procs[p].owner \in {"pool", "claim", "cleanup", "shutdown", "
                                 stopKeys, keptChild>>
 
 \* worker.clj:1227–1275. Publish runs before release of the key lock.
+MatchesSessionPin(k,p) == k = "sandbox" => ArtifactPin(procs[p].artifact) = SessionPin
 Publishable(k,p) == /\ procs[p].key = k /\ procs[p].owner \in {"direct", "claim"}
+                    /\ MatchesSessionPin(k,p)
                     /\ demand[k].stage = "wait" /\ slot[k] = 0 /\ procs[p].stage = "ready"
 StartCurrent(k) == shutdown \in {"running", "returned"} /\ ~demand[k].missed
 Publish(k,p, current) == /\ Publishable(k,p) /\ current
@@ -367,7 +373,7 @@ Prune(d) == /\ d \in keptDirs
                             selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
 \* PROPOSAL: activation can change the next request, not the live worker or jail.
-Activate == /\ HandOff /\ selection = 1
+Activate == /\ (HandOff \/ profile = "core-babashka") /\ selection = 1
             /\ selection' = 2
             /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
                             keptDirs, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
@@ -443,7 +449,7 @@ Next == \/ Idle \/ RegisterPolicy \/ LiftRetirement \/ ForgetPolicy \/ ForgetRet
         \/ ProbeReply \/ ProbeFinish \/ Activate \/ Collect \/ DrainPool \/ SnapshotKeys
         \/ StopDeadline \/ ReturnStop
 
-TypeOK == /\ profile \in ({"core", "shared", "pool", "shutdown", "same-dir"} \cup HandOffProfiles)
+TypeOK == /\ profile \in ({"core", "core-babashka", "shared", "pool", "shutdown", "same-dir"} \cup HandOffProfiles)
           /\ procs \in [WorkerGeneration -> [stage : Stage, owner : Owners,
                          key : WorkerIdentity \cup {NoKey}, dir : Dirs, artifact : Artifacts,
                          spare : BOOLEAN, pin : BOOLEAN, open : BOOLEAN, tempOpen : BOOLEAN, callback : BOOLEAN,
@@ -470,6 +476,7 @@ UniqueOwner == /\ \A k \in WorkerIdentity : slot[k] # 0 =>
                /\ \A k \in WorkerIdentity : StopHeld(k) => demand[k].stage = "idle"
 RetiredCannotStart == "retired-start" \notin bad
 SandboxNeedsPolicy == "no-policy" \notin bad
+SandboxUsesSessionPin == slot["sandbox"] # 0 => MatchesSessionPin("sandbox", slot["sandbox"])
 LateNativeNeverConnects == "late-native" \notin bad
 ProbeIsCurrent == "probe" \notin bad
 ProbeRejectsReplacement == "probe-replacement" \notin bad

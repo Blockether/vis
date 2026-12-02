@@ -23,9 +23,23 @@ One `SessionId` and one `TurnRunKey`. One `InvocationId` runs to a result, and a
 
 `HostProgress`, `DeadlineProgress`, and `CancelProgress` have weak fairness. The model does not require the guest to exit, the park to end, or another block to start. `WorkerLifecycle` owns actual process teardown, `HostCallRPC` owns reply routing, and `SessionTurnRuntime` owns later turn admission. The model does not cover multiple callbacks, detached Tasks, or a full second block.
 
+## Rollback after timeout
+
+`BlockExecution.rollback.cfg` checks the target recovery rule after the host
+stops a timed-out block. It uses both guest pins and formats. The first block
+can change a guest value before the timeout. The next block in the same turn
+must use a new worker generation and see the saved value, not that change.
+`TimeoutWithoutRollback` leaves the changed value in the context. Refusing the
+checkpoint is not sufficient to prevent the next block from seeing it.
+
+This configuration does not run guest code or prove that the engine admits
+another block in the same turn. `SandboxPersistence` checks the checkpoint
+publication rule separately.
+
 ## Results
 
-`BlockExecution.cfg` and `BlockExecution.adversarial.cfg` pass exhaustively. An empty initial snapshot is not a reason to skip the wall wait. A hook commit after a drain of an empty vector sees a different registry state. A cancel after the early flag read cannot install a replacement slot at the final update.
+`BlockExecution.cfg` and `BlockExecution.adversarial.cfg` pass exhaustively. An empty initial snapshot is not a reason to skip the wall wait. A hook commit after a drain of an empty vector sees a different registry state. A cancel after the early flag read cannot install a replacement slot at the final update. `BlockExecution.rollback.cfg` passes for both
+runtimes (24 distinct states).
 
 | Mutant | Failed property |
 |---|---|
@@ -43,5 +57,6 @@ The cases below are in `faults/`.
 | Case | Failed property |
 |---|---|
 | `OpenRegistry` | `NoLostHook` |
+| `TimeoutWithoutRollback` | `TimeoutRollsBack` |
 
 `ClearAnyTag` enables the await fault to keep a late clear reachable without dropping the wall wait. Run `bin/check-tla --only BlockExecution` from the Vis root.

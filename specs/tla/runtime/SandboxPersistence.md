@@ -37,12 +37,15 @@ assume filesystem durability after power loss.
 |---|---|---:|
 | `SandboxPersistence.cfg` | PASS, exhaustive | 68 |
 | `SandboxPersistence.adversarial.cfg` | PASS, exhaustive | 173 |
+| `SandboxPersistence.manifest.cfg` | PASS, exhaustive | 578 |
 
 | Mutant | Expected invariant failure |
 |---|---|
+| `LateWorkerCheckpoint` | `OwnerAndTimeoutFence` |
 | `NoCatalogOwnerCheck` | `NoOldOverwrite` |
 | `NoSpillEligibility` | `NoOldName` |
 | `NoTimeoutFence` | `NoTimedOutSave` |
+| `WrongRuntimeRestore` | `RestoreMatchesRuntime` |
 
 The cases below are in `faults/`.
 
@@ -191,28 +194,20 @@ ordering are assumptions to discharge in the implementation. The model does not
 establish file-system durability, repeat retries, or fork-destination readiness;
 the latter is a gate on `SnapshotForkLifecycle`, not implied by the pass here.
 
-To repeat the expanded check, pass this configuration text to `check`:
+`SandboxPersistence.manifest.cfg` runs these cases for Python (`vis-python`,
+version 1) and Babashka (`vis-babashka-edn`, version 1). The artifact pin and
+snapshot revision are independent. `ReadProposal` refuses a different artifact
+pin even if the manifest format matches. It also checks the runtime, format
+and format version before it returns any saved names. The artifact check
+models session binding in `runtime/activation.clj`; the header check models
+`read-manifest` in `session/checkpoint.clj`. The model does not read files or
+verify guest serialization.
 
-```cfg
-INIT InitProposal
-NEXT NextProposal
-CONSTANTS
-  Cases = {"commit", "partial", "empty", "unchanged", "budget", "io",
-           "timedOut", "cancelled", "error", "incompatible", "badSource", "badDigest",
-           "noManifest", "dependency", "oldWorker", "oldRun", "oldInvocation", "oldRef",
-           "deleted", "pin", "missingNative", "oversizeArtifact", "oldTurnRef"}
-  Targets = {"live", "turn"}
-INVARIANT ProposalType
-INVARIANT OwnerAndTimeoutFence
-INVARIANT DeleteFence
-INVARIANT RefsAreWhole
-INVARIANT PinKeepsRevision
-INVARIANT ReadUsesPin
-INVARIANT ReceiptNamesRetained
-INVARIANT ReceiptSurvives
-INVARIANT RestoreIsReported
-INVARIANT EmptyDoesNotFallBack
-```
+`WrongRuntimeRestore` changes only the runtime ID in the header and removes
+only its comparison. `LateWorkerCheckpoint` changes only the active worker
+generation after staging. Without that comparison, the old worker can publish
+even though the turn run, invocation, epoch and expected refs still match.
+Run `bin/check-tla --only SandboxPersistence`.
 
 ## Generation check
 

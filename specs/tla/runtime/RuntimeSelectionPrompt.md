@@ -72,7 +72,9 @@ Clojure paths start at `src/com/blockether/vis/internal/`.
 runtime section reaches the provider with a new one. These slots do not model
 the code's prefix choice. `Reopen` takes artifact availability as an input; it
 does not model loss of a durable pin during normal collection. The two Python
-refs in `Catalog` are model inputs, not saved Python package digests. The model
+refs in `Catalog` are model inputs, not saved Python package digests. The
+selection, worker and manifest checks use the same `GuestRuntimeIdentity` pins.
+The model
 also omits other prompt text, lock wait, block results and public list, detail
 and snapshot routes. The create cache does not promise replay across a process
 restart or expiry. Session deletion is outside these bounds.

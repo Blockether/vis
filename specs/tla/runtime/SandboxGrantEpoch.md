@@ -1,7 +1,8 @@
 # SandboxGrantEpoch
 
-The current code checks grant identity when it acknowledges a replacement and
-again after audit setup. Both baseline configurations pass.
+Python checks grant identity when it acknowledges a replacement and again
+after audit setup. The Babashka configuration checks the target shared
+admission rule. It does not require the Python audit RPC.
 
 ## Code map and review changes
 
@@ -29,10 +30,17 @@ record. The final read rejects the old preparation and retries. The
 `FreshEntryAfterAckAndAudit`. A publication after admission does not change
 the fixed context of that invocation.
 
+For Babashka, `ReadAuditOptions` captures the owner and live epoch but does not
+send an audit RPC. The final gate requires the current owner and epoch and no
+pending refresh. `CurrentGrantAtEntry` checks these facts and the OS launch
+grant at entry. `StaleBabashkaAdmission` skips the final gate and lets a worker
+enter after a grant change.
+
 ## Bounds and results
 
-One session, two owner epochs, initial grant 0, two changed grants (one in
-`ReleaseBySession`), two modeled refresh attempts per invocation, two serial
+One session, two owner epochs, initial grant 0, and up to two changed grants.
+`ReleaseBySession` and the Babashka checks use one changed grant. The baseline
+and Babashka checks use two refresh attempts per invocation, two serial
 invocations, and one settings reload. Both blocks can run in one turn.
 Reload epochs and grant epochs are separate. The baseline uses weak fairness
 for in-flight block steps, not for submission, grants, reload or teardown.
@@ -44,12 +52,14 @@ effective grant only. It is not a latest-at-entry guarantee for every run.
 |---|---|---:|
 | `SandboxGrantEpoch.cfg` | PASS, exhaustive | 1,303,328 |
 | `SandboxGrantEpoch.adversarial.cfg` | PASS, exhaustive | 1,303,328 |
+| `SandboxGrantEpoch.babashka.cfg` | PASS, exhaustive | 65,403 |
 
 | Mutant | Expected invariant failure |
 |---|---|
 | `AckBySession` | `OnlyCurrentGrantCanAck` |
 | `NoAdmissionCheck` | `FreshEntryAfterAckAndAudit` |
 | `ReleaseBySession` | `OnlyOwnerCanRelease` |
+| `StaleBabashkaAdmission` | `CurrentGrantAtEntry` |
 
 `AckBySession` clears a newer pending grant. `ReleaseBySession` releases an
 entry held by the new owner. Run `bin/check-tla --only SandboxGrantEpoch`.

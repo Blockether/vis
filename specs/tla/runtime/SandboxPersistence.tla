@@ -1,5 +1,5 @@
 ---- MODULE SandboxPersistence ----
-EXTENDS Integers, FiniteSets
+EXTENDS Integers, GuestRuntimeIdentity, FiniteSets
 
 \* One SessionId; one live state and one checkpoint at a persisted TurnSlot.
 \* BlockExecution: a timeout can keep globals (loop/python_exec.clj:739-784).
@@ -198,7 +198,8 @@ VARIABLE p
 ProposalCases == {"commit", "partial", "empty", "unchanged", "budget", "io",
                   "timedOut", "cancelled", "error", "incompatible", "badSource",
                   "badDigest", "noManifest", "dependency", "oldWorker", "oldRun",
-                  "oldInvocation", "oldRef", "oldTurnRef", "deleted", "pin", "missingNative", "oversizeArtifact"}
+                  "oldInvocation", "oldRef", "oldTurnRef", "deleted", "pin", "missingNative", "oversizeArtifact",
+                  "wrongRuntime", "wrongFormat", "wrongVersion", "wrongArtifact"}
 SessionId == 1
 TurnSlot == "turn"
 Live == "live"
@@ -210,10 +211,11 @@ SessionEpoch == p.sessionEpoch
 SnapshotRef(slot) == IF slot = Live THEN p.liveRef ELSE p.turnRef
 SnapshotPin == p.pin
 Receipt(state, rev) == [status |-> state, SnapshotRevision |-> rev]
-RuntimeId == "selected"
-FormatId == "native"
+RuntimeId == p.sessionPin[1]
+FormatId == GuestFormat(RuntimeId)
 FormatVersion == 1
-InitialManifest == [RuntimeId |-> RuntimeId, FormatId |-> FormatId, FormatVersion |-> FormatVersion,
+InitialManifest == [RuntimeId |-> RuntimeId, FormatId |-> FormatId,
+                    FormatVersion |-> FormatVersion,
                     SnapshotRevision |-> 1, source |-> 1, value |-> 1, inventory |-> Names]
 NewManifest(c) == [InitialManifest EXCEPT !.SnapshotRevision = 2,
                      !.source = IF c \in {"empty", "missingNative"} THEN 0 ELSE 2,
@@ -226,7 +228,9 @@ InitProposal == /\ scenario \in Cases
                 /\ step = 0 /\ generation = 0 /\ live = 0 /\ turn = 0 /\ staged = 0
                 /\ expected = 0 /\ lastCommit = 0 /\ notice = 0
                 /\ target = 0 /\ readState = 0 /\ found = 0 /\ report = 0
-                /\ p = [phase |-> "prepare", owner |-> InitialOwner,
+                /\ \E runtime \in GuestIds :
+                   p = [phase |-> "prepare", owner |-> InitialOwner,
+                        sessionPin |-> GuestPin(runtime, 1), reopenPin |-> GuestPin(runtime, 1),
                         candidate |-> InitialOwner, sessionEpoch |-> 1, expectedEpoch |-> 1,
                         expectedRef |-> 1, expectedTurnRef |-> 1,
                         liveRef |-> 1, turnRef |-> 1,
@@ -265,14 +269,14 @@ RaceOwner == /\ p.phase = "staged"
                                        [] OTHER -> @,
                         !.store = IF scenario \in {"oldRef", "oldTurnRef"} THEN @ \cup {3} ELSE @]
 
-Authority == /\ p.candidate.SessionId = p.owner.SessionId
-             /\ p.candidate.WorkerGeneration = p.owner.WorkerGeneration
+AuthorityExceptWorker == /\ p.candidate.SessionId = p.owner.SessionId
              /\ p.candidate.TurnRunKey = p.owner.TurnRunKey
              /\ p.candidate.InvocationId = p.owner.InvocationId
              /\ p.expectedEpoch = SessionEpoch
              /\ p.expectedRef = SnapshotRef(Live)
              /\ p.expectedTurnRef = SnapshotRef(TurnSlot)
              /\ ~p.deleted
+Authority == AuthorityExceptWorker /\ p.candidate.WorkerGeneration = p.owner.WorkerGeneration
 CandidatePresent == scenario \in {"commit", "empty", "partial", "pin", "timedOut", "cancelled", "error",
                                   "oldWorker", "oldRun", "oldInvocation", "oldRef", "oldTurnRef", "deleted",
                                   "missingNative", "oversizeArtifact"}
@@ -284,18 +288,18 @@ Outcome == CASE ~Authority -> "refused"
              [] scenario = "missingNative" -> "failed"
              [] scenario \in {"timedOut", "cancelled", "error"} -> "refused"
              [] scenario = "io" -> "failed"
-             [] scenario \in {"incompatible", "badSource", "badDigest", "noManifest", "dependency"}
-                -> "unavailable"
+             [] scenario \in {"incompatible", "badSource", "badDigest", "noManifest", "dependency",
+                             "wrongRuntime", "wrongFormat", "wrongVersion", "wrongArtifact"} -> "unavailable"
              [] scenario = "unchanged" -> "unchanged"
              [] scenario = "partial" -> "partial"
              [] OTHER -> "committed"
-MayPublish == /\ Authority /\ VerifiedCandidate
-              /\ scenario # "timedOut" /\ scenario # "cancelled" /\ scenario # "error"
+CanPublish(authority) == /\ authority /\ VerifiedCandidate
+                         /\ scenario \notin {"timedOut", "cancelled", "error"}
 
 \* The store transaction selects each SnapshotRef and records the save receipt.
 \* Keep both refs unchanged on a refusal. A clear commits a new empty manifest.
-PublishProposal == /\ p.phase = "publish"
-                   /\ LET commit == MayPublish
+PublishIf(authority) == /\ p.phase = "publish"
+                   /\ LET commit == CanPublish(authority)
                           r == IF commit THEN 2 ELSE p.liveRef
                       IN /\ p' = [p EXCEPT !.phase = "receipt",
                                !.liveRef = r,
@@ -303,6 +307,7 @@ PublishProposal == /\ p.phase = "publish"
                                !.store = @,
                                !.receipt = Receipt(Outcome, r),
                                !.badCommit = commit /\ (~Authority \/ p.tainted)]
+PublishProposal == PublishIf(Authority)
 
 \* A gateway can stop before it sends the result. Result lookup after a stop
 \* uses the durable receipt and not a local success flag or an inferred result.
@@ -336,7 +341,8 @@ CollectProposal == /\ p.phase = "collect"
                    /\ p' = [p EXCEPT !.phase = "read",
                               !.store = @ \cap {p.liveRef, p.turnRef, p.pin}]
 BeginRead == /\ p.phase = "picked" /\ scenario # "pin"
-             /\ p' = [p EXCEPT !.phase = "read"]
+             /\ p' = [p EXCEPT !.phase = "read",
+                            !.reopenPin = IF scenario = "wrongArtifact" THEN GuestPin(RuntimeId, 2) ELSE @]
 
 \* A manifest with no verified inventory gives a checkpoint-wide reason.
 \* If inventory is verified, attribute failures without using artifact bytes.
@@ -345,10 +351,17 @@ SnapshotManifest(r) == CASE r = 2 -> NewManifest(scenario)
                                                             !.source = 3, !.value = 3]
                         [] OTHER -> InitialManifest
 ReadRevision == SnapshotPin
-SelectedManifest == SnapshotManifest(ReadRevision)
-ReadFailure == CASE p.pin = 0 -> "unavailable"
+ReadManifest(r) == [SnapshotManifest(r) EXCEPT
+                      !.RuntimeId = IF scenario = "wrongRuntime" THEN OtherGuest(RuntimeId) ELSE @,
+                      !.FormatId = IF scenario = "wrongFormat" THEN GuestFormat(OtherGuest(RuntimeId)) ELSE @,
+                      !.FormatVersion = IF scenario = "wrongVersion" THEN 2 ELSE @]
+SelectedManifest == ReadManifest(ReadRevision)
+ReadFailure(checkRuntime) == CASE p.pin = 0 -> "unavailable"
+                 [] p.reopenPin # p.sessionPin -> "artifact"
                  [] scenario = "noManifest" -> "manifest"
-                 [] scenario = "incompatible" -> "format"
+                 [] checkRuntime /\ SelectedManifest.RuntimeId # RuntimeId -> "runtime"
+                 [] SelectedManifest.FormatId # FormatId \/ SelectedManifest.FormatVersion # FormatVersion \/
+                    scenario = "incompatible" -> "format"
                  [] scenario = "badSource" -> "read"
                  [] scenario = "badDigest" -> "digest"
                  [] scenario = "dependency" -> "dependency"
@@ -358,9 +371,9 @@ StopBeforePublish == /\ p.phase = "staged" /\ scenario \in {"commit", "empty"}
                      /\ p' = [p EXCEPT !.phase = "coldReceipt",
                                 !.store = @ \cap {p.liveRef, p.turnRef},
                                 !.receipt = Receipt("unavailable", p.liveRef)]
-ReadProposal == /\ p.phase = "read"
-                /\ LET why == ReadFailure
-                       known == IF why \in {"unavailable", "manifest"}
+ReadIf(checkRuntime) == /\ p.phase = "read"
+                /\ LET why == ReadFailure(checkRuntime)
+                       known == IF why \in {"unavailable", "manifest", "artifact", "runtime", "format"}
                                 THEN {} ELSE SelectedManifest.inventory
                    IN p' = [p EXCEPT !.phase = "restored", !.reason = why,
                               !.inventory = known, !.readRevision = ReadRevision,
@@ -373,18 +386,29 @@ ReadProposal == /\ p.phase = "read"
                                             [] why = "omitted" -> known \ {"spill"}
                                             [] why = "dependency" -> known \ {"helper"}
                                             [] OTHER -> {}]
+ReadProposal == ReadIf(TRUE)
 ReleaseProposal == /\ p.phase = "restored"
                    /\ p' = [p EXCEPT !.phase = "done", !.pin = 0]
 DoneProposal == /\ p.phase = "done" /\ UNCHANGED p
+CommonProposalNext == StageProposal \/ EnterPublish \/ RaceOwner \/ Deliver \/ StopBeforeDelivery \/
+                      RecoverWorker \/ NextInvocation \/ PinProposal \/ ReplacePinned \/
+                      CollectProposal \/ BeginRead \/ StopBeforePublish \/ ReleaseProposal \/ DoneProposal
 NextProposal == /\ UNCHANGED <<scenario, LegacyVars>>
-                /\ (StageProposal \/ EnterPublish \/ RaceOwner \/ PublishProposal \/ Deliver \/ StopBeforeDelivery \/
-                     RecoverWorker \/ NextInvocation \/ PinProposal \/ ReplacePinned \/
-                     CollectProposal \/ BeginRead \/ StopBeforePublish \/ ReadProposal \/ ReleaseProposal \/ DoneProposal)
+                /\ (CommonProposalNext \/ PublishProposal \/ ReadProposal)
 
 ProposalType == /\ scenario \in ProposalCases /\ p.liveRef \in 0..3 /\ p.turnRef \in 0..3
                 /\ p.pin \in 0..3 /\ p.store \subseteq SnapshotRevision
                 /\ p.inventory \subseteq Names /\ p.restored \subseteq Names
                 /\ p.tainted \in BOOLEAN /\ p.badCommit \in BOOLEAN
+                /\ p.sessionPin \in {GuestPin(r, 1) : r \in GuestIds}
+                /\ p.reopenPin \in {GuestPin(RuntimeId, v) : v \in 1..2}
+RestoreMatchesRuntime == p.phase \in {"restored", "done"} =>
+    /\ (scenario = "wrongRuntime" => p.restored = {} /\ p.reason = "runtime")
+    /\ (scenario \in {"wrongFormat", "wrongVersion"} => p.restored = {} /\ p.reason = "format")
+    /\ (p.restored # {} =>
+           LET m == ReadManifest(p.readRevision) IN
+               /\ m.RuntimeId = RuntimeId /\ m.FormatId = FormatId /\ m.FormatVersion = FormatVersion)
+    /\ (p.reopenPin # p.sessionPin => p.restored = {} /\ p.reason = "artifact")
 OwnerAndTimeoutFence == ~p.badCommit
 DeleteFence == p.deleted => p.liveRef = 0 /\ p.turnRef = 0
 RefsAreWhole == \A r \in {p.liveRef, p.turnRef} \ {0} :

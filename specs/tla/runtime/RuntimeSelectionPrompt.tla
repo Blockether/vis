@@ -1,5 +1,5 @@
 ---- MODULE RuntimeSelectionPrompt ----
-EXTENDS Naturals
+EXTENDS Naturals, GuestRuntimeIdentity
 CONSTANTS Gateways, TurnLimit
 VARIABLES b, s
 vars == <<b, s>>
@@ -37,12 +37,12 @@ ExplicitLegacyChoice == (b.created /\ b.request # "omitted") => b.request = "pyt
 
 \* The modern check includes current code and PROPOSAL rules. Only optional
 \* packages such as Babashka have saved digests. The two Python refs are model inputs.
-Py1 == <<"python", "v1">>
-Py2 == <<"python", "v2">>
-Bb1 == <<"babashka", "v1">>
+Py1 == GuestPin("python", 1)
+Py2 == GuestPin("python", 2)
+Bb1 == GuestPin("babashka", 1)
 NoneRef == <<"none", "none">>
 Refs == {NoneRef, Py1, Py2, Bb1}
-RuntimeIds == {"python", "babashka"}
+RuntimeIds == GuestIds
 Requests == RuntimeIds \cup {"omitted", "unsupported"}
 TurnSteps == {"idle", "boot", "ready", "sent", "lost", "error"}
 ReplySteps == {"none", "accepted", "reused", "refused"}
