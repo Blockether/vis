@@ -3635,11 +3635,37 @@
   ([] (load-failures (workspace/cwd-root)))
   ([root] (filterv #(or (nil? (:project-root %)) (= root (:project-root %))) @failures)))
 
+(defn- installed-api-update-hint
+  "Give the update command from the local receipt when a Vis SDK import fails."
+  [path project-root error]
+  (when (re-find #"^(?:vis-python: )?(?:(?:ModuleNotFoundError|ImportError): No module named 'blockether\.vis\.[\w.]+'|ImportError: cannot import name '\w+' from 'blockether\.vis(?:\.[\w.]+)?')"
+                 (str error))
+    (when-let [receipt (some (fn [dir]
+                              (let [f (io/file dir "receipt.json")]
+                                (when (.isFile f) f)))
+                            (paths/ancestor-chain (.getParentFile (io/file path))))]
+      (let [{:strs [repository_url subdirectory]}
+            (try (json/read-json (slurp receipt) :key-fn identity)
+                 (catch Exception _ nil))]
+        (when-let [[_ source] (and (string? repository_url)
+                                  (re-matches #"https://github\.com/([a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100})" repository_url))]
+          (when (or (nil? subdirectory)
+                    (and (string? subdirectory) (not (re-find #"\p{Cntrl}" subdirectory))))
+            (str " This installed release was made for an older Vis API. Run `vis-agent extension update "
+                 source " --trust"
+                 (when (seq subdirectory)
+                   (str " --subdirectory "
+                        (if (re-matches #"[A-Za-z0-9_./-]+" subdirectory)
+                          subdirectory
+                          (str "'" (str/replace subdirectory "'" "'\\''") "'"))))
+                 (when project-root " --project")
+                 "`, then run /reload.")))))))
+
 (defn- failure-summary
   "One line for a load failure. The prompt omits the source fingerprints: the model
    cannot act on them, and the user notice and the doctor check keep them."
   ([failure] (failure-summary failure true))
-  ([{:keys [file error extension stale? loaded-fingerprint requested-fingerprint]} fingerprints?]
+  ([{:keys [file error extension stale? loaded-fingerprint requested-fingerprint older-vis-api?]} fingerprints?]
     (paths/compact-path-text
       nil
       (util/redact-secret-text
@@ -3654,7 +3680,8 @@
                    (str "; requested fingerprint " requested-fingerprint))
                  ". "
                  error
-                 " Fix the extension or its configuration, then run /reload to retry.")
+                 (when-not older-vis-api?
+                   " Fix the extension or its configuration, then run /reload to retry."))
             (str/replace #"\u001b\[[0-?]*[ -/]*[@-~]" "")
             (str/replace #"[\p{Cntrl}&&[^\n\t]]" ""))
         (keep (fn [[key value]]
@@ -5372,21 +5399,24 @@ __import__('vis_sdk').load()
                      (swap! loaded assoc entry-key entry)
                      (swap! retired conj prev-ctx))
                    (catch Throwable t
-                     (tel/log! {:level :warn
-                                :id ::load-failed
-                                :data {:file (str f) :error (ex-message t)}
-                                :msg (str "Python extension failed to load: " f
-                                          " — " (ex-message t))})
-                     (let [package (or (:extension (get blocked path))
+                     (let [hint (installed-api-update-hint path project-root (ex-message t))
+                           error (if hint (str (ex-message t) "." hint) (ex-message t))
+                           package (or (:extension (get blocked path))
                                        (get-in plans [f :package-metadata "name"]))
                            previous (last-good-entry (vals old-loaded) path package)
                            [_ sha source-sha] (some #(when (= path (first %)) %) fp)]
+
+                       (tel/log! {:level :warn
+                                  :id ::load-failed
+                                  :data {:file (str f) :error error}
+                                  :msg (str "Python extension failed to load: " f " — " error)})
 
                        (swap! failures conj
                          (merge (select-keys (ex-data t) [:changed-inputs :changed-distributions])
                                 {:file (str f)
                                  :project-root project-root
-                                 :error (ex-message t)
+                                 :error error
+                                 :older-vis-api? (boolean hint)
                                  :extension (or (:extension (ex-data t)) (:ext-name previous))
                                  :stale? (boolean previous)
                                  :loaded-fingerprint

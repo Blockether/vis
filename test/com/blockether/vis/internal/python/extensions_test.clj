@@ -7399,6 +7399,35 @@ ext.tool(beta_version, tag='observation')
                    (expect (= :ok (:slash/status (#'pyx/reload-slash {:command/argv []}))))
                    (expect (= [:config :extensions :hooks :announce] @steps))))))
 
+(defdescribe installed-extension-api-error-test
+  (it "names the update command only for installed extensions with a missing Vis API"
+    (let [missing-api "import blockether.vis.extension\n"
+          receipt (fn [repo folder]
+                    (json-text {"repository_url" (str "https://github.com/" repo)
+                                "subdirectory" folder}))]
+      (with-fresh-loaded
+        {"old/current/extension.py" missing-api
+         "old/current/receipt.json" (receipt "acme/old" "")
+         "nested/current/extension.py" "from blockether.vis import extension\n"
+         "nested/current/receipt.json" (receipt "acme/monorepo" "plugins/nested")
+         "third-party/current/extension.py" "import not_a_vis_dependency_fixture\n"
+         "third-party/current/receipt.json" (receipt "acme/third-party" "")
+         "local.py" missing-api}
+        (fn [result _]
+          (let [failures (pyx/load-failures)
+                failed (fn [suffix] (some #(when (str/ends-with? (:file %) suffix) %) failures))]
+            (expect (= 4 (:failed result)))
+            (doseq [[suffix command] [["old/current/extension.py" "vis-agent extension update acme/old --trust"]
+                                      ["nested/current/extension.py"
+                                       "vis-agent extension update acme/monorepo --trust --subdirectory plugins/nested"]]
+                    :let [{:keys [error] :as failure} (failed suffix)]]
+              (expect (str/includes? error "older Vis API"))
+              (expect (str/includes? error command))
+              (expect (str/includes? (#'pyx/failure-summary failure) command)))
+            (doseq [suffix ["local.py" "third-party/current/extension.py"]]
+              (expect (str/includes? (#'pyx/failure-summary (failed suffix))
+                                     "Fix the extension or its configuration")))))))))
+
 (defdescribe
   reload-diagnostic-report-test
   (it
