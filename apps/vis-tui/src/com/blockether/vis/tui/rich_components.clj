@@ -462,7 +462,9 @@
   "One edge line across `width`, as the web border between the sections of a rich row."
   [width]
   (let [width (max 1 (long width))]
-    [(assoc (segment-row :rich-line [{:text (apply str (repeat width \─)) :fg t/code-border-fg}])
+    [(assoc (segment-row :rich-line [{:text (apply str (repeat width \─))
+                                       ;; The web hairline: text ink at 18 % over the paper.
+                                       :fg (t/mix-color t/code-block-bg t/dialog-fg 0.18)}])
        :component-width width)]))
 
 (defn paint-segments!
