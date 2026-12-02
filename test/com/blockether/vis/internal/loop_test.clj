@@ -3302,7 +3302,14 @@
         (expect (nil? (#'iteration/stream-replay-delay-ms
                         dropped
                         {:replays 0 :replay-evidence {:output-phase :content} :reply-received? true})))
-        (expect (nil? (#'iteration/stream-replay-delay-ms dropped {:replays 0}))))))
+        (expect (nil? (#'iteration/stream-replay-delay-ms dropped {:replays 0})))))
+  (it "re-sends an incomplete response after output, but not a filtered one"
+      (let [incomplete (fn [reason]
+                         (ex-info "incomplete"
+                                  {:type :svar.core/stream-incomplete :reason reason :tool-call-count 1}))]
+        (expect (= 2000 (#'iteration/stream-replay-delay-ms (incomplete nil) {:replays 0})))
+        (expect (nil? (#'iteration/stream-replay-delay-ms (incomplete "content_filter")
+                                                          {:replays 0}))))))
 
 (def ^:private failed-iteration-routing (deref #'iteration/failed-iteration-routing))
 

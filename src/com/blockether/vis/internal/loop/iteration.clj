@@ -84,12 +84,23 @@
    channel to drop the partial reply. The pi coding agent uses the same schedule."
   [2000 4000 8000])
 
+(defn- incomplete-stream?
+  "True when the provider marked the response incomplete for a reason that a re-send
+   can clear. A content filter stops it again; an output limit has its own type."
+  [^Throwable e]
+  (let [data (ex-data e)]
+    (and (= :svar.core/stream-incomplete (:type data))
+         (not (str/includes? (str/lower-case (str (or (:reason data)
+                                                      (:incomplete-reason (:stream-finalization data)))))
+                             "content")))))
+
 (defn- stream-failure
-  "The dropped, truncated or stalled stream in the cause chain of `e`, or nil."
+  "The dropped, truncated, incomplete or stalled stream in the cause chain of `e`, or nil."
   [^Throwable e]
   (some #(when (or (perr/stream-truncated-error? %)
                    (perr/stream-connection-error? %)
-                   (perr/pre-output-stream-abort? %))
+                   (perr/pre-output-stream-abort? %)
+                   (incomplete-stream? %))
            %)
         (loop-errors/bounded-cause-chain e)))
 
@@ -104,7 +115,7 @@
   (when-let [failure (stream-failure e)]
     (when (and (or replay-evidence
                    (some #(pos? (long (or (get (ex-data failure) %) 0)))
-                         [:content-acc-len :tool-args-acc-len]))
+                         [:content-acc-len :tool-args-acc-len :tool-call-count]))
                (not reply-received?)
                (not cancelled?)
                (< (long replays) (count STREAM_REPLAY_DELAYS_MS)))
@@ -117,7 +128,7 @@
   (let [limit (count STREAM_REPLAY_DELAYS_MS)
         ;; The reasons of Svar's own stream recovery.
         reason (case (:type (ex-data (stream-failure e)))
-                 :svar.core/stream-truncated :stream-truncated
+                 (:svar.core/stream-truncated :svar.core/stream-incomplete) :stream-truncated
                  :svar.core/stream-idle-timeout :stream-idle
                  :svar.core/stream-semantic-timeout :stream-stalled
                  :svar.core/stream-ttft-timeout :no-response
