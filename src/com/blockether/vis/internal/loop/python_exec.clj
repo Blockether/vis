@@ -213,7 +213,7 @@
   "The error of a block that reached its time limit. The model reads that the stop
    is the normal limit for one block, not a fault, that extension calls have no
    limit (they park the wall, see [[rt/park-blocking-wall]]), and which Python
-   state the next block starts from: `:kept`, `:restarted` or `:retired`."
+   state the next block starts from: `:kept`, `:discarded`, `:restarted` or `:retired`."
   [timeout-ms python-state]
   (let [ms
         (long timeout-ms)
@@ -222,7 +222,14 @@
         (if (and (pos? ms) (zero? (rem ms 1000))) (str (quot ms 1000) "s") (str ms " ms"))
 
         no-response
-        "The block was waiting in native code and did not respond to the stop, so "]
+        "The block was waiting in native code and did not respond to the stop, so "
+
+        restored
+        (str "Imports, functions, classes and variables saved from "
+             "earlier blocks are restored; open files, connections and values the snapshot "
+             "could not save are gone, and the next block starts with a notice that names "
+             "them. The block was not run again: check what it already did before you "
+             "continue.")]
 
     (cond-> {:message
              (str
@@ -234,14 +241,11 @@
                  :kept
                  "Python state is kept."
 
+                 :discarded
+                 (str "Vis discarded the changes of this block and restarted Python. " restored)
+
                  :restarted
-                 (str
-                   no-response
-                   "Vis restarted Python. Imports, functions, classes and variables saved from "
-                   "earlier blocks are restored; open files, connections and values the snapshot "
-                   "could not save are gone, and the next block starts with a notice that names "
-                   "them. The block was not run again: check what it already did before you "
-                   "continue.")
+                 (str no-response "Vis restarted Python. " restored)
 
                  :retired
                  (str no-response "Vis shut down its Python process.")))}
@@ -774,6 +778,8 @@
                        :error (timeout-error timeout-ms
                                              (cond restarted? :restarted
                                                    retired? :retired
+                                                   ;; [[execute-code]] renews this context.
+                                                   (:python-sandbox-factory env) :discarded
                                                    :else :kept))
                        :timeout? true}
                 out

@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.loop.python-exec-test
-  (:require [com.blockether.vis.internal.config.runtime-settings :as rt]
+  (:require [clojure.string :as str]
+            [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.loop.python-exec :as python-exec]
             [com.blockether.vis.internal.python.env :as python-env]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -133,4 +134,17 @@
             (expect (cancellation/cancelled? token))
             (expect (zero? @factory-calls))
             (expect (identical? old @(:python-sandbox env)))
-            (expect @retired))))))
+            (expect @retired)))))
+  (it "does not say that state is kept when the session discards the timed-out block"
+      (let [session "discard-after-wall"
+            env {:python-sandbox-factory (constantly (delay :replacement))
+                 :python-context-retired-atom (atom false)}]
+        (with-redefs-fn
+          {#'rt/await-wall (fn [execution _ timeout] (await-gate execution) timeout)
+           #'python-env/run-python-block (constantly {})
+           #'python-exec/interrupt-block! (constantly nil)}
+          (fn []
+            (let [message (get-in (#'python-exec/run-python-code session "pass" :env env)
+                                  [:error :message])]
+              (expect (str/includes? message "Vis discarded the changes of this block") message)
+              (expect (not (str/includes? message "Python state is kept.")) message)))))))

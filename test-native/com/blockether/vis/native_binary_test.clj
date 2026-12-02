@@ -1072,7 +1072,7 @@
 (defdescribe
   native-python-interrupt-control-test
   (it
-    "unwinds a timed-out Python block and reuses its interpreter through the linked control plane"
+    "unwinds a timed-out Python block and discards its changes through the linked control plane"
     (let [dir
           (temp-dir "vis-native-interrupt")
 
@@ -1087,7 +1087,7 @@
 
           fixtures
           ["cancelled_value = 41\nwhile True:\n    pass"
-           "print('NATIVE_INTERRUPT_RECOVERED', cancelled_value + 1)"]
+           "print('NATIVE_INTERRUPT_RECOVERED', 'cancelled_value' in globals())"]
 
           reply
           (fn [stream? text]
@@ -1114,10 +1114,10 @@
                         (expect finished? "A Python timeout must not wedge the linked agent")
                         (expect (= 0 exit) output)
                         (expect (some #(and (str/includes? % "Time limit reached")
-                                            (str/includes? % "Python state is kept."))
+                                            (str/includes? % "Vis discarded the changes of this block"))
                                       tools)
                                 (pr-str tools))
-                        (expect (some #(str/includes? % "NATIVE_INTERRUPT_RECOVERED 42") tools)
+                        (expect (some #(str/includes? % "NATIVE_INTERRUPT_RECOVERED False") tools)
                                 (pr-str tools))
                         (expect (str/includes? output "NATIVE_INTERRUPT_COMPLETE") output))
                       (finally (.stop server 0))))))
