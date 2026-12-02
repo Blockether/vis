@@ -63,7 +63,7 @@
                          (str/split-lines source))
           :values (update-vals values #(String. ^bytes % java.nio.charset.StandardCharsets/UTF_8)))))
     (core-section [_ _] "Use the Fake rules.")
-    (prompt-section [_ _] "Use a Fake form, not Python.")
+    (prompt-section [_ _ _] "Use a Fake form, not Python.")
     (provider-tool [_]
       {:name "fake_block" :description "Run a Fake form." :source-param "source"
        :schema {:type "object" :properties {"source" {:type "string"}} :required ["source"]}})))
@@ -117,7 +117,7 @@
               (let [fork (random-uuid)
                     fork-turn (random-uuid)
                     context (runtime/start! fake {})
-                    reopened (assoc environment :session-id fork :runtime/guest (delay context))]
+                    reopened (assoc environment :session-id fork :runtime/guest (atom context) :grant-owner nil)]
                 (try
                   (expect (checkpoint/fork! sid fork [[(:session-turn-id result) fork-turn]] true format-id))
                   (runtime/restore! fake context fork)
@@ -162,8 +162,8 @@
 (defn- package-adapter [installed before-install]
   (let [before-install (or before-install (constantly nil))]
     (reify
-      activation/ArtifactVariants
-      (new-variant [_ _] (package-adapter installed nil))
+      runtime/ArtifactVariants
+      (new-variant [_ _] (package-adapter installed before-install))
       runtime/SessionRuntime
       (descriptor [_] {:id "babashka" :available true :tool-name "bb" :persistence "ephemeral"})
       (provider-tool [_] {:name "bb"})
@@ -183,7 +183,7 @@
       (format-source [_ source] source)
       (capture [_ _] nil)
       (core-section [_ _] "")
-      (prompt-section [_ _] ""))))
+      (prompt-section [_ _ _] ""))))
 
 (defdescribe runtime-artifact-lifecycle-test
   (it "does not reclaim before boot settles or while the gateway owns a claim"
@@ -286,7 +286,7 @@
                         (expect (= stored (runtime/context env)))
                         [(:session-id env) ref])
                       (finally (loop-env/dispose-environment! env)))))]
-            (expect (identical? first-adapter (:adapter binding-one)))
+            (expect (not (identical? first-adapter (:adapter binding-one))))
             (artifact/release! store binding-one)
             (expect (= 0 (:deleted (artifact/collect! store))))
             (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
@@ -297,7 +297,7 @@
                   (expect (= (:digest binding-one) (runtime/context resumed)))
                   (expect (not (identical? second-adapter (runtime/adapter resumed))))
                   (expect (= (:digest second-package) (:digest fresh)))
-                  (expect (identical? second-adapter (:adapter fresh)))
+                  (expect (not (identical? second-adapter (:adapter fresh))))
                   (expect (= ["one" "two" "one"] (mapv :bytes @installed)))
                   (finally
                     (loop-env/dispose-environment! resumed)

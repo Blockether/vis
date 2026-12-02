@@ -211,16 +211,21 @@
 
 (defonce ^:private task-tools (atom {}))
 
+(defn task-tool-spec
+  "Return the Task options declared for a sandbox tool, or nil for a direct call."
+  [{:keys [task? task-kind detachable?]}]
+  (when (or task? task-kind)
+    {:kind (or task-kind :tool) :detachable? (not= false detachable?)}))
+
 (defn mark-task-tools!
   "Mark the sandbox bindings owned by a Python extension."
   [session entries]
   (swap! task-tools update session
          (fn [held]
-           (reduce (fn [m {:keys [name task? task-kind detachable?]}]
-                     (if (or task? task-kind)
-                        (assoc m name {:kind (or task-kind :tool)
-                                       :detachable? (not= false detachable?)})
-                        (dissoc m name)))
+           (reduce (fn [m {:keys [name] :as entry}]
+                     (if-let [spec (task-tool-spec entry)]
+                       (assoc m name spec)
+                       (dissoc m name)))
                    held entries))))
 
 (defn- task-name [kind binding-name args display]
@@ -279,17 +284,42 @@
         (cancel!)
         (throw e)))))
 
-(defn- await-task [sid call id options]
-  (let [token (when-let [token (get options "token")] [call token])
-        opts {:block call :token token :timeout-ms (min 250 (long (get options "timeout_ms" 0)))
-              :leave? (true? (get options "leave"))
-              :observation? (true? (get options "observation"))
-              :hold rt/*blocking-wall-hold*}]
-    (if-let [result (when (task/guest-task sid id) (task/await! sid id opts))]
-      (if (true? (get options "read"))
-        (task-reply result)
-        {"state" (name (:state result))})
-      {"state" "missing"})))
+(defn await-guest-task
+  "Wait for an authorized guest Task. The caller supplies its session and block."
+  ([sid call id options]
+   (await-guest-task sid call id options {:hold rt/*blocking-wall-hold*}))
+  ([sid call id options wall]
+   (let [token (when-let [token (get options "token")] [call token])
+         opts (assoc wall :block call :token token
+                          :timeout-ms (min 250 (max 0 (long (get options "timeout_ms" 0))))
+                          :leave? (true? (get options "leave"))
+                          :observation? (true? (get options "observation")))]
+     (if-let [result (when (task/guest-task sid id) (task/await! sid id opts))]
+       (if (true? (get options "read"))
+         (task-reply result)
+         {"state" (name (:state result))})
+       {"state" "missing"}))))
+
+(defn start-guest-task!
+  "Start an admitted sandbox tool as a Task of this session."
+  [sid binding-name f args tool-spec display]
+  (let [mcp? (= :mcp (:kind tool-spec))
+        name (task-name (:kind tool-spec) binding-name args display)]
+    (task/start! sid (assoc tool-spec :name name
+                            :label (if mcp? name (task-label binding-name args name))
+                            :public-name (when mcp? name)
+                            :origin *task-origin* :hold-activity *hold-task-activity*
+                            :cancel-on-request? (= "bash" binding-name))
+                 #(binding [rt/*blocking-wall-park* nil
+                            rt/*blocking-wall-hold* nil]
+                    (if mcp?
+                      (let [worker (Thread/currentThread)]
+                        (task/install-interrupt! (fn [_] (.interrupt worker)))
+                        (if (.isInterrupted worker)
+                          {:state :cancelled}
+                          (binding [*interruptible-task?* true]
+                            (task-outcome (answer binding-name f args)))))
+                      (task-outcome (answer binding-name f args)))))))
 
 (defn- task-call [session call tool f request]
   (let [[arg x] (get request "args")
@@ -299,23 +329,7 @@
       (if-let [tool-spec (and f (get-in @task-tools [session arg]))]
         (let [args (call-args (guest-records (get request "tool_args"))
                               (guest-records (get request "kwargs")))
-              mcp? (= :mcp (:kind tool-spec))
-              name (task-name (:kind tool-spec) arg args (get request "call_display"))
-              row (task/start! sid (assoc tool-spec :name name
-                                           :label (if mcp? name (task-label arg args name))
-                                           :public-name (when mcp? name)
-                                           :origin *task-origin* :hold-activity *hold-task-activity*
-                                           :cancel-on-request? (= "bash" arg))
-                               #(binding [rt/*blocking-wall-park* nil
-                                          rt/*blocking-wall-hold* nil]
-                                  (if mcp?
-                                    (let [worker (Thread/currentThread)]
-                                      (task/install-interrupt! (fn [_] (.interrupt worker)))
-                                      (if (.isInterrupted worker)
-                                        {:state :cancelled}
-                                        (binding [*interruptible-task?* true]
-                                          (task-outcome (answer arg f args)))))
-                                    (task-outcome (answer arg f args)))))]
+              row (start-guest-task! sid arg f args tool-spec (get request "call_display"))]
           {"id" (:id row) "name" (:name row)})
         (throw (ex-info (str "no Task tool named `" arg "` in this session") {})))
 
@@ -324,12 +338,12 @@
       (into [] (keep #(some-> (task/guest-task sid (:id %)) wire/->wire)) (task/tasks sid))
 
       (= tool "_task_await_batch")
-      (mapv (fn [[id options]] (await-task sid call id (dissoc options "timeout_ms"))) arg)
+      (mapv (fn [[id options]] (await-guest-task sid call id (dissoc options "timeout_ms"))) arg)
 
       :else
       (let [owned? (task/guest-task sid arg)]
         (case tool
-          "_task_await" (await-task sid call arg x)
+          "_task_await" (await-guest-task sid call arg x)
           "_task_snapshot" (when owned? (:record (task/status sid arg)))
           "_task_ack" (when owned? (task/acknowledge! sid arg))
           "_task_cancel" (boolean (and owned? (task/cancel! sid arg :agent :cancel x)))

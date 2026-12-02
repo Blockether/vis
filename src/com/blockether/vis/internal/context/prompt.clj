@@ -629,7 +629,12 @@
         (fn [ext audience]
           (let [k (extension/prompt-key (some-> audience
                                                 name))]
-            (when-let [f (get ext k)]
+            ;; Python extensions still supply host tools, but their free-form
+            ;; Python instructions do not describe the Babashka guest.
+            (when-let [f (when-not (and (runtime/babashka-session? environment)
+                                       (some #{'com.blockether.vis.internal.python.extensions}
+                                             (extension/ext-source-nses ext)))
+                          (get ext k))]
               (try (let [result (call-extension-callback ext f environment)]
                      (when (util/non-blank-string? result)
                        (when-let [body (extension-prompt-fragment ext result)]

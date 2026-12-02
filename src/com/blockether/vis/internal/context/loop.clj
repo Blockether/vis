@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel]))
 
@@ -215,6 +216,9 @@
                       (filter (fn [[key _]]
                                 (and (string? key) (not (re-find #"^(engine|session)_" key)))))
                       ext-ctx))
+        (runtime/babashka-session? env)
+        (assoc "engine_babashka_prompt?" true)
+
         (seq env-block)
         (assoc "session_env" env-block)
 

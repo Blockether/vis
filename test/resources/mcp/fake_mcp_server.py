@@ -25,6 +25,7 @@ stateless = dual or "stateless" in modes
 subscription = None
 strict = "strict" in modes
 waiting = {}
+bb_tools = ("echo-dash", "echo-clash", "echo_clash") if "bb-parity" in modes else ()
 
 if "slow" in modes:
     time.sleep(0.6)
@@ -114,7 +115,7 @@ for line in sys.stdin:
                 "result": {
                     "protocolVersion": "2025-06-18",
                     "serverInfo": {"name": "fake", "version": "1.0"},
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, **({"prompts": {}} if bb_tools else {})},
                 },
             }
         )
@@ -136,6 +137,7 @@ for line in sys.stdin:
                             },
                         }
                     ]
+                    + [{"name": name} for name in bb_tools]
                     + ([{"name": "grown"}] if grown else [])
                 },
             }
@@ -148,6 +150,12 @@ for line in sys.stdin:
         else:
             page = {"prompts": [{"name": "first"}], "nextCursor": "2"}
         send({"jsonrpc": "2.0", "id": mid, "result": page})
+    elif method == "prompts/get" and bb_tools:
+        params = msg.get("params") or {}
+        text = f"{params.get('name')}: {(params.get('arguments') or {}).get('message')}"
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+        }})
     elif method == "tools/call":
         args = (msg.get("params") or {}).get("arguments") or {}
         name = (msg.get("params") or {}).get("name")
@@ -167,6 +175,10 @@ for line in sys.stdin:
                     },
                 }
             )
+        elif name in bb_tools:
+            send({"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": name}],
+            }})
         elif name == "ping":
             send({"jsonrpc": "2.0", "id": "server-1", "method": "ping"})
             answer = json.loads(sys.stdin.readline() or "{}")

@@ -4137,7 +4137,8 @@
                         ;; so the next turn starts from the same cached prefix.
                         (do (compaction/rebase-session-context! standing-ctx-atom
                                                                 (:session-rebase-atom environment)
-                                                                cur)
+                                                                cur
+                                                                (runtime/babashka-session? environment))
                             (reset! message-base-atom {:messages (canonical-messages)
                                                        :summaries
                                                        (transcript/current-session-summaries

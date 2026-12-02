@@ -7,6 +7,11 @@ def __vis_install_file__():
     from re import compile as compile_pattern
 
     newline = compile_pattern(r"\r\n|\r|\n")
+    g = globals()
+
+    def _project_file(path):
+        root = g.get("project_root_path")
+        return root / path if root is not None and not path.is_absolute() else path
 
     def _decode(data, path):
         try:
@@ -71,7 +76,7 @@ def __vis_install_file__():
             if end < start:
                 raise ValueError("show: end must not be less than start")
         path = Path(path).expanduser()
-        rows = _lines(_decode(path.read_bytes(), path))
+        rows = _lines(_decode(_project_file(path).read_bytes(), path))
         return _page(path, rows, start, limit if end is None else None, end)
 
     def _match(text, old, index):
@@ -147,7 +152,7 @@ def __vis_install_file__():
         else:
             changes = [(old, new)]
         path = Path(path).expanduser()
-        with path.open("r+b") as file:
+        with _project_file(path).open("r+b") as file:
             original = _decode(file.read(), path)
             result, changed = _apply(original, _edits(original, changes))
             preview = _preview(result, changed)
@@ -158,7 +163,6 @@ def __vis_install_file__():
                 file.truncate()
         return preview
 
-    g = globals()
     g.update(show=show, edit=edit)
     g.setdefault("__vis_docs__", {}).update(show=show.__doc__, edit=edit.__doc__)
 

@@ -135,7 +135,8 @@
    `timeout-ms` bounds CONTROL messages only; ordinary work waits for its real
    result. Pending replies survive caller cancellation until the child replies
    or closes, so cancellation can still watch the actual guest execution.
-   If message metadata supplies `:admit!`, it guards registration only."
+   Message metadata may supply `:admit!` to guard registration and
+   `:await-reply!` to wait on the promise with a movable deadline."
   ([peer message] (request! peer message nil))
   ([peer message timeout-ms]
    (let [id
@@ -156,7 +157,9 @@
             (finish-rpc! peer :outbound id :send-failed)
             (deliver waiting {"error" (ex-message error)})
             (throw error)))
-     (let [reply (if timeout-ms (deref waiting (long timeout-ms) ::timed-out) @waiting)]
+     (let [reply (if-let [await-reply! (:await-reply! (meta message))]
+                   (await-reply! waiting ::timed-out)
+                   (if timeout-ms (deref waiting (long timeout-ms) ::timed-out) @waiting))]
        (when (identical? ::timed-out reply)
          (throw (ex-info (str "the python worker did not answer " (get message "op"))
                          {:type :vis/python-worker-timeout
@@ -190,7 +193,8 @@
 (defn pump!
   "Read this peer until it closes: a reply settles whoever waits for it, a
    request goes to `serve` on a thread of its own — serving inline would stall
-   the pump behind a call that is itself waiting on this peer.
+   the pump behind a call that is itself waiting on this peer. The optional
+   `:receive-event!` handler on `serve` runs on the pump and must not wait on the peer.
 
    On close every pending call fails with `reason`, because a caller parked on a
    child that has died would otherwise wait forever."
@@ -200,11 +204,13 @@
          (when-let [line (.readLine ^BufferedReader (:reader peer))]
            (when-not (str/blank? line)
              (let [message (json/read-json line :key-fn identity)]
-               (if (contains? message "op")
-                 (submit-host-call! peer serve message)
+               (cond
+                 (contains? message "op") (submit-host-call! peer serve message)
+                 (contains? message "event")
+                 (when-let [receive! (:receive-event! (meta serve))] (receive! message))
+                 :else
                  (let [id (get message "id")
                        [pending _] (swap-vals! (:pending peer) dissoc id)]
-
                    (finish-rpc! peer :outbound id (if (contains? message "error") :failed :ok))
                    (some-> (get pending id)
                            (deliver message))))))

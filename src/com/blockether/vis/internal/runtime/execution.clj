@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.persistance.core :as persistance]
+            [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -21,41 +22,74 @@
                                    [nm (checkpoint/stage-blob! dir prior (* 16 1024 1024) raw)])) values)
            "inventory" inventory "omissions" (or omissions {})})))))
 
+(defn admit-block!
+  "Under the turn lock, refresh the worker and admit it at the final grant read.
+   A later grant applies to the next block."
+  [{:keys [session-id grant-owner]} retired-type refresh! prepare!]
+  (if-not grant-owner
+    (prepare!)
+    (let [current! #(or (jail/worker-grant session-id grant-owner)
+                        (throw (ex-info "The environment no longer owns the session grant."
+                                        {:type retired-type})))]
+      (loop []
+        (refresh! (current!))
+        (let [grant (current!)]
+          (if (:stale? grant)
+            (recur)
+            (let [entry (prepare!)]
+              (if (identical? grant (current!)) entry (recur)))))))))
+
+(defn- admit-guest-block!
+  [adapter environment]
+  (admit-block! environment :vis/runtime-retired
+    (fn [grant]
+      (when (:stale? grant)
+        (runtime/replace-worker! adapter environment)
+        (runtime/context environment)
+        (jail/worker-grant-current! (:session-id environment) grant)))
+    (fn []
+      (when-not (runtime/enterable? environment)
+        (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
+      (runtime/context environment))))
+
 (defn run-block!
   [environment source options]
   (let [adapter (runtime/adapter environment)]
     (if (runtime/python-session? environment)
       ;; Python keeps its existing worker rollover, limits and snapshot diagnostics.
       (runtime/eval-block! adapter environment source options)
-      (let [_ (when-not (runtime/enterable? environment)
-                (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
-            context (runtime/context environment)
+      (let [token (:cancel-token environment)
+            context (when-not (cancellation/cancelled? token) (admit-guest-block! adapter environment))
             sid (:session-id environment)
             generation (:environment-id environment)
-            token (:cancel-token environment)
             turn-id (:session-turn-id (ctx-loop/read-turn-state environment))
             persistent? (contains? (runtime/snapshot adapter) "format_id")
             owner (when (and persistent? (not (cancellation/cancelled? token)))
                     (checkpoint/begin-snapshot! sid (or (:gateway-turn-id environment) turn-id) generation))
-            unregister! (cancellation/on-cancel! token #(runtime/cancel! adapter context true))]
+            unregister! (when context (cancellation/on-cancel! token #(runtime/cancel! adapter context true)))]
         (try
           (let [result (if (cancellation/cancelled? token)
                          {:error {:message "Runtime block cancelled"}}
-                         (runtime/eval-block! adapter environment source options))
+                         (runtime/eval-block! adapter environment source (assoc options :runtime/context context)))
                 discard? (or (:timeout? result) (:error result) (cancellation/cancelled? token))
                 save (when persistent?
                        (checkpoint/publish! sid turn-id generation owner
                          (partial cancellation/when-live! token) (not discard?)
                          #(runtime/probe adapter environment) #(stage! adapter context sid %) (fn [] nil)))]
-            (when (or discard? (cancellation/cancelled? token))
-              (reset! (:runtime/retired? environment) true)
-              (runtime/close! adapter environment))
+            (when (and context (or discard? (cancellation/cancelled? token)))
+              (runtime/replace-worker! adapter environment))
             (when (:first-turn? save)
               (checkpoint/prune-turns! sid
                 (conj (mapv (comp str :id) (persistance/db-list-session-turns-meta (:db-info environment) sid))
                       (str turn-id))
                 8))
             (cond-> result
+              (cancellation/cancelled? token)
+              (assoc :error {:message "Runtime block cancelled" :type :vis/interrupted})
+              (and discard? context (not (cancellation/cancelled? token)))
+              (update-in [:error :message]
+                         #(str % (when (seq %) " ") "Vis discarded the changes of this block and restarted "
+                               (:display-name (runtime/descriptor adapter)) "."))
               save (assoc :snapshot save)
               (contains? #{:refused :failed :unavailable :partial} (:status save))
               (update :stdout #(str % (when (seq %) "\n") "Runtime snapshot " (name (:status save))
@@ -63,7 +97,6 @@
                                       (str ": missing " (str/join ", " omitted)))
                                     ".\n"))))
           (catch Throwable t
-            (reset! (:runtime/retired? environment) true)
-            (runtime/close! adapter environment)
+            (when context (runtime/replace-worker! adapter environment))
             (throw t))
           (finally (when unregister! (unregister!))))))))

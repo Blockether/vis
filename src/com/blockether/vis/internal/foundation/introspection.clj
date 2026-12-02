@@ -17,6 +17,7 @@
             [com.blockether.vis.internal.provider.error :as perr]
             [com.blockether.vis.internal.session.goals :as goals]
             [com.blockether.vis.internal.session.model :as session-model]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util])
   (:import (com.fasterxml.jackson.core JsonFactory JsonParser JsonToken)))
 
@@ -1936,7 +1937,7 @@
   (when (and db-info session-id)
     (:parent_id (persistance/db-agent-info db-info session-id))))
 
-(defn- read-session-active? [env]
+(defn read-session-active? [env]
   (or (introspection-enabled? env) (some? (parent-session-id env))))
 
 (defn- sandbox-read-session [env & args]
@@ -1979,4 +1980,18 @@
     "- `request_snippet` and `reply_snippet` can be absent -> `row.get(...)`. An id `vis_session_id#<uuid>` goes "
     "to `read_session` or `get_session` unchanged.\n"))
 
-(defn prompt [env] (when (introspection-enabled? env) INTROSPECTION_PROMPT))
+(defn prompt [env]
+  (when (introspection-enabled? env)
+    (if (runtime/babashka-session? env)
+      (str "## Session introspection\n"
+           "- Read another session only when its answer changes yours. You already have this session's conversation.\n"
+           "- Find a session with `(vis/list_sessions {:search \"words\"})`. Find one fact with "
+           "`(vis/read_session id {:search \"words\"})`. Give every known word. Add `:view \"blocks\"` for code "
+           "and output or `:turn N` for one turn. Search once.\n"
+           "- For data not in the conversation, use `:view \"usage\"` (rows overlap; do not sum) or "
+           "`:view \"diagnosis\"`. For delivery, retry or provider wait, use `:view \"events\"`.\n"
+           "- For a fact missing from a fold gist, give its `tN/iK` and read with "
+           "`{:view \"blocks\" :turn N :iteration K}`. A read does not undo a fold.\n"
+           "- A row can omit `request_snippet` and `reply_snippet`. Pass an ID of the form "
+           "`vis_session_id#<uuid>` to `vis/read_session` or `vis/get_session` unchanged.\n")
+      INTROSPECTION_PROMPT)))

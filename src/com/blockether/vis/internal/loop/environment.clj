@@ -958,22 +958,26 @@
                   :python-sandbox (when (= runtime-id runtime/python-id) (atom (new-sandbox)))
                   :python-sandbox-factory (when (= runtime-id runtime/python-id) new-sandbox)
                   :runtime/retired? (atom false)
-                  :runtime/guest (when-not (= runtime-id runtime/python-id)
-                                   (delay
-                                     (let [environment @environment-atom
-                                           context (runtime/start! guest-adapter
-                                                     {:environment environment
-                                                      :bindings (merge env-bindings (:custom-bindings @state-atom))})]
-                                       (try
-                                         (runtime/restore! guest-adapter context session-id)
-                                         (sync-extension-symbols-into! context environment
-                                                                       (prompt/active-extensions environment))
-                                         context
-                                         (catch Throwable t
-                                           (let [guest (delay context)]
-                                             @guest
-                                             (runtime/close! guest-adapter (assoc environment :runtime/guest guest)))
-                                           (throw t))))))
+                  :runtime/guest (when-not (= runtime-id runtime/python-id) (atom nil))
+                  :runtime/guest-factory
+                  (when-not (= runtime-id runtime/python-id)
+                    (fn []
+                      (let [base @environment-atom
+                            environment (or (:env @(:extension-sync base)) base)
+                            custom (:custom-bindings @state-atom)
+                            context (runtime/start! guest-adapter
+                                      {:environment environment
+                                       :bindings (merge env-bindings custom)})]
+                        (try
+                          (runtime/restore! guest-adapter context session-id)
+                          (doseq [[sym val] custom :when (and (some? val) (not (fn? val)))]
+                            (runtime/bind-data! guest-adapter context sym val))
+                          (sync-extension-symbols-into! context environment
+                                                        (prompt/active-extensions environment))
+                          context
+                          (catch Throwable t
+                            (runtime/cancel! guest-adapter context false)
+                            (throw t))))))
                   ;; A failed guest interrupt makes reuse of that worker unsafe even
                   ;; while a probe can still enter around extension-owned host work.
                   ;; A timed-out block renews the sandbox within its turn; any other

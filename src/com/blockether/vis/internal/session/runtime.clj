@@ -20,8 +20,11 @@
   (capture [adapter context] "Capture native helper source, a complete inventory and opaque values.")
   (restore! [adapter context sid] "Restore one committed checkpoint.")
   (core-section [adapter interactive?] "System rules for the runtime.")
-  (prompt-section [adapter active-extensions] "Runtime capability text for this turn.")
+  (prompt-section [adapter environment active-extensions] "Runtime capability text for this turn.")
   (provider-tool [adapter] "Provider tool schema, including the block source argument."))
+
+(defprotocol ArtifactVariants
+  (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
 
 (def ^:dynamic *adapters*
   "Process boot catalog. Only the engine supplies adapters; package data cannot register code."
@@ -74,6 +77,9 @@
 (defn python-session? [environment]
   (= python-id (or (:runtime-id environment) python-id)))
 
+(defn babashka-session? [environment]
+  (= "babashka" (:runtime-id environment)))
+
 (defn session-descriptor [environment]
   (if-let [runtime (adapter environment)] (descriptor runtime) python/descriptor))
 
@@ -84,14 +90,25 @@
   (if-let [runtime (adapter environment)] (core-section runtime interactive?) (python/core-section interactive?)))
 
 (defn session-prompt-section [environment extensions]
-  (if-let [runtime (adapter environment)] (prompt-section runtime extensions) (python/sandbox-section extensions)))
+  (if-let [runtime (adapter environment)] (prompt-section runtime environment extensions) (python/sandbox-section extensions)))
 
 (defn context-if-built [environment]
-  (let [guest (:runtime/guest environment)]
-    (when (and guest (realized? guest)) @guest)))
+  (some-> (:runtime/guest environment) deref))
 
 (defn context [environment]
-  (some-> (:runtime/guest environment) deref))
+  (when-let [guest (:runtime/guest environment)]
+    (locking guest
+      (when @(:runtime/retired? environment)
+        (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)})))
+      (or @guest (reset! guest ((:runtime/guest-factory environment)))))))
+
+(defn replace-worker!
+  "Discard a built guest. The next block restores its checkpoint."
+  [adapter environment]
+  (when-let [guest (:runtime/guest environment)]
+    (locking guest
+      (when-let [context (first (reset-vals! guest nil))]
+        (cancel! adapter context false)))))
 
 (defn enterable? [environment]
   (and (not (some-> (:runtime/retired? environment) deref))

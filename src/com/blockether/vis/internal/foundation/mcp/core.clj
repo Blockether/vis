@@ -61,6 +61,7 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace]
@@ -1576,7 +1577,7 @@
 (def ^:private engine-names
   "The sandbox names that the engine binds itself, with no extension."
   #{"apropos" "defs" "doc" "gather" "network_filter" "network_probe" "package_paths" "print"
-    "println" "project_root_path" "run" "session" "vis_introspection" "vis_results" "vis_runtime" "wait"})
+    "println" "project_root_path" "session" "vis_introspection" "vis_results" "vis_runtime" "wait"})
 
 (def ^:private python-keywords
   "The words that Python does not let a block write as an attribute."
@@ -2420,18 +2421,19 @@
                      (get-in row ["inputSchema" "$defs"]))})))
 
 (defn- catalog-answer
-  "List usable attributes, resolve one name, or read one signature from the cache."
+  "List exact names or usable attributes, resolve a name, or read a signature."
   [[server kind operation wanted]]
   (let [rows (warm-catalog server kind)
         names (mapv #(get % "name") rows)]
-    (if (= operation "dir")
-      (let [exact (set names)
-            normalized (frequencies (map identifier exact))]
-        {"names" (into []
-                       (filter #(and (attribute? %)
-                                     (not (and (= kind "tool") (= "prompts" %)))
-                                     (or (contains? exact %) (= 1 (get normalized %)))))
-                       (keys normalized))})
+    (case operation
+      "names" {"names" names}
+      "dir" (let [exact (set names)
+                  normalized (frequencies (map identifier exact))]
+              {"names" (into []
+                             (filter #(and (attribute? %)
+                                           (not (and (= kind "tool") (= "prompts" %)))
+                                           (or (contains? exact %) (= 1 (get normalized %)))))
+                             (keys normalized))})
       (let [named (if (= operation "attribute")
                     (match-name names wanted)
                     (some #{wanted} names))]
@@ -2546,7 +2548,7 @@
                              (cond-> (dissoc arguments "arguments")
                                (seq given)
                                (assoc "arguments" given))]
-                     (= "prompts/list" tool) [server tool]
+                     (= "prompts/list" tool) (cond-> [server tool] (seq given) (conj given))
                      tool [server tool given]
                      :else [server]))})))
 
@@ -2770,7 +2772,13 @@
      :ext/activation-fn activation-fn
      :ext/engine {:ext.engine/alias 'mcp :ext.engine/symbols mcp-symbols}
      :ext/ctx-fn contribute
-     :ext/prompt-fn mcp-prompt
+     :ext/prompt-fn (fn [env]
+                      (if (runtime/babashka-session? env)
+                        (str "Use `(get-in vis/session [\"env\" \"mcp\" \"servers\"])` to find the server name. "
+                             "Bind its tools with `(vis/mcp! 'server)`, then read a tool with "
+                             "`(vis/doc 'server/tool)` and call it with `(server/tool {:key value})`. "
+                             "Do not repeat a call that can already have changed data.")
+                        mcp-prompt))
      :ext/sandbox-shims
      [{:shim/name "mcp" :shim/bindings bridge-bindings :shim/source "vis-host-python/mcp.py"}]
      :ext/kind "foundation"}))

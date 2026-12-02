@@ -7,9 +7,6 @@
             [com.blockether.vis.internal.session.runtime :as runtime])
   (:import [java.io File]))
 
-(defprotocol ArtifactVariants
-  (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
-
 (def ^:dynamic *boot-view*
   "Process view. A delayed production boot resolves it only once."
   (atom nil))
@@ -24,6 +21,13 @@
         {:runtime-id id :digest digest :source (io/file package-dir (str id ".tar.gz"))}
         (throw (ex-info "Invalid runtime package catalog" {}))))))
 
+(defn- artifact-adapter
+  [compiled {:keys [runtime-id] :as ref}]
+  (let [variant (runtime/new-variant compiled ref)]
+    (when-not (and (not (identical? variant compiled)) (= runtime-id (:id (runtime/descriptor variant))))
+      (throw (ex-info "Invalid runtime variant" {:runtime-id runtime-id})))
+    variant))
+
 (defn activate!
   "Verify the next boot catalog. An absent catalog selects Python only. Start
    with a fresh process view to observe a different installer selection."
@@ -36,14 +40,17 @@
                (when runtime-id
                  ;; An unsupported catalog must neither publish nor claim anything.
                  (artifact/verify! source runtime-id digest)
-                 (let [adapter (get adapters runtime-id)]
-                   (when-not (and adapter (= runtime-id (:id (runtime/descriptor adapter))))
+                 (let [compiled (get adapters runtime-id)]
+                   (when-not (and compiled (= runtime-id (:id (runtime/descriptor compiled))))
                      (throw (ex-info "This build has no adapter for the selected runtime" {:runtime-id runtime-id})))
                    (let [ref (artifact/claim! store runtime-id digest source)]
                      (try
-                       (runtime/install! adapter ref)
-                       (runtime/register! adapter)
-                       (assoc ref :adapter adapter)
+                       (let [adapter (if (satisfies? runtime/ArtifactVariants compiled)
+                                       (artifact-adapter compiled ref)
+                                       compiled)]
+                         (runtime/install! adapter ref)
+                         (runtime/register! adapter)
+                         (assoc ref :adapter adapter))
                        (catch Throwable t
                          (try (artifact/release! store ref)
                               (catch Throwable release (.addSuppressed t release)))
@@ -58,12 +65,10 @@
           adapter (get compiled id)]
       (or (when (= digest (get-in active [id :digest])) (get active id))
           (get variants [id digest])
-          (when (satisfies? ArtifactVariants adapter)
+          (when (satisfies? runtime/ArtifactVariants adapter)
             (let [ref (artifact/claim! store id digest nil)]
               (try
-                (let [variant (new-variant adapter ref)]
-                  (when-not (and (not (identical? variant adapter)) (= id (:id (runtime/descriptor variant))))
-                    (throw (ex-info "Invalid runtime variant" {:runtime-id id})))
+                (let [variant (artifact-adapter adapter ref)]
                   (runtime/install! variant ref)
                   (let [ready (assoc ref :adapter variant)]
                     (swap! *boot-view* assoc-in [:variants [id digest]] ready)

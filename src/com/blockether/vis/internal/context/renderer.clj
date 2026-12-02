@@ -132,10 +132,15 @@
    session and workspace, so prompt-cache placement keeps it after the shared anchor."
   "```python\n# Your live session context (read-only — never reassign `session`).\n")
 
+(def ^:private bb-session-context-header
+  "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n")
+
 (defn session-context-text?
   "True when `s` is a rendered session context block."
   [s]
-  (and (string? s) (str/starts-with? s SESSION_CONTEXT_HEADER)))
+  (and (string? s)
+       (or (str/starts-with? s SESSION_CONTEXT_HEADER)
+           (str/starts-with? s bb-session-context-header))))
 
 (defn- session-literal
   "The standing `session` literal with one line for each top-level key.
@@ -150,24 +155,25 @@
        "\n}"))
 
 (defn render-ctx-map
-  "Render an already-materialized model-facing session map as the fenced Python
-   baseline block. Used when a large fold deliberately rebases cached context."
-  [m]
-  (when (seq m)
-    (str SESSION_CONTEXT_HEADER
-         "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
-         "session = " (session-literal m)
-         "\n" "```")))
+  "Render the standing session snapshot for the provider."
+  ([m] (render-ctx-map m false))
+  ([m babashka?]
+   (when (seq m)
+     (if babashka?
+       (str bb-session-context-header
+            "{\n"
+            (str/join "\n" (map (fn [[k v]] (str " " (pr-str k) " " (pr-str v))) m))
+            "\n}\n```")
+       (str SESSION_CONTEXT_HEADER
+            "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
+            "session = " (session-literal m)
+            "\n" "```")))))
 
 (defn render-ctx-static
-  "Render the standing session context (workspace / access / env / routing /
-   symbols) as a FENCED PYTHON block that binds `session` to its initial value —
-   embedded once in the system prompt. The same `session` dict is live in the
-   sandbox; mid-session changes arrive as `session[...] = …` / `del session[...]` delta
-   lines (`render-ctx-delta`), so the embed and the deltas are one coherent
-   Python story. Returns nil when there is nothing to show."
+  "Render the standing session snapshot embedded once in the system prompt."
   [{:keys [ctx warnings]}]
-  (render-ctx-map (project-ctx-static (eng/session-view ctx warnings))))
+  (render-ctx-map (project-ctx-static (eng/session-view ctx warnings))
+                  (get ctx "engine_babashka_prompt?")))
 
 (defn ctx-static-map
   "The standing ctx as a MAP (`project-ctx-static`) — the data behind

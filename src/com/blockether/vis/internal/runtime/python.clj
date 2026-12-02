@@ -32,5 +32,5 @@
       (capture [_ context] (env/capture-snapshot context nil))
       (restore! [_ context sid] (env/restore-session-defs! context sid))
       (core-section [_ interactive?] (surface/core-section interactive?))
-      (prompt-section [_ extensions] (surface/sandbox-section extensions))
+      (prompt-section [_ _ extensions] (surface/sandbox-section extensions))
       (provider-tool [_] (surface/provider-tool)))))

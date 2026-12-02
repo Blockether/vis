@@ -21,6 +21,7 @@
             [com.blockether.vis.internal.sandbox.policy :as policy]
             [com.blockether.vis.internal.session.iteration :as iteration]
             [com.blockether.vis.internal.session.model :as smodel]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.task :as task]))
 
@@ -158,6 +159,23 @@
 - Never start children.
 - Before your final answer -> stop each shell, REPL and Task that you started: `t.cancel()` for each `t` in `asyncio.all_tasks()`. Nothing that you started continues after your turn.
 - Final answer -> it goes to your parent; its first line is the headline. Use the task's answer format; without one, add your checks and their evidence.")
+
+(def ^:private bb-lead-guide
+  "## Council: lead
+- Use subagents only when the user asks or the work has two or more large independent parts. Keep coupled work and the critical path.
+- Children get your system rules, a short tail of requests and answers, and their task. They do not get your tool output. Give each child the facts, paths and completion criteria. Give a reviewer the work, not your conclusion.
+- Give each new task a `:role`: `\"research\"`, `\"implement\"` or `\"verify\"`.
+- Keep working while children run. For one child, use `(vis/result child)`. For several, include `(council/changed)` with the child handles in `vis/wait-first`. Keep the watch if a child finishes first. Cancel the watch when done.
+- When a child finishes, check its files and tests. Run each failing case it reports. For follow-up work, see `(vis/doc 'council/run)`.")
+
+(def ^:private bb-child-guide
+  "## Council: child
+- Do only your task. The parent conversation is context, not permission.
+- For a missing fact, use `(vis/read_session (get-in vis/session [\"agent\" \"parent_id\"]) {:search \"words\"})`. Give every known word. Add `:view \"blocks\"` for code and output or `:turn N` for one turn.
+- Ask only the parent for a decision, once, with `council/ask`. For budget, use `(council/ask_budget iterations reason)`. For files, use `(council/ask_files {:write [path]} reason)`. If the parent does not reply, report the blocker.
+- Never start children.
+- Before your final answer, stop each shell, REPL and Task that you started. Use `(vis/cancel handle)` for shell or Task handles.
+- Your final answer goes to your parent. Give the headline first. Use the specified format or give your checks and their evidence.")
 
 ;; Child session ids whose turn runs its handoff iteration. `finish!` reads it, so only a turn
 ;; that went past its budget ends as `budget_limited`.
@@ -424,11 +442,12 @@
                             (map vector parts (part-spans content parts)))
           old #"(?ms)^## (?:Subagents \(Council\)|Council: lead)\n.*?(?=^## |^;; -- |\z)"
           ;; The guide of this release first: its exact text keeps the space after it.
-          swap #(str/replace % lead-guide child-guide)]
+          child (if (str/includes? content bb-lead-guide) bb-child-guide child-guide)
+          swap #(-> % (str/replace lead-guide child) (str/replace bb-lead-guide child))]
       (assoc message :content
         (if start
           (str (swap (subs content 0 start))
-               (str/replace (swap (subs content start end)) old (constantly (str child-guide "\n\n")))
+               (str/replace (swap (subs content start end)) old (constantly (str child "\n\n")))
                (swap (subs content end)))
           (swap content))))
     message))
@@ -483,6 +502,16 @@
   [checkpoint]
   (::handoff-estimates (meta checkpoint)))
 
+(defn- bb-handoff-message
+  [{:keys [content] :as message}]
+  (if (and (string? content) (str/starts-with? content handoff-start))
+    (update message :content str/replace-first handoff-start
+            (str ";; -- PARENT-CONVERSATION --\n"
+                 "Parent tail. For a fact not shown here, use "
+                 "`(vis/read_session (get-in vis/session [\"agent\" \"parent_id\"]) "
+                 "{:search \"words\"})`."))
+    message))
+
 (defn stable-prefix
   "The stable prompt prefix of a child: the parent handoff, then the child's own session block.
    Each request of the child starts with it, also after a fold or in a later turn. Nil for a leader.
@@ -501,7 +530,9 @@
                                        (map child-system-message checkpoint))]
          (cond-> (-> (vec system)
                      (cond-> subagent-message (conj subagent-message))
-                     (into tail))
+                     (into (if (runtime/babashka-session? env)
+                               (map bb-handoff-message tail)
+                               tail)))
            (not (str/blank? session-context))
            (conj {:role "user"
                   :content (str ";; -- CURRENT-SUBAGENT-CONTEXT --\n" session-context)})))))))
@@ -2455,4 +2486,6 @@
   (let [db (:db-info env)
         sid (:session-id env)]
     (when (enabled? db sid)
-      (if (info db sid) child-guide lead-guide))))
+      (if (runtime/babashka-session? env)
+        (if (info db sid) bb-child-guide bb-lead-guide)
+        (if (info db sid) child-guide lead-guide)))))

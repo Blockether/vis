@@ -31,6 +31,7 @@
             [com.blockether.vis.internal.attachment.storage :as storage]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.read-gate :as read-gate]
@@ -89,8 +90,69 @@
                      [(.getAbsolutePath f) w h])))))
        (catch Throwable _ nil)))
 
+(defn attachment-descriptor
+  "One `session_attachment` row as the compact DESCRIPTOR `list_attachments()` and
+   `get_attachment(id)` hand the model: identity, provenance and shape, and never
+   any bytes.
+
+   PROVENANCE STARTS AT THE TURN. Every row carries `session_turn_soul_id`, so
+   every descriptor carries `:turn-id` — a user image and a tool artifact are
+   placed the same way and a rail can be grouped by turn without a second
+   lookup. `:iteration-id` / `:tool-call-id` are the FINER grain only a tool
+   artifact has, so a user image omits both instead of carrying nils that say
+   nothing.
+
+   `:is-pending` is false here by construction: a stored row is stored. The
+   sandbox reader answers the same key `true` for an artifact the RUNNING block
+   just attached, which is not in the database yet."
+  [a]
+  (cond-> {:id (:id a)
+           :source (:source a)
+           :filename (:filename a)
+           ;; VERSION: same filename in this session = one artifact
+           ;; iterated. The rail is a set of version CHAINS, not loose files.
+           :version (:version a)
+           :media-type (:media-type a)
+           :kind (:kind a)
+           :size (:size a)
+           :position (:position a)
+           :turn-id (:turn-soul-id a)
+           :is-pending false
+           :audience (attachments/attachment-audience a)}
+    (= :tool (:source a))
+    (assoc :iteration-id
+      (:iteration-id a) :tool-call-id
+      (:tool-call-id a))
+
+    (:view-id a)
+    (assoc :view-id (:view-id a))
+
+    ;; A file larger than the attachment limit stays on disk: the model reads its
+    ;; path here and opens the file itself (#450).
+    (storage/reference-path (:storage-uri a))
+    (assoc :storage
+      "reference" :path
+      (storage/reference-path (:storage-uri a)))))
+
+(defn session-reader
+  "Build the attachment callbacks for one session. Check that the session owns each id before reading its bytes."
+  [{:keys [db-info session-id]}]
+  (when (and db-info session-id)
+    (let [rows #(db/db-list-session-attachments-meta db-info session-id)
+          read! (fn [id]
+                  (when (some #(= (str id) (str (:id %))) (rows))
+                    (storage/hydrate (db/db-read-attachment db-info id))))]
+      {:list #(try (mapv attachment-descriptor (rows)) (catch Throwable _ []))
+       :read read!
+       :reinspect (fn [id]
+                    (when-let [a (read! id)]
+                      (when (and (str/starts-with? (str (:media-type a)) "image/")
+                                 (not (str/blank? (:base64 a))))
+                        (mpl-capture/queue-reinspection! a)
+                        a)))})))
+
 (defn- pending-descriptor
-  "The `loop/attachment-descriptor` shape for ONE artifact the RUNNING block has
+  "The [[attachment-descriptor]] shape for ONE artifact the RUNNING block has
    attached but the loop has not persisted yet. Same keys, same meaning, with
    `:is-pending true` — the row is real, addressable and already carries the id
    its database row will be inserted under; it simply is not in the database
@@ -494,9 +556,8 @@
                                          args
                                          extension/*current-environment*)))))
 
-(defn- attach-bridge-bindings
-  "Attachment host operations. Values cross directly; failures use the shared
-   observed-symbol hook and remain catchable host errors in Python."
+(defn attach-bridge-bindings
+  "Shared sandbox operations for attachments and apps. Failures use the standard tool error hook."
   []
   {"__vis_record_attachment__" (attachment-tool 'attach :mutation attach-call)
    "__vis_record_attachment_reference__" (attachment-tool 'attach :mutation record-reference-call)

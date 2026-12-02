@@ -24,6 +24,7 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt-templates :as prompt-templates]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.internal.foundation.harness.discovery :as d]))
 
@@ -174,7 +175,7 @@
 (defn- harness-prompt
   "The always-on harness surface: the skill listing, or nothing to say."
   [env]
-  (or (skills-prompt env) ""))
+  (if (runtime/babashka-session? env) "" (or (skills-prompt env) "")))
 
 (def vis-extension
   (extension/extension

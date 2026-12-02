@@ -13,6 +13,7 @@
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.persistance.core :as persistance]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [taoensso.telemere :as tel]))
 
 ;; Freeze each iteration result as an append-only message so the prefix cache remains
@@ -24,12 +25,13 @@
   "Materialize `cur` as the standing snapshot when a fold crossed the rebase
    threshold. The caller sends this block in the system prefix of the request
    that the fold already rewrites. Returns the new snapshot, or nil otherwise."
-  [standing-ctx-atom session-rebase-atom cur]
-  (when (and cur
-             (true? (:pending? (some-> session-rebase-atom
-                                       deref))))
-    (reset! session-rebase-atom {:reclaimed-tokens 0 :pending? false})
-    (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur) :baseline cur})))
+  ([standing-ctx-atom session-rebase-atom cur]
+   (rebase-session-context! standing-ctx-atom session-rebase-atom cur false))
+  ([standing-ctx-atom session-rebase-atom cur babashka?]
+   (when (and cur
+              (true? (:pending? (some-> session-rebase-atom deref))))
+     (reset! session-rebase-atom {:reclaimed-tokens 0 :pending? false})
+     (reset! standing-ctx-atom {:block (ctx-renderer/render-ctx-map cur babashka?) :baseline cur}))))
 
 (defn durable-context-snapshot
   "Normalize both in-turn checkpoints and terminal context snapshots for resume."
@@ -393,8 +395,10 @@
                           (str "fold_session blocked: " (str/join ", " live-scopes)
                                " is not a completed step. "
                                (if suggested
-                                 (str "The last completed step is \"" suggested "\": use print(fold_session(\""
-                                      suggested "\", gist)). ")
+                                 (str "The last completed step is " (pr-str suggested) ": use "
+                                       (ctx-engine/fold-call (runtime/babashka-session? extension/*current-environment*)
+                                                             suggested)
+                                       ". ")
                                  "No step of this turn is complete yet. ")
                                "Fold only completed steps: every prior turn and the finished steps of the "
                                "current turn. Do not retry these scopes this turn.")

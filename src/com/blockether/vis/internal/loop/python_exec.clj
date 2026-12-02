@@ -8,17 +8,17 @@
    under an older epoch is replaced unless the reload left its policy unchanged."
   (:require [clojure.string :as str]
             [com.blockether.vis.internal.activity.block :as activity-block]
-            [com.blockether.vis.internal.attachment.core :as attachments]
-            [com.blockether.vis.internal.attachment.storage :as attachment-storage]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
+            [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
+            [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
@@ -259,49 +259,7 @@
       (= :retired python-state)
       (assoc :type ::env/context-retired))))
 
-(defn attachment-descriptor
-  "One `session_attachment` row as the compact DESCRIPTOR `list_attachments()` and
-   `get_attachment(id)` hand the model: identity, provenance and shape, and never
-   any bytes.
-
-   PROVENANCE STARTS AT THE TURN. Every row carries `session_turn_soul_id`, so
-   every descriptor carries `:turn-id` — a user image and a tool artifact are
-   placed the same way and a rail can be grouped by turn without a second
-   lookup. `:iteration-id` / `:tool-call-id` are the FINER grain only a tool
-   artifact has, so a user image omits both instead of carrying nils that say
-   nothing.
-
-   `:is-pending` is false here by construction: a stored row is stored. The
-   sandbox reader answers the same key `true` for an artifact the RUNNING block
-   just attached, which is not in the database yet."
-  [a]
-  (cond-> {:id (:id a)
-           :source (:source a)
-           :filename (:filename a)
-           ;; VERSION: same filename in this session = one artifact
-           ;; iterated. The rail is a set of version CHAINS, not loose files.
-           :version (:version a)
-           :media-type (:media-type a)
-           :kind (:kind a)
-           :size (:size a)
-           :position (:position a)
-           :turn-id (:turn-soul-id a)
-           :is-pending false
-           :audience (attachments/attachment-audience a)}
-    (= :tool (:source a))
-    (assoc :iteration-id
-      (:iteration-id a) :tool-call-id
-      (:tool-call-id a))
-
-    (:view-id a)
-    (assoc :view-id (:view-id a))
-
-    ;; A file larger than the attachment limit stays on disk: the model reads its
-    ;; path here and opens the file itself (#450).
-    (attachment-storage/reference-path (:storage-uri a))
-    (assoc :storage
-      "reference" :path
-      (attachment-storage/reference-path (:storage-uri a)))))
+(def attachment-descriptor shim-attach/attachment-descriptor)
 
 (defn- envelope-with-settled-views
   "Fold the semantic live views a Python block ABANDONED onto its envelope.
@@ -559,36 +517,7 @@
         (:cancel-token env)
 
         attachment-reader
-        (let [d
-              (:db-info env)
-
-              sid
-              (:session-id env)
-
-              model-attachments
-              (fn []
-                (persistance/db-list-session-attachments-meta d sid))]
-
-          (when (and d sid)
-            {:list (fn []
-                     (try (mapv attachment-descriptor (model-attachments)) (catch Throwable _ [])))
-             :read (fn [id]
-                     ;; Never turn a UUID into cross-session read authority: prove it
-                     ;; belongs to this active session and is not presentation-only
-                     ;; before the indexed row lookup.
-                     (when (some #(= (str id) (str (:id %))) (model-attachments))
-                       (attachment-storage/hydrate (persistance/db-read-attachment d id))))
-             :reinspect (fn [id]
-                          (when-let [a (when (some #(= (str id) (str (:id %))) (model-attachments))
-                                         (attachment-storage/hydrate
-                                           (persistance/db-read-attachment d id)))]
-                            (when (and (str/starts-with? (str (:media-type a)) "image/")
-                                       ;; An externally stored image whose backend is unavailable
-                                       ;; has metadata but no bytes. Do not acknowledge it then emit
-                                       ;; an invalid `data:image/...;base64,` block next request.
-                                       (not (str/blank? (str (:base64 a)))))
-                              (mpl-capture/queue-reinspection! a)
-                              a)))}))
+        (shim-attach/session-reader env)
 
         reinspection-sink
         (atom [])
@@ -894,46 +823,27 @@
 (defn- admit-python-block!
   "Prepare one context under the turn lock. Admit it at the final grant read.
    A later publication applies to the next block and cannot replace this context."
-  [{:keys [session-id grant-owner] :as environment}]
-  (loop []
-
-    (env/refresh-worker-grant! environment)
-    (let [grant
-          (when grant-owner (process-jail/worker-grant session-id grant-owner))
-
-          python-context
-          (env/python-context environment)
-
-          sandbox-ns
-          (env/sandbox-ns environment)
-
-          opts
-          (get-in environment [:sandbox-caps :network])
-
-          granted
-          (process-jail/live-jail session-id nil)]
-
-      (when-let [policy-fn (:filesystem-policy-fn opts)]
-        (env/refresh-confinement!
-          python-context
-          #(get (policy-fn) :read-write)
-          (cond-> (select-keys opts [:jail-enabled? :write-limited? :write-rules])
-            granted
-            (merge {:write-limited? (boolean (:write-limited? granted))
-                    :write-rules (:write-rules granted)}))
-          policy-fn))
-      ;; Replace any shadow binding with the current read-only context snapshot.
-      (perf/timed :exec/bind-ctx
-                  (when-let [snap (ctx-loop/session-snapshot environment)]
-                    (env/bind-ctx! python-context (ctx-renderer/project-ctx snap))))
-      ;; Publication and admission use the same atomic grant record. If it
-      ;; changed during worker or audit setup, neither is used to dispatch.
-      (if (or (not grant-owner)
-              (and grant
-                   (not (:stale? grant))
-                   (identical? grant (process-jail/worker-grant session-id grant-owner))))
-        [python-context sandbox-ns]
-        (recur)))))
+  [{:keys [session-id] :as environment}]
+  (guest/admit-block! environment ::env/context-retired (fn [_] (env/refresh-worker-grant! environment))
+    (fn []
+      (let [python-context (env/python-context environment)
+            sandbox-ns (env/sandbox-ns environment)
+            opts (get-in environment [:sandbox-caps :network])
+            granted (process-jail/live-jail session-id nil)]
+        (when-let [policy-fn (:filesystem-policy-fn opts)]
+          (env/refresh-confinement!
+            python-context
+            #(get (policy-fn) :read-write)
+            (cond-> (select-keys opts [:jail-enabled? :write-limited? :write-rules])
+              granted
+              (merge {:write-limited? (boolean (:write-limited? granted))
+                      :write-rules (:write-rules granted)}))
+            policy-fn))
+        ;; Replace any shadow binding with the current read-only context snapshot.
+        (perf/timed :exec/bind-ctx
+                    (when-let [snap (ctx-loop/session-snapshot environment)]
+                      (env/bind-ctx! python-context (ctx-renderer/project-ctx snap))))
+        [python-context sandbox-ns]))))
 
 (defn execute-code
   "Run a single :code block through the Python sandbox.

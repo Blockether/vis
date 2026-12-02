@@ -11,6 +11,27 @@
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defdescribe task-lifetime-test
+  (it "parks one observation until a Task ends without owning the pending Task"
+      (let [sid (random-uuid)
+            start #(task/start-manual! sid {:name %} (fn [_] nil))
+            first-task (start "first")
+            second-task (start "second")
+            ids (mapv #(get-in % [:row :id]) [first-task second-task])
+            done #(hash-map :state :done)
+            parked (atom 0)
+            park (fn [wait!]
+                   (swap! parked inc)
+                   ((:complete! first-task) done)
+                   (wait!))]
+        (try
+          (expect (= {:done [] :pending [0 1]} (task/await-first! sid ids 0 park)))
+          (expect (= {:done [0] :pending [1]} (task/await-first! sid ids 100 park)))
+          (expect (empty? (task/detach-awaits! sid {:question "Ready?"})))
+          (expect (= :running (:state (task/state sid (second ids)))))
+          ((:complete! second-task) done)
+          (expect (= {:done [0 1] :pending []} (task/await-first! sid ids nil park)))
+          (expect (= 1 @parked))
+          (finally (task/sweep! sid :session-close)))))
   (it "keeps success after a cancellation request if the code returns a value"
       (let [sid (random-uuid)
             ready (promise)

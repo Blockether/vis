@@ -934,6 +934,13 @@
     (loop [n 0]
       (if (contains? covered (inc n)) (recur (inc n)) n))))
 
+(defn fold-call
+  "The model-facing call that folds a scope and prints the receipt."
+  [babashka? scope]
+  (if babashka?
+    (str "(println (vis/fold_session " (pr-str scope) " gist))")
+    (str "print(fold_session(" (pr-str scope) ", gist))")))
+
 (defn over-budget-hint
   "Stateful compaction guidance for `session_utilization`.
 
@@ -947,6 +954,8 @@
    last folded turn, so it does not replace their gists. Pure."
   ([util current-turn since-turn] (over-budget-hint util current-turn since-turn nil))
   ([util current-turn since-turn summaries]
+   (over-budget-hint util current-turn since-turn summaries false))
+  ([util current-turn since-turn summaries babashka?]
    (let [req
          (long (or (get util "last_request_tokens") 0))
 
@@ -994,17 +1003,15 @@
          (when urgent? "Fold before you answer, also when the answer needs no other tool call. ")
          (when chat-key
            (str
-             "Plain chat turns fold too: print(fold_session(\"" chat-key
-             "\", gist)) folds "
+             "Plain chat turns fold too: " (fold-call babashka? chat-key) " folds "
              (if (pos? folded) "the turns after your last fold" "every earlier turn")
              ", user messages included. "
              (when (pos? folded)
                "Your earlier gists stay; a fold that covers an earlier fold replaces its gist. ")))
-         (if required?
-           "Fold settled search/tool sweeps and superseded reads NOW with one broad print(fold_session(\"-tN/iK\", gist)) through the last completed scope"
-           (str
-             "Use one broad print(fold_session(\"-tN/iK\", gist)) through the last completed scope"
-             (when urgent? " before another large tool call")))
+         (if required? "Fold settled search/tool sweeps and superseded reads NOW with one broad " "Use one broad ")
+         (fold-call babashka? "-tN/iK")
+         " through the last completed scope"
+         (when (and urgent? (not required?)) " before another large tool call")
          ", as the first call of your next block; copy tN/iK from the # tN/iK line of your last tool result; the other calls of that block can follow it"
          "; keep every fact, name, date, number and request of the user in the gist; if an edit is ready, make it in the same block after the fold; otherwise preserve a compact actionable checkpoint: exact paths/symbols, hypothesis, intended edit/test, and dirty files; preserve decisions, edits, and verification; preserve exact physical paths—never bare or abbreviated filenames—then confirm the receipt saved tokens.")))))
 
@@ -1024,7 +1031,8 @@
          (over-budget-hint measured
                            (get ctx "session_turn")
                            (get ctx "engine_overbudget_hint_turn")
-                           (get ctx "session_summaries"))
+                           (get ctx "session_summaries")
+                           (get ctx "engine_babashka_prompt?"))
 
          util
          (cond-> (select-keys measured ["auto_compress_above" "model_input_limit"])

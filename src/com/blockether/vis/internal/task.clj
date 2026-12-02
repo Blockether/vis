@@ -452,8 +452,9 @@
         nil))))
 
 (defn await!
-  "Read an outcome, or wait for it. `token` registers a wait by this block."
-  [session id {:keys [block token timeout-ms leave? hold observation?]}]
+  "Read an outcome, or wait for it. `token` registers a wait by this block.
+   `park` wraps only a blocking poll; `hold` lasts for the whole registered wait."
+  [session id {:keys [block token timeout-ms leave? hold park observation?]}]
   (let [path (key-for session id)
         signal (locking sessions
                  (when-let [entry (get-in @sessions path)]
@@ -482,8 +483,10 @@
                      (:signal (get-in @sessions path)))))]
     (if leave?
       {:state :released}
-      (do (when (and signal (pos? (long (or timeout-ms 0))))
-            (deref signal (long timeout-ms) nil))
+      (do (when (and signal (not (realized? signal)) (pos? (long (or timeout-ms 0))))
+            (if park
+              (park #(deref signal (long timeout-ms) nil))
+              (deref signal (long timeout-ms) nil)))
           (locking sessions
             (when-let [entry (get-in @sessions path)]
               (or (:outcome entry)
@@ -491,6 +494,38 @@
                              (zero? (long (:cancelling entry 0))))
                     {:state :detached})
                   {:state :running})))))))
+
+(defn await-first!
+  "Observe admitted Task IDs. Return their input indices, without registering a foreground wait."
+  [session ids timeout-ms park]
+  (let [sid (str session)
+        running? (fn [entries id] (= :running (get-in entries [id :row :state])))
+        partition (fn []
+                    (let [entries (get-in @sessions [sid :entries])]
+                      (reduce-kv (fn [result i id]
+                                   (update result (if (running? entries id) :pending :done) conj i))
+                                 {:done [] :pending []}
+                                 ids)))
+        ready? #(or (seq (:done %)) (empty? (:pending %)))
+        current (partition)]
+    (if (or (ready? current) (= 0 timeout-ms))
+      current
+      (let [key (Object.)
+            signal (promise)
+            await #(if timeout-ms (deref signal timeout-ms nil) @signal)]
+        (add-watch sessions key
+          (fn [_ _ before after]
+            (let [old (get-in before [sid :entries])
+                  new (get-in after [sid :entries])]
+              (when (and (not (identical? old new)) (not-every? #(running? new %) ids))
+                (deliver signal true)))))
+        (try (let [current (partition)]
+               (if (ready? current)
+                 current
+                 (do (when-not (realized? signal)
+                       (if park (park await) (await)))
+                     (partition))))
+             (finally (remove-watch sessions key)))))))
 
 (def ^:private receipt-cap 128)
 

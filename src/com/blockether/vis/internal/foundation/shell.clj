@@ -55,6 +55,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -3035,12 +3036,20 @@
   "Show the common bash call while the bash layer is on."
   [env]
   (when (shell-enabled? env)
-    (str "## Bash\n"
-         "`sh = await bash(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
-         "returns at once. A process that still runs has `sh.exit` None: read `sh.logs(-50)`, wait again "
-         "with `wait(sh, timeout=60)`, or stop it with `sh.cancel()`. Print `sh.exit` and the part of "
-         "`sh.out` that you need. See `doc('bash')`. Use Python for file and data work. "
-         "When the task is done, stop each process that you started and do not need with `sh.cancel()`.")))
+    (if (runtime/babashka-session? env)
+      (str "## Bash\n"
+           "`(def sh (vis/bash cmd))` starts a command and returns its handle at once. "
+           "`(vis/result sh 60000)` gives the exit code and output if the process finishes in 60 seconds. "
+           "Use `(vis/wait sh 60000)` for a bounded wait that can return a running state. "
+           "Read the current state with `(vis/snapshot sh)` or the last 50 log lines with "
+           "`(vis/logs sh {:lines 50})`. Send input with `(vis/send sh {:text \"y\" :is_enter true})`. "
+           "Use Clojure for file and data work. Stop each process that you no longer need with `(vis/cancel sh)`.")
+      (str "## Bash\n"
+           "`sh = await bash(cmd, wait=60)` waits up to 60 seconds and gives the handle; without `wait` it "
+           "returns at once. A process that still runs has `sh.exit` None: read `sh.logs(-50)`, wait again "
+           "with `wait(sh, timeout=60)`, or stop it with `sh.cancel()`. Print `sh.exit` and the part of "
+           "`sh.out` that you need. See `doc('bash')`. Use Python for file and data work. "
+           "When the task is done, stop each process that you started and do not need with `sh.cancel()`."))))
 
 (defn shell-attach-command
   "`vis-agent extension bash attach <id>` — the human-side passthrough: join a live
