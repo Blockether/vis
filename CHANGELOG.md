@@ -7,10 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.10] - 2026-12-02
+
+### Added
+
+- Gateway: clients receive the updates of turn attachments as events. A recording shows its transcription status until the transcription ends.
+- Runtime: a client can select Babashka, and Vis runs its blocks over `/run`.
+- Python: an error for a missing key or attribute shows the shape of the map.
+
+### Fixed
+
+- Live views: the engine counts only layout nodes for the limit of 64 nodes, as the SDK does. Menu items and the commands of a diff toolbar do not count. Before, the engine refused the Review app after each block when a diff had many files or checkpoints.
+- Extensions: the `gh` extension works with an SDK that has `vis.Shell` and no `vis.Bash`.
+- Gateway: a shutdown that hangs stops, and the start waits until the old daemon exits.
+- Gateway: the gateway does not load speech TTS at start, and it releases the speech models when it stops.
+- Gateway: a turn announcement does not hold attachment bytes.
+- Attachments: an upload retries only when the gateway is unavailable. The Companion cancels the uploads of abandoned draft files and uses accepted uploads again after a send error.
+- Bash: each run has a limit for the size of its disk log.
+- Housekeeping: Vis keeps logs, scratch folders and sandbox turn snapshots in a size budget. It does not remove the files of a live session.
+- Speech: ONNX Runtime telemetry is off for a custom Sherpa path.
+- Clients: the session runtime is hidden, and the new-session mark shows again.
+- Companion: a copy shows one confirmation.
+
 ### Changed
 
 - Sandbox: `bash` replaces `shell`, and `run` is removed. `bash` returns a handle at once by default. Set `wait=` to wait up to a number of seconds. Bash handles are not awaitable. Use `wait(handle, timeout=seconds)` to wait again. The SDK exposes `Bash` instead of `Shell`. Vis renames the gateway routes and wire values, and migrates stored data.
 - Progress: a Python block that uses no CPU now shows **Python is waiting** on the busy line of the TUI and the Companion. Before, the line showed **Python CPU 0%** for a block that sleeps, and the block looked stopped.
+- Companion: a file uploads when you pick it in the composer. A recording reads its measures every 2 s.
+- Attachments: Vis compacts a recording from its upload.
 
 ## [v0.8.9] - 2026-12-02
 
