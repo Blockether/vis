@@ -200,6 +200,11 @@ export function LiveVoicePanel({
       onEnd={() => {
         void ownSession()?.stop();
       }}
+      onDismiss={() => {
+        setDismissed(ownSession());
+        setReason(null);
+        setRequested(false);
+      }}
     />
   );
 }
@@ -216,6 +221,7 @@ export function LiveVoicePanelContent({
   onStopSpeech,
   onCancelTask,
   onEnd,
+  onDismiss,
   mobile = false,
   allowMobileTest = false,
   onAllowMobileTest,
@@ -231,6 +237,8 @@ export function LiveVoicePanelContent({
   onStopSpeech: () => void;
   onCancelTask: (turnId: string) => void;
   onEnd: () => void;
+  /** Hides a stopped panel. The next microphone action shows it again. */
+  onDismiss?: () => void;
   mobile?: boolean;
   allowMobileTest?: boolean;
   onAllowMobileTest?: (allowed: boolean) => void;
@@ -294,7 +302,7 @@ export function LiveVoicePanelContent({
       {face && (
         <div role="status" className={`flex items-start gap-2 ${'head' in face ? face.head : ''}`}>
           <face.Icon className="mt-0.5 size-[18px] shrink-0" />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-subhead font-bold">{face.title}</p>
             {details.length > 0 && (
               <p className="flex flex-wrap gap-x-3 text-ui text-muted">
@@ -304,6 +312,11 @@ export function LiveVoicePanelContent({
               </p>
             )}
           </div>
+          {stopped && onDismiss && (
+            <IconButton label="Close voice panel" variant="quiet" align="trailing" className="-mt-1" onClick={onDismiss}>
+              <CloseIcon className="size-3.5" />
+            </IconButton>
+          )}
         </div>
       )}
       {view?.transcript && (

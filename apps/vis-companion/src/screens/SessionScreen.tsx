@@ -6602,17 +6602,19 @@ export function SessionScreen({
               />
 
               {isVoicePanelShown && (
-                <LiveVoicePanel
-                  key={`${client.base}:${sid}`}
-                  client={client}
-                  sid={sid}
-                  title={title}
-                  startRequest={liveVoiceRequest.count}
-                  controlsTarget={voiceControlsTarget}
-                  disabled={voiceStarting || voicePhase !== 'idle'}
-                  onActive={setLiveVoiceActive}
-                  onBegin={() => speechOutput.stop()}
-                />
+                <div className="mb-1.5 empty:hidden">
+                  <LiveVoicePanel
+                    key={`${client.base}:${sid}`}
+                    client={client}
+                    sid={sid}
+                    title={title}
+                    startRequest={liveVoiceRequest.count}
+                    controlsTarget={voiceControlsTarget}
+                    disabled={voiceStarting || voicePhase !== 'idle'}
+                    onActive={setLiveVoiceActive}
+                    onBegin={() => speechOutput.stop()}
+                  />
+                </div>
               )}
 
               <QueuedTurnsTray

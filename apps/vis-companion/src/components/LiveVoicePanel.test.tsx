@@ -336,6 +336,29 @@ describe('hands-free opt-in panel', () => {
     await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('Gateway unreachable.')).not.toBeInTheDocument();
   });
+  it('closes a stopped panel without a retry', async () => {
+    const client = gateway();
+    media.capture.mockRejectedValueOnce(new Error('Live audio stopped because the audio route changed.'));
+    const props = { client, sid: 's', disabled: false, onActive: vi.fn(), onBegin: vi.fn() };
+    const rendered = render(<LiveVoicePanel title="Chat" {...props} startRequest={1} />);
+    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      Socket.last.onmessage?.({ data: JSON.stringify({ type: 'session.ready', state, capabilities: {}, limits: {} }) });
+    });
+    expect(await screen.findByRole('button', { name: 'Retry voice' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close voice panel' }));
+    expect(screen.queryByRole('region', { name: 'Hands-free voice' })).not.toBeInTheDocument();
+    expect(client.startLiveVoice).toHaveBeenCalledTimes(1);
+    rendered.rerender(<LiveVoicePanel title="Chat" {...props} startRequest={2} />);
+    await waitFor(() => expect(client.startLiveVoice).toHaveBeenCalledTimes(2));
+  });
+  it('closes a failed start without a retry', async () => {
+    const client = gateway(false);
+    render(<LiveVoicePanel title="Chat" client={client} sid="s" startRequest={1} disabled={false} onActive={vi.fn()} onBegin={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close voice panel' }));
+    expect(screen.queryByRole('region', { name: 'Hands-free voice' })).not.toBeInTheDocument();
+    expect(client.liveVoiceCapabilities).toHaveBeenCalledTimes(1);
+  });
   it('discards late capabilities after leaving the session', async () => {
     const client = gateway();
     let resolve!: (value: { enabled: boolean; available: boolean }) => void;
