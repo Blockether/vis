@@ -39,6 +39,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.gateway.discovery :as discovery]
             [com.blockether.vis.internal.gateway.runtime :as gateway-runtime]
             [com.blockether.vis.internal.paths :as paths]
@@ -1507,7 +1508,7 @@
         (:process state)
 
         file
-        (io/file (.getParent log) "hang.edn")
+        (io/file (.getParent log) "hang.json")
 
         jvm-stacks
         (Thread/getAllStackTraces)
@@ -1520,7 +1521,8 @@
         (python-stack-diagnostic! state)
 
         report
-        {:worker (str k)
+        {:schema-version 1
+         :worker (str k)
          :pid (.pid process)
          :recorded-ms (util/now-ms)
          :jvm-thread-count (count jvm-stacks)
@@ -1540,12 +1542,12 @@
         staged
         (Files/createTempFile (.toPath (.getParentFile file))
                               ".hang-"
-                              ".edn"
+                              ".json"
                               (into-array FileAttribute
                                           [(PosixFilePermissions/asFileAttribute
                                              (PosixFilePermissions/fromString "rw-------"))]))]
 
-    (try (spit (.toFile staged) (str (util/content-str report) "\n"))
+    (try (spit (.toFile staged) (str (wire/json-str report) "\n") :encoding "UTF-8")
          (Files/move staged
                      (.toPath file)
                      (into-array CopyOption

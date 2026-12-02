@@ -2,7 +2,6 @@
   "The session-worker process boundary: control messages are bounded and a
    retired interpreter can never be entered again."
   (:require [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
@@ -2288,7 +2287,7 @@ print(worker_value)"))))
               (get @@#'worker/workers session)
 
               file
-              (io/file (.getParentFile ^java.io.File (:log state)) "hang.edn")
+              (io/file (.getParentFile ^java.io.File (:log state)) "hang.json")
 
               python-file
               (io/file (.getParentFile ^java.io.File (:log state)) "python-stacks.log")
@@ -2305,12 +2304,12 @@ print(worker_value)"))))
                                               (expect (pos? (.length python-file)))
                                               (stop key))]
             (worker/retire-worker! session "diagnostic fixture"))
-          (let [report (edn/read-string (slurp file))]
-            (expect (= session (:worker report)))
-            (expect (= "eval" (get-in report [:rpc :outbound :last-completed :op])))
-            (expect (seq (:jvm-threads report)))
-            (expect (= {:status :written :path (.getAbsolutePath python-file)}
-                       (:python-stacks report)))
+          (let [report (json/read-json (slurp file))]
+            (expect (= session (get report "worker")))
+            (expect (= "eval" (get-in report ["rpc" "outbound" "last_completed" "op"])))
+            (expect (seq (get report "jvm_threads")))
+            (expect (= {"status" "written" "path" (.getAbsolutePath python-file)}
+                       (get report "python_stacks")))
             (expect (= (java.nio.file.attribute.PosixFilePermissions/fromString "rw-------")
                        (java.nio.file.Files/getPosixFilePermissions
                          (.toPath python-file)
@@ -2343,7 +2342,7 @@ print(worker_value)"))))
                         :hang-report? false
                         :python-stacks? false}
                        {:stops (mapv #(get-in % [:data :detail]) stops)
-                        :hang-report? (.exists (io/file log-dir "hang.edn"))
+                        :hang-report? (.exists (io/file log-dir "hang.json"))
                         :python-stacks? (pos? (.length (io/file log-dir "python-stacks.log")))}))))))
   (it "still retires after a failed capture without logging exception payloads"
       (with-worker-context
@@ -2434,7 +2433,7 @@ print(worker_value)"))))
         (with-worker-context
           (fn [session]
             (let [state (get @@#'worker/workers session)
-                  file (io/file (.getParentFile ^java.io.File (:log state)) "hang.edn")
+                  file (io/file (.getParentFile ^java.io.File (:log state)) "hang.json")
                   release (promise)]
 
               (expect (= "True" (worker/eval-str session session "True")))
@@ -2448,10 +2447,10 @@ print(worker_value)"))))
                                         @release))}
                      #(worker/retire-worker! session "stack control fixture"))
                    (expect (not (worker/worker-live? session)))
-                   (let [report (edn/read-string (slurp file))]
-                     (expect (= mode (get-in report [:python-stacks :status])))
-                     (expect (seq (:jvm-threads report)))
-                     (expect (= "eval" (get-in report [:rpc :outbound :last-completed :op])))
+                   (let [report (json/read-json (slurp file))]
+                     (expect (= (name mode) (get-in report ["python_stacks" "status"])))
+                     (expect (seq (get report "jvm_threads")))
+                     (expect (= "eval" (get-in report ["rpc" "outbound" "last_completed" "op"])))
                      (expect (not (str/includes? (pr-str report) "private-control-fixture"))))
                    (finally (deliver release true)))))))))
 

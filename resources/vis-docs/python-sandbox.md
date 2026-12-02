@@ -385,8 +385,8 @@ Before Vis stops a Python worker that does not respond, it tries to save local h
 evidence goes under `~/.vis/logs/YYYY-MM-DD/pyext-*/`, with the UTC start date of the worker.
 [Logs and diagnostics](logging.md) has the locations and the retention.
 
-The warning in the gateway log gives the path to `hang.edn`. This file records the worker PID, the
-active RPC, the last completed RPC, and limited JVM stacks. When the runtime supports it,
+The warning in the gateway log gives the path to `hang.json`. This JSON file records the worker
+PID, the active RPC, the last completed RPC, and limited JVM stacks. When the runtime supports it,
 `python-stacks.log` holds the Python frames, also when native code holds the GIL. The report
 records if that capture succeeded, failed, or timed out.
 
