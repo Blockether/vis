@@ -73,11 +73,11 @@
   '[;; Leaf primitives any layer may use.
     [base
      [util error import paths content format system-trust jfr activity config.toggles perf
-      native-libs sounds janitor bus runtime.artifact]]
+      native-libs sounds janitor bus runtime.artifact speech.transcode]]
     ;; The session store and the attachment blobs it persists.
     [persistance
      [persistance attachment.core attachment.storage attachment.image-convert attachment.compactor
-      attachment.codec]]
+      attachment.audio-compact attachment.codec]]
     ;; Merged configuration and the catalogs it reads.
     [config
      [config extension.registry extension.manifest provider.catalog provider.credential-command

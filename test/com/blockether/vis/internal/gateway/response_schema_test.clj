@@ -401,6 +401,10 @@
                      ["/v1/sessions/:sid/views/input" "/views/input"]
                      ["/v1/sessions/:sid/views/live" "/views/live"]]]
               (check! :get path (str "/v1/sessions/" sid suffix)))
+            (with-redefs [state/turn-attachment (constantly {"id" "a1"})]
+              (check! :get
+                      "/v1/sessions/:sid/turns/:tid/attachments/:aid/link"
+                      (str "/v1/sessions/" sid "/turns/" tid "/attachments/a1/link")))
             ;; A session with no turns has no usage rollup yet: `usage` is null.
             (let [empty-sid (str (h/store-session! store {:channel :api}))]
               (check! :get "/v1/sessions/:sid/usage" (str "/v1/sessions/" empty-sid "/usage")))
