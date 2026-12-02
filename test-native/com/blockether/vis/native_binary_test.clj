@@ -33,8 +33,7 @@
    So each direct run passes `-Duser.home=<dir>`, and `run-binary` refuses a run
    without it. A run without it once prepared the real `~/.vis/extensions`
    environments with the CI interpreter, which CI deletes after the job."
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [charred.api :as json]
             [com.blockether.imaging :as imaging]
@@ -1257,7 +1256,7 @@
                       ;; `~/.vis/logs/<UTC date>/pyext-*`, and the hang report is written
                       ;; beside that worker's own log.
                       reports (->> (file-seq (io/file dir ".vis/logs"))
-                                   (filter #(= "hang.edn" (.getName ^File %))))
+                                   (filter #(= "hang.json" (.getName ^File %))))
                       tools (provider-result-messages @asked)]
 
                   (expect finished? "A GIL-held worker must not wedge the linked agent")
@@ -1268,17 +1267,17 @@
                   (expect (str/includes? output "NATIVE_HANG_RESTART_COMPLETE") output)
                   (expect (= 1 (count reports)) "Retirement must preserve one diagnostic report")
                   (when-let [^File report-file (first reports)]
-                    (let [report (edn/read-string (slurp report-file))
-                          stacks (:python-stacks report)
-                          stack-file (when (string? (:path stacks)) (io/file (:path stacks)))
+                    (let [report (json/read-json (slurp report-file))
+                          stacks (get report "python_stacks")
+                          stack-file (when (string? (get stacks "path")) (io/file (get stacks "path")))
                           worker-pid (when (.isFile pid-file) (parse-long (slurp pid-file)))]
 
-                      (expect (= worker-pid (:pid report)))
-                      (expect (seq (:jvm-threads report)))
-                      (expect (seq (get-in report [:rpc :outbound :active])))
+                      (expect (= worker-pid (get report "pid")))
+                      (expect (seq (get report "jvm_threads")))
+                      (expect (seq (get-in report ["rpc" "outbound" "active"])))
                       (expect (not (str/includes? (slurp report-file)
                                                   "native-hang-private-payload")))
-                      (expect (= :written (:status stacks)))
+                      (expect (= "written" (get stacks "status")))
                       (expect (some? stack-file))
                       (when stack-file
                         (expect (= (.getCanonicalFile (.getParentFile report-file))
