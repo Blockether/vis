@@ -118,13 +118,14 @@
         (if retired (compare-and-set! retired false true) true)]
 
     (when (and python-context first-retirement?)
-      (let [discarded? (= :discarded-invocation reason)
+      (let [discarded? (contains? #{:discarded-invocation :unconfirmed-unwind} reason)
             detail (if discarded?
                      "the gateway stopped its Python process to discard the changes from an unsuccessful block"
                      (str "its Python process did not stop (" reason "), so the gateway killed it"))]
         (env/log-sandbox-stop! (:session-id environment) :worker-retired detail)
-        (try (if discarded?
-               (env/retire-python-context! python-context detail false)
+        (try (case reason
+               :discarded-invocation (env/retire-python-context! python-context detail false)
+               :unconfirmed-unwind (env/retire-python-context! python-context "block unwind was not confirmed" true)
                (env/retire-python-context! python-context))
              (catch Throwable _ nil))
         (tel/log! {:level :warn
@@ -730,7 +731,9 @@
              (catch Throwable e
                (reset! thrown e)
                (interrupt-block! python-context exec-future env)
-               {:lru {} :error (python-op-error python-context e code cancel-token)})
+               {:lru {}
+                ::unconfirmed-unwind? true
+                :error (python-op-error python-context e code cancel-token)})
              (finally (when stop-busy-monitor! (stop-busy-monitor!))
                       (when dispose-cancel-hook
                         (try (dispose-cancel-hook) (catch Throwable _ nil)))))
@@ -995,12 +998,16 @@
                              0))
                    folds-before)]
 
-      (when (and (or discard? (cancellation/cancelled? token))
-                 (:python-sandbox-factory environment)
-                 (= python-context (env/python-context-if-built environment)))
-        ;; Even a worker that unwound can hold globals changed before the wall.
-        (retire-python-context-once! python-context environment :discarded-invocation nil)
-        (env/renew-python-sandbox! environment (partial cancellation/when-live! token)))
+      (let [cancelled? (cancellation/cancelled? token)]
+        (when (and (or discard? cancelled?)
+                   (:python-sandbox-factory environment)
+                   (= python-context (env/python-context-if-built environment)))
+          ;; A cancelled wait can finish before the guest or its unwind watcher.
+          (let [reason (if (or cancelled? (::unconfirmed-unwind? exec))
+                         :unconfirmed-unwind
+                         :discarded-invocation)]
+            (retire-python-context-once! python-context environment reason nil))
+          (env/renew-python-sandbox! environment (partial cancellation/when-live! token))))
       (when (:first-turn? save)
         (env/prune-turn-states!
           sid
@@ -1011,7 +1018,7 @@
                 (not (some #{(str turn-id)} ids))
                 (conj (str turn-id)))))
           env/turn-states-kept))
-      (cond-> (assoc exec :snapshot save)
+      (cond-> (assoc (dissoc exec ::unconfirmed-unwind?) :snapshot save)
         (and sid (contains? #{:refused :failed :unavailable} (:status save)))
         (update :stdout
                 #(str %

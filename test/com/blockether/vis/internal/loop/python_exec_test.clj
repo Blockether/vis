@@ -107,6 +107,41 @@
               (expect (= [session] @stops))
               (expect (realized? reply))
               (finally (deliver submit true) (deliver reply {})))))))
+  (it "keeps hang diagnostics when a cancelled wait retires a worker before its watcher"
+      (let [session "cancel-before-unwind"
+            token (cancellation/cancellation-token)
+            sent (promise)
+            reply (promise)
+            watched (atom [])
+            stops (atom [])
+            env {:python-context session
+                 :sandbox-ns ::sandbox
+                 :cancel-token token
+                 :python-context-retired-atom (atom false)
+                 :python-sandbox-factory (constantly (delay :replacement))}]
+        (with-redefs-fn
+          {#'rt/await-wall (fn [& _]
+                            (await-gate sent)
+                            (cancellation/cancel! token)
+                            (throw (InterruptedException.)))
+           #'python-env/run-python-block (fn [& _] (deliver sent true) @reply)
+           #'python-env/begin-snapshot! (constantly nil)
+           #'python-env/checkpoint-session-turn! (constantly nil)
+           #'python-env/pending-guest-replies (fn [& _] [reply])
+           #'python-env/interrupt-guest! (constantly true)
+           #'python-exec/watch-python-unwind!
+           (fn [_ _ _ pending _] (reset! watched pending))
+           #'python-env/retire-python-context!
+           (fn
+             ([_] (swap! stops conj [:capture-hang (realized? reply)]))
+             ([_ _ capture-hang?]
+              (swap! stops conj [(if capture-hang? :capture-hang :skip-hang) (realized? reply)])))}
+          (fn []
+            (try
+              (expect (= :vis/interrupted (get-in (python-exec/execute-code env "pass") [:error :type])))
+              (expect (= [reply] @watched))
+              (expect (= [[:capture-hang false]] @stops))
+              (finally (deliver reply {})))))))
   (it "does not replace a retired sandbox when cancellation wins renewal"
       (let [session "cancel-before-renew"
             token (cancellation/cancellation-token)
