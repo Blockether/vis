@@ -36,7 +36,7 @@ Compatibility(g, role, dir) == <<RuntimeId(g), ArtifactGeneration(g), Protocol(g
 Stage == {"unused", "spawn", "native-return", "connect", "bootstrap",
           "prewarm", "temp-close", "ready", "exited"}
 Owners == {"none", "direct", "pool", "claim", "installed", "cleanup", "shutdown",
-           "retire-diagnostic", "key-stop", "key-tree", "key-closed", "signalled"}
+           "retire-diagnostic", "key-stop", "key-tree", "key-closed", "rejected-start", "signalled"}
 Blank == [stage |-> "unused", owner |-> "none", key |-> NoKey, dir |-> "a",
           artifact |-> 1, spare |-> FALSE, pin |-> FALSE, open |-> FALSE, tempOpen |-> FALSE, callback |-> FALSE,
           join |-> FALSE, keep |-> FALSE]
@@ -44,7 +44,7 @@ Request == [stage |-> "idle", mode |-> "live", artifact |-> 1, missed |-> FALSE,
 EmptyProbe == [stage |-> "idle", key |-> NoKey, pid |-> 0]
 Flags == {"probe", "sweep", "handoff", "published-after-stop",
           "retired-start", "no-policy", "late-native", "probe-replacement"}
-Stopping == {"running", "pool-drained", "waiting", "deadline", "returned"}
+Stopping == {"running", "keys-sampled", "waiting", "deadline", "returned"}
 
 Init == /\ profile \in Profiles
         /\ procs = [p \in WorkerGeneration |-> Blank]
@@ -73,7 +73,8 @@ Alive(p) == IF p = 0 THEN FALSE ELSE procs[p].stage \in
 Pool(d) == {p \in WorkerGeneration : procs[p].owner = "pool" /\ procs[p].dir = d}
 KeyStop(p) == procs[p].owner \in {"retire-diagnostic", "key-stop", "key-tree", "key-closed"}
 StopHeld(k) == \E p \in WorkerGeneration : KeyStop(p) /\ procs[p].key = k
-Held(k) == demand[k].stage # "idle" \/ StopHeld(k)
+RejectedStartHeld(k) == \E p \in WorkerGeneration : procs[p].owner = "rejected-start" /\ procs[p].key = k
+Held(k) == demand[k].stage # "idle" \/ StopHeld(k) \/ RejectedStartHeld(k)
 Warm(p) == procs[p].stage \in {"prewarm", "temp-close"}
 CanWarm(p) == procs[p].owner \in {"pool", "claim", "direct", "cleanup", "shutdown", "none"}
 
@@ -104,6 +105,7 @@ BeginStart(k, m) == /\ AllowedKey(k) /\ (~Held(k) \/ ~CheckKeyLock)
                    /\ (k \notin retired \/ ~CheckRetirement) /\ slot[k] = 0
                    /\ (nextId <= MaxWorkers \/ (TrustedExtension(k) /\ Pool(Dir(k)) # {}))
                    /\ (m = "live" \/ k = "shared")
+                   /\ shutdown \in {"running", "returned"}
                    /\ demand' = [demand EXCEPT ![k] = [Request EXCEPT !.mode = m,
                                             !.stage = IF HandOff THEN "capture" ELSE "select"]]
                    /\ bad' = (IF k \in retired THEN bad \cup {"retired-start"} ELSE bad)
@@ -227,15 +229,24 @@ FailSpare(p) == /\ procs[p].owner \in {"pool", "claim", "cleanup", "shutdown", "
                                 stopKeys, keptChild>>
 
 \* worker.clj:1130–1192. Publish runs before release of the key lock.
-Publish(k,p) == /\ procs[p].key = k /\ procs[p].owner \in {"direct", "claim"}
-                /\ demand[k].stage = "wait" /\ slot[k] = 0 /\ procs[p].stage = "ready"
+Publishable(k,p) == /\ procs[p].key = k /\ procs[p].owner \in {"direct", "claim"}
+                    /\ demand[k].stage = "wait" /\ slot[k] = 0 /\ procs[p].stage = "ready"
+StartCurrent(k) == shutdown \in {"running", "returned"} /\ ~demand[k].missed
+Publish(k,p, current) == /\ Publishable(k,p) /\ current
                 /\ procs' = [procs EXCEPT ![p].owner = "installed", ![p].callback = (k # "shared")]
                 /\ slot' = [slot EXCEPT ![k] = p]
                 /\ demand' = [demand EXCEPT ![k] = Request]
-                /\ bad' = (IF shutdown = "returned" /\ demand[k].missed
+                /\ bad' = (IF ~StartCurrent(k)
                           THEN bad \cup {"published-after-stop"} ELSE bad)
                 /\ UNCHANGED <<profile, nextId, policy, retired, poolOn, keptDirs,
                                 selection, storedArtifacts, probe, shutdown, stopKeys, keptChild>>
+
+\* worker.clj:1219-1232. Reject a result from a start before shutdown.
+RejectOldStart(k,p) == /\ Publishable(k,p) /\ ~StartCurrent(k)
+                       /\ procs' = [procs EXCEPT ![p].owner = "rejected-start"]
+                       /\ demand' = [demand EXCEPT ![k] = Request]
+                       /\ UNCHANGED <<profile, nextId, slot, policy, retired, poolOn, keptDirs,
+                                       selection, storedArtifacts, probe, bad, shutdown, stopKeys, keptChild>>
 
 \* worker.clj:1366–1377,1482–1492,1539–1541. Remove under the key lock.
 \* Snapshot stop threads keep their join entry until the lock-held stop call returns.
@@ -289,7 +300,16 @@ Reap(p) == /\ procs[p].owner \in {"cleanup", "shutdown"}
            /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn,
                            keptDirs, selection, storedArtifacts, probe, bad, shutdown,
                            stopKeys, keptChild>>
-ProcessExit(p) == /\ (procs[p].owner \in {"installed", "signalled"} \/ KeyStop(p) \/
+\* worker.clj:998-1014,1227-1250. The socket is closed before return.
+\* A forced signal need not have ended the process when the key is released.
+FinishRejectedStart(p) ==
+    /\ procs[p].owner = "rejected-start"
+    /\ procs' = [procs EXCEPT ![p].owner = IF Alive(p) THEN "signalled" ELSE "none",
+                              ![p].open = FALSE]
+    /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, poolOn,
+                    keptDirs, selection, storedArtifacts, probe, bad, shutdown,
+                    stopKeys, keptChild>>
+ProcessExit(p) == /\ (procs[p].owner \in {"installed", "signalled", "rejected-start"} \/ KeyStop(p) \/
                       (procs[p].owner \in {"pool", "claim"} /\ procs[p].stage = "ready"))
                   /\ Alive(p)
                   /\ procs' = [procs EXCEPT ![p].stage = "exited", ![p].open = FALSE,
@@ -358,19 +378,21 @@ Collect == /\ HandOff /\ selection = 2 /\ 1 \in storedArtifacts
            /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
                            keptDirs, selection, probe, bad, shutdown, stopKeys, keptChild>>
 
-\* worker.clj:1529–1548. Drain spares before taking a separate snapshot of keys.
-DrainPool == /\ profile = "shutdown" /\ shutdown = "running"
-             /\ shutdown' = "pool-drained" /\ poolOn' = FALSE
+\* worker.clj:1670-1674. Freeze starts and take the key snapshot together.
+SnapshotKeys == /\ profile = "shutdown" /\ shutdown = "running"
+                /\ shutdown' = "keys-sampled"
+                /\ stopKeys' = {k \in WorkerIdentity : slot[k] # 0}
+                /\ demand' = [k \in WorkerIdentity |-> IF demand[k].stage # "idle"
+                              THEN [demand[k] EXCEPT !.missed = TRUE] ELSE demand[k]]
+                /\ UNCHANGED <<profile, procs, nextId, slot, policy, retired,
+                                poolOn, keptDirs, selection, storedArtifacts, probe, bad, keptChild>>
+\* worker.clj:1631-1636. Transfer ownership of the detached spare futures.
+DrainPool == /\ shutdown = "keys-sampled"
+             /\ shutdown' = "waiting" /\ poolOn' = FALSE
              /\ procs' = [p \in WorkerGeneration |-> IF procs[p].owner = "pool"
                           THEN [procs[p] EXCEPT !.owner = "shutdown"] ELSE procs[p]]
              /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired, keptDirs,
                              selection, storedArtifacts, probe, bad, stopKeys, keptChild>>
-SnapshotKeys == /\ shutdown = "pool-drained" /\ shutdown' = "waiting"
-                /\ stopKeys' = {k \in WorkerIdentity : slot[k] # 0}
-                /\ demand' = [k \in WorkerIdentity |-> IF demand[k].stage # "idle" /\ slot[k] = 0
-                              THEN [demand[k] EXCEPT !.missed = TRUE] ELSE demand[k]]
-                /\ UNCHANGED <<profile, procs, nextId, slot, policy, retired,
-                                poolOn, keptDirs, selection, storedArtifacts, probe, bad, keptChild>>
 SnapshotStopPending(k) ==
     shutdown \in {"waiting", "deadline", "returned"} /\ k \in stopKeys
 StopSnapshotKey(k) ==
@@ -382,14 +404,15 @@ SnapshotKeyGone(k) ==
     /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired, poolOn,
                     keptDirs, selection, storedArtifacts, probe, bad, shutdown, keptChild>>
 
-\* worker.clj:1543–1547. Each thread waits for its own future, without a late stop.
-SpareStopTimeout(p) == /\ shutdown \in {"deadline", "returned"}
+\* worker.clj:1645–1649. Model the dropped owner only when the guard is absent.
+SpareStopTimeout(p, keepOwner) == /\ ~keepOwner
+                       /\ shutdown \in {"deadline", "returned"}
                        /\ procs[p].owner = "shutdown" /\ procs[p].stage \notin {"ready", "exited"}
                        /\ procs' = [procs EXCEPT ![p].owner = "none"]
                        /\ UNCHANGED <<profile, nextId, slot, demand, policy, retired,
                                        poolOn, keptDirs, selection, storedArtifacts, probe, bad,
                                        shutdown, stopKeys, keptChild>>
-\* worker.clj:1550–1563. Join deadline does not cancel stop threads.
+\* worker.clj:1652–1654. Join deadline does not cancel stop threads.
 StopDeadline == /\ shutdown = "waiting" /\ shutdown' = "deadline"
                 /\ UNCHANGED <<profile, procs, nextId, slot, demand, policy, retired,
                                 poolOn, keptDirs, selection, storedArtifacts, probe, bad,
@@ -410,11 +433,11 @@ Next == \/ Idle \/ RegisterPolicy \/ LiftRetirement \/ ForgetPolicy \/ ForgetRet
               \/ StartProbe(k) \/ StopSnapshotKey(k) \/ SnapshotKeyGone(k)
               \/ (\E m \in {"live", "prestart"} : BeginStart(k,m))
               \/ (\E r, c \in BOOLEAN : BeginKeyStop(k,r,c,FALSE))
-              \/ (\E p \in WorkerGeneration : Take(k,p) \/ Publish(k,p))
+              \/ (\E p \in WorkerGeneration : Take(k,p) \/ Publish(k,p,StartCurrent(k)) \/ RejectOldStart(k,p))
         \/ \E d \in Dirs : Refill(d) \/ Prune(d)
         \/ \E p \in WorkerGeneration :
-              \/ NativeReturn(p) \/ Advance(p) \/ Reap(p) \/ ProcessExit(p) \/ PeerClose(p)
-              \/ Sweep(p) \/ SkipSweep(p) \/ FailSpare(p) \/ SpareStopTimeout(p)
+              \/ NativeReturn(p) \/ Advance(p) \/ Reap(p) \/ FinishRejectedStart(p) \/ ProcessExit(p) \/ PeerClose(p)
+              \/ Sweep(p) \/ SkipSweep(p) \/ FailSpare(p) \/ SpareStopTimeout(p, TRUE)
               \/ EndRetireDiagnostic(p) \/ CaptureStopTree(p) \/ CloseStoppedPeer(p) \/ FinishKeyStop(p)
               \/ (\E f \in BOOLEAN : AbandonStart(p,f))
         \/ ProbeReply \/ ProbeFinish \/ Activate \/ Collect \/ DrainPool \/ SnapshotKeys
@@ -457,11 +480,12 @@ PinsProtectArtifacts == \A p \in WorkerGeneration : procs[p].pin =>
 DemandPinProtectsSelection == \A k \in WorkerIdentity : demand[k].pin =>
                                 demand[k].artifact \in storedArtifacts
 LateSpareHasOwner == \A p \in WorkerGeneration : procs[p].stage = "ready" => procs[p].owner # "none"
+NoStartDuringRejectedTeardown == \A k \in WorkerIdentity : RejectedStartHeld(k) => demand[k].stage = "idle"
 NoPublishAfterStop == "published-after-stop" \notin bad
 ReadyHasClosedWarmup == \A p \in WorkerGeneration : procs[p].stage = "ready" => ~procs[p].tempOpen
 
 \* Do not require the OS, a blocked write, or guest warm-up to make progress.
-StopSpec == Init /\ [][Next]_vars /\ WF_vars(SnapshotKeys)
+StopSpec == Init /\ [][Next]_vars /\ WF_vars(SnapshotKeys) /\ WF_vars(DrainPool)
                  /\ WF_vars(StopDeadline) /\ WF_vars(ReturnStop)
 ShutdownSettles == (shutdown # "running") ~> (shutdown = "returned")
 ====

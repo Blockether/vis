@@ -6,7 +6,7 @@ EXTENDS Naturals, FiniteSets, Sequences
 \* ExtensionReload owns leases on real outbound replies, not the local wait.
 \* c is a CallbackId. A reply is scoped to its TransportEpoch and direction.
 CONSTANT Profiles, MaxEpoch, UseSnapshot, UseInvocation, CheckClaim, CheckAdmission,
-         CheckThreadDoor, CheckEpoch, CheckDirection, AsyncPump
+         CheckThreadDoor, CheckEpoch, CheckDirection, AsyncPump, RegisterBeforeSubmit
 VARIABLES profile, epoch, channel, admitted, callbacks, work, abandoned,
           control, snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io, cut
 vars == <<profile, epoch, channel, admitted, callbacks, work, abandoned,
@@ -41,7 +41,7 @@ TrustedPeer == profile # "thread-untrusted"
 Caller == IF Outer = "" /\ ((TrustedPeer /\ TrustedThreadDoor) \/ ~CheckThreadDoor) THEN Payload ELSE Outer
 Namespace == IF Caller = "" THEN "none" ELSE Caller
 
-EmptyCallback == [pc |-> "idle", serving |-> FALSE, wait |-> "none", send |-> "none",
+EmptyCallback == [pc |-> "idle", serving |-> FALSE, taskCancelled |-> FALSE, wait |-> "none", send |-> "none",
                   owners |-> {}, permit |-> FALSE, scope |-> "none", effect |-> FALSE]
 Init == /\ profile \in Profiles
         /\ epoch = 1 /\ channel = "up" /\ admitted = "new"
@@ -52,9 +52,9 @@ Init == /\ profile \in Profiles
 
 TypeOK == /\ profile \in Profiles /\ epoch \in 1..MaxEpoch /\ channel \in {"up", "down"}
           /\ admitted \in {"new", "assigned", "revoked"}
-          /\ callbacks \in [Ids -> [pc: {"idle", "registered", "wire", "queued", "running", "start",
+          /\ callbacks \in [Ids -> [pc: {"idle", "registered", "wire", "submitting", "queued", "running", "start",
                                         "allowed", "denied", "nested", "ready", "done"},
-                                  serving: BOOLEAN, wait: {"none", "waiting", "reply", "eof", "sendFailed"},
+                                  serving: BOOLEAN, taskCancelled: BOOLEAN, wait: {"none", "waiting", "reply", "eof", "sendFailed"},
                                   send: {"none", "claimed", "queued", "wire", "read", "failed"},
                                   owners: SUBSET {"normal", "cancel"}, permit: BOOLEAN,
                                   scope: Sessions \cup {"none"}, effect: BOOLEAN]]
@@ -138,23 +138,37 @@ GuestSendFailure(c) == /\ callbacks[c].pc = "registered" /\ callbacks[c].wait = 
                        /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control,
                                      snapshot, queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker_peer.clj:174–186. The worker thread need not start before the next read.
-PumpSubmit(c) == /\ ~io.hostEOF /\ Front(io.toHost, c)
-                 /\ callbacks' = [callbacks EXCEPT ![c].pc = "queued"]
-                 /\ work' = IF ~CheckDirection /\ c = 1 /\ work \in HostPending THEN "wrongDirection" ELSE work
-                 /\ io' = [io EXCEPT !.toHost = Tail(@)]
+\* worker_peer.clj:170–188. The pump registers the task before it submits the task.
+PumpRegister(c) == /\ ~io.hostEOF /\ Front(io.toHost, c)
+                 /\ callbacks' = [callbacks EXCEPT ![c].pc = "submitting", ![c].serving = RegisterBeforeSubmit]
+                 /\ (IF ~CheckDirection /\ c = 1 /\ work \in HostPending
+                     THEN work' = "wrongDirection" ELSE UNCHANGED work)
+                 /\ io' = [io EXCEPT !.toHost = Tail(@),
+                                      !.servingOrder = IF RegisterBeforeSubmit THEN Append(@, c) ELSE @]
                  /\ UNCHANGED <<profile, epoch, channel, admitted, abandoned, control, snapshot,
                                queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
+SubmitHandler(c) == /\ callbacks[c].pc = "submitting" /\ ~io.workersStopped
+                    /\ callbacks' = [callbacks EXCEPT ![c].pc = "queued"]
+                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
+                                  queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
+
+RejectHandler(c) == /\ callbacks[c].pc = "submitting" /\ io.workersStopped
+                    /\ callbacks' = [callbacks EXCEPT ![c].pc = "done", ![c].serving = FALSE]
+                    /\ io' = [io EXCEPT !.servingOrder = SelectSeq(@, LAMBDA id : id # c)]
+                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
+                                  queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
+
 StartHandler(c) == /\ ~io.workersStopped /\ callbacks[c].pc = "queued"
+                   /\ ~callbacks[c].taskCancelled
                    /\ callbacks' = [callbacks EXCEPT ![c].pc = "running"]
                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
                                  queuedAtSnapshot, missed, oldReply, workEpoch, io, cut>>
 
-\* worker.clj:248. A handler that already runs can enter after executor shutdown.
+\* A handler that already runs can enter after executor shutdown. Only the mutant registers here.
 EnterServing(c) == /\ callbacks[c].pc = "running"
-                   /\ callbacks' = [callbacks EXCEPT ![c].pc = "start", ![c].serving = TRUE]
-                   /\ io' = [io EXCEPT !.servingOrder = Append(@, c)]
+                   /\ callbacks' = [callbacks EXCEPT ![c].pc = "start", ![c].serving = IF RegisterBeforeSubmit THEN @ ELSE TRUE]
+                   /\ io' = [io EXCEPT !.servingOrder = IF RegisterBeforeSubmit THEN @ ELSE Append(@, c)]
                    /\ UNCHANGED <<profile, epoch, channel, admitted, work, abandoned, control, snapshot,
                                  queuedAtSnapshot, missed, oldReply, workEpoch, cut>>
 
@@ -336,7 +350,8 @@ ClaimCancelReplies == /\ control = "result" /\ control' = "claimed"
 \* worker.clj:266–268. Interrupt one handler, then wait for its write before moving to the next.
 InterruptSelectedHandler(c) == /\ control = "claimed" /\ cut.sending = 0 /\ Front(cut.batch, c)
                                /\ cut' = [cut EXCEPT !.sending = c]
-                               /\ UNCHANGED <<profile, epoch, channel, admitted, callbacks, work,
+                               /\ callbacks' = [callbacks EXCEPT ![c].taskCancelled = TRUE]
+                               /\ UNCHANGED <<profile, epoch, channel, admitted, work,
                                              abandoned, control, snapshot, queuedAtSnapshot, missed,
                                              oldReply, workEpoch, io>>
 
@@ -499,7 +514,7 @@ Next == \/ Assign \/ Revoke \/ ActivateTarget \/ EndTarget \/ CloseHostFrame
         \/ ClaimCancelReplies \/ FinishControl \/ ObserveControl \/ WaitToRetry \/ RetryCancel
         \/ FlushHost(TRUE) \/ FlushHost(FALSE)
         \/ \E c \in ActiveIds : GuestRegister(c) \/ GuestWrite(c) \/ GuestSendFailure(c)
-                               \/ PumpSubmit(c) \/ StartHandler(c) \/ EnterServing(c) \/ Authorize(c) \/ Effect(c)
+                               \/ PumpRegister(c) \/ SubmitHandler(c) \/ RejectHandler(c) \/ StartHandler(c) \/ EnterServing(c) \/ Authorize(c) \/ Effect(c)
                                \/ NormalClaim(c) \/ LosingHandlerReturns(c) \/ GuestReadsReply(c)
                                \/ QueueReply(c) \/ RejectReply(c)
                                \/ InterruptSelectedHandler(c) \/ CancelSendReturns(c)
@@ -548,7 +563,7 @@ AcknowledgedCancelFinishes == (cut.result = "positive" /\ control \in {"result",
 SelectedReplySettles == (profile = "cancel" /\ "cancel" \in callbacks[1].owners) ~>
                          (callbacks[1].wait \in {"reply", "eof"})
 
-\* PROPOSAL test. Today an already queued callback can be absent from the snapshot.
+\* A submitted callback can still be queued when the cancel control takes its snapshot.
 NoMissedQueuedCallback == cut.observer = "positive" =>
                            \A c \in missed : callbacks[c].wait # "waiting" \/ callbacks[c].owners # {}
 

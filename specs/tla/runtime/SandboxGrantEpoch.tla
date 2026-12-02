@@ -13,7 +13,7 @@ MaybeEpochs == Epochs \cup {None}
 BlankBlock == [step |-> "idle", id |-> 0, tries |-> 0, start |-> None,
                captured |-> None, launch |-> None, ack |-> None,
                options |-> None, policy |-> None, roots |-> None,
-               auditDoneLive |-> None]
+               auditDoneLive |-> None, admitEpoch |-> None, admitOwner |-> 0]
 NoEntry == [os |-> None, audit |-> None, current |-> None, start |-> None,
             ack |-> None, auditDoneLive |-> None, config |-> None,
             reload |-> None]
@@ -235,7 +235,7 @@ BuildSucceeds ==
                                      THEN "auditOptions" ELSE "ack"]
     /\ UNCHANGED <<g, reload, turn, entry, violations>>
 
-\* sandbox/jail.clj:167-174; python/env.clj:1675-1676. Only acknowledge the
+\* sandbox/jail.clj:157-164; python/env.clj:1680-1688. Only acknowledge the
 \* same live record; on a mismatch loop to the read under the slot lock.
 Acknowledge(matches) ==
     /\ block.step = "ack"
@@ -248,11 +248,12 @@ Acknowledge(matches) ==
 
 Ack == Acknowledge(block.captured = g.live)
 
-\* loop/python_exec.clj:887-898. This live read supplies write-limit hints.
+\* loop/python_exec.clj:879-909. Capture the grant before audit options.
 \* On the jailed path it does not supply the RPC read/write roots.
 ReadAuditOptions ==
     /\ block.step = "auditOptions"
-    /\ block' = [block EXCEPT !.step = "auditPolicy", !.options = g.live]
+    /\ block' = [block EXCEPT !.step = "auditPolicy", !.options = g.live,
+                              !.admitEpoch = g.live, !.admitOwner = g.owner]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
 \* python/env.clj:1302-1313. policy-fn and roots-fn have distinct live reads.
@@ -295,16 +296,25 @@ AuditReturns ==
     /\ block' = [block EXCEPT !.step = "enter", !.auditDoneLive = Effective]
     /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
-\* loop/python_exec.clj:899-917; python/env.clj:2313-2332. Dispatch does
-\* not compare the selected worker or the synchronized audit with the live grant.
-EnterBlock ==
-    /\ block.step = "enter"
+\* loop/python_exec.clj:914-921. This read is the point of admission.
+\* Owner and epoch represent identity at this bound; stale cannot be admitted.
+CurrentGrant == block.admitOwner = env.cached /\ block.admitOwner = g.owner /\
+                block.admitEpoch = g.live /\ ~g.stale
+EnterIf(current) ==
+    /\ block.step = "enter" /\ current
     /\ entry' = [os |-> env.slot, audit |-> env.audit, current |-> Effective,
                  start |-> block.start, ack |-> block.ack,
                  auditDoneLive |-> block.auditDoneLive, config |-> env.config,
                  reload |-> reload.epoch]
     /\ block' = [block EXCEPT !.step = "running"]
     /\ UNCHANGED <<g, env, reload, turn, violations>>
+
+EnterBlock == EnterIf(CurrentGrant)
+RetryEntry ==
+    /\ block.step = "enter" /\ ~CurrentGrant
+    /\ block' = [BlankBlock EXCEPT !.step = IF block.tries < MaxAttempts THEN "check" ELSE "idle",
+                                   !.id = block.id, !.tries = block.tries, !.start = block.start]
+    /\ UNCHANGED <<g, env, reload, turn, entry, violations>>
 
 \* Abstract return from guest execution; the turn lock remains held.
 FinishBlock ==
@@ -317,8 +327,8 @@ OtherProgress == ReadGrant \/ ForceFailedDelay \/ ReadPending \/ ReadLaunch \/ L
                  ReplacementFails \/
                  BuildSucceeds \/ ReadAuditOptions \/ ReadAuditPolicy \/
                  ReadAuditRoots \/ AuditReadFails \/ SendAudit \/ ApplyAudit \/
-                 AuditRpcFails \/ AuditReturns \/ EnterBlock \/ FinishBlock
-Progress == Ack \/ OtherProgress
+                 AuditRpcFails \/ AuditReturns \/ RetryEntry \/ FinishBlock
+Progress == Ack \/ EnterBlock \/ OtherProgress
 OtherNext == Idle \/ WriteGrant \/ PublishGrant \/ OwnSuccessor \/ ReadDurable \/
              InstallSuccessor \/ BumpReload \/ CaptureReloadEntry \/ (\E changed \in BOOLEAN : CompareReload(changed)) \/
              AdvanceReloadStamp \/ TryReloadClose \/ AfterUnlockCleanup \/ LockTurn \/
@@ -342,7 +352,8 @@ TypeOK ==
     /\ block.id \in 0..MaxInvocations
     /\ block.tries \in 0..MaxAttempts
     /\ {block.start, block.captured, block.launch, block.ack, block.options,
-        block.policy, block.roots, block.auditDoneLive} \subseteq MaybeEpochs
+        block.policy, block.roots, block.auditDoneLive, block.admitEpoch} \subseteq MaybeEpochs
+    /\ block.admitOwner \in 0..2
     /\ entry \in [os : MaybeEpochs, audit : MaybeEpochs, current : MaybeEpochs,
                  start : MaybeEpochs, ack : MaybeEpochs, auditDoneLive : MaybeEpochs,
                  config : None..MaxReloads, reload : None..MaxReloads]
@@ -357,7 +368,7 @@ StableGrantAtEntry ==
         /\ entry.os = entry.current
         /\ entry.audit = entry.current
 
-\* PROPOSAL property, not a guard in Next. Select the race after successful
+\* Select the race after successful
 \* audit return for the acknowledged grant, not any earlier race.
 FreshEntryAfterAckAndAudit ==
     (entry.ack # None /\ entry.audit = entry.ack /\

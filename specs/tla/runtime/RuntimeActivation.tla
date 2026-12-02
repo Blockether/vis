@@ -4,49 +4,63 @@ CONSTANTS RuntimeIds, Installers, Hosts
 VARIABLES b, a
 vars == <<b, a>>
 
-\* Baseline A: one native release update, starting with matching files.
+\* bin/vis-agent:119-126,147-154,1286-1291,1374-1385. The writer stages and
+\* validates a release before renaming the selection and rollback record.
+Record(selected, rollback) == [selected |-> selected, rollback |-> rollback]
 BundleInit == /\ a = "unused"
-              /\ b = [mode |-> "bundle", pc |-> "old", engine |-> "old",
-                        stamp |-> "old", sidecar |-> "old", launcher |-> "old"]
-\* bin/vis-agent:1231-1263 stages and checks before publishing.
-StageBundle == /\ b.pc = "old" /\ b' = [b EXCEPT !.pc = "ready"]
-\* bin/vis-agent:1280-1281,1291-1292,1305: separate commands.
-MoveEngine == /\ b.pc = "ready" /\ b' = [b EXCEPT !.pc = "engine", !.engine = "new"]
-MoveStamp == /\ b.pc = "engine" /\ b' = [b EXCEPT !.pc = "stamp", !.stamp = "new"]
-RemoveSidecar == /\ b.pc = "stamp" /\ b' = [b EXCEPT !.pc = "removed", !.sidecar = "none"]
-MoveSidecar == /\ b.pc = "removed" /\ b' = [b EXCEPT !.pc = "sidecar", !.sidecar = "new"]
-MoveLauncher == /\ b.pc = "sidecar" /\ b' = [b EXCEPT !.pc = "launcher", !.launcher = "new"]
-StopUpdate == /\ b.pc \in {"ready", "engine", "stamp", "removed", "sidecar", "launcher"}
+              /\ b = [pc |-> "old", staged |-> "none", record |-> Record("old", "none"),
+                        read |-> Record("none", "none")]
+StageBundle(kind) == /\ b.pc = "old" /\ b' = [b EXCEPT !.pc = "ready", !.staged = kind]
+CommitBundle(complete, atomic) ==
+    /\ b.pc = "ready" /\ complete
+    /\ b' = [b EXCEPT !.pc = "committed",
+                      !.record = IF atomic THEN Record("new", b.record.selected)
+                                  ELSE [b.record EXCEPT !.selected = "new"]]
+RejectBundle == /\ b.pc = "ready" /\ b.staged = "incomplete"
+                /\ b' = [b EXCEPT !.pc = "rejected"]
+CaptureBundle == /\ b.read.selected = "none" /\ b' = [b EXCEPT !.read = b.record]
+StopUpdate == /\ b.pc \in {"ready", "committed"}
               /\ b' = [b EXCEPT !.pc = "stopped"]
-BundleNext == (StageBundle \/ MoveEngine \/ MoveStamp \/ RemoveSidecar \/ MoveSidecar
-              \/ MoveLauncher \/ StopUpdate \/ UNCHANGED b) /\ UNCHANGED a
-BundleTypeOK == /\ b.mode = "bundle"
-                /\ b.pc \in {"old", "ready", "engine", "stamp", "removed", "sidecar", "launcher", "stopped"}
-                /\ {b.engine, b.stamp, b.launcher} \subseteq {"old", "new"}
-                /\ b.sidecar \in {"old", "none", "new"}
-BundleSurvivesInterrupt == b.pc = "stopped" =>
-    /\ b.engine = b.stamp /\ b.engine = b.sidecar /\ b.engine = b.launcher
+BundleNext == ((\E k \in {"complete", "incomplete"} : StageBundle(k)) \/
+               CommitBundle(b.staged = "complete", TRUE) \/ RejectBundle \/ CaptureBundle \/
+               StopUpdate \/ UNCHANGED b) /\ UNCHANGED a
+BundleRecords == {Record("old", "none"), Record("new", "old")}
+BundleTypeOK == /\ b.pc \in {"old", "ready", "committed", "rejected", "stopped"}
+                /\ b.staged \in {"none", "complete", "incomplete"}
+                /\ {b.record.selected, b.read.selected} \subseteq {"none", "old", "new"}
+                /\ {b.record.rollback, b.read.rollback} \subseteq {"none", "old", "new"}
+BundleSurvivesInterrupt == b.pc = "stopped" => b.record \in BundleRecords
+ReaderSeesWholeSelection == b.read.selected # "none" => b.read \in BundleRecords
+OnlyCompleteBundleSelected == b.record.selected = "new" => b.staged = "complete"
 
-\* Baseline B: an aged Python cache tree that the sweeper may consider.
+\* One aged Python cache tree that the sweeper may consider.
 CacheInit == /\ a = "unused"
              /\ b = [mode |-> "cache", reader |-> "idle", claimed |-> FALSE,
                        tree |-> TRUE, judged |-> FALSE]
-\* python/runtime.clj:73-77,152-173 and paths.clj:488-506.
-ResolvePython == /\ b.tree /\ b.reader = "idle" /\ b' = [b EXCEPT !.reader = "resolved"]
-ClaimPython(ok) == /\ b.reader = "resolved"
-                   /\ b' = [b EXCEPT !.reader = "claim-done", !.claimed = ok /\ b.tree]
+ReaderHoldsStore == b.reader \in {"resolved", "claim-done"}
+\* python/runtime.clj:169-188; paths.clj:465-509. Resolve, require a claim,
+\* and return under the store lock. A failed claim returns no path.
+ResolvePython(sharedLock) == /\ b.tree /\ b.reader = "idle" /\ sharedLock
+                             /\ b' = [b EXCEPT !.reader = "resolved"]
+ClaimPython(ok, required) == /\ b.reader = "resolved"
+                             /\ b' = [b EXCEPT !.reader = IF (ok /\ b.tree) \/ ~required
+                                                        THEN "claim-done" ELSE "refused",
+                                               !.claimed = ok /\ b.tree]
 ReturnPython == /\ b.reader = "claim-done"
                 /\ b' = [b EXCEPT !.reader = IF b.tree THEN "returned" ELSE "missing"]
-\* foundation/housekeeping.clj:371-410,694-716: no shared store lock here.
-JudgePython == /\ b.tree /\ ~b.judged /\ ~b.claimed /\ b' = [b EXCEPT !.judged = TRUE]
+\* foundation/housekeeping.clj:372-411,695-717. Judgment holds the store
+\* lock through removal. A live process claim is not eligible.
+JudgePython(sharedLock) == /\ b.tree /\ ~b.judged /\ ~b.claimed /\ sharedLock
+                           /\ b' = [b EXCEPT !.judged = TRUE]
 RemovePython == /\ b.tree /\ b.judged /\ b' = [b EXCEPT !.tree = FALSE]
-CacheNext == (ResolvePython \/ (\E ok \in BOOLEAN : ClaimPython(ok)) \/ ReturnPython
-             \/ JudgePython \/ RemovePython \/ UNCHANGED b) /\ UNCHANGED a
+CacheNext == (ResolvePython(~b.judged) \/ (\E ok \in BOOLEAN : ClaimPython(ok, TRUE)) \/ ReturnPython
+             \/ JudgePython(~ReaderHoldsStore) \/ RemovePython \/ UNCHANGED b) /\ UNCHANGED a
 CacheTypeOK == /\ b.mode = "cache"
-               /\ b.reader \in {"idle", "resolved", "claim-done", "returned", "missing"}
+               /\ b.reader \in {"idle", "resolved", "claim-done", "returned", "missing", "refused"}
                /\ {b.claimed, b.judged, b.tree} \subseteq BOOLEAN
 CacheKeepsClaims == b.claimed => b.tree
-CacheReturnExists == b.reader # "missing"
+CacheReturnExists == /\ b.reader # "missing"
+                     /\ b.reader = "returned" => b.claimed /\ b.tree
 
 \* PROPOSAL: validated immutable artifacts, selection for the next process,
 \* and claims that stay through load, service and known death until recovery.

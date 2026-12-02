@@ -1,0 +1,27 @@
+name: TLA+ models
+
+# bin/check-tla checks each TLA+ config against expected.txt with the pinned
+# everystate checker. Each mutant must break the property that its guard protects.
+on:
+  push:
+    branches: [main]
+    paths: ["specs/tla/**", "bin/check-tla", ".github/workflows/tla.yml"]
+  pull_request:
+    paths: ["specs/tla/**", "bin/check-tla", ".github/workflows/tla.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check the TLA+ models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/vis-tla
+          key: vis-tla-${{ hashFiles('specs/tla/everystate.lock') }}
+      - run: bin/check-tla

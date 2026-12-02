@@ -12,7 +12,7 @@ Sources == {"user", "watchdog"}
 Stop == [stage |-> "idle", snap |-> FALSE, target |-> FALSE, answer |-> "none", watch |-> "idle"]
 
 Init == s = [phase |-> "register", hook |-> "new", synchronous |-> FALSE,
-              reason |-> "none", first |-> "none", flag |-> FALSE,
+              reason |-> "none", first |-> "none", flag |-> FALSE, registryClosed |-> FALSE,
               cancel |-> [c \in Sources |-> "idle"],
               park |-> "unused", sample |-> "none", expired |-> FALSE,
               waiter |-> "queued", guest |-> "none", callOpen |-> FALSE, activeTag |-> 0,
@@ -32,25 +32,27 @@ StillOwed == s.guest \in {"registered", "writing", "sent", "entered", "exited"}
 MayRun == s.guest \in {"writing", "sent", "entered"}
 Taken(k) == s.stop[k].snap /\ StillOwed
 
-\* cancellation.clj:222-225: reason, flag, and callback drain are three steps.
+\* cancellation.clj:225-237: reason, flag, and drain share the cancel lock.
 Stamp(c) == /\ Adversarial /\ s.cancel[c] = "idle"
+            /\ \A d \in Sources : s.cancel[d] \in {"idle", "drained"}
             /\ s' = [s EXCEPT !.cancel[c] = "stamped",
                                !.reason = c,
                                !.first = IF \A d \in Sources : s.cancel[d] = "idle" THEN c ELSE @]
 SetFlag(c) == /\ s.cancel[c] = "stamped"
               /\ s' = [s EXCEPT !.flag = TRUE, !.cancel[c] = "flagged"]
 Drain(c) == /\ s.cancel[c] = "flagged"
-            /\ s' = [s EXCEPT !.cancel[c] = "drained",
+            /\ s' = [s EXCEPT !.cancel[c] = "drained", !.registryClosed = TRUE,
                                !.hook = IF @ = "queued" THEN "claimed" ELSE @]
 
-\* cancellation.clj:174-191: swap! reads flag inside its update function.
-\* With one hook the old vector is []. Emptying [] retains its identity.
+\* cancellation.clj:182-196: a CAS retry sees the closed registry and fires inline.
 ReadRegistration == /\ s.phase = "register" /\ s.hook = "new"
-                    /\ s' = IF s.flag
+                    /\ s' = IF s.flag \/ s.registryClosed
                             THEN [s EXCEPT !.hook = "claimed", !.synchronous = TRUE]
                             ELSE [s EXCEPT !.hook = "read-open"]
 Register == /\ s.hook = "read-open"
-            /\ s' = [s EXCEPT !.hook = "queued", !.phase = "await"]
+            /\ s' = IF s.registryClosed
+                    THEN [s EXCEPT !.hook = "claimed", !.synchronous = TRUE]
+                    ELSE [s EXCEPT !.hook = "queued", !.phase = "await"]
 
 \* python_exec.clj:607-675; env.clj:1769-1785,2329-2332.
 \* The first host future can run before its hook is ready.
@@ -139,11 +141,11 @@ Resolve(k, a) == /\ s.stop[k].stage = "control"
                  /\ s' = [s EXCEPT !.stop[k].stage = IF a \in {"error", "deadline"}
                                                     THEN "retire" ELSE "answered",
                                     !.stop[k].answer = a]
-\* python_exec.clj:172-179. The invocation waits on its wall watchdog but
+\* python_exec.clj:181-191,734-742. Even a false wall answer needs a wait. The wall joins, but
 \* the cancel hook returns without waiting. False also cancels the waiter.
 WatchIfNeeded(k) == /\ s.stop[k].stage = "answered"
                     /\ s' = [s EXCEPT !.stop[k].stage = "finish",
-                                       !.stop[k].watch = IF s.stop[k].answer = "true" \/ s.stop[k].snap
+                                       !.stop[k].watch = IF k = "wall" \/ s.stop[k].answer = "true" \/ s.stop[k].snap
                                                          THEN "watching" ELSE "idle"]
 \* Only the wall branch joins. It cancels the waiter after the join when
 \* control returned false. The other paths do not wait for their watcher.
@@ -160,7 +162,8 @@ FinishStop(k) == /\ IF k = "wall" THEN s.stop[k].stage = "joined"
                                                THEN "cancelled" ELSE @]
 
 \* python_exec.clj:130-152. Guest replies are different from the host future.
-WatchReady(k) == WaiterDone /\ ~Taken(k)
+FutureReady(k) == IF k = "wall" THEN s.waiter = "ok" ELSE WaiterDone
+WatchReady(k) == FutureReady(k) /\ ~Taken(k)
 WatchComplete(k) == /\ s.stop[k].watch = "watching" /\ WatchReady(k)
                     /\ s' = [s EXCEPT !.stop[k].watch = "done",
                                        !.earlyWatch = @ \/ Taken(k)]
@@ -200,7 +203,7 @@ DisposeEnv == /\ Adversarial /\ (s.phase \in {"stdout", "decide", "renew"}
               /\ ~s.disposed
               /\ s' = [s EXCEPT !.disposed = TRUE, !.retired = TRUE,
                                  !.down = TRUE, !.guest = "gone"]
-CanRenew == s.retired /\ ~s.disposed
+CanRenew == s.retired /\ ~s.disposed /\ ~s.flag
 CommitRenewal == /\ s.phase = "renew"
                  /\ s' = [s EXCEPT !.phase = "result", !.renewed = CanRenew,
                                !.outputBeforeRenew = ~CanRenew \/ s.output # "none",
@@ -267,7 +270,7 @@ Spec == Init /\ [][Next]_s /\ WF_s(HostProgress) /\ WF_s(DeadlineProgress)
 TypeOK == /\ s.phase \in {"register", "await", "await-error", "dispose", "before", "wall", "stdout",
                            "stdout-error", "decide", "renew", "result", "published"}
           /\ s.hook \in {"new", "read-open", "queued", "claimed", "started", "ran", "disposed"}
-          /\ s.synchronous \in BOOLEAN /\ s.flag \in BOOLEAN
+          /\ s.synchronous \in BOOLEAN /\ s.flag \in BOOLEAN /\ s.registryClosed \in BOOLEAN
           /\ s.cancel \in [Sources -> {"idle", "stamped", "flagged", "drained"}]
           /\ s.reason \in Sources \cup {"none"} /\ s.first \in Sources \cup {"none"}
           /\ s.park \in {"unused", "held", "spent"} /\ s.sample \in {"none", "unused", "spent"}
@@ -294,7 +297,7 @@ NoFalseUnwind == ~s.earlyWatch
 NoRenewWhenDisposed == ~s.renewAfterDispose
 NoRenewWhenCancelled == ~s.renewAfterFlag
 DrainBeforeRenew == s.outputBeforeRenew
-TimeoutSafe == (s.outcome = "timeout" /\ ~s.flag) => ~MayRun
+NonCancelledTimeoutSafe == (s.outcome = "timeout" /\ ~s.flag) => ~MayRun
 FreshNext == /\ s.next \in {"tagged", "sent", "entered"} => s.nextInvocation = 2
              /\ s.next = "entered" => s.outcome # "none"
                                       /\ (s.nextGeneration = 2) = s.renewed
@@ -303,6 +306,9 @@ NoOldClear == ~s.oldClearedNext
 WallSettles == s.expired ~> s.outcome = "timeout"
 WaiterSettles == WaiterDone ~> s.outcome # "none"
 AwaitErrorSettles == s.awaitFailed ~> s.outcome = "error"
+RetirementOwnerFinishes == \A k \in Paths :
+    /\ (s.stop[k].stage = "owned") ~> (s.stop[k].stage # "owned")
+    /\ (s.stop[k].watch = "owned") ~> (s.stop[k].watch # "owned")
 StopSettles == \A k \in Paths : (s.stop[k].stage # "idle") ~>
               (s.stop[k].stage = "returned" /\ s.stop[k].watch \in {"idle", "done"})
 ====

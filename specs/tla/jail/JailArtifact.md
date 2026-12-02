@@ -1,52 +1,26 @@
-# JailArtifact
+# Jail artifact acquisition
 
-**Today: finding.** Another Vis process can remove a runtime tree after a
-caller selects it. **PROPOSAL: pass at these bounds.** Activation at process
-start and a claim that shares the store lock with GC prevent this schedule.
+The current runtime store protects an acquired interpreter with a shared store lock
+and a required directory claim. The separate jail provider does not load from that store.
 
-## Today: bundled acquisition
+## Current code
 
-| Step | Code |
-|---|---|
-| Resolve, or take the JVM lock and resolve again | `python/runtime.clj:73–77,137,164–187` |
-| Download and unpack into a private staging directory | `python/runtime.clj:85–135,187–198` |
-| Move the directory, then check the library file even if the move failed | `python/runtime.clj:107–123,199–203` |
-| Try to claim the selected store tree; return the path even if the claim fails | `python/runtime.clj:139–173`; `paths.clj:488–506` |
-| Keep the current binary's pin and the newest install; check claim or age before delete | `foundation/housekeeping.clj:315–369,371–410,694–716` |
-| Use the jail beside the selected Python library for a managed spawn | `sandbox/jail.clj:677–714`; runtime `Jail.java:66–89,185–196,250–285` |
+Engine paths start at `src/com/blockether/vis/internal`. Java paths start at
+`src/java/com/blockether/vis/jail`.
 
-**Finding A (`ReturnHasLibrary`):** start an older Vis process and a newer Vis
-process with the same store. Let the older process's pinned tree be an aged,
-unclaimed numeric version, not the newer process's pin or the newest installed
-version. Run these steps before the older process loads the library:
+| Model step | Code |
+| --- | --- |
+| Take the store lock, then resolve or install the runtime library | `python/runtime.clj:150–181`; `paths.clj:465–487` |
+| Download, stage, move and check the cold library file | `python/runtime.clj:85–135,150–167` |
+| Check the cached library file and require a process-lifetime claim before return | `python/runtime.clj:174–188`; `paths.clj:489–510` |
+| Keep the current pin and latest version. Judge and delete an eligible tree under the same store lock. | `foundation/housekeeping.clj:403–411,695–717` |
+| Bind one standalone jail provider in the process. Verify resource bytes, ABI and advertised fields. | `resources/vis-jail/release.edn`; `JailProvider.java:60–105,108–134,149–157`; `Jail.java:65–92` |
+| Start a managed process through that provider, not through the interpreter library | `sandbox/jail.clj:711–743`; `Jail.java:179–215` |
 
-1. The old process resolves the existing library path (`python/runtime.clj:172`).
-2. The new process judges that the tree can be reclaimed
-   (`foundation/housekeeping.clj:378–385,407–410,707–709`).
-3. The new process deletes the tree (`foundation/housekeeping.clj:387–400`).
-4. The old process skips the claim because the directory no longer exists,
-   or cannot open the claim file (`python/runtime.clj:159–161`;
-   `paths.clj:495–506`).
-5. The old process returns the selected path without another existence check
-   (`python/runtime.clj:162`).
-
-**Finding B (`OldClaimKept`, `ClaimedReturnHasLibrary`):** the old process
-resolves; the new process judges it reclaimable; the old process takes the
-claim successfully; the new process deletes on the prior judgement, **before**
-the old process returns. It returns the deleted path even after a successful
-claim. The sweep passes `nil` as `lock-root`
-(`foundation/housekeeping.clj:709`). The no-root form protects only one JVM
-(`paths.clj:464–474`), and the runtime claim does not take this lock. The sweep
-does not check the claim again between the judgement and deletion. The shared
-file lock is a signal, not protection against unlink on Unix.
-
-These are acquisition and availability failures, not evidence of an unconfined
-spawn. The traces were checked against the source, not run on a live store.
-The baseline checks the runtime file, not jail conformance. The current loader
-links required symbols once but resolves optional symbols separately
-(runtime `Jail.java:66–89,333–345`). There is no passing-receipt gate today.
-On Linux the startup signal-scope check can warn and continue
-(`gateway/server.clj:2934–2938`).
+The earlier `ReturnHasLibrary` witness required the sweep to delete a selected
+cached tree before the caller claimed it. The shared store lock prevents that
+ordering. The caller does not return the path if the file check or claim fails.
+A completed claim protects the tree after the store lock is released.
 
 ## PROPOSAL: standalone artifact
 
@@ -84,11 +58,16 @@ On Linux the startup signal-scope check can warn and continue
 
 ## Bounds and assumptions
 
-- Baseline: two cold callers in one JVM, one other publisher that can win the
-  move, one old reader, one independent sweep, one pinned new tree and one
-  eligible old tree. The sweep cannot reclaim the new tree in this fixture.
-  The private staging payload either has the expected file or does not. No
-  live installer, Python environment, or native launch was run.
+- Runtime store: two cold callers in one JVM and one in a different JVM,
+  one old reader, one independent sweep, one pinned new tree and one eligible
+  old tree. The cold and old-reader checks project separate transactions.
+  Managed cleanup cannot reclaim the new tree. An external file loss can
+  occur between the two cold file checks, but not after a claim. This tests
+  the second check, not arbitrary external writes while a process uses a file.
+- Standalone provider: two callers, one cache, three supported host examples,
+  and one unsupported host. Each candidate has at most one bad check input.
+  Resource SHA-256, ABI lookup and capability parsing are symbolic. The model
+  does not parse real JSON, verify packages or open a native library.
 - Proposal: two digests, two process incarnations, one owner record, one
   pending selection with one rollback slot, one staged candidate, and one
   current launch request at a time. A request has one input key. A sentinel
@@ -115,7 +94,7 @@ On Linux the startup signal-scope check can warn and continue
   their own receipts.
 - `JailOwnerReap` owns PID plus start-time checks and cleanup semantics. The
   proposal assumes the new provider can clean resources made by the old one
-  with the stable owner record (`sandbox/jail.clj:244–280,299–315`). Check this
+  with the stable owner record (`sandbox/jail.clj:242–273,292–334`). Check this
   compatibility with native probes on each platform. `ShellPtyHandles`,
   `McpStdio`, `WorkerLifecycle` and `JailEgress` own handle and policy use.
 - Safety only. Stutter is allowed, including after failure. There is no claim
@@ -123,80 +102,80 @@ On Linux the startup signal-scope check can warn and continue
 
 ## EveryState checks
 
-Counts are distinct / generated states; a failed check stops at the witness.
-Times are checker times from one local run, in milliseconds.
+Run `bin/check-tla --only JailArtifact` from Vis. No product test was run.
 
-| Configuration | Verdict | States | ms |
-|---|---|---:|---:|
-| `JailArtifact.cfg` | FAIL `ReturnHasLibrary`, 5 steps | 338 / 902 | 8.3 |
-| Baseline, `NEXT ColdNext` | PASS, exhaustive | 186 / 609 | 11.1 |
-| Baseline, replace `ReturnHasLibrary` with `OldClaimKept` | FAIL `OldClaimKept`, 4 steps | 162 / 379 | 12.2 |
-| Baseline, replace `ReturnHasLibrary` with `ClaimedReturnHasLibrary` | FAIL `ClaimedReturnHasLibrary`, 5 steps | 340 / 912 | 7.3 |
-| `JailArtifact.adversarial.cfg` | PASS, exhaustive, depth 24 | 180,576 / 2,641,325 | 789.7 |
+### Current CPython store
 
-Nine finite model traces conform: cross-version cleanup after GC; rollback
-before restart; Windows copy-in refusal then launch with the exact receipt;
-refusal with no provider; refusal after a failed load; refusal after a failed
-native spawn; refusal of an unknown input key; an explicitly disabled launch;
-and abort of a prepared pointer change followed by load of the old selection.
-Two invalid traces do not conform: get a provisional claim while GC holds the
-lock, and start GC of a previous selection while its provisional claim is still
-live. These are checks of the model, not product runs.
+`JailArtifact.cfg` passes exhaustively (13,428 distinct states). It checks
+`BaselineTypeOK`, `OneProvisioner`, `NoJvmOverlap`, `ResolvedColdFileExists`,
+`ColdReturnHasLibrary`, `ReturnHasLibrary`, `OldClaimKept` and
+`ClaimedReturnHasLibrary`. A JVM monitor prevents an overlapping lock attempt
+in one JVM. The exclusive file lock prevents another JVM from entering the
+same store operation (`paths.clj:475–487`). `NoFinalFile` admits an invalid
+resolution, but the independent claim-time check still refuses it. `NoClaimFile`
+permits a return if the file disappears after resolution, before the claim.
+Both mutants preserve the old-reader checks and the remaining cold actions.
 
-Each mutant keeps all steps and adds one incorrect action variant. The
-`TornPointer` variant omits the backup write; the others remove one guard.
-No mutant fails on deadlock, setup, or evaluation.
+| Mutant suffix | Expected failed invariant |
+| --- | --- |
+| `NoClaimFile` | `ColdReturnHasLibrary` |
+| `NoFinalFile` | `ResolvedColdFileExists` |
+| `NoJvmLock` | `NoJvmOverlap` |
+| `NoOsLock` | `OneProvisioner` |
+| `NoRequiredClaim` | `ReturnHasLibrary` |
+| `NoResolveLock` | `OldClaimKept` |
+| `NoSweepLock` | `OldClaimKept` |
 
-| Mutant suffix | Intended invariant (all FAIL) | Steps | States | ms |
-|---|---|---:|---:|---:|
-| `NoJvmLock` | `OneProvisioner` | 4 | 37 / 77 | 1.2 |
-| `NoFinalFile` | `ColdReturnHasLibrary` | 7 | 126 / 318 | 1.4 |
-| `NoDigest` | `DigestVerified` | 2 | 54 / 135 | 1.4 |
-| `NoRestart` | `OneJailGeneration` | 9 | 17,422 / 182,355 | 281.1 |
-| `NoReceipt` | `ReceiptOnLaunch` | 8 | 8,528 / 87,732 | 148.9 |
-| `WrongDigest` | `ReceiptOnLaunch` | 8 | 8,528 / 88,502 | 157.1 |
-| `WrongPlatform` | `ReceiptOnLaunch` | 9 | 15,032 / 165,327 | 287.6 |
-| `WrongProfile` | `ReceiptOnLaunch` | 9 | 14,670 / 160,455 | 291.5 |
-| `UnknownField` | `RefuseUnknownKey` | 1 | 15 / 33 | 1.2 |
-| `UnsupportedField` | `RefuseUnsupported` | 1 | 15 / 33 | 1.1 |
-| `Fallback` (no provider) | `NoUnconfinedFallback` | 2 | 81 / 322 | 1.7 |
-| `FallbackLoad` | `NoUnconfinedFallback` | 4 | 671 / 5,056 | 8.4 |
-| `FallbackNative` | `NoUnconfinedFallback` | 2 | 79 / 264 | 1.7 |
-| `TornPointer` | `PointerPairCommitted` | 5 | 1,269 / 10,829 | 17.4 |
-| `CollectSelected` | `SelectedKept` | 3 | 282 / 1,572 | 4.1 |
-| `CollectRollback` | `RollbackKept` | 8 | 8,565 / 83,437 | 144.8 |
-| `CollectClaimed` | `ClaimedKept` | 8 | 8,525 / 83,131 | 140.4 |
-| `EarlyForget` | `OwnerRecordKept` | 4 | 656 / 4,821 | 8.2 |
+### Current standalone provider
 
-To check the two files from the EveryState directory:
+`JailArtifact.provider.cfg` passes exhaustively (185 distinct states).
+The loader selects a supported host resource, verifies the library digest and
+on Windows the helper digest, checks ABI, then validates the capability data
+before binding it (`JailProvider.java:40–105,108–134,150–156`). The provider
+cache only binds once. An unsupported requested field is refused. The config
+checks `ProviderTypeOK` and the provider invariants below.
 
-```sh
-PYTHONPATH=src .venv/bin/python - <<'PY'
-from pathlib import Path
-import vis_everystate as t
+| Mutant suffix | Expected failed invariant |
+| --- | --- |
+| `SkipAbi` | `ProviderAbiChecked` |
+| `SkipCapsPlatform` | `ProviderCapsMatch` |
+| `SkipCapsPresence` | `ProviderCapsMatch` |
+| `SkipCapsProfile` | `ProviderCapsMatch` |
+| `SkipFieldBlank` | `ProviderFieldsValid` |
+| `SkipFieldDuplicate` | `ProviderFieldsValid` |
+| `SkipFieldType` | `ProviderFieldsValid` |
+| `SkipFieldsList` | `ProviderFieldsValid` |
+| `SkipHelperDigest` | `ProviderDigestsChecked` |
+| `SkipHost` | `ProviderHostSupported` |
+| `SkipLibraryDigest` | `ProviderDigestsChecked` |
+| `SkipProviderCache` | `OneProviderBinding` |
+| `SkipProviderMonitor` | `OneProviderLoader` |
+| `SkipRequiredField` | `ProviderFieldSupported` |
 
-m = Path.home() / "vis/specs/tla/jail/JailArtifact.tla"
-base = m.with_suffix(".cfg")
-for cfg in (base, m.with_suffix(".adversarial.cfg")):
-    print(t.check(m, config=cfg).headline)
-text = base.read_text()
-print(t.check(m, config=text.replace("NEXT BaselineNext", "NEXT ColdNext")).headline)
-for name in ("OldClaimKept", "ClaimedReturnHasLibrary"):
-    print(t.check(m, config=text.replace("INVARIANT ReturnHasLibrary", f"INVARIANT {name}")).headline)
-PY
-```
+### PROPOSAL checks only
 
-The Vis wrapper does not expose a module search path. To check mutants that
-extend the main module, use the same checker with the parent module directory:
+`JailArtifact.adversarial.cfg` passes exhaustively (180,576 distinct states).
+It checks `ProposedTypeOK` and the proposal invariants below. These 16
+cases are not evidence about the current loader. `TornPointer` omits the
+proposed backup write. The other cases change one proposed check or branch.
 
-```sh
-PYTHONPATH=src .venv/bin/python - <<'PY'
-from pathlib import Path
-import everystate as e
+The cases below are in `faults/`.
 
-root = Path.home() / "vis/specs/tla/jail"
-for m in sorted((root / "mutants").glob("JailArtifact_*.tla")):
-    r = e.check(m, module_dirs=[root], workers=1)
-    print(m.stem, r.status, r.property, r.distinct, r.generated, r.duration_ms)
-PY
-```
+| Case suffix | Expected failed invariant |
+| --- | --- |
+| `CollectClaimed` | `ClaimedKept` |
+| `CollectRollback` | `RollbackKept` |
+| `CollectSelected` | `SelectedKept` |
+| `EarlyForget` | `OwnerRecordKept` |
+| `Fallback` | `NoUnconfinedFallback` |
+| `FallbackLoad` | `NoUnconfinedFallback` |
+| `FallbackNative` | `NoUnconfinedFallback` |
+| `NoDigest` | `DigestVerified` |
+| `NoReceipt` | `ReceiptOnLaunch` |
+| `NoRestart` | `OneJailGeneration` |
+| `TornPointer` | `PointerPairCommitted` |
+| `UnknownField` | `RefuseUnknownKey` |
+| `UnsupportedField` | `RefuseUnsupported` |
+| `WrongDigest` | `ReceiptOnLaunch` |
+| `WrongPlatform` | `ReceiptOnLaunch` |
+| `WrongProfile` | `ReceiptOnLaunch` |

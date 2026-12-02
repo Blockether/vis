@@ -2,7 +2,7 @@
 
 **The Python-only baseline passes.** An extra `runtime_id` on an old gateway is
 ignored. This is a compatibility limit, not a bug in the existing Python-only
-contract. **PROPOSAL passes** at both checked bounds. All thirteen mutants fail as
+contract. **PROPOSAL passes** at both checked bounds. All thirteen proposal fault cases fail as
 intended.
 
 ## Baseline and code map
@@ -104,9 +104,9 @@ baseline configuration and add `INVARIANT ExplicitLegacyChoice`. For the small
 proposal, set `Gateways = {"modern"}` and `TurnLimit = 1` in the adversarial
 configuration. Pass this configuration text to `t.check(path, config=...)`.
 
-Mutants use the adversarial bounds without fairness. Each changes one guard or
+The proposal fault cases use the adversarial bounds without fairness. Each changes one guard or
 transition. The checker reports the named invariant, not a parse error or a
-deadlock. The review mutants show these traces:
+deadlock. These cases show the following traces:
 
 - `SendWithoutWorker`: build the prompt and tool, lose the worker, then send
   while recovery is still pending.
@@ -117,7 +117,9 @@ deadlock. The review mutants show these traces:
 - `ReopenLatest`: save a Python v1 ref, select v2 and replace the gateway after
   v1 is unavailable, then wrongly reopen on v2 instead of reporting refusal.
 
-| Mutant suffix | Verdict | Distinct / generated | Depth | ms |
+The cases below are in `faults/`.
+
+| Case suffix | Verdict | Distinct / generated | Depth | ms |
 |---|---|---:|---:|---:|
 | `NoNegotiation` | FAIL `SupportedSelection` | 8 / 8 | 2 | 2.01 |
 | `NoIdempotency` | FAIL `OneSessionRuntime` | 132 / 345 | 4 | 2.46 |

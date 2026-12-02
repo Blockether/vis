@@ -1,0 +1,55 @@
+# Expected results for the gateway models.
+# baseline: defect of the modeled code — a timed-out child can remain alive after the spawn lock is released.
+GatewayDiscovery.adversarial.cfg fail OneBoot
+GatewayDiscovery.cfg pass
+# baseline: defect of the modeled code — a timed-out child can register after another client reads the registry.
+GatewayDiscovery.registration-race.cfg fail NoLaunchOverLiveRegistry
+# baseline: defect of the modeled code — a compressed stream can block close on the appending thread.
+GatewayFleetFanOut.adversarial.cfg fail AppenderDoesNotWaitForSocket
+GatewayFleetFanOut.cfg pass
+GatewayJournal.adversarial.cfg pass
+GatewayJournal.cfg pass
+GatewayJournal.proposal.cfg pass
+GatewayReplay.adversarial.cfg pass
+GatewayReplay.cfg pass
+# baseline: defect of the modeled code — a queue write error can leave a turn accepted only in memory.
+GatewayRestartDrain.adversarial.cfg fail AcceptedSurvivesExit
+GatewayRestartDrain.cfg pass
+# baseline: defect of the modeled code — a same-millisecond cancel can leave an older queued turn.
+GatewayTurnAdmission.adversarial.cfg fail NoAutoStartHeld
+GatewayTurnAdmission.cfg pass
+
+mutants/GatewayDiscovery_NoOwnerCheck.cfg fail SuccessorKeepsEntry
+mutants/GatewayDiscovery_NoRegistryRecheck.cfg fail NoLaunchOverLiveRegistry
+mutants/GatewayDiscovery_NoSpawnLock.cfg fail OneBoot
+faults/GatewayFleetFanOut_AbortOnFault.cfg fail FaultKeepsPeers  # behavior regression
+faults/GatewayFleetFanOut_KeepFullSink.cfg fail OverflowCloses  # behavior regression
+mutants/GatewayFleetFanOut_ReadyFirst.cfg fail ReadyHasSubscription
+faults/GatewayFleetFanOut_WriteNewest.cfg fail FifoWrites  # behavior regression
+faults/GatewayJournal_CheckWhole.cfg fail NoPartialDelivery
+mutants/GatewayJournal_ClaimReap.cfg fail OneLocalReap
+faults/GatewayJournal_DedupRows.cfg fail NoDuplicateStart
+mutants/GatewayJournal_FenceRead.cfg fail ReadMatchesGeneration
+mutants/GatewayJournal_LengthFirst.cfg fail DetectEqualLengthRewrite
+mutants/GatewayJournal_PublishBeforeClose.cfg fail ClosedBeforePublish
+faults/GatewayJournal_Resequence.cfg fail LocalOrder  # behavior regression
+mutants/GatewayJournal_ReserveFirst.cfg fail NoSilentCursorReuse
+faults/GatewayJournal_SharedClaim.cfg fail POneSharedReap
+mutants/GatewayJournal_TrackHead.cfg fail NoSkipChangedHead
+mutants/GatewayJournal_TrimSuffix.cfg fail RecoveredTerminalIsParseable
+mutants/GatewayJournal_UseGeneration.cfg fail NoSizeRotationHole
+mutants/GatewayJournal_WaitClose.cfg fail ReceiptAfterClose
+mutants/GatewayJournal_WaitPublish.cfg fail ReceiptAfterPublish
+faults/GatewayReplay_AtomicCut.cfg fail NoSilentHole
+mutants/GatewayReplay_CheckCanonical.cfg fail CanonicalBeforePublication
+mutants/GatewayReplay_CheckMonotonic.cfg fail StrictWrites
+mutants/GatewayReplay_CheckRetained.cfg fail NoRetiredRead
+mutants/GatewayReplay_SignalFloor.cfg fail CapturedFloorReported
+faults/GatewayReplay_SignalGap.cfg fail NoSilentHole
+mutants/GatewayRestartDrain_IgnoreDrain.cfg fail NoStartDuringDrain
+mutants/GatewayRestartDrain_IgnoreOwner.cfg fail NoRestoreFromLiveOwner
+mutants/GatewayRestartDrain_QueueFirst.cfg fail ParkedBeforeQueued
+mutants/GatewayTurnAdmission_IgnoreCancelOwner.cfg fail OwnerCancel
+mutants/GatewayTurnAdmission_IgnoreCurrent.cfg fail OneRunning
+mutants/GatewayTurnAdmission_IgnoreKey.cfg fail IdempotentKey
+mutants/GatewayTurnAdmission_IgnorePause.cfg fail NoAutoStartHeld

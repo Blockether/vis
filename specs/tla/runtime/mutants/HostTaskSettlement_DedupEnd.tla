@@ -1,7 +1,7 @@
 ---- MODULE HostTaskSettlement_DedupEnd ----
 EXTENDS Naturals
 CONSTANTS MaxOwners, MaxWaiters, AllowCrash, RepairOnStart
-CONSTANTS AllowWorkerDeath, ReuseId
+CONSTANTS AllowWorkerDeath, CompetingTask, InjectStaleStartReceipt
 VARIABLE s
 vars == <<s>>
 
@@ -9,7 +9,7 @@ vars == <<s>>
 \* One saved session and one Task per owner. A foreign lookup names that Task from another session.
 OldOwners == 1..MaxOwners
 Fresh == MaxOwners + 1
-Owners == IF ReuseId THEN 1..Fresh ELSE OldOwners
+Owners == IF CompetingTask THEN 1..Fresh ELSE OldOwners
 Waiters == 1..MaxWaiters
 End == {"done", "failed", "cancelled"}
 Rows == End \cup {"absent", "running"}
@@ -17,34 +17,44 @@ Empty == [row |-> "absent", claim |-> "none", manual |-> FALSE,
           interrupt |-> "none", wait |-> {}, released |-> {}, view |-> "none",
           hold |-> "none", activity |-> "none", block |-> "open",
           journal |-> "absent", queued |-> "none", ended |-> 0, release |-> 0,
-          startLost |-> FALSE, publishedStart |-> FALSE, unfinishedStart |-> FALSE, needsEnd |-> "none", intent |-> "none", intentAtCrash |-> "none",
+          startLost |-> FALSE, startIntent |-> FALSE, pendingStartReceipt |-> FALSE, pendingEndReceipt |-> FALSE, startReceipt |-> FALSE, unfinishedStart |-> FALSE, needsEnd |-> "none", intent |-> "none", intentAtCrash |-> "none",
           dead |-> FALSE, swept |-> FALSE, cleanup |-> FALSE, captured |-> {},
-          repair |-> "none", replay |-> "none", activityChecked |-> FALSE,
+          repair |-> "none", replay |-> "none", staged |-> "none", endReceipt |-> FALSE, activityChecked |-> FALSE,
           retried |-> FALSE, appends |-> 0]
 Init == s = [owner |-> 1, mode |-> "up", crashed |-> FALSE,
-             staleSweep |-> FALSE, foreignRead |-> FALSE, detachKilled |-> FALSE, recovered |-> FALSE, badRepair |-> FALSE, wrongKey |-> FALSE,
+             staleSweep |-> FALSE, foreignRead |-> FALSE, detachKilled |-> FALSE, recovered |-> FALSE, badRepair |-> FALSE, wrongKey |-> FALSE, staleReceipt |-> FALSE,
              task |-> [o \in Owners |-> Empty]]
 Live == s.mode = "up"
 T == s.task[s.owner]
 DeadGatewayOwner(o) == s.crashed /\ o \in OldOwners
-\* Internal stable key o includes the gateway incarnation. The public counter restarts.
-PublicId(o) == IF o = Fresh THEN 1 ELSE o
+\* Task keys model distinct numbers in one persisted session. Fresh has a new number.
 
-\* task.clj:192-229,262-269,324-349; python/host.clj:290-310.
+\* task.clj:232-247; sqlite/core.clj:9006-9021. The intent precedes the in-memory row.
 \* Hold registration and work admission are merged here; no work has started yet.
 Start(manual) == /\ Live /\ (s.owner # Fresh \/ ~manual) /\ T.row = "absent" /\ ~T.dead /\ ~DeadGatewayOwner(s.owner)
                  /\ s' = [s EXCEPT !.task[s.owner] =
-                           [T EXCEPT !.row = "running", !.manual = manual,
+                           [T EXCEPT !.row = "running", !.manual = manual, !.startIntent = TRUE,
                              !.hold = IF manual THEN "none" ELSE "owned",
                              !.view = "open"]]
 
 \* task.clj:20-26,82-91,228; gateway/state.clj:9439-9443.
 \* FIFO outbox; local state and durable publication are not one commit.
 PublishStart(o) == /\ Live /\ s.task[o].row # "absent" /\ s.task[o].journal = "absent"
-                  /\ s' = [s EXCEPT !.task[o].journal = "running", !.task[o].publishedStart = TRUE]
+                  /\ s' = [s EXCEPT !.task[o].journal = "running", !.task[o].pendingStartReceipt = TRUE]
+ReceiveStart(o) == /\ Live /\ s.task[o].pendingStartReceipt
+                   /\ s' = [s EXCEPT !.task[o].pendingStartReceipt = FALSE,
+                                      !.task[o].startReceipt = (@ \/ s.task[o].startIntent),
+                                      !.staleReceipt = @ \/ DeadGatewayOwner(o)]
 PublishEnd(o) == /\ Live /\ s.task[o].queued \in End /\ s.task[o].journal = "running"
                 /\ s' = [s EXCEPT !.task[o].journal = s.task[o].queued,
-                                  !.task[o].queued = "none", !.task[o].appends = @ + 1]
+                                  !.task[o].queued = "none", !.task[o].pendingEndReceipt = TRUE,
+                                  !.task[o].appends = @ + 1]
+ReceiveEnd(o) == /\ Live
+                 /\ (s.task[o].pendingEndReceipt \/ s.task[o].queued \in End)
+                 /\ s.task[o].journal \in End
+                 /\ s.task[o].startIntent /\ s.task[o].staged \in End
+                 /\ s' = [s EXCEPT !.task[o].startIntent = FALSE, !.task[o].intent = "none",
+                                    !.task[o].pendingEndReceipt = FALSE, !.task[o].endReceipt = TRUE]
 
 \* loop/python_exec.clj:333-347,633-637; activity/block.clj:170-195,214-230.
 ActivityStart == /\ Live /\ T.hold = "owned" /\ T.activity = "none" /\ T.row = "running"
@@ -91,15 +101,15 @@ DispatchRelease(o) == /\ Live /\ s.task[o].hold = "queued"
                       /\ s' = [s EXCEPT !.task[o].hold = "none",
                                          !.task[o].activity = IF @ = "running" THEN "ended" ELSE @]
 
-\* PROPOSAL: persist the intent before projecting it into the row or publishing an end.
-StoreEndIntent(o) == /\ RepairOnStart /\ Live /\ o = s.owner /\ T.row = "running"
-                     /\ T.claim \in End /\ T.view = "closed" /\ T.intent = "none"
-                     /\ s' = [s EXCEPT !.task[o].intent = T.claim]
+\* task.clj:179-195. Stage the end before changing the local row.
+StoreEndIntent(o) == /\ Live /\ o = s.owner /\ T.row = "running"
+                     /\ T.claim \in End /\ T.view = "closed" /\ T.staged = "none"
+                     /\ s' = [s EXCEPT !.task[o].intent = T.claim, !.task[o].staged = T.claim]
 
 \* task.clj:163-178. The lock makes waiter release and row settlement non-interleaving.
 CommitEnd(o) == /\ Live /\ o = s.owner /\ s.task[o].claim \in End
                 /\ s.task[o].row = "running" /\ s.task[o].view = "closed"
-                /\ (~RepairOnStart \/ T.intent = T.claim)
+                /\ T.staged = T.claim
                 /\ s' = [s EXCEPT !.task[o].row = T.claim, !.task[o].queued = T.claim,
                                   !.task[o].wait = {}, !.task[o].released = @ \cup T.wait,
                                   !.task[o].ended = @ + 1]
@@ -111,11 +121,12 @@ WorkerDeath == /\ AllowWorkerDeath /\ Live /\ ~T.dead /\ ~DeadGatewayOwner(s.own
 Sweep(checkOwner) == /\ Live /\ ~DeadGatewayOwner(s.owner)
                      /\ s.task[checkOwner].dead /\ (~T.swept \/ checkOwner # s.owner)
                      /\ checkOwner = s.owner
-                     /\ LET outcome == IF T.intent \in End THEN T.intent ELSE "cancelled"
+                     /\ (T.row # "running" \/ T.staged = "none")
+                     /\ LET outcome == "cancelled"
                         IN s' = [s EXCEPT !.staleSweep = @ \/ (checkOwner # s.owner /\ T.row = "running"),
                             !.task[s.owner] = IF T.row # "running" THEN [T EXCEPT !.swept = TRUE] ELSE
                               [T EXCEPT !.row = outcome, !.queued = outcome, !.swept = TRUE,
-                               !.ended = @ + 1, !.intent = IF RepairOnStart THEN outcome ELSE @,
+                               !.ended = @ + 1, !.intent = outcome, !.staged = outcome,
                                !.wait = {}, !.captured = T.wait, !.cleanup = TRUE]]
 SweepCleanup(o) == /\ Live /\ s.task[o].cleanup
                    /\ s' = [s EXCEPT !.task[o] = LET old == s.task[o] IN
@@ -135,48 +146,52 @@ Crash == /\ AllowCrash /\ Live /\ ~s.crashed
                   IN [old EXCEPT !.row = "absent", !.queued = "none", !.claim = "none",
                     !.interrupt = "none", !.wait = {}, !.hold = "none", !.view = "none",
                     !.cleanup = FALSE, !.captured = {},
-                    !.startLost = old.row # "absent", !.intentAtCrash = old.intent,
+                    !.pendingEndReceipt = FALSE, !.pendingStartReceipt = (InjectStaleStartReceipt /\ old.pendingStartReceipt),
+                    !.startLost = old.row # "absent", !.intentAtCrash = old.staged,
                     !.unfinishedStart = old.journal = "running" /\ old.row = "running" /\ old.intent = "none",
                     !.needsEnd = IF old.journal = "running" /\ old.row \in End THEN old.row ELSE "none"]]]
 
-\* gateway/server.clj:2528-2540; gateway/state.clj:7305-7329. The baseline
-\* starts with no Task repair. In the proposal the scanner has a separate work phase.
+\* gateway/server.clj:2530-2542. Reconcile dead owners on startup.
 StartGateway == /\ s.mode = "down"
                 /\ s' = [s EXCEPT !.mode = "up", !.recovered = ~RepairOnStart,
-                        !.owner = IF ReuseId THEN Fresh ELSE @]
+                        !.owner = IF CompetingTask THEN Fresh ELSE @]
 
-\* PROPOSAL: claim one dead-owner repair; record a candidate by stable identity.
-PlanRepair(o) == /\ RepairOnStart /\ Live /\ s.crashed /\ s.task[o].repair = "none"
+\* gateway/state.clj:7336-7340,7360-7381. Repair the durable intent of a dead owner.
+PlanRepairWithMatch(o, key) == /\ RepairOnStart /\ Live /\ s.crashed /\ s.task[o].repair = "none"
                  /\ DeadGatewayOwner(o)
+                 /\ key = o
                  /\ LET old == s.task[o]
                         outcome == IF old.intent \in End THEN old.intent ELSE
-                                      IF old.journal = "running" THEN "cancelled" ELSE "none"
+                                      IF old.startIntent /\ (old.startReceipt \/ s.task[key].journal = "running")
+                                      THEN "cancelled" ELSE "none"
                     IN s' = [s EXCEPT !.task[o].repair = "planned", !.task[o].replay = outcome,
-                                      !.badRepair = @ \/ ~DeadGatewayOwner(o)]
+                                      !.badRepair = @ \/ ~DeadGatewayOwner(o),
+                                       !.wrongKey = @ \/ (old.startIntent /\ ~old.startReceipt
+                                                      /\ old.intent = "none" /\ s.task[key].journal = "running" /\ key # o)]
+PlanRepair(o) == \E key \in Owners : PlanRepairWithMatch(o, key)
 RepairActivity(o) == /\ Live /\ s.task[o].repair # "none" /\ ~s.task[o].activityChecked
                      /\ s' = [s EXCEPT !.task[o].activityChecked = TRUE,
                                        !.task[o].activity = IF @ = "running" THEN "ended" ELSE @]
 ReplayEnd(o) == /\ Live /\ s.task[o].repair = "planned"
                 /\ LET outcome == s.task[o].replay
-                       key == o
                        write == outcome \in End
                    IN s' = [s EXCEPT !.task[o].repair = "appended",
-                                     !.task[key].journal = IF write THEN outcome ELSE @,
-                                     !.task[key].appends = IF write THEN @ + 1 ELSE @,
-                                     !.wrongKey = @ \/ (write /\ key # o)]
+                                     !.task[o].journal = IF write THEN outcome ELSE @,
+                                     !.task[o].appends = IF write THEN @ + 1 ELSE @]
 
 \* One lost reply retries the same append, not a second settlement.
 LoseAck(o) == /\ Live /\ s.task[o].repair = "appended" /\ ~s.task[o].retried /\ s.task[o].replay \in End
               /\ s' = [s EXCEPT !.task[o].retried = TRUE, !.task[o].repair = "planned"]
 Ack(o) == /\ Live /\ s.task[o].repair = "appended"
-          /\ s' = [s EXCEPT !.task[o].repair = "done"]
+          /\ s' = [s EXCEPT !.task[o].repair = "done", !.task[o].startIntent = FALSE,
+                             !.task[o].intent = "none", !.task[o].endReceipt = (@ \/ s.task[o].journal \in End)]
 FinishRecovery == /\ RepairOnStart /\ Live /\ s.crashed /\ ~s.recovered
                   /\ \A o \in OldOwners : s.task[o].repair = "done" /\ s.task[o].activityChecked
                   /\ s' = [s EXCEPT !.recovered = TRUE]
 
 Idle == UNCHANGED vars
 Next == \/ \E manual \in BOOLEAN : Start(manual)
-        \/ \E o \in Owners : PublishStart(o) \/ PublishEnd(o) \/ Release(o) \/ DispatchRelease(o) \/ CommitEnd(o)
+        \/ \E o \in Owners : PublishStart(o) \/ ReceiveStart(o) \/ PublishEnd(o) \/ ReceiveEnd(o) \/ Release(o) \/ DispatchRelease(o) \/ CommitEnd(o)
                                \/ Sweep(o) \/ SweepCleanup(o) \/ StoreEndIntent(o)
                                \/ PlanRepair(o) \/ RepairActivity(o) \/ ReplayEnd(o) \/ LoseAck(o) \/ Ack(o)
                                \/ \E result \in {"done", "failed"} : Claim(o, result)
@@ -186,7 +201,7 @@ Next == \/ \E manual \in BOOLEAN : Start(manual)
         \/ Crash \/ StartGateway \/ FinishRecovery \/ Idle
 Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ \A o \in Owners :
-  /\ WF_vars(PublishStart(o)) /\ WF_vars(PublishEnd(o)) /\ WF_vars(DispatchRelease(o)) /\ WF_vars(SweepCleanup(o))
+  /\ WF_vars(PublishStart(o)) /\ WF_vars(PublishEnd(o)) /\ WF_vars(ReceiveEnd(o)) /\ WF_vars(DispatchRelease(o)) /\ WF_vars(SweepCleanup(o))
 
 TypeOK == /\ s.owner \in Owners /\ s.mode \in {"up", "down"}
           /\ s.crashed \in BOOLEAN /\ s.staleSweep \in BOOLEAN /\ s.foreignRead \in BOOLEAN
@@ -195,9 +210,10 @@ TypeOK == /\ s.owner \in Owners /\ s.mode \in {"up", "down"}
           /\ \A o \in Owners : LET t == s.task[o] IN
              /\ t.row \in Rows /\ t.journal \in Rows
              /\ t.claim \in End \cup {"none"} /\ t.queued \in End \cup {"none"}
-             /\ t.manual \in BOOLEAN /\ t.startLost \in BOOLEAN
+             /\ t.manual \in BOOLEAN /\ t.startLost \in BOOLEAN /\ t.startIntent \in BOOLEAN
              /\ t.needsEnd \in End \cup {"none"} /\ t.intent \in End \cup {"none"}
-             /\ t.intentAtCrash \in End \cup {"none"}
+             /\ t.intentAtCrash \in End \cup {"none"} /\ t.staged \in End \cup {"none"}
+             /\ t.endReceipt \in BOOLEAN
              /\ t.interrupt \in {"none", "pending", "returned"}
              /\ t.wait \subseteq Waiters /\ t.released \subseteq Waiters
              /\ t.view \in {"none", "open", "closed"} /\ t.hold \in {"none", "owned", "queued"}
@@ -205,11 +221,12 @@ TypeOK == /\ s.owner \in Owners /\ s.mode \in {"up", "down"}
              /\ t.ended \in 0..2 /\ t.release \in 0..2 /\ t.appends \in 0..2
              /\ t.dead \in BOOLEAN /\ t.swept \in BOOLEAN /\ t.cleanup \in BOOLEAN
              /\ t.captured \subseteq Waiters /\ t.retried \in BOOLEAN /\ t.activityChecked \in BOOLEAN
-             /\ t.publishedStart \in BOOLEAN /\ t.unfinishedStart \in BOOLEAN /\ t.replay \in End \cup {"none"}
+             /\ t.pendingStartReceipt \in BOOLEAN /\ t.pendingEndReceipt \in BOOLEAN /\ t.startReceipt \in BOOLEAN /\ t.unfinishedStart \in BOOLEAN /\ t.replay \in End \cup {"none"}
              /\ t.repair \in {"none", "planned", "appended", "done"}
 OneEnd == \A o \in Owners : s.task[o].ended <= 1
 OneRelease == \A o \in Owners : s.task[o].release <= 1
 TerminalUnblocks == \A o \in Owners : s.task[o].row \in End => s.task[o].wait = {}
+ReplacementSlice == \A o \in Owners : s.task[o].row = "absent" \/ s.task[o].manual
 OldSweepCannotStopNew == ~s.staleSweep
 SessionScoped == ~s.foreignRead
 DetachKeepsTask == ~s.detachKilled
@@ -227,9 +244,16 @@ IntentSurvives == s.recovered => \A o \in OldOwners :
 OnePublishedEnd == \A o \in Owners : s.task[o].appends <= 1
 DeadOwnerOnly == ~s.badRepair
 StableRepairIdentity == ~s.wrongKey
+NoStalePublisherReceipt == ~s.staleReceipt
+EndReceiptClearsIntent == \A o \in Owners : s.task[o].endReceipt =>
+                             ~s.task[o].startIntent /\ s.task[o].intent = "none"
+EndReceiptFollowsPublication == \A o \in Owners :
+   (s.task[o].endReceipt /\ s.task[o].staged \in End) => s.task[o].journal \in End
 RecoverySpec == Spec /\ WF_vars(FinishRecovery) /\ \A o \in OldOwners :
   /\ WF_vars(PlanRepair(o)) /\ WF_vars(RepairActivity(o)) /\ WF_vars(ReplayEnd(o)) /\ WF_vars(Ack(o))
 RecoverySettles == (s.crashed /\ Live) ~> s.recovered
+DrainsNormalReceipt == \A o \in Owners :
+  (s.task[o].journal \in End /\ s.task[o].staged \in End) ~> s.task[o].endReceipt
 DrainsSweep == \A o \in Owners : s.task[o].cleanup ~> ~s.task[o].cleanup
 DrainsEnd == \A o \in Owners : (s.task[o].queued \in End) ~> (s.task[o].journal \in End)
 DrainsActivity == \A o \in Owners : (s.task[o].hold = "queued") ~> (s.task[o].hold = "none")

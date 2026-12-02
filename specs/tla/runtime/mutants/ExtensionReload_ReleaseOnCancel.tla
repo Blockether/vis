@@ -3,8 +3,8 @@ EXTENDS Naturals, FiniteSets
 
 \* ContextLease covers a guest reply even after local cancellation.
 \* HostCallRPC settles a pending reply on a response or transport loss (1834-1843).
-\* WorkerLifecycle makes teardown end the old trusted process (4725-4744).
-CONSTANTS Reloads, Callers, Scenario
+\* WorkerLifecycle makes teardown end the old trusted process (4742-4766).
+CONSTANTS Reloads, Callers
 VARIABLES flight, current, registration, held, snapshots, deferred, manifest, registry,
           closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission
 vars == <<flight, current, registration, held, snapshots, deferred, manifest, registry,
@@ -18,8 +18,8 @@ Plans == {"none", "fail", "fail-moved", "remove", "unchanged", "eager", "deferre
 ReportKinds == {"none", "done", "superseded"}
 DeferredPhases == {"none", "pending", "opening", "matched", "mismatch", "pending-cleared", "invalidated", "refused", "ready-to-call", "bad-call", "called"}
 ClosePhases == {"open", "marked", "stopping", "settled", "socket-closed", "worker-stopped", "closed"}
-ContextLockFree == closePhase \in {"open", "closed"}
-BuildStates == {"none", "reserved", "opening", "pinned", "built"}
+ContextLockFree == closePhase \in {"open", "closed"} /\ contextBuild.stage # "admitted"
+BuildStates == {"none", "reserved", "opening", "pinned", "built", "admitted"}
 CallStates == {"idle", "checked", "selected", "building", "ready", "leased", "keyed", "bound", "registered", "running", "cancelled", "replied", "detached", "done"}
 WorkerGenerations == {1, 2}
 NoCall(stage) == [stage |-> stage, source |-> 0, peer |-> 0, forgotten |-> FALSE]
@@ -53,19 +53,19 @@ Init ==
     /\ oldEOF = FALSE
     /\ admission = [lateSelect |-> FALSE, lateRegister |-> FALSE, oldAfterDrain |-> FALSE,
                      oldAfterEOF |-> FALSE, freshCall |-> FALSE, freshBeforeDiscard |-> FALSE,
-                     lateBuild |-> FALSE, freshPendingAtOldEOF |-> FALSE]
+                     lateBuild |-> FALSE, freshPendingAtOldEOF |-> FALSE,
+                     disposed |-> FALSE, admittedDisposed |-> FALSE, usedDisposed |-> FALSE, reservedDisposed |-> FALSE, publishedDisposed |-> FALSE]
     /\ workerStale = FALSE
     /\ stoppedBusy = FALSE
 
-\* extensions.clj:1805-1809,5091-5101. A lease is a lifecycle reference.
-\* A reservation is not a reference today; the proposal makes it one.
+\* extensions.clj:1793-1802,5108-5114. A lease and a reservation each keep the root.
 DeferredLease(s) == IF s \in Requests
                     THEN deferred[s] \in {"opening", "matched", "mismatch", "pending-cleared", "invalidated", "ready-to-call"}
                     ELSE FALSE
 KeptByContext(s) ==
     \/ (\E c \in Callers : HasLease(c) /\ calls[c].source = s)
-    \/ (contextBuild.stage \in {"pinned", "built"} /\ contextBuild.source = s)
-    \/ (Scenario \in {"proposal", "admission-proposal"} /\ contextBuild.stage # "none" /\ contextBuild.source = s)
+    \/ (contextBuild.stage \in {"pinned", "built", "admitted"} /\ contextBuild.source = s)
+    \/ (contextBuild.stage \in {"reserved", "opening"} /\ contextBuild.source = s)
     \/ DeferredLease(s)
 
 \* WorkerLifecycle owns process start and stop. This model names the
@@ -76,8 +76,8 @@ PastStopDrain == {"settled", "socket-closed", "worker-stopped", "closed"}
 WorkerKeyFree == closePhase \notin {"stopping", "settled", "socket-closed"}
 KeyGeneration == IF workerSlot # 0 THEN workerSlot
                  ELSE IF closePhase \in {"open", "marked"} THEN 1 ELSE 2
-\* PROPOSAL: serialize both selection/open and registration with close marking.
-AdmissionFence == Scenario # "admission-proposal" \/ closePhase = "open"
+\* worker.clj:348-379. Refuse selection, open and registration for the closed key.
+
 
 \* extensions.clj:5813-5848. A forced request claims a successor. A join
 \* reads the existing flight and does not change it (5719-5736,5850-5858).
@@ -336,40 +336,43 @@ Usable(c) == local # 0 /\ (local = calls[c].source \/
 UseCache(c) ==
     /\ ContextLockFree
     /\ calls[c].stage = "selected"
+    /\ closePhase = "open"
     /\ Usable(c)
+    /\ ~admission.disposed
     /\ calls' = [calls EXCEPT ![c] = [NoCall("ready") EXCEPT !.source = local]]
+    /\ admission' = [admission EXCEPT !.usedDisposed = (@ \/ admission.disposed)]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
-                    closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
+                    closePhase, contextBuild, local, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
-\* extensions.clj:2157-2178,2196-2205,1988-1992. Today the reservation
-\* does not check closure or root liveness. The proposal checks both under the lock.
+\* extensions.clj:2170-2184. Check the key and the snapshot before making a reservation.
 ClaimBuild(c) ==
     /\ ContextLockFree
     /\ calls[c].stage = "selected"
     /\ ~Usable(c)
+    /\ ~admission.disposed
     /\ contextBuild.stage = "none"
-    /\ (Scenario \notin {"proposal", "admission-proposal"} \/ (closePhase = "open" /\ calls[c].source \in snapshots))
-    /\ (Scenario # "opening-witness" \/ calls[c].source \in snapshots)
+    /\ closePhase = "open"
+    /\ calls[c].source \in snapshots
     /\ contextBuild' = [stage |-> "reserved",
                          source |-> calls[c].source, closed |-> FALSE]
     /\ calls' = [calls EXCEPT ![c].stage = "building"]
+    /\ admission' = [admission EXCEPT !.reservedDisposed = (@ \/ admission.disposed)]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
-                    closePhase, local, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
+                    closePhase, local, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
 \* extensions.clj:2173-2174,629-647,1988. Namespace open can start a
 \* trusted process and wait for worker RPCs before a lifecycle row exists.
 OpenBuild ==
     /\ contextBuild.stage = "reserved"
-    /\ (Scenario # "opening-witness" \/ contextBuild.source \in snapshots)
     /\ WorkerKeyFree
-    /\ AdmissionFence
+    /\ closePhase = "open"
     /\ contextBuild' = [contextBuild EXCEPT !.stage = "opening"]
     /\ workerSlot' = KeyGeneration
     /\ admission' = [admission EXCEPT !.lateBuild = (@ \/ closePhase # "open")]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, local, calls, workerStale, stoppedBusy, oldEOF>>
 
-\* extensions.clj:1988-1992,1877-1957. The pin follows build-context.
+\* A lifecycle reference takes over after the namespace opens.
 PinBuild ==
     /\ contextBuild.stage = "opening"
     /\ contextBuild' = [contextBuild EXCEPT !.stage = "pinned"]
@@ -385,18 +388,27 @@ EvaluateBuild ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
 
-\* extensions.clj:2130-2146,2173-2182. Close marks an active reservation;
-\* it does not add a closed tombstone for a reservation that does not exist.
-PublishBuild ==
+\* extensions.clj:2144-2159,4746-4755. Close marks active reservations before stopping the worker.
+AdmitPublication ==
     /\ ContextLockFree
     /\ contextBuild.stage = "built"
+    /\ ~admission.disposed
     /\ ~contextBuild.closed
+    /\ contextBuild' = [contextBuild EXCEPT !.stage = "admitted"]
+    /\ admission' = [admission EXCEPT !.admittedDisposed = (@ \/ admission.disposed)]
+    /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
+                    closePhase, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF>>
+
+\* Disposal can mark the key here. Teardown must wait for session-contexts.
+PublishBuild ==
+    /\ contextBuild.stage = "admitted"
     /\ contextBuild' = NoBuild
     /\ local' = contextBuild.source
     /\ calls' = [c \in Callers |-> IF calls[c].stage = "building"
                                    THEN [calls[c] EXCEPT !.stage = "ready"] ELSE calls[c]]
+    /\ admission' = [admission EXCEPT !.publishedDisposed = (@ \/ admission.disposed)]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
-                    closePhase, workerStale, stoppedBusy, workerSlot, oldEOF, admission>>
+                    closePhase, workerStale, stoppedBusy, workerSlot, oldEOF>>
 
 \* extensions.clj:2140-2143,2173-2182. Includes an ordinary build failure.
 DropBuild ==
@@ -434,7 +446,7 @@ ResolveWorkerKey(c) ==
 SelectPeer(c) ==
     /\ calls[c].stage = "keyed"
     /\ WorkerKeyFree
-    /\ AdmissionFence
+    /\ closePhase = "open"
     /\ workerSlot' = KeyGeneration
     /\ calls' = [calls EXCEPT ![c].stage = "bound", ![c].peer = KeyGeneration]
     /\ admission' = [admission EXCEPT !.lateSelect = (@ \/ closePhase # "open"),
@@ -446,7 +458,7 @@ SelectPeer(c) ==
 \* current key slot. It can race both stop's drain and the pump's EOF drain.
 RegisterPeerCall(c) ==
     /\ calls[c].stage = "bound"
-    /\ AdmissionFence
+    /\ closePhase = "open"
     /\ calls' = [calls EXCEPT ![c].stage = "registered"]
     /\ admission' = [admission EXCEPT !.lateRegister = (@ \/ closePhase # "open"),
                       !.oldAfterDrain = (@ \/ (calls[c].peer = 1 /\ closePhase \in PastStopDrain)),
@@ -478,7 +490,7 @@ FailPeerSend(c) ==
 RefuseOrWithdraw(c) ==
     /\ \/ calls[c].stage \in {"checked", "selected", "ready"}
        \/ /\ calls[c].stage \in {"leased", "keyed", "bound"}
-          /\ (~AdmissionFence \/ (calls[c].stage = "leased" /\ calls[c].forgotten))
+          /\ (closePhase # "open" \/ (calls[c].stage = "leased" /\ calls[c].forgotten))
           /\ ContextLockFree
     /\ calls' = [calls EXCEPT ![c] = NoCall("done")]
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
@@ -521,10 +533,10 @@ RetireStaleWorker ==
     /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
                     closePhase, contextBuild, calls, oldEOF, admission>>
 
-\* extensions.clj:4725-4733. The host keeps the context lock throughout
+\* extensions.clj:4742-4766. The host keeps the context lock throughout
 \* teardown, but worker replies do not take that lock.
 MarkClosing ==
-    /\ closePhase = "open"
+    /\ closePhase = "open" /\ ContextLockFree
     /\ closePhase' = "marked"
     /\ contextBuild' = IF contextBuild.stage = "none" THEN NoBuild
                         ELSE [contextBuild EXCEPT !.closed = TRUE]
@@ -597,7 +609,13 @@ FlightStep(r) ==
     \/ ReleaseScan(r) \/ Report(r) \/ (\E p \in Plans : Prepare(r, p))
 ContinueClose ==
     RequestWorkerStop \/ SettleStoppedPeer \/ CloseWorkerSocket \/ FinishWorkerStop \/ DiscardSessionRows
-CloseStep == MarkClosing \/ ContinueClose
+\* env.clj:1601-1614. Disposal marks the old sandbox before extension teardown.
+MarkDisposed ==
+    /\ closePhase = "open" /\ ~admission.disposed
+    /\ admission' = [admission EXCEPT !.disposed = TRUE]
+    /\ UNCHANGED <<flight, current, registration, held, snapshots, deferred, manifest, registry,
+                    closePhase, contextBuild, local, calls, workerStale, stoppedBusy, workerSlot, oldEOF>>
+CloseStep == MarkDisposed \/ MarkClosing \/ ContinueClose
 
 Step ==
     \/ \E r \in Requests : Claim(r) \/ FlightStep(r) \/ StartDeferred(r)
@@ -607,7 +625,7 @@ Step ==
     \/ \E c \in Callers : CheckSandbox(c) \/ Select(c) \/ UseCache(c) \/ ClaimBuild(c) \/ Acquire(c) \/ ResolveWorkerKey(c) \/ SelectPeer(c) \/ RegisterPeerCall(c)
                          \/ FlushPeerCall(c) \/ FailPeerSend(c)
                          \/ RefuseOrWithdraw(c) \/ CancelWaiter(c) \/ SettleReply(c) \/ Release(c)
-    \/ DrainOldEOF \/ OpenBuild \/ PinBuild \/ EvaluateBuild \/ PublishBuild \/ DropBuild \/ CloseStep \/ RetireStaleWorker
+    \/ DrainOldEOF \/ OpenBuild \/ PinBuild \/ EvaluateBuild \/ AdmitPublication \/ PublishBuild \/ DropBuild \/ CloseStep \/ RetireStaleWorker
 
 \* No enabled model step is a valid bounded end only after all issued flights report.
 IssuedReported == \A r \in Requests : r <= current => flight[r].phase = "reported"
@@ -634,6 +652,7 @@ TypeOK ==
     /\ oldEOF \in BOOLEAN
     /\ admission \in [lateSelect : BOOLEAN, lateRegister : BOOLEAN, oldAfterDrain : BOOLEAN,
                         oldAfterEOF : BOOLEAN, freshCall : BOOLEAN, freshBeforeDiscard : BOOLEAN,
+                         disposed : BOOLEAN, admittedDisposed : BOOLEAN, usedDisposed : BOOLEAN, reservedDisposed : BOOLEAN, publishedDisposed : BOOLEAN,
                         lateBuild : BOOLEAN, freshPendingAtOldEOF : BOOLEAN]
     /\ workerStale \in BOOLEAN
     /\ stoppedBusy \in BOOLEAN
@@ -658,7 +677,11 @@ NoLateWorkerAdmission ==
     /\ NoFreshRegistrationBeforeDiscard
     /\ NoRegistrationAfterOldEOF
     /\ ~admission.lateBuild
+NoDisposedContextUse == /\ ~admission.usedDisposed
+                        /\ ~admission.reservedDisposed
+                        /\ ~admission.admittedDisposed
 NoClosedSessionContext == closePhase = "closed" => local = 0
+NoClosedReservation == closePhase = "closed" => contextBuild.stage = "none" \/ contextBuild.closed
 OpeningKeepsSnapshot == contextBuild.stage = "opening" => contextBuild.source \in snapshots
 LiveContextHasSnapshot ==
     /\ registry = 0 \/ registry \in snapshots
@@ -674,6 +697,9 @@ LeaseKeepsContext == \A c \in Callers : HasLease(c) => calls[c].source \in snaps
 \* A guest call or a build can block forever.
 Spec == Init /\ [][Next]_vars /\ (\A r \in Requests : WF_vars(FlightStep(r)))
              /\ WF_vars(RetireStaleWorker) /\ WF_vars(ContinueClose)
+             /\ WF_vars(PublishBuild) /\ WF_vars(admission.disposed /\ MarkClosing)
+NoPublicationAfterDisposalMark == ~admission.publishedDisposed
+DisposedPublicationClears == admission.publishedDisposed ~> (closePhase = "closed" /\ local = 0)
 FlightReports == \A r \in Requests : (r <= current) ~> (flight[r].phase = "reported")
 IdleStaleWorkerDrains == []<>(~workerStale \/ Busy)
 ====

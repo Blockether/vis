@@ -15,7 +15,7 @@ Phases == {"unused", "queued", "dropped", "pending", "await", "acquired", "regis
            "permit", "sampled", "locked", "checked", "inside", "out", "releasing", "done", "cancelHook"}
 Stages == {"none", "claimed", "stored", "storeFailed", "archived", "emitted"}
 Outcomes == {"none", "ok", "cancelled", "failed"}
-Park == Profile = "park"
+Park == Profile \in {"park", "park-run-check"}
 Rescue == Profile = "rescue"
 Reaper == Profile = "reaper"
 Wedge == Rescue \/ Reaper
@@ -34,9 +34,10 @@ Init ==
             probe |-> "ready", reload |-> "none", policyStale |-> FALSE,
             close |-> "none", reapSample |-> 0, reapTarget |-> 0, reap |-> "idle",
             entered |-> {}, staleAdmission |-> FALSE, wrongCondemn |-> FALSE, wrongFresh |-> FALSE,
+            condemnWithoutClaim |-> FALSE, condemnWithoutPin |-> FALSE,
             reapedActive |-> FALSE, removedReplacement |-> FALSE]
     /\ q = [gateway |-> "old", row |-> "running", parked |-> FALSE,
-            runKey |-> 1, token |-> FALSE, read |-> "none", claim |-> 0,
+            runKey |-> 1, token |-> FALSE, read |-> "none", claim |-> "none",
             rejectedClaim |-> FALSE, staleClaim |-> FALSE, lateEvent |-> FALSE,
             checked |-> FALSE, reserved |-> FALSE, newer |-> FALSE, resumed |-> FALSE]
 
@@ -187,6 +188,7 @@ Claim(r, timer, outcome) ==
                       !.timerTried = @ \/ timer]
 Persist(r, ok) ==
     /\ x.stage[r] = "claimed" /\ (~Wedge \/ ok)
+    /\ (~x.fromTimer[r] \/ x.timer = "done")
     /\ x' = [x EXCEPT !.stage[r] = IF ok THEN "stored" ELSE "storeFailed"]
 Archive(r) ==
     /\ x.stage[r] \in {"stored", "storeFailed"}
@@ -213,18 +215,31 @@ WorkerReleaseDone(r) ==
     /\ x.phase[r] = "releasing" /\ r \notin (x.releaseCount \cup x.releaseSlot)
     /\ x' = [x EXCEPT !.phase[r] = "done"]
 
-\* gateway/state.clj:5257-5267 then loop/environment.clj:2401-2414.
-\* land! can emit and drain; the timer looks up the cache only after that call.
-Condemn ==
-    /\ x.timer = "willLand"
-    /\ x.stage[1] # "none" /\ (x.stage[1] = "emitted" \/ ~x.fromTimer[1])
-    /\ x' = [x EXCEPT !.timer = "done",
-                      !.condemned = IF x.cache = 0 THEN @ ELSE @ \cup {x.cache},
-                      !.wrongCondemn = @ \/ IF x.cache = 0 THEN FALSE
-                                      ELSE Owned(x.cache) = 2 /\ x.phase[2] = "inside",
-                      !.wrongFresh = @ \/ IF x.cache <= 1 THEN FALSE
-                                    ELSE Owned(x.cache) = 2 /\ x.phase[2] = "inside"]
-\* loop/environment.clj:1436-1463, 1525, 1558. Forced pressure uses zero idle time.
+\* gateway/state.clj:5247-5251,5283-5290,5417-5429,6448-6458.
+\* The landing path invokes the callback only after a successful claim,
+\* while the current turn still holds the pin and before terminal persistence.
+\* The claim stage is the callback control point, not another source guard.
+CheckCondemn(claimWon, pinCurrent) ==
+    /\ x.timer = "willLand" /\ x.stage[1] = "claimed" /\ claimWon
+    /\ LET mark == pinCurrent /\ x.cache # 0
+       IN x' = [x EXCEPT !.timer = "done",
+                         !.condemned = IF mark THEN @ \cup {x.cache} ELSE @,
+                         !.condemnWithoutClaim = @ \/ (mark /\ ~x.fromTimer[1]),
+                         !.condemnWithoutPin = @ \/ (mark /\ x.pin # 1),
+                         !.wrongCondemn = @ \/ IF mark THEN Owned(x.cache) = 2 /\ x.phase[2] = "inside" ELSE FALSE,
+                         !.wrongFresh = @ \/ IF mark /\ x.cache > 1 THEN Owned(x.cache) = 2 /\ x.phase[2] = "inside" ELSE FALSE]
+Condemn == CheckCondemn(x.fromTimer[1], x.pin = 1)
+SkipCondemn ==
+    /\ x.timer = "willLand" /\ x.stage[1] # "none" /\ ~x.fromTimer[1]
+    /\ x' = [x EXCEPT !.timer = "done"]
+
+\* gateway/state.clj:11070-11080 drops the session before asynchronous close.
+DropPinDuringCallback ==
+    /\ Profile = "turn" /\ x.timer = "willLand" /\ x.fromTimer[1]
+    /\ x.stage[1] = "claimed" /\ x.pin = 1 /\ x.close = "none"
+    /\ x' = [x EXCEPT !.pin = 0, !.close = "pin-dropped", !.phase[2] = "dropped"]
+
+\* loop/environment.clj:1545-1573. Forced pressure can use zero idle time.
 ReadReap ==
     /\ Reaper /\ x.reap = "idle" /\ x.cache # 0
     /\ x' = [x EXCEPT !.reapSample = x.cache, !.reap = "sampled"]
@@ -232,26 +247,28 @@ LockReap ==
     LET e == x.reapSample IN
     /\ x.reap = "sampled" /\ Owned(e) = 0
     /\ x' = [x EXCEPT !.owners[x.lockOf[e]] = 3, !.reap = "locked"]
-ReadReapTarget ==
+ReadReapTargetIf(same) ==
     /\ x.reap = "locked"
     /\ x' = [x EXCEPT !.reapTarget = x.cache,
-                      !.reap = IF x.cache = 0 THEN "unlock" ELSE "read"]
+                      !.reap = IF x.cache = 0 \/ ~same THEN "unlock" ELSE "read"]
+ReadReapTarget == ReadReapTargetIf(x.cache = x.reapSample)
 DisposeReapTarget ==
     LET e == x.reapTarget IN
     /\ x.reap = "read"
     /\ x' = [x EXCEPT !.reap = "disposed", !.retired = @ \cup {e}, !.disposed = @ \cup {e},
                       !.reapedActive = @ \/ (\E r \in Runs : x.phase[r] = "inside" /\ x.sample[r] = e)]
-RemoveReapKey ==
+RemoveReapKeyIf(same) ==
     /\ x.reap = "disposed"
-    /\ x' = [x EXCEPT !.reap = "unlock", !.cache = 0,
-                      !.removedReplacement = @ \/ x.cache \notin {0, x.reapTarget}]
+    /\ x' = [x EXCEPT !.reap = "unlock", !.cache = IF same THEN 0 ELSE @,
+                      !.removedReplacement = @ \/ (same /\ x.cache \notin {0, x.reapTarget})]
+RemoveReapKey == RemoveReapKeyIf(x.cache = x.reapTarget)
 UnlockReap ==
     /\ x.reap = "unlock"
     /\ x' = [x EXCEPT !.owners[x.lockOf[x.reapSample]] = 0, !.reap = "done"]
 
 CoreNext ==
     \/ SubmitQueued \/ SubmitDirect \/ Admit \/ CancelSignal \/ CancelPending \/ WaitCancelled \/ Build
-    \/ LoseReady \/ Reload \/ Close \/ TimerRelease \/ TimerReleaseDone \/ TimerRead \/ Condemn
+    \/ LoseReady \/ Reload \/ Close \/ TimerRelease \/ TimerReleaseDone \/ TimerRead \/ Condemn \/ SkipCondemn \/ DropPinDuringCallback
     \/ ReadReap \/ LockReap \/ ReadReapTarget \/ DisposeReapTarget \/ RemoveReapKey \/ UnlockReap
     \/ \E r \in Runs : StartWorker(r) \/ AcquirePermit(r) \/ RegisterLease(r) \/ CountExecuting(r) \/
                        Sample(r) \/ Lock(r) \/ RetryStale(r) \/ CheckIdentity(r) \/
@@ -265,32 +282,38 @@ CoreNext ==
 ForceDrain ==
     /\ q.gateway = "old" /\ ~q.token /\ ~q.parked
     /\ q' = [q EXCEPT !.token = TRUE]
-\* gateway/state.clj:5756-5781. The pending row already exists (clean or forced).
+\* gateway/state.clj:5180-5197,5788-5805. Park and landing compete at
+\* one compute. Publishing the park marker is later than winning.
+TakePark ==
+    /\ q.gateway = "old" /\ q.claim = "none" /\ q.runKey = 1 /\ q.row = "running"
+    /\ q' = [q EXCEPT !.claim = "park"]
 ParkOld ==
-    /\ q.gateway = "old" /\ ~q.parked /\ q.row = "running"
+    /\ q.gateway = "old" /\ q.claim = "park" /\ ~q.parked
     /\ q' = [q EXCEPT !.parked = TRUE, !.runKey = 0]
-\* gateway/state.clj:5251-5257, 5159-5175. Registry read and map CAS are separate.
 ReadOldClaim ==
     /\ q.gateway = "old" /\ q.token /\ q.read = "none"
     /\ q' = [q EXCEPT !.read = IF q.runKey = 1 THEN "accept" ELSE "reject"]
-TakeOldClaim ==
-    /\ q.gateway = "old" /\ q.token /\ q.claim = 0
-    /\ q.read # "none"
-    /\ q.read # "reject"
-    /\ q' = [q EXCEPT !.claim = 1, !.staleClaim = q.runKey # 1,
-                      !.rejectedClaim = q.read = "reject"]
-\* gateway/state.clj:6414-6429 and 645-665. A parked row cannot be archived,
-\* but that does not prevent the backstop from writing the DB and appending.
+TakeOldClaim(innerCurrent, excludesPark) ==
+    /\ q.gateway = "old" /\ q.token /\ q.claim # "land"
+    /\ excludesPark /\ q.read = "accept" /\ innerCurrent
+    /\ q' = [q EXCEPT !.claim = "land", !.staleClaim = q.claim = "park" \/ q.runKey # 1,
+                      !.rejectedClaim = q.runKey # 1]
+\* Abstract input for the run-key check: a new live key replaces the old key
+\* between the outer read and the inner read (gateway/state.clj:5171-5197).
+ChangeLiveRun ==
+    /\ Profile = "park-run-check" /\ q.gateway = "old" /\ q.read = "accept"
+    /\ q.runKey = 1 /\ q.claim = "none"
+    /\ q' = [q EXCEPT !.runKey = 2]
 StoreOldTerminal ==
-    /\ q.gateway = "old" /\ q.claim = 1 /\ q.row = "running"
+    /\ q.gateway = "old" /\ q.claim = "land" /\ q.row = "running"
     /\ q' = [q EXCEPT !.row = "cancelled"]
 EmitOldTerminal ==
-    /\ q.gateway = "old" /\ q.claim = 1 /\ q.row = "cancelled" /\ ~q.lateEvent
+    /\ q.gateway = "old" /\ q.claim = "land" /\ q.row = "cancelled" /\ ~q.lateEvent
     /\ q.parked
     /\ q' = [q EXCEPT !.lateEvent = TRUE]
 Restart ==
     /\ q.gateway = "old" /\ q.parked
-    /\ q' = [q EXCEPT !.gateway = "new", !.claim = 0, !.read = "none", !.token = FALSE]
+    /\ q' = [q EXCEPT !.gateway = "new", !.claim = "none", !.read = "none", !.token = FALSE]
 \* gateway/state.clj:7392-7412, 7432-7479. Check durable row, claim, then recheck.
 ReadResume ==
     /\ q.gateway = "new" /\ q.parked /\ ~q.checked /\ q.row = "running" /\ ~q.newer
@@ -314,7 +337,8 @@ RejectNewerLate ==
 DropParked ==
     /\ q.gateway = "new" /\ q.parked /\ q.row = "cancelled"
     /\ q' = [q EXCEPT !.parked = FALSE]
-ParkNext == ForceDrain \/ ParkOld \/ ReadOldClaim \/ TakeOldClaim \/ StoreOldTerminal \/
+ParkNext == ForceDrain \/ TakePark \/ ParkOld \/ ReadOldClaim \/ ChangeLiveRun \/
+            TakeOldClaim(q.runKey = 1, q.claim # "park") \/ StoreOldTerminal \/
             EmitOldTerminal \/ Restart \/ ReadResume \/ StoreNewer \/ ReserveResume \/
             FinishResume \/ RejectNewerEarly \/ RejectNewerLate \/ DropParked
 Next == IF Park THEN ParkNext /\ UNCHANGED x ELSE CoreNext /\ UNCHANGED q
@@ -330,7 +354,7 @@ TypeOK ==
     /\ x.cancelled \in BOOLEAN /\ x.postCancel \in BOOLEAN /\ x.directBeforeEmit \in BOOLEAN
     /\ x.timer \in {"idle", "releasing", "released", "willLand", "done"}
     /\ x.probe \in {"ready", "unsafe"} /\ x.reload \in {"none", "changed"}
-    /\ x.policyStale \in BOOLEAN /\ x.close \in {"none", "done"}
+    /\ x.policyStale \in BOOLEAN /\ x.close \in {"none", "pin-dropped", "done"}
     /\ x.reapSample \in Slots /\ x.reapTarget \in Slots
     /\ x.reap \in {"idle", "sampled", "locked", "read", "disposed", "unlock", "done"}
     /\ x.staleAdmission \in BOOLEAN /\ x.wrongCondemn \in BOOLEAN /\ x.wrongFresh \in BOOLEAN
@@ -339,7 +363,7 @@ TypeOK ==
     /\ x.lockOf \in [EnvEpochs -> EnvEpochs] /\ x.owners \in [EnvEpochs -> 0..3]
     /\ x.disposed \subseteq x.retired /\ x.retired \subseteq EnvEpochs
     /\ x.condemned \subseteq EnvEpochs /\ x.entered \subseteq Runs
-    /\ q.gateway \in {"old", "new"} /\ q.runKey \in 0..2 /\ q.claim \in 0..1
+    /\ q.gateway \in {"old", "new"} /\ q.runKey \in 0..2 /\ q.claim \in {"none", "land", "park"}
     /\ q.row \in {"running", "cancelled", "interrupted"}
     /\ q.read \in {"none", "accept", "reject"}
     /\ q.parked \in BOOLEAN /\ q.token \in BOOLEAN /\ q.rejectedClaim \in BOOLEAN
@@ -351,6 +375,8 @@ NoMissedAbandon == ~x.missedAbandon
 NoDirectBeforeEmit == ~x.directBeforeEmit
 NonnegativeExecuting == x.executing >= 0
 NoStaleLockAdmission == ~x.staleAdmission
+NoCondemnWithoutClaim == ~x.condemnWithoutClaim
+NoCondemnWithoutPin == ~x.condemnWithoutPin
 NoSuccessorCondemn == ~x.wrongCondemn
 NoFreshSuccessorCondemn == ~x.wrongFresh
 NoReapActive == ~x.reapedActive
@@ -366,7 +392,7 @@ RescueSpec == Init /\ [][Next]_vars
     /\ WF_vars(Step(TimerRelease)) /\ WF_vars(Step(TimerReleaseDone)) /\ WF_vars(Step(TimerRead))
     /\ WF_vars(Step(Claim(1, TRUE, "cancelled"))) /\ WF_vars(Step(Persist(1, TRUE)))
     /\ WF_vars(Step(Archive(1))) /\ WF_vars(Step(Emit(1)))
-    /\ WF_vars(Step(Condemn)) /\ WF_vars(Step(Admit)) /\ WF_vars(Step(Build))
+    /\ WF_vars(Step(Condemn \/ SkipCondemn)) /\ WF_vars(Step(Admit)) /\ WF_vars(Step(Build))
     /\ \A r \in Runs : WF_vars(Step(StartWorker(r))) /\ WF_vars(Step(AcquirePermit(r)))
                        /\ WF_vars(Step(RegisterLease(r))) /\ WF_vars(Step(CountExecuting(r)))
                        /\ WF_vars(Step(CountRelease(r))) /\ WF_vars(Step(FreePermit(r)))

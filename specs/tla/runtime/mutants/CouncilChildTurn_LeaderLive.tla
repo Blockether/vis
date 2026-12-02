@@ -13,7 +13,7 @@ Wakes == 1..MaxWakes
 Base == [attempt |-> 0, spawns |-> 0, wakes |-> [w \in Wakes |-> "none"], wakeEntries |-> {}, leaderChecks |-> [w \in Wakes |-> 0],
          wakeMode |-> [w \in Wakes |-> "none"], turnMode |-> "explicit", leaderRun |-> 1, row |-> "absent", turn |-> "idle", parent |-> "live",
          used |-> 0, budget |-> 1, claimed |-> FALSE, handoff |-> FALSE,
-         renewed |-> FALSE, budgetRead |-> 0, budgetBefore |-> 0, budgetAfter |-> 0, taskCancel |-> {}, q |-> "none", kind |-> "none",
+         renewed |-> FALSE, budgetRead |-> 0, sampledStatus |-> "absent", sampledUsed |-> 0, budgetBefore |-> 0, budgetAfter |-> 0, taskCancel |-> {}, q |-> "none", kind |-> "none",
          entries |-> {}, cancelled |-> {}, grant |-> 0, history |-> {}, bad |-> {}]
 Init == s = Base
 
@@ -45,19 +45,20 @@ Handoff == /\ s.turn = "running" /\ s.row = "running"
            /\ s.q \notin {"waiting", "answered"}
            /\ s' = [s EXCEPT !.handoff = TRUE]
 
-\* session/agents.clj:529-542. The read and update do not share a lock or transaction.
+\* session/agents.clj:532-548; sqlite/core.clj:6564-6581. The write checks the sampled attempt and exhaustion.
 ExhaustionReady == /\ s.turn = "running" /\ s.row \in {"queued", "running"}
                    /\ s.used = s.budget /\ (~s.claimed \/ s.handoff)
                    /\ s.q \notin {"waiting", "answered"}
 ObserveExhaustion == /\ SplitBudgetWrite /\ ExhaustionReady /\ s.budgetRead = 0
-                     /\ s' = [s EXCEPT !.budgetRead = s.attempt]
+                     /\ s' = [s EXCEPT !.budgetRead = s.attempt, !.sampledStatus = s.row, !.sampledUsed = s.used]
 CommitExhaustion == /\ s.budgetRead # 0
-                    /\ LET allowed == (~FenceBudgetWrite \/ ExhaustionReady)
+                    /\ LET allowed == (~FenceBudgetWrite \/ s.used >= s.budget)
+                                      /\ s.row = s.sampledStatus /\ s.used = s.sampledUsed
                                       /\ (~AttemptFence \/ s.budgetRead = s.attempt)
-                       IN s' = [s EXCEPT !.budgetRead = 0,
+                       IN s' = [s EXCEPT !.budgetRead = 0, !.sampledStatus = "absent", !.sampledUsed = 0,
                                          !.row = IF allowed THEN "budget_limited" ELSE @,
-                                         !.bad = IF allowed /\ s.budgetRead # s.attempt
-                                                 THEN @ \cup {"attempt"} ELSE @]
+                                         !.bad = @ \cup (IF allowed /\ s.budgetRead # s.attempt THEN {"attempt"} ELSE {})
+                                                   \cup (IF allowed /\ s.used < s.budget THEN {"not-exhausted"} ELSE {})]
 SerialExhaustion == /\ ~SplitBudgetWrite /\ ExhaustionReady
                     /\ s' = [s EXCEPT !.row = "budget_limited"]
 
@@ -121,17 +122,20 @@ ProviderFailed == TurnSettled("failed")
 \* Model a successful hand-off; an unavailable wake leaves its entry and the old attempt.
 OfferWake(w, mode) == /\ s.turn = "idle" /\ s.row \in Terminal /\ s.wakes[w] = "none"
                 /\ s' = [s EXCEPT !.wakes[w] = "pending", !.wakeEntries = @ \cup {w}, !.wakeMode[w] = mode]
-\* session/agents.clj:84-93,2069-2073; gateway/state.clj:7993-8023. A leader stop
-\* can land after the leader-active read even while the child code holds agent-lock.
+\* session/agents.clj:84-93,2080-2084; gateway/state.clj:7224-7258,8083-8099,9406-9415.
+\* A split raw read holds agent-lock until the wake binds a turn or refuses admission.
+ReadHoldingLock(w) == s.wakes[w] = "pending" /\ s.leaderChecks[w] # 0
+WakeHoldsLock == \E w \in Wakes : ReadHoldingLock(w)
 ReadLeader(w) == /\ SplitLeaderRead /\ s.wakeMode[w] = "raw"
-                 /\ s.wakes[w] = "pending" /\ s.row = "cancelled"
+                 /\ s.wakes[w] = "pending" /\ s.row = "cancelled" /\ ~WakeHoldsLock
                  /\ s.turn = "idle" /\ s.parent = "live" /\ s.leaderChecks[w] = 0
                  /\ s' = [s EXCEPT !.leaderChecks[w] = s.leaderRun]
 FollowUp(w) == /\ s.wakes[w] = "pending"
             /\ s.turn = "idle" /\ s.row \in Terminal /\ s.attempt < MaxAttempts
+            /\ (~WakeHoldsLock \/ ReadHoldingLock(w))
             /\ s.used < s.budget
             /\ (s.row # "cancelled" \/ IF SplitLeaderRead /\ s.wakeMode[w] = "raw"
-                  THEN s.leaderChecks[w] # 0 /\ TRUE
+                  THEN s.leaderChecks[w] # 0
                        /\ (~LeaderRunFence \/ s.leaderChecks[w] = s.leaderRun)
                   ELSE s.parent = "live")
             /\ s' = [s EXCEPT !.attempt = @ + 1, !.row = "queued", !.turn = "queued",
@@ -139,7 +143,7 @@ FollowUp(w) == /\ s.wakes[w] = "pending"
                       !.leaderChecks = [x \in Wakes |-> 0], !.turnMode = s.wakeMode[w],
                       !.q = "none", !.kind = "none", !.budgetBefore = 0, !.budgetAfter = 0,
                       !.claimed = FALSE, !.handoff = FALSE, !.renewed = FALSE,
-                      !.bad = @ \cup (IF s.row = "cancelled" /\ s.parent # "live" THEN {"restart"} ELSE {})
+                      !.bad = @ \cup (IF s.row = "cancelled" /\ s.parent = "stopped" THEN {"restart"} ELSE {})
                                 \cup (IF SplitLeaderRead /\ s.wakeMode[w] = "raw" /\ s.row = "cancelled"
                                          /\ s.leaderChecks[w] # s.leaderRun THEN {"leader"} ELSE {})]
 \* gateway/state.clj:8930-8936,9368-9378. The follow-up sets its own grant before submit.
@@ -149,7 +153,8 @@ RefuseWake(w) == /\ s.wakes[w] = "pending"
                  /\ s' = [s EXCEPT !.wakes[w] = "refused"]
 
 \* session/agents.clj:1737-1767; gateway/state.clj:9274-9282,9307-9316.
-StopLeader == /\ s.parent # "stopped" /\ s' = [s EXCEPT !.parent = "stopped"]
+StopLeader == /\ s.parent # "stopped"
+              /\ s' = [s EXCEPT !.parent = "stopped"]
 ParentSuspends == /\ s.parent = "live" /\ s' = [s EXCEPT !.parent = "human"]
 ReplaceLeader == /\ s.parent = "stopped" /\ s.leaderRun < MaxLeaderRuns
                  /\ s' = [s EXCEPT !.parent = "live", !.leaderRun = @ + 1]
@@ -176,13 +181,14 @@ TypeOK == /\ s.attempt \in 0..MaxAttempts /\ s.row \in Phases
           /\ s.turn \in {"idle", "queued", "running"} /\ s.parent \in {"live", "human", "stopped"}
           /\ s.used \in 0..MaxBudget /\ s.budget \in 1..MaxBudget
           /\ s.claimed \in BOOLEAN /\ s.handoff \in BOOLEAN /\ s.renewed \in BOOLEAN
+          /\ s.sampledStatus \in Phases /\ s.sampledUsed \in 0..MaxBudget
           /\ s.budgetRead \in 0..MaxAttempts /\ s.taskCancel \subseteq 1..MaxAttempts
           /\ s.budgetBefore \in 0..MaxBudget /\ s.budgetAfter \in 0..MaxBudget /\ s.grant \in 0..MaxAttempts
           /\ s.q \in {"none", "waiting", "answered", "closed"}
           /\ s.kind \in {"none", "question", "budget"}
           /\ s.entries \subseteq 1..MaxAttempts /\ s.cancelled \subseteq 1..MaxAttempts
           /\ s.history \subseteq (1..MaxAttempts) \X Terminal
-          /\ s.bad \subseteq {"restart", "reply", "attempt", "leader", "renewal"}
+          /\ s.bad \subseteq {"restart", "reply", "attempt", "leader", "renewal", "not-exhausted"}
 CancelledStaysCancelled == /\ s.attempt \in s.cancelled => s.row = "cancelled"
                            /\ \A a \in s.cancelled : a < s.attempt => <<a, "cancelled">> \in s.history
 NoReplyAfterCancel == "reply" \notin s.bad
@@ -195,6 +201,7 @@ OneHistoryRow == \A a \in 1..(s.attempt-1) : \E r \in Terminal :
 QuestionEntryKept == s.q # "none" => s.attempt \in s.entries
 OneSpawn == s.spawns <= 1
 WakeEntryKept == \A w \in Wakes : s.wakes[w] # "none" => w \in s.wakeEntries
+OnlyExhaustedWrites == "not-exhausted" \notin s.bad
 AttemptOwnsWrite == "attempt" \notin s.bad
 LeaderRunOwnsWake == "leader" \notin s.bad
 RenewOnlyWithoutIncrease == "renewal" \notin s.bad

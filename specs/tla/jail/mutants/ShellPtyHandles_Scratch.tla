@@ -14,10 +14,10 @@ NoGen == 0
 Phases == {"unused", "alive", "exited", "retired"}
 CancelStates == {"none", "queued", "handled"}
 LaunchStates == {"idle", "spawned", "bridgeReady", "taskReady"}
-ClosingStates == {"resetRunning", "sampled", "drained", "resetClients"}
+ClosingStates == {"pendingStop", "sampled", "sampleGap", "drained"}
 BridgeStates == {"none", "open", "closed"} \cup ClosingStates
 ClientStates == {"none", "accepting", "accepted", "registered", "untracked"}
-Faults == {"origin", "token", "stop", "read", "eviction", "detach", "work"}
+Faults == {"origin", "token", "stop", "read", "eviction", "detach", "work", "lateAdmission"}
 
 Init ==
     /\ current = NoGen
@@ -136,7 +136,7 @@ QueueDeadline(g) ==
 
 \* shell.clj:1320-1335; pty_bridge.clj:216-222. Stop requests a kill and
 \* closes the bridge. It does not prove that the process has exited.
-BeginClose(g) == IF shell[g].bridge = "open" THEN "resetRunning" ELSE shell[g].bridge
+BeginClose(g) == IF shell[g].bridge = "open" THEN "pendingStop" ELSE shell[g].bridge
 
 RunStop(g, reason) ==
     /\ IF reason = "cancel" THEN shell[g].cancel = "queued" ELSE shell[g].deadline
@@ -193,61 +193,60 @@ SettleTask(g) ==
     /\ shell' = [shell EXCEPT ![g].taskLive = FALSE]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* pty_bridge.clj:216-222. BeginClose resets running. The snapshot keeps
-\* only sockets that were registered at the read. The set reset can erase
-\* a later registration without closing its socket.
-CloseSnapshot(g) ==
-    /\ shell[g].bridge = "resetRunning"
-    /\ shell' = [shell EXCEPT ![g].bridge = "sampled",
+\* pty_bridge.clj:204-222. The reset both takes the snapshot and closes
+\* admission. Close captured sockets and then the listener outside that step.
+CloseSnapshot(g, atomic) ==
+    /\ shell[g].bridge = "pendingStop"
+    /\ shell' = [shell EXCEPT ![g].bridge = IF atomic THEN "sampled" ELSE "sampleGap",
                   ![g].sampledClient = (shell[g].client = "registered")]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 CloseClient(g) ==
-    /\ shell[g].bridge = "sampled"
+    /\ shell[g].bridge \in {"sampled", "sampleGap"}
     /\ shell' = [shell EXCEPT ![g].bridge = "drained", ![g].sampledClient = FALSE,
-                  ![g].client = (IF shell[g].sampledClient THEN "none" ELSE @)]
-    /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
-ResetClientSet(g) ==
-    /\ shell[g].bridge = "drained"
-    /\ shell' = [shell EXCEPT ![g].bridge = "resetClients",
-                  ![g].client = (IF @ = "registered" THEN "untracked" ELSE @)]
+                  ![g].client = IF shell[g].sampledClient THEN "none"
+                                ELSE IF @ = "registered" THEN "untracked" ELSE @]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 CloseListener(g) ==
-    /\ shell[g].bridge = "resetClients"
+    /\ shell[g].bridge = "drained"
     /\ shell' = [shell EXCEPT ![g].bridge = "closed",
                   ![g].client = (IF @ = "accepting" THEN "none" ELSE @)]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 
-\* pty_bridge.clj:175-199,204-212. A caller that passed the running check
-\* can accept while the listener is still open, even after shutdown starts.
+\* Accept may complete after the snapshot. Registration checks the same set
+\* and closes a returned socket if admission has closed.
+AdmissionOpen(g) == shell[g].bridge \in {"open", "pendingStop", "sampleGap"}
 BeginAccept(g) ==
-    /\ shell[g].bridge = "open" /\ shell[g].client = "none"
+    /\ AdmissionOpen(g) /\ shell[g].client = "none"
     /\ shell' = [shell EXCEPT ![g].client = "accepting"]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
 Accept(g) ==
     /\ shell[g].client = "accepting"
     /\ shell' = [shell EXCEPT ![g].client = "accepted"]
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
-RegisterClient(g) ==
+RegisterClient(g, requireOpen) ==
     /\ shell[g].client = "accepted"
-    /\ shell' = [shell EXCEPT ![g].client = "registered"]
-    /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive, fault>>
+    /\ shell' = [shell EXCEPT ![g].client = IF AdmissionOpen(g) \/ ~requireOpen THEN "registered" ELSE "none"]
+    /\ fault' = fault \cup (IF ~AdmissionOpen(g) /\ ~requireOpen THEN {"lateAdmission"} ELSE {})
+    /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive>>
 
 \* pty_bridge.clj:169-173,184-199,285-305. Client EOF or detach drops
 \* the connection, not the process or its scratch lease.
-Detach(g) ==
+Detach(g, preserveProcess) ==
     /\ shell[g].client \in {"registered", "untracked"}
-    /\ shell' = [shell EXCEPT ![g].client = "none"]
+    /\ shell' = [shell EXCEPT ![g].client = "none",
+                  ![g].phase = IF preserveProcess THEN @ ELSE "exited"]
     /\ fault' = fault \cup (IF shell'[g].phase # shell[g].phase \/
                               shell'[g].pin # shell[g].pin THEN {"detach"} ELSE {})
     /\ UNCHANGED <<current, launch, reader, cacheOpen, childAlive>>
 
-\* loop/environment.clj:403-410,1425-1463; task.clj:94-95.
+\* loop/environment.clj:1563-1571; python/worker.clj:999-1013.
 \* A named shell Task blocks eviction. Other worker children can remain.
-Evict ==
+Evict(allowEvict, keepChildren) ==
     /\ launch = "idle"
-    /\ cacheOpen /\ \A g \in Gens : ~RunningTask(g)
+    /\ cacheOpen /\ allowEvict
     /\ cacheOpen' = FALSE
-    /\ UNCHANGED <<current, launch, shell, reader, childAlive>>
+    /\ UNCHANGED <<current, launch, shell, reader>>
+    /\ childAlive' = IF keepChildren THEN childAlive ELSE FALSE
     /\ fault' = fault \cup (IF childAlive' # childAlive THEN {"eviction"} ELSE {})
 Resume ==
     /\ ~cacheOpen /\ cacheOpen' = TRUE
@@ -256,7 +255,7 @@ OtherChildExit ==
     /\ childAlive /\ childAlive' = FALSE
     /\ UNCHANGED <<current, launch, shell, reader, cacheOpen, fault>>
 
-Next ==
+Step(preserveProcess, allowEvict, keepChildren) ==
     \/ \E g \in Gens :
         \/ \E origin \in Origins :
             \/ Spawn(g, origin)
@@ -269,10 +268,15 @@ Next ==
         \/ RequestCancel(g) \/ QueueDeadline(g)
         \/ \E reason \in {"cancel", "deadline"} : RunStop(g, reason)
         \/ Exit(g) \/ Unpin(g) \/ BeginRetire(g) \/ Retire(g) \/ SettleTask(g)
-        \/ CloseSnapshot(g) \/ CloseClient(g) \/ ResetClientSet(g) \/ CloseListener(g)
-        \/ BeginAccept(g) \/ Accept(g) \/ RegisterClient(g) \/ Detach(g)
-    \/ ReadLog \/ Evict \/ Resume \/ OtherChildExit
+        \/ CloseSnapshot(g, TRUE) \/ CloseClient(g) \/ CloseListener(g)
+        \/ BeginAccept(g) \/ Accept(g) \/ RegisterClient(g, TRUE) \/ Detach(g, preserveProcess)
+    \/ ReadLog \/ Evict(allowEvict, keepChildren) \/ Resume \/ OtherChildExit
     \/ UNCHANGED vars
+
+NoLiveTask == \A g \in Gens : ~RunningTask(g)
+Next == Step(TRUE, NoLiveTask, TRUE)
+KillOnDetachNext == Step(FALSE, NoLiveTask, TRUE)
+ProcessPhaseEvictionNext == Step(TRUE, \A g \in Gens : ~HasProcess(g), TRUE)
 
 LiveOwnsAlias == \A g \in Gens : HasProcess(g) => (g = current \/ (g = current + 1 /\ launch # "idle"))
 ScratchWhileAlive == \A g \in Gens : shell[g].phase = "alive" => shell[g].pin
@@ -287,8 +291,7 @@ CacheRetainsNamedTask == ~cacheOpen => \A g \in Gens : ~RunningTask(g)
 ClosedBridgeHasNoClient == \A g \in Gens :
     shell[g].bridge = "closed" => shell[g].client \notin {"registered", "untracked"}
 NoClientLostAtReset == \A g \in Gens : shell[g].client # "untracked"
-NoRegistrationAfterClose == \A g \in Gens :
-    shell[g].bridge = "closed" => shell[g].client # "registered"
+NoRegistrationAfterClose == "lateAdmission" \notin fault
 NoClientBeforeTask == \A g \in Gens :
     g > current /\ ~RunningTask(g) => shell[g].client # "registered"
 ====

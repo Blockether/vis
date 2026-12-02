@@ -1,53 +1,29 @@
 # RuntimeActivation
 
-**Baseline fails.** A native update can leave mixed files. Python cache cleanup
-can remove a live claim's tree or let acquisition return a missing path.
-**PROPOSAL passes** in the artifact store and release tuple checks. All eleven
-mutants fail as intended.
+The current native bundle and Python cache checks pass. The proposal checks use a
+separate artifact-store protocol.
 
 ## Baseline and code map
 
-Paths starting with `python/`, `foundation/`, or `paths.clj` are relative to
-`src/com/blockether/vis/internal/`.
+Paths other than `bin/vis-agent` are relative to `src/com/blockether/vis/internal/`.
 
-- `StageBundle`: `bin/vis-agent:1231-1263` checks and unpacks the new release.
-- `MoveEngine`, `MoveStamp`, `RemoveSidecar`, `MoveSidecar`, `MoveLauncher`:
-  `bin/vis-agent:1280-1281,1291-1292,1305` replaces each part separately.
-  `StopUpdate` is an interruption with no rollback. The EXIT trap at `:1217`
-  removes temporary inputs, not files that already replaced the old ones.
-- `ResolvePython`, `ClaimPython`, `ReturnPython`: `python/runtime.clj:73-77,
-  152-173` resolves the cached path, makes a best-effort claim, and returns it.
-  `paths.clj:488-506` does not report a failed claim to the caller. The cold
-  acquisition path is separate: `python/runtime.clj:107-123,137-203` unpacks to
-  staging, moves the directory, and checks for the library file. It does not
-  join the shell release transaction.
-- `JudgePython`, `RemovePython`: `foundation/housekeeping.clj:371-410,694-716`
-  checks an eligible cache tree under the JVM lock only. `paths.clj:508-525`
-  reports no claim when the claim file is missing, or releases its exclusive
-  file lock before it reports a free claim. Another process can claim before
-  deletion. The tree in this test is old enough for cleanup and is neither
-  the sweeper's configured pin nor its newest version.
+- `StageBundle`: `bin/vis-agent:1286-1291,1374-1385` stages the files in an
+  unselected release directory. `CommitBundle`: `:147-154` checks the bundle and
+  replaces its selection and rollback ref with one rename. `:119-126` reads
+  that selection once. `StopUpdate` can occur on either side of that rename.
+  A reader captures the selected and rollback refs before or after the rename.
+  An incomplete stage reports failure without changing the selected release.
+- `ResolvePython`, `ClaimPython`, `ReturnPython`: `python/runtime.clj:169-188`
+  holds the runtime store lock during resolution or install and the required
+  cache claim. `paths.clj:465-509` defines the process and OS locks and fails a
+  required claim if the shared file lock is unavailable.
+- `JudgePython`, `RemovePython`: `foundation/housekeeping.clj:372-411,695-717`
+  holds the same store lock from the claim check through removal. The model
+  starts with one old eligible directory and excludes the configured pin and
+  newest version. It does not simulate path details or an actual process death.
 
-## Findings
-
-1. `BundleSurvivesInterrupt`: stage the new release → move the engine → stop
-   the updater. The engine is new; the stamp, Python sidecar and wrapper are
-   old. `bin/vis-agent:1280-1281,1291-1292,1305` has no commit that covers these
-   files together. A stop after `:1291` can also leave no sidecar. The model
-   does not assert that every mixed pair fails to boot.
-2. `CacheKeepsClaims`: resolve the old Python path → a different process
-   judges the tree free → the reader takes a shared claim → the sweeper removes
-   the tree. The judgement and deletion do not share a cross-process store
-   lock with the reader. This path applies where the filesystem permits
-   unlinking an open file, such as Unix. This also appears in `JailArtifact`.
-3. `CacheReturnExists`: resolve the path → the best-effort claim fails → the
-   sweeper judges and removes the tree → the reader returns the now missing
-   path. `python/runtime.clj:152-173` does not check the claim outcome or
-   recheck the resolved path. The model checks both cache predicates separately
-   so the first violation does not hide the second.
-
-These are source-confirmed traces from the model. The checks did not change
-or interrupt a real installation.
+The native model checks interruption of the updater process, not loss of
+unflushed disk contents after a power failure.
 
 ## PROPOSAL (spec sections 3.2 and 4)
 
@@ -103,7 +79,6 @@ selected, rollback, staged and boot references are gone.
 The mutants check three boundaries: retain the old stamp in an otherwise new
 manifest; omit Babashka from a boot claim; collect a file referenced only by an
 old serving gateway. All three are proposal traces, not new source findings.
-The baseline retains the four separately moved paths from `bin/vis-agent`.
 The release check has no fairness. It assumes verified immutable publication
 and process-crash atomicity as in the artifact store, with one updater and two
 releases, one old gateway and one new gateway, and no restarts of the same host
@@ -128,28 +103,26 @@ reuse an identity after death. Rollback, uninstall and GC can repeat.
 
 | Configuration | Verdict | Distinct / generated | Depth | ms |
 |---|---|---:|---:|---:|
-| `RuntimeActivation.cfg` (native bundle) | FAIL `BundleSurvivesInterrupt` | 6 / 8 | 4 | 10.12 |
-| Inline cache baseline | FAIL `CacheKeepsClaims` | 16 / 29 | 5 | 2.00 |
-| Inline cache baseline, return check only | FAIL `CacheReturnExists` | 18 / 36 | 6 | 1.97 |
+| `RuntimeActivation.cfg` (native bundle) | PASS, exhaustive | 18 | — | — |
+| `RuntimeActivation.cache.cfg` | PASS, exhaustive | 9 | — | — |
 | Small artifact-store proposal (inline bounds) | PASS, exhaustive | 1,120 / 5,196 | 16 | 20.34 |
 | `RuntimeActivation.adversarial.cfg` (artifact store) | PASS, exhaustive | 129,020 / 753,110 | 24 | 4,636.41 |
 | Inline release tuple proposal | PASS, exhaustive | 1,007 / 5,429 | 14 | 20.56 |
 
-For the cache checks, keep the constants from `RuntimeActivation.cfg`, set
-`INIT CacheInit`, `NEXT CacheNext` and
-`INVARIANTS CacheTypeOK CacheKeepsClaims CacheReturnExists`. Remove
-`CacheKeepsClaims` to run the return check alone. For the small proposal,
+Run `bin/check-tla --only RuntimeActivation` for the native and cache checks. For the small proposal,
 use the adversarial configuration with `RuntimeIds = {"python"}` and
 `Installers = {i1}`. For the release tuple, use the baseline constants with
 `INIT ReleaseInit`, `NEXT ReleaseNext` and
 `INVARIANTS ReleaseTypeOK SelectedReleaseWhole BootCatalogWhole BootCatalogKept`.
 Pass inline configuration text to `t.check(path, config=...)`.
 
-Mutants use the adversarial artifact-store bounds or the release tuple bounds
-without fairness. Each changes one guard or transition. The checker reports
+The proposal fault cases use the adversarial artifact-store bounds or the
+release tuple bounds without fairness. Each changes one guard or transition. The checker reports
 the named invariant, not a parse error or a deadlock.
 
-| Mutant suffix | Verdict | Distinct / generated | Depth | ms |
+The cases below are in `faults/`.
+
+| Case suffix | Verdict | Distinct / generated | Depth | ms |
 |---|---|---:|---:|---:|
 | `NoVerify` | FAIL `VerifiedStore` | 35 / 38 | 3 | 2.22 |
 | `CollectSelected` | FAIL `SelectionKept` | 2,369 / 7,537 | 5 | 20.30 |
@@ -162,3 +135,10 @@ the named invariant, not a parse error or a deadlock.
 | `TornReleaseCommit` | FAIL `SelectedReleaseWhole` | 18 / 35 | 4 | 2.27 |
 | `ClaimPartialCatalog` | FAIL `BootCatalogWhole` | 31 / 71 | 5 | 2.51 |
 | `CollectBootRef` | FAIL `BootCatalogKept` | 50 / 116 | 6 | 2.89 |
+
+The `SplitBundleSelection` fault case changes the commit order: it publishes the selection
+without its rollback ref and fails `BundleSurvivesInterrupt`. The
+`SelectIncompleteBundle` mutant drops only the completeness guard and fails
+`OnlyCompleteBundleSelected`. `ClaimDuringReclaim` fails `CacheKeepsClaims`,
+and `ClaimBestEffort` fails `CacheReturnExists`. The last property now requires a live
+claim on any returned cached path, not only that the file exists.

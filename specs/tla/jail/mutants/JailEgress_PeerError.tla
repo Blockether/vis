@@ -1,5 +1,4 @@
 ---- MODULE JailEgress_PeerError ----
-\* Negative check: only the PeerError guard changes.
 EXTENDS Naturals, FiniteSets
 
 \* JailOwnerReap: an OwnerRecord names one process lifetime. Its child can outlive it.
@@ -16,7 +15,6 @@ Lanes == {"auth", "ports", "gateway"}
 PortIds == 1..2
 Observations == {"live", "unknown", "ended"}
 EmptyRead == [key |-> 0, id |-> 1, stage |-> "idle", sampled |-> {},
-              excluded |-> {}, hadPort |-> FALSE, wasServing |-> FALSE,
               observation |-> "ended"]
 EmptyRequest == [door |-> FALSE, selected |-> 0, stage |-> "idle",
                  fromPeer |-> "local", result |-> "none", wasLive |-> FALSE,
@@ -32,7 +30,8 @@ Init == /\ lane \in Lanes
                     files |-> [o \in OwnerRecords |-> {}],
                     scan |-> [key |-> 0, observation |-> "ended"],
                     read |-> EmptyRead, wrongWithdraw |-> FALSE, sweepLoss |-> "none",
-                    miss |-> "none", sampledNewPort |-> FALSE]
+                    miss |-> "none", missedRefresh |-> FALSE, allowedFault |-> FALSE,
+                     missedCached |-> FALSE, servedUnpublished |-> FALSE]
         /\ peer = [observed |-> "local", classified |-> FALSE]
 
 \* sandbox/gateway.clj:178-184; loop/environment.clj:745-755.
@@ -130,32 +129,40 @@ AuthNext ==
        \/ \E c \in PeerCases : OpenDoor(c)
        \/ Resolve \/ ResolveFault \/ FinishRequest \/ EndProxyProcess
 
-LiveOwner(o) == ports.phase[o] \in {"up", "closed"}
+LiveOwner(o) == ports.phase[o] \in {"bound", "up", "closed"}
 Serving(o, id) == ports.phase[o] = "up" /\ (id = 1 \/ ports.late[o] = "up")
-OwnPorts(o) == {id \in PortIds : Serving(o, id)}
+OwnPorts(o) == {1} \cup (IF ports.late[o] \in {"bound", "up"} THEN {2} ELSE {})
 
-\* sandbox/gateway.clj:260-265; gateway/server/proxy.clj:174-179.
+\* gateway/server.clj:2252-2264,2596-2617,2641-2645. The control plane
+\* can serve before sync publishes its port.
 Bind(o) == /\ ports.phase[o] = "new"
-           /\ ports' = [ports EXCEPT !.phase[o] = "up"]
+           /\ ports' = [ports EXCEPT !.phase[o] = "bound"]
+Serve(o) == /\ ports.phase[o] = "bound"
+            /\ ports' = [ports EXCEPT !.phase[o] = "up"]
 
-\* An extra listener can start after this owner has published other ports.
+\* gateway/server/proxy.clj:124-155. The optional proxy binds, publishes,
+\* then starts service. Failure before publication does not start service.
 BindLate(o) == /\ ports.phase[o] = "up" /\ ports.late[o] = "new"
-               /\ ports' = [ports EXCEPT !.late[o] = "up"]
-CloseLate(o) == /\ ports.phase[o] = "up" /\ ports.late[o] = "up"
+               /\ ports' = [ports EXCEPT !.late[o] = "bound"]
+ServeLate(o, requirePublish) ==
+    /\ ports.phase[o] = "up" /\ ports.late[o] = "bound"
+    /\ requirePublish
+    /\ ports' = [ports EXCEPT !.late[o] = "up", !.servedUnpublished = @ \/ 2 \notin ports.files[o]]
+CloseLate(o) == /\ ports.phase[o] = "up" /\ ports.late[o] \in {"bound", "up"}
                 /\ ports' = [ports EXCEPT !.late[o] = "closed"]
 
-\* sandbox/gateway.clj:99-129,161-168. Atomically replace one owner file.
+\* sandbox/gateway.clj:98-114,147-155. Atomically replace one owner file.
 \* A failed write leaves the old file, or no file. Delay or stutter models that case.
 Publish(o) == /\ ports.phase[o] = "up" /\ ports.files[o] # OwnPorts(o)
               /\ ports' = [ports EXCEPT !.files[o] = OwnPorts(o)]
 
-\* gateway/server.clj:2747-2749; gateway/server/proxy.clj:182-189.
+\* gateway/server/proxy.clj:187-194; sandbox/gateway.clj:397-418.
 Close(o) == /\ ports.phase[o] = "up"
             /\ ports' = [ports EXCEPT !.phase[o] = "closed"]
 
 OwnRecord(o, key) == key = o
 
-\* sandbox/gateway.clj:111-114,131-137,161-168. Delete only the caller's file.
+\* sandbox/gateway.clj:116-122. Delete only the caller's file.
 Withdraw(o, key) ==
     /\ ports.phase[o] = "closed" /\ ports.files[key] # {}
     /\ OwnRecord(o, key)
@@ -167,10 +174,11 @@ Exit(o) == /\ LiveOwner(o)
 
 OwnerObservation(key, obs) ==
     IF LiveOwner(key) THEN obs \in {"live", "unknown"} ELSE obs = "ended"
-ReportedEnded(obs) == obs # "live"
+ReportedEnded(obs) == obs = "ended"
+IncludeFile(obs) == obs \in {"live", "unknown"}
 
-\* sandbox/gateway.clj:142-148; sandbox/jail.clj:246-257.
-\* Missing start metadata gives false even for a live ProcessHandle.
+\* sandbox/gateway.clj:124-145; sandbox/jail.clj:242-252.
+\* Only confirmed death permits removal. Keep files when start time is unknown.
 Scan(reader, key, obs) ==
     /\ LiveOwner(reader) /\ key # reader /\ ports.files[key] # {} /\ ports.scan.key = 0
     /\ OwnerObservation(key, obs)
@@ -183,62 +191,49 @@ Sweep ==
                               !.sweepLoss = IF ports.files[key] # {} /\ LiveOwner(key)
                                             THEN ports.scan.observation ELSE @]
 
-\* sandbox/gateway.clj:142-148. Classify before the file read or delete.
-\* Save the excluded set for diagnosis only. It is not part of the policy.
-ObserveOtherOwner(reader, key, id, obs, preserveUnknown) ==
-    LET delete == ports.files[key] # {} /\ ReportedEnded(obs)
-                  /\ ~(preserveUnknown /\ obs = "unknown") IN
+\* sandbox/gateway.clj:124-145,157-163,194-204. Sample the published
+\* record at policy resolution. Later validation also reads current records.
+ObserveOtherOwner(reader, key, id, obs) ==
     /\ Serving(reader, 1) /\ ports.files[reader] # {} /\ reader # key
     /\ ports.read.stage = "idle" /\ ports.miss = "none"
-    /\ ports.files[key] # {} => OwnerObservation(key, obs)
-    /\ ports.files[key] = {} => obs = "ended"
-    /\ delete => ports.scan.key = 0
+    /\ IF ports.files[key] = {} THEN obs = "ended" ELSE OwnerObservation(key, obs)
     /\ ports' = [ports EXCEPT !.read = [EmptyRead EXCEPT !.key = key, !.id = id,
-                      !.stage = "observed", !.observation = obs,
-                      !.hadPort = id \in ports.files[key], !.excluded = IF obs = "unknown" THEN ports.files[key] ELSE {}],
-                      !.scan = IF delete THEN [key |-> key, observation |-> obs] ELSE @]
+                      !.stage = "observed", !.observation = obs]]
 
-IncludeFile(obs, preserveUnknown) == obs = "live" \/ (preserveUnknown /\ obs = "unknown")
-
-\* sandbox/gateway.clj:149-158,212-215. Read the file version present now.
-\* Do not check the owner again. A skipped file contributes an empty set.
-ReadOtherPorts(preserveUnknown) ==
+ReadOtherPorts ==
     LET r == ports.read IN
-    /\ r.stage = "observed" /\ ports.scan.key = 0
+    /\ r.stage = "observed"
     /\ ports' = [ports EXCEPT !.read.stage = "sampled",
-                      !.read.sampled = IF IncludeFile(r.observation, preserveUnknown)
-                                       THEN ports.files[r.key] ELSE {},
-                      !.read.wasServing = Serving(r.key, r.id),
-                      !.sampledNewPort = @ \/ (~r.hadPort /\ IncludeFile(r.observation, preserveUnknown)
-                                                /\ r.id \in ports.files[r.key])]
+                      !.read.sampled = IF IncludeFile(r.observation) THEN ports.files[r.key] ELSE {}]
 
-\* egress_proxy.clj:306-314,367-369. Decide with the saved set, not the current file.
-CheckOtherPort ==
-    LET r == ports.read IN
-    /\ r.stage = "sampled"
-    /\ ports' = [ports EXCEPT !.read = EmptyRead,
-                    !.miss = IF Serving(r.key, r.id) /\ r.id \notin r.sampled
-                             THEN CASE r.id \in r.excluded -> "unknown"
-                                       [] ~r.wasServing -> IF r.id \in ports.files[r.key]
-                                                          THEN "after-read-published" ELSE "after-read"
-                                       [] r.sampled # {} -> "update"
-                                       [] OTHER -> "no-file"
-                             ELSE @]
+\* egress_proxy.clj:306-318. Either reserved set denies the port. If the
+\* refresh itself throws, deny. An absent record is not a refresh exception.
+CheckOtherPort(obs, ok, useCached, useFresh, failClosed) ==
+    LET r == ports.read
+        published == r.id \in ports.files[r.key] /\ obs # "ended"
+        cached == r.id \in r.sampled
+        current == ok /\ published /\ IncludeFile(obs)
+        denied == (useCached /\ cached) \/ (useFresh /\ current) \/ (failClosed /\ ~ok)
+    IN /\ r.stage = "sampled"
+       /\ IF ports.files[r.key] = {} THEN obs = "ended" ELSE OwnerObservation(r.key, obs)
+       /\ ports' = [ports EXCEPT !.read = EmptyRead,
+                       !.miss = IF ~denied /\ Serving(r.key, r.id)
+                                 THEN IF published /\ obs = "unknown" THEN "unknown"
+                                      ELSE IF published THEN "published" ELSE "unpublished"
+                                 ELSE @,
+                       !.missedRefresh = @ \/ (~denied /\ current),
+                       !.allowedFault = @ \/ (~denied /\ ~ok),
+                       !.missedCached = @ \/ (~denied /\ cached)]
 
-PortSteps(preserveUnknown) ==
-    \/ \E o \in OwnerRecords : Bind(o) \/ BindLate(o) \/ CloseLate(o) \/ Publish(o) \/ Close(o) \/ Exit(o)
+PortsNext ==
+    \/ \E o \in OwnerRecords : Bind(o) \/ Serve(o) \/ BindLate(o) \/ ServeLate(o, 2 \in ports.files[o])
+                               \/ CloseLate(o) \/ Publish(o) \/ Close(o) \/ Exit(o)
     \/ \E o, key \in OwnerRecords : Withdraw(o, key)
     \/ \E o, key \in OwnerRecords, id \in PortIds, obs \in Observations :
-          ObserveOtherOwner(o, key, id, obs, preserveUnknown)
-    \/ \E o, key \in OwnerRecords, obs \in Observations :
-          /\ ~(preserveUnknown /\ obs = "unknown")
-          /\ Scan(o, key, obs)
-    \/ Sweep \/ ReadOtherPorts(preserveUnknown) \/ CheckOtherPort
-
-PortsNext == PortSteps(FALSE)
-
-\* PROPOSAL: keep the file and include its ports when start metadata is not available.
-ProposalPortsNext == PortSteps(TRUE)
+          ObserveOtherOwner(o, key, id, obs)
+    \/ \E o, key \in OwnerRecords, obs \in Observations : Scan(o, key, obs)
+    \/ Sweep \/ ReadOtherPorts
+    \/ \E obs \in Observations, ok \in BOOLEAN : CheckOtherPort(obs, ok, TRUE, TRUE, TRUE)
 
 \* sandbox/gateway.clj:272-291; gateway/server.clj:2353-2369.
 \* The API classifies either known jailed peer as confined. A check error gives false.
@@ -253,7 +248,6 @@ Step(portAction) ==
     \/ UNCHANGED <<lane, auth, ports, peer>>
 
 Next == Step(PortsNext)
-ProposalNext == Step(ProposalPortsNext)
 
 TypeOK ==
     /\ lane \in Lanes
@@ -267,18 +261,18 @@ TypeOK ==
                     stage : {"idle", "select", "resolve", "done"}, wasLive : BOOLEAN,
                     wasNewest : BOOLEAN, wasFault : BOOLEAN,
                     result : {"none", "session", "deny", "default"}]
-    /\ ports.phase \in [OwnerRecords -> {"new", "up", "closed", "dead"}]
-    /\ ports.late \in [OwnerRecords -> {"new", "up", "closed"}]
+    /\ ports.phase \in [OwnerRecords -> {"new", "bound", "up", "closed", "dead"}]
+    /\ ports.late \in [OwnerRecords -> {"new", "bound", "up", "closed"}]
     /\ \A o \in OwnerRecords : ports.files[o] \subseteq PortIds
     /\ ports.scan \in [key : OwnerRecords \cup {0}, observation : Observations]
     /\ ports.read.key \in OwnerRecords \cup {0} /\ ports.read.id \in PortIds
     /\ ports.read.stage \in {"idle", "observed", "sampled"}
-    /\ ports.read.sampled \subseteq PortIds /\ ports.read.excluded \subseteq PortIds
-    /\ ports.read.hadPort \in BOOLEAN /\ ports.read.wasServing \in BOOLEAN
-    /\ ports.sampledNewPort \in BOOLEAN
+    /\ ports.read.sampled \subseteq PortIds
+    /\ ports.missedRefresh \in BOOLEAN /\ ports.allowedFault \in BOOLEAN
+    /\ ports.missedCached \in BOOLEAN /\ ports.servedUnpublished \in BOOLEAN
     /\ ports.read.observation \in Observations
     /\ ports.wrongWithdraw \in BOOLEAN /\ ports.sweepLoss \in Observations \cup {"none"}
-    /\ ports.miss \in {"none", "after-read", "after-read-published", "update", "no-file", "unknown"}
+    /\ ports.miss \in {"none", "unpublished", "published", "unknown"}
     /\ peer \in [observed : PeerCases, classified : BOOLEAN]
 
 StaleTokenDenied ==
@@ -296,11 +290,11 @@ SweepNoKnownLive == ports.sweepLoss # "live"
 SweepEndedOnly == ports.sweepLoss = "none"
 GatewayClassifiesKnownOnly == peer.classified = (peer.observed \in {"own", "other"})
 
-\* Stronger coverage claim made by the comments in sandbox/gateway.clj:81-84,170-174.
+\* Peer coverage for the control plane and optional forward proxy only.
 AllListeningPeerPortsReserved == ports.miss = "none"
-NoMissingFileMiss == ports.miss # "no-file"
-NoBindAndPublishAfterReadMiss == ports.miss # "after-read-published"
 NoUnknownMetadataMiss == ports.miss # "unknown"
-NoLateUpdateMiss == ports.miss # "update"
-NeverSampledNewPort == ~ports.sampledNewPort
+FreshPublishedPortDenied == ~ports.missedRefresh
+CachedPortDenied == ~ports.missedCached
+RefreshErrorDenied == ~ports.allowedFault
+ExtraPortPublishedBeforeServe == ~ports.servedUnpublished
 ====

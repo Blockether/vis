@@ -7,109 +7,186 @@ EXTENDS Naturals, FiniteSets
 \* JailEgress owns how the provider uses an admitted network policy.
 VARIABLES b, s
 
-\* TODAY: a versioned Python store. Two callers share one JVM monitor.
-\* A different process can win an atomic move or prune an older version.
-Callers == {"a", "b"}
-OldSteps == {"idle", "selected", "claim-done", "returned", "missing"}
+\* Current CPython acquisition. Two cold callers share a JVM. A third
+\* caller has its own monitor and shares only the store's OS lock.
+Callers == {"a", "b", "external"}
+Jvm(w) == IF w = "external" THEN 2 ELSE 1
+OldSteps == {"idle", "selected", "claim-done", "returned", "missing", "refused"}
 ProvisionSteps == {"download", "stage", "move", "check"}
-ColdSteps == ProvisionSteps \cup {"idle", "wait", "selected", "returned", "refused"}
+ColdSteps == ProvisionSteps \cup {"idle", "wait", "osLock", "selected", "claimed", "returned", "refused"}
 BaselineInit ==
     /\ s = "unused"
-    /\ b = [pc |-> [w \in Callers |-> "idle"], lock |-> "none",
-            newTree |-> "absent", archiveHasLib |-> FALSE,
-            oldTree |-> TRUE, oldRead |-> "idle", oldClaim |-> FALSE,
-            gcJudged |-> FALSE]
+    /\ b = [pc |-> [w \in Callers |-> "idle"], jvm |-> [i \in 1..2 |-> "none"], os |-> "none",
+            newTree |-> "absent", archiveHasLib |-> [w \in Callers |-> FALSE],
+            overlappingLockAttempt |-> FALSE, selectedMissing |-> FALSE,
+            oldTree |-> TRUE, oldRead |-> "idle", oldClaim |-> FALSE, gcJudged |-> FALSE]
 
 BaselineTypeOK ==
     /\ b.pc \in [Callers -> ColdSteps]
-    /\ b.lock \in Callers \cup {"none"}
+    /\ b.jvm \in [1..2 -> Callers \cup {"none"}]
+    /\ b.os \in Callers \cup {"none"}
     /\ b.newTree \in {"absent", "complete", "incomplete"}
-    /\ b.archiveHasLib \in BOOLEAN
-    /\ b.oldTree \in BOOLEAN
-    /\ b.oldRead \in OldSteps
-    /\ b.oldClaim \in BOOLEAN
-    /\ b.gcJudged \in BOOLEAN
+    /\ b.archiveHasLib \in [Callers -> BOOLEAN]
+    /\ b.overlappingLockAttempt \in BOOLEAN /\ b.selectedMissing \in BOOLEAN
+    /\ b.oldTree \in BOOLEAN /\ b.oldRead \in OldSteps /\ b.oldClaim \in BOOLEAN /\ b.gcJudged \in BOOLEAN
 
-\* python/runtime.clj:171-187: resolve, or lock and recheck.
+\* paths.clj:475-487. A JVM monitor surrounds the exclusive file lock.
+\* A same-JVM overlap is an error, not another successful OS lock.
 FastCheck(w) ==
     /\ b.pc[w] = "idle"
-    /\ b' = [b EXCEPT !.pc[w] = IF b.newTree = "complete" THEN "selected" ELSE "wait"]
-LockAndRecheck(w, free) ==
+    /\ b' = [b EXCEPT !.pc[w] = "wait"]
+TakeJvm(w, free) ==
     /\ b.pc[w] = "wait" /\ free
-    /\ b' = [b EXCEPT !.lock = IF b.newTree = "complete" THEN "none" ELSE w,
-                     !.pc[w] = IF b.newTree = "complete" THEN "selected" ELSE "download"]
+    /\ b' = [b EXCEPT !.jvm[Jvm(w)] = IF @ = "none" THEN w ELSE @, !.pc[w] = "osLock"]
+TakeStore(w, requireOS) ==
+    /\ b.pc[w] = "osLock"
+    /\ LET overlap == IF b.os = "none" THEN FALSE ELSE Jvm(b.os) = Jvm(w)
+       IN /\ (b.os = "none" \/ overlap \/ ~requireOS)
+          /\ b' = [b EXCEPT !.os = IF requireOS /\ ~overlap THEN w ELSE @,
+                          !.overlappingLockAttempt = @ \/ (requireOS /\ overlap),
+                          !.pc[w] = IF requireOS /\ overlap THEN "refused"
+                                     ELSE IF b.newTree = "complete" THEN "selected" ELSE "download"]
+ReleaseCold(w, phase) == [b EXCEPT !.pc[w] = phase,
+                           !.os = IF @ = w THEN "none" ELSE @,
+                           !.jvm[Jvm(w)] = IF @ = w THEN "none" ELSE @]
 
-\* python/runtime.clj:85-135,187-198: private download and unpack. Failure
-\* ends this call. In the model a retry is a different caller.
+\* python/runtime.clj:85-135,157-163. One private payload for each caller.
 Download(w) ==
     /\ b.pc[w] = "download"
     /\ b' = [b EXCEPT !.pc[w] = "stage"]
 Unpack(w, hasLib) ==
     /\ b.pc[w] = "stage"
-    /\ b' = [b EXCEPT !.pc[w] = "move", !.archiveHasLib = hasLib]
+    /\ b' = [b EXCEPT !.pc[w] = "move", !.archiveHasLib[w] = hasLib]
 InstallFails(w) ==
-    /\ b.lock = w /\ b.pc[w] \in {"download", "stage", "move"}
-    /\ b' = [b EXCEPT !.pc[w] = "refused", !.lock = "none"]
-
-\* python/runtime.clj:107-123,199-203: move or lose; the final file check
-\* decides. A successful untar need not contain the expected library file.
+    /\ b.pc[w] \in {"download", "stage", "move"}
+    /\ b' = ReleaseCold(w, "refused")
 Move(w) ==
     /\ b.pc[w] = "move"
     /\ b' = [b EXCEPT !.pc[w] = "check",
-                     !.newTree = IF b.newTree # "absent" THEN b.newTree
-                                 ELSE IF b.archiveHasLib THEN "complete" ELSE "incomplete"]
+                     !.newTree = IF @ # "absent" THEN @
+                                 ELSE IF b.archiveHasLib[w] THEN "complete" ELSE "incomplete"]
 MoveFails(w) ==
     /\ b.pc[w] = "move"
     /\ b' = [b EXCEPT !.pc[w] = "check"]
-OtherPublisher ==
-    /\ b.newTree = "absent"
-    /\ b' = [b EXCEPT !.newTree = "complete"]
+
+\* python/runtime.clj:164-166,177-180. Check at resolution and at claim.
+\* The first result can be correct even if an external writer removes the file
+\* before the second check. Modeled store GC cannot remove this pinned version.
 CheckFile(w, requireFile) ==
     /\ b.pc[w] = "check"
-    /\ b' = [b EXCEPT !.lock = "none",
-                     !.pc[w] = IF b.newTree = "complete" \/ ~requireFile
-                               THEN "selected" ELSE "refused"]
-ColdClaimAndReturn(w) ==
+    /\ b' = IF b.newTree = "complete" \/ ~requireFile
+            THEN [b EXCEPT !.pc[w] = "selected", !.selectedMissing = @ \/ b.newTree # "complete"]
+            ELSE ReleaseCold(w, "refused")
+LoseSelectedFile(w) ==
+    /\ b.pc[w] = "selected" /\ b.newTree = "complete"
+    /\ \A k \in Callers : b.pc[k] \notin {"claimed", "returned"}
+    /\ b' = [b EXCEPT !.newTree = "incomplete"]
+CheckBeforeClaim(w, requireFile, claimOK) ==
     /\ b.pc[w] = "selected"
-    /\ b' = [b EXCEPT !.pc[w] = "returned"]
+    /\ b' = IF (b.newTree = "complete" \/ ~requireFile) /\ claimOK
+            THEN [b EXCEPT !.pc[w] = "claimed"]
+            ELSE ReleaseCold(w, "refused")
+ColdClaimAndReturn(w) ==
+    /\ b.pc[w] = "claimed"
+    /\ b' = ReleaseCold(w, "returned")
 
-\* python/runtime.clj:73-77,152-173 and paths.clj:488-506.
-\* The old caller selects a path before it holds a claim. A failed claim
-\* does not stop the return of that path.
-OldResolve ==
-    /\ b.oldTree /\ b.oldRead = "idle"
+\* python/runtime.clj:169-181 and paths.clj:465-510. Hold the store lock
+\* from resolve through the file check and required process-lifetime claim.
+OldResolve(lockFree) ==
+    /\ b.oldTree /\ b.oldRead = "idle" /\ lockFree
     /\ b' = [b EXCEPT !.oldRead = "selected"]
-OldClaim(gotLock) ==
+OldClaim(gotClaim, requireClaim) ==
     /\ b.oldRead = "selected"
-    /\ b' = [b EXCEPT !.oldClaim = b.oldTree /\ gotLock, !.oldRead = "claim-done"]
-\* Returning `library` does not recheck the file. Observe availability here.
+    /\ b' = [b EXCEPT !.oldClaim = b.oldTree /\ gotClaim,
+                     !.oldRead = IF b.oldTree /\ (gotClaim \/ ~requireClaim)
+                                 THEN "claim-done" ELSE "refused"]
 OldReturn ==
     /\ b.oldRead = "claim-done"
     /\ b' = [b EXCEPT !.oldRead = IF b.oldTree THEN "returned" ELSE "missing"]
 
-\* foundation/housekeeping.clj:315-369,371-410,694-716.
-\* Old is not the other process's pin or latest version, and is old enough.
-\* The judgement and deletion share a JVM lock, not a cross-process lock.
-JudgeOld ==
-    /\ b.oldTree /\ ~b.oldClaim /\ ~b.gcJudged
+\* foundation/housekeeping.clj:403-411,695-711. Old is eligible by age and
+\* version. Judgment and delete hold the same OS store lock as resolution.
+JudgeOld(lockFree) ==
+    /\ b.oldTree /\ ~b.oldClaim /\ ~b.gcJudged /\ lockFree
     /\ b' = [b EXCEPT !.gcJudged = TRUE]
 DeleteOld ==
     /\ b.oldTree /\ b.gcJudged
-    /\ b' = [b EXCEPT !.oldTree = FALSE]
+    /\ b' = [b EXCEPT !.oldTree = FALSE, !.gcJudged = FALSE]
 
-ColdStep == OtherPublisher \/ \E w \in Callers :
-    FastCheck(w) \/ LockAndRecheck(w, b.lock = "none") \/ Download(w) \/ InstallFails(w)
-    \/ (\E hasLib \in BOOLEAN : Unpack(w, hasLib))
-    \/ Move(w) \/ MoveFails(w) \/ CheckFile(w, TRUE) \/ ColdClaimAndReturn(w)
-ColdNext == (ColdStep \/ UNCHANGED b) /\ UNCHANGED s
-BaselineNext == (ColdStep \/ OldResolve \/ JudgeOld \/ DeleteOld \/ OldReturn
-                 \/ (\E gotLock \in BOOLEAN : OldClaim(gotLock))
-                 \/ UNCHANGED b) /\ UNCHANGED s
+ColdStep(jvmGuard, osGuard, finalFile, claimFile) == \E w \in Callers :
+    FastCheck(w) \/ TakeJvm(w, ~jvmGuard \/ b.jvm[Jvm(w)] = "none") \/ TakeStore(w, osGuard)
+    \/ Download(w) \/ InstallFails(w) \/ (\E hasLib \in BOOLEAN : Unpack(w, hasLib))
+    \/ Move(w) \/ MoveFails(w) \/ CheckFile(w, finalFile) \/ LoseSelectedFile(w)
+    \/ (\E claimOK \in BOOLEAN : CheckBeforeClaim(w, claimFile, claimOK)) \/ ColdClaimAndReturn(w)
+BaselineStep(jvmGuard, osGuard, finalFile, claimFile) ==
+    (ColdStep(jvmGuard, osGuard, finalFile, claimFile) \/ OldResolve(~b.gcJudged)
+     \/ JudgeOld(b.oldRead # "selected") \/ DeleteOld \/ OldReturn
+     \/ (\E gotClaim \in BOOLEAN : OldClaim(gotClaim, TRUE)) \/ UNCHANGED b) /\ UNCHANGED s
+BaselineNext == BaselineStep(TRUE, TRUE, TRUE, TRUE)
 ReturnHasLibrary == b.oldRead # "missing"
 ColdReturnHasLibrary == (\E w \in Callers : b.pc[w] = "returned") => b.newTree = "complete"
 OldClaimKept == b.oldClaim => b.oldTree
 ClaimedReturnHasLibrary == b.oldClaim => b.oldRead # "missing"
 OneProvisioner == Cardinality({w \in Callers : b.pc[w] \in ProvisionSteps}) <= 1
+NoJvmOverlap == ~b.overlappingLockAttempt
+ResolvedColdFileExists == ~b.selectedMissing
+
+\* Current standalone provider. JailProvider.java:40-105,108-134,150-156.
+\* One staged candidate can have one bad field. Two callers exercise the
+\* synchronized loader and the cached singleton. Try a field after binding.
+ProviderPlatforms == {"darwin-arm64", "linux-x64", "windows-x64", "unsupported"}
+ProviderFaults == {"none", "libraryDigest", "helperDigest", "abi", "capsMissing",
+                   "platform", "profile", "fieldsList", "fieldType", "fieldBlank", "fieldDuplicate"}
+ProviderGates == ProviderFaults \ {"none"}
+ProviderBad(host, issue, gate) == issue = gate /\ (gate # "helperDigest" \/ host = "windows-x64")
+ProviderInit ==
+    /\ b = "unused"
+    /\ \E h \in ProviderPlatforms :
+          s = [host |-> h, loading |-> {}, bound |-> {}, result |-> {}, field |-> "none"]
+ProviderTypeOK ==
+    /\ s.host \in ProviderPlatforms
+    /\ s.loading \subseteq (Callers \X ProviderFaults)
+    /\ s.bound \subseteq (Callers \X ProviderFaults)
+    /\ s.result \subseteq Callers
+    /\ s.field \in {"none", "supported", "unsupported"}
+LoadCandidate(w, issue, supported, serialized, cached) ==
+    /\ w \notin s.result
+    /\ \A a \in s.loading : a[1] # w
+    /\ supported /\ serialized /\ cached
+    /\ s' = [s EXCEPT !.loading = @ \cup {<<w, issue>>}]
+ProviderCached(w) ==
+    /\ s.bound # {} /\ w \notin s.result
+    /\ \A a \in s.loading : a[1] # w
+    /\ s' = [s EXCEPT !.result = @ \cup {w}]
+FinishProvider(w, issue, skip) ==
+    /\ <<w, issue>> \in s.loading
+    /\ LET accepted == \A gate \in ProviderGates \ {skip} : ~ProviderBad(s.host, issue, gate)
+       IN s' = [s EXCEPT !.loading = @ \ {<<w, issue>>},
+                         !.bound = IF accepted THEN @ \cup {<<w, issue>>} ELSE @,
+                         !.result = @ \cup {w}]
+UseField(supported, requireSupported) ==
+    /\ s.bound # {} /\ s.field = "none" /\ (supported \/ ~requireSupported)
+    /\ s' = [s EXCEPT !.field = IF supported THEN "supported" ELSE "unsupported"]
+ProviderStep(skip) ==
+    (/\ UNCHANGED b
+     /\ \/ UNCHANGED s
+        \/ \E w \in {"a", "b"} : ProviderCached(w)
+              \/ (\E issue \in ProviderFaults :
+                      LoadCandidate(w, issue, s.host # "unsupported" \/ skip = "host",
+                                    s.loading = {} \/ skip = "monitor", s.bound = {} \/ skip = "singleton")
+                      \/ FinishProvider(w, issue, skip))
+        \/ \E supported \in BOOLEAN : UseField(supported, skip # "fieldRequired"))
+ProviderNext == ProviderStep("none")
+OneProviderLoader == Cardinality(s.loading) <= 1
+OneProviderBinding == Cardinality(s.bound) <= 1
+ProviderHostSupported == s.bound # {} => s.host # "unsupported"
+ProviderDigestsChecked == \A a \in s.bound :
+    /\ ~ProviderBad(s.host, a[2], "libraryDigest")
+    /\ ~ProviderBad(s.host, a[2], "helperDigest")
+ProviderAbiChecked == \A a \in s.bound : a[2] # "abi"
+ProviderCapsMatch == \A a \in s.bound : a[2] \notin {"capsMissing", "platform", "profile"}
+ProviderFieldsValid == \A a \in s.bound : a[2] \notin {"fieldsList", "fieldType", "fieldBlank", "fieldDuplicate"}
+ProviderFieldSupported == s.field # "unsupported"
 
 \* PROPOSAL: two digest identities and two host process incarnations.
 \* A profile is a contract, not an inference from exported symbols.

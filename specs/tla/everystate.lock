@@ -1,0 +1,5 @@
+# everystate Python wheel for bin/check-tla. Change all lines together.
+version 0.4.9
+macosx_11_0_arm64 https://github.com/Blockether/everystate/releases/download/python-v0.4.9/everystate-0.4.9-cp310-abi3-macosx_11_0_arm64.whl 1114f2ee19450358c1b013c499368a0ccba3b11c3c4d50a1c4552fe16b01ecab
+manylinux_2_35_x86_64 https://github.com/Blockether/everystate/releases/download/python-v0.4.9/everystate-0.4.9-cp310-abi3-manylinux_2_35_x86_64.whl 0d34f68412f5a0367f44fd0c41afeeac89bfe9dcd69ddcad51979fd811e55dc8
+manylinux_2_35_aarch64 https://github.com/Blockether/everystate/releases/download/python-v0.4.9/everystate-0.4.9-cp310-abi3-manylinux_2_35_aarch64.whl ab46b80c30c1140d6bc074fbba4b62736de3eea68b45ccfb1d60ad819fe4f897
