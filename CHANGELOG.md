@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.13] - 2026-12-02
+
+### Added
+
+- Babashka: when a Babashka worker does not answer or its control fails, Vis saves `hang.json` beside the worker log, as for a Python worker.
+
+### Changed
+
+- Jail: Vis polls an idle PTY less often.
+- Team: the Companion and the TUI show the row of the leader only when it has a note. The timeline keeps the lane of the leader.
+
 ## [v0.8.12] - 2026-12-02
 
 ### Fixed
