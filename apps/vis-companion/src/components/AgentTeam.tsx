@@ -3,7 +3,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useState,
   useId,
@@ -14,6 +13,7 @@ import { mergeAgents, type GatewayClient } from '../lib/gateway';
 import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '../lib/types';
 import { councilLine, councilMarkdown, leadLine } from '../lib/council-markdown';
 import { SessionEventsContext } from '../lib/session-events';
+import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
 export { axisMarks, formatAgentTime };
 import { Markdown } from './ChatContent';
@@ -211,7 +211,7 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
  * take them as its name.
  */
 export function TeamLine({ agents, clock, action, labelId }: { agents: readonly Subagent[]; clock?: TeamClock; action?: ReactNode; labelId?: string }) {
-  const now = useNow(clock?.busy_since !== undefined);
+  const now = useClock(clock?.busy_since !== undefined);
   const time = teamClockTime(clock, now);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-x-3 sm:min-h-5" data-team-line>
@@ -256,18 +256,6 @@ export function TimelineToggle({ isOn, onToggle }: { isOn: boolean; onToggle: ()
       <TimelineIcon className="size-3.5" />
     </button>
   );
-}
-
-// The clock of the rows and of the team time. It ticks once a second only while `ticking`.
-function useNow(ticking: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticking) return undefined;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
-  return now;
 }
 
 // A wide screen: the `sm` width of the theme. A row there shows the note of its agent beside its
@@ -847,7 +835,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const [isOpen, setOpen] = useState(false);
   const body = useId();
   const line = useId();
-  const now = useNow(agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null));
+  const now = useClock(agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null));
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
   const table = <AgentTable rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;

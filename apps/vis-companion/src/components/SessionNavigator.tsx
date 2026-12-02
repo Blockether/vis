@@ -4,7 +4,6 @@
  */
 import {
   forwardRef,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -16,6 +15,7 @@ import {
   type Ref,
 } from 'react';
 
+import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
 import { ChevronIcon, LoadingIcon, PlusIcon, ProjectsIcon, SearchIcon } from './icons';
@@ -732,13 +732,7 @@ export function MachineTab({
 }) {
   const hasUnread = !isDown && unread > 0;
   const isAgeShown = !isDown && !note && lastActivityAt != null;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!isAgeShown) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), MACHINE_AGE_TICK_MS);
-    return () => window.clearInterval(timer);
-  }, [isAgeShown, lastActivityAt]);
+  const now = useClock(isAgeShown, MACHINE_AGE_TICK_MS);
   const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
   return (
     <button

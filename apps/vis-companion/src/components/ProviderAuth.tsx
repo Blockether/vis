@@ -17,10 +17,10 @@ import {
   providerQuotaMark,
   limitLabel,
   limitValue,
-  useMinuteClock,
 } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
+import { useClock } from '../lib/clock';
 import {
   Banner,
   Button,
@@ -1491,7 +1491,8 @@ function ProviderThinkingMenu({
  */
 export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: string }) {
   const { providers, pending } = auth;
-  const now = useMinuteClock();
+  // Reset hints are coarse: render once a minute.
+  const now = useClock(true, 60_000);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [removing, setRemoving] = useState<string | null>(null);
   /** The provider whose model list is open, the rank it will tag, and where it hangs. */

@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useSessionActive } from '../lib/session-active';
+import { useClock } from '../lib/clock';
 import {
   BandLabel,
   Button,
@@ -429,18 +430,6 @@ function StatRow({ node }: { node: LiveStatNode }) {
       })}
     </dl>
   );
-}
-
-// The clock of a running timeline. It ticks once a second only while `ticking`.
-function useClock(ticking: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticking) return undefined;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [ticking]);
-  return now;
 }
 
 // The columns of a timeline: LABEL, the BAR on the shared scale, the DURATION and the

@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows, type HeldRow } from '../lib/background-rows';
+import { useClock } from '../lib/clock';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
 import type { LiveView } from '../lib/live-view';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
@@ -100,7 +101,6 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
 }) {
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
-  const [clock, setClock] = useState(() => Date.now());
   const [held, setHeld] = useState<readonly HeldRow[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [confirming, setConfirming] = useState(false);
@@ -110,6 +110,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
   const scrollFromBottom = useRef<number | null>(null);
   const currentId = selectedId ?? held[0]?.task.id;
   const isOpen = menu !== null;
+  const clock = useClock(isOpen);
   const running = isOpen ? held.flatMap(({ task, endedAt }) => endedAt === undefined ? [task] : []) : tasks;
   const canStopAll = running.length + agents.length > 0;
 
@@ -142,7 +143,6 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       const rows = holdRows([], tasks, openedAt);
       setHeld(rows);
       setSelectedId(rows[0]?.task.id);
-      setClock(openedAt);
       setMenu(at);
     }
     setConfirming(confirm);
@@ -162,12 +162,6 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
     [TOGGLE]: () => isOpen ? dismiss() : open(false),
     [STOP_ALL]: canStopAll ? () => open(true) : undefined,
   });
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) content.current?.focus({ preventScroll: true });

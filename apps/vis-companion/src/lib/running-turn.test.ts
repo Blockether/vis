@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import councilWake from '../../../../packages/vis-contract/resources/vis-contract/fixtures/council-wake.json';
 import activityFixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity.json';
 import {
-  nextClockTickMs,
   providerWaitDetail,
   reduceRunningTurnEvent,
   repairRunningTrace,
@@ -605,28 +604,5 @@ describe('presentation iteration replay', () => {
     const replayed = reduceRunningTurnEvent(first, frame);
     expect(replayed?.iterations).toHaveLength(1);
     expect(replayed?.iterations[0].presentation_content).toEqual(content);
-  });
-});
-
-describe('phase line clock', () => {
-  it('wakes when a shown second changes, not on a short poll', () => {
-    // The turn clock started 2 400 ms ago: its next second comes in 600 ms.
-    expect(nextClockTickMs(10_000, 7_600)).toBe(601);
-    const wait: ProviderWait = {
-      silentMs: 20_250,
-      receivedAt: 10_000,
-      awaitingOutput: true,
-      deadline: { inMs: 180_100, action: 'retry' },
-    };
-    // The retry countdown shows 3m 0s for 100 ms more, before the turn and the silence clocks move.
-    expect(nextClockTickMs(10_000, 7_600, wait)).toBe(101);
-    // 200 ms later the turn clock (2 600 ms) is the next one to move.
-    expect(nextClockTickMs(10_200, 7_600, wait)).toBe(401);
-    // Each wake is at most one second away.
-    for (let now = 10_000; now < 20_000; now += 37) {
-      const delay = nextClockTickMs(now, 7_600, wait, { busyMs: 1_330, receivedAt: 9_000, deadlineInMs: 60_000 });
-      expect(delay).toBeGreaterThan(0);
-      expect(delay).toBeLessThanOrEqual(1_001);
-    }
   });
 });

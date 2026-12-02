@@ -4,6 +4,7 @@ import type { SessionGoal } from '../lib/types';
 import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useDeskRail } from '../lib/fit-rows';
+import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
 import { markSessionId } from '../lib/session-id';
@@ -32,12 +33,7 @@ const GOAL_STATUS = Object.fromEntries(
 
 /** Active wall time includes tools; inactive goals keep their persisted duration. */
 function GoalTime({ goal }: { goal: SessionGoal }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (goal.status !== 'active') return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [goal.status]);
+  const now = useClock(goal.status === 'active');
   const elapsed =
     goal.time_used_ms + (goal.status === 'active' ? Math.max(0, now - goal.updated_at) : 0);
   const seconds = Math.floor(elapsed / 1_000);

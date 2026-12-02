@@ -23,7 +23,8 @@ import {
   providerStatusLine,
   useProviderFleet,
 } from '../components/ProviderAuth';
-import { providerQuotaMark, useMinuteClock } from '../components/provider-limits';
+import { providerQuotaMark } from '../components/provider-limits';
+import { useClock } from '../lib/clock';
 
 interface Props {
   client: GatewayClient;
@@ -90,7 +91,8 @@ export function ProviderRouterDialog({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [picking, setPicking] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const now = useMinuteClock();
+  // Reset hints are coarse: render once a minute.
+  const now = useClock(true, 60_000);
 
   const loadPref = useCallback(
     async (signal?: AbortSignal) => {

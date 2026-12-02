@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { GatewayConn } from '../lib/types';
+import { useClock } from '../lib/clock';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import { parsePairing, parsePairingUrl } from '../lib/pairing';
 import {
@@ -1169,15 +1170,8 @@ export function AddMachine({
   const [run, setRun] = useState<PairRun | null>(null);
   // The countdown's clock. A stated deadline that does not move is a label, not
   // a report, so this ticks only while a run is live and stops with it.
-  const [now, setNow] = useState(0);
+  const now = useClock(run !== null);
   const stopRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    if (!run) return undefined;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [run?.startedAt]);
 
   // Nothing may keep probing for a surface that is gone: leaving the dialog
   // mid-pair aborted nothing and the panel's timer went on ticking.

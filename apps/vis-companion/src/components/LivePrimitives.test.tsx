@@ -524,7 +524,7 @@ describe('a timeline and a line of separated items', () => {
   afterEach(() => vi.useRealTimers());
 
   it('runs a live lane to the clock each second and holds a receipt still', () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(start + 90_000);
     const mounted = render(<LiveViewPanel view={lanes()} />);
     const row = (label: string) => screen.getByText(label).closest('li')!;

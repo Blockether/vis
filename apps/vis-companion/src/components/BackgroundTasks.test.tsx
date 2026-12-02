@@ -78,6 +78,8 @@ it('prepends new Tasks newest first and holds ended rows at their first end time
 
 it('hides waited-for calls until they reach three seconds, including calls that end sooner', () => {
   vi.useFakeTimers();
+  // The shared clock moves on whole seconds: start on one, so the call shows 3s at three seconds.
+  vi.setSystemTime(Math.floor(Date.now() / 1_000) * 1_000);
   const quick = row('t1', 'ls', { detached: false });
   const long = row('t2', 'clojure -M:test', { detached: false });
   const { push, registry } = mount([quick, long]);

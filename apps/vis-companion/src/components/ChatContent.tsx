@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
+import { useClock } from '../lib/clock';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { measureClamped, useClampMotion } from '../lib/clamp-motion';
 import { councilRequestContent } from '../lib/council-request';
@@ -125,7 +126,6 @@ import type {
 import type { GatewayClient } from '../lib/gateway';
 import { hasAttachmentBytes } from '../lib/attachments';
 import {
-  nextClockTickMs,
   providerWaitDetail,
   pythonBusyDetail,
   waitClock,
@@ -4222,6 +4222,12 @@ function runningTurnPhase(turn: TranscriptTurn, agentName: string): string {
   return `${agentName} is working ${suffix}`;
 }
 
+/** The line under a ticking phase: the wait of the model, else the busy Python block. */
+function waitDetail(now: number, wait?: ProviderWait, busy?: PythonBusy): string | null {
+  if (wait) return providerWaitDetail(wait, now);
+  return busy ? pythonBusyDetail(busy, now) : null;
+}
+
 /**
  * The phase line under a turn that has not answered yet.
  *
@@ -4249,23 +4255,9 @@ function TurnPhaseLine({
   /** A final phase keeps the same slot but has no in-progress punctuation. */
   terminal?: boolean;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-
   const ticking = !still && !terminal;
-  // Render when a shown second changes. A 100 ms poll rendered this line ten times for
-  // each change of its text.
-  useEffect(() => {
-    if (!ticking || startedAt === undefined) return;
-    let timer = 0;
-    const schedule = () => {
-      timer = window.setTimeout(() => {
-        setNow(Date.now());
-        schedule();
-      }, nextClockTickMs(Date.now(), startedAt, wait, busy));
-    };
-    schedule();
-    return () => window.clearTimeout(timer);
-  }, [ticking, startedAt, wait, busy]);
+  // The shared clock renders this line once a second, together with the other clocks.
+  const now = useClock(ticking && startedAt !== undefined);
 
   // A phase with no start is a WAIT, not a run. The slot that says a finished turn
   // is being fetched used to print the whole turn's clock: "Loading latest
@@ -4291,7 +4283,7 @@ function TurnPhaseLine({
           className="mt-1 truncate whitespace-nowrap pl-[3ch] font-mono text-ui text-footer-muted"
           aria-hidden="true"
         >
-          {wait ? providerWaitDetail(wait, now) : busy ? pythonBusyDetail(busy, now) : null}
+          {waitDetail(now, wait, busy)}
         </div>
       ) : null}
       <span className="sr-only" role="status">

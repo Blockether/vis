@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
 
 /** `12m`, `3h`, `6d` — coarse on purpose: this is a hint, not a countdown. */
@@ -109,14 +108,4 @@ export function limitValue(row: ProviderLimitRow): string {
     return `${Math.round((row.used / row.limit) * 100)}% used`;
   }
   return quotaNote(row) ?? 'not reported';
-}
-
-/** A clock for reset hints. They are coarse, so it ticks once a minute. */
-export function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
 }
