@@ -82,10 +82,10 @@ export function agentLabel(agent: Subagent, agents: readonly Subagent[]): string
 
 /**
  * The status word of an agent, with the theme ink that agrees with it: `waiting`, `queued`,
- * `running`, `done`, `failed` or `blocked`. The views write the word in capitals.
+ * `running`, `done`, `failed`, `cancelled` or `blocked`. The views write the word in capitals.
  * `waiting` and `blocked` tasks did not start: a task in their `after` did not complete yet, or
- * never will. A failed verdict, a cancel and a
- * spent budget are all `failed`; the update of the row tells which. A question to its leader
+ * never will. A cancelled task is `cancelled`, in the warning ink. A failed verdict and a
+ * spent budget are both `failed`; the update of the row tells which. A question to its leader
  * is no status: the leader answers it, not a person.
  */
 export function agentStatus(agent: Subagent): { text: string; ink: string } {
@@ -101,6 +101,8 @@ export function agentStatus(agent: Subagent): { text: string; ink: string } {
     case 'completed':
       if (agent.outcome === 'failed') return { text: 'failed', ink: 'text-err-ink' };
       return { text: 'done', ink: 'text-ok-ink' };
+    case 'cancelled':
+      return { text: 'cancelled', ink: 'text-warn' };
     default:
       return { text: 'failed', ink: 'text-err-ink' };
   }
@@ -179,6 +181,7 @@ const STATUS_DOT: Record<string, string> = {
   running: 'bg-accent-ink',
   done: 'bg-ok-ink',
   failed: 'bg-err-ink',
+  cancelled: 'bg-warn',
   blocked: 'bg-err-ink',
 };
 
@@ -485,6 +488,7 @@ const BAR_INK: Record<string, string> = {
   running: 'bg-accent-ink',
   done: 'bg-ok-ink',
   failed: 'bg-err-ink',
+  cancelled: 'bg-warn',
 };
 
 // The status word of a row on a wide screen, in capitals and in its ink, such as DONE or FAILED.
@@ -498,10 +502,10 @@ const PHONE_ROW = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-base
 
 // The columns of a team on a wide screen: ROLE, TITLE, then the NOTE, or the time bar while the
 // timeline shows, then TIME and STATUS. A hairline stands after ROLE, TITLE, NOTE and TIME.
-// TIME fits `59m 59s`, or the leader time with its wait, and STATUS fits `running`, so a ticking time never moves a column. TITLE takes at most a third
+// TIME fits `59m 59s`, or the leader time with its wait, and STATUS fits `cancelled`, so a ticking time never moves a column. TITLE takes at most a third
 // of the row; a longer title wraps. A wide row carries the frame's own inset, so its hover fills
 // the frame and its text lines up with the team line.
-const WIDE_ROW = 'grid w-full min-w-0 grid-cols-[var(--role)_min(var(--title),32%)_minmax(0,1fr)_var(--time)_7ch] items-baseline gap-x-3 px-3';
+const WIDE_ROW = 'grid w-full min-w-0 grid-cols-[var(--role)_min(var(--title),32%)_minmax(0,1fr)_var(--time)_9ch] items-baseline gap-x-3 px-3';
 
 // The hairline after a cell: in the middle of the gap, through the row inset, so the rows join it.
 const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-edge';
@@ -527,7 +531,7 @@ function columnWidths(rows: readonly Subagent[], leader?: LeaderLane): CSSProper
 // STATUS. The legend under the chart gives each KEY its ROLE, TITLE and the NOTE of its row. A phone
 // keeps TIME at `59m 59s` so the bars keep their room; the legend gives the wait of the leader.
 const CHART_TIME = 'max-sm:[--time:7ch]';
-const CHART_ROW = `grid w-full min-w-0 grid-cols-[var(--key)_minmax(0,1fr)_var(--time)_7ch] items-baseline gap-x-3 px-3 ${CHART_TIME}`;
+const CHART_ROW = `grid w-full min-w-0 grid-cols-[var(--key)_minmax(0,1fr)_var(--time)_9ch] items-baseline gap-x-3 px-3 ${CHART_TIME}`;
 // A phone legend has one line for each lane and no note: the rows of the team show the notes.
 const LEGEND_ROW = 'grid w-full min-w-0 grid-cols-[var(--key)_var(--role)_minmax(0,1fr)] max-sm:py-0.5 sm:grid-cols-[var(--key)_var(--role)_min(var(--title),32%)_minmax(0,1fr)] items-baseline gap-x-3 px-3';
 const LEGEND_NOTE = 'min-w-0 max-sm:hidden';

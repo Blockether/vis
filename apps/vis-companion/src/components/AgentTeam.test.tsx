@@ -55,7 +55,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 
 describe('agent rows', () => {
   // A subagent asks only its leader. Its question or request is no status for a person.
-  // A passed verdict is done; a failed verdict, a cancel and a spent budget are failed.
+  // A passed verdict is done; a failed verdict and a spent budget are failed; a cancel is cancelled.
   // Council run dependencies: a task that waits for earlier tasks is waiting, not failed.
   it('reads every status as one word, and a question to the leader as running', () => {
     const words = [
@@ -66,8 +66,13 @@ describe('agent rows', () => {
     ].map((change) => agentStatus({ ...child, ...change } as Subagent).text);
     expect(words).toEqual([
       'queued', 'running', 'running', 'running', 'running', 'running', 'done',
-      'done', 'failed', 'failed', 'failed', 'failed', 'waiting', 'blocked',
+      'done', 'failed', 'failed', 'cancelled', 'failed', 'waiting', 'blocked',
     ]);
+  });
+
+  // A task that its leader cancelled did not fail: its word is CANCELLED, in the yellow warning ink.
+  it('shows a cancelled task as cancelled in the warning ink, not as failed', () => {
+    expect(agentStatus({ ...child, status: 'cancelled' } as Subagent)).toEqual({ text: 'cancelled', ink: 'text-warn' });
   });
 
   it('names an agent by its title, else by #N in the spawn order of its team', () => {

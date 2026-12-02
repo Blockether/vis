@@ -648,7 +648,7 @@
       (expect (str/includes? (nth lines 5) "All 120 tests pass"))
       (expect (str/includes? (nth lines 6) "FAILED"))
       ;; Without a result, the row text gives the end that `FAILED` hides.
-      (expect (re-find #"cancelled +FAILED" (nth lines 8)))
+      (expect (re-find #"cancelled +CANCELLED" (nth lines 8)))
       (expect (str/ends-with? (nth lines 9) "30s") "A resumed task counts from the resume")
       (expect (re-find #"out of budget +FAILED +30s$" (nth lines 9)))
       (expect (every? #(re-matches #"[\x20-\x7e]*" %) lines) "Rows hold no icons or marks")))
@@ -1029,3 +1029,11 @@
                                       "details (C-x b a)")
                        "A folded dock offers details"))
              (finally (team/toggle-dock! "leader"))))))
+
+(defdescribe
+  cancelled-row-test
+  ;; User report 2026-12-02: a task that its leader cancelled showed as FAILED in red.
+  (it "shows a cancelled task as CANCELLED in the warning ink"
+      (let [row (team/team-row 1 (agent-row 1 "cancelled" "finished_at" now-ms))]
+        (expect (= "CANCELLED" (:status row)))
+        (expect (= theme/warning-fg (#'team/tone-ink (:tone row)))))))

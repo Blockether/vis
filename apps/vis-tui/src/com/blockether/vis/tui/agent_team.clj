@@ -370,8 +370,9 @@
 
 (defn status-word
   "The status of `agent` in one word, in capitals: `WAITING`, `QUEUED`, `RUNNING`, `DONE`,
-   `FAILED` or `BLOCKED`. An agent that waits for the reply of its parent still runs. A failed
-   verdict, a cancel and a spent budget are all `FAILED`: the row text tells which. `WAITING` and
+   `FAILED`, `CANCELLED` or `BLOCKED`. An agent that waits for the reply of its parent still runs.
+   A cancelled task is `CANCELLED`. A failed verdict and a spent budget are both `FAILED`: the row
+   text tells which. `WAITING` and
    `BLOCKED` tasks did not start: a task in their after did not complete yet, or never will."
   [agent]
   (case (get agent "status")
@@ -390,7 +391,10 @@
     "completed"
     (if (= "failed" (get agent "outcome")) "FAILED" "DONE")
 
-    ("failed" "cancelled" "budget_limited")
+    "cancelled"
+    "CANCELLED"
+
+    ("failed" "budget_limited")
     "FAILED"
 
     (str/upper-case (str/replace (str (get agent "status")) "_" " "))))
@@ -432,6 +436,9 @@
 
     "RUNNING"
     :running
+
+    "CANCELLED"
+    :cancelled
 
     :muted))
 
@@ -791,7 +798,8 @@
     t/dialog-hint))
 
 (defn- tone-ink
-  "The ink of status tone `tone-key`. A running agent takes the warning ink, as in the Companion."
+  "The ink of status tone `tone-key`. A running or cancelled agent takes the warning ink, as in the
+   Companion."
   [tone-key]
   (case tone-key
     :ok
@@ -800,7 +808,7 @@
     :bad
     t/status-bad
 
-    :running
+    (:running :cancelled)
     t/warning-fg
 
     t/dialog-hint))
