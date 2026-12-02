@@ -1,18 +1,21 @@
 package com.blockether.vis.inference.vibevoice;
 
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
-import ai.djl.huggingface.tokenizers.jni.TokenizersLibrary;
+import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OnnxTensorLike;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
+import ai.onnxruntime.TensorInfo;
 import charred.CanonicalStrings;
 import charred.CharReader;
 import charred.JSONReader;
+import com.blockether.vis.inference.InferenceMetrics;
+import com.blockether.vis.inference.Tensors;
+import com.blockether.vis.inference.TokenIds;
 import java.io.File;
 import java.nio.file.Files;
-import java.util.Map;
+import java.util.Arrays;
 
 /** Tensor, tokenizer and model file operations shared by the speech models. */
 public final class VoiceRuntime {
@@ -42,20 +45,20 @@ public final class VoiceRuntime {
 
   /** Get token IDs without asking DJL to construct the character spans. */
   public static long[] tokenIds(HuggingFaceTokenizer tokenizer, String text) {
-    TokenizersLibrary library = TokenizersLibrary.LIB;
-    long encoding = library.encode(tokenizer.getHandle(), text, false);
-    try {
-      return library.getTokenIds(encoding);
-    } finally {
-      library.deleteEncoding(encoding);
-    }
+    return TokenIds.encode(tokenizer, text);
   }
 
-  /** Run a session with optional cancellation. The caller owns the result. */
-  public static OrtSession.Result run(OrtSession session,
-      Map<String, ? extends OnnxTensorLike> inputs, OrtSession.RunOptions options)
+  /** Decode IDs with the tokenizer's text cleanup rules. */
+  public static String text(HuggingFaceTokenizer tokenizer, long[] tokens) {
+    InferenceMetrics.tokenizerCall();
+    return tokenizer.decode(tokens, true);
+  }
+
+  static boolean hasOutput(OrtSession session, String name, OnnxJavaType type, long... shape)
       throws OrtException {
-    return options == null ? session.run(inputs) : session.run(inputs, options);
+    var info = session.getOutputInfo().get(name);
+    return info != null && info.getInfo() instanceof TensorInfo tensor && tensor.type == type
+        && Arrays.equals(tensor.getShape(), shape);
   }
 
   /** Get a borrowed output tensor. It stays valid until the result closes. */
@@ -65,7 +68,7 @@ public final class VoiceRuntime {
 
   /** Copy the values of a float output into a Java array. */
   public static float[] floats(OnnxTensor tensor) {
-    var buffer = tensor.getFloatBuffer();
+    var buffer = Tensors.readFloats(tensor);
     float[] data = new float[buffer.remaining()];
     buffer.get(data);
     return data;

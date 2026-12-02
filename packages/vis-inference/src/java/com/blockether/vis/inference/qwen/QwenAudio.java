@@ -37,7 +37,7 @@ public final class QwenAudio {
       }
       try (var input = Tensors.of(graphs.env, codes, 1, end - from, WIDTH);
            var result = graphs.decoder.run(Map.of("codes", input), options)) {
-        var audio = QwenGraphs.tensor(result, "audio").getFloatBuffer();
+        var audio = Tensors.readFloats(QwenGraphs.tensor(result, "audio"));
         int keep = Math.max(before, start);
         int skip = (keep - from) * FRAME_SAMPLES;
         int length = Math.min(audio.remaining() - skip, (end - keep) * FRAME_SAMPLES);
@@ -62,21 +62,26 @@ public final class QwenAudio {
       throws OrtException {
     int total = (int) Math.ceil(samples.length / (double) FRAME_SAMPLES);
     var frames = new long[total][];
+    if (total == 0) {
+      return frames;
+    }
     var window = Tensors.floats(ENCODE_WINDOW);
-    for (int first = 0; first < total; first += ENCODE_STRIDE) {
-      int start = first * FRAME_SAMPLES;
-      int length = Math.min(ENCODE_WINDOW, samples.length - start);
-      window.put(0, samples, start, length);
-      for (int i = length; i < ENCODE_WINDOW; i++) {
-        window.put(i, 0);
-      }
-      try (var input = Tensors.of(graphs.env, window, 1, 1, ENCODE_WINDOW);
-           var result = graphs.encoder.run(Map.of("audio", input), options)) {
-        var codes = ((OnnxTensor) result.get(0)).getLongBuffer();
-        int end = Math.min(total, first + ENCODE_STRIDE);
-        for (int i = first; i < end; i++) {
-          frames[i] = new long[WIDTH];
-          codes.get(frames[i]);
+    try (var input = Tensors.of(graphs.env, window, 1, 1, ENCODE_WINDOW)) {
+      var feeds = Map.of("audio", input);
+      for (int first = 0; first < total; first += ENCODE_STRIDE) {
+        int start = first * FRAME_SAMPLES;
+        int length = Math.min(ENCODE_WINDOW, samples.length - start);
+        window.put(0, samples, start, length);
+        for (int i = length; i < ENCODE_WINDOW; i++) {
+          window.put(i, 0);
+        }
+        try (var result = graphs.encoder.run(feeds, options)) {
+          var codes = Tensors.readLongs((OnnxTensor) result.get(0));
+          int end = Math.min(total, first + ENCODE_STRIDE);
+          for (int i = first; i < end; i++) {
+            frames[i] = new long[WIDTH];
+            codes.get(frames[i]);
+          }
         }
       }
     }

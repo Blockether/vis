@@ -1,7 +1,7 @@
 package com.blockether.vis.inference.decisions;
 
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
-import ai.djl.huggingface.tokenizers.jni.TokenizersLibrary;
+import com.blockether.vis.inference.TokenIds;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -11,13 +11,7 @@ public final class DecisionTokens {
 
   /** Return the token IDs and release the native encoding on exit. */
   public static long[] encode(HuggingFaceTokenizer tokenizer, String text) {
-    TokenizersLibrary library = TokenizersLibrary.LIB;
-    long encoding = library.encode(tokenizer.getHandle(), text, false);
-    try {
-      return library.getTokenIds(encoding);
-    } finally {
-      library.deleteEncoding(encoding);
-    }
+    return TokenIds.encode(tokenizer, text);
   }
 
   /** Reuse fragments within one request to a deterministic tokenizer. */

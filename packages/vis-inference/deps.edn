@@ -12,6 +12,6 @@
         com.cnuernber/charred {:mvn/version "1.042"}
         com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm {:mvn/version "v1.13.8"}
         com.microsoft.onnxruntime/onnxruntime {:mvn/version "1.30.0"}}
- :deps/prep-lib {:alias :build :ensure "target/prepared/c9d284a1c17ec9c9" :fn javac}
+ :deps/prep-lib {:alias :build :ensure "target/prepared/9fa89396a60d0817" :fn javac}
  :aliases {:build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.14"}}
                    :ns-default build}}}

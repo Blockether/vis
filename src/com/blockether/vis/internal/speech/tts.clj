@@ -583,26 +583,29 @@
   []
   (when-not (.tryAcquire ^java.util.concurrent.Semaphore live-permit)
     (throw (ex-info "Live synthesis is busy" {:type :speech-live/busy})))
-  (try (when-let [^OfflineTts model @live-model]
+  (try (when-let [{:keys [^OfflineTts model]} @live-model]
          (.release model)
          (reset! live-model nil))
        (finally (.release ^java.util.concurrent.Semaphore live-permit))))
 
+(defn- open-live-model!
+  []
+  (let [model (OfflineTts. (pocket-config (assets/install-dir (assets/entry pocket-asset-id))))]
+    (try (let [rate (long (.getSampleRate model))]
+           (when-not (= 24000 rate)
+             (throw (ex-info "Pocket sample rate does not match live PCM"
+                             {:type :speech-live/sample-rate})))
+           {:model model :sample-rate rate})
+         (catch Throwable error
+           (try (.release model) (catch Throwable close-error (.addSuppressed error close-error)))
+           (throw error)))))
+
 (defn- loaded-live!
-  ^OfflineTts []
+  []
   (when-not (live-ready?)
     (throw (ex-info "Local Pocket assets are missing" {:type :speech-live/unavailable})))
   (sherpa/ensure-native!)
-  (let [^OfflineTts model (or @live-model
-                              (let [m (OfflineTts. (pocket-config (assets/install-dir
-                                                                    (assets/entry
-                                                                      pocket-asset-id))))]
-                                (reset! live-model m)
-                                m))]
-    (when-not (= 24000 (.getSampleRate model))
-      (throw (ex-info "Pocket sample rate does not match live PCM"
-                      {:type :speech-live/sample-rate})))
-    model))
+  (or @live-model (reset! live-model (open-live-model!))))
 
 (defn prepare-live!
   "Load the installed Pocket model without speaking or downloading."
@@ -637,8 +640,7 @@
       (try (register-abort! abort!)
            (if (cancel?)
              {:state :aborted}
-             (let [^OfflineTts model (loaded-live!)
-                   rate (long (.getSampleRate model))
+             (let [{:keys [^OfflineTts model] rate :sample-rate} (loaded-live!)
                    voice (if voice-id
                            (let [catalogue (pocket-voice-catalogue)]
                              (or (named-voice catalogue voice-id)

@@ -29,7 +29,7 @@
             [com.blockether.vis.internal.speech.tts :as tts])
   (:import [ai.djl.huggingface.tokenizers HuggingFaceTokenizer]
            [ai.onnxruntime OrtEnvironment OrtSession OrtSession$RunOptions]
-           [com.blockether.vis.inference.vibevoice AsrModel AsrModel$ContextLimit AsrModel$Stream
+           [com.blockether.vis.inference.vibevoice AudioSamples AsrModel AsrModel$ContextLimit AsrModel$Stream
             Noise TtsModel VoicePrompts VoiceRuntime]
            [java.io File FileOutputStream]
            [java.lang AutoCloseable]
@@ -330,41 +330,7 @@
   "`samples` at `from` Hz as `to` Hz, with a Hann-windowed sinc of 16 zero
    crossings on each side. The cutoff follows the lower of the two rates."
   ^floats [^floats samples ^long from ^long to]
-  (if (= from to)
-    samples
-    (let [ratio
-          (/ (double to) (double from))
-
-          cutoff
-          (min 1.0 ratio)
-
-          width
-          (/ 16.0 cutoff)
-
-          n
-          (alength samples)
-
-          out
-          (float-array (long (Math/floor (* n ratio))))]
-
-      (dotimes [i (alength out)]
-        (let [t (/ (double i) ratio)
-              hi (min (dec n) (long (Math/floor (+ t width))))]
-
-          (loop [j (max 0 (long (Math/ceil (- t width))))
-                 acc 0.0]
-
-            (if (> j hi)
-              (aset out i (float acc))
-              (let [d (- (double j) t)
-                    x (* cutoff d)
-                    sinc (if (zero? x) 1.0 (/ (Math/sin (* Math/PI x)) (* Math/PI x)))
-                    w (+ 0.5 (* 0.5 (Math/cos (/ (* Math/PI d) width))))]
-
-                (recur (inc j) (+ acc (* (double (aget samples j)) cutoff sinc w))))))))
-      out)))
-
-;; Text to speech
+  (AudioSamples/resample samples from to))
 
 (defn tts-asset [] (assets/entry tts-asset-id))
 
@@ -652,7 +618,7 @@
 
 (defn- chunk-text
   [{:keys [meta ^HuggingFaceTokenizer tokenizer]} ^longs tokens]
-  (reduce #(str/replace %1 (str %2) "") (.decode tokenizer tokens true) (get meta "strip_tokens")))
+  (reduce #(str/replace %1 (str %2) "") (VoiceRuntime/text tokenizer tokens) (get meta "strip_tokens")))
 
 (defn- open-live-stream
   ^AsrModel$Stream [^AsrModel model ^OrtSession$RunOptions options]

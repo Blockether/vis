@@ -5,7 +5,8 @@
             [com.blockether.vis.internal.speech.engine :as engine]
             [com.blockether.vis.internal.speech.tts :as tts]
             [com.blockether.vis.internal.speech.vibevoice :as vibevoice])
-  (:import [java.util.concurrent Semaphore]
+  (:import [com.blockether.vis.inference.vibevoice AudioSamples]
+           [java.util.concurrent Semaphore]
            [java.util.concurrent.locks ReentrantLock]))
 
 (set! *warn-on-reflection* true)
@@ -169,9 +170,8 @@
         (when-not (and (= received sample-offset) (<= (+ (long received) n) (long limit)))
           (throw (ex-info "Invalid speech offset or sample limit"
                           {:type :speech-live/input-limit})))
-        (dotimes [i n]
-          (when-not (Float/isFinite (aget samples i))
-            (throw (ex-info "Non-finite speech sample" {:type :speech-live/invalid-sample}))))
+        (when-not (AudioSamples/allFinite samples)
+          (throw (ex-info "Non-finite speech sample" {:type :speech-live/invalid-sample})))
         (loop [offset 0]
           (when (< offset n)
             (let [{:keys [pending pending-count]} @state

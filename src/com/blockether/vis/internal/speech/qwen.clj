@@ -40,6 +40,7 @@
             [com.blockether.vis.internal.speech.vibevoice :as vv]
             [com.blockether.vis.internal.speech.voices :as voices])
   (:import [ai.onnxruntime OrtEnvironment]
+           [com.blockether.vis.inference TokenIds]
            [com.blockether.vis.inference.qwen QwenAudio QwenGenerator QwenGraphs QwenPrompt QwenSampling]
            [java.io File]
            [java.util.function IntConsumer]))
@@ -226,7 +227,7 @@
    its reference recording."
   ([bundle ids codec] (prefill-embeddings bundle ids codec nil))
   ([{:keys [graphs config]} ids codec {:keys [text-ids steps]}]
-   (QwenPrompt/prefill graphs (long-array ids) codec
+   (QwenPrompt/prefill graphs (if (sequential? ids) (long-array ids) ids) codec
                        (long-array [(get config "tts_bos_token_id") (get config "tts_eos_token_id")
                                     (get config "tts_pad_token_id")])
                        (long-array text-ids) steps vv/*run-options*)))
@@ -274,13 +275,14 @@
          :frames frames
          :steps (QwenPrompt/referenceSteps graphs frames vv/*run-options*)}))))
 
-(defn- chunk-prompt
-  "The text ids and the codec rows of one chunk. An imported `speaker`, if present,
-   replaces the row of the built-in speaker."
-  [{:keys [graphs config tokenizer]} voice speaker text]
+(defn- chunk-text
+  [text]
+  (str "<|im_start|>assistant\n" text "<|im_end|>\n<|im_start|>assistant\n"))
+
+(defn- chunk-codec
+  "The codec rows of one chunk. An imported speaker replaces the built-in speaker row."
+  [{:keys [graphs config]} voice speaker text]
   (let [talker (get config "talker_config")
-        ids (vv/token-ids tokenizer
-                         (str "<|im_start|>assistant\n" text "<|im_end|>\n<|im_start|>assistant\n"))
         language (language-id config voice text)
         tags (if language
                [(get talker "codec_think_id") (get talker "codec_think_bos_id") language
@@ -289,7 +291,7 @@
                 (get talker "codec_think_eos_id")])
         codes (into tags [(if speaker (get talker "codec_pad_id") (get-in talker ["spk_id" voice]))
                           (get talker "codec_pad_id") (get talker "codec_bos_id")])]
-    {:ids ids :codec (QwenPrompt/codec graphs (long-array codes) speaker (count tags) vv/*run-options*)}))
+    (QwenPrompt/codec graphs (long-array codes) speaker (count tags) vv/*run-options*)))
 
 (defn speak
   "Speak `text` in `voice` with the speaker bundle in `dir`. An imported voice uses
@@ -316,19 +318,23 @@
                  (let [part (min 0.95 (/ (double frames) (max 20.0 (double (count piece)))))]
                    (report {:phase :synthesizing
                             :progress (min 99 (long (/ (* 100.0 (+ i part)) (count pieces))))})))
-               parts (vec (map-indexed (fn [i piece]
-                                         (let [{:keys [ids codec]}
-                                               (chunk-prompt bundle voice (:speaker ref) piece)]
-                                           (decode-frames
-                                             bundle
-                                             (generate-frames
-                                               bundle
-                                               (prefill-embeddings bundle ids codec ref)
-                                               (frame-limit piece)
-                                               noise
-                                               #(progress i piece %))
-                                             (:frames ref))))
-                                       pieces))
+               speak-piece (fn [[i piece] ids]
+                             (let [codec (chunk-codec bundle voice (:speaker ref) piece)]
+                               (decode-frames
+                                 bundle
+                                 (generate-frames
+                                   bundle
+                                   (prefill-embeddings bundle ids codec ref)
+                                   (frame-limit piece)
+                                   noise
+                                   #(progress i piece %))
+                                 (:frames ref))))
+               parts (into []
+                           (comp (partition-all 8)
+                                 (mapcat (fn [group]
+                                           (let [prompts (into-array String (map (comp chunk-text second) group))]
+                                             (mapv speak-piece group (TokenIds/batch (:tokenizer bundle) prompts))))))
+                           (map-indexed vector pieces))
                joined (float-array (+ (reduce + 0 (map #(alength ^floats %) parts))
                                       (* (alength gap) (max 0 (dec (count parts))))))]
 

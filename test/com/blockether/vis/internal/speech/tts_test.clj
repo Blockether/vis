@@ -43,6 +43,19 @@
                    (expect (= [::tts/synthesis-start ::tts/synthesis-failed] (mapv :id signals)))
                    (expect (not (str/includes? (pr-str (map :data signals)) "private speech"))))))
 
+(defdescribe pocket-live-model-test
+             (it "keeps the verified sample rate with the open model"
+                 (let [opens (atom 0)
+                       cached (atom nil)
+                       bundle {:model (Object.) :sample-rate 24000}]
+                   (with-redefs [tts/live-ready? (constantly true)
+                                 sherpa/ensure-native! (constantly nil)
+                                 tts/live-model cached
+                                 tts/open-live-model! (fn [] (swap! opens inc) bundle)]
+                     (expect (= {:ready true} (tts/prepare-live!)))
+                     (expect (identical? bundle (#'tts/loaded-live!)))
+                     (expect (= 1 @opens))))))
+
 (defdescribe
   catalogue-test
   (it "ships the reference clips of Kyutai's voice catalogue, and resolves each to a file"

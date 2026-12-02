@@ -1,5 +1,6 @@
 package com.blockether.vis.inference.vibevoice;
 
+import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
@@ -7,8 +8,11 @@ import ai.onnxruntime.OrtSession;
 import com.blockether.vis.inference.Tensors;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** The shared VibeVoice TTS sessions. Generation state belongs to one request. */
@@ -25,11 +29,13 @@ public final class TtsModel {
   private final int speechWindow;
   private final int maxPositions;
   private final float guidance;
+  private final boolean pinLatent;
+  private final Set<String> positiveOutputs, diffusionOutputs;
 
   /** A shared model, with the dimensions and limits of its installed graphs. */
   public TtsModel(OrtEnvironment env, OrtSession base, OrtSession tts, OrtSession diffusion,
       OrtSession decoder, int baseLayers, int ttsLayers, int textWindow, int speechWindow,
-      int maxPositions, float guidance) {
+      int maxPositions, float guidance) throws OrtException {
     this.env = env;
     this.base = base;
     this.tts = tts;
@@ -41,27 +47,41 @@ public final class TtsModel {
     this.speechWindow = speechWindow;
     this.maxPositions = maxPositions;
     this.guidance = guidance;
+    positiveOutputs = VoiceRuntime.hasOutput(tts, "eos", OnnxJavaType.FLOAT, 1)
+        ? without(tts, "eos") : null;
+    pinLatent = VoiceRuntime.hasOutput(diffusion, "latent", OnnxJavaType.FLOAT, 1, LATENT_WIDTH);
+    diffusionOutputs = pinLatent ? without(diffusion, "latent") : diffusion.getOutputNames();
+  }
+
+  private static Set<String> without(OrtSession graph, String name) {
+    var names = new LinkedHashSet<>(graph.getOutputNames());
+    names.remove(name);
+    return Collections.unmodifiableSet(names);
   }
 
   /** Generate the mono samples for this text, voice, and seed. */
   public float[] speak(long[] ids, Map<String, OnnxTensor> voice, long seed, IntConsumer report,
       OrtSession.RunOptions options) throws OrtException {
     var frames = new ArrayList<float[]>();
-    try (var state = new Generation(voice, options);
-         var cfg = Tensors.of(env, new float[] {guidance}, 1);
-         var speechType = Tensors.of(env, new long[] {0}, 1, 1)) {
-      var noise = Noise.state(seed);
-      var eps = Tensors.floats(LATENT_WIDTH);
-      try (var epsTensor = Tensors.of(env, eps, 1, LATENT_WIDTH)) {
-        state.generate(ids, frames, noise, eps, epsTensor, cfg, speechType, report);
-      }
+    var noise = Noise.state(seed);
+    var eps = Tensors.floats(LATENT_WIDTH);
+    var eos = positiveOutputs == null ? null : Tensors.floats(1);
+    var latent = pinLatent ? Tensors.floats(LATENT_WIDTH) : null;
+    try (var cfg = Tensors.of(env, new float[] {guidance}, 1);
+         var speechType = Tensors.of(env, new long[] {0}, 1, 1);
+         var epsTensor = Tensors.of(env, eps, 1, LATENT_WIDTH);
+         var eosTensor = eos == null ? null : Tensors.of(env, eos, 1);
+         var latentTensor = latent == null ? null : Tensors.of(env, latent, 1, LATENT_WIDTH);
+         var state = new Generation(voice, options)) {
+      state.generate(ids, frames, noise, eps, epsTensor, cfg, speechType, eos, eosTensor,
+          latent, latentTensor, report);
     }
     var latents = Tensors.floats(Math.multiplyExact(frames.size(), LATENT_WIDTH));
     for (float[] frame : frames) {
       latents.put(frame);
     }
     try (var input = Tensors.of(env, latents, 1, frames.size(), LATENT_WIDTH);
-         var result = VoiceRuntime.run(decoder, Map.of("latents", input), options)) {
+         var result = Tensors.run(decoder, Map.of("latents", input), options)) {
       return VoiceRuntime.floats(VoiceRuntime.output(result, "audio"));
     }
   }
@@ -72,6 +92,7 @@ public final class TtsModel {
     private final Map<String, OnnxTensor> negativeInputs = new HashMap<>();
     private final Map<String, OnnxTensor> diffusionInputs = new HashMap<>();
     private final OrtSession.RunOptions options;
+    private Map<String, OnnxTensor> positivePinned;
     private OrtSession.Result baseState;
     private OrtSession.Result positiveState;
     private OrtSession.Result negativeState;
@@ -93,7 +114,7 @@ public final class TtsModel {
         }
         baseInputs.put("input_ids", input);
         var old = baseState;
-        baseState = VoiceRuntime.run(base, baseInputs, options);
+        baseState = Tensors.run(base, baseInputs, options);
         if (old != null) {
           old.close();
         }
@@ -110,18 +131,20 @@ public final class TtsModel {
     }
 
     private OrtSession.Result languageStep(Map<String, OnnxTensor> inputs,
-        OrtSession.Result previous, OnnxTensor hidden, OnnxTensor type) throws OrtException {
+        OrtSession.Result previous, OnnxTensor hidden, OnnxTensor type,
+        boolean positive) throws OrtException {
       if (previous != null) {
         ttsKv.feed(inputs, previous);
       }
       inputs.put("hidden_in", hidden);
       inputs.put("type_ids", type);
-      return VoiceRuntime.run(tts, inputs, options);
+      return positiveOutputs == null ? Tensors.run(tts, inputs, options)
+          : Tensors.run(tts, inputs, positiveOutputs, positive ? positivePinned : Map.of(), options);
     }
 
     private void positive(OnnxTensor hidden, OnnxTensor type) throws OrtException {
       var old = positiveState;
-      positiveState = languageStep(positiveInputs, old, hidden, type);
+      positiveState = languageStep(positiveInputs, old, hidden, type, true);
       if (old != null) {
         old.close();
       }
@@ -131,7 +154,7 @@ public final class TtsModel {
     private void acoustic(OnnxTensor embed, OnnxTensor type) throws OrtException {
       positive(embed, type);
       var old = negativeState;
-      negativeState = languageStep(negativeInputs, old, embed, type);
+      negativeState = languageStep(negativeInputs, old, embed, type, false);
       if (old != null) {
         old.close();
       }
@@ -139,11 +162,15 @@ public final class TtsModel {
     }
 
     void generate(long[] ids, ArrayList<float[]> out, long[] noise, FloatBuffer eps,
-        OnnxTensor epsTensor, OnnxTensor cfg, OnnxTensor speechType, IntConsumer report)
+        OnnxTensor epsTensor, OnnxTensor cfg, OnnxTensor speechType, FloatBuffer eos,
+        OnnxTensor eosTensor, FloatBuffer latent, OnnxTensor latentTensor, IntConsumer report)
         throws OrtException {
       int windows = Math.max(1, (int) Math.ceil((double) ids.length / textWindow));
       diffusionInputs.put("noise", epsTensor);
       diffusionInputs.put("cfg_scale", cfg);
+      positivePinned = eosTensor == null ? Map.of() : Map.of("eos", eosTensor);
+      var diffusionPinned = latentTensor == null ? Map.<String, OnnxTensor>of()
+          : Map.of("latent", latentTensor);
       int start = 0;
       for (int window = 0; ; window++) {
         int count = Math.min(textWindow, ids.length - start);
@@ -154,7 +181,8 @@ public final class TtsModel {
         report.accept((int) Math.min(99, (100L * (window + 1)) / windows));
         for (int k = 0; k < speechWindow; k++) {
           Noise.fill(noise, eps);
-          try (var result = VoiceRuntime.run(diffusion, diffusionInputs, options)) {
+          try (var result = Tensors.run(diffusion, diffusionInputs, diffusionOutputs,
+                   diffusionPinned, options)) {
             var embed = VoiceRuntime.output(result, "embed");
             int length = (int) VoiceRuntime.shape(embed)[1];
             if (length == 1) {
@@ -164,8 +192,16 @@ public final class TtsModel {
                 acoustic(embed, type);
               }
             }
-            out.add(VoiceRuntime.floats(VoiceRuntime.output(result, "latent")));
-            if (VoiceRuntime.output(positiveState, "eos").getFloatBuffer().get(0) > 0.5
+            if (latent == null) {
+              out.add(VoiceRuntime.floats(VoiceRuntime.output(result, "latent")));
+            } else {
+              var frame = new float[LATENT_WIDTH];
+              latent.get(0, frame);
+              out.add(frame);
+            }
+            float end = (eos == null
+                ? Tensors.readFloats(VoiceRuntime.output(positiveState, "eos")) : eos).get(0);
+            if (end > 0.5
                 || VoiceRuntime.shape(VoiceRuntime.output(positiveState, "present_key_0"))[2]
                     >= maxPositions) {
               return;

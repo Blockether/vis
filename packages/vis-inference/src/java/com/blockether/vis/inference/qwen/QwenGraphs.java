@@ -10,6 +10,7 @@ import ai.onnxruntime.OrtSession.SessionOptions;
 import charred.CharReader;
 import charred.JSONReader;
 import clojure.lang.IPersistentMap;
+import com.blockether.vis.inference.Tensors;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
 import java.nio.file.Files;
@@ -30,7 +31,7 @@ public final class QwenGraphs implements AutoCloseable {
     }
 
     Result run(Map<String, OnnxTensor> feeds, RunOptions options) throws OrtException {
-      return session.run(feeds, options);
+      return Tensors.run(session, feeds, options);
     }
 
     float[] read(OnnxTensor input, RunOptions options) throws OrtException {
@@ -123,7 +124,7 @@ public final class QwenGraphs implements AutoCloseable {
   }
 
   static float[] floats(Result result, int index) {
-    return floats(((OnnxTensor) result.get(index)).getFloatBuffer());
+    return floats(Tensors.readFloats((OnnxTensor) result.get(index)));
   }
 
   static float[] floats(FloatBuffer buffer) {

@@ -1,10 +1,10 @@
 package com.blockether.vis.inference.decisions;
 
-import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
+import com.blockether.vis.inference.InferenceMetrics;
 import com.blockether.vis.inference.Tensors;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
@@ -70,6 +70,7 @@ public final class DecisionRunner {
   }
 
   private static float[][] scores(OrtSession.Result outputs, String name) throws OrtException {
+    InferenceMetrics.outputRead();
     return (float[][]) outputs.get(name).orElseThrow().getValue();
   }
 
@@ -84,13 +85,12 @@ public final class DecisionRunner {
     try (OnnxTensor ids = Tensors.of(env, batch.ids, batch.inputShape);
          OnnxTensor attention = Tensors.of(env, batch.attention, batch.inputShape);
          OnnxTensor markers = Tensors.of(env, batch.markers, batch.markerShape);
-         OnnxTensor mask = OnnxTensor.createTensor(env,
-             markerMask(rows, Math.toIntExact(batch.markerShape[1])), batch.markerShape,
-             OnnxJavaType.BOOL);
+         OnnxTensor mask = Tensors.bools(env,
+             markerMask(rows, Math.toIntExact(batch.markerShape[1])), batch.markerShape);
          OnnxTensor types = Tensors.of(env, codes, rows.size());
-         OrtSession.Result outputs = session.run(Map.of("input_ids", ids,
+         OrtSession.Result outputs = Tensors.run(session, Map.of("input_ids", ids,
              "attention_mask", attention, "marker_pos", markers, "marker_mask", mask,
-             "qtype", types))) {
+             "qtype", types), null)) {
       return new Heads(scores(outputs, "logits"), scores(outputs, "act_logits"));
     }
   }
@@ -102,15 +102,15 @@ public final class DecisionRunner {
     try (OnnxTensor ids = Tensors.of(env, batch.ids, batch.inputShape);
          OnnxTensor attention = Tensors.of(env, batch.attention, batch.inputShape);
          OnnxTensor markers = Tensors.of(env, batch.markers, batch.markerShape);
-         OrtSession.Result outputs = session.run(Map.of("input_ids", ids,
-             "attention_mask", attention, "label_indices", markers))) {
+         OrtSession.Result outputs = Tensors.run(session, Map.of("input_ids", ids,
+             "attention_mask", attention, "label_indices", markers), null)) {
       return scores(outputs, "logits");
     }
   }
 
-  private static OnnxTensor tokens(OrtEnvironment env, List<? extends Number> values)
-      throws OrtException {
-    LongBuffer buffer = Tensors.longs(values.size());
+  private static OnnxTensor tokens(OrtEnvironment env, LongBuffer buffer,
+                                   List<? extends Number> values) throws OrtException {
+    buffer.clear().limit(values.size());
     put(buffer, values);
     return Tensors.of(env, buffer, 1, values.size());
   }
@@ -119,19 +119,35 @@ public final class DecisionRunner {
   public static float[][] causal(OrtEnvironment env, OrtSession session, List<Row> rows,
                                  boolean decision2) throws OrtException {
     float[][] result = new float[rows.size()][];
-    int i = 0;
+    if (rows.isEmpty()) {
+      return result;
+    }
+    int width = 0;
+    int markerWidth = 0;
     for (Row row : rows) {
-      try (OnnxTensor ids = tokens(env, row.ids)) {
-        if (decision2) {
-          try (OnnxTensor candidates = tokens(env, row.markers);
-               OnnxTensor query = Tensors.of(env, Tensors.longs(1).put(row.code), 1);
-               OrtSession.Result outputs = session.run(Map.of("input_ids", ids,
-                   "candidate_positions", candidates, "query_positions", query))) {
-            result[i++] = scores(outputs, "logits")[0];
-          }
-        } else {
-          try (OrtSession.Result outputs = session.run(Map.of("input_ids", ids))) {
-            result[i++] = scores(outputs, "logits")[0];
+      width = Math.max(width, row.ids.size());
+      if (decision2) {
+        markerWidth = Math.max(markerWidth, row.markers.size());
+      }
+    }
+    var prompt = Tensors.longs(width);
+    var markers = decision2 ? Tensors.longs(markerWidth) : null;
+    var code = decision2 ? Tensors.longs(1) : null;
+    int i = 0;
+    try (OnnxTensor query = decision2 ? Tensors.of(env, code, 1) : null) {
+      for (Row row : rows) {
+        try (OnnxTensor ids = tokens(env, prompt, row.ids)) {
+          if (decision2) {
+            code.put(0, row.code);
+            try (OnnxTensor candidates = tokens(env, markers, row.markers);
+                 OrtSession.Result outputs = Tensors.run(session, Map.of("input_ids", ids,
+                     "candidate_positions", candidates, "query_positions", query), null)) {
+              result[i++] = scores(outputs, "logits")[0];
+            }
+          } else {
+            try (OrtSession.Result outputs = Tensors.run(session, Map.of("input_ids", ids), null)) {
+              result[i++] = scores(outputs, "logits")[0];
+            }
           }
         }
       }

@@ -1,5 +1,6 @@
 package com.blockether.vis.inference.vibevoice;
 
+import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
@@ -8,8 +9,11 @@ import com.blockether.vis.inference.Tensors;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** The shared VibeVoice ASR sessions. Each request owns its decoder state. */
 public final class AsrModel {
@@ -17,6 +21,8 @@ public final class AsrModel {
   private final OrtSession encoder;
   private final OrtSession decoder;
   private final KvCache kv;
+  private final boolean pinToken;
+  private final Set<String> decoderOutputs;
   private final int heads;
   private final int headDim;
   private final int hidden;
@@ -31,11 +37,19 @@ public final class AsrModel {
   /** A shared model, with the dimensions and IDs of its installed graphs. */
   public AsrModel(OrtEnvironment env, OrtSession encoder, OrtSession decoder, int layers, int heads,
       int headDim, int hidden, int frames, int window, int maxChunkTokens, long speechStart,
-      long speechPad, long speechEnd, long chunkEnd, long eos, double noiseStd) {
+      long speechPad, long speechEnd, long chunkEnd, long eos, double noiseStd) throws OrtException {
     this.env = env;
     this.encoder = encoder;
     this.decoder = decoder;
     kv = new KvCache(layers);
+    pinToken = VoiceRuntime.hasOutput(decoder, "token", OnnxJavaType.INT64, 1);
+    var names = new LinkedHashSet<>(decoder.getOutputNames());
+    // The graph uses logits to select the token. Java does not need the logits.
+    names.remove("logits");
+    if (pinToken) {
+      names.remove("token");
+    }
+    decoderOutputs = Collections.unmodifiableSet(names);
     this.heads = heads;
     this.headDim = headDim;
     this.hidden = hidden;
@@ -87,6 +101,7 @@ public final class AsrModel {
     private final FloatBuffer eps = Tensors.floats(Math.multiplyExact(frames, 64));
     private final FloatBuffer scale = Tensors.floats(1);
     private final LongBuffer token = Tensors.longs(1);
+    private final LongBuffer prediction = pinToken ? Tensors.longs(1) : null;
     private final Map<String, OnnxTensor> decodeInputs = new HashMap<>();
     private Map<String, OnnxTensor> encodeInputs;
     private OnnxTensor emptyKv;
@@ -96,6 +111,8 @@ public final class AsrModel {
     private OnnxTensor scaleTensor;
     private OnnxTensor tokenTensor;
     private OnnxTensor speechTokens;
+    private OnnxTensor predictionTensor;
+    private Map<String, OnnxTensor> pinned;
     private OrtSession.Result result;
     private int positions;
 
@@ -113,6 +130,12 @@ public final class AsrModel {
       scaleTensor = Tensors.of(env, scale, 1);
       tokenTensor = Tensors.of(env, token, 1, 1);
       speechTokens = Tensors.of(env, speechIds, 1, speechIds.length);
+      if (pinToken) {
+        predictionTensor = Tensors.of(env, prediction, 1);
+        pinned = Map.of("token", predictionTensor);
+      } else {
+        pinned = Map.of();
+      }
       encodeInputs = Map.of("audio", audioTensor, "noise", epsTensor, "noise_scale", scaleTensor);
     }
 
@@ -123,7 +146,7 @@ public final class AsrModel {
       }
     }
 
-      /** Whether the request has evaluated its prompt. */
+    /** Whether the request has evaluated its prompt. */
     public boolean started() {
       return result != null;
     }
@@ -137,14 +160,15 @@ public final class AsrModel {
       }
       scale.put(0, (float) (noiseStd * Noise.gaussian(noise)));
       Noise.fill(noise, eps);
-      try (var encoded = VoiceRuntime.run(encoder, encodeInputs, options)) {
+      try (var encoded = Tensors.run(encoder, encodeInputs, options)) {
         decode(speechTokens, VoiceRuntime.output(encoded, "features"), speechIds.length);
       }
 
       long[] tokens = new long[maxChunkTokens];
       int count = 0;
       while (count < tokens.length) {
-        long value = VoiceRuntime.output(result, "token").getLongBuffer().get(0);
+        long value = (pinToken ? prediction
+            : Tensors.readLongs(VoiceRuntime.output(result, "token"))).get(0);
         if (value == chunkEnd || value == eos) {
           break;
         }
@@ -176,7 +200,7 @@ public final class AsrModel {
         kv.feed(decodeInputs, old);
       }
       // The input cache belongs to the old result until the new run returns.
-      result = VoiceRuntime.run(decoder, decodeInputs, options);
+      result = Tensors.run(decoder, decodeInputs, decoderOutputs, pinned, options);
       if (old != null) {
         old.close();
       }
@@ -189,7 +213,7 @@ public final class AsrModel {
         result.close();
         result = null;
       }
-      for (var input : new OnnxTensor[] {speechTokens, tokenTensor, scaleTensor, epsTensor,
+      for (var input : new OnnxTensor[] {predictionTensor, speechTokens, tokenTensor, scaleTensor, epsTensor,
           audioTensor, noSpeech, emptyKv}) {
         if (input != null && !input.isClosed()) {
           input.close();
