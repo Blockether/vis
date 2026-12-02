@@ -1184,6 +1184,72 @@
                         {:artifact artifact :platform platform})))
       jars)))
 
+(defn- tokenizer-platform-token
+  "The DJL tokenizers native directory token for the BUILD host."
+  []
+  (let [tok (native-platform-token)]
+    (case tok
+      "linux-x64" "linux-x86_64"
+      "win-x64" "win-x86_64"
+      tok)))
+
+(def ^:private stripped-jar-dir "target/native-stripped")
+
+(defn- host-jni-entry?
+  "True for a JNI library of platform `tok` that the image embeds: ONNX Runtime,
+   its Java JNI, DJL tokenizers (directory `tokenizer-tok`) and the macOS Sherpa
+   JNI. The dSYM data is excluded. The Linux Sherpa JNI stays as it is:
+   `sherpa.clj` checks its SHA-256 before it patches the ONNX Runtime symbol version."
+  [tok tokenizer-tok ^String entry]
+  (and (re-find #"\.(dylib|so)$" entry)
+       (not (str/includes? entry ".dSYM/"))
+       (or (str/starts-with? entry (str "ai/onnxruntime/native/" tok "/"))
+           (str/starts-with? entry (str "native/lib/" tokenizer-tok "/cpu/"))
+           (and (str/starts-with? tok "osx-")
+                (str/starts-with? entry (str "sherpa-onnx/native/" tok "/libsherpa-onnx-jni."))))))
+
+(defn- strip-library!
+  "Remove the local and debug symbols of one library. The exported symbols that
+   JNI, dlsym and the Linux ELF patch of `sherpa.clj` read stay. On macOS `strip`
+   writes a new ad-hoc signature; `codesign --verify` makes sure it is valid."
+  [^java.io.File f]
+  (let [mac? (str/includes? (str/lower-case (System/getProperty "os.name")) "mac")
+        exec! (fn [args]
+               (let [{:keys [exit err]} (b/process {:command-args args :out :capture :err :capture})]
+                 (when-not (zero? exit)
+                   (throw (ex-info "Could not strip a JNI library" {:args args :exit exit :err err})))))]
+    (exec! (if mac? ["strip" "-x" (.getPath f)] ["strip" "--strip-unneeded" (.getPath f)]))
+    (when mac? (exec! ["codesign" "--verify" "--strict" (.getPath f)]))))
+
+(defn- strip-native-jar
+  "A copy of `jar` with each host JNI library stripped, or `jar` itself when it
+   holds none. The image embeds these libraries as resources, so their symbols
+   only make the binary larger."
+  [^String jar]
+  (with-open [zip (java.util.zip.ZipFile. jar)]
+    (let [entries (enumeration-seq (.entries zip))
+          host? (partial host-jni-entry? (native-platform-token) (tokenizer-platform-token))]
+      (if-not (some #(host? (.getName ^java.util.zip.ZipEntry %)) entries)
+        jar
+        (let [out (io/file stripped-jar-dir (.getName (io/file jar)))]
+          (io/make-parents out)
+          (with-open [zout (java.util.zip.ZipOutputStream. (io/output-stream out))]
+            (doseq [^java.util.zip.ZipEntry e entries
+                    :let [name (.getName e)]]
+              (.putNextEntry zout (java.util.zip.ZipEntry. name))
+              (if (host? name)
+                ;; A new file for each library: macOS caches the signature of a
+                ;; file, so a rewritten file fails `codesign --verify`.
+                (let [tmp (io/file stripped-jar-dir (str (random-uuid) "-" (.getName (io/file name))))]
+                  (with-open [in (.getInputStream zip e)] (io/copy in tmp))
+                  (strip-library! tmp)
+                  (println "Stripped" name (.getSize e) "->" (.length tmp) "bytes")
+                  (io/copy tmp zout)
+                  (.delete tmp))
+                (with-open [in (.getInputStream zip e)] (io/copy in zout)))
+              (.closeEntry zout)))
+          (.getPath out))))))
+
 (defn- native-classpath
   "Classpath for the native build: the AOT classes dir FIRST (so compiled app +
    merged manifest win), then prepared git dependency roots, then dependency JARs.
@@ -1230,7 +1296,9 @@
             #"/org/clojure/tools\.deps/|/org/clojure/tools\.deps\.edn/|/tools\.deps\.maven-s3-transporter/|/com/cognitect/aws/|/org/apache/maven/"
             %)))]
 
+    (b/delete {:path stripped-jar-dir})
     (->> (concat git-roots jars (native-lib-jars basis) (sherpa-native-jars basis))
+         (map #(if (str/ends-with? % ".jar") (strip-native-jar %) %))
          (into [native-class-dir])
          distinct
          (str/join java.io.File/pathSeparator))))
@@ -1245,14 +1313,7 @@
         (native-platform-token)
 
         tokenizer-tok
-        (case tok
-          "linux-x64"
-          "linux-x86_64"
-
-          "win-x64"
-          "win-x86_64"
-
-          tok)
+        (tokenizer-platform-token)
 
         ;; ── Builder JVM heap ────────────────────────────────────────────────
         ;; WHO sizes the builder JVM is one env var, VIS_NATIVE_BUILDER_HEAP:

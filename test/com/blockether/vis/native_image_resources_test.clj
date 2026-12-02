@@ -5,17 +5,29 @@
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io PushbackReader]))
 
-(defn- native-image-flags
-  "The literal resource flags supplied to both native build entrypoints."
-  []
+(defn- build-form
+  "The top-level `defn-` form named `fn-name` in build.clj."
+  [fn-name]
   (with-open [reader (PushbackReader. (io/reader "build.clj"))]
     (loop []
 
       (let [form (read {:eof ::eof} reader)]
-        (cond (= ::eof form) (throw (ex-info "native-image-args is missing" {}))
-              (and (seq? form) (= 'defn- (first form)) (= 'native-image-args (second form)))
-              (filter string? (tree-seq coll? seq form))
+        (cond (= ::eof form) (throw (ex-info "build.clj function is missing" {:name fn-name}))
+              (and (seq? form) (= 'defn- (first form)) (= fn-name (second form))) form
               :else (recur))))))
+
+(defn- native-image-flags
+  "The literal resource flags supplied to both native build entrypoints."
+  []
+  (filter string? (tree-seq coll? seq (build-form 'native-image-args))))
+
+(defn- host-jni-entry
+  "build.clj `host-jni-entry?`, evaluated without the build classpath."
+  []
+  (binding [*ns* (create-ns 'native-image-resources-test.build)]
+    (refer-clojure)
+    (alias 'str 'clojure.string)
+    (eval (build-form 'host-jni-entry?))))
 
 (defdescribe
   native-image-resources-test
@@ -64,4 +76,15 @@
         (doseq [[token library] [["osx-x64" "libonnxruntime.dylib"] ["win-x64" "onnxruntime.dll"]]]
           (expect (not (re-matches sherpa-pattern (str "sherpa-onnx/native/" token "/" library)))))
         (expect (not (re-matches sherpa-pattern
-                                 "sherpa-onnx/native/osx-aarch64/libsherpa-onnx-jni.dylib")))))))
+                                 "sherpa-onnx/native/osx-aarch64/libsherpa-onnx-jni.dylib"))))))
+  (it
+    "strips the macOS Sherpa JNI but keeps the Linux one that sherpa.clj checks by SHA-256"
+    (let [host? @(host-jni-entry)]
+      (expect (host? "osx-aarch64" "osx-aarch64" "sherpa-onnx/native/osx-aarch64/libsherpa-onnx-jni.dylib"))
+      (doseq [tok ["linux-x64" "linux-aarch64"]]
+        (expect (not (host? tok tok (str "sherpa-onnx/native/" tok "/libsherpa-onnx-jni.so"))))
+        (expect (host? tok tok (str "ai/onnxruntime/native/" tok "/libonnxruntime.so"))))
+      (expect (host? "linux-x64" "linux-x86_64" "native/lib/linux-x86_64/cpu/libtokenizers.so"))
+      (expect (not (host? "osx-aarch64" "osx-aarch64"
+                          "ai/onnxruntime/native/osx-aarch64/libonnxruntime.dylib.dSYM/Contents/Resources/DWARF/libonnxruntime.dylib")))
+      (expect (not (host? "osx-aarch64" "osx-aarch64" "ai/onnxruntime/native/linux-x64/libonnxruntime.so"))))))
