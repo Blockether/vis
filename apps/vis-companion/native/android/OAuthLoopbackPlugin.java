@@ -49,6 +49,7 @@ public class OAuthLoopbackPlugin extends Plugin {
                                                                     if (pending == call)
                                                                         finish(url);
                                                                 }));
+                                OAuthReturnService.start(getContext());
                                 openBrowser();
                             } catch (Exception error) {
                                 if (pending == call) finish(null);
@@ -105,6 +106,7 @@ public class OAuthLoopbackPlugin extends Plugin {
         OAuthLoopback old = receiver;
         receiver = null;
         if (old != null) old.cancel();
+        OAuthReturnService.stop(getContext());
         if (url == null) {
             call.reject("Sign-in closed or expired.");
             return;

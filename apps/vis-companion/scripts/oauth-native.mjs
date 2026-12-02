@@ -22,7 +22,7 @@ export function prepareAndroidOAuth(root, appId) {
     );
   }
   for (const [directory, target, files] of [
-    ['android', main, ['OAuthLoopback.java', 'OAuthLoopbackPlugin.java']],
+    ['android', main, ['OAuthLoopback.java', 'OAuthLoopbackPlugin.java', 'OAuthReturnService.java']],
     ['android-test', join(app, 'test/java', ...packagePath), ['OAuthLoopbackTest.java']],
   ]) {
     mkdirSync(target, { recursive: true });
@@ -35,4 +35,16 @@ export function prepareAndroidOAuth(root, appId) {
       if (!existsSync(path) || readFileSync(path, 'utf8') !== source) writeFileSync(path, source);
     }
   }
+  // A short foreground service keeps Vis unfrozen while the browser shows the sign-in page.
+  const manifestPath = join(app, 'main/AndroidManifest.xml');
+  let manifest = readFileSync(manifestPath, 'utf8');
+  const permission = 'android.permission.FOREGROUND_SERVICE';
+  if (!manifest.includes(`android:name="${permission}"`))
+    manifest = manifest.replace('<application', `<uses-permission android:name="${permission}" />\n    <application`);
+  if (!manifest.includes('android:name=".OAuthReturnService"')) {
+    if (!manifest.includes('</application>')) throw new Error('Android manifest has no service seam');
+    manifest = manifest.replace('</application>', `    <service android:name=".OAuthReturnService" android:exported="false" android:foregroundServiceType="shortService" />
+    </application>`);
+  }
+  writeFileSync(manifestPath, manifest);
 }
