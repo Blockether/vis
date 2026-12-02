@@ -2834,38 +2834,11 @@
 
 ;; ── whole-session usage tally ────────────────────────────────────────────────
 ;;
-;; `session_turn_iteration.tool_calls` is written ONCE at INSERT and never
-;; UPDATEd, so ONE row's per-tool tally is a constant and can be cached for the
-;; process lifetime, keyed by row id.
-;;
-;; That matters because the usage rollup is fetched per session ROW EXPAND in
-;; the companion (`GET /v1/sessions/:sid/usage`), and it used to re-thaw the
-;; session's ENTIRE blob history every single time — measured at ~200 ms for a
-;; real 2 907-call session, paid again on every open, per client. With the
-;; cache a blob is thawed at most ONCE, a LIVE session pays only for the
-;; iterations added since the last read, and an unchanged session answers from
-;; the merged memo without touching a blob at all.
-
-(def ^:private ^java.util.concurrent.ConcurrentHashMap usage-tally-cache
-  "Iteration row id → that row's `{:tools {tool n} :folds n}` tally. Counts only —
-   no forms, no results — so a row costs a few tens of bytes."
-  (java.util.concurrent.ConcurrentHashMap.))
-
-(def ^:private usage-tally-cache-max
-  "Row ceiling. On overflow the whole cache is dropped: a rebuild costs one
-   decode pass, never correctness."
-  20000)
-
-(def ^:private ^java.util.concurrent.ConcurrentHashMap usage-rollup-cache
-  "Session ref → `{:fingerprint [row-count id-digest] :tally {…}}`, the
-   MERGED tally, so re-reading an unchanged session skips even the per-row
-   merge. The fingerprint moves whenever an iteration row is added (new id) or
-   removed (new count), which is exactly when the rollup can differ."
-  (java.util.concurrent.ConcurrentHashMap.))
-
-(def ^:private usage-rollup-cache-max
-  "Session ceiling; dropped wholesale on overflow like the row cache."
-  512)
+;; TOOL and FOLD counts come from the Nippy `tool_calls` BLOB. The writer stores
+;; them in `tool_call_count`, `tool_failure_count` and `fold_count` with the BLOB,
+;; so a usage read is one SUM. A row from an earlier Vis has NULL counts: the
+;; reader thaws its BLOB one time and writes the counts back. The counts are
+;; derived data, so a lost or skipped write-back only costs a thaw again.
 
 (def ^:private empty-tally {:tools {} :folds 0 :failures 0})
 
@@ -2895,61 +2868,87 @@
           empty-tally
           forms))
 
-(defn- merge-tally
-  "Sum two usage tallies."
-  [a b]
-  {:tools (merge-with + (:tools a) (:tools b))
-   :folds (+ (long (or (:folds a) 0)) (long (or (:folds b) 0)))
-   :failures (+ (long (or (:failures a) 0)) (long (or (:failures b) 0)))})
+(defn- tally-columns
+  "The count columns of an iteration row with `forms`."
+  [forms]
+  (let [tally (forms-tally forms)]
+    {:tool_call_count (long (reduce + 0 (vals (:tools tally))))
+     :tool_failure_count (long (:failures tally))
+     :fold_count (long (:folds tally))}))
+
+(defn- write-back-tally-columns!
+  "Store counts of rows that had none. Best effort: a read-only or busy store keeps NULL."
+  [db-info rows]
+  (when (seq rows)
+    (try (run-statement!
+           db-info
+           #(jdbc/with-transaction [tx (ds db-info)]
+              (jdbc/execute-batch!
+                tx
+                (str "UPDATE session_turn_iteration SET tool_call_count = ?, "
+                     "tool_failure_count = ?, fold_count = ? WHERE id = ? AND fold_count IS NULL")
+                (mapv (fn [{:keys [id tool_call_count tool_failure_count fold_count]}]
+                        [tool_call_count tool_failure_count fold_count id])
+                      rows)
+                {})))
+         (catch Throwable _ nil))))
 
 (defn- usage-tally
-  "Merged `{:tools {tool n} :folds n}` tally over the iteration rows `row-ids`
-   of session `sref`, computed at most ONCE per row per process.
+  "`{:calls n :failures n :folds n}` over the iteration rows of the scope `join`/`where`.
+   Sums the stored counts. Thaws only rows with NULL counts, in chunks of 200, and
+   writes their counts back."
+  [db-info join where]
+  (let [scope
+        {:from [[:session_turn_iteration :qti]]
+         :join (into [[:session_turn_state :sts] [:= :sts.id :qti.session_turn_state_id]] join)}
 
-   Three tiers, cheapest first: an unchanged session returns its memoised merge;
-   a session whose rows are all tallied re-merges cached per-row counts without
-   touching SQLite; only genuinely new rows are fetched — in bounded chunks, ids
-   first — and Nippy-thawed."
-  [db-info sref row-ids]
-  (let [;; Row ids are opaque STRINGS, so the fingerprint is row count plus an
-        ;; order-independent digest of the ids: it moves the moment a row is
-        ;; added or removed, and never depends on SQLite's row order.
-        fingerprint
-        [(count row-ids)
-         (reduce (fn [acc id]
-                   (unchecked-add (long acc) (long (hash id))))
-                 0
-                 row-ids)]
+        ;; ONE statement, so the sums and the NULL rows come from one snapshot. With
+        ;; two, a concurrent write-back between them hid a row from both.
+        stored
+        (query-one! db-info
+                    (assoc scope
+                      :select [[[:sum [:case [:<> :qti.fold_count nil] :qti.tool_call_count]] :calls]
+                               [[:sum [:case [:<> :qti.fold_count nil] :qti.tool_failure_count]]
+                                :failures] [[:sum :qti.fold_count] :folds]
+                               [[:group_concat
+                                 [:case [:and [:= :qti.fold_count nil] [:<> :qti.tool_calls nil]]
+                                  :qti.id]] :missing]]
+                      :where where))
 
-        memo
-        (.get usage-rollup-cache sref)]
+        missing
+        (if-let [ids (:missing stored)] (str/split ids #",") [])
 
-    (if (= fingerprint (:fingerprint memo))
-      (:tally memo)
-      (let [missing (into [] (remove #(.containsKey usage-tally-cache %)) row-ids)]
-        (when (seq missing)
-          (when (> (.size usage-tally-cache) (long usage-tally-cache-max))
-            (.clear usage-tally-cache))
-          (doseq [chunk (partition-all 200 missing)]
-            (doseq [row (query! db-info
-                                {:select [:qti.id :qti.tool_calls]
-                                 :from [[:session_turn_iteration :qti]]
-                                 :where [:and [:in :qti.id (vec chunk)]
-                                         [:<> :qti.tool_calls nil]]})]
-              (.put usage-tally-cache (:id row) (forms-tally (<-blob (:tool_calls row)))))
-            ;; A row that vanished between the id query and this one tallies
-            ;; empty — never re-queried, never a miss loop.
-            (doseq [rid chunk]
-              (when-not (.containsKey usage-tally-cache rid)
-                (.put usage-tally-cache rid empty-tally)))))
-        (let [tally (reduce (fn [acc rid]
-                              (merge-tally acc (or (.get usage-tally-cache rid) empty-tally)))
-                            empty-tally
-                            row-ids)]
-          (when (> (.size usage-rollup-cache) (long usage-rollup-cache-max))
-            (.clear usage-rollup-cache))
-          (.put usage-rollup-cache sref {:fingerprint fingerprint :tally tally})
-          tally)))))
+        counted
+        (into []
+              (mapcat (fn [chunk]
+                        (map (fn [row]
+                               (assoc (tally-columns (<-blob (:tool_calls row))) :id (:id row)))
+                             (query! db-info
+                                     {:select [:qti.id :qti.tool_calls]
+                                      :from [[:session_turn_iteration :qti]]
+                                      :where [:in :qti.id (vec chunk)]}))))
+              (partition-all 200 missing))]
+
+    (write-back-tally-columns! db-info counted)
+    (reduce (fn [acc row]
+              (-> acc
+                  (update :calls + (:tool_call_count row))
+                  (update :failures + (:tool_failure_count row))
+                  (update :folds + (:fold_count row))))
+            {:calls (long (or (:calls stored) 0))
+             :failures (long (or (:failures stored) 0))
+             :folds (long (or (:folds stored) 0))}
+            counted)))
+
+(defn db-session-fold-count
+  "Successful fold operations in the current chain of session `session-id`.
+   The same count as `:fold-count` of [[db-session-usage-stats]], without the
+   rest of the report."
+  [db-info session-id]
+  (if (and (ds db-info) session-id)
+    (let [[_ join where] (session-usage-scope (->ref session-id))]
+      (:folds (usage-tally db-info join where)))
+    0))
 
 (defn- session-request-health
   [db-info join where]
@@ -3025,14 +3024,11 @@
    two different populations. Turn COUNT and wall-clock duration stay on the turn
    states, the only rows that know them.
 
-   TOOL and FOLD counts live inside each iteration's Nippy `tool_calls` BLOB:
+   TOOL and FOLD counts come from each iteration's Nippy `tool_calls` BLOB:
    tools are keyed by `:vis/tool-name`; `:vis/fold-count` records successful fold
-   operations independently of stdout. `usage-tally` thaws any one
-   row's blob at most ONCE per process and memoises the merged result per
-   session — a re-read costs two skinny id-only queries, a repeat read of an
-   unchanged session costs nothing beyond them, and a live session pays only for
-   the iterations added since the last read. It is still an ON-DEMAND
-   single-session read and never part of `list-sessions`.
+   operations independently of stdout. The writer stores them in count columns,
+   so `usage-tally` sums them and thaws only rows from an earlier Vis. It is still
+   an ON-DEMAND single-session read and never part of `list-sessions`.
 
    Only the TOTALS survive the blob pass: per-tool and per-error rankings had no
    reader left on any channel, so they are not computed."
@@ -3101,22 +3097,9 @@
                            :order-by [[:ts.created_at :desc]]
                            :limit 1})
 
-              ;; Ids first, blobs in chunks: an oversized session never pulls its
-              ;; whole tool-call history across the JDBC boundary at once.
-              iter-ids
-              (mapv :id
-                    (query! db-info
-                            {:select [:qti.id]
-                             :from [[:session_turn_iteration :qti]]
-                             :join (into [[:session_turn_state :sts]
-                                          [:= :sts.id :qti.session_turn_state_id]]
-                                         join)
-                             :where (conj where [:<> :qti.tool_calls nil])}))
-
-              ;; ONE Nippy thaw per iteration row, ONCE per process (see
-              ;; `usage-tally`).
+              ;; Stored counts; only rows from an earlier Vis thaw a BLOB.
               counts
-              (usage-tally db-info soul-id-s iter-ids)
+              (usage-tally db-info join where)
 
               health
               (session-request-health db-info join where)
@@ -3141,8 +3124,8 @@
                    :output-tokens (long (or (:output_tokens calls) 0))
                    :output-reasoning-tokens (long (or (:output_reasoning_tokens calls) 0))
                    :cost-usd (double (or (:cost_usd calls) 0))
-                   :tool-call-count (long (reduce + 0 (vals (:tools counts))))
-                   :tool-failure-count (long (or (:failures counts) 0))
+                   :tool-call-count (long (:calls counts))
+                   :tool-failure-count (long (:failures counts))
                    :fold-count folds}
             health
             (assoc :health health)
@@ -5473,7 +5456,11 @@
                      forms))
 
         code-out
-        (if preflight-only? "" (str code))]
+        (if preflight-only? "" (str code))
+
+        ;; The counts come from the same vector as the BLOB.
+        stored-forms
+        (freeze-safe (mapv form-with-activity-reference (forms-without-code-source forms code-out)))]
 
     (cond-> {:code code-out}
       (some? (:presentation-content opts))
@@ -5487,9 +5474,10 @@
         (->blob (select-keys (:presentation-repair opts) [:api-usage :duration-ms])))
 
       (seq forms)
-      (assoc :tool_calls
-        (->blob (freeze-safe (mapv form-with-activity-reference
-                                   (forms-without-code-source forms code-out)))))
+      (assoc :tool_calls (->blob stored-forms))
+
+      true
+      (merge (tally-columns stored-forms))
 
       (some? duration-ms)
       (assoc :eval_duration_ms (long duration-ms))

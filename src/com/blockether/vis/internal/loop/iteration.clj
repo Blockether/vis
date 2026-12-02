@@ -2569,9 +2569,7 @@
           (when-let [sid (:session-id environment)]
             (swap! ctx-atom assoc
               "engine_fold_count"
-              (long (or (:fold-count (persistance/db-session-usage-stats (:db-info environment)
-                                                                         sid))
-                        0))))
+              (long (persistance/db-session-fold-count (:db-info environment) sid))))
           (if-let [measured (ctx-engine/utilization (:last-request-tokens previous-usage)
                                                     initial-context-limit
                                                     0

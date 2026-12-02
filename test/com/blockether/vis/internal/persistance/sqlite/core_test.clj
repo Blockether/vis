@@ -6260,18 +6260,13 @@
 
 (defdescribe
   usage-tool-rollup-is-decoded-once-test
-  "The TOOL half of the rollup has no column — it lives inside each
-   iteration's Nippy `tool_calls` BLOB — and the companion refetches
-   `/v1/sessions/:sid/usage` on every session-row expand. Re-thawing the whole
-   history each time cost ~200 ms on a 2 900-call session, per open, per client.
-
-   A row's blob is written ONCE at INSERT and never UPDATEd, so its tally is
-   immutable: it is cached by row id and the merge is memoised per session. This
-   pins the contract that makes that safe — a repeat read decodes NOTHING, a
-   grown session decodes ONLY the iterations added since, and the numbers are
-   identical either way."
+  "Tool and fold counts come from each iteration's Nippy `tool_calls` BLOB. A turn
+   start and every companion session-row expand read them, and a thaw of the whole
+   history cost ~200 ms on a 2 900-call session. The writer stores the counts in
+   columns. A row from an earlier Vis has NULL counts: one read thaws it, writes the
+   counts back, and no later read thaws it again."
   (it
-    "decodes each iteration once, then only the new ones"
+    "sums stored counts and thaws a row without counts only one time"
     (let [s
           (h/store)
 
@@ -6291,50 +6286,107 @@
           orig
           @tally-var
 
-          stats
-          (fn []
+          counted
+          (fn [read]
             (with-redefs-fn {tally-var (fn [forms]
                                          (swap! decodes inc)
                                          (orig forms))}
-              (fn []
-                (persistance/db-session-usage-stats s (str sid)))))]
+              read))
 
-      (h/store-iteration! s
-                          {:session-turn-id tid
-                           :status :done
-                           :idx 0
-                           :code "cat"
-                           :forms [{:vis/tool-name "cat" :stdout "1\n"}
-                                   {:vis/tool-name "patch" :error {:message "boom"}}]})
+          stats
+          #(counted (fn [] (persistance/db-session-usage-stats s (str sid))))
+
+          folds
+          #(counted (fn [] (persistance/db-session-fold-count s (str sid))))
+
+          old-id
+          (h/store-iteration! s
+                              {:session-turn-id tid
+                               :status :done
+                               :idx 0
+                               :code "cat"
+                               :forms [{:vis/tool-name "cat" :stdout "1\n"}
+                                       {:vis/tool-name "patch" :error {:message "boom"}}
+                                       {:vis/tool-name "fold" :vis/fold-count 2}]})]
+
       (h/store-iteration! s
                           {:session-turn-id tid
                            :status :done
                            :idx 1
                            :code "cat"
                            :forms [{:vis/tool-name "cat" :success? false}
-                                   {:vis/tool-name "ls" :stdout "listed\n"}]})
+                                   {:vis/tool-name "ls" :stdout "listed\n"}
+                                   {:vis/tool-name "fold" :vis/fold-count 1}]})
       (let [u (stats)]
-        (expect (= 4 (:tool-call-count u)))
+        (expect (= 6 (:tool-call-count u)))
         ;; User report: a session export showed no tool failures. An error and an
         ;; unsuccessful result are failures; a call that printed output is not.
         (expect (= 2 (:tool-failure-count u)))
-        (expect (= 2 @decodes))
-        ;; Same session, nothing written in between: the answer is identical
-        ;; and not one blob is thawed again.
-        (expect (= u (stats)))
-        (expect (= 2 @decodes)))
-      ;; A live session grows: only the NEW row is decoded, and it lands in
-      ;; the rollup.
-      (h/store-iteration! s
-                          {:session-turn-id tid
-                           :status :done
-                           :idx 2
-                           :code "shell"
-                           :forms [{:vis/tool-name "shell" :stdout "ok\n"}]})
+        (expect (= 3 (:fold-count u)))
+        (expect (= 3 (folds)))
+        (expect (= 0 @decodes)))
+      ;; A row that an earlier Vis wrote has no counts.
+      (raw-query s
+                 {:update :session_turn_iteration
+                  :set {:tool_call_count nil :tool_failure_count nil :fold_count nil}
+                  :where [:= :id (str old-id)]})
       (let [u (stats)]
-        (expect (= 5 (:tool-call-count u)))
-        (expect (= 2 (:tool-failure-count u)))
-        (expect (= 3 @decodes))))))
+        (expect (= [6 2 3] [(:tool-call-count u) (:tool-failure-count u) (:fold-count u)]))
+        (expect (= 1 @decodes))
+        (expect (= u (stats)))
+        (expect (= 3 (folds)))
+        (expect (= 1 @decodes)))
+      (expect (= [{:tool_call_count 3 :tool_failure_count 1 :fold_count 2}]
+                 (raw-query s
+                            {:select [:tool_call_count :tool_failure_count :fold_count]
+                             :from [:session_turn_iteration]
+                             :where [:= :id (str old-id)]})))))
+  (it
+    "counts a row that another reader fills while this read runs"
+    (let [s
+          (h/store)
+
+          sid
+          (h/store-session! s {:channel :api :title "race"})
+
+          tid
+          (persistance/db-store-session-turn! s {:parent-session-id (str sid) :user-request "one"})
+
+          id
+          (h/store-iteration! s
+                              {:session-turn-id tid
+                               :status :done
+                               :code "fold"
+                               :forms [{:vis/tool-name "fold" :vis/fold-count 5}]})
+
+          query-var
+          (resolve 'com.blockether.vis.internal.persistance.sqlite.core/query!)
+
+          query
+          @query-var
+
+          filled?
+          (atom false)]
+
+      (raw-query s
+                 {:update :session_turn_iteration
+                  :set {:tool_call_count nil :tool_failure_count nil :fold_count nil}
+                  :where [:= :id (str id)]})
+      (expect (= 5
+                 (with-redefs-fn {query-var (fn [db q]
+                                              (let [rows (query db q)]
+                                                ;; The other reader writes the counts back
+                                                ;; after the first statement of this read.
+                                                (when (compare-and-set! filled? false true)
+                                                  (raw-query s
+                                                             {:update :session_turn_iteration
+                                                              :set {:tool_call_count 1
+                                                                    :tool_failure_count 0
+                                                                    :fold_count 5}
+                                                              :where [:= :id (str id)]}))
+                                                rows))}
+                   #(persistance/db-session-fold-count s (str sid)))))
+      (expect (true? @filled?)))))
 
 ;; Regression, issue #38: the usage card reported only the surviving summary
 ;; after a broader fold superseded earlier breadcrumbs, not every successful

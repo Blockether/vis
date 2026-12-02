@@ -608,6 +608,13 @@ CREATE TABLE session_turn_iteration (
   -- Nippy-encoded vec of executed forms. Each form carries printed stdout or an
   -- error; NULL/empty on empty iterations.
   tool_calls                      BLOB,
+  -- Counts from tool_calls, written with it. NULL on a row from an earlier Vis:
+  -- a reader counts the BLOB and writes the counts back.
+  tool_call_count                 INTEGER CHECK (tool_call_count IS NULL OR tool_call_count >= 0),
+  tool_failure_count              INTEGER CHECK (
+                                    tool_failure_count IS NULL OR tool_failure_count >= 0
+                                  ),
+  fold_count                      INTEGER CHECK (fold_count IS NULL OR fold_count >= 0),
   -- Sandbox eval wall time for this iteration's block.
   eval_duration_ms                INTEGER CHECK (
                                     eval_duration_ms IS NULL OR eval_duration_ms >= 0

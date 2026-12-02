@@ -357,6 +357,8 @@
    are a separate protocol for the same JVM method-size limit as `AutomationStore`."
   (db-session-turn-window [db-info session-ref limit offset])
   (db-previous-session-request-usage [db-info session-ref current-turn-ref])
+  (db-session-fold-count [db-info session-ref]
+    "Successful fold operations in the current chain of one session, 0 when unknown.")
   (db-list-session-turns-council-inputs [db-info session-turn-ids position]
     "Read only `{:position :council-input}` of the latest iterations with Council input,
      keyed by turn id. A non-nil `position` selects one iteration position.")
