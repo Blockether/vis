@@ -2880,7 +2880,8 @@
      (str
        "`sh = await shell(cmd)` gives the process handle. `r = await sh` reads the completed result. "
        "`r.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
-       "`r.out` is bounded text with stdout and stderr in terminal order. `r.log_path` names the raw log.")
+       "`r.out` is bounded text with stdout and stderr in terminal order; `r.err` is the same text. "
+       "`r.log_path` names the raw log.")
      :description
      (str
        "`sh = await shell(command, cwd=dir, env={...})` starts one `bash -lc` command under a terminal. "

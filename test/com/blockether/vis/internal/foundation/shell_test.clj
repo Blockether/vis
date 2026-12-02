@@ -2592,7 +2592,7 @@
             c
             (py-ctx {:session-id sid})]
 
-        (try (expect (= [true true true true true true true true "exited" true true true true true true]
+        (try (expect (= [true true true true true true true true "exited" true true true true true true true true]
                         (py c
                             (str
                               "sh = await shell('printf abcdefghij', id='aliases')\n"
@@ -2608,7 +2608,9 @@
                               " waited.out == waited['out'], waited.exit == 0,"
                               " miss.startswith(\"'output' is not a field of this shell result\"),"
                               " \"Did you mean 'out'?\" in miss,"
-                              " '\\n  out: stdout AND stderr' in miss]"))))
+                              " '\\n  out: stdout AND stderr' in miss,"
+                              " \"Read a field as r.exit or r['exit'].\" in miss,"
+                              " 'Method: r.logs(offset, lines).' in miss and ' is r.' not in miss]"))))
              (finally (resources/stop-all! sid)))))
   (it
     "walks ready log windows with `next(page)` and a bounded `page.pages()` iterator"

@@ -70,9 +70,9 @@ def test_a_field_answers_by_attribute_and_a_miss_names_the_fields(four_lines):
         str(four_lines.outp)
     assert "'outp' is not a field of this shell result" in str(attribute.value)
     assert "Did you mean 'out'?" in str(attribute.value)
-    assert "when no dict method has its name: r['exit'] is r.exit." in str(
-        attribute.value
-    )
+    assert "Read a field as r.exit or r['exit']." in str(attribute.value)
+    assert "Method: r.logs(offset, lines)." in str(attribute.value)
+    assert " is r." not in str(attribute.value)
     assert "\n  exit: exit code; None while it runs" in str(attribute.value)
     assert four_lines.err == four_lines["out"]
     assert "err" not in four_lines
