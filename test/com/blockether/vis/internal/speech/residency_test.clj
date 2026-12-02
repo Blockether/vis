@@ -48,6 +48,19 @@
                                   (residency/sweep! {:now now :limit nil :idle-ms 300000}))))
                      (expect (= 1 @kept))))))
 
+(defdescribe release-all
+             (it "releases every free model at shutdown, also a kept one, and never a busy one"
+                 (binding [residency/*registry* (atom {})]
+                   (let [now (System/currentTimeMillis)
+                         idle (fake! "idle" 10 now 0)
+                         kept (fake! "parakeet" 10 now 0 :keep-toggle "speech_preload_model")
+                         busy (fake! "busy" 10 now 0 :busy? true)]
+
+                     (with-redefs [toggles/enabled? (constantly true)]
+                       (expect (= #{"idle" "parakeet"} (set (residency/release-all!)))))
+                     (expect (= [1 1 0] [@idle @kept @busy]))
+                     (expect (= #{"busy"} (set (keys @residency/*registry*))))))))
+
 (defdescribe memory-limit
              (it "releases the least recently used free models until the rest fit, never the newest"
                  (binding [residency/*registry* (atom {})]

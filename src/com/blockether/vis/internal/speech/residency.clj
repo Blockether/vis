@@ -176,6 +176,21 @@
 
          id)))))
 
+(defn release-all!
+  "Release every model that no request uses, also a model that a keep setting
+   holds. The gateway calls this when it stops, so no native model stays loaded
+   while the process exits. Returns the released ids."
+  []
+  (vec (for [{:keys [id token in-use? release!]} (vals @*registry*)
+             :when (and (not (in-use?))
+                        (try (boolean (release!))
+                             (catch Throwable t
+                               (tel/log! {:level :warn
+                                          :id ::release-failed
+                                          :data {:model id :error (ex-message t)}})
+                               false)))]
+         (do (released! id token) id))))
+
 (defn- sweep-safely!
   []
   (try (sweep!)

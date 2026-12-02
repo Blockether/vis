@@ -80,6 +80,7 @@
     [com.blockether.vis.internal.util :as util]
     [com.blockether.vis.internal.speech.core :as speech]
     [com.blockether.vis.internal.speech.residency :as speech-residency]
+    [com.blockether.vis.internal.speech.tts :as speech-tts]
     [reitit.exception :as reitit-exception]
     [reitit.ring :as rr]
     [com.blockether.vis.internal.decisions.cache :as decision-cache]
@@ -2744,6 +2745,12 @@
      (try (decision-cache/shutdown!)
           (catch Throwable t
             (tel/log! :warn ["gateway: decision session shutdown failed" (ex-message t)])))
+     ;; A Sherpa model that is still loaded when the process exits can abort the
+     ;; exit in its native destructors. voice-api/shutdown! stopped live speech above.
+     (try (speech-residency/release-all!)
+          (speech-tts/release-live!)
+          (catch Throwable t
+            (tel/log! :warn ["gateway: speech model shutdown failed" (ex-message t)])))
      (doseq [[_ {:keys [wake!]}] (:sse-clients @instance/server-state) :when wake!]
        (wake!))
      (try (.stop server) (catch Throwable _ nil))
