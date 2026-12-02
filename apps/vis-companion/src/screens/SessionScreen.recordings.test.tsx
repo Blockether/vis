@@ -174,6 +174,37 @@ describe('pending recording reads', () => {
     expect(screen.getByText(/Words at insert\./)).toBeInTheDocument();
   });
 
+  it('shows words stored at insert when the first read saw only the upload', async () => {
+    vi.useFakeTimers();
+    const hub = subscriptionHub();
+    const [attachment] = pendingTurn.attachments;
+    const staged = { ...attachment, id: undefined };
+    const turn = { id: pendingTurn.turn_id, request: pendingTurn.request, status: 'running', attachments: [staged], iterations: [] };
+    const fetchTurnAttachments = vi.fn().mockResolvedValueOnce([staged]).mockResolvedValue([
+      { ...attachment, transcription: 'Words stored at insert.', transcription_status: undefined },
+    ]);
+    renderSessionScreen({
+      client: {
+        cachedCapabilities: () => capableGateway,
+        capabilities: async () => capableGateway,
+        cachedRunningTurn: () => ({ turn, seq: 5 }),
+        fetchTurnAttachments,
+      },
+      subscriptions: { ...hub, ...connected },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('TRANSCRIBING…')).toBeInTheDocument();
+    await act(async () => {
+      hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: turn.id, attachment_id: 'r', change: 'words' });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
+    expect(fetchTurnAttachments).toHaveBeenLastCalledWith('s1', turn.id, expect.any(AbortSignal), true, true);
+    act(() => screen.getByText('TRANSCRIPTION').click());
+    expect(screen.getByText(/Words stored at insert\./)).toBeInTheDocument();
+  });
+
   it('does not poll a pending running recording on a connected capable gateway', async () => {
     vi.useFakeTimers();
     const hub = subscriptionHub();
@@ -255,17 +286,21 @@ describe('pending recording reads', () => {
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(turns.length);
   });
 
-  it('evicts old attachment reads instead of retaining every turn’s payload', async () => {
+  it('keeps visible measures and words after their full rows are evicted', async () => {
     vi.useFakeTimers();
     const hub = subscriptionHub();
     const turns = Array.from({ length: 10 }, (_, index) => ({
       ...pendingTurn,
       turn_id: `t${index}`,
-      attachments: [{ ...pendingTurn.attachments[0], id: `a${index}`, duration: 10, transcription_status: 'silent' }],
+      attachments: [{ ...pendingTurn.attachments[0], id: `a${index}`, duration: 10,
+        transcription_status: index === 3 ? 'unavailable' : 'silent',
+      }],
     }));
     const fetchTurnAttachments = vi.fn().mockImplementation(async (_sid: string, tid: string) => {
       const turn = turns.find((row) => row.turn_id === tid)!;
-      return [{ ...turn.attachments[0], duration: 123 }];
+      return [{ ...turn.attachments[0], duration: 123, peaks: [10, 90], transcription_status: 'silent',
+        ...(tid === 't2' ? { transcription: 'Words that must stay.', transcription_status: undefined } : {}),
+      }];
     });
     renderSessionScreen({
       client: { cachedTranscript: () => turns, transcript: async () => turns, fetchTurnAttachments },
@@ -280,8 +315,14 @@ describe('pending recording reads', () => {
       });
     }
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(10);
-    expect(screen.getAllByText('0:00 / 2:03')).toHaveLength(6);
-    expect(screen.getAllByText('0:00 / 0:10')).toHaveLength(2);
+    expect(screen.getAllByText('0:00 / 2:03')).toHaveLength(8);
+    expect(screen.queryByText('0:00 / 0:10')).not.toBeInTheDocument();
+    expect(screen.queryByText('NO TRANSCRIPTION')).not.toBeInTheDocument();
+    for (const slider of screen.getAllByRole('slider')) {
+      expect(slider.querySelectorAll('svg rect')).toHaveLength(2);
+    }
+    act(() => screen.getByText('TRANSCRIPTION').click());
+    expect(screen.getByText(/Words that must stay\./)).toBeInTheDocument();
   });
 
   // Session 1fb27f24: the compactor measured a memo in seconds, but the backoff

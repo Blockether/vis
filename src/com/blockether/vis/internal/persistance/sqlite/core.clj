@@ -4616,40 +4616,43 @@
    parked its bytes in a storage backend. User rows leave
    `session_turn_iteration_id`/`tool_call_id` NULL - that NULL iteration IS what
    marks their `source` as `user`. Skips any inline entry whose base64 fails to
-   decode - never aborts the enclosing turn insert."
+   decode - never aborts the enclosing turn insert. Returns the IDs of recordings
+   stored with words or a terminal transcription outcome."
   [tx-info soul-id-s attachments now]
   (let [next-version (version-allocator tx-info soul-id-s)]
-    (doseq [[position att] (map-indexed vector (or attachments []))]
-      (when-let [payload (attachment-payload-cols att)]
-        (let [id (str (new-uuid))
-              status (:transcription-status att)]
-          (execute! tx-info
-                    {:insert-into :session_attachment
-                     :values [(merge {:id id
-                                      :session_turn_soul_id soul-id-s
-                                      :session_turn_iteration_id nil
-                                      :tool_call_id nil
-                                      :position position
-                                      :kind (or (some-> (:kind att)
-                                                        name)
-                                                "image")
-                                      :media_type (str (:media-type att))
-                                      :filename (:filename att)
-                                      :reference (:reference att)
-                                      :version (next-version (:filename att))
-                                      :audience (attachments/normalize-audience (:audience att))
-                                      ;; The recording's own words, transcribed once on
-                                      ;; the way in - see the column's comment in V1.
-                                      :transcription (not-empty (str (:transcription att)))
-                                      ;; ...and the timed lines they were spoken in.
-                                      :transcription_segments (->segments-json
-                                                                (:transcription-segments att))
-                                      :created_at now}
-                                     payload)]})
-          (when (and (attachments/audio-media-type? (:media-type att))
-                     (str/blank? (:transcription att))
-                     (attachments/terminal-transcription-status? status))
-            (set-transcription-status! tx-info id status)))))))
+    (into []
+          (keep (fn [[position att]]
+                  (when-let [payload (attachment-payload-cols att)]
+                    (let [id (str (new-uuid))
+                          status (:transcription-status att)]
+                      (execute! tx-info
+                                {:insert-into :session_attachment
+                                 :values [(merge {:id id
+                                                  :session_turn_soul_id soul-id-s
+                                                  :session_turn_iteration_id nil
+                                                  :tool_call_id nil
+                                                  :position position
+                                                  :kind (or (some-> (:kind att)
+                                                                    name)
+                                                            "image")
+                                                  :media_type (str (:media-type att))
+                                                  :filename (:filename att)
+                                                  :reference (:reference att)
+                                                  :version (next-version (:filename att))
+                                                  :audience (attachments/normalize-audience (:audience att))
+                                                  ;; The recording's own words, transcribed once on
+                                                  ;; the way in - see the column's comment in V1.
+                                                  :transcription (not-empty (str (:transcription att)))
+                                                  ;; ...and the timed lines they were spoken in.
+                                                  :transcription_segments (->segments-json
+                                                                            (:transcription-segments att))
+                                                  :created_at now}
+                                                 payload)]})
+                      (when (attachments/audio-media-type? (:media-type att))
+                        (cond (not (str/blank? (:transcription att))) id
+                              (attachments/terminal-transcription-status? status)
+                              (when (set-transcription-status! tx-info id status) id)))))))
+          (map-indexed vector attachments))))
 
 (defn db-store-queued-turn-attachments!
   "Insert one `session_attachment` row per image of a queued message that the human
@@ -4736,56 +4739,64 @@
    {:keys [parent-session-id session-turn-id user-request status attachments request-kind
            council-entry-id council-later-entry-ids]}]
   (when (ds db-info)
-    (sqlite-write-tx!
-      db-info
-      (fn [tx-info]
-        (let [soul-id
-              (or session-turn-id (new-uuid))
+    (let [[tid finished-recordings]
+          (sqlite-write-tx!
+            db-info
+            (fn [tx-info]
+              (let [soul-id
+                    (or session-turn-id (new-uuid))
 
-              state-id
-              (new-uuid)
+                    state-id
+                    (new-uuid)
 
-              now
-              (now-ms)
+                    now
+                    (now-ms)
 
-              state-id-s
-              (latest-state-id tx-info parent-session-id)
+                    state-id-s
+                    (latest-state-id tx-info parent-session-id)
 
-              turn-position
-              (or (:next_position (query-one! tx-info
-                                              {:select [[[:coalesce [:+ [:max :position] 1] 1]
-                                                         :next_position]]
-                                               :from :session_turn_soul
-                                               :where [:= :session_state_id state-id-s]}))
-                  1)
+                    turn-position
+                    (or (:next_position (query-one! tx-info
+                                                    {:select [[[:coalesce [:+ [:max :position] 1] 1]
+                                                               :next_position]]
+                                                     :from :session_turn_soul
+                                                     :where [:= :session_state_id state-id-s]}))
+                        1)
 
-              user-request-s
-              (or user-request "")]
+                    user-request-s
+                    (or user-request "")]
 
-          ;; Before the turn row: its request index reads them. The foreign key is deferred.
-          (insert-council-later-entries! tx-info (str soul-id) council-later-entry-ids)
-          (execute! tx-info
-                    {:insert-into :session_turn_soul
-                     :values [{:id (str soul-id)
-                               :session_state_id state-id-s
-                               :position turn-position
-                               :user_request user-request-s
-                               :request_kind (name (or request-kind :user))
-                               :council_entry_id council-entry-id
-                               :created_at now}]})
-          (execute! tx-info
-                    {:insert-into :session_turn_state
-                     :values [{:id (str state-id)
-                               :session_turn_soul_id (str soul-id)
-                               :version 0
-                               :status (normalize-status (or status :running))
-                               :created_at now}]})
-          (store-turn-attachments! tx-info (str soul-id) attachments now)
-          (when session-turn-id
-            ;; A queued launch remains recoverable until this transaction commits.
-            (execute! tx-info {:delete-from :gateway_pending_turn
-                               :where [:and [:= :turn_id (str soul-id)] [:= :kind "queued"]]}))
-          soul-id)))))
+                ;; Before the turn row: its request index reads them. The foreign key is deferred.
+                (insert-council-later-entries! tx-info (str soul-id) council-later-entry-ids)
+                (execute! tx-info
+                          {:insert-into :session_turn_soul
+                           :values [{:id (str soul-id)
+                                     :session_state_id state-id-s
+                                     :position turn-position
+                                     :user_request user-request-s
+                                     :request_kind (name (or request-kind :user))
+                                     :council_entry_id council-entry-id
+                                     :created_at now}]})
+                (execute! tx-info
+                          {:insert-into :session_turn_state
+                           :values [{:id (str state-id)
+                                     :session_turn_soul_id (str soul-id)
+                                     :version 0
+                                     :status (normalize-status (or status :running))
+                                     :created_at now}]})
+                (let [finished-recordings (store-turn-attachments! tx-info (str soul-id) attachments now)]
+                  (when session-turn-id
+                    ;; A queued launch remains recoverable until this transaction commits.
+                    (execute! tx-info {:delete-from :gateway_pending_turn
+                                       :where [:and [:= :turn_id (str soul-id)] [:= :kind "queued"]]}))
+                  [soul-id finished-recordings]))))]
+      ;; A read before the insert found only the staged attachment. Tell the
+      ;; subscriber that the durable words or terminal outcome are now readable.
+      ;; Measures are stored later by the compactor, not by this insert.
+      (doseq [id finished-recordings]
+        (persistance/notify-turn-attachment-update!
+          {:session-id parent-session-id :turn-id tid :attachment-id id} :words))
+      tid)))
 
 (defn- row->attachment
   "Project ONE `session_attachment` row into the returned envelope. `:source` is

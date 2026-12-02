@@ -363,6 +363,39 @@
 
 (defdescribe
   recording-update-event-test
+  (it "publishes insert-time words and terminal status only after the attachment is readable"
+      (let [db (h/store)
+            sid (h/store-session! db {:channel :api})
+            tap (Object.)
+            seen (atom [])]
+        (state/add-event-tap!
+          tap
+          (fn [id event]
+            (when (and (= (str sid) (str id)) (= "turn.attachment_updated" (get event "type")))
+              (let [tid (get event "turn_id")
+                    aid (get event "attachment_id")
+                    request {:path-params {:sid (str sid) :tid tid}
+                             :query-params {"id" aid "transcription_only" "true"}}
+                    row (get-in (wire/parse-json (:body (#'turns-api/turn-attachments-handler request)))
+                                ["attachments" 0])]
+                (swap! seen conj [event row])))))
+        (try
+          (with-redefs [lp/db-info (constantly db)
+                        at/request-attachments! (fn [rows & _] rows)]
+            (let [tid (str (persistence/db-store-session-turn!
+                             db {:parent-session-id sid :user-request "Listen"
+                                 :attachments [(assoc recording :transcription "Known before send")
+                                               (assoc recording :transcription-status at/SILENT)
+                                               (assoc recording :transcription-status at/PENDING)]}))]
+              (expect (= 2 (count @seen)))
+              (expect (= "Known before send" (get-in @seen [0 1 "transcription"])))
+              (expect (= at/SILENT (get-in @seen [1 1 "transcription_status"])))
+              (doseq [[frame row] @seen]
+                (expect (= tid (get frame "turn_id")))
+                (expect (= "words" (get frame "change")))
+                (expect (= (get frame "attachment_id") (get row "id")))
+                (expect (document/valid-json? "gateway" "session_event" frame)))))
+          (finally (state/remove-event-tap! tap)))))
   (it "stores both initial outcomes and late terminal outcomes before the event"
       (let [db (h/store)
             sid (h/store-session! db {:channel :api})

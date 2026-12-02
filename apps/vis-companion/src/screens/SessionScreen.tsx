@@ -285,6 +285,17 @@ function recordingAwaitsGateway(row: TranscriptAttachment): boolean {
   return recordingAwaitsWords(row) || (!!row.media_type?.startsWith('audio/') && row.duration == null);
 }
 
+/** Keep fields an earlier read did not see. */
+function mergeRecordingRow(row: TranscriptAttachment, current: TranscriptAttachment): TranscriptAttachment {
+  const measured = current.duration != null && row.duration == null;
+  const transcriptionReady = !row.transcription && (
+    !!current.transcription || (recordingAwaitsWords(row) && !recordingAwaitsWords(current))
+  );
+  if (!measured && !transcriptionReady) return row;
+  const { transcription, transcription_segments, transcription_status } = transcriptionReady ? current : row;
+  return { ...(measured ? current : row), transcription, transcription_segments, transcription_status };
+}
+
 /** Keep data a transcript read found that an earlier metadata read did not. */
 function recordingRows(
   read: TranscriptAttachment[] | undefined,
@@ -293,15 +304,61 @@ function recordingRows(
   if (!read?.length || !stored?.length) return read ?? stored;
   return read.map((row) => {
     const current = row.id && stored.find((item) => item.id === row.id);
-    if (!current) return row;
-    const measured = current.duration != null && row.duration == null;
-    const transcriptionReady = !row.transcription && (
-      !!current.transcription || (recordingAwaitsWords(row) && !recordingAwaitsWords(current))
-    );
-    if (!measured && !transcriptionReady) return row;
-    const { transcription, transcription_segments, transcription_status } = transcriptionReady ? current : row;
-    return { ...(measured ? current : row), transcription, transcription_segments, transcription_status };
+    return current ? mergeRecordingRow(row, current) : row;
   });
+}
+
+/** Keep the byte-free read for a loaded turn even after the recent cache drops its rows. */
+function overlayRecordingMetadata(
+  rows: TranscriptAttachment[] | undefined,
+  recordings: TranscriptAttachment[] | undefined,
+): TranscriptAttachment[] | undefined {
+  if (!recordings?.length) return rows;
+  if (!rows?.length) return recordings;
+  let slot = 0;
+  return rows.map((row) => {
+    if (!row.media_type.startsWith('audio/')) return row;
+    const candidate = recordings[slot++];
+    const recording = recordings.find((item) => row.id && item.id === row.id) ??
+      (candidate?.filename === row.filename ? candidate : undefined);
+    if (!recording) return row;
+    return mergeRecordingRow(recording, row);
+  });
+}
+
+/** Retain metadata for loaded turns and a small window of turns not yet in history. */
+function trimRecordingMetadata(
+  rows: ReadonlyMap<string, TranscriptAttachment[]>,
+  heldTurns: ReadonlySet<string | undefined>,
+): ReadonlyMap<string, TranscriptAttachment[]> {
+  const outside = [...rows.keys()].filter((tid) => !heldTurns.has(tid));
+  if (outside.length <= ATTACHMENT_ROW_CACHE_LIMIT) return rows;
+  const next = new Map(rows);
+  for (const tid of outside.slice(0, -ATTACHMENT_ROW_CACHE_LIMIT)) next.delete(tid);
+  return next;
+}
+
+type AttachmentRows = ReadonlyMap<string, TranscriptAttachment[]>;
+
+interface AttachmentRowCache {
+  scope: ReadonlySet<string | undefined>;
+  recent: AttachmentRows;
+  metadata: AttachmentRows;
+}
+
+/** Retain attachment reads across a stale transcript read or the turn handover. */
+function rememberRows(held: AttachmentRowCache, tid: string, rows: TranscriptAttachment[]): AttachmentRowCache {
+  const recent = new Map(held.recent);
+  recent.delete(tid);
+  recent.set(tid, rows);
+  if (recent.size > ATTACHMENT_ROW_CACHE_LIMIT) recent.delete(recent.keys().next().value!);
+  const recordings = rows.filter((row) => row.id && row.media_type?.startsWith('audio/'))
+    .map(({ base64: _base64, ...row }) => row);
+  if (!recordings.length) return { ...held, recent };
+  const metadata = new Map(held.metadata);
+  metadata.delete(tid);
+  metadata.set(tid, recordingRows(recordings, held.metadata.get(tid)) ?? recordings);
+  return { ...held, recent, metadata: trimRecordingMetadata(metadata, held.scope) };
 }
 
 /** Whether the running turn reads its rows again after read number `reads`. */
@@ -1040,19 +1097,6 @@ export function SessionScreen({
   const isArchived = session !== null && sessionIsArchived(session);
   const [isUnarchiving, setUnarchiving] = useState(false);
   const [turns, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
-  // Attachment reads can finish after the transcript read started. Keep their rows
-  // separate so an older transcript or the running-to-settled swap cannot undo them.
-  const [attachmentRows, setAttachmentRows] = useState<ReadonlyMap<string, TranscriptAttachment[]>>(() => new Map());
-  const rememberAttachmentRows = useCallback((tid: string, rows: TranscriptAttachment[]) => {
-    if (!rows.length) return;
-    setAttachmentRows((held) => {
-      const next = new Map(held);
-      next.delete(tid);
-      next.set(tid, rows);
-      if (next.size > ATTACHMENT_ROW_CACHE_LIMIT) next.delete(next.keys().next().value!);
-      return next;
-    });
-  }, []);
   // Whether the turns on screen were confirmed against the gateway during THIS
   // visit. Cached rows paint the first frame, but a cached 'running' row is a
   // placeholder with no outcome: rendered before confirmation it spins and
@@ -1170,6 +1214,20 @@ export function SessionScreen({
   // `retiredTurnAwaitingRow`. The ref lets `settle` hand it over without a stale read.
   const [settlingTurn, setSettlingTurn] = useState<RunningTurn | null>(null);
   const settlingTurnRef = useRef<RunningTurn | null>(null);
+  const attachmentScope = useMemo(() => new Set([...turns.map((turn) => turn.turn_id), runningTurn?.id, settlingTurn?.id]),
+    [turns, runningTurn?.id, settlingTurn?.id]);
+  const [attachmentCache, setAttachmentCache] = useState<AttachmentRowCache>(() => ({
+    scope: attachmentScope, recent: new Map(), metadata: new Map(),
+  }));
+  if (attachmentCache.scope !== attachmentScope) {
+    setAttachmentCache({ ...attachmentCache, scope: attachmentScope,
+      metadata: trimRecordingMetadata(attachmentCache.metadata, attachmentScope),
+    });
+  }
+  const { recent: attachmentRows, metadata: recordingMetadata } = attachmentCache;
+  const rememberAttachmentRows = useCallback((tid: string, rows: TranscriptAttachment[]) => {
+    if (rows.length) setAttachmentCache((held) => rememberRows(held, tid, rows));
+  }, []);
   const [queued, setQueued] = useState<QueuedTurn[]>(() => client.cachedQueuedTurns(sid) ?? []);
   // Queue reads can race newer live removals. Accept a row only when its last live
   // delta predates the read that returned it.
@@ -1719,6 +1777,7 @@ export function SessionScreen({
     turnsRef.current = turns;
   });
 
+
   // Remember the running-turn bubble so LEAVING and RE-ENTERING this session repaints it
   // instantly instead of showing the previous turn's ending until a replay or a
   // refetch lands. Memory only (see `rememberRunningTurn`), keyed with the journal
@@ -1753,7 +1812,7 @@ export function SessionScreen({
     recordingRef.current = null;
     pendingVoiceRef.current = null;
     setTurns(cachedTranscript ?? []);
-    setAttachmentRows(new Map());
+    setAttachmentCache((held) => ({ ...held, recent: new Map(), metadata: new Map() }));
     setTurnsFresh(false);
     setEarlierRemaining(client.transcriptWindow(sid).offset);
     setLoadingEarlier(false);
@@ -5445,10 +5504,13 @@ export function SessionScreen({
       turns.map((turn) => {
         const streamed = cancelledTurnSnapshots.get(turn.turn_id);
         const projected = streamed ? cancelledTurnWithStreamedOutput(turn, streamed) : turn;
-        const rows = recordingRows(attachmentRows.get(turn.turn_id), projected.attachments);
+        const rows = overlayRecordingMetadata(
+          recordingRows(attachmentRows.get(turn.turn_id), projected.attachments),
+          recordingMetadata.get(turn.turn_id),
+        );
         return rows !== projected.attachments ? { ...projected, attachments: rows } : projected;
       }),
-    [turns, cancelledTurnSnapshots, attachmentRows],
+    [turns, cancelledTurnSnapshots, attachmentRows, recordingMetadata],
   );
   const paintableTurns = useMemo(
     () =>
@@ -5684,7 +5746,10 @@ export function SessionScreen({
   // the gateway started at upload. Revalidate while that transcript is pending; the
   // player below keeps its DOM identity while only the words underneath catch up.
   const receivesAttachmentUpdates = connected && capabilities?.attachment_update_event === 'turn.attachment_updated';
-  const runningTurnAttachments = runningTurnId ? recordingRows(attachmentRows.get(runningTurnId), runningTurn?.attachments) : undefined;
+  const runningTurnAttachments = useMemo(() => runningTurnId ? overlayRecordingMetadata(
+    recordingRows(attachmentRows.get(runningTurnId), runningTurn?.attachments),
+    recordingMetadata.get(runningTurnId),
+  ) : undefined, [attachmentRows, recordingMetadata, runningTurnId, runningTurn?.attachments]);
   const runningTurnHasPendingRecording = runningTurnAttachments?.some(recordingAwaitsGateway) ?? false;
   const runningTurnNeedsAttachmentRefresh = !runningTurnAttachments?.length || runningTurnHasPendingRecording;
   useEffect(() => {
@@ -5881,8 +5946,7 @@ export function SessionScreen({
     // A screenshot just sent lives only in this device's memory until the turn
     // is persisted: the live rail and the queue tray ship no attachment bytes.
     const liveAttachments =
-      (runningTurnId ? attachmentRows.get(runningTurnId) : undefined) ??
-      runningTurn.attachments ??
+      runningTurnAttachments ??
       client.cachedSentAttachments(sid, runningTurn.id);
     // A restored turn lands still, like the transcript it joins. Only a turn that starts
     // while the reader watches enters with the live animation.
@@ -5937,12 +6001,13 @@ export function SessionScreen({
     teamFor,
     runningTurn,
     runningTurnId,
+    paintedRunningTurn,
     turns.length,
     openedAt,
     client,
     sid,
     connected,
-    attachmentRows,
+    runningTurnAttachments,
     workspaceRoots,
     watching,
     traceViews,
@@ -5952,8 +6017,10 @@ export function SessionScreen({
   const settlingRow = useMemo(() => {
     if (!settlingShown || !settlingTurn?.id) return null;
     const attachments =
-      attachmentRows.get(settlingTurn.id) ??
-      settlingTurn.attachments ??
+      overlayRecordingMetadata(
+        recordingRows(attachmentRows.get(settlingTurn.id), settlingTurn.attachments),
+        recordingMetadata.get(settlingTurn.id),
+      ) ??
       client.cachedSentAttachments(sid, settlingTurn.id);
     return (
       <div
@@ -5992,6 +6059,7 @@ export function SessionScreen({
     settlingShown,
     settlingTurn,
     attachmentRows,
+    recordingMetadata,
     turns.length,
     client,
     sid,

@@ -516,7 +516,9 @@
   [listener]
   (reset! turn-attachment-update-listener listener))
 
-(defn- notify-turn-attachment-update! [address change]
+(defn notify-turn-attachment-update!
+  "Notify the gateway of an attachment metadata change after its write commits."
+  [address change]
   (when-let [listener (and address @turn-attachment-update-listener)]
     (listener address change)))
 
