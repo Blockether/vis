@@ -288,7 +288,7 @@
 
 (def adapter
   (reify
-    runtime/Runtime
+    runtime/SessionRuntime
       (descriptor [_]
         {:id "babashka"
          :display-name "Babashka"

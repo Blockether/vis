@@ -4,9 +4,7 @@
 
 (def python-id (:id python/descriptor))
 
-(ns-unmap *ns* 'Runtime)
-
-(defprotocol Runtime
+(defprotocol SessionRuntime
   (descriptor [adapter] "Public description of the installed runtime.")
   (install! [adapter artifact] "Verify and prepare a first-party artifact before use.")
   (start! [adapter request] "Start a guest using host-owned resources.")

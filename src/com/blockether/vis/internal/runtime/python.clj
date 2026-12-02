@@ -9,7 +9,7 @@
 
 (defonce adapter
   (runtime/register!
-    (reify runtime/Runtime
+    (reify runtime/SessionRuntime
       (descriptor [_] surface/descriptor)
       (install! [_ _] (package/ensure-library!))
       (start! [_ {:keys [bindings roots options]}]

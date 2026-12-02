@@ -22,7 +22,7 @@
 (def fake
   ;; Deliberately not a Python parser. The two forms store helper source and
   ;; values separately, then the third form expands a helper with that value.
-  (reify runtime/Runtime
+  (reify runtime/SessionRuntime
     (descriptor [_]
       {:id "fake" :display-name "Fake" :language "fake" :version "1.0.0"
        :guest-protocol 1 :tool-name "fake_block" :persistence "persistent" :available true})
@@ -164,7 +164,7 @@
     (reify
       activation/ArtifactVariants
       (new-variant [_ _] (package-adapter installed nil))
-      runtime/Runtime
+      runtime/SessionRuntime
       (descriptor [_] {:id "babashka" :available true :tool-name "bb" :persistence "ephemeral"})
       (provider-tool [_] {:name "bb"})
       (snapshot [_] {:reason "Fixture."})
