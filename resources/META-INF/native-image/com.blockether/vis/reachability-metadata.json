@@ -1,6 +1,24 @@
 {
   "reflection": [
     {
+      "type": "sun.net.www.protocol.http.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.net.www.protocol.https.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.eclipse.jetty.websocket.core.messages.StringMessageSink",
       "methods": [
         {
@@ -186,9 +204,6 @@
     },
     {
       "glob": "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
-    },
-    {
-      "glob": "META-INF/vis/.*"
     },
     {
       "glob": "VERSION"

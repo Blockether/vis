@@ -74,6 +74,14 @@
 
 (defdescribe
   native-reachability-test
+  (it "registers HTTP and HTTPS URL handlers in both native apps"
+      (let [tui-entries
+            (get (charred/read-json
+                   (slurp "apps/vis-tui/resources/META-INF/native-image/com.blockether/vis-tui/reachability-metadata.json"))
+                 "reflection")]
+        (doseq [entries [(reflection-entries) tui-entries]
+                scheme ["http" "https"]]
+          (expect (registered-constructor? entries (str "sun.net.www.protocol." scheme ".Handler") [])))))
   (it "registers Hikari configuration accessors used by disk-pool diagnostics"
       (let [entries
             (get

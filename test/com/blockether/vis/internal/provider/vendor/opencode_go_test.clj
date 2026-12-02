@@ -106,6 +106,8 @@
           (let [report ((:provider/limits-fn (registry/provider-by-id :opencode-go)))]
             (expect (= :unauthenticated (:status report)))
             (expect (= [] (get-in report [:dynamic :limits])))
+            (expect (= "OpenCode Go rejected the API key; re-run `vis-agent providers auth opencode-go`."
+                       (get-in report [:dynamic :note])))
             (expect (= :provider/opencode-go-usage-error (get-in report [:error :type])))))))
   (it "reports :error when the key is valid but carries no Go subscription"
       (reload!)
@@ -116,7 +118,14 @@
                                          {:type :provider/opencode-go-usage-error :status 403})))}
         (fn []
           (let [report ((:provider/limits-fn (registry/provider-by-id :opencode-go)))]
-            (expect (= :error (:status report)))))))
+            (expect (= :error (:status report)))
+            (expect (= "OpenCode Go reports no active subscription behind this key."
+                       (get-in report [:dynamic :note])))))))
+  (it "uses the generic note for other statuses and errors without a status"
+      (doseq [status [nil 500 "401" 401.0]]
+        (let [report (#'opencode-go/usage-error-report (ex-info "Usage request failed" {:status status}))]
+          (expect (= :error (:status report)))
+          (expect (= "OpenCode Go usage is unavailable." (get-in report [:dynamic :note]))))))
   (it "reports :unauthenticated without calling the endpoint when no key is available"
       (reload!)
       (with-redefs-fn {#'key-store/detect-key (constantly nil)

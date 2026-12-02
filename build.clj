@@ -1331,39 +1331,7 @@
              ;; A runtime `-Xmx` still overrides it.
              "-R:MaxHeapSize=5g"
              ;; Enable stack dumps and diagnostic attach without restarting the gateway.
-             "--enable-monitoring=threaddump,jcmd" "-H:IncludeResources=META-INF/vis/.*"
-             "-H:IncludeResources=vis-models/.*" "-H:IncludeResources=.*\\.edn$"
-             ;; the build-written `vis/VERSION` (git sha) read by `vis-agent --version`
-             "-H:IncludeResources=vis/VERSION"
-             ;; the build-written `vis/BUILD` (version, commit, track, timestamp)
-             "-H:IncludeResources=vis/BUILD"
-             ;; the build-written `vis/SDK_VERSION` (PyPI version of the bundled SDK)
-             "-H:IncludeResources=vis/SDK_VERSION"
-             ;; Flyway migration SQL (not in the agent-traced metadata)
-             "-H:IncludeResources=db/.*"
-             ;; The WHOLE embedded docs corpus (markdown pages + manifest +
-             ;; woff2 fonts/logos) — ALL read at RUNTIME via io/resource
-             ;; (gateway /docs site AND the `doc-corpus` documents `apropos`/`doc`
-             ;; search), and NONE of it in the agent-traced metadata (the trace never
-             ;; read a page), so without this pattern the corpus holds zero pages in
-             ;; the native binary.
-             "-H:IncludeResources=vis-docs/.*"
-             ;; Vis' own Python (resources/vis-host-python/*.py): the `attach` and `ls`
-             ;; host doors slurped at session creation, the guest modules materialized
-             ;; for the runtime worker at first use, and the shared-package range check
-             ;; (#391). The runtime jar registers its own `vis-python/` tree.
-             "-H:IncludeResources=vis-host-python/.*"
-             ;; The DISTRIBUTABLE `vis` module (packages/vis-agent/src/blockether/vis/*.py, on
-             ;; :paths as a resource root): the body every extension context execs, and
-             ;; the same file PyPI ships as `vis-agent`. `vis/VERSION` above is an
-             ;; exact resource, so the module needs its own pattern. The Python host
-             ;; contract beside it rides in on the `.*\\.edn$` pattern.
-             "-H:IncludeResources=blockether/vis/.*\\.py$"
-             ;; vendored Prism highlighter, inlined into standalone HTML
-             ;; transcript exports at RUNTIME via io/resource.
-             "-H:IncludeResources=vis-transcript/.*"
-             ;; the bundled CC0 sound presets that `internal.sounds` copies out and plays.
-             "-H:IncludeResources=vis-sounds/.*"
+             "--enable-monitoring=threaddump,jcmd"
              ;; ── Embedded CPython ────────────────────────────────────────────
              ;; The interpreter itself is a cdylib plus a vendored tree, resolved
              ;; at RUNTIME (VIS_PYTHON_NATIVE_PATH / VIS_PYTHON_HOME, which the
@@ -1375,21 +1343,9 @@
              ;; A CPython call runs on the very host thread that made the
              ;; downcall, so the image keeps the deep stack it expects.
              "-H:+UnlockExperimentalVMOptions" "-R:StackSize=16777216"
-             ;; ── Locales ─────────────────────────────────────────────────────
-             ;; native-image ships ONE locale: whichever one the BUILD HOST
-             ;; happened to default to (`-H:DefaultLocale` defaults to the
-             ;; builder's). So the binary was non-deterministic — built here it
-             ;; carried `en-PL`, on a CI runner `en-US` — and every other locale
-             ;; silently degraded to root-ish formatting at runtime, even though
-             ;; `-H:+UseSystemLocale` (default on) makes the RUNTIME honor the
-             ;; user's `LANG`: honoring a locale that was never embedded is how
-             ;; you get English month names and `1,234.5` on a `de_DE` machine.
-             ;; Pin the default and embed the set vis actually renders for:
-             ;; English (US/GB/IN), Polish, German, Chinese (Simplified/Taiwan)
-             ;; and Hindi. Full tags on purpose — the option resolves each entry
-             ;; with `Locale/forLanguageTag`, so a bare `zh` is NOT `zh-TW`.
-             ;; ~1 MB of CLDR data, not `-H:+IncludeAllLocales` (~20 MB).
-             "-H:DefaultLocale=en-US"
+             ;; Include the locales that Vis supports. The runtime uses the
+             ;; user's locale when the image has its data. Use full tags:
+             ;; `zh` does not include `zh-TW`.
              (str "-H:IncludeLocales="
                   (str/join "," ["en-US" "en-GB" "en-IN" "pl-PL" "de-DE" "zh-CN" "zh-TW" "hi-IN"]))]
       ;; Embed only the host JNI libraries. The release platforms stage one

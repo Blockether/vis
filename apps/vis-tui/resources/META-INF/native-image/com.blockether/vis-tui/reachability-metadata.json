@@ -1,6 +1,24 @@
 {
   "reflection": [
     {
+      "type": "sun.net.www.protocol.http.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.net.www.protocol.https.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "sun.misc.Signal",
       "allDeclaredMethods": true,
       "methods": [
@@ -98,6 +116,9 @@
   "resources": [
     {
       "glob": "META-INF/services/javax.sound.sampled.spi.MixerProvider"
+    },
+    {
+      "glob": "vis-tui/VERSION"
     }
   ],
   "foreign": {

@@ -113,7 +113,7 @@
 
 (defn- usage-error-note
   [status]
-  (case status
+  (condp = status
     401
     (str LABEL " rejected the API key; re-run `vis-agent providers auth opencode-go`.")
 

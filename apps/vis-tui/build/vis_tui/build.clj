@@ -137,8 +137,7 @@
                 (str/split #"\s+"))
 
         command
-        (into ["native-image" "-cp" classpath "-o" binary "-H:IncludeResources=vis-tui/VERSION"
-               "com.blockether.vis.tui.main"]
+        (into ["native-image" "-cp" classpath "-o" binary "com.blockether.vis.tui.main"]
               extra)]
 
     (b/delete {:path binary})

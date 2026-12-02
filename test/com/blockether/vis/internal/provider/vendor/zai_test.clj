@@ -56,6 +56,11 @@
                        (get-in report [:dynamic :limits 0 :window])))
             (expect (= {:kind :rolling :unit :day :size 7 :resets-at-ms 1770848402389}
                        (get-in report [:dynamic :limits 1 :window])))))))
+  (it "maps the monthly unit and skips unknown or missing units"
+      (expect (= {:kind :calendar :unit :month :size 1}
+                 (#'zai/limit-window {:unit 5})))
+      (doseq [unit [nil 0 "3" 3.0]]
+        (expect (nil? (#'zai/limit-window {:unit unit :nextResetTime 1770648402389})))))
   (it "reports :unauthenticated when the coding-plan key is absent"
       (require 'com.blockether.vis.internal.provider.vendor.zai :reload)
       (with-redefs-fn {#'key-store/detect-key (constantly nil)}

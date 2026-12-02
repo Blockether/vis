@@ -139,7 +139,7 @@
         (field limit :nextResetTime)
 
         base
-        (case unit
+        (condp = unit
           3
           {:kind :rolling :unit :hour :size (or number 1)}
 

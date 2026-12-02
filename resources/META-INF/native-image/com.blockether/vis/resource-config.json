@@ -1,0 +1,42 @@
+{
+  "resources": {
+    "includes": [
+      {
+        "pattern": "META-INF/vis/.*"
+      },
+      {
+        "pattern": "vis-models/.*"
+      },
+      {
+        "pattern": ".*\\.edn$"
+      },
+      {
+        "pattern": "vis/VERSION"
+      },
+      {
+        "pattern": "vis/BUILD"
+      },
+      {
+        "pattern": "vis/SDK_VERSION"
+      },
+      {
+        "pattern": "db/.*"
+      },
+      {
+        "pattern": "vis-docs/.*"
+      },
+      {
+        "pattern": "vis-host-python/.*"
+      },
+      {
+        "pattern": "blockether/vis/.*\\.py$"
+      },
+      {
+        "pattern": "vis-transcript/.*"
+      },
+      {
+        "pattern": "vis-sounds/.*"
+      }
+    ]
+  }
+}
