@@ -46,36 +46,6 @@ _SHELL_LOG_TEXT_READS = frozenset(
 )
 
 
-def _shell_field_notes(keys: Iterable[object], empty: str) -> str:
-    # Each key with its short meaning from the shell-result schema.
-    try:
-        from ._contracts import definition
-
-        notes = definition("shell-result", "shell_result")["properties"]
-    except (ImportError, OSError, KeyError, ValueError):
-        notes = {}
-    lines = [
-        f"\n  {key}: {notes[key]['description']}"
-        if isinstance(notes.get(key), dict) and "description" in notes[key]
-        else f"\n  {key}"
-        for key in keys
-    ]
-    return "".join(lines) or empty
-
-
-def _shell_attr_miss(keys: list[object], name: str) -> str:
-    """The message for an attribute that is not a field of a shell result."""
-    names = [key for key in keys if isinstance(key, str) and key.isidentifier()]
-    dot = "exit" if "exit" in names else next(iter(names), "key")
-    by_key = [key for key in names if hasattr(dict, key)]
-    only_key = f" A dict method name reads only by key: r[{by_key[0]!r}]." if by_key else ""
-    return (
-        f"{name!r} is not a field of this shell result. Read a field as r.{dot} "
-        f"or r[{dot!r}].{only_key}{_shell_name_tip(keys, name)} "
-        f"Method: r.logs(offset, lines). Keys:{_shell_field_notes(keys, ' (none)')}"
-    )
-
-
 def _shell_name_tip(names: Iterable[object], wanted: str) -> str:
     # A near name contains the wrong name or is a part of it.
     low = wanted.lower()
@@ -184,7 +154,9 @@ class ShellResult(dict[str, JSONValue]):
         alias = _SHELL_FIELD_ALIASES.get(name)
         if alias is not None and alias in self:
             return dict.__getitem__(self, alias)
-        raise AttributeError(_shell_attr_miss(list(self), name))
+        raise AttributeError(
+            f"'ShellResult' object has no attribute {name!r}", name=name, obj=self
+        )
 
     def _vis_log_text_concat(
         self, other: object, is_reversed: bool

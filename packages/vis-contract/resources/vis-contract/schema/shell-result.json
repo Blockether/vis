@@ -44,129 +44,108 @@
       },
       "properties": {
         "already_running": {
-          "description": "true: the id was live already; no new start",
           "type": "boolean"
         },
         "attach": {
-          "description": "call that gets this live handle again",
           "type": [
             "string",
             "null"
           ]
         },
         "command": {
-          "description": "the command line",
           "type": [
             "string",
             "null"
           ]
         },
         "cpu_ms": {
-          "description": "CPU time in ms",
           "type": [
             "integer",
             "null"
           ]
         },
         "cpu_percent": {
-          "description": "CPU use now, in percent",
           "type": [
             "number",
             "null"
           ]
         },
         "cwd": {
-          "description": "working directory",
           "type": [
             "string",
             "null"
           ]
         },
         "duration_ms": {
-          "description": "run time in ms",
           "type": [
             "integer",
             "null"
           ]
         },
         "exit": {
-          "description": "exit code; None while it runs",
           "type": [
             "integer",
             "null"
           ]
         },
         "finished_at": {
-          "description": "end time, epoch ms",
           "type": [
             "integer",
             "null"
           ]
         },
         "id": {
-          "description": "shell alias",
           "type": [
             "string",
             "null"
           ]
         },
         "is_eof": {
-          "description": "true: this read is at the log end",
           "type": "boolean"
         },
         "keys": {
-          "description": "keys sent to the terminal",
           "type": [
             "string",
             "null"
           ]
         },
         "log_path": {
-          "description": "file with the raw log",
           "type": [
             "string",
             "null"
           ]
         },
         "next_offset": {
-          "description": "byte offset for the next read",
           "type": "integer"
         },
         "note": {
-          "description": "hint from Vis, or None",
           "type": [
             "string",
             "null"
           ]
         },
         "offset": {
-          "description": "byte offset of this read",
           "type": "integer"
         },
         "out": {
-          "description": "stdout AND stderr, one text in terminal order",
           "type": "string"
         },
         "out_omitted_chars": {
-          "description": "chars cut from out; read logs() for them",
           "type": "integer"
         },
         "pid": {
-          "description": "process id",
           "type": [
             "integer",
             "null"
           ]
         },
         "rss_bytes": {
-          "description": "memory in bytes",
           "type": [
             "integer",
             "null"
           ]
         },
         "stage": {
-          "description": "run, logs or send",
           "type": "string",
           "enum": [
             "run",
@@ -175,43 +154,36 @@
           ]
         },
         "started_at": {
-          "description": "start time, epoch ms",
           "type": [
             "integer",
             "null"
           ]
         },
         "status": {
-          "description": "running, exited or another state",
           "type": [
             "string",
             "null"
           ]
         },
         "timed_out": {
-          "description": "true: the wait limit came first",
           "type": "boolean"
         },
         "timeout_secs": {
-          "description": "wait limit in seconds",
           "type": [
             "integer",
             "null"
           ]
         },
         "uptime_ms": {
-          "description": "time since start in ms",
           "type": [
             "integer",
             "null"
           ]
         },
         "waiting_for_input": {
-          "description": "true: the program waits for sh.type(text)",
           "type": "boolean"
         },
         "op": {
-          "description": "always shell",
           "const": "shell"
         }
       }

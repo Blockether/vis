@@ -492,10 +492,8 @@ def _shell_repr(result):
 
 
 def _shell_attr_hint(self, name):
-    """Name each shell field with its schema meaning when an attribute is missing."""
-    from blockether.vis._shell_result import _shell_attr_miss
-
-    return _shell_attr_miss(list(self), name)
+    """Give the plain Python message. The shell prompt describes the fields."""
+    return f"'ShellResult' object has no attribute {name!r}"
 
 
 def install(namespace):

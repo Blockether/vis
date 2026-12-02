@@ -61,19 +61,14 @@ def test_invalid_options_do_not_start_a_process(
     assert not marker.exists()
 
 
-def test_a_field_answers_by_attribute_and_a_miss_names_the_fields(four_lines):
+def test_a_field_answers_by_attribute_and_a_miss_is_a_plain_error(four_lines):
     assert four_lines.exit == 0
     assert four_lines.out == four_lines["out"]
     assert list(four_lines.keys()) == list(dict(four_lines))
     assert json.loads(json.dumps(four_lines)) == dict(four_lines)
     with pytest.raises(AttributeError) as attribute:
         str(four_lines.outp)
-    assert "'outp' is not a field of this shell result" in str(attribute.value)
-    assert "Did you mean 'out'?" in str(attribute.value)
-    assert "Read a field as r.exit or r['exit']." in str(attribute.value)
-    assert "Method: r.logs(offset, lines)." in str(attribute.value)
-    assert " is r." not in str(attribute.value)
-    assert "\n  exit: exit code; None while it runs" in str(attribute.value)
+    assert str(attribute.value) == "'ShellResult' object has no attribute 'outp'"
     assert four_lines.err == four_lines["out"]
     assert "err" not in four_lines
     with pytest.raises(KeyError) as key:

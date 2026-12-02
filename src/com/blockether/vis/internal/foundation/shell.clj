@@ -2881,7 +2881,13 @@
        "`sh = await shell(cmd)` gives the process handle. `r = await sh` reads the completed result. "
        "`r.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
        "`r.out` is bounded text with stdout and stderr in terminal order; `r.err` is the same text. "
-       "`r.log_path` names the raw log.")
+       "`r.log_path` names the raw log. Other fields: `status` running or exited; `timed_out` the wait "
+       "limit came first; `waiting_for_input` the program waits for `sh.type`; `out_omitted_chars` "
+       "chars cut from `out`, read them with `r.logs()`; `offset`, `next_offset`, `is_eof` the log "
+       "cursor; `id` the alias; `attach` the call that gets the handle again; `already_running` the id "
+       "was live, no new start; `stage` run, logs or send; `keys` the keys sent to the terminal, read it "
+       "as `r['keys']`; `pid`, `cwd`, `command`, `note`; `started_at`, `finished_at` epoch ms; "
+       "`duration_ms`, `uptime_ms`, `cpu_ms`, `cpu_percent`, `rss_bytes`.")
      :description
      (str
        "`sh = await shell(command, cwd=dir, env={...})` starts one `bash -lc` command under a terminal. "
