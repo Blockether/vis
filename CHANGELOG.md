@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.7] - 2026-12-02
+
+### Fixed
+
+- Turns: when a provider stream breaks while the model writes only tool input, Vis sends the request again. Before, the turn stopped.
+- Turns: when a stream stalls or the provider marks a response incomplete after output, Vis sends the request again. A response that a content filter stopped is not sent again.
+- Turns: when you stop a turn while Vis waits to send the request again, the turn does not keep the discarded partial answer.
+
 ## [v0.8.6] - 2026-12-02
 
 ### Fixed
