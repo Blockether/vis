@@ -1,17 +1,14 @@
 (ns com.blockether.vis.internal.foundation.shell-log
   "Shell output stored on disk and read in bounded windows.
 
-   Every byte read from a shell is appended to
-   `~/.vis/logs/YYYY-MM-DD/shell/<session>/<id>.log`, using the UTC start date.
-   The pump keeps only a fixed-size transfer buffer, not a copy of the output.
-   Live views and later reads use the same file.
+   Each run writes to `~/.vis/logs/YYYY-MM-DD/shell/<session>/<id>.log`, using
+   the UTC start date. At the size limit, keep the first and last bytes and
+   replace the middle with one line that gives the number of dropped bytes.
 
-   A chunk is the paging contract for a growing file, key for key: give an
-   `offset`, get the bytes and the `next-offset` to continue from; a NEGATIVE
-   `offset` names LINES from the end instead (`-50` is the last 50). Feeding
-   `next-offset` back in a loop yields the WHOLE stream with no overlap and no
-   gap, which is why there is no `dropped` count anywhere in this namespace —
-   nothing is dropped, so nothing has to be reported as lost.
+   Use `next-offset` to continue a read. Offsets refer to the original output,
+   so an offset in the retained tail stays valid when the file is compacted.
+   A forward read from a dropped offset resumes at the truncation marker.
+   A negative `offset` counts lines from the end (`-50` is the last 50).
 
    `is-eof` means \"you have read everything WRITTEN so far\", never \"the command
    finished\": the process's own status belongs to its handle, not to a read of
@@ -24,7 +21,7 @@
    cascade retires it in the same breath.
 
    Bytes on disk, index in the DB. The log never becomes a row: it is an
-   append-only stream read by offset, and sqlite would turn every pump flush into
+   file read by offset, and sqlite would turn every pump flush into
    a blob rewrite and every cursor read into a substring over that blob. What
    the DB carries is the ROW that makes a log FINDABLE without holding a
    handle — the command, the path, the start/end and the exit — on the
@@ -110,18 +107,6 @@
               (paths/log-date-dirs))
         (io/file (session-dir session) filename))))
 
-(defn open!
-  "Create (truncating) the log file for `session`/`id` and return the sink the
-   pump writes through: `{:path :out}`. Truncating is the point — a new spawn
-   under an id IS a new shell, and its log starts at offset 0."
-  ([session id] (open! session id nil))
-  ([session id generation]
-   (let [^File f (if generation
-                   (io/file (session-dir session) "generations" (str (safe-name generation) ".log"))
-                   (io/file (session-dir session) (str (safe-name id) ".log")))]
-     (io/make-parents f)
-     {:path (.getPath f) :out (java.io.BufferedOutputStream. (java.io.FileOutputStream. f false))})))
-
 (defn drain!
   "Copy raw bytes from `in` to `sink` with a fixed-size transfer buffer.
 
@@ -198,15 +183,183 @@
                         :else 0)))))
 
 (defn- read-bytes
-  ^bytes [^File f ^long off ^long n]
+  ^bytes [^RandomAccessFile raf ^long off ^long n]
   (let [buf (byte-array n)]
-    (with-open [raf (RandomAccessFile. f "r")]
-      (.seek raf off)
-      (loop [read 0]
-        (if (>= read n)
-          buf
-          (let [got (.read raf buf (int read) (int (- n read)))]
-            (if (neg? got) (java.util.Arrays/copyOf buf (int read)) (recur (+ read got)))))))))
+    (.seek raf off)
+    (.readFully raf buf)
+    buf))
+
+(def ^:private head-bytes (* 8 1024 1024))
+
+(def ^:private tail-bytes (* 32 1024 1024))
+
+(def ^:private log-cap (+ (long head-bytes) (long tail-bytes) (* 8 1024 1024)))
+
+(def ^:private log-locks (vec (repeatedly 64 #(Object.))))
+
+(defn- log-lock
+  "Serialize a compaction with readers of the same path. Do not retain a lock per log."
+  [^File file]
+  (nth log-locks (bit-and 63 (long (hash (.getAbsolutePath file))))))
+
+(defn- marker-bytes
+  ^bytes [dropped]
+  (.getBytes (str "\n[Vis: " dropped " bytes dropped from the middle of this log]\n")
+             StandardCharsets/US_ASCII))
+
+(defn- compact!
+  "Keep the head and copy the newest tail left in bounded blocks. Leave space
+   for more appends so the tail does not need to move on each write."
+  [^RandomAccessFile raf [saved-head old-dropped old-marker-length]]
+  (let [len
+        (.length raf)
+
+        head
+        (long (or saved-head
+                  (- (long head-bytes)
+                     (partial-tail (read-bytes raf (- (long head-bytes) 4) 4) 4))))
+
+        start
+        (- len (long tail-bytes))
+
+        probe
+        (read-bytes raf start 4)
+
+        tail
+        (+ start (partial-head probe 4))
+
+        dropped
+        (+ (long old-dropped) (- tail head (long old-marker-length)))
+
+        marker
+        (marker-bytes dropped)
+
+        marker-length
+        (alength marker)
+
+        dest
+        (+ head marker-length)
+
+        buffer
+        (byte-array 65536)]
+
+    (.seek raf head)
+    (.write raf marker)
+    (loop [src
+           tail
+
+           dst
+           dest]
+
+      (when (< src len)
+        (let [n (int (min (alength buffer) (- len src)))]
+          (.seek raf src)
+          (.readFully raf buffer 0 n)
+          (.seek raf dst)
+          (.write raf buffer 0 n)
+          (recur (+ src n) (+ dst n)))))
+    (.setLength raf (+ dest (- len tail)))
+    [head dropped marker-length]))
+
+(defn- bounded-output
+  ^OutputStream [^File file]
+  (let [lock
+        (log-lock file)
+
+        raf
+        (locking lock
+          (let [raf (RandomAccessFile. file "rw")]
+            (try (.setLength raf 0) raf (catch Throwable t (.close raf) (throw t)))))
+
+        layout
+        (volatile! [nil 0 0])
+
+        append!
+        (fn [^bytes buf off n]
+          (locking lock
+            (loop [off
+                   (long off)
+
+                   left
+                   (long n)]
+
+              (when (pos? left)
+                (let [pos
+                      (.getFilePointer raf)
+
+                      pos
+                      (if (= pos (long log-cap))
+                        (do (vswap! layout #(compact! raf %)) (.getFilePointer raf))
+                        pos)
+
+                      n
+                      (int (min left (- (long log-cap) pos)))]
+
+                  (.write raf buf (int off) n)
+                  (recur (+ off n) (- left n)))))))]
+
+    (proxy [OutputStream] []
+      (write
+        ([b]
+         (if (bytes? b)
+           (append! b 0 (alength ^bytes b))
+           (append! (byte-array [(unchecked-byte b)]) 0 1)))
+        ([buf off n]
+         (java.util.Objects/checkFromIndexSize (int off) (int n) (alength ^bytes buf))
+         (append! buf off n)))
+      (close [] (locking lock (.close raf))))))
+
+(defn open!
+  "Start a run with an empty log. The pump writes to `:out`; readers use `:path`."
+  ([session id] (open! session id nil))
+  ([session id generation]
+   (let [^File f (if generation
+                   (io/file (session-dir session) "generations" (str (safe-name generation) ".log"))
+                   (io/file (session-dir session) (str (safe-name id) ".log")))]
+     (io/make-parents f)
+     {:path (.getPath f) :out (bounded-output f)})))
+
+(defn- log-layout
+  "Read the truncation marker at the head boundary, if present. Its count
+   restores the original byte offsets after the sink closes or Vis restarts."
+  [^RandomAccessFile raf ^long len]
+  (when (<= (+ (long head-bytes) (long tail-bytes)) len (long log-cap))
+    (let [base
+          (- (long head-bytes) 3)
+
+          ^bytes buf
+          (read-bytes raf base 96)
+
+          m
+          (re-matcher #"\n\[Vis: ([0-9]{1,19}) bytes dropped from the middle of this log\]\n"
+                      (String. buf StandardCharsets/ISO_8859_1))]
+
+      (when (and (.find m) (<= (.start m) 3))
+        (let [dropped
+              (parse-long (.group m 1))
+
+              marker-length
+              (- (.end m) (.start m))]
+
+          (when (and dropped
+                     (<= (- (long log-cap) (long head-bytes) (long tail-bytes))
+                         (long dropped)
+                         (- Long/MAX_VALUE len)))
+            {:head (+ base (.start m))
+             :gap (- (long dropped) marker-length)
+             :marker-length marker-length
+             :dropped-bytes dropped}))))))
+
+(defn log-end
+  "Original byte offset of the end of the current file."
+  ^long [^File file]
+  #_{:clj-kondo/ignore [:locking-suspicious-lock]}
+  (locking (log-lock file)
+    (if-not (.isFile file)
+      0
+      (with-open [raf (RandomAccessFile. file "r")]
+        (let [len (.length raf)]
+          (+ len (long (or (:gap (log-layout raf len)) 0))))))))
 
 (defn- tail-line-offset
   "Byte offset of the FIRST of the last `n` lines of `file`, searched inside the
@@ -225,7 +378,7 @@
    `len` is where the search ENDS, not necessarily the file's length: a tail read
    passes the length, and a backward `:lines` window passes the offset it ends at,
    which is how the same walk answers \"the ten lines ABOVE here\"."
-  ^long [^File f ^long len ^long lim ^long n]
+  ^long [^RandomAccessFile raf ^long len ^long lim ^long n]
   (let [win
         (long (min len lim))
 
@@ -233,7 +386,7 @@
         (- len win)
 
         ^bytes buf
-        (if (pos? win) (read-bytes f base win) (byte-array 0))
+        (if (pos? win) (read-bytes raf base win) (byte-array 0))
 
         got
         (long (alength buf))
@@ -272,16 +425,139 @@
           (if (>= (inc (long seen)) n) (- (inc i) head) (recur (inc i) (inc (long seen))))
           :else (recur (inc i) seen))))
 
+(defn- physical-offset
+  "Translate a log cursor to the stored file. The removed range maps to the marker."
+  ^long [^long offset {:keys [head gap]}]
+  (if (and head (> offset (long head))) (max (long head) (- offset (long gap))) offset))
+
+(defn- read-window
+  [id ^RandomAccessFile raf length {:keys [offset limit lines]} layout]
+  (let [len
+        (long length)
+
+        want-lines
+        (let [n (long (or lines 0))]
+          (when-not (zero? n) (if (neg? n) (- n) n)))
+
+        ;; A negative count is a DIRECTION, not a smaller number: the same N
+        ;; lines, taken above `:offset` instead of below it.
+        back-lines?
+        (boolean (and lines (neg? (long lines))))
+
+        lim
+        (-> (long (or limit default-chunk-bytes))
+            (max 1)
+            (min (long max-chunk-bytes)))
+
+        ;; Where a BACKWARD window ends: the offset the caller is looking at, or the
+        ;; end of the log when there is none. Nothing above it is what `:lines -n` asks
+        ;; for, so it also caps the read below.
+        back-anchor
+        (long (if (and offset (not (neg? (long offset)))) (min (long offset) len) len))
+
+        off
+        (long
+          (cond
+            ;; NEGATIVE `:lines`: the N lines that END at `back-anchor` — the window
+            ;; slides UP, and the forward line window below closes the chunk exactly
+            ;; where the caller was already reading.
+            back-lines? (tail-line-offset raf back-anchor lim want-lines)
+            ;; No offset: the tail bytes, what a watcher of a live command wants.
+            ;; `:lines` with no offset anchors at the last N lines, not at the
+            ;; last N bytes: the caller counted lines, so the read starts on one.
+            (and (nil? offset) want-lines) (tail-line-offset raf len lim want-lines)
+            (nil? offset) (max 0 (- len lim))
+            ;; NEGATIVE: the last `n` LINES, the same reading `tail -n 50` has.
+            ;; A line count is the unit a caller actually holds; a byte offset for
+            ;; it is only knowable after reading the file, which is the read they
+            ;; were trying to make.
+            (neg? (long offset)) (tail-line-offset raf len lim (- (long offset)))
+            :else (-> (long offset)
+                      (max 0)
+                      (min len))))
+
+        want
+        (long (min (- len off) lim))
+
+        ^bytes buf
+        (if (pos? want) (read-bytes raf off want) (byte-array 0))
+
+        got
+        (long (alength buf))
+
+        head
+        (long (partial-head buf got))
+
+        tail
+        (long (if (< (+ off got) len) (partial-tail buf got) 0))
+
+        whole-n
+        (long (max 0 (- got head tail)))
+
+        ;; The LINE window closes the chunk early; `next-offset` then names the
+        ;; first byte of the line after it, so the next call continues there. A
+        ;; BACKWARD window also stops at its anchor: asking for more lines than sit
+        ;; above the offset is the head up to it, never a read that runs past it.
+        keep-n
+        (long (cond-> (if want-lines (line-window-length buf head whole-n want-lines) whole-n)
+                back-lines?
+                (min (max 0 (- back-anchor off head)))))
+
+        start
+        (+ off head)
+
+        stop
+        (+ start keep-n)
+
+        {:keys [gap marker-length] head-end :head}
+        layout
+
+        tail-start
+        (when head-end (+ (long head-end) (long marker-length)))
+
+        logical
+        (fn [n]
+          (if (and head-end (> (long n) (long head-end))) (+ (long n) (long gap)) n))
+
+        ;; The first byte of a marker page is after the missing range. A
+        ;; head page ending at the same seam still points to the gap.
+        from
+        (if (and head-end (= start head-end) (pos? keep-n)) (+ start (long gap)) (logical start))
+
+        chunk
+        {:id (str id)
+         :offset from
+         :next-offset (logical stop)
+         :text (String. buf (int head) (int keep-n) StandardCharsets/UTF_8)
+         :is-eof (>= stop len)
+         :is-truncated (or (< keep-n whole-n) (< (+ off got) len))}]
+
+    (if-not layout
+      chunk
+      (with-meta chunk
+        {:terminal-base (cond (>= start (long tail-start)) (logical tail-start)
+                              (>= start (long head-end)) (+ (long head-end) (long gap))
+                              :else 0)
+         :terminal-seams (into []
+                               (keep (fn [n]
+                                       (when (< start n (inc stop))
+                                         (.length (String. buf
+                                                           (int head)
+                                                           (int (- (long n) start))
+                                                           StandardCharsets/UTF_8)))))
+                               [head-end tail-start])
+         :dropped-bytes (:dropped-bytes layout)}))))
+
 (defn read-chunk
   "Read shell `id`'s log `file` from `:offset` and answer a [[::log-chunk]].
 
    With no `:offset` the read is the TAIL — the last [[default-chunk-bytes]] —
    because that is what someone watching a live command wants, and the head is
    one `{:offset 0}` away rather than gone. With a POSITIVE offset it reads
-   FORWARD from exactly that byte, which is what a loop feeding `next-offset`
-   does. A NEGATIVE offset counts LINES back from the end — `{:offset -50}` is
-   the last 50 lines — and clamps to the start of the window when the log holds
-    fewer, so more tail than exists is the whole log rather than an error.
+   FORWARD from that original byte offset, or from the truncation marker if
+   that byte was removed. Use `next-offset` to continue. A NEGATIVE offset counts
+   lines from the end (`{:offset -50}` reads the last 50 lines). If the log holds
+   fewer lines, the read starts at the beginning of the window.
 
    `:lines` N is the LINE window: the answer holds at most N lines, and with no
    `:offset` it is anchored at the last N — so `{:lines 10}` is the last ten
@@ -296,84 +572,20 @@
    printed nothing yet and a shell whose log was deleted read alike, and neither
    is worth an exception."
   ([id file] (read-chunk id file nil))
-  ([id ^File file {:keys [offset limit lines]}]
-   (let [want-lines
-         (let [n (long (or lines 0))]
-           (when-not (zero? n) (if (neg? n) (- n) n)))
+  ([id ^File file {:keys [offset end] :as opts}]
+   #_{:clj-kondo/ignore [:locking-suspicious-lock]}
+   (locking (log-lock file)
+     (if-not (.isFile file)
+       (read-window id nil 0 opts nil)
+       (with-open [raf (RandomAccessFile. file "r")]
+         (let [len (.length raf)
+               layout (log-layout raf len)
+               len (if end (min len (physical-offset (long end) layout)) len)
+               opts (cond-> opts
+                      (and offset (not (neg? (long offset))))
+                      (assoc :offset (physical-offset (long offset) layout)))]
 
-         ;; A negative count is a DIRECTION, not a smaller number: the same N
-         ;; lines, taken above `:offset` instead of below it.
-         back-lines?
-         (boolean (and lines (neg? (long lines))))
-
-         len
-         (long (if (.isFile file) (.length file) 0))
-
-         lim
-         (-> (long (or limit default-chunk-bytes))
-             (max 1)
-             (min (long max-chunk-bytes)))
-
-         ;; Where a BACKWARD window ends: the offset the caller is looking at, or the
-         ;; end of the log when there is none. Nothing above it is what `:lines -n` asks
-         ;; for, so it also caps the read below.
-         back-anchor
-         (long (if (and offset (not (neg? (long offset)))) (min (long offset) len) len))
-
-         off
-         (long
-           (cond
-             ;; NEGATIVE `:lines`: the N lines that END at `back-anchor` — the window
-             ;; slides UP, and the forward line window below closes the chunk exactly
-             ;; where the caller was already reading.
-             back-lines? (tail-line-offset file back-anchor lim want-lines)
-             ;; No offset: the tail bytes, what a watcher of a live command wants.
-             ;; `:lines` with no offset anchors at the last N lines, not at the
-             ;; last N bytes: the caller counted lines, so the read starts on one.
-             (and (nil? offset) want-lines) (tail-line-offset file len lim want-lines)
-             (nil? offset) (max 0 (- len lim))
-             ;; NEGATIVE: the last `n` LINES, the same reading `tail -n 50` has.
-             ;; A line count is the unit a caller actually holds; a byte offset for
-             ;; it is only knowable after reading the file, which is the read they
-             ;; were trying to make.
-             (neg? (long offset)) (tail-line-offset file len lim (- (long offset)))
-             :else (-> (long offset)
-                       (max 0)
-                       (min len))))
-
-         want
-         (long (min (- len off) lim))
-
-         ^bytes buf
-         (if (pos? want) (read-bytes file off want) (byte-array 0))
-
-         got
-         (long (alength buf))
-
-         head
-         (long (partial-head buf got))
-
-         tail
-         (long (if (< (+ off got) len) (partial-tail buf got) 0))
-
-         whole-n
-         (long (max 0 (- got head tail)))
-
-         ;; The LINE window closes the chunk early; `next-offset` then names the
-         ;; first byte of the line after it, so the next call continues there. A
-         ;; BACKWARD window also stops at its anchor: asking for more lines than sit
-         ;; above the offset is the head up to it, never a read that runs past it.
-         keep-n
-         (long (cond-> (if want-lines (line-window-length buf head whole-n want-lines) whole-n)
-                 back-lines?
-                 (min (max 0 (- back-anchor off head)))))]
-
-     {:id (str id)
-      :offset (+ off head)
-      :next-offset (+ off head keep-n)
-      :text (String. buf (int head) (int keep-n) StandardCharsets/UTF_8)
-      :is-eof (>= (+ off head keep-n) len)
-      :is-truncated (or (< keep-n whole-n) (< (+ off got) len))})))
+           (read-window id raf len opts layout)))))))
 
 ;; The index row: which logs does this session have?
 

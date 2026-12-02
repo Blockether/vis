@@ -396,6 +396,81 @@
                     (io/delete-file file true))))))
 
 (defdescribe
+  bounded-log-test
+  (it
+    "removes the middle during a run and keeps the head, newest tail and live cursor"
+    (with-dated-logs
+      (fn [_]
+        (let [sid
+              (session-id "bounded")
+
+              sink
+              (shell-log/open! sid "build")
+
+              file
+              (io/file (:path sink))
+
+              ^java.io.OutputStream out
+              (:out sink)
+
+              mib
+              (* 1024 1024)
+
+              cap
+              (* 48 mib)
+
+              block
+              (byte-array mib (byte 120))
+
+              write-text!
+              (fn [^String text]
+                (.write out (.getBytes text "UTF-8")))
+
+              tail
+              (fn []
+                (shell-log/read-chunk "build" file {:offset -1}))]
+
+          (try
+            ;; Place a multibyte character across the cut in the head.
+            (write-text! "start\n")
+            (dotimes [_ 7]
+              (.write out block))
+            (.write out block 0 (- mib 7))
+            (write-text! "🚀\n")
+            (dotimes [_ 39]
+              (.write out block))
+            (write-text! "\nbefore\n")
+            (let [cursor (:next-offset (tail))]
+              (dotimes [_ 33]
+                (.write out block)
+                (expect (<= (.length file) cap)))
+              (write-text! "\nnewest\n")
+              (expect (= "newest\n" (:text (tail))))
+              (let [page (shell-log/read-chunk "build" file {:offset cursor})]
+                (expect (<= cursor (:offset page)))
+                (expect (str/starts-with? (:text page) "\n[Vis: "))
+                (expect (str/ends-with? (:text page) "xxxxxxxx")))
+              (let [head-cut (dec (* 8 mib))
+                    seam (shell-log/read-chunk "build" file {:offset (- head-cut 8) :limit 128})
+                    marker (re-find #"\[Vis: (\d+) bytes dropped from the middle of this log\]"
+                                    (:text seam))
+                    end (:next-offset (tail))
+                    disk-marker-size (+ 2 (count (first marker)))]
+
+                (expect (= "start\n"
+                           (:text (shell-log/read-chunk "build" file {:offset 0 :lines 1}))))
+                (expect (some? marker))
+                (expect (not (str/includes? (:text seam) "�")))
+                (expect (= (+ (* 80 mib) 20) end))
+                (expect (= (+ (- end (.length file)) disk-marker-size)
+                           (parse-long (second marker))))
+                (write-text! "latest\n")
+                (expect (= "latest\n" (:text (shell-log/read-chunk "build" file {:offset end}))))
+                (shell-log/close! sink)
+                (expect (= "latest\n" (:text (tail))))))
+            (finally (shell-log/close! sink))))))))
+
+(defdescribe
   dated-logs-test
   (it "writes a new shell under its UTC start date"
       (with-dated-logs

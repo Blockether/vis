@@ -13,11 +13,10 @@
    budget, a second result shape and a second failure mode for what `&&` already says.
 
    1. `sh = await bash(\"ls\", wait=30)` — `bash -lc` in the workspace root, spawned
-      under a REAL pty, its merged output streamed verbatim to a log FILE and
-      registered as a session resource. `sh.snapshot()` reads the current state.
-      Output is bounded at READ time to a head+tail budget per stream, so only the
-      MIDDLE of a huge stream is dropped, never its start or end. A non-zero exit is
-      DATA the model reads, not an error.
+      under a REAL pty. It writes merged output to a bounded log file and
+      registers the process as a session resource. `sh.snapshot()` reads the
+      current state. The file and the result keep the start and end of large
+      output. A non-zero exit is data, not a tool error.
 
    2. A server, watcher or long build is the SAME call — you simply do not wait for
       it, or you wait for less than it takes. A wait that expires is never a lost
@@ -170,23 +169,23 @@
   (let [capture
         (capped-capture max-sync-head-chars max-sync-tail-chars)
 
-        length
-        (.length file)]
-
-    (loop [offset 0]
-      (when (< offset length)
-        (when (.isInterrupted (Thread/currentThread))
-          (throw (InterruptedException. "Bash log read interrupted")))
-        (let [chunk (shell-log/read-chunk "run"
-                                          file
-                                          {:offset offset
-                                           :limit (min (long shell-log/max-chunk-bytes)
-                                                       (- length offset))})
-              next-offset (long (:next-offset chunk))]
-
-          ((:append! capture) (:text chunk))
-          (when (> next-offset offset) (recur next-offset)))))
-    ((:snapshot capture))))
+        end (shell-log/log-end file)
+        dropped (loop [offset 0, dropped 0]
+                  (if (>= offset end)
+                    dropped
+                    (do
+                      (when (.isInterrupted (Thread/currentThread))
+                        (throw (InterruptedException. "Bash log read interrupted")))
+                      (let [chunk (shell-log/read-chunk "run" file
+                                                       {:offset offset :end end
+                                                        :limit shell-log/max-chunk-bytes})
+                            next-offset (long (:next-offset chunk))
+                            dropped (long (or (:dropped-bytes (meta chunk)) dropped))]
+                        ((:append! capture) (:text chunk))
+                        (if (> next-offset offset)
+                          (recur next-offset dropped)
+                          dropped)))))]
+    (assoc ((:snapshot capture)) :end end :dropped-bytes dropped)))
 
 (defn- truncation-note
   "Note for a command whose capture lost a middle. Truncation splices a marker
@@ -372,8 +371,8 @@
    resolved to the frame the terminal was left showing. What a human sitting at
    that terminal SAW is what `out` carries and every consumer displays — a colour
    reset git wrote ONLY because our pty made isatty() true is invisible to a human
-   and a literal `[m` to anyone reading the string. The raw stream stays whole on
-   disk at `log_path` for anyone who wants the bytes."
+   and a literal `[m` to anyone reading the string. The file at `log_path` keeps
+   raw terminal bytes."
   [s]
   (when (some? s)
     (-> (str s)
@@ -458,6 +457,22 @@
           (when (and out visible?) (.append out c))
           (recur (inc i) (if visible? :plain next-mode)))))))
 
+(defn- terminal-window
+  "Restart ANSI parsing after omitted bytes. An escape in the head can have
+   its terminator in the removed range. It must not hide the marker or tail."
+  [mode ^String text seams emit?]
+  (if (empty? seams)
+    (terminal-chunk mode text emit?)
+    (let [out (when emit? (StringBuilder.))]
+      (doseq [[from to] (partition 2 1 (cons 0 seams))]
+        (when out
+          (.append out ^String (:text (terminal-chunk (if (zero? (long from)) mode :plain)
+                                                      (.substring text (int from) (int to)) true)))))
+      (let [last-part (terminal-chunk :plain (.substring text (int (peek seams))) emit?)]
+        (if out
+          (assoc last-part :text (str out (:text last-part)))
+          last-part)))))
+
 (defonce ^:private ^LinkedHashMap terminal-checkpoints (LinkedHashMap. 256 (float 0.75) true))
 
 (defn- terminal-log-text
@@ -466,7 +481,7 @@
    in bounded chunks; following next_offset reuses the preceding checkpoint.
    Active logs use the spawn's exit atom as a generation token. Retired files
    use filesystem identity and revision, so replacement cannot reuse old state."
-  [id ^File file entry {:keys [offset next-offset text]}]
+  [id ^File file entry {:keys [offset next-offset text] :as window}]
   (if (empty? text)
     ""
     (let [^"[Ljava.nio.file.LinkOption;" options
@@ -480,7 +495,11 @@
 
           generation
           [(.getPath file) (.fileKey attrs) (.creationTime attrs)
-           (or (:exit entry) [(.size attrs) (.lastModifiedTime attrs)])]
+           (or (:exit entry) [(.size attrs) (.lastModifiedTime attrs)])
+           (:dropped-bytes (meta window))]
+
+          base
+          (long (or (:terminal-base (meta window)) 0))
 
           key
           [generation offset]
@@ -488,7 +507,7 @@
           mode
           (or (locking checkpoints (.get checkpoints key))
               (loop [at
-                     0
+                     base
 
                      mode
                      :plain]
@@ -499,19 +518,21 @@
                         (shell-log/read-chunk id
                                               file
                                               {:offset at
-                                               :limit (min shell-log/default-chunk-bytes
-                                                           (- offset at))})
+                                               :end offset})
 
                         next-at
                         (:next-offset chunk)]
 
-                    (when (<= next-at at)
-                      (throw (ex-info "Bash log changed while reading terminal context."
-                                      {:id id :offset offset :at at})))
-                    (recur next-at (:mode (terminal-chunk mode (:text chunk) false)))))))
+                    (if (or (<= next-at at)
+                            (not= (:dropped-bytes (meta window)) (:dropped-bytes (meta chunk))))
+                      ;; Compaction can remove the prefix of this already-read
+                      ;; window. Its previous parser mode is no longer available.
+                      :plain
+                      (recur next-at (:mode (terminal-window mode (:text chunk)
+                                                             (:terminal-seams (meta chunk)) false))))))))
 
           result
-          (terminal-chunk mode text true)]
+          (terminal-window mode text (:terminal-seams (meta window)) true)]
 
       (locking checkpoints
         (.put checkpoints key mode)
@@ -557,7 +578,10 @@
    named, since a confined `gh`/`git`/`security` otherwise fails with an opaque
    Security-framework message and no mention of the jail."
   [env out]
-  (or (truncation-note out)
+  (or (some->> [(truncation-note out)
+                (when (pos? (long (:dropped-bytes out 0)))
+                  (str "The log dropped " (:dropped-bytes out) " bytes from the middle."))]
+               (keep identity) seq (str/join " "))
       (when (process-jail/keychain-denial? (:text out))
         ;; No policy fn means no jail: an opaque Security failure is then a real
         ;; Keychain miss and blaming confinement would send the caller the wrong way.
@@ -1624,14 +1648,15 @@
   [stage id entry]
   (let [core (bg-core stage id entry)
         file (io/file (:log-path entry))
-        end (.length file)
-        {:keys [text omitted]} (capture-log file)]
-    (assoc core
+        {:keys [text omitted end dropped-bytes]} (capture-log file)]
+    (cond-> (assoc core
            "out" (normalize-terminal-output text)
            "out_omitted_chars" (long (or omitted 0))
            "duration_ms" (max 0 (- (long (or @(:exited-at entry) (util/now-ms)))
                                       (long (:started-at entry))))
-           "next_offset" end)))
+           "next_offset" end)
+      (and (pos? (long dropped-bytes)) (nil? (get core "note")))
+      (assoc "note" (str "The log dropped " dropped-bytes " bytes from the middle.")))))
 
 (defn- live-process-snapshot [id entry]
   (let [result (bg-core "run" id entry {:defer-usage? true})
@@ -1648,6 +1673,8 @@
                           "waiting_for_input" (boolean (and live? (:stdin-tty? entry)
                                                             (terminal-reader (:pid (:proc entry))))))
       (= "running" (get result "status")) (dissoc "timed_out" "timeout_secs")
+      (and (:dropped-bytes (meta chunk)) (nil? (get result "note")))
+      (assoc "note" (str "The log dropped " (:dropped-bytes (meta chunk)) " bytes from the middle."))
       (and live? quiet-ms (>= (long quiet-ms) (long quiet-note-ms)) (str/blank? out))
       (assoc "note" (str "No output and almost no CPU for " (quot (long quiet-ms) 1000)
                          " s. Check the log with sh.logs(-20).")))))
@@ -2144,10 +2171,10 @@
 (defn- shell-logs-impl
   "ONE read of a shell's log, by byte OFFSET or by LINES from the end.
 
-   The log is a file, so a read is a WINDOW on it and the caller owns the cursor:
-   feed `next_offset` back and the loop walks the whole stream, however long it
-   grew. There is no `n`, no eviction and no `dropped` — nothing a shell printed
-   is ever gone while the session lives.
+   Feed `next_offset` back to read the next page. The log keeps the start and
+   end of large output. A marker line gives the number of bytes removed from
+   the middle. If a live cursor points into removed output, the next page starts
+   at the marker.
 
    With no `:offset` the window is the TAIL, which is what someone watching a live
    command wants; `{:offset 0}` is the head, and a loop from there is the whole
@@ -2203,8 +2230,7 @@
                     ;; Every shell is a PTY, so a tool writes for a SCREEN: CRLF line ends,
                     ;; progress redrawn with a bare CR, colour and keypad escapes it only
                     ;; sent because isatty() was true. The model reads TEXT, so this window
-                    ;; is the terminal's own reading of those bytes — the raw stream stays
-                    ;; whole on disk at `log_path` for anyone who wants it.
+                    ;; is the terminal's reading of the raw bytes at `log_path`.
                     "out"
                     (terminal-log-text id file entry chunk)
                     "offset" (:offset chunk)
@@ -2782,7 +2808,8 @@
    it, bounded to ten pages by default. Paging stops at the current snapshot's EOF
    the process is live; call `sh.logs()` later to read output written later.
    `out` is normalized text: terminal colours and controls are handled automatically.
-   `log_path` preserves raw terminal bytes, not the text view used for parsing."
+   `log_path` keeps raw terminal bytes. If the file reaches its limit, it keeps
+   the start and end and marks the removed bytes."
   {:arglists '([id] [id opts])}
   [env & args]
   (shell-dispatch env (assoc (shell-call-opts ["id"] args) "op" "logs")))
@@ -2907,7 +2934,8 @@
        "limit. The fields of `sh` show the state at that time. "
        "`sh.exit` is the exit code: `None` while the program runs, and a nonzero code is data. "
        "`sh.out` is bounded text with stdout and stderr in terminal order; `sh.err` is the same text. "
-       "`sh.log_path` names the raw log. Other fields: `status` running or exited; `timed_out` the "
+       "`sh.log_path` names the raw log. The log keeps the start and end of large output, with a marker "
+       "for the removed bytes. Other fields: `status` running or exited; `timed_out` the "
        "`timeout` stopped the process; `waiting_for_input` the program waits for `sh.type`; "
        "`out_omitted_chars` chars cut from `out`, read them with `sh.logs()`; `offset`, `next_offset`, "
        "`is_eof` the log cursor; `id` the alias; `attach` the call that gets the handle again; "

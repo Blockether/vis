@@ -445,6 +445,35 @@
                  (expect (str/includes? (slurp (get logged "log_path")) "\u001b[")))
                (finally (resources/stop-all! sid) (shell-log/delete-session-logs! sid)))))))
 
+(defdescribe shell-bounded-output-test
+  (it "shows the truncation marker even across a cut terminal escape"
+      (binding [workspace/*workspace-root* (workspace/trunk-root)]
+        (with-redefs-fn {#'shell-log/head-bytes 128
+                         #'shell-log/tail-bytes 512
+                         #'shell-log/log-cap 1024}
+          (fn []
+            (let [sid (str "shell-bounded-output-" (System/nanoTime))
+                  env {:session-id sid}
+                  id "bounded"
+                  command (str "printf 'start\\n\\033]'; "
+                               "head -c 1500 /dev/zero | tr '\\000' x; "
+                               "printf '\\007\\nnewest\\n'")]
+              (try
+                (bash-bg* env id command)
+                (let [waited (wait* env id)
+                      logged (:result (shell-logs* env id {:offset 0}))
+                      tail (:result (shell-logs* env id {:offset -1}))
+                      ^java.io.File file (shell-log/log-file sid id)]
+                  (expect (= 0 (get waited "exit")))
+                  (expect (str/ends-with? (get waited "out") "newest\n"))
+                  (expect (str/includes? (get waited "note") "bytes from the middle"))
+                  (expect (str/starts-with? (get logged "out") "start\n"))
+                  (expect (str/includes? (get logged "out") "bytes dropped from the middle"))
+                  (expect (= "newest\n" (get tail "out")))
+                  (expect (= (get waited "next_offset") (get tail "next_offset")))
+                  (expect (> (long (get waited "next_offset")) (.length file))))
+                (finally (resources/stop-all! sid) (shell-log/delete-session-logs! sid)))))))))
+
 (defdescribe
   shell-logs-split-controls-test
   ;; Regression: Linux v0.2.1 release CI split ESC from the following [m in a
