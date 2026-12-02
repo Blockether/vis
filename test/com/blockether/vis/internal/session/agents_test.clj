@@ -705,6 +705,42 @@
                                    (future-cancel files)))))
                     (finally (deliver finish-publish true) (future-cancel asking)))))))))))
 
+;; Regression, user report: a council.changed watch stayed in the Task panel for 411 minutes
+;; after its turn ended. specs/tla/runtime/CouncilRequestWatch.tla holds the rules.
+(defdescribe council-watch-lifetime-test
+  (it "keeps the watch out of client Task rows and cancels it at the end of its turn"
+      (let [db (h/store)
+            leader (str (h/store-session! db {:channel :api}))]
+        (child! db leader {})
+        (with-fake-runtime db (atom #{})
+          (fn [_]
+            (let [watch (agents/watch-requests! db leader nil)]
+              (try
+                (expect (= :running (:state (task/state leader (:id watch)))))
+                (expect (empty? (task/wire-tasks leader)) "A client never sees the watch")
+                (agents/end-request-watches! leader)
+                (expect (= :cancelled (:state (task/await! leader (:id watch) {:timeout-ms 2000}))))
+                (finally (task/sweep! leader :session-close))))))))
+  (it "ends the watch with an empty batch when no child is active"
+      (let [db (h/store)
+            leader (str (h/store-session! db {:channel :api}))
+            child (child! db leader {})]
+        (with-fake-runtime db (atom #{})
+          (fn [_]
+            (let [watch (agents/watch-requests! db leader nil)]
+              (try
+                (agents/settle-idle-watches! db leader)
+                (expect (= :running (:state (task/state leader (:id watch)))) "A queued child can still ask")
+                (ps/db-agent-update! db child {:status "completed"})
+                (agents/settle-idle-watches! db leader)
+                (let [ended (task/await! leader (:id watch) {:timeout-ms 2000})]
+                  (expect (= :done (:state ended)))
+                  (expect (= [] (get-in ended [:value :requests]))))
+                (let [late (agents/watch-requests! db leader nil)]
+                  (expect (= [] (get-in (task/await! leader (:id late) {:timeout-ms 2000}) [:value :requests]))
+                          "A watch without an active child ends at once"))
+                (finally (task/sweep! leader :session-close)))))))))
+
 ;; Issue #388 a child had 64 iterations, no warning and a hard stop without a handoff. A
 ;; parent could not add iterations, so the only option was a new child without the context.
 (defdescribe

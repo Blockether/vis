@@ -8435,6 +8435,32 @@
                  (doseq [sid [child leader]]
                    (#'state/release-turn-terminal-claim! sid "t1")))))))
 
+;; Regression, user report: a leader's council.changed watch stayed in the Task panel for hours.
+(defdescribe
+  turn-end-cancels-council-watch-test
+  (it
+    "cancels the council.changed watch of a leader when its turn ends, also after a stop"
+    (let [leader (str "leader-" (random-uuid))
+          registry @#'state/registry]
+      (try
+        (swap! registry assoc
+          leader
+          {:next-seq 0
+           :current-turn "t1"
+           :turn-order ["t1"]
+           :turns {"t1" {:turn_id "t1" :status "running" :role "assistant"}}})
+        (with-redefs-fn {#'lp/db-info (constantly nil)
+                         #'agents/info (constantly nil)
+                         #'agents/active-children? (constantly true)}
+          (fn []
+            (let [watch (agents/watch-requests! nil leader nil)]
+              (expect (= :running (:state (task/state leader (:id watch)))))
+              (#'state/finish-turn! leader "t1" {:status "cancelled" :role "assistant" :content []})
+              (expect (= :cancelled (:state (task/state leader (:id watch))))))))
+        (finally (task/sweep! leader :session-close)
+                 (swap! registry dissoc leader)
+                 (#'state/release-turn-terminal-claim! leader "t1"))))))
+
 (defdescribe
   attachment-listing-is-lean-and-filtered-test
   "Artifacts are DESCRIBED cheaply and FETCHED lazily. The list a human is shown

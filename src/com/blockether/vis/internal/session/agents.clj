@@ -1142,6 +1142,38 @@
     (cond-> (task/guest-task owner (:id row))
       (map? decision) (assoc :value decision))))
 
+(defn- install-request! [owner child request]
+  (let [ready (locking questions
+                (swap! questions assoc child (assoc request :recipient owner :sequence (vswap! request-sequence #(inc (long %)))))
+                (let [ready (into [] (keep (fn [[id [after complete]]]
+                                             (when-let [batch (request-batch owner after)]
+                                               [id complete batch])))
+                                  (get @request-watchers owner))]
+                  (when (seq ready)
+                    (swap! request-watchers remove-watches owner (map first ready)))
+                  ready))]
+    (doseq [[_ complete batch] ready] (complete {:state :done :value batch}))))
+
+(defn- remove-request! [child entry-id]
+  (locking questions
+    (when (= entry-id (get-in @questions [child :entry_id]))
+      (swap! questions dissoc child))))
+
+(defn changed
+  "Return a Task that ends when a child asks a question or requests budget or files.
+   The result has `cursor` and `requests`. Each request has `session_id` and `entry_id`.
+   Omit `after` to read all open requests. Use the last cursor to wait for new requests.
+   A request that is open when you start the watch can settle the Task at once.
+   If another Task wins the wait, reuse the pending watch or cancel it.
+   Cancelling the watch does not cancel the child."
+  ([env] (changed env {}))
+  ([env opts]
+   (when-let [extra (seq (dissoc opts "after" :after))]
+     (fail! :invalid-request (str "Unknown option: " (ffirst extra))))
+   (result :council.changed
+           {:__vis_host_task__ (watch-requests! (:db-info env) (:session-id env)
+                                                 (get opts "after" (:after opts)))})))
+
 (defn- request-changed
   "Watch of `questions`: tell the runtime about each child whose open request opened, changed or
    closed, so its team row changes at once."
