@@ -12,6 +12,7 @@ import agentsSchema from '../../../../packages/vis-contract/resources/vis-contra
 import { mergeAgents, type GatewayClient } from '../lib/gateway';
 import type { Subagent, TeamClock, TranscriptIteration, TranscriptTurn } from '../lib/types';
 import { councilLine, councilMarkdown, leadLine } from '../lib/council-markdown';
+import { outlineStatus } from '../lib/transcript-outline';
 import { SessionEventsContext } from '../lib/session-events';
 import { useClock } from '../lib/clock';
 import { axisLabel, axisMarks, formatDuration as formatAgentTime } from '../lib/time-axis';
@@ -284,8 +285,10 @@ export interface Span {
 export interface LeaderLane extends Span {
   waits: readonly Span[];
   note?: string;
-  /** The ended turn failed or stopped: an error, an interrupt or a cancel. */
+  /** The ended turn failed: an error. */
   isFailed?: boolean;
+  /** The ended turn stopped: an interrupt or a cancel. */
+  isCancelled?: boolean;
 }
 
 // The newest line of a leader: the answer once its turn ended, else the prose of its newest step.
@@ -341,9 +344,6 @@ export function leaderLane(
   return { start, end: end ?? undefined, waits: waits.sort((a, b) => a.start - b.start), note: leaderNote(iterations, end != null) };
 }
 
-// The stored states of a leader turn that did not end well.
-const FAILED_TURN = new Set(['error', 'failed', 'interrupted', 'cancelled']);
-
 /**
  * The leader lane of a stored turn. Undefined when the turn gives no start or no end. A stored step
  * has no answer: the answer of the turn is its first prose block, and it is the note of the leader.
@@ -355,8 +355,14 @@ export function storedLeaderLane(turn: TranscriptTurn): LeaderLane | undefined {
   if (!lane) return undefined;
   const answer = turn.content?.find((block) => block.type === 'prose' && block.markdown?.trim())?.markdown;
   const note = (answer && leadLine(answer)) || lane.note;
-  const isFailed = FAILED_TURN.has(turn.status ?? '') || turn.prior_outcome === 'cancelled';
-  return { ...lane, note, ...(isFailed ? { isFailed } : {}) };
+  // The transcript outline reads the same stored state: a stopped turn is cancelled, not failed.
+  const outcome = outlineStatus(turn.status, turn.prior_outcome);
+  return {
+    ...lane,
+    note,
+    ...(outcome === 'failed' ? { isFailed: true } : {}),
+    ...(outcome === 'cancelled' ? { isCancelled: true } : {}),
+  };
 }
 
 /**
@@ -455,9 +461,10 @@ export const LEADER_ROLE = 'leader';
 export const LEADER_INK = 'text-role-leader';
 const LEADER_TIME_WIDTH = '59m 59s (waited 59m 59s)'.length;
 
-/** The status word of a leader with its ink: running while its turn runs, then done, or failed after an error or a stop. */
+/** The status word of a leader with its ink: running while its turn runs, then done, cancelled after a stop, or failed after an error. */
 export function leaderStatus(leader: LeaderLane): { text: string; ink: string } {
-  return agentStatus({ status: leader.end == null ? 'running' : leader.isFailed ? 'failed' : 'completed' } as Subagent);
+  const status = leader.end == null ? 'running' : leader.isCancelled ? 'cancelled' : leader.isFailed ? 'failed' : 'completed';
+  return agentStatus({ status } as Subagent);
 }
 
 // The time of a leader in ms, and the part of it in which it waited for its agents.

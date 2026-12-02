@@ -565,10 +565,10 @@
     (when (seq text) (not-empty (markdown-line text)))))
 
 (defn leader-row
-  "The first row of a team table: the leader turn `leader`, `{:start :end :failed? :steps
-   :answer}` in epoch ms. `:end` is nil while the turn runs. `:steps` are trace entries, and a
+  "The first row of a team table: the leader turn `leader`, `{:start :end :failed? :cancelled?
+   :steps :answer}` in epoch ms. `:end` is nil while the turn runs. `:steps` are trace entries, and a
    wait needs a recorded host operation. Nil without a start. The row opens nothing."
-  [{:keys [start end failed? steps answer]}]
+  [{:keys [start end failed? cancelled? steps answer]}]
   (when (number? start)
     (let [ended?
           (number? end)
@@ -578,6 +578,7 @@
 
           word
           (cond (not ended?) "RUNNING"
+                cancelled? "CANCELLED"
                 failed? "FAILED"
                 :else "DONE")]
 
@@ -610,14 +611,15 @@
 
 (defn message-leader
   "The leader value of the ended turn of assistant message `message`, or nil without a start
-   time or a duration. An error turn or a stopped turn failed."
+   time or a duration. A stopped turn is cancelled, and an error turn failed."
   [{:keys [timestamp duration-ms traces text status content]}]
   (let [start (cond (instance? java.util.Date timestamp) (.getTime ^java.util.Date timestamp)
                     (number? timestamp) (long timestamp))]
     (when (and start (number? duration-ms))
       {:start start
        :end (+ (long start) (long duration-ms))
-       :failed? (boolean (or (contains? #{:failed :cancelled :error} status)
+       :cancelled? (= :cancelled status)
+       :failed? (boolean (or (contains? #{:failed :error} status)
                              (some #(= "error" (get % "type")) content)))
        :steps traces
        :answer text})))

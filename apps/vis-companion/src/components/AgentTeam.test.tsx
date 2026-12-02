@@ -505,10 +505,19 @@ describe('leader row', () => {
     expect(lanes[0]).toBe('L');
   });
 
-  it('marks the leader of a stored turn that ended in an error or a stop as failed', () => {
+  // User report 2026-12: a turn that the user cancelled showed its leader as FAILED. A stop is
+  // cancelled; only an error is failed.
+  it.each([
+    ['interrupted', undefined, 'cancelled'],
+    ['cancelled', undefined, 'cancelled'],
+    ['done', 'cancelled', 'cancelled'],
+    ['error', undefined, 'failed'],
+    ['failed', undefined, 'failed'],
+  ])('marks the leader of a stored %s turn (prior outcome %s) as %s', (status, prior, word) => {
     wide(true);
-    renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(turn('interrupted'))} />);
-    expect(document.querySelector('[data-leader-row]')).toHaveTextContent(/30s \(waited 12s\)failed$/);
+    const stored = { ...turn(status), prior_outcome: prior } as unknown as TranscriptTurn;
+    renderOpen(<TurnAgents {...props} agents={team} leader={storedLeaderLane(stored)} />);
+    expect(document.querySelector('[data-leader-row]')).toHaveTextContent(new RegExp(`30s \\(waited 12s\\)${word}$`));
   });
 
   // Regression, issue #460: four children of an earlier turn and two of the running turn split the

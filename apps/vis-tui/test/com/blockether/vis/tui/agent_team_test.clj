@@ -1033,7 +1033,17 @@
   ;; User report 2026-11-27: an answer that starts with `## Summary` showed only `Summary`.
   (it "shows the line under a Markdown heading, not the heading"
       (expect (= "Shipped the fix"
-                 (:now (team/leader-row {:start 1 :end 2 :steps [] :answer "## Summary\nShipped the fix"}))))))
+                 (:now (team/leader-row {:start 1 :end 2 :steps [] :answer "## Summary\nShipped the fix"})))))
+  ;; User report 2026-12: a turn that the user cancelled showed its leader as FAILED.
+  (it
+    "marks the leader of a cancelled turn as cancelled, not failed"
+    (let [leader (fn [message]
+                   (:status (team/leader-row (team/message-leader (merge {:timestamp 1 :duration-ms 1000} message)))))]
+      (expect (= "CANCELLED" (leader {:status :cancelled})))
+      (expect (= "CANCELLED" (leader {:status :cancelled :content [{"type" "error"}]})))
+      (expect (= "FAILED" (leader {:status :error})))
+      (expect (= "FAILED" (leader {:content [{"type" "error"}]})))
+      (expect (= "DONE" (leader {}))))))
 
 (defdescribe
   child-breadcrumb-test
