@@ -10304,3 +10304,30 @@
                                                              sid
                                                              {:full-attachments? true})))))))))
            (finally (sqlite/db-close! store))))))
+
+(defdescribe
+  turn-started-attachment-bytes-test
+  ;; One 28.7 MB recording made `turn.started` a 38 MB frame: the journal stored it,
+  ;; and each event subscriber got `event.elided` in its place.
+  (it
+    "announces a turn with attachment descriptors and no bytes"
+    (let [events
+          (atom [])
+
+          attachments
+          [{:filename "memo.m4a" :media-type "audio/mp4" :kind "file" :size 3 :base64 "QUJD"}]]
+
+      (with-redefs-fn {#'state/turn-record (constantly nil)
+                       #'state/start-turn-stall-watchdog! (fn [& _] nil)
+                       #'state/fail-orphaned-turn! (fn [& _] nil)
+                       #'state/append-event! (fn [_ type payload & _]
+                                               (swap! events conj [type payload])
+                                               (throw (ex-info "stop the launch" {})))}
+        (fn []
+          (#'state/launch-turn-worker! "s1"
+                                       "t1"
+                                       "listen"
+                                       {:attachments attachments :cancel-token nil})
+          (expect (= [["turn.started"
+                       [{:filename "memo.m4a" :media-type "audio/mp4" :kind "file" :size 3}]]]
+                     (mapv (fn [[type payload]] [type (:attachments payload)]) @events))))))))

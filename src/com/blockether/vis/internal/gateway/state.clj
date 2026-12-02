@@ -6525,8 +6525,12 @@
                            (:idempotency_key (turn-record sid tid))
                            (assoc :idempotency_key (:idempotency_key (turn-record sid tid)))
 
+                           ;; Descriptors only. One recording made this frame 38 MB: the
+                           ;; journal stored it, and the event stream sent `event.elided`
+                           ;; in its place. A client reads the bytes from the turn
+                           ;; attachments route.
                            (seq attachments)
-                           (assoc :attachments attachments)))
+                           (assoc :attachments (mapv #(dissoc % :base64) attachments))))
 
           ;; Single-claim ticket for this turn's ONE terminal landing. `turn.started`
           ;; is already on the wire and `:current-turn` already points at `tid`, so
