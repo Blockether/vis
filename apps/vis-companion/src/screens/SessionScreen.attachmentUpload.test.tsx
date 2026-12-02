@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { GatewayClient } from '../lib/gateway';
+import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
+import { renderSessionScreen } from './session-screen-harness';
+
+const BASE = 'http://gateway.example.com';
+const PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+  0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+  0x00, 0x1f, 0x15, 0xc4, 0x89, 0xff, 0xfe, 0x80,
+]);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearDraftMessage(draftMessageKey(BASE, 's1'));
+  clearDraftMessage(draftMessageKey(BASE, 's2'));
+});
+
+function gateway({ connected = true, expired = 0, queued = false } = {}) {
+  const uploads: Upload[] = [];
+  const turns: { idempotency_key: string; attachments: { upload_id: string }[] }[] = [];
+  class Upload {
+    path = '';
+    status = 0;
+    responseText = '';
+    onload?: () => void;
+    upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number }) => void } = {};
+    size = 0;
+
+    open(_method: string, url: string) { this.path = new URL(url).pathname; }
+    setRequestHeader() {}
+    send(body: Blob) {
+      this.size = body.size;
+      uploads.push(this);
+    }
+    progress() { this.upload.onprogress?.({ lengthComputable: true, loaded: this.size / 2 }); }
+    finish(id?: string) {
+      this.status = id ? 201 : 503;
+      this.responseText = JSON.stringify(id ? { upload_id: id, size: this.size } : { error: { message: 'Unavailable' } });
+      this.onload?.();
+    }
+  }
+  vi.stubGlobal('XMLHttpRequest', Upload);
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST' || !url.endsWith('/turns')) return new Response('{}');
+    turns.push(JSON.parse(String(init.body)));
+    return turns.length <= expired
+      ? Response.json({ error: { type: 'invalid-upload', message: 'attachment upload is missing or expired' } }, { status: 400 })
+      : Response.json({ turn_id: 't1', status: queued ? 'queued' : 'running' }, { status: 202 });
+  }));
+  const client = new GatewayClient({ url: BASE });
+  const mounted = renderSessionScreen({
+    client: {
+      submitTurn: client.submitTurn.bind(client),
+      stageTurnAttachment: client.stageTurnAttachment.bind(client),
+      cachedRunningTurn: () => queued ? {
+        seq: 1,
+        turn: { id: 'running', status: 'running', request: 'Already running', answer: '', iterations: [], startedAt: Date.now() },
+      } : null,
+    },
+    subscriptions: {
+      subscribeConnection: (listener: (live: boolean) => void) => {
+        listener(connected);
+        return () => {};
+      },
+    },
+  });
+  return { uploads, turns, ...mounted };
+}
+
+async function pick() {
+  fireEvent.change(screen.getByLabelText('Choose attachment files'), {
+    target: { files: [new File([PNG], 'shot.png', { type: 'image/png' })] },
+  });
+  await screen.findByRole('button', { name: 'Remove shot.png' });
+}
+
+function send() {
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+}
+
+it('starts the upload at pick time and joins it with the existing Send progress', async () => {
+  const { uploads, turns } = gateway();
+  await pick();
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0]?.path).toBe('/v1/sessions/s1/attachments');
+  expect(turns).toHaveLength(0);
+  uploads[0]?.progress();
+  send();
+  expect(await screen.findByText('Sending attachments · 50%')).toBeInTheDocument();
+  expect(turns).toHaveLength(0);
+  await act(async () => uploads[0]?.finish('early'));
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'early', reference: '[IMAGE #1]' }]);
+  expect(uploads).toHaveLength(1);
+});
+
+it('uses a finished draft upload when the message is queued', async () => {
+  const { uploads, turns } = gateway({ queued: true });
+  await pick();
+  expect(uploads).toHaveLength(1);
+  await act(async () => uploads[0]?.finish('early'));
+  fireEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+  await waitFor(() => expect(turns).toHaveLength(1));
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'early' }]);
+  expect(uploads).toHaveLength(1);
+});
+
+it('uploads again at Send if the early upload failed', async () => {
+  const { uploads, turns } = gateway();
+  await pick();
+  expect(uploads).toHaveLength(1);
+  await act(async () => uploads[0]?.finish());
+  send();
+  await waitFor(() => expect(uploads).toHaveLength(2));
+  await act(async () => uploads[1]?.finish('retry'));
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'retry' }]);
+});
+
+it.each([1, 2])('replaces an expired id and posts the same turn key once (invalid responses: %s)', async (expired) => {
+  const { uploads, turns } = gateway({ expired });
+  await pick();
+  expect(uploads).toHaveLength(1);
+  await act(async () => uploads[0]?.finish('expired'));
+  send();
+  await waitFor(() => expect(uploads).toHaveLength(2));
+  await act(async () => uploads[1]?.finish('fresh'));
+  expect(turns).toHaveLength(2);
+  expect(turns[0]?.idempotency_key).toBeTruthy();
+  expect(turns[1]?.idempotency_key).toBe(turns[0]?.idempotency_key);
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'expired' }]);
+  expect(turns[1]?.attachments).toMatchObject([{ upload_id: 'fresh' }]);
+  expect(uploads).toHaveLength(2);
+});
+
+it('does not send an upload that was removed from the draft', async () => {
+  const { uploads, turns } = gateway();
+  await pick();
+  expect(uploads).toHaveLength(1);
+  await act(async () => uploads[0]?.finish('removed'));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message Vis' }), { target: { value: 'Hello' } });
+  send();
+  await waitFor(() => expect(turns).toHaveLength(1));
+  expect(turns[0]?.attachments).toEqual([]);
+});
+
+it('waits for Send if the gateway is not connected at pick time', async () => {
+  const { uploads, turns } = gateway({ connected: false });
+  await pick();
+  expect(uploads).toHaveLength(0);
+  send();
+  await waitFor(() => expect(uploads).toHaveLength(1));
+  await act(async () => uploads[0]?.finish('on-send'));
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'on-send' }]);
+});

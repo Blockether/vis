@@ -121,7 +121,7 @@ import {
 } from '../lib/composer-images';
 import { sheetDismissed } from '../lib/image-file';
 import { AttachImageContext } from '../lib/attach-image';
-import type { GatewayClient } from '../lib/gateway';
+import type { GatewayClient, StagedTurnAttachment } from '../lib/gateway';
 import { holdKeyboardAcrossSheet, isEnterSendKeyboard, keepKeyboard } from '../lib/keyboard';
 import {
   isCaretOnFirstLine,
@@ -1321,14 +1321,23 @@ export function SessionScreen({
     client.cachedCapabilities(),
   );
   const intakeGenerationRef = useRef(0);
+  const stagedUploadsRef = useRef(new Map<string, StagedTurnAttachment>());
   useLayoutEffect(() => {
     intakeGenerationRef.current += 1;
+    const staged = stagedUploadsRef.current;
     return () => {
       intakeGenerationRef.current += 1;
+      staged.clear();
     };
-  }, [draftMessageId]);
+  }, [client, draftMessageId]);
   const setAttachments = useCallback((update: SetStateAction<PendingAttachment[]>) => {
     const next = typeof update === 'function' ? update(attachmentsRef.current) : update;
+    // The gateway expires uploads for removed files.
+    for (const id of stagedUploadsRef.current.keys()) {
+      if (!next.some((item) => item.id === id)) {
+        stagedUploadsRef.current.delete(id);
+      }
+    }
     attachmentsRef.current = next;
     setAttachmentsSnapshot(next);
   }, []);
@@ -1346,8 +1355,13 @@ export function SessionScreen({
       setAttachments([...attachmentsRef.current, ...staged.attachments]);
       setPrompt(staged.text);
       editor?.setSelectionRange(staged.caret, staged.caret);
+      if (sid && !isArchived && staged.attachments.length && currentConnection(subscriptions)) {
+        for (const attachment of staged.attachments) {
+          stagedUploadsRef.current.set(attachment.id, client.stageTurnAttachment(sid, attachment));
+        }
+      }
     },
-    [setAttachments, setPrompt],
+    [client, isArchived, setAttachments, setPrompt, sid, subscriptions],
   );
   // Native hides two distinct acts behind one composer control, so the plus has
   // to ask which one: the OS gallery sheet never opens a shutter.
@@ -4499,6 +4513,7 @@ export function SessionScreen({
     };
     try {
       const next = await editedAttachment(target, edited, intake);
+      stagedUploadsRef.current.delete(id);
       setAttachments((current) => current.map((entry) => (entry.id === id ? next : entry)));
       setComposerNotice(null);
     } catch (cause) {
@@ -4798,11 +4813,15 @@ export function SessionScreen({
       return;
     }
 
+    const pendingAttachments = ownedAttachments;
+    const pendingPastes = pastes;
+    const stagedAttachments = pendingAttachments.map(({ id }) => stagedUploadsRef.current.get(id));
+    const sent: GatewayAttachment[] = pendingAttachments.map(
+      ({ filename, media_type, base64, reference }) => ({ filename, media_type, base64, reference }),
+    );
     // A locally or remotely observed running bubble means submit should enqueue without
     // replacing the answer currently streaming.
     if (running || runningTurn || queued.length) {
-      const pendingAttachments = ownedAttachments;
-      const pendingPastes = pastes;
       // Detach submitted payloads first: sending is not a user deletion.
       setAttachments([]);
       setPrompt('');
@@ -4811,17 +4830,10 @@ export function SessionScreen({
       setSlashDismissed(false);
       setError(null);
       const send = async () => {
-        const sent: GatewayAttachment[] = pendingAttachments.map(
-          ({ filename, media_type, base64, reference }) => ({
-            reference,
-            filename,
-            media_type,
-            base64,
-          }),
-        );
         const submitted = await client.submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
+          stagedAttachments,
           comments: sentComments,
         });
         if (comments.length) hideComments(comments);
@@ -4871,8 +4883,6 @@ export function SessionScreen({
       return;
     }
 
-    const pendingAttachments = ownedAttachments;
-    const pendingPastes = pastes;
     // The rail as it stood BEFORE the optimistic bubble. If the gateway answers
     // "queued", this submission never owned the rail and whatever was streaming
     // must come back rather than stay overwritten.
@@ -4885,14 +4895,6 @@ export function SessionScreen({
     setSlashDismissed(false);
     setError(null);
     setRunning(true);
-    const sent: GatewayAttachment[] = pendingAttachments.map(
-      ({ filename, media_type, base64, reference }) => ({
-        reference,
-        filename,
-        media_type,
-        base64,
-      }),
-    );
     // Mirrored into the ref in the same breath. The ref is what every async
     // path — `settle`, the reconcile tick, the liveness probe — reads to know
     // WHICH turn is on the rail, and leaving it behind is how a terminal frame
@@ -4915,6 +4917,7 @@ export function SessionScreen({
       .submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
+          stagedAttachments,
           comments: sentComments,
           onUploadProgress: (percent) =>
             updateRunningTurn((turn) => {

@@ -253,6 +253,18 @@ interface UploadedAttachment {
   reference?: string;
 }
 
+type AttachmentUploadResult = Pick<UploadedAttachment, 'upload_id' | 'size'>;
+type AttachmentUploadProgress = (sent: number, total: number) => void;
+
+/** A draft upload that the same client and session can use at Send. */
+export interface StagedTurnAttachment {
+  readonly client: GatewayClient;
+  readonly sid: string;
+  readonly attachment: GatewayAttachment;
+  readonly result: Promise<AttachmentUploadResult>;
+  observeProgress: (listener: AttachmentUploadProgress) => () => void;
+}
+
 const turnSendingListeners = new Set<(sid: string, gateway: string, isSending: boolean) => void>();
 
 /**
@@ -6278,6 +6290,8 @@ export class GatewayClient {
       model?: string;
       displayRequest?: string;
       attachments?: GatewayAttachment[];
+      /** Draft uploads at the same indices as their attachments. */
+      stagedAttachments?: (StagedTurnAttachment | undefined)[];
       extraBody?: Record<string, unknown>;
       turnFeatures?: Record<string, boolean>;
       /** Reuse the key of an earlier attempt, so the gateway takes a retry as the same turn. */
@@ -6294,12 +6308,57 @@ export class GatewayClient {
     if (!files.length) return this.postTurn(sid, request, options, clientId, []);
     for (const listener of turnSendingListeners) listener(sid, this.base, true);
     try {
-      const attachments = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
-      return await this.postTurn(sid, request, options, clientId, attachments);
+      const attachments = await this.uploadTurnAttachments(
+        sid,
+        files,
+        options.onUploadProgress,
+        options.stagedAttachments,
+      );
+      try {
+        return await this.postTurn(sid, request, options, clientId, attachments);
+      } catch (cause) {
+        if (
+          !(cause instanceof GatewayError) ||
+          cause.status !== 400 ||
+          (cause.body as { error?: { type?: string } } | null)?.error?.type !== 'invalid-upload'
+        ) {
+          throw cause;
+        }
+        // The gateway does not identify the missing upload. Send fresh IDs once.
+        const fresh = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
+        return await this.postTurn(sid, request, options, clientId, fresh);
+      }
     } catch (cause) {
       for (const listener of turnSendingListeners) listener(sid, this.base, false);
       throw cause;
     }
+  }
+
+  /** Upload a picked file now. It does not become part of a turn until Send. */
+  stageTurnAttachment(sid: string, attachment: GatewayAttachment): StagedTurnAttachment {
+    const listeners = new Set<AttachmentUploadProgress>();
+    let sent = 0;
+    let total = 0;
+    const result = this.uploadTurnAttachment(sid, attachment, (bytes, size) => {
+      sent = bytes;
+      total = size;
+      for (const listener of listeners) listener(sent, total);
+    });
+    // There may never be a Send. If there is one, its await still sees this error.
+    void result.catch(() => undefined);
+    return {
+      client: this,
+      sid,
+      attachment,
+      result,
+      observeProgress(listener) {
+        listeners.add(listener);
+        listener(sent, total);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
   }
 
   /** Upload the attachments of one message; the turn names them by `upload_id`. */
@@ -6307,6 +6366,7 @@ export class GatewayClient {
     sid: string,
     files: GatewayAttachment[],
     onUploadProgress?: (percent: number) => void,
+    staged?: (StagedTurnAttachment | undefined)[],
   ): Promise<UploadedAttachment[]> {
     const sent = files.map(() => 0);
     const totals = files.map(() => 0);
@@ -6321,30 +6381,31 @@ export class GatewayClient {
     };
     return Promise.all(
       files.map(async (attachment, index) => {
-        const query = new URLSearchParams({
-          filename: attachment.filename,
-          media_type: attachment.media_type,
+        const progress: AttachmentUploadProgress | undefined = onUploadProgress && ((bytes, size) => {
+          const hadProgress = sent[index] > 0;
+          sent[index] = bytes;
+          totals[index] = size;
+          if (hadProgress || bytes > 0) report();
         });
-        const plain = attachmentPayloadBlob(attachment);
-        const packed = inflatingGateways.has(this.base) ? await packedUpload(plain) : null;
-        const body = packed ?? plain;
-        const path = `/v1/sessions/${encodeURIComponent(sid)}/attachments?${query.toString()}`;
-        const headers = packed ? { 'Content-Encoding': 'gzip' } : undefined;
-        totals[index] = body.size;
-        const uploaded = onUploadProgress
-          ? await this.uploadWithProgress<{ upload_id: string; size: number }>(
-              path,
-              body,
-              headers,
-              (bytes) => {
-                sent[index] = bytes;
-                report();
-              },
-            )
-          : ((await this.requestFull<{ upload_id: string; size: number }>('POST', path, body, undefined, headers))
-              .data as { upload_id: string; size: number });
-        sent[index] = body.size;
-        report();
+        const early = staged?.[index];
+        let uploaded: AttachmentUploadResult | undefined;
+        if (
+          early?.client === this &&
+          early.sid === sid &&
+          early.attachment.base64 === attachment.base64 &&
+          early.attachment.filename === attachment.filename &&
+          early.attachment.media_type === attachment.media_type
+        ) {
+          const stop = progress && early.observeProgress(progress);
+          try {
+            uploaded = await early.result;
+          } catch {
+            // A failed draft upload can be sent again below.
+          } finally {
+            stop?.();
+          }
+        }
+        uploaded ??= await this.uploadTurnAttachment(sid, attachment, progress);
         return {
           upload_id: uploaded.upload_id,
           filename: attachment.filename,
@@ -6354,6 +6415,31 @@ export class GatewayClient {
         };
       }),
     );
+  }
+
+  private async uploadTurnAttachment(
+    sid: string,
+    attachment: GatewayAttachment,
+    onProgress?: AttachmentUploadProgress,
+  ): Promise<AttachmentUploadResult> {
+    const query = new URLSearchParams({
+      filename: attachment.filename,
+      media_type: attachment.media_type,
+    });
+    const plain = attachmentPayloadBlob(attachment);
+    const packed = inflatingGateways.has(this.base) ? await packedUpload(plain) : null;
+    const body = packed ?? plain;
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/attachments?${query.toString()}`;
+    const headers = packed ? { 'Content-Encoding': 'gzip' } : undefined;
+    onProgress?.(0, body.size);
+    const uploaded = onProgress
+      ? await this.uploadWithProgress<AttachmentUploadResult>(
+          path, body, headers, (bytes) => onProgress(bytes, body.size),
+        )
+      : ((await this.requestFull<AttachmentUploadResult>('POST', path, body, undefined, headers))
+          .data as AttachmentUploadResult);
+    onProgress?.(body.size, body.size);
+    return uploaded;
   }
 
   /**
