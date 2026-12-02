@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.6] - 2026-12-02
+
+### Fixed
+
+- Native: the native build loads the session runtime protocol again. Release v0.8.5 has no native binaries because of this defect.
+
 ## [v0.8.5] - 2026-12-02
 
 ### Added
