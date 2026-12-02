@@ -1423,7 +1423,7 @@ Usage: vis-agent update|upgrade [vX.Y.Z|beta-<commit>] [--track release|beta|dev
                        gateway is released before replacing its old runtime.
                        Busy or user-owned gateways are never stopped.
          --runtimes LIST
-                       select python (default) or python,babashka. Python is required.
+                       select python (default), or babashka to add Babashka to Python.
                        A new gateway reads the selected runtime catalog at start.
          --components LIST
                        optional parts to install beside the engine and Python:
@@ -1561,8 +1561,8 @@ vis_do_update() {
   esac
   case "$runtimes" in
     python|python,babashka) ;;
-    babashka,python) runtimes=python,babashka ;;
-    *) die "update: unknown runtime list '$runtimes'" "Use python or python,babashka." ;;
+    babashka|babashka,python) runtimes=python,babashka ;;
+    *) die "update: unknown runtime list '$runtimes'" "Use python or babashka." ;;
   esac
   if [[ "$track" == dev && "$runtimes" != python ]]; then
     die "update: optional runtime packages require a native release" "Use the release or beta track."

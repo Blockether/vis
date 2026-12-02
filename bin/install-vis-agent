@@ -14,11 +14,12 @@ track_named=0
 version="${VIS_AGENT_VERSION:-}"
 launcher_sha256="${VIS_AGENT_SHA256:-}"
 components="${VIS_COMPONENTS:-}"
+runtimes="${VIS_RUNTIMES:-}"
 usage() {
   cat <<EOF
 Usage: install-vis-agent [--install-dir PATH] [--track release|beta|dev]
                          [--version X.Y.Z|beta-<commit>] [--sha256 HASH]
-                         [--components LIST]
+                         [--components LIST] [--runtimes LIST]
 
 Installs the latest complete stable release, or the version you name:
   $install_dir/vis-agent          command and native engine
@@ -47,6 +48,7 @@ No JDK or Clojure installation is required.
                    The default is tui,web, or the selection of an earlier install.
                    Use none for only the command line. desktop also downloads
                    the desktop app now; else vis-agent desktop gets it on first use.
+  --runtimes LIST    python (default), or babashka to add Babashka to Python.
 The vis-agent command and every release archive must match the SHA256SUMS
 of their release. A release without SHA256SUMS is installed with a warning.
 Environment overrides:
@@ -56,6 +58,7 @@ Environment overrides:
   VIS_AGENT_VERSION  the same as --version
   VIS_AGENT_SHA256   the same as --sha256
   VIS_COMPONENTS     the same as --components
+  VIS_RUNTIMES       the same as --runtimes
 EOF
 }
 
@@ -91,6 +94,12 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --components=*) components="${1#*=}"; shift ;;
+    --runtimes)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "vis-agent install: --runtimes requires a list" >&2; exit 2; }
+      runtimes="$2"
+      shift 2
+      ;;
+    --runtimes=*) runtimes="${1#*=}"; shift ;;
     -h|--help)
       usage
       exit 0
@@ -296,6 +305,7 @@ fi
 update_args=(update --track "$track")
 [[ -z "$release_tag" ]] || update_args+=("$release_tag")
 [[ -z "$components" ]] || update_args+=(--components "$components")
+[[ -z "$runtimes" ]] || update_args+=(--runtimes "$runtimes")
 if ! ( VIS_HOME="$vis_home" "$install_dir/vis-agent" "${update_args[@]}" ); then
   if (( ! path_configured )); then
     cat >&2 <<EOF

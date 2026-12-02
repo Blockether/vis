@@ -101,5 +101,7 @@ bytecode="$(find "$bundle/vis-agent-python" \( -name '*.pyc' -o -name __pycache_
   die "sidecar carries Python bytecode, such as $bytecode" \
       "Run pip with -B and --no-compile when the build installs packages into it."
 
+printf 'babashka\n' > "$bundle/vis-runtime-adapters"
+
 tar -C "$bundle" -czf "$asset" .
 printf 'stage-release-bundle: %s (%s)\n' "$asset" "$(du -sh "$asset" | cut -f1)"

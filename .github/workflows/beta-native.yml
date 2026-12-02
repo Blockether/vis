@@ -177,6 +177,8 @@ jobs:
           expected = {f'{name}-{platform}.tar.gz'
                       for name in ('vis-agent', 'vis-tui')
                       for platform in ('linux-x64', 'linux-arm64', 'macos-arm64')}
+          expected.update(f'vis-runtime-babashka-{platform}.tar.gz'
+                          for platform in ('linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64'))
           expected.update(('vis-web.tar.gz', 'install-vis-agent', 'vis-agent'))
           expected.update(f'vis-companion-{version}-{installer}'
                           for installer in ('macos-universal.dmg', 'windows-x64.msi',

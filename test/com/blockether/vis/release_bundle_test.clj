@@ -4626,7 +4626,9 @@
           (str
             "import runpy\n" "m = runpy.run_path('bin/verify-release-assets.py')\n"
             "tag = 'v9.8.7'\n" "names = m['required_assets'](tag)\n"
-            "assert len(names) == 17, names\n" "assert 'vis-web.tar.gz' in names, names\n"
+            "assert len(names) == 22, names\n" "assert 'vis-web.tar.gz' in names, names\n"
+            "assert {n for n in names if n.startswith('vis-runtime-babashka-')} == "
+            "{f'vis-runtime-babashka-{p}.tar.gz' for p in ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64']}\n"
             "windows = 'vis-companion-9.8.7-windows-x64.msi'\n" "assert windows in names, names\n"
             "release = {'tag_name': tag, 'draft': True, 'prerelease': False, 'assets': "
             "[{'name': n, 'size': 42, 'state': 'uploaded'} for n in names]}\n"
@@ -5307,9 +5309,9 @@
         (try
           (let [{:keys [exit output]} (run ["--help"])]
             (expect (zero? exit) output)
-            (expect (str/includes? output "python (default) or python,babashka")))
+            (expect (str/includes? output "python (default), or babashka")))
           (doseq [[args message] [[["--runtimes=python,javascript"] "unknown runtime list"]
-                                  [["--runtimes" "python,babashka" "--track" "dev"]
+                                  [["--runtimes" "babashka" "--track" "dev"]
                                    "optional runtime packages require a native release"]]]
             (let [{:keys [exit output]} (run args)]
               (expect (not (zero? exit)) output)

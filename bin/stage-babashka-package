@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build one Vis runtime package from the pinned Babashka release.
+set -euo pipefail
+
+platform="${1:?usage: stage-babashka-package PLATFORM OUTPUT}"
+output="${2:?usage: stage-babashka-package PLATFORM OUTPUT}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../packages/vis-runtime-babashka" && pwd)"
+read -r version license_digest < "$root/release.lock"
+read -r _ suffix digest <<< "$(awk -v platform="$platform" '$1 == platform { print }' "$root/release.lock")"
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "No Babashka pin for $platform" >&2; exit 1; }
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/vis-babashka-package.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+verify() {
+  [[ "$(shasum -a 256 "$1" | awk '{ print $1 }')" == "$2" ]] || {
+    echo "Babashka checksum does not match: $1" >&2; exit 1;
+  }
+}
+mkdir "$scratch/package"
+curl --retry 3 -fsSL "https://github.com/babashka/babashka/releases/download/v$version/babashka-$version-$suffix" -o "$scratch/release"
+verify "$scratch/release" "$digest"
+curl --retry 3 -fsSL "https://raw.githubusercontent.com/babashka/babashka/v$version/LICENSE" -o "$scratch/package/LICENSE"
+verify "$scratch/package/LICENSE" "$license_digest"
+if [[ "$suffix" == *.zip ]]; then
+  exe=bb.exe
+  unzip -p "$scratch/release" "$exe" > "$scratch/package/$exe"
+else
+  exe=bb
+  tar -xOzf "$scratch/release" "$exe" > "$scratch/package/$exe"
+fi
+chmod 0755 "$scratch/package/$exe"
+cp "$root/worker.clj" "$root/vis.clj" "$root/bb.edn" "$scratch/package/"
+COPYFILE_DISABLE=1 tar -C "$scratch/package" -czf "$output" "$exe" LICENSE worker.clj vis.clj bb.edn
