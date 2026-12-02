@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.5] - 2026-12-02
+
+### Added
+
+- Runtime: Vis selects a session runtime in the engine. The gateway lists the runtimes of a session, and the SDK reads them with `Session.list_runtimes()`.
+- Runtime: jailed Babashka sessions. The installer packages pinned Babashka runtimes and stages verified runtime packages.
+- Installer: a native update keeps a rollback selection.
+- Views: `ui.tally` and `ui.compare` components, and code marks.
+- Background: rows have labels, the list has chips, and one action stops all rows.
+- Council: guidance has a gossip rule and decision rules.
+- Companion: the share sheet offers Vis for files, and the model picker uses the settings rows.
+- Docs: the site publishes an OpenAPI 3.1 document of the gateway. It replaces the HTTP API page.
+
+### Fixed
+
+- Council: each subagent has a role. The default role is `implement`.
+- Council: a cancelled task shows `CANCELLED`.
+- Background: a Task tool row shows its text argument. The list does not show the Tasks of a subagent session, and rows stay in place while the list is open.
+- Native: the native gateway has a heap limit of 5 GB.
+- Sandboxes: when the machine has low memory, Vis stops idle sandboxes.
+- Introspection: `read_session` finds a session by an ID prefix on each channel.
+- Attachments: recordings can be up to 64 MiB.
+- Runtime: Vis claims cached Python before it returns it, and closes the races that the TLA+ models found.
+- Docs: the site build uses `ws` 8.23.1 (GHSA-37g9-w4hg-h9qr).
+
 ### Changed
 
 - Activity: Council calls and extension shell calls have no row. The agent table, the team notes and the background list already show them. Your own `run()` and `shell()` commands keep their rows.
