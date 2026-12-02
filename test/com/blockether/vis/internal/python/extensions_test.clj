@@ -7401,7 +7401,7 @@ ext.tool(beta_version, tag='observation')
 
 (defdescribe installed-extension-api-error-test
   (it "names the update command only for installed extensions with a missing Vis API"
-    (let [missing-api "import blockether.vis.extension\n"
+    (let [missing-api (str "import blockether.vis." "extension\n")
           receipt (fn [repo folder]
                     (json-text {"repository_url" (str "https://github.com/" repo)
                                 "subdirectory" folder}))]
