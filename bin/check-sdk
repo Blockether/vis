@@ -470,12 +470,23 @@ def docs_checks(table: dict[str, Any]) -> Iterator[tuple[str, str]]:
                 yield from old_prose_names(path, text, node.body[0].lineno)
     document = "\n".join(docs)
     names = {op["id"] for op in table["operations"]}
+    generated: set[str] = set()
     try:
-        for module in import_surface():
+        surface = import_surface()
+        for module in surface:
             names.update(public_names(module))
+        wire = importlib.import_module(f"{SDK}._types_generated")
+        for name in names:
+            try:
+                member = resolve(surface[0], name)
+            except AttributeError:
+                continue
+            # The published OpenAPI document describes the generated wire types.
+            if getattr(wire, name.rpartition(".")[2], None) is member:
+                generated.add(name)
     except Exception as error:
         yield SDK, f"cannot import public SDK names: {error}"
-    for name in sorted(names):
+    for name in sorted(names - generated):
         if not re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", document):
             yield name, "public SDK name is not documented in a *-api.md page"
 

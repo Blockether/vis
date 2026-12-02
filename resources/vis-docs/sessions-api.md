@@ -1018,12 +1018,27 @@ Builders have lowercase names. The capitalized names in `ui` identify handles re
 | Run and manage an app | `View.run`, `View.archive`, `View.log`, `View.set_agent_note`, `View.set_shortcuts` |
 | Read and answer app submissions | `View.submission`, `View.submissions`, `View.set_status`, `View.thread`, `View.reply` |
 | Base handle and text | `ui.Node`, `ui.Text`, `ui.Badge`, `ui.Status`, `ui.Log`, `ui.Link`, `ui.List` |
-| Indicators and tables | `ui.Progress`, `ui.Spinner`, `ui.Stat`, `ui.Steps`, `ui.Table`, `ui.Chart`, `ui.Timeline` |
+| Indicators and tables | `ui.Progress`, `ui.Spinner`, `ui.Stat`, `ui.Steps`, `ui.Table`, `ui.Chart`, `ui.Timeline`, `ui.Tally`, `ui.Compare` |
 | Controls and containers | `ui.Button`, `ui.Input`, `ui.Toggle`, `ui.Menu`, `ui.Dialog`, `ui.Section` |
 | Reviews and media | `ui.Diff`, `ui.Thread`, `ui.Image`, `ui.Media` |
 | Boards, canvases, and scenes | `ui.Board`, `ui.Canvas`, `ui.Card`, `ui.Scene` |
 | View options and events | `ui.ViewOptions`, `ui.ViewEvent`, `ui.LogTone` |
 | Board and canvas records | `ui.BoardIssueFields`, `ui.CanvasValue`, `ui.CanvasCardFields`, `ui.CanvasCardOptions`, `ui.CanvasItemFields`, `ui.CanvasItemOptions` |
+
+## SDK records
+
+The [OpenAPI document](index.md#build-in-any-language) gives the fields of each gateway response.
+The SDK also has these records. Import them from `blockether.vis.types` for annotations.
+
+| Purpose | Names |
+|---|---|
+| Managed work | `types.CouncilWatch`, `types.Subagent`, `types.SubagentRecord`, `types.SubagentTask` |
+| Streams and their options | `types.JobEvent`, `types.StreamOptions`, `types.SessionStreamOptions`, `types.Signal` |
+| Requests and sessions | `types.Query`, `types.SessionOptions`, `types.SessionModel`, `types.SlashResult` |
+| Host and gateway | `types.GatewayProxy`, `types.PythonRuntime`, `types.ActivityReceipt` |
+| Speech and sound | `types.SpeechAudio`, `types.Transcript`, `types.SoundPreset`, `types.SoundSettings` |
+| Structured answer errors | `types.OutputAttempt`, `types.OutputProblem` |
+| View journal events | `types.ViewJournalEvent`, `types.InputViewRecord`, `types.LiveViewRecord`, `types.InputResult`, `types.LiveResult`, `types.LivePatch`, `types.ViewSnapshot` |
 
 ## See also
 

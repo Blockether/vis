@@ -345,7 +345,7 @@ Build components with `ui` and pass the results to `hitl.ask` or `View.open`.
 `ui.slider`, `ui.datetime`, `ui.otp`.
 
 **Status and data.** `ui.status`, `ui.progress`, `ui.stat`, `ui.steps`, `ui.timeline`, `ui.badge`, `ui.listing`,
-`ui.chart`, `ui.output`, `ui.table`, `ui.diff`, `ui.spinner`.
+`ui.chart`, `ui.output`, `ui.table`, `ui.diff`, `ui.spinner`, `ui.tally`, `ui.compare`.
 
 **Media.** `ui.image`, `ui.media`, `ui.picture`.
 
