@@ -2322,6 +2322,29 @@ print(worker_value)"))))
           (let [before (slurp file)]
             (worker/retire-worker! session "already retired")
             (expect (= before (slurp file))))))))
+  (it "reports a discarded block without capturing hang evidence"
+      (with-worker-context
+        (fn [session]
+          (let [state (get @@#'worker/workers session)
+                log-dir (.getParentFile ^java.io.File (:log state))
+                replacement (delay :replacement)
+                environment {:session-id session
+                             :python-sandbox (atom (delay {:python-context session}))
+                             :python-sandbox-factory (constantly replacement)
+                             :python-context-retired-atom (atom false)}
+                {:keys [value signals]}
+                (tel/with-signals
+                  (python-exec/execute-code environment "raise ValueError('Expected test error')"))
+                stops (filter #(= ::env/sandbox-stopped (:id %)) signals)]
+            (expect (str/includes? (get-in value [:error :message]) "Expected test error"))
+            (expect (not (worker/worker-live? session)))
+            (expect (identical? replacement @(:python-sandbox environment)))
+            (expect (= {:stops ["the gateway stopped its Python process to discard the changes from an unsuccessful block"]
+                        :hang-report? false
+                        :python-stacks? false}
+                       {:stops (mapv #(get-in % [:data :detail]) stops)
+                        :hang-report? (.exists (io/file log-dir "hang.edn"))
+                        :python-stacks? (pos? (.length (io/file log-dir "python-stacks.log")))}))))))
   (it "still retires after a failed capture without logging exception payloads"
       (with-worker-context
         (fn [session]

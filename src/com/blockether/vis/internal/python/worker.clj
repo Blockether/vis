@@ -1588,16 +1588,18 @@
                   (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 (defn retire-worker!
-  "Record bounded local RPC/JVM evidence and request Python stacks, then stop `k`
-   and refuse to restart until rebuilt or disposed. Ordinary disposal does not dump stacks."
-  [k reason]
-  (with-worker-lock k
-                    false
-                    (fn []
-                      (swap! retired-workers assoc k (str reason))
-                      (when-let [state (get @workers k)]
-                        (capture-hang-diagnostic! k state reason))
-                      (stop-worker! k))))
+  "Stop `k` and prevent a restart until it is rebuilt or disposed. By default,
+   collect local RPC, JVM and Python hang evidence before the stop."
+  ([k reason] (retire-worker! k reason true))
+  ([k reason capture-hang?]
+   (with-worker-lock k
+                     false
+                     (fn []
+                       (swap! retired-workers assoc k (str reason))
+                       (when capture-hang?
+                         (when-let [state (get @workers k)]
+                           (capture-hang-diagnostic! k state reason)))
+                       (stop-worker! k)))))
 
 (defn retired?
   "True when `k` was retired and not yet rebuilt or disposed."

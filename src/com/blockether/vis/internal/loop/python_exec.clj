@@ -118,16 +118,22 @@
         (if retired (compare-and-set! retired false true) true)]
 
     (when (and python-context first-retirement?)
-      (env/log-sandbox-stop!
-        (:session-id environment)
-        :worker-retired
-        (str "its Python process did not stop (" reason "), so the gateway killed it"))
-      (try (env/retire-python-context! python-context) (catch Throwable _ nil))
-      (tel/log! {:level :warn
-                 :id ::python-worker-retired
-                 :error error
-                 :data {:python-context python-context :reason reason}}
-                "Python execution did not stop; retired its session process"))
+      (let [discarded? (= :discarded-invocation reason)
+            detail (if discarded?
+                     "the gateway stopped its Python process to discard the changes from an unsuccessful block"
+                     (str "its Python process did not stop (" reason "), so the gateway killed it"))]
+        (env/log-sandbox-stop! (:session-id environment) :worker-retired detail)
+        (try (if discarded?
+               (env/retire-python-context! python-context detail false)
+               (env/retire-python-context! python-context))
+             (catch Throwable _ nil))
+        (tel/log! {:level :warn
+                   :id ::python-worker-retired
+                   :error error
+                   :data {:python-context python-context :reason reason}}
+                  (if discarded?
+                    "Retired the Python process to discard block changes"
+                    "Python execution did not stop; retired its session process"))))
     (boolean first-retirement?)))
 
 (defn- retire-python-worker!

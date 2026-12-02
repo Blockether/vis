@@ -1754,18 +1754,20 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     (when-not (= answer ::over-budget) answer)))
 
 (defn retire-python-context!
-  "Kill `session`'s worker after its control plane stopped answering, then drop
-   the host doors its sandbox and trusted extension namespaces owned. The worker
-   key stays RETIRED until ordinary disposal: a late caller must not fall through
-   to the parent runtime, and must not start a fresh interpreter under this key
-   either — that one would carry the runtime but none of the session's tools."
-  [session]
-  (when-let [k (worker-of session)]
-    (task/sweep! (python-host/task-session session) :worker-death)
-    (pyext/retire-worker! k "its interpreter or control plane stopped answering")
-    (close-extension-contexts! session))
-  (try (python-host/forget-session! session) (catch Throwable _ nil))
-  nil)
+  "Stop the session worker and remove its host and extension bindings. The worker
+   key stays retired until disposal so a late call cannot start another worker or
+   use the parent runtime. Set `capture-hang?` to false for a planned stop."
+  ([session]
+   (retire-python-context! session "its interpreter or control plane stopped answering" true))
+  ([session reason capture-hang?]
+   (when-let [k (worker-of session)]
+     (task/sweep! (python-host/task-session session) :worker-death)
+     (if capture-hang?
+       (pyext/retire-worker! k reason)
+       (pyext/retire-worker! k reason false))
+     (close-extension-contexts! session))
+   (try (python-host/forget-session! session) (catch Throwable _ nil))
+   nil))
 
 (defonce ^:private block-calls (atom {}))
 
