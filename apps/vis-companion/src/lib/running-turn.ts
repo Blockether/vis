@@ -168,10 +168,32 @@ function pythonBusyFromEvent(event: SseEvent): PythonBusy | undefined {
   };
 }
 
-/** `25s` or `3m 5s`: whole seconds, because the wait clocks move once a second. */
-function waitClock(ms: number): string {
+/** `25s` or `3m 5s`: whole seconds, because the phase line clocks move once a second. */
+export function waitClock(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1_000);
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/**
+ * Milliseconds until a clock of the phase line shows another whole second: the
+ * turn clock from `startedAt`, and the wait and busy clocks, which count up from
+ * their silence and down to their deadline. The line renders once per change, not
+ * on a fixed short poll.
+ */
+export function nextClockTickMs(now: number, startedAt: number, wait?: ProviderWait, busy?: PythonBusy): number {
+  const rest = (ms: number) => ((ms % 1_000) + 1_000) % 1_000;
+  const up = [startedAt];
+  const down: number[] = [];
+  if (wait) {
+    up.push(wait.receivedAt - wait.silentMs);
+    if (wait.deadline) down.push(wait.receivedAt + wait.deadline.inMs);
+  }
+  if (busy) {
+    up.push(busy.receivedAt - busy.busyMs);
+    if (busy.deadlineInMs !== undefined) down.push(busy.receivedAt + busy.deadlineInMs);
+  }
+  // One extra millisecond puts the render after the change, never just before it.
+  return Math.min(...up.map((from) => 1_000 - rest(now - from)), ...down.map((to) => rest(to - now))) + 1;
 }
 
 /** The line under the ticker: `No response for 25s · connection alive · retry in 3m 35s`. */

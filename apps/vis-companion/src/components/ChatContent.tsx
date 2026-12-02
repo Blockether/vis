@@ -126,8 +126,10 @@ import type {
 import type { GatewayClient } from '../lib/gateway';
 import { hasAttachmentBytes } from '../lib/attachments';
 import {
+  nextClockTickMs,
   providerWaitDetail,
   pythonBusyDetail,
+  waitClock,
   type ProviderWait,
   type PythonBusy,
 } from '../lib/running-turn';
@@ -4352,16 +4354,25 @@ function TurnPhaseLine({
   const [now, setNow] = useState(() => Date.now());
 
   const ticking = !still && !terminal;
+  // Render when a shown second changes. A 100 ms poll rendered this line ten times for
+  // each change of its text.
   useEffect(() => {
     if (!ticking || startedAt === undefined) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 100);
-    return () => window.clearInterval(timer);
-  }, [ticking, startedAt]);
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        setNow(Date.now());
+        schedule();
+      }, nextClockTickMs(Date.now(), startedAt, wait, busy));
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [ticking, startedAt, wait, busy]);
 
   // A phase with no start is a WAIT, not a run. The slot that says a finished turn
   // is being fetched used to print the whole turn's clock: "Loading latest
   // changes... 137m 42s", over an answer that had been on the screen for hours.
-  const elapsed = startedAt === undefined ? null : formatDuration(Math.max(0, now - startedAt));
+  const elapsed = startedAt === undefined ? null : waitClock(now - startedAt);
 
   return (
     <>
