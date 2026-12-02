@@ -102,6 +102,14 @@
   [db-info q]
   (query-sql! db-info (read-statement q)))
 
+(defn- query-map!
+  "Build result values from JDBC rows without first building a map for each row.
+   `f` must return a value that does not retain the JDBC row."
+  [db-info f q]
+  (run-statement!
+    db-info
+    #(into [] (map f) (jdbc/plan (ds db-info) (read-statement q)))))
+
 (defn query-one! [db-info q] (first (query! db-info q)))
 
 (defn execute! [db-info q] (run-statement! db-info #(jdbc/execute! (ds db-info) (sql/format q))))
@@ -2213,7 +2221,8 @@
       (read-at-version
         db-info
         [::list-sessions (if all? "all" ch)]
-        #(mapv
+        #(query-map!
+           db-info
            (fn [row]
              {:id (->uuid (:id row))
               :channel (->kw-back (:channel row))
@@ -2238,32 +2247,31 @@
               :group-id (->uuid (:group_id row))
               :favorite-rank (:favorite_rank row)
               :archived-at (->date (:archived_at row))})
-           (query! db-info
-                   {:select [:cs.id :cs.channel :cs.external_id :cs.created_at :cs.claimed_at :cs.runtime_id
-                             :cs.owner_id :cs.project_id :cs.project_position :cs.group_id
-                             :cs.favorite_rank :cs.archived_at :cs.goal [:p.name :project_name]
-                             [:s.title :state_title] :s.version
-                             [{:select [[[:count :*]]]
-                               :from [[:session_state :child]]
-                               :where [:and [:= :child.session_soul_id :cs.id]
-                                       [:not= :child.parent_state_id nil]]} :fork_count]]
-                    :from [[:session_soul :cs]]
-                    :join [[:session_state :s] [:= :s.session_soul_id :cs.id]]
-                    :left-join [[:project :p] [:= :p.id :cs.project_id]]
-                    :where (into [:and
-                                  ;; TOP-LEVEL only — child souls (parent_state_id set)
-                                  ;; hang off their parent's sub-tree, never the session list.
-                                  [:= :cs.parent_state_id nil]
-                                  ;; ADOPTION filter: hide unclaimed warm-pool
-                                  ;; scaffolding (NULL claimed_at) - only real
-                                  ;; conversations reach the cross-channel list.
-                                  [:not= :cs.claimed_at nil]
-                                  [:= :s.version
-                                   {:select [[[:max :s2.version]]]
-                                    :from [[:session_state :s2]]
-                                    :where [:= :s2.session_soul_id :cs.id]}]]
-                                 (when-not all? [[:= :cs.channel ch]]))
-                    :order-by [[:cs.project_position :asc] [:cs.created_at :desc]]}))))))
+           {:select [:cs.id :cs.channel :cs.external_id :cs.created_at :cs.claimed_at :cs.runtime_id
+                     :cs.owner_id :cs.project_id :cs.project_position :cs.group_id
+                     :cs.favorite_rank :cs.archived_at :cs.goal [:p.name :project_name]
+                     [:s.title :state_title] :s.version
+                     [{:select [[[:count :*]]]
+                       :from [[:session_state :child]]
+                       :where [:and [:= :child.session_soul_id :cs.id]
+                               [:not= :child.parent_state_id nil]]} :fork_count]]
+            :from [[:session_soul :cs]]
+            :join [[:session_state :s] [:= :s.session_soul_id :cs.id]]
+            :left-join [[:project :p] [:= :p.id :cs.project_id]]
+            :where (into [:and
+                          ;; TOP-LEVEL only — child souls (parent_state_id set)
+                          ;; hang off their parent's sub-tree, never the session list.
+                          [:= :cs.parent_state_id nil]
+                          ;; ADOPTION filter: hide unclaimed warm-pool
+                          ;; scaffolding (NULL claimed_at) - only real
+                          ;; conversations reach the cross-channel list.
+                          [:not= :cs.claimed_at nil]
+                          [:= :s.version
+                           {:select [[[:max :s2.version]]]
+                            :from [[:session_state :s2]]
+                            :where [:= :s2.session_soul_id :cs.id]}]]
+                         (when-not all? [[:= :cs.channel ch]]))
+            :order-by [[:cs.project_position :asc] [:cs.created_at :desc]]})))))
 
 (def ^:private transcript-hits-per-session
   "Snippets kept per matching session. The old shape collapsed a session to ONE

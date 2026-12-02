@@ -8690,12 +8690,11 @@
                  :team (team-wire (if-let [fact (page-fact sid)]
                                     (:team fact)
                                     (team-counts sid)))
-                 :agent (let [env {:db-info (lp/db-info) :session-id sid}]
-                          (if-let [fact (page-fact sid)]
-                            (agents/context env
-                                            {:child (:agent fact)
-                                             :routing-locked? (:routing-locked? fact)})
-                            (agents/context env)))
+                 :agent (if-let [fact (page-fact sid)]
+                          (agents/context {:session-id sid}
+                                          {:child (:agent fact)
+                                           :routing-locked? (:routing-locked? fact)})
+                          (agents/context {:db-info (lp/db-info) :session-id sid}))
                  :server_time_ms server-time-ms}
           model-pref
           (assoc :model_pref model-pref)

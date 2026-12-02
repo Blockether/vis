@@ -2816,6 +2816,18 @@
         (expect (= 3 (count (persistance/db-list-sessions s :all))))
         (expect (= 3 (count (persistance/db-list-sessions s nil))))
         (expect (= #{:tui :cli :api} (set (map :channel (persistance/db-list-sessions s :all)))))))
+  (it "builds the session list without materializing intermediate JDBC row maps"
+      (let [s (h/store)
+            id (h/store-session! s {:channel :api :title "Latest"})
+            execute! jdbc/execute!
+            materialized (atom 0)]
+        (with-redefs [jdbc/execute! (fn [& args]
+                                      (let [rows (apply execute! args)]
+                                        (swap! materialized + (count rows))
+                                        rows))]
+          (expect (= [[id "Latest"]]
+                     (mapv (juxt :id :title) (persistance/db-list-sessions s :all)))))
+        (expect (= 0 @materialized))))
   (it "reports fork count after the latest state becomes the fork"
       (let [s
             (h/store)

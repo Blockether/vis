@@ -3647,7 +3647,10 @@
   ;; routing lock on its own: 125 queries for a page of 20 rows.
   (it
     "decorates every row from the store facts read once for the page"
-    (let [single-reads
+    (let [store-checks
+          (atom 0)
+
+          single-reads
           (atom 0)
 
           batches
@@ -3673,7 +3676,9 @@
                          :routing-locked? (= "b" sid)}]))
                 ["a" "b" "c"])]
 
-      (with-redefs-fn {#'lp/db-info (constantly ::db)
+      (with-redefs-fn {#'lp/db-info (fn [] (swap! store-checks inc) ::db)
+                       #'lp/session-read-marks (constantly {"a" 0 "b" 0})
+                       #'lp/archived-session-group-ids (constantly #{})
                        #'lp/by-channel (constantly records)
                        #'lp/by-id single!
                        #'persistance/db-listed-session-turn-stats (constantly {})
@@ -3699,6 +3704,7 @@
 
             (expect (= [#{"a" "b"}] @batches))
             (expect (= 0 @single-reads))
+            (expect (= 1 @store-checks))
             (expect (= "stored a" (get-in rows ["a" "title"])))
             (expect (= "/repo/b" (get-in rows ["b" "workspace" "root"])))
             (expect (true? (get-in rows ["b" "agent" "routing_locked"])))
