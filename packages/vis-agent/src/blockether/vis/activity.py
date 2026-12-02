@@ -489,7 +489,9 @@ class ActivityCode(ActivityText):
                 not isinstance(self.marks, (tuple, list))
                 or len(self.marks) > limit
                 or len(set(self.marks)) != len(self.marks)
-                or any(type(one) is not int or not start <= one < end for one in self.marks)
+                or any(
+                    type(one) is not int or not start <= one < end for one in self.marks
+                )
             ):
                 raise ValueError(
                     "Activity code marks must be distinct line numbers of the code"
@@ -792,7 +794,9 @@ class ActivityTally(_ActivityBlock):
             or self.total < 1
             or self.total < sum(one.count for one in self.segments)
         ):
-            raise ValueError("Activity tally total must be at least the sum of its counts")
+            raise ValueError(
+                "Activity tally total must be at least the sum of its counts"
+            )
 
     def to_wire(self) -> dict[str, Any]:
         """Return the wire dict of this tally."""
@@ -940,7 +944,9 @@ class ActivityBadgeItem:
         for name in ("id", "label"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"Activity badge {name} must be text that is not blank")
+                raise ValueError(
+                    f"Activity badge {name} must be text that is not blank"
+                )
         if self.tone is not None:
             _tone(self.tone, "Activity badge")
 

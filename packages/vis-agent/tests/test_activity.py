@@ -521,7 +521,10 @@ def test_single_large_activity_invocation_roundtrips_as_one_page():
 
 def test_shared_blocks_take_the_bounds_of_the_contract():
     tally = vis.ActivityTally(
-        (vis.ActivityTallySegment("passed", 41, "ok"), vis.ActivityTallySegment("failed", 1, "error")),
+        (
+            vis.ActivityTallySegment("passed", 41, "ok"),
+            vis.ActivityTallySegment("failed", 1, "error"),
+        ),
         44,
     )
     assert tally.to_wire()["total"] == 44

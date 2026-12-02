@@ -1534,13 +1534,19 @@ def _hand_lines(node: dict[str, Any], *, is_declaration: bool) -> list[str]:
     elif kind == "tally":
         total = node.get("total")
         counts = [
-            one.get("count") for one in node.get("segments") or [] if isinstance(one, dict)
+            one.get("count")
+            for one in node.get("segments") or []
+            if isinstance(one, dict)
         ]
         whole = [one for one in counts if type(one) is int]
         if type(total) is int and len(whole) == len(counts) and sum(whole) > total:
             lines.append(named_line("/total", "tally_total"))
     elif kind == "code":
-        text, start, marks = node.get("text"), node.get("start_line", 1), node.get("marks")
+        text, start, marks = (
+            node.get("text"),
+            node.get("start_line", 1),
+            node.get("marks"),
+        )
         if isinstance(text, str) and type(start) is int and isinstance(marks, list):
             end = start + 1 + text.count("\n")
             lines += [

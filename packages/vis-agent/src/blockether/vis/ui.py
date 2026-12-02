@@ -2115,7 +2115,9 @@ class Compare(Node):
     ) -> _vis.View:
         """Replace the rows or the label. None keeps the current value."""
         return self._op(
-            "set", rows=None if rows is None else [dict(one) for one in rows], label=label
+            "set",
+            rows=None if rows is None else [dict(one) for one in rows],
+            label=label,
         )
 
 
