@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.8] - 2026-12-02
+
+### Fixed
+
+- Sandboxes: when a block reaches its time limit, the error tells that Vis discarded the changes of the block and restarted Python from the last saved state. Before, it told that the Python state was kept. Releases v0.8.6 and v0.8.7 have no native binaries because a native test failed on this text.
+
 ## [v0.8.7] - 2026-12-02
 
 ### Fixed
