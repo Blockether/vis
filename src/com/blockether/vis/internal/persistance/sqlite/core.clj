@@ -8145,15 +8145,28 @@
       (when row {:position (:position row) :input-tokens (long (:input_tokens row))}))))
 
 (def ^:private previous-request-usage-sql
-  ;; CROSS JOIN keeps the chain first. Else SQLite can scan every iteration row.
-  (str session-turn-chain-sql
+  ;; Walk the state chain from the newest state and stop at the first state with a hit.
+  ;; Each step reads only index rows of one state. A plain join lets SQLite scan every
+  ;; iteration row.
+  (str "WITH RECURSIVE walk(next_state_id, hit) AS ( "
+       "  SELECT (SELECT id FROM session_state WHERE session_soul_id = ? ORDER BY version DESC LIMIT 1), NULL "
+       "  UNION ALL "
+       "  SELECT ss.parent_state_id, "
+       "    (SELECT i.rowid FROM session_turn_soul q "
+       "     CROSS JOIN session_turn_iteration i ON i.rowid = ( "
+       "       SELECT j.rowid FROM session_turn_iteration j "
+       "       WHERE j.session_turn_state_id = ( "
+       "         SELECT t.id FROM session_turn_state t WHERE t.session_turn_soul_id = q.id ORDER BY t.version DESC LIMIT 1) "
+       "       AND j.input_tokens > 0 ORDER BY j.position DESC LIMIT 1) "
+       "     WHERE q.session_state_id = ss.id AND q.id <> ? "
+       "     ORDER BY q.position DESC LIMIT 1) "
+       "  FROM walk w CROSS JOIN session_state ss ON ss.id = w.next_state_id "
+       "  WHERE w.hit IS NULL) "
        "SELECT q.id, q.position, i.position AS iteration, i.input_tokens "
-       "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id = c.id "
-       "CROSS JOIN session_turn_state s ON s.session_turn_soul_id = q.id "
-       "CROSS JOIN session_turn_iteration i ON i.session_turn_state_id = s.id "
-       "WHERE q.id <> ? AND i.input_tokens > 0 AND s.version = "
-       "(SELECT MAX(version) FROM session_turn_state WHERE session_turn_soul_id = q.id) "
-       "ORDER BY c.depth ASC, q.position DESC, q.created_at DESC, i.position DESC LIMIT 1"))
+       "FROM walk w CROSS JOIN session_turn_iteration i ON i.rowid = w.hit "
+       "CROSS JOIN session_turn_state s ON s.id = i.session_turn_state_id "
+       "CROSS JOIN session_turn_soul q ON q.id = s.session_turn_soul_id "
+       "WHERE w.hit IS NOT NULL "))
 
 (defn db-previous-session-request-usage
   "Find the newest positive input count in the latest turn states of the active chain."
@@ -8161,7 +8174,7 @@
   (when (and (ds db-info) session-id)
     (let [sid (->ref session-id)]
       (when-let [row
-                 (first (query-sql! db-info [previous-request-usage-sql sid sid (str current-turn-id)]))]
+                 (first (query-sql! db-info [previous-request-usage-sql sid (str current-turn-id)]))]
         {:last-request-tokens (long (:input_tokens row))
          :last-request-turn-id (->uuid (:id row))
          :last-request-turn-position (:position row)

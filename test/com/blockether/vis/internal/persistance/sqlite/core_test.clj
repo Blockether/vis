@@ -7013,12 +7013,43 @@
 ;; Regression: each turn start read the whole iteration table (4.3 GB on a real
 ;; store) to find the previous request size, and the first provider call waited for it.
 (defdescribe previous-request-usage-plan-test
-  (it "reads the previous request size through the session chain, never the whole iteration table"
+  (it "never scans the iteration table, with and without statistics"
       (let [s (h/store)
-            cid (h/store-session! s {:channel :tui :title "Usage"})]
+            cid (h/store-session! s {:channel :tui :title "Usage"})
+            submitted (atom nil)
+            query-sql! (private-core-fn "query-sql!")
+            raw-query! (private-core-fn "raw-query!")
+            scans (fn []
+                    (let [[sql & params] @submitted]
+                      (->> (raw-query! s (into [(str "EXPLAIN QUERY PLAN " sql)] params))
+                           (map :detail)
+                           (filter #(re-find #"^SCAN (i|j|session_turn_iteration)\b" %)))))]
         (persistance/db-store-session-turn! s {:parent-session-id cid :user-request "ask" :status :done})
-        (let [plan (mapv :detail ((private-core-fn "raw-query!")
-                                  s [(str "EXPLAIN QUERY PLAN " @(resolve 'com.blockether.vis.internal.persistance.sqlite.core/previous-request-usage-sql))
-                                     (str cid) (str cid) "none"]))]
-          (expect (seq plan))
-          (expect (not-any? #(re-find #"^SCAN i\b" (str %)) plan) (pr-str plan))))))
+        (with-redefs-fn {(resolve 'com.blockether.vis.internal.persistance.sqlite.core/query-sql!)
+                         (fn [db statement] (reset! submitted statement) (query-sql! db statement))}
+          #(persistance/db-previous-session-request-usage s cid "none"))
+        (expect (some? @submitted))
+        (expect (empty? (scans)) (pr-str (scans)))
+        (raw-query! s ["ANALYZE"])
+        (expect (empty? (scans)) (pr-str (scans)))))
+  (it "returns the newest positive count of the latest turn states, also through a fork"
+      (let [s (h/store)
+            cid (h/store-session! s {:channel :tui :title "Usage"})
+            turn! #(persistance/db-store-session-turn! s {:parent-session-id %1 :user-request %2 :status :done})
+            tokens! (fn [tid & ns] (doseq [n ns] (h/store-iteration! s {:session-turn-id tid :code "" :tokens {"input" n}})))
+            usage #(select-keys (persistance/db-previous-session-request-usage s %1 %2)
+                                [:last-request-tokens :last-request-turn-id])
+            t1 (turn! cid "one")
+            _ (tokens! t1 100 300 0)
+            t2 (turn! cid "two")
+            _ (tokens! t2 500)
+            t3 (turn! cid "three")
+            _ (tokens! t3 900)]
+        (expect (= {:last-request-tokens 500 :last-request-turn-id t2} (usage cid t3)))
+        (persistance/db-retry-session-turn! s t2 {:status :running})
+        (expect (= {:last-request-tokens 300 :last-request-turn-id t1} (usage cid t3)))
+        (let [fork (h/fork-session-at-turn! s cid {:through-turn-id t1})
+              t4 (turn! fork "four")]
+          (expect (= 300 (:last-request-tokens (usage fork t4))))
+          (tokens! t4 700)
+          (expect (= {:last-request-tokens 700 :last-request-turn-id t4} (usage fork "none")))))))
