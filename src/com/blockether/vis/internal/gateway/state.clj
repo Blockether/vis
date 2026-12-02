@@ -533,7 +533,8 @@
                           entries))))
              (swap! persisted-queues #(if slice (assoc % sid slice) (dissoc % sid)))
              (catch Throwable t
-               (tel/log! :warn ["gateway: queued turns not persisted" sid (ex-message t)])))))))
+               (tel/log! :warn ["gateway: queued turns not persisted" sid (ex-message t)])
+               false))))))
 
 (defn- sync-queue!
   "Persist the queue of `sid` when the registry write changed it."
@@ -543,7 +544,7 @@
               (not= (queue-slice (get before sid)) (queue-slice entry)))
       (persist-queue! sid))))
 
-(defn- update-session!
+(defn- swap-session!
   "Publish initialized activations atomically; retire removed input after the registry write."
   [sid f]
   (let [sid
@@ -560,7 +561,13 @@
                       (council-transition old (f old) fresh)))]
 
     (retire-council-input! sid before after)
-    (sync-queue! sid before after)
+    change))
+
+(defn- update-session!
+  "Publish a registry change and sync any queue change."
+  [sid f]
+  (let [[before after :as change] (swap-session! sid f)]
+    (sync-queue! (sid-key sid) before after)
     change))
 
 (defn- update-existing-session!
@@ -6893,14 +6900,33 @@
   (doseq [id (cons entry-id (map :entry_id others))]
     (persistance/db-council-bind-wake! db id (str sid) activation-id)))
 
+(defn- admit-submission!
+  "Sync the queue before a draining gateway accepts it. On failure, remove only
+   this submission so a retry can use the same key. Other submissions and queue
+   writes cannot observe this key as accepted before the sync or rollback."
+  [sid tid idempotency-key decision f]
+  (locking persisted-queues
+    (let [[before after] (swap-session! sid f)]
+      (when (and (false? (sync-queue! (sid-key sid) before after))
+                 (= :queued (first @decision))
+                 (draining?))
+        (swap-session! sid (fn [entry]
+                             (cond-> (-> entry
+                                         (update :turns dissoc tid)
+                                         (update :turn-order #(into [] (remove #{tid}) %)))
+                               (= tid (get-in entry [:idempotency idempotency-key]))
+                               (update :idempotency dissoc idempotency-key))))
+        (vreset! decision [:queue-unavailable])))))
+
 (defn submit-turn!
   "Submit one turn for `sid`. Async: starts immediately when idle, otherwise queues.
    A fresh idle submission clears a provider-failure pause before it starts;
    success drains the backlog and another failure holds it again.
 
    Returns `{:turn record}` (plus `:idempotent? true` on an idempotency
-   replay) or `{:error :session-not-found | :invalid-request, ...}`. One engine
-   turn still runs per session; busy submissions become visible queued records."
+   replay) or `{:error ..., :message ...}`. One engine turn still runs per
+   session. Busy submissions become visible queued records. During drain, a
+   failed queue write returns `:queue-unavailable` instead of a turn."
   [sid
    {:keys [request messages idempotency-key provider model reasoning-default cancel-token extra-body
            turn-features workspace engine-opts attachments display-request council-ping]}]
@@ -6959,8 +6985,8 @@
           decision
           (volatile! nil)]
 
-      (update-session!
-        sid
+      (admit-submission!
+        sid tid idempotency-key decision
         (fn [entry]
           ;; Seed via `fresh-entry` (journal high-water), never `{:next-seq 0}`:
           ;; a submit is often the FIRST touch of a session after a daemon
@@ -7102,6 +7128,9 @@
 
           :idempotent
           {:turn (get-turn sid v) :idempotent? true}
+
+          :queue-unavailable
+          {:error :queue-unavailable :message "Vis could not save the queued turn. Try again."}
 
           :queued
           (do (append-event! sid

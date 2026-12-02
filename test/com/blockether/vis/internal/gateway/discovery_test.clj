@@ -374,6 +374,29 @@
 
 ;; Regression #290: a cold JVM daemon still booting when a fixed timeout ran out
 ;; was abandoned and then exited unused, so `vis-agent tui --jvm` found no gateway.
+(defdescribe discover-or-start!-keeps-boot-owner-after-timeout
+  (it "does not spawn a second child while the first is alive without a registry"
+      (let [db "/tmp/boot-owner/vis.db"
+            live (atom #{})
+            launches (atom 0)
+            spawn (fn [_]
+                    (let [pid (+ 100 (swap! launches inc))]
+                      (swap! live conj pid)
+                      {:pid pid}))
+            start #(disco/discover-or-start! {:db db} :spawn spawn :timeout-ms 0 :max-wait-ms 0)]
+        (with-redefs [disco/pid-alive? #(contains? @live %)]
+          (expect (= :timeout (:mode (start))))
+          (expect (nil? (disco/read-registry db)))
+          (expect (= :timeout (:mode (start))))
+          (expect (= 1 @launches))
+          (reset! live #{})
+          (expect (= :timeout (:mode (start))))
+          (expect (= 2 @launches))
+          (with-redefs [disco/current-pid (fn ^long [] 102)]
+            (disco/register-self! db {:port 7890 :host "127.0.0.1" :secret "ready"}))
+          (expect (not (disco/start-in-progress? db)))
+          (expect (= :attach (:mode (start))))))))
+
 (defdescribe discover-or-start!-keeps-waiting-while-the-spawned-daemon-boots
              (it "discover or start! keeps waiting while the spawned daemon boots"
                  (let [db

@@ -1,6 +1,6 @@
 ---- MODULE GatewayRestartDrain ----
 EXTENDS FiniteSets
-CONSTANT QueueWriteError
+CONSTANTS QueueWriteError, RejectQueueWriteError
 
 \* One running turn and one late request, for two distinct SessionId values.
 VARIABLES draining, oldAlive, oldListening, successor, parked, attempted, resumed,
@@ -34,11 +34,11 @@ SubmitLate ==
     /\ UNCHANGED <<draining, oldAlive, oldListening, successor, parked, attempted, resumed,
                    durableQueue, restoredQueue, badOwner, badOrder>>
 
-\* Queue sync runs before the handler receives state/submit-turn!'s result.
-\* On an error it logs and returns; the HTTP result does not carry the error.
+\* Queue sync runs before the handler answers. Reject a late request if its
+\* queue write fails. The pre-fix case accepted it without a durable row.
 Receipt ==
     /\ late = "queued" /\ oldListening
-    /\ late' = "accepted"
+    /\ late' = IF QueueWriteError /\ RejectQueueWriteError THEN "rejected" ELSE "accepted"
     /\ durableQueue' = ~QueueWriteError
     /\ UNCHANGED <<draining, oldAlive, oldListening, successor, parked, attempted, resumed,
                    restoredQueue, badStart, badOwner, badOrder>>
@@ -84,7 +84,7 @@ Next ==
     \/ UNCHANGED vars
 
 TypeOK ==
-    /\ late \in {"none", "queued", "launched", "accepted"}
+    /\ late \in {"none", "queued", "launched", "accepted", "rejected"}
     /\ (resumed => attempted)
     /\ {draining, oldAlive, oldListening, successor, parked, attempted, resumed,
          durableQueue, restoredQueue, badStart, badOwner, badOrder} \subseteq BOOLEAN

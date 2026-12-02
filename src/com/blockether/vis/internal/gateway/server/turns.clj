@@ -224,6 +224,8 @@
                                    :turn-in-progress "session already has a running turn"
                                    :session_id (str sid)
                                    :turn_id (:turn-id result))
+              (= :queue-unavailable (:error result))
+              (http/error-response 503 :queue-unavailable (:message result))
               (= :session-not-found (:error result)) (http/session-404 (str sid))
               :else (http/error-response 400
                                          :invalid-request

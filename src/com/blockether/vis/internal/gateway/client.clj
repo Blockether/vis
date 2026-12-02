@@ -447,13 +447,14 @@
             daemon-db
             (get body "db")]
 
-        (when (and (nil? (discovery/read-registry db))
-                   (= "ok" (get body "status"))
+        (when (and (= "ok" (get body "status"))
                    (true? (get body "secret_match"))
                    pid
                    (discovery/pid-alive? pid)
                    daemon-db
-                   (= (discovery/registry-key db) (discovery/registry-key daemon-db)))
+                   (= (discovery/registry-key db) (discovery/registry-key daemon-db))
+                   (not (discovery/start-in-progress? db))
+                   (nil? (discovery/read-registry db)))
           (let [stop-response (gw-send! (assoc candidate :pid pid) "POST" "/v1/admin/stop" {})]
             (when (<= 200 (long (:status stop-response)) 299) (await-port-free! host port 3000)))))
       (catch Throwable t (cancellation/preserve-interrupt! t) nil))))

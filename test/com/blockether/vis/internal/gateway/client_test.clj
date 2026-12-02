@@ -858,18 +858,19 @@
 (defdescribe
   authenticated-loopback-orphan-is-stopped-and-replaced
   (it
-    "authenticated loopback orphan is stopped and replaced"
+    "stops an authenticated orphan, but not a child that is still starting"
     (let [token-file
           (java.io.File/createTempFile "vis-gateway-token-" ".txt")
 
-          calls
-          (atom [])]
+          booting? (atom true)
+          calls (atom [])]
 
       (try (spit token-file "stable-secret\n")
            (with-redefs-fn {#'discovery/default-token-file (fn []
                                                              token-file)
                             #'discovery/pid-alive? (constantly true)
                             #'discovery/read-registry (constantly nil)
+                            #'discovery/start-in-progress? (fn [_] @booting?)
                             (rv 'port-free?) (constantly true)
                             (rv 'gw-send!)
                             (fn [entry method path opts]
@@ -883,6 +884,11 @@
                                 "/v1/admin/stop"
                                 {:status 200}))}
              (fn []
+               (expect (nil?
+                         ((rv 'retire-loopback-orphan!) "/tmp/recover/vis.db" "127.0.0.1" 7890)))
+               (expect (= ["/healthz"] (mapv #(nth % 2) @calls)))
+               (reset! calls [])
+               (reset! booting? false)
                (expect (true?
                          ((rv 'retire-loopback-orphan!) "/tmp/recover/vis.db" "127.0.0.1" 7890)))
                (expect (= [[{:host "127.0.0.1" :port 7890 :secret "stable-secret"} "GET" "/healthz"

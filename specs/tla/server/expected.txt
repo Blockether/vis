@@ -1,8 +1,9 @@
 # Expected results for the gateway models.
-# baseline: defect of the modeled code — a timed-out child can remain alive after the spawn lock is released.
-GatewayDiscovery.adversarial.cfg fail OneBoot
+GatewayDiscovery.adversarial.cfg pass
 GatewayDiscovery.cfg pass
-# baseline: defect of the modeled code — a timed-out child can register after another client reads the registry.
+# Previous behavior: a timed-out child can outlive the spawn lock.
+GatewayDiscovery.pre-fix.cfg fail OneBoot
+# Previous behavior: that child can register after the second client reads the registry.
 GatewayDiscovery.registration-race.cfg fail NoLaunchOverLiveRegistry
 # baseline: defect of the modeled code — a compressed stream can block close on the appending thread.
 GatewayFleetFanOut.adversarial.cfg fail AppenderDoesNotWaitForSocket
@@ -12,9 +13,10 @@ GatewayJournal.cfg pass
 GatewayJournal.proposal.cfg pass
 GatewayReplay.adversarial.cfg pass
 GatewayReplay.cfg pass
-# baseline: defect of the modeled code — a queue write error can leave a turn accepted only in memory.
-GatewayRestartDrain.adversarial.cfg fail AcceptedSurvivesExit
+GatewayRestartDrain.adversarial.cfg pass
 GatewayRestartDrain.cfg pass
+# Previous behavior: a failed queue write still gets an acceptance receipt.
+GatewayRestartDrain.pre-fix.cfg fail AcceptedSurvivesExit
 # baseline: defect of the modeled code — a same-millisecond cancel can leave an older queued turn.
 GatewayTurnAdmission.adversarial.cfg fail NoAutoStartHeld
 GatewayTurnAdmission.cfg pass

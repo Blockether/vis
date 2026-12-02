@@ -154,6 +154,25 @@
   [db]
   (read-registry-file (registry-file db)))
 
+(defn- write-edn-file!
+  "Replace `file` with a complete EDN value."
+  [^java.io.File file value]
+  (let [tmp (java.io.File/createTempFile (.getName file) ".tmp" (registry-dir))]
+    (try (spit tmp (util/content-str value))
+         (try (Files/move (.toPath tmp)
+                          (.toPath file)
+                          (into-array StandardCopyOption
+                                      [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+              (catch AtomicMoveNotSupportedException _
+                (Files/move (.toPath tmp)
+                            (.toPath file)
+                            (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))))
+         (finally (when (.exists tmp) (.delete tmp))))))
+
+(defn- boot-file
+  ^java.io.File [db]
+  (io/file (registry-dir) (str (registry-key db) ".boot.edn")))
+
 (defn write-registry!
   "Atomically write `entry` (a map, `:db`/`:created-at` filled in if absent) as
    the registry for `db`. Registry readers therefore never observe a partial EDN
@@ -168,19 +187,10 @@
     (with-registry-mutation-lock
       db
       (fn []
-        (let [tmp (java.io.File/createTempFile (str (registry-key db) ".") ".tmp" (registry-dir))]
-          (try (spit tmp (util/content-str entry))
-               (try (Files/move (.toPath tmp)
-                                (.toPath f)
-                                (into-array StandardCopyOption
-                                            [StandardCopyOption/ATOMIC_MOVE
-                                             StandardCopyOption/REPLACE_EXISTING]))
-                    (catch AtomicMoveNotSupportedException _
-                      (Files/move (.toPath tmp)
-                                  (.toPath f)
-                                  (into-array StandardCopyOption
-                                              [StandardCopyOption/REPLACE_EXISTING]))))
-               (finally (when (.exists tmp) (.delete tmp)))))))
+        (write-edn-file! f entry)
+        (let [boot (boot-file db)]
+          (when-let [pid (:pid (read-registry-file boot))]
+            (when (= pid (:pid entry)) (delete-registry-file! boot))))))
     entry))
 
 (defn delete-registry!
@@ -555,6 +565,35 @@
        (catch OverlappingFileLockException _ true)
        (catch Throwable _ false)))
 
+(defn- pid-start-ms
+  [pid]
+  (try (when-let [^ProcessHandle process (.orElse (ProcessHandle/of (long pid)) nil)]
+         (when-let [^java.time.Instant start (.orElse (.startInstant (.info process)) nil)]
+           (.toEpochMilli start)))
+       (catch Exception _ nil)))
+
+(defn- record-boot!
+  [db pid]
+  (let [boot {:pid pid :started-at (pid-start-ms pid)}]
+    (with-registry-mutation-lock
+      db
+      #(when (not= pid (:pid (read-registry db)))
+         (write-edn-file! (boot-file db) boot)))))
+
+(defn- boot-owner
+  "The live detached child recorded by a spawner, even after its wait expires."
+  [db]
+  (let [{:keys [pid started-at] :as boot} (read-registry-file (boot-file db))]
+    (when (and pid (pid-alive? pid)
+               (or (nil? started-at)
+                   (if-let [current (pid-start-ms pid)] (= started-at current) true)))
+      boot)))
+
+(defn start-in-progress?
+  "True while a client holds the spawn lock or its child still boots without a registry."
+  [db]
+  (or (spawn-lock-held? db) (some? (boot-owner db))))
+
 ;; Orchestration
 
 (defn await-registry!
@@ -665,7 +704,8 @@
               (try
                 ;; Double-check under the lock: another spawner may have finished
                 ;; between our read above and winning the lock.
-                (let [again (read-registry db)]
+                (let [boot (boot-owner db)
+                      again (read-registry db)]
                   (cond (registry-fresh? again probe) {:mode :attach :entry again}
                         ;; A failed HTTP probe is not proof that a live JVM stopped
                         ;; owning the port. Preserve its registry and retry: if it is
@@ -679,7 +719,15 @@
                               (do (emit {:phase :ready :mode :recovered :entry entry})
                                   {:mode :recovered :entry entry})
                               (do (emit {:phase :timeout}) {:mode :timeout})))
+                        boot (do (emit {:phase :awaiting})
+                                 (if-let [entry (await-registry! db probe
+                                                                (assoc await-opts :alive? #(pid-alive? (:pid boot))))]
+                                   (do (emit {:phase :ready :mode :awaited :entry entry})
+                                       {:mode :awaited :entry entry})
+                                   (do (emit {:phase :timeout :pid (:pid boot)})
+                                       {:mode :timeout :pid (:pid boot)})))
                         :else (do
+                                (delete-registry-file! (boot-file db))
                                 ;; Ownership-safe: a successor that registers between
                                 ;; `again` and this mutation is not deleted.
                                 (when again (delete-registry-if! db #(= again %)))
@@ -695,6 +743,7 @@
                                                    pid
                                                    (assoc :alive? #(pid-alive? pid)))]
 
+                                  (when pid (record-boot! db pid))
                                   (emit (assoc launched :phase :spawning))
                                   (if-let [entry (await-registry! db probe alive-opts)]
                                     (do (emit {:phase :ready :mode :spawned :entry entry})
@@ -711,7 +760,7 @@
                   (if-let [entry (await-registry! db
                                                   probe
                                                   (assoc await-opts
-                                                    :alive? #(spawn-lock-held? db)))]
+                                                    :alive? #(start-in-progress? db)))]
                     (do (emit {:phase :ready :mode :awaited :entry entry})
                         {:mode :awaited :entry entry})
                     (do (emit {:phase :timeout}) {:mode :timeout}))))))))))

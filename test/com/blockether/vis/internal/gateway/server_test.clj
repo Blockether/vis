@@ -463,6 +463,40 @@
                 (expect (= "not-managed"
                            (get-in (wire/parse-json (:body response)) ["error" "type"]))))))))))
 
+(defdescribe submit-turn-handler-requires-durable-queue-during-drain
+  (it "rejects a failed queue write and lets the same request retry"
+      (let [store (sqlite/db-open! :memory)
+            sid (h/store-session! store {:channel :api})
+            fail? (atom true)
+            replace-queue! persistance/db-replace-session-queue!
+            submit #(let [request {:path-params {:sid (str sid)}
+                                   :body (java.io.ByteArrayInputStream.
+                                           (.getBytes "{\"request\":\"Late turn\",\"idempotency_key\":\"late-turn\"}" "UTF-8"))}]
+                      (#'turns-api/submit-turn-handler request))]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        state/draining? (constantly true)
+                        persistance/db-replace-session-queue!
+                        (fn [& args]
+                          (if @fail?
+                            (throw (java.io.IOException. "Injected queue write failure"))
+                            (apply replace-queue! args)))]
+            (let [response (submit)]
+              (expect (= 503 (:status response)))
+              (expect (document/valid-json? "gateway" "error_response" (wire/parse-json (:body response)))))
+            (expect (empty? (state/list-queued-turns sid)))
+            (expect (empty? (:turns (persistance/db-list-pending-turns store))))
+            (reset! fail? false)
+            (let [response (submit)]
+              (expect (= 202 (:status response)))
+              (expect (= (get (wire/parse-json (:body response)) "turn_id")
+                         (-> (persistance/db-list-pending-turns store) :turns first :turn-id))))
+            (expect (= 200 (:status (submit)))))
+          (finally
+            (swap! @#'state/registry dissoc (str sid))
+            (swap! @#'state/persisted-queues dissoc (str sid))
+            (sqlite/db-close! store))))))
+
 (defdescribe submit-turn-handler-forwards-provider-and-model
              (it "submit turn handler forwards provider and model"
                  (let [sid

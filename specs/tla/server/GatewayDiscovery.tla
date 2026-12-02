@@ -1,6 +1,6 @@
 ---- MODULE GatewayDiscovery ----
 EXTENDS Naturals, FiniteSets
-CONSTANT ChildOutlivesWait
+CONSTANTS ChildOutlivesWait, HoldBootOwner
 
 \* One registry key. IDs 1 and 2 are the possible detached children.
 \* ID 3 is the old daemon. A stop releases its listener before deregistration.
@@ -41,13 +41,14 @@ Claim(c) ==
 
 AttachOrWait(c) ==
     /\ phase[c] = "recheck"
-    /\ registry \in pidAlive
-    /\ phase' = [phase EXCEPT ![c] = IF registry = listener THEN "done" ELSE "wait"]
+    /\ registry \in pidAlive \/ (HoldBootOwner /\ Booting # {})
+    /\ phase' = [phase EXCEPT ![c] = IF registry \in pidAlive /\ registry = listener THEN "done" ELSE "wait"]
     /\ UNCHANGED <<pidAlive, listener, registry, oldPhase, launchOverLive>>
 
 SelectLaunch(c) ==
     /\ phase[c] = "recheck"
     /\ registry \notin pidAlive
+    /\ (~HoldBootOwner \/ Booting = {})
     /\ phase' = [phase EXCEPT ![c] = "launch"]
     /\ UNCHANGED <<pidAlive, listener, registry, oldPhase, launchOverLive>>
 
