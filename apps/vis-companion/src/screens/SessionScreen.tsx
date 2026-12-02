@@ -122,7 +122,8 @@ import {
 } from '../lib/composer-images';
 import { sheetDismissed } from '../lib/image-file';
 import { AttachImageContext } from '../lib/attach-image';
-import type { GatewayClient, StagedTurnAttachment } from '../lib/gateway';
+import type { GatewayClient } from '../lib/gateway';
+import { attachmentUploadKey } from '../lib/attachment-identity';
 import { holdKeyboardAcrossSheet, isEnterSendKeyboard, keepKeyboard } from '../lib/keyboard';
 import {
   isCaretOnFirstLine,
@@ -1414,26 +1415,29 @@ export function SessionScreen({
     client.cachedCapabilities(),
   );
   const intakeGenerationRef = useRef(0);
-  const stagedUploadsRef = useRef(new Map<string, StagedTurnAttachment>());
   useLayoutEffect(() => {
     intakeGenerationRef.current += 1;
-    const staged = stagedUploadsRef.current;
     return () => {
       intakeGenerationRef.current += 1;
-      staged.clear();
-    };
-  }, [client, draftMessageId]);
-  const setAttachments = useCallback((update: SetStateAction<PendingAttachment[]>) => {
-    const next = typeof update === 'function' ? update(attachmentsRef.current) : update;
-    // The gateway expires uploads for removed files.
-    for (const id of stagedUploadsRef.current.keys()) {
-      if (!next.some((item) => item.id === id)) {
-        stagedUploadsRef.current.delete(id);
+      for (const attachment of attachmentsRef.current) {
+        client.discardDraftUpload(sid, attachment, true);
       }
-    }
-    attachmentsRef.current = next;
-    setAttachmentsSnapshot(next);
-  }, []);
+    };
+  }, [client, draftMessageId, isActive, sid]);
+  const setAttachments = useCallback(
+    (update: SetStateAction<PendingAttachment[]>, outgoing: PendingAttachment[] = []) => {
+      const previous = attachmentsRef.current;
+      const next = typeof update === 'function' ? update(previous) : update;
+      // Send takes ownership of its uploads before the draft is cleared.
+      const keep = new Set([...next, ...outgoing].map(attachmentUploadKey));
+      for (const attachment of previous) {
+        if (!keep.has(attachmentUploadKey(attachment))) client.discardDraftUpload(sid, attachment);
+      }
+      attachmentsRef.current = next;
+      setAttachmentsSnapshot(next);
+    },
+    [client, sid],
+  );
   const stageAttachments = useCallback(
     (incoming: PendingAttachment[], maximum: number) => {
       const editor = composerRef.current;
@@ -1448,13 +1452,13 @@ export function SessionScreen({
       setAttachments([...attachmentsRef.current, ...staged.attachments]);
       setPrompt(staged.text);
       editor?.setSelectionRange(staged.caret, staged.caret);
-      if (sid && !isArchived && staged.attachments.length && currentConnection(subscriptions)) {
+      if (sid && isActive && !isArchived && staged.attachments.length && currentConnection(subscriptions)) {
         for (const attachment of staged.attachments) {
-          stagedUploadsRef.current.set(attachment.id, client.stageTurnAttachment(sid, attachment));
+          client.stageTurnAttachment(sid, attachment);
         }
       }
     },
-    [client, isArchived, setAttachments, setPrompt, sid, subscriptions],
+    [client, isActive, isArchived, setAttachments, setPrompt, sid, subscriptions],
   );
   // Native hides two distinct acts behind one composer control, so the plus has
   // to ask which one: the OS gallery sheet never opens a shutter.
@@ -4621,7 +4625,6 @@ export function SessionScreen({
     };
     try {
       const next = await editedAttachment(target, edited, intake);
-      stagedUploadsRef.current.delete(id);
       setAttachments((current) => current.map((entry) => (entry.id === id ? next : entry)));
       setComposerNotice(null);
     } catch (cause) {
@@ -4923,15 +4926,11 @@ export function SessionScreen({
 
     const pendingAttachments = ownedAttachments;
     const pendingPastes = pastes;
-    const stagedAttachments = pendingAttachments.map(({ id }) => stagedUploadsRef.current.get(id));
-    const sent: GatewayAttachment[] = pendingAttachments.map(
-      ({ filename, media_type, base64, reference }) => ({ filename, media_type, base64, reference }),
-    );
+    const sent: GatewayAttachment[] = pendingAttachments;
     // A locally or remotely observed running bubble means submit should enqueue without
     // replacing the answer currently streaming.
     if (running || runningTurn || queued.length) {
-      // Detach submitted payloads first: sending is not a user deletion.
-      setAttachments([]);
+      setAttachments([], pendingAttachments);
       setPrompt('');
       setPastes(new Map());
       setComposerNotice(null);
@@ -4941,7 +4940,6 @@ export function SessionScreen({
         const submitted = await client.submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
-          stagedAttachments,
           comments: sentComments,
         });
         if (comments.length) hideComments(comments);
@@ -4995,8 +4993,7 @@ export function SessionScreen({
     // "queued", this submission never owned the rail and whatever was streaming
     // must come back rather than stay overwritten.
     const previousLive = runningTurn;
-    // Detach submitted payloads first: sending is not a user deletion.
-    setAttachments([]);
+    setAttachments([], pendingAttachments);
     setPrompt('');
     setPastes(new Map());
     setComposerNotice(null);
@@ -5025,7 +5022,6 @@ export function SessionScreen({
       .submitTurn(sid, request, {
           displayRequest,
           attachments: sent,
-          stagedAttachments,
           comments: sentComments,
           onUploadProgress: (percent) =>
             updateRunningTurn((turn) => {

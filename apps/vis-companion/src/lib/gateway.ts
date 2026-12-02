@@ -146,6 +146,7 @@ import {
   type GatewayStreamReason,
 } from './diagnostics';
 import { checkForegroundClock } from './wake';
+import { attachmentUploadKey } from './attachment-identity';
 
 export type TaskCancelOutcome =
   | { requested: true }
@@ -255,13 +256,15 @@ interface UploadedAttachment {
 
 type AttachmentUploadResult = Pick<UploadedAttachment, 'upload_id' | 'size'>;
 type AttachmentUploadProgress = (sent: number, total: number) => void;
+// The lifetime of a stored upload in gateway/server/turns.clj.
+const ATTACHMENT_UPLOAD_TTL_MS = 10 * 60 * 1000;
 
 /** A draft upload that the same client and session can use at Send. */
-export interface StagedTurnAttachment {
-  readonly client: GatewayClient;
+interface StagedTurnAttachment {
   readonly sid: string;
-  readonly attachment: GatewayAttachment;
   readonly result: Promise<AttachmentUploadResult>;
+  isUsable: () => boolean;
+  discard: (pendingOnly?: boolean) => void;
   observeProgress: (listener: AttachmentUploadProgress) => () => void;
 }
 
@@ -6298,8 +6301,6 @@ export class GatewayClient {
       model?: string;
       displayRequest?: string;
       attachments?: GatewayAttachment[];
-      /** Draft uploads at the same indices as their attachments. */
-      stagedAttachments?: (StagedTurnAttachment | undefined)[];
       extraBody?: Record<string, unknown>;
       turnFeatures?: Record<string, boolean>;
       /** Reuse the key of an earlier attempt, so the gateway takes a retry as the same turn. */
@@ -6316,12 +6317,7 @@ export class GatewayClient {
     if (!files.length) return this.postTurn(sid, request, options, clientId, []);
     for (const listener of turnSendingListeners) listener(sid, this.base, true);
     try {
-      const attachments = await this.uploadTurnAttachments(
-        sid,
-        files,
-        options.onUploadProgress,
-        options.stagedAttachments,
-      );
+      const attachments = await this.uploadTurnAttachments(sid, files, options.onUploadProgress);
       try {
         return await this.postTurn(sid, request, options, clientId, attachments);
       } catch (cause) {
@@ -6342,23 +6338,47 @@ export class GatewayClient {
     }
   }
 
+  // An accepted draft upload can outlive the screen, but not its attachment bytes.
+  private readonly draftUploads = new WeakMap<object, StagedTurnAttachment>();
+
   /** Upload a picked file now. It does not become part of a turn until Send. */
-  stageTurnAttachment(sid: string, attachment: GatewayAttachment): StagedTurnAttachment {
+  stageTurnAttachment(sid: string, attachment: GatewayAttachment): void {
+    const key = attachmentUploadKey(attachment);
+    const previous = this.draftUploads.get(key);
+    if (previous?.sid === sid && previous.isUsable()) return;
+    previous?.discard();
+    const controller = new AbortController();
     const listeners = new Set<AttachmentUploadProgress>();
     let sent = 0;
     let total = 0;
-    const result = this.uploadTurnAttachment(sid, attachment, (bytes, size) => {
-      sent = bytes;
-      total = size;
-      for (const listener of listeners) listener(sent, total);
-    });
-    // There may never be a Send. If there is one, its await still sees this error.
-    void result.catch(() => undefined);
-    return {
-      client: this,
+    let expiresAt: number | undefined;
+    const forget = () => {
+      if (this.draftUploads.get(key) === staged) this.draftUploads.delete(key);
+    };
+    const result = this.uploadTurnAttachment(
       sid,
       attachment,
+      (bytes, size) => {
+        sent = bytes;
+        total = size;
+        for (const listener of listeners) listener(sent, total);
+      },
+      controller.signal,
+    ).then((uploaded) => {
+      expiresAt = Date.now() + ATTACHMENT_UPLOAD_TTL_MS;
+      return uploaded;
+    });
+    // There may never be a Send. If there is one, its await still sees this error.
+    void result.catch(forget);
+    const staged: StagedTurnAttachment = {
+      sid,
       result,
+      isUsable: () => !controller.signal.aborted && (expiresAt === undefined || Date.now() < expiresAt),
+      discard(pendingOnly = false) {
+        if (pendingOnly && expiresAt !== undefined) return;
+        forget();
+        if (expiresAt === undefined) controller.abort();
+      },
       observeProgress(listener) {
         listeners.add(listener);
         listener(sent, total);
@@ -6367,6 +6387,14 @@ export class GatewayClient {
         };
       },
     };
+    this.draftUploads.set(key, staged);
+  }
+
+  /** On exit, stop transfers but keep accepted uploads for the same draft. */
+  discardDraftUpload(sid: string, attachment: GatewayAttachment, pendingOnly = false): void {
+    const upload = this.draftUploads.get(attachmentUploadKey(attachment));
+    if (upload?.sid !== sid) return;
+    upload.discard(pendingOnly);
   }
 
   /** Upload the attachments of one message; the turn names them by `upload_id`. */
@@ -6374,7 +6402,6 @@ export class GatewayClient {
     sid: string,
     files: GatewayAttachment[],
     onUploadProgress?: (percent: number) => void,
-    staged?: (StagedTurnAttachment | undefined)[],
   ): Promise<UploadedAttachment[]> {
     const sent = files.map(() => 0);
     const totals = files.map(() => 0);
@@ -6395,15 +6422,11 @@ export class GatewayClient {
           totals[index] = size;
           if (hadProgress || bytes > 0) report();
         });
-        const early = staged?.[index];
+        const key = attachmentUploadKey(attachment);
+        const early = this.draftUploads.get(key);
         let uploaded: AttachmentUploadResult | undefined;
-        if (
-          early?.client === this &&
-          early.sid === sid &&
-          early.attachment.base64 === attachment.base64 &&
-          early.attachment.filename === attachment.filename &&
-          early.attachment.media_type === attachment.media_type
-        ) {
+        if (early?.sid === sid) this.draftUploads.delete(key);
+        if (early?.sid === sid && early.isUsable()) {
           const stop = progress && early.observeProgress(progress);
           try {
             uploaded = await early.result;
@@ -6429,6 +6452,7 @@ export class GatewayClient {
     sid: string,
     attachment: GatewayAttachment,
     onProgress?: AttachmentUploadProgress,
+    signal?: AbortSignal,
   ): Promise<AttachmentUploadResult> {
     const query = new URLSearchParams({
       filename: attachment.filename,
@@ -6436,13 +6460,14 @@ export class GatewayClient {
     });
     const plain = attachmentPayloadBlob(attachment);
     const packed = inflatingGateways.has(this.base) ? await packedUpload(plain) : null;
+    signal?.throwIfAborted();
     const body = packed ?? plain;
     const path = `/v1/sessions/${encodeURIComponent(sid)}/attachments?${query.toString()}`;
     const headers = packed ? { 'Content-Encoding': 'gzip' } : undefined;
     onProgress?.(0, body.size);
     const uploaded = onProgress
       ? await this.uploadWithProgress<AttachmentUploadResult>(
-          path, body, headers, (bytes) => onProgress(bytes, body.size),
+          path, body, headers, (bytes) => onProgress(bytes, body.size), signal,
         )
       : ((await this.requestFull<AttachmentUploadResult>('POST', path, body, undefined, headers))
           .data as AttachmentUploadResult);
@@ -6459,13 +6484,17 @@ export class GatewayClient {
     body: Blob,
     extraHeaders: Record<string, string> | undefined,
     onSent: (bytes: number) => void,
+    signal?: AbortSignal,
   ): Promise<T> {
     const budget = requestDeadlineMs(body.size);
     return new Promise<T>((resolve, reject) => {
       const diagnostic = startRequestDiagnostic(this.base, 'POST', path, { transport: 'xhr' });
       const xhr = new XMLHttpRequest();
-      const finish = (failure?: { cause: unknown }, timedOut = false) =>
+      const abort = () => xhr.abort();
+      const finish = (failure?: { cause: unknown }, timedOut = false) => {
+        signal?.removeEventListener('abort', abort);
         finishRequestDiagnostic(diagnostic, { status: xhr.status, failure, timedOut });
+      };
       const fail = (error: unknown, timedOut = false) => {
         finish({ cause: error }, timedOut);
         reject(error);
@@ -6496,6 +6525,7 @@ export class GatewayClient {
       xhr.ontimeout = () =>
         fail(new GatewayError(0, `gateway did not answer within ${Math.round(budget / 1000)}s`), true);
       xhr.onabort = () => fail(new DOMException('Aborted', 'AbortError'));
+      signal?.addEventListener('abort', abort, { once: true });
       try {
         xhr.send(body);
       } catch (cause) {

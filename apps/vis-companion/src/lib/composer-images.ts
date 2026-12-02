@@ -1,4 +1,5 @@
 import type { PendingAttachment } from "./attachments";
+import { withAttachmentReference } from "./attachment-identity";
 
 /** Only owned tokens remove payloads. Unknown literal markers stay ordinary text. */
 export function referencedAttachments(
@@ -18,7 +19,7 @@ export function detachLostReferences(
 ): PendingAttachment[] {
   const next = attachments.map((attachment) =>
     attachment.reference && !text.includes(attachment.reference)
-      ? { ...attachment, reference: undefined }
+      ? withAttachmentReference(attachment)
       : attachment,
   );
   return next.some((item, index) => item !== attachments[index])
@@ -84,7 +85,7 @@ export function restoreImageReferences(
     if (reference && currentText.includes(reference)) {
       const next = `[IMAGE #${++counter}]`;
       replacements.set(reference, next);
-      attachments.push({ ...attachment, reference: next });
+      attachments.push(withAttachmentReference(attachment, next));
     } else {
       attachments.push(attachment);
     }

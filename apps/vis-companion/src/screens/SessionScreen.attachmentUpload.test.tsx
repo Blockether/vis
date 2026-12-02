@@ -26,6 +26,8 @@ function gateway({ connected = true, expired = 0, queued = false } = {}) {
     status = 0;
     responseText = '';
     onload?: () => void;
+    onabort?: () => void;
+    aborted = false;
     upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number }) => void } = {};
     size = 0;
 
@@ -34,6 +36,10 @@ function gateway({ connected = true, expired = 0, queued = false } = {}) {
     send(body: Blob) {
       this.size = body.size;
       uploads.push(this);
+    }
+    abort() {
+      this.aborted = true;
+      this.onabort?.();
     }
     progress() { this.upload.onprogress?.({ lengthComputable: true, loaded: this.size / 2 }); }
     finish(id?: string) {
@@ -51,10 +57,11 @@ function gateway({ connected = true, expired = 0, queued = false } = {}) {
       : Response.json({ turn_id: 't1', status: queued ? 'queued' : 'running' }, { status: 202 });
   }));
   const client = new GatewayClient({ url: BASE });
-  const mounted = renderSessionScreen({
+  const mount = () => renderSessionScreen({
     client: {
       submitTurn: client.submitTurn.bind(client),
       stageTurnAttachment: client.stageTurnAttachment.bind(client),
+      discardDraftUpload: client.discardDraftUpload.bind(client),
       cachedRunningTurn: () => queued ? {
         seq: 1,
         turn: { id: 'running', status: 'running', request: 'Already running', answer: '', iterations: [], startedAt: Date.now() },
@@ -67,7 +74,7 @@ function gateway({ connected = true, expired = 0, queued = false } = {}) {
       },
     },
   });
-  return { uploads, turns, ...mounted };
+  return { uploads, turns, client, mount, ...mount() };
 }
 
 async function pick() {
@@ -154,4 +161,82 @@ it('waits for Send if the gateway is not connected at pick time', async () => {
   await waitFor(() => expect(uploads).toHaveLength(1));
   await act(async () => uploads[0]?.finish('on-send'));
   expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'on-send' }]);
+});
+
+
+it('aborts an unfinished upload when its file is removed', async () => {
+  const { uploads } = gateway();
+  await pick();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+  expect(uploads[0]?.aborted).toBe(true);
+});
+
+it('aborts an unfinished upload when the session changes', async () => {
+  const { uploads, rerenderSession } = gateway();
+  await pick();
+  rerenderSession('s2');
+  expect(uploads[0]?.aborted).toBe(true);
+});
+
+it.each([false, true])('reopens the same draft and checks the upload age (expired: %s)', async (expired) => {
+  const { uploads, turns, unmount, mount } = gateway();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    await pick();
+    await act(async () => uploads[0]?.finish('from-draft'));
+    unmount();
+    clock.mockReturnValue(now + (expired ? 600_001 : 1_000));
+    mount();
+    await screen.findByRole('button', { name: 'Remove shot.png' });
+    send();
+    if (expired) {
+      await waitFor(() => expect(uploads).toHaveLength(2));
+      expect(turns).toHaveLength(0);
+      await act(async () => uploads[1]?.finish('fresh'));
+    } else {
+      await waitFor(() => expect(turns).toHaveLength(1));
+      expect(uploads).toHaveLength(1);
+    }
+    expect(turns[0]?.attachments).toMatchObject([{ upload_id: expired ? 'fresh' : 'from-draft' }]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+
+it('keeps the staged bytes when a text edit detaches an image marker', async () => {
+  const { uploads, turns } = gateway();
+  await pick();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message Vis' }), {
+    target: { value: 'Describe this picture' },
+  });
+  expect(uploads[0]?.aborted).toBe(false);
+  await act(async () => uploads[0]?.finish('detached'));
+  send();
+  await waitFor(() => expect(turns).toHaveLength(1));
+  expect(turns[0]?.attachments).toEqual([
+    { upload_id: 'detached', filename: 'shot.png', media_type: 'image/png', size: PNG.length },
+  ]);
+  expect(uploads).toHaveLength(1);
+});
+
+
+it('does not read the attachment bytes again after staging', async () => {
+  const { uploads, turns, client } = gateway();
+  const file = {
+    filename: 'recording.m4a',
+    media_type: 'audio/mp4',
+    get base64() { return btoa('bytes'); },
+  };
+  const readBytes = vi.spyOn(file, 'base64', 'get');
+  client.stageTurnAttachment('s1', file);
+  expect(uploads).toHaveLength(1);
+  await act(async () => uploads[0]?.finish('from-draft'));
+  readBytes.mockClear();
+  const sent = client.submitTurn('s1', 'Listen', { attachments: [file], onUploadProgress: () => {} });
+  await act(async () => uploads[1]?.finish('duplicate'));
+  await sent;
+  expect(readBytes).not.toHaveBeenCalled();
+  expect(turns[0]?.attachments).toMatchObject([{ upload_id: 'from-draft' }]);
 });
