@@ -28,7 +28,7 @@
     "storybook": "storybook dev -p 6006 --host 127.0.0.1 --no-open",
     "storybook:build": "storybook build",
     "storybook:contrast": "storybook build --quiet && node scripts/storybook-contrast.mjs",
-    "lint": "node scripts/react-compiler-lint.mjs && node scripts/react-doctor-lint.mjs && node scripts/surface-lint.mjs && node scripts/refresh-lint.mjs",
+    "lint": "node scripts/lint.mjs",
     "postinstall": "npm rebuild typescript-7",
     "cap:config": "node scripts/gen-capacitor-config.mjs",
     "sync": "cap sync",
