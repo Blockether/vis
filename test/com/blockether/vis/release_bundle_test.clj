@@ -2500,6 +2500,11 @@
                       :state "uploaded"
                       :digest digest}))
               (conj {:name "vis-web.tar.gz" :size 123 :state "uploaded" :digest digest})
+              (into (for [platform ["linux-x64" "linux-arm64" "macos-arm64" "macos-x64" "windows-x64"]]
+                      {:name (str "vis-runtime-babashka-" platform ".tar.gz")
+                       :size 123
+                       :state "uploaded"
+                       :digest digest}))
               (into installers)
               (into (for [name ["install-vis-agent" "vis-agent"]]
                       {:name name :size 123 :state "uploaded" :digest digest})))

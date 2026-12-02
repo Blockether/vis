@@ -73,7 +73,7 @@
   '[;; Leaf primitives any layer may use.
     [base
      [util error import paths content format system-trust jfr activity config.toggles perf
-      native-libs sounds janitor bus]]
+      native-libs sounds janitor bus runtime.artifact]]
     ;; The session store and the attachment blobs it persists.
     [persistance
      [persistance attachment.core attachment.storage attachment.image-convert attachment.compactor
@@ -87,11 +87,12 @@
      [extension provider workspace session channel sandbox attachment external-opener context python
       inference speech decisions docs council automation view gateway.client gateway.resources
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
-      foundation.housekeeping foundation.mpl-capture foundation.shell-log]]
+      foundation.housekeeping foundation.mpl-capture foundation.shell-log runtime.python-surface
+      runtime.execution]]
     ;; Built-in extensions over the services.
-    [extensions [foundation python.extensions python.test-runner]]
+    [extensions [foundation python.extensions python.test-runner runtime.babashka runtime.activation]]
     ;; The agent loop.
-    [loop [loop]]
+    [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.
     [gateway [gateway]]
     ;; Process entrypoints.

@@ -141,8 +141,9 @@
                            "vis-runtime-catalog-" (make-array java.nio.file.attribute.FileAttribute 0)))
             archive (io/file dir "babashka.tar.gz")
             catalog (io/file dir "catalog")
-            failure #(try (activation/activate! dir {})
-                          (catch clojure.lang.ExceptionInfo e (ex-message e)))]
+            failure #(binding [activation/*boot-view* (atom nil)]
+                       (try (activation/activate! dir {})
+                            (catch clojure.lang.ExceptionInfo e (ex-message e))))]
         (try
           (spit archive "package bytes")
           (spit catalog (str "babashka " (util/sha256-hex "different bytes") "\n"))
