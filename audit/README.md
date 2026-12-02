@@ -1,6 +1,6 @@
 # Vis — Security & Dependency Audit
 
-> Generated 2026-12-01.
+> Generated 2026-12-02.
 
 Vis is a coding agent that runs Python, uses tools to inspect and change
 projects, and stores sessions locally. The `vis-agent` wrapper starts a JVM
@@ -30,7 +30,7 @@ compliance.
 
 - **Source repository:** <https://github.com/Blockether/vis> — issues, releases, CI and the Security tab.
 - **Primary language:** Clojure 1.12 on the JVM (Java 25 / GraalVM), compiled to a native image.
-- **Direct dependency coordinates:** 54 unique, across 4 `deps.edn` modules (root + siblings).
+- **Direct dependency coordinates:** 54 unique, across 5 `deps.edn` modules (root + siblings).
 - **Total direct jar size:** ~113 MB; most space is used by Python and optional speech components (§8).
 - **Licenses:** dependencies include EPL, MIT, Apache-2.0, BSD and UPL — **copyleft exception(s) flagged in §6.**
 - **Vulnerability scans:** [clj-watson](https://github.com/clj-holmes/clj-watson) runs on dependency changes, weekly and on request. Results are published to GitHub Security (§7).
@@ -141,7 +141,6 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 
 | Dependency | Version | License | Jar size | Ownership |
 |---|---|---|---|---|
-| `ai.djl.huggingface/tokenizers` | `0.38.0` | Apache-2.0 | 17.3 MB | 3rd-party |
 | `babashka/fs` | `0.5.34` | EPL-1.0 | 35 KB | 3rd-party |
 | `babashka/process` | `0.6.25` | EPL-1.0 | 23 KB | 3rd-party |
 | `clj-kondo/clj-kondo` | `2026.08.04` | EPL-1.0 | 733 KB | 3rd-party |
@@ -150,7 +149,7 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.blockether/imaging` | `0.1.17` | MIT | 24 KB | Blockether (in-house) |
 | `com.blockether/parinferish` | `0.2.4` | MIT | 70 KB | Blockether (in-house) |
 | `com.blockether/svar` | `0.7.253` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
-| `com.blockether/vis-python-runtime` | `git:6f482ae09c9f40b04f20b76e5657306732d65bad` | MIT | source checkout | Blockether (in-house) |
+| `com.blockether/vis-python-runtime` | `git:efa0fc31c02f8dad6a800bc6c707b93d9c107a4e` | MIT | source checkout | Blockether (in-house) |
 | `com.cnuernber/charred` | `1.042` | MIT | 49 KB | 3rd-party |
 | `com.fasterxml.jackson.core/jackson-core` | `2.22.4` | Apache-2.0 | 585 KB | 3rd-party |
 | `com.fasterxml.jackson.dataformat/jackson-dataformat-cbor` | `2.22.4` | Apache-2.0 | 72 KB | 3rd-party |
@@ -158,12 +157,10 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.github.clj-easy/graal-build-time` | `1.0.6` | MIT | 27 KB | 3rd-party |
 | `com.github.flow-storm/clofidence` | `0.5.0` | Public-Domain | 14 KB | 3rd-party |
 | `com.github.flow-storm/clojure` | `1.12.5-1` | EPL-1.0 | 4.1 MB | 3rd-party |
-| `com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm` | `v1.13.8` | Apache-2.0 | 183 KB | 3rd-party |
 | `com.github.liquidz/antq` | `RELEASE` | (floating) | — | 3rd-party |
 | `com.github.seancorfield/honeysql` | `2.7.1437` | EPL-2.0 | 43 KB | 3rd-party |
 | `com.github.seancorfield/next.jdbc` | `1.3.1118` | EPL-2.0 | 55 KB | 3rd-party |
 | `com.google.zxing/core` | `3.5.4` | Apache-2.0 | 596 KB | 3rd-party |
-| `com.microsoft.onnxruntime/onnxruntime` | `1.30.0` | MIT | 53.0 MB | 3rd-party |
 | `com.taoensso/nippy` | `3.8.0` | EPL-1.0 | 52 KB | 3rd-party |
 | `com.taoensso/telemere` | `1.2.1` | EPL-1.0 | 59 KB | 3rd-party |
 | `com.taoensso/telemere-slf4j` | `1.2.1` | EPL-1.0 | 19 KB | 3rd-party |
@@ -205,6 +202,14 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | Dependency | Version | License | Jar size | Ownership |
 |---|---|---|---|---|
 | `com.blockether/skjema` | `0.3.5` | MIT | 77 KB | Blockether (in-house) |
+
+### `vis-inference` module
+
+| Dependency | Version | License | Jar size | Ownership |
+|---|---|---|---|---|
+| `ai.djl.huggingface/tokenizers` | `0.38.0` | Apache-2.0 | 17.3 MB | 3rd-party |
+| `com.github.k2-fsa.sherpa-onnx/sherpa-onnx-jvm` | `v1.13.8` | Apache-2.0 | 183 KB | 3rd-party |
+| `com.microsoft.onnxruntime/onnxruntime` | `1.30.0` | MIT | 53.0 MB | 3rd-party |
 
 ---
 
