@@ -1,0 +1,847 @@
+{
+  "description": "Plan and track the work of all projects.",
+  "header": [
+    "query",
+    "priority",
+    "kind",
+    "create"
+  ],
+  "icon": "board",
+  "key": "board",
+  "nodes": [
+    {
+      "icon": "search",
+      "id": "query",
+      "is_growing": true,
+      "is_required": false,
+      "is_secret": false,
+      "label": "Search issues",
+      "name": "query",
+      "placeholder": "Search issues",
+      "type": "plaintext",
+      "value": ""
+    },
+    {
+      "id": "priority",
+      "is_required": false,
+      "is_secret": false,
+      "label": "Priority",
+      "name": "priority",
+      "options": [
+        {
+          "label": "All priorities",
+          "value": "any"
+        },
+        {
+          "label": "Highest",
+          "value": "highest"
+        },
+        {
+          "label": "High",
+          "value": "high"
+        },
+        {
+          "label": "Medium",
+          "value": "medium"
+        },
+        {
+          "label": "Low",
+          "value": "low"
+        },
+        {
+          "label": "Lowest",
+          "value": "lowest"
+        }
+      ],
+      "type": "select",
+      "value": "any"
+    },
+    {
+      "id": "kind",
+      "is_required": false,
+      "is_secret": false,
+      "label": "Type",
+      "name": "kind",
+      "options": [
+        {
+          "label": "All types",
+          "value": "any"
+        },
+        {
+          "label": "Task",
+          "value": "task"
+        },
+        {
+          "label": "Story",
+          "value": "story"
+        },
+        {
+          "label": "Bug",
+          "value": "bug"
+        },
+        {
+          "label": "Epic",
+          "value": "epic"
+        },
+        {
+          "label": "Subtask",
+          "value": "subtask"
+        }
+      ],
+      "type": "select",
+      "value": "any"
+    },
+    {
+      "action": "activate",
+      "clicks": 0,
+      "icon": "plus",
+      "id": "create",
+      "is_disabled": false,
+      "label": "Create issue",
+      "type": "button",
+      "variant": "primary"
+    },
+    {
+      "children": [
+        {
+          "id": "project",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Project",
+          "name": "project",
+          "options": [
+            {
+              "label": "All projects",
+              "value": "all"
+            },
+            {
+              "label": "vis",
+              "value": "/Users/you/code/vis"
+            },
+            {
+              "label": "vis-companion",
+              "value": "/Users/you/code/vis-companion"
+            }
+          ],
+          "type": "select",
+          "value": "all"
+        },
+        {
+          "id": "assignees",
+          "is_multiple": true,
+          "is_required": false,
+          "is_secret": false,
+          "label": "Assignee",
+          "name": "assignees",
+          "options": [
+            {
+              "label": "Karol Wojcik",
+              "value": "karol"
+            },
+            {
+              "label": "Vis agent",
+              "value": "vis"
+            },
+            {
+              "label": "Ola Nowak",
+              "value": "ola"
+            },
+            {
+              "label": "Sam Lee",
+              "value": "sam"
+            },
+            {
+              "label": "Unassigned",
+              "value": "none"
+            }
+          ],
+          "placeholder": "Assignee",
+          "type": "select",
+          "value": []
+        },
+        {
+          "id": "epic",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Epic",
+          "name": "epic",
+          "options": [
+            {
+              "label": "All epics",
+              "value": "any"
+            },
+            {
+              "label": "Board redesign",
+              "value": "board"
+            },
+            {
+              "label": "Gateway replay",
+              "value": "gateway"
+            },
+            {
+              "label": "Companion on phone",
+              "value": "mobile"
+            }
+          ],
+          "type": "select",
+          "value": "any"
+        },
+        {
+          "id": "label",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Label",
+          "name": "label",
+          "options": [
+            {
+              "label": "All labels",
+              "value": "any"
+            },
+            {
+              "label": "a11y",
+              "value": "a11y"
+            },
+            {
+              "label": "copy",
+              "value": "copy"
+            },
+            {
+              "label": "design",
+              "value": "design"
+            },
+            {
+              "label": "phone",
+              "value": "phone"
+            },
+            {
+              "label": "tests",
+              "value": "tests"
+            },
+            {
+              "label": "ui",
+              "value": "ui"
+            },
+            {
+              "label": "wire",
+              "value": "wire"
+            }
+          ],
+          "type": "select",
+          "value": "any"
+        },
+        {
+          "id": "group",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Group by",
+          "name": "group",
+          "options": [
+            {
+              "label": "No rows",
+              "value": "none"
+            },
+            {
+              "label": "Assignee",
+              "value": "assignee"
+            },
+            {
+              "label": "Epic",
+              "value": "epic"
+            },
+            {
+              "label": "Priority",
+              "value": "priority"
+            }
+          ],
+          "type": "select",
+          "value": "none"
+        },
+        {
+          "default": false,
+          "id": "flagged",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Flagged",
+          "name": "flagged",
+          "type": "checkbox",
+          "value": false
+        },
+        {
+          "default": false,
+          "id": "recent",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Updated this week",
+          "name": "recent",
+          "type": "checkbox",
+          "value": false
+        },
+        {
+          "default": false,
+          "id": "hide_done",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Hide done",
+          "name": "hide_done",
+          "type": "checkbox",
+          "value": false
+        }
+      ],
+      "columns": 4,
+      "gap": "sm",
+      "id": "filters",
+      "min_width": "md",
+      "type": "grid"
+    },
+    {
+      "columns": [
+        {
+          "id": "backlog",
+          "title": "Backlog"
+        },
+        {
+          "id": "review",
+          "title": "Review",
+          "tone": "warn"
+        },
+        {
+          "id": "ready",
+          "title": "Ready for implementation"
+        },
+        {
+          "id": "implementing",
+          "limit": 3,
+          "title": "Implementing",
+          "tone": "running"
+        },
+        {
+          "id": "verification",
+          "title": "Verification",
+          "tone": "warn"
+        },
+        {
+          "id": "done",
+          "is_done": true,
+          "title": "Done",
+          "tone": "ok"
+        }
+      ],
+      "epics": [
+        {
+          "color": "#b45309",
+          "id": "board",
+          "title": "Board redesign"
+        },
+        {
+          "color": "#1d4ed8",
+          "id": "gateway",
+          "title": "Gateway replay"
+        },
+        {
+          "color": "#15803d",
+          "id": "mobile",
+          "title": "Companion on phone"
+        }
+      ],
+      "group_by": "none",
+      "id": "issues",
+      "is_editable": true,
+      "is_selectable": true,
+      "issues": [
+        {
+          "assignee": "karol",
+          "column": "review",
+          "epic": "board",
+          "id": "a1488dffec1344c2a07753a4d48b5463",
+          "is_flagged": true,
+          "key": "VIS-1",
+          "kind": "bug",
+          "labels": [
+            "design"
+          ],
+          "points": 1,
+          "priority": "high",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Filters take most of the board panel",
+          "updated_at": 1796215801136
+        },
+        {
+          "assignee": "vis",
+          "column": "backlog",
+          "due": "2026-11-30",
+          "epic": "board",
+          "id": "563b684879d6421b8450bacc0881fda1",
+          "is_flagged": false,
+          "key": "VIS-2",
+          "kind": "story",
+          "labels": [
+            "design"
+          ],
+          "points": 2,
+          "priority": "medium",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Show active filters as chips",
+          "updated_at": 1796129401136
+        },
+        {
+          "column": "backlog",
+          "epic": "board",
+          "id": "d66148232f9c46748eaedb29e0b83d02",
+          "is_flagged": false,
+          "key": "VIS-3",
+          "kind": "task",
+          "labels": [
+            "design",
+            "ui"
+          ],
+          "points": 3,
+          "priority": "medium",
+          "rank": 1,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "One select style in header and filters",
+          "updated_at": 1796043001136
+        },
+        {
+          "assignee": "vis",
+          "column": "ready",
+          "epic": "board",
+          "id": "aecdfe499dac4011aa696328a5510d6e",
+          "is_flagged": false,
+          "key": "VIS-4",
+          "kind": "story",
+          "labels": [
+            "design"
+          ],
+          "points": 5,
+          "priority": "high",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Board columns as tabs in a narrow panel",
+          "updated_at": 1795956601136
+        },
+        {
+          "assignee": "karol",
+          "column": "implementing",
+          "epic": "gateway",
+          "id": "f67f31eb3abe43f48991a6312e5a0b1c",
+          "is_flagged": true,
+          "key": "VIS-5",
+          "kind": "bug",
+          "labels": [
+            "wire"
+          ],
+          "points": 8,
+          "priority": "highest",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Replay events after a bad encoding",
+          "updated_at": 1795870201136
+        },
+        {
+          "assignee": "sam",
+          "column": "implementing",
+          "due": "2026-12-04",
+          "epic": "gateway",
+          "id": "dab65bd114ec43e58856a21aea60e715",
+          "is_flagged": false,
+          "key": "VIS-6",
+          "kind": "task",
+          "labels": [
+            "tests"
+          ],
+          "points": 1,
+          "priority": "medium",
+          "rank": 1,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Check wire keys against the contract",
+          "updated_at": 1795783801136
+        },
+        {
+          "assignee": "ola",
+          "column": "verification",
+          "epic": "board",
+          "id": "5dc0668e55134fd5a88854c902239cea",
+          "is_flagged": false,
+          "key": "VIS-7",
+          "kind": "task",
+          "labels": [
+            "copy"
+          ],
+          "points": 2,
+          "priority": "low",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Name the empty state of each column",
+          "updated_at": 1795697401136
+        },
+        {
+          "assignee": "vis",
+          "column": "done",
+          "epic": "board",
+          "id": "84b1610c7b7a4aea96245d49b44db085",
+          "is_flagged": false,
+          "key": "VIS-8",
+          "kind": "story",
+          "labels": [],
+          "points": 3,
+          "priority": "medium",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Group issues by epic",
+          "updated_at": 1795611001136
+        },
+        {
+          "column": "backlog",
+          "epic": "board",
+          "id": "c2aec47c6aff4703a7de1fdf58bf151e",
+          "is_flagged": false,
+          "key": "VIS-9",
+          "kind": "story",
+          "labels": [],
+          "points": 5,
+          "priority": "low",
+          "rank": 2,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Keep the last filters for each person",
+          "updated_at": 1795524601136
+        },
+        {
+          "assignee": "sam",
+          "column": "done",
+          "due": "2026-12-08",
+          "epic": "board",
+          "id": "ee7c065a001346d883e4acd6d88fe463",
+          "is_flagged": false,
+          "key": "VIS-10",
+          "kind": "task",
+          "labels": [
+            "ui"
+          ],
+          "points": 8,
+          "priority": "lowest",
+          "rank": 1,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Show the work limit in the column head",
+          "updated_at": 1795438201136
+        },
+        {
+          "assignee": "ola",
+          "column": "review",
+          "epic": "mobile",
+          "id": "df07a7fcb28e4174890e796540e2f804",
+          "is_flagged": false,
+          "key": "VISC-1",
+          "kind": "bug",
+          "labels": [
+            "phone"
+          ],
+          "points": 1,
+          "priority": "high",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Board opens over the chat on a phone",
+          "updated_at": 1796215801136
+        },
+        {
+          "assignee": "ola",
+          "column": "ready",
+          "due": "2026-11-30",
+          "epic": "mobile",
+          "id": "f2a67e625a534fdc9e1e54975b7a7914",
+          "is_flagged": false,
+          "key": "VISC-2",
+          "kind": "task",
+          "labels": [
+            "phone",
+            "a11y"
+          ],
+          "points": 2,
+          "priority": "medium",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Touch targets of the issue card",
+          "updated_at": 1796129401136
+        },
+        {
+          "column": "backlog",
+          "epic": "mobile",
+          "id": "e6963a8526be4983855b3d0f4115fe3e",
+          "is_flagged": false,
+          "key": "VISC-3",
+          "kind": "story",
+          "labels": [
+            "phone"
+          ],
+          "points": 3,
+          "priority": "medium",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Swipe between board columns",
+          "updated_at": 1796043001136
+        },
+        {
+          "assignee": "sam",
+          "column": "verification",
+          "epic": "board",
+          "id": "6a122aca17e24cb28a6c4a723f5faa58",
+          "is_flagged": false,
+          "key": "VISC-4",
+          "kind": "bug",
+          "labels": [
+            "a11y"
+          ],
+          "points": 5,
+          "priority": "low",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Dark theme contrast of the column head",
+          "updated_at": 1795956601136
+        },
+        {
+          "assignee": "karol",
+          "column": "implementing",
+          "epic": "mobile",
+          "id": "093b5521da9a49088d02cb63908ab2b4",
+          "is_flagged": false,
+          "key": "VISC-5",
+          "kind": "task",
+          "labels": [],
+          "points": 8,
+          "priority": "medium",
+          "rank": 0,
+          "text": "## Goal\n\nMake the next step clear on every screen.",
+          "title": "Offline banner on the board",
+          "updated_at": 1795870201136
+        }
+      ],
+      "people": [
+        {
+          "color": "#c2410c",
+          "id": "karol",
+          "name": "Karol Wojcik"
+        },
+        {
+          "color": "#7c3aed",
+          "id": "vis",
+          "name": "Vis agent"
+        },
+        {
+          "color": "#0f766e",
+          "id": "ola",
+          "name": "Ola Nowak"
+        },
+        {
+          "color": "#1d4ed8",
+          "id": "sam",
+          "name": "Sam Lee"
+        }
+      ],
+      "type": "board"
+    },
+    {
+      "children": [
+        {
+          "id": "new_project",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Project",
+          "name": "new_project",
+          "options": [
+            {
+              "label": "vis",
+              "value": "/Users/you/code/vis"
+            },
+            {
+              "label": "vis-companion",
+              "value": "/Users/you/code/vis-companion"
+            }
+          ],
+          "type": "select",
+          "value": "/Users/you/code/vis"
+        },
+        {
+          "id": "new_title",
+          "is_required": true,
+          "is_secret": false,
+          "label": "Title",
+          "max_length": 200,
+          "name": "new_title",
+          "type": "plaintext"
+        },
+        {
+          "children": [
+            {
+              "id": "new_column",
+              "is_required": false,
+              "is_secret": false,
+              "label": "Column",
+              "name": "new_column",
+              "options": [
+                {
+                  "label": "Backlog",
+                  "value": "backlog"
+                },
+                {
+                  "label": "Review",
+                  "value": "review"
+                },
+                {
+                  "label": "Ready for implementation",
+                  "value": "ready"
+                },
+                {
+                  "label": "Implementing",
+                  "value": "implementing"
+                },
+                {
+                  "label": "Verification",
+                  "value": "verification"
+                },
+                {
+                  "label": "Done",
+                  "value": "done"
+                }
+              ],
+              "type": "select",
+              "value": "backlog"
+            },
+            {
+              "id": "new_assignee",
+              "is_required": false,
+              "is_secret": false,
+              "label": "Assignee",
+              "name": "new_assignee",
+              "options": [
+                {
+                  "label": "Unassigned",
+                  "value": "none"
+                },
+                {
+                  "label": "Karol Wojcik",
+                  "value": "karol"
+                },
+                {
+                  "label": "Vis agent",
+                  "value": "vis"
+                },
+                {
+                  "label": "Ola Nowak",
+                  "value": "ola"
+                },
+                {
+                  "label": "Sam Lee",
+                  "value": "sam"
+                }
+              ],
+              "type": "select",
+              "value": "none"
+            }
+          ],
+          "direction": "row",
+          "gap": "sm",
+          "id": "new-place",
+          "is_wrapping": true,
+          "type": "flex"
+        },
+        {
+          "children": [
+            {
+              "id": "new_priority",
+              "is_required": false,
+              "is_secret": false,
+              "label": "Priority",
+              "name": "new_priority",
+              "options": [
+                {
+                  "label": "Highest",
+                  "value": "highest"
+                },
+                {
+                  "label": "High",
+                  "value": "high"
+                },
+                {
+                  "label": "Medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "Low",
+                  "value": "low"
+                },
+                {
+                  "label": "Lowest",
+                  "value": "lowest"
+                }
+              ],
+              "type": "select",
+              "value": "medium"
+            },
+            {
+              "id": "new_kind",
+              "is_required": false,
+              "is_secret": false,
+              "label": "Type",
+              "name": "new_kind",
+              "options": [
+                {
+                  "label": "Task",
+                  "value": "task"
+                },
+                {
+                  "label": "Story",
+                  "value": "story"
+                },
+                {
+                  "label": "Bug",
+                  "value": "bug"
+                },
+                {
+                  "label": "Epic",
+                  "value": "epic"
+                },
+                {
+                  "label": "Subtask",
+                  "value": "subtask"
+                }
+              ],
+              "type": "select",
+              "value": "task"
+            }
+          ],
+          "direction": "row",
+          "gap": "sm",
+          "id": "new-kind",
+          "is_wrapping": true,
+          "type": "flex"
+        },
+        {
+          "id": "new_text",
+          "is_required": false,
+          "is_secret": false,
+          "label": "Description",
+          "name": "new_text",
+          "type": "multiline"
+        },
+        {
+          "action": "submit",
+          "clicks": 0,
+          "id": "new-submit",
+          "is_disabled": false,
+          "label": "Create",
+          "type": "button",
+          "variant": "primary"
+        }
+      ],
+      "id": "new-issue",
+      "is_open": false,
+      "label": "Create issue",
+      "type": "dialog"
+    }
+  ],
+  "placement": "attachment",
+  "scope": "global",
+  "seq": 1,
+  "title": "Board"
+}
