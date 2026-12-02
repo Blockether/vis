@@ -96,6 +96,7 @@ CREATE TABLE session_soul (
   id           TEXT PRIMARY KEY NOT NULL,
   channel      TEXT NOT NULL DEFAULT 'tui',
   runtime_id   TEXT NOT NULL DEFAULT 'python',
+  runtime_artifact_digest TEXT,
   external_id  TEXT,
   -- Managed subagents belong to the parent's captured state. Ordinary forks
   -- are independent leaders and leave this link NULL. Child sessions are

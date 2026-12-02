@@ -1967,7 +1967,7 @@
    Optional `:origin` is a JSON map that names the program that created the session."
   [db-info
    {:keys [channel external-id title provider model workspace-id parent-state-id claimed? owner-id
-           origin parent-session-id runtime-id]
+           origin parent-session-id runtime-id runtime-artifact-digest]
     :or {claimed? true}}]
   (when-not workspace-id
     (throw (ex-info "db-store-session! requires :workspace-id (1:1 invariant)"
@@ -2008,6 +2008,9 @@
                                        :claimed_at (when claimed? now)}
                                 runtime-id
                                 (assoc :runtime_id runtime-id)
+
+                                runtime-artifact-digest
+                                (assoc :runtime_artifact_digest runtime-artifact-digest)
 
                                 ;; child session → cross-soul link to the parent state;
                                 ;; keeps the child OUT of the top-level list (queryable
@@ -2063,6 +2066,7 @@
            :type :session
            :channel (->kw-back (:channel soul))
            :runtime-id (:runtime_id soul)
+           :runtime-artifact-digest (:runtime_artifact_digest soul)
            :external-id (:external_id soul)
            :title (:title state)
            :goal (some-> (:goal soul)
@@ -6982,7 +6986,7 @@
 
               src-soul
               (query-one! tx-info
-                          {:select [:channel :owner_id :runtime_id :llm_pref_provider :llm_pref_model]
+                          {:select [:channel :owner_id :runtime_id :runtime_artifact_digest :llm_pref_provider :llm_pref_model]
                            :from :session_soul
                            :where [:= :id soul-id-s]})
 
@@ -7061,6 +7065,7 @@
                          :values [(cond-> {:id new-soul-id
                                            :channel (:channel src-soul)
                                            :runtime_id (:runtime_id src-soul)
+                                           :runtime_artifact_digest (:runtime_artifact_digest src-soul)
                                            :created_at now
                                            :owner_id (or (:owner_id src-soul) "local")
                                            :claimed_at now
@@ -7530,6 +7535,9 @@
                                                                       (assoc "key" key)))}
                                       (:runtime_id soul)
                                       (assoc :runtime_id (:runtime_id soul))
+
+                                      (:runtime_artifact_digest soul)
+                                      (assoc :runtime_artifact_digest (:runtime_artifact_digest soul))
 
                                       parent-id
                                       (assoc :parent_state_id (get state-ids parent-id)))]})

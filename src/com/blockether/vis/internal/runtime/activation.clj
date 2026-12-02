@@ -1,42 +1,94 @@
 (ns com.blockether.vis.internal.runtime.activation
-  "Claim the package selection of this gateway's immutable release directory.
-   The installer retains retired release directories while a gateway can use them."
+  "Claim and bind the guest catalog of this process's immutable release view."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [com.blockether.vis.internal.session.runtime :as runtime]
-            [com.blockether.vis.internal.util :as util])
-  (:import [java.io File InputStream]
-           [java.security DigestInputStream MessageDigest]))
+            [com.blockether.vis.internal.runtime.artifact :as artifact]
+            [com.blockether.vis.internal.session.runtime :as runtime])
+  (:import [java.io File]))
 
-(defn- verified-archive
-  [^File dir [_ id digest]]
-  (let [archive (io/file dir (str id ".tar.gz"))
-        ^MessageDigest sha (util/sha256-digest)]
-    (when-not (.isFile archive)
-      (throw (ex-info "Selected runtime package is missing" {:runtime-id id})))
-    (with-open [^InputStream in (DigestInputStream. (io/input-stream archive) sha)]
-      (.transferTo in (java.io.OutputStream/nullOutputStream)))
-    (when-not (= digest (util/bytes->hex (.digest sha)))
-      (throw (ex-info "Selected runtime package digest does not match" {:runtime-id id})))
-    {:runtime-id id :digest digest :archive archive}))
+(defprotocol ArtifactVariants
+  (new-variant [adapter artifact] "Make an uninstalled adapter for this artifact only."))
 
-(defn activate!
-  "Verify the next boot catalog and install its compiled-in guest adapter. A
-   release without an optional adapter refuses the package instead of loading code
-   or prompts from an unrecognized runtime. An absent catalog selects Python only."
-  [package-dir adapters]
+(def ^:dynamic *boot-view*
+  "Process view. A delayed production boot resolves it only once."
+  (atom nil))
+
+(defn- package-ref
+  [package-dir]
   (let [catalog (some-> package-dir (io/file "catalog"))]
     (when (and catalog (.isFile ^File catalog))
       (when (> (.length ^File catalog) 100)
         (throw (ex-info "Runtime package catalog is too large" {})))
-      (if-let [row (re-matches #"(babashka) ([0-9a-f]{64})" (str/trim (slurp catalog :encoding "UTF-8")))]
-        (let [{:keys [runtime-id] :as artifact} (verified-archive (io/file package-dir) row)
-              adapter (get adapters runtime-id)]
-          (when-not (and adapter (= runtime-id (:id (runtime/descriptor adapter))))
-            (throw (ex-info "This build has no adapter for the selected runtime" {:runtime-id runtime-id})))
-          (runtime/install! adapter artifact)
-          (runtime/register! adapter))
+      (if-let [[_ id digest] (re-matches #"(babashka) ([0-9a-f]{64})" (str/trim (slurp catalog :encoding "UTF-8")))]
+        {:runtime-id id :digest digest :source (io/file package-dir (str id ".tar.gz"))}
         (throw (ex-info "Invalid runtime package catalog" {}))))))
+
+(defn activate!
+  "Verify the next boot catalog. An absent catalog selects Python only. Start
+   with a fresh process view to observe a different installer selection."
+  ([package-dir adapters] (activate! package-dir adapters (artifact/root)))
+  ([package-dir adapters store]
+   (locking *boot-view*
+     (or @*boot-view*
+         (let [{:keys [runtime-id digest source]} (package-ref package-dir)
+               candidate
+               (when runtime-id
+                 ;; An unsupported catalog must neither publish nor claim anything.
+                 (artifact/verify! source runtime-id digest)
+                 (let [adapter (get adapters runtime-id)]
+                   (when-not (and adapter (= runtime-id (:id (runtime/descriptor adapter))))
+                     (throw (ex-info "This build has no adapter for the selected runtime" {:runtime-id runtime-id})))
+                   (let [ref (artifact/claim! store runtime-id digest source)]
+                     (try
+                       (runtime/install! adapter ref)
+                       (runtime/register! adapter)
+                       (assoc ref :adapter adapter)
+                       (catch Throwable t
+                         (try (artifact/release! store ref)
+                              (catch Throwable release (.addSuppressed t release)))
+                         (throw t))))))]
+           (reset! *boot-view* {:active (if candidate {runtime-id candidate} {})
+                                :store store :compiled adapters :variants {}}))))))
+
+(defn- restore-variant!
+  [id digest]
+  (locking *boot-view*
+    (let [{:keys [store compiled active variants]} @*boot-view*
+          adapter (get compiled id)]
+      (or (when (= digest (get-in active [id :digest])) (get active id))
+          (get variants [id digest])
+          (when (satisfies? ArtifactVariants adapter)
+            (let [ref (artifact/claim! store id digest nil)]
+              (try
+                (let [variant (new-variant adapter ref)]
+                  (when-not (and (not (identical? variant adapter)) (= id (:id (runtime/descriptor variant))))
+                    (throw (ex-info "Invalid runtime variant" {:runtime-id id})))
+                  (runtime/install! variant ref)
+                  (let [ready (assoc ref :adapter variant)]
+                    (swap! *boot-view* assoc-in [:variants [id digest]] ready)
+                    ready))
+                (catch Throwable t
+                  (try (artifact/release! store ref)
+                       (catch Throwable release (.addSuppressed t release)))
+                  (throw t)))))))))
+
+(defn session-binding!
+  "Resolve an existing session's exact pin or the boot-selected binding for a
+   new session. Digests do not cross the public API. Never substitute a ref."
+  [id digest]
+  (if digest
+    (or (restore-variant! id digest)
+        (throw (ex-info "The pinned session runtime is not available in this build"
+                        {:status 409 :type :runtime-unavailable :runtime-id id})))
+    (do (runtime/require-available! id)
+        (or (get-in @*boot-view* [:active id])
+            {:adapter (runtime/adapter {:runtime-id id})}))))
+
+(defn pin-session!
+  "Retain the selected bytes before publishing the durable session row."
+  [{:keys [digest] :as ref}]
+  (when digest (artifact/pin! (:store @*boot-view*) ref))
+  digest)
 
 (def ^:private boot-catalog
   ;; Optional adapter code is part of the engine, never found in a package.

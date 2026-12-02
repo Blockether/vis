@@ -7,7 +7,9 @@
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.loop.turn :as turn]
+            [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.runtime.activation :as activation]
+            [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.runtime.execution :as guest]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -147,4 +149,163 @@
           (expect (= "Selected runtime package digest does not match" (failure)))
           (spit catalog (str "babashka " (util/sha256-hex "package bytes") "\n"))
           (expect (= "This build has no adapter for the selected runtime" (failure)))
+          (finally (checkpoint/delete-tree! dir))))))
+
+(defn- package! [parent label bytes]
+  (let [dir (doto (io/file parent label) .mkdir)
+        digest (util/sha256-hex bytes)]
+    (spit (io/file dir "catalog") (str "babashka " digest "\n"))
+    (spit (io/file dir "babashka.tar.gz") bytes)
+    {:dir dir :digest digest}))
+
+(defn- package-adapter [installed before-install]
+  (let [before-install (or before-install (constantly nil))]
+    (reify
+      activation/ArtifactVariants
+      (new-variant [_ _] (package-adapter installed nil))
+      runtime/Runtime
+      (descriptor [_] {:id "babashka" :available true :tool-name "bb" :persistence "ephemeral"})
+      (provider-tool [_] {:name "bb"})
+      (snapshot [_] {:reason "Fixture."})
+      (install! [_ {:keys [archive digest] :as ref}]
+        (before-install ref)
+        (swap! installed conj {:digest digest :bytes (slurp archive)}))
+      (start! [_ {:keys [environment]}] (get-in environment [:runtime/artifact :digest]))
+      (restore! [_ _ _] nil)
+      (bind-tools! [_ _ _ _] nil)
+      (bind-data! [_ _ _ _] nil)
+      (probe [_ _] true)
+      (close! [_ _] nil)
+      (eval-block! [_ _ _ _] {})
+      (cancel! [_ _ _] nil)
+      (check-source [_ _ _] nil)
+      (format-source [_ source] source)
+      (capture [_ _] nil)
+      (core-section [_ _] "")
+      (prompt-section [_ _] ""))))
+
+(defdescribe runtime-artifact-lifecycle-test
+  (it "does not reclaim before boot settles or while the gateway owns a claim"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-runtime-claims-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            store (io/file dir "store")
+            {packages :dir :keys [digest]} (package! dir "packages" "package")
+            started (promise)
+            complete (promise)
+            installed (atom [])
+            adapter (package-adapter installed (fn [ref]
+                                                 (deliver started ref)
+                                                 (deref complete 5000 nil)
+                                                 (throw (ex-info "Guest setup failed" {}))))]
+        (try
+          (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
+            (let [boot (future (try (activation/activate! packages {"babashka" adapter} store)
+                                      (catch clojure.lang.ExceptionInfo e (ex-message e))))]
+                (try
+                  (let [ref (deref started 5000 nil)]
+                    (expect (= digest (:digest ref)))
+                    (expect (= 0 (:deleted (artifact/collect! store))))
+                    (expect (.isFile ^java.io.File (:archive ref))))
+                  (finally (deliver complete true)))
+                (expect (= "Guest setup failed" (deref boot 5000 nil)))
+                (expect (nil? @activation/*boot-view*))
+                (expect (nil? (runtime/adapter {:runtime-id "babashka"})))))
+          (expect (= 1 (:deleted (artifact/collect! store))))
+          (finally (checkpoint/delete-tree! dir)))))
+  (it "collects after the last user releases an unpinned package"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-runtime-users-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            store (io/file dir "store")
+            {packages :dir :keys [digest]} (package! dir "packages" "package")
+            one (artifact/claim! store "babashka" digest (io/file packages "babashka.tar.gz"))
+            two (artifact/claim! store "babashka" digest nil)]
+        (try
+          (artifact/release! store one)
+          (artifact/release! store one)
+          (expect (= 0 (:deleted (artifact/collect! store))))
+          (artifact/release! store two)
+          (expect (= 1 (:deleted (artifact/collect! store))))
+          (finally
+            (artifact/release! store one)
+            (artifact/release! store two)
+            (checkpoint/delete-tree! dir)))))
+  (it "recovers the claim of an exited process without consulting its PID"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-runtime-crash-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            store (io/file dir "store")
+            {packages :dir :keys [digest]} (package! dir "packages" "package")
+            ready (io/file dir "ready")
+            output (io/file dir "child.log")
+            code (pr-str `(do (require 'com.blockether.vis.internal.runtime.artifact)
+                              ((requiring-resolve 'com.blockether.vis.internal.runtime.artifact/claim!)
+                               (clojure.java.io/file ~(.getPath store)) "babashka" ~digest
+                               (clojure.java.io/file ~(.getPath (io/file packages "babashka.tar.gz"))))
+                              (spit ~(.getPath ready) "ready")
+                              @(promise)))
+            child (.start (doto (ProcessBuilder.
+                                  ^java.util.List [(str (io/file (System/getProperty "java.home") "bin" "java"))
+                                                   "-cp" (System/getProperty "java.class.path")
+                                                   "clojure.main" "-e" code])
+                            (.redirectErrorStream true)
+                            (.redirectOutput output)))]
+        (try
+          (loop [left 600]
+            (when (and (pos? left) (.isAlive child) (not (.exists ready)))
+              (Thread/sleep 50)
+              (recur (dec left))))
+          (expect (.exists ready) (slurp output))
+          (expect (= 0 (:deleted (artifact/collect! store))))
+          (.destroyForcibly child)
+          (expect (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS))
+          (expect (= 1 (:deleted (artifact/collect! store))))
+          (finally
+            (.destroyForcibly child)
+            (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS)
+            (checkpoint/delete-tree! dir)))))
+  (it "keeps the boot selection and restores an older persisted ref without rebinding new sessions"
+      (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                           "vis-runtime-pins-" (make-array java.nio.file.attribute.FileAttribute 0)))
+            store (io/file dir "store")
+            first-package (package! dir "one" "one")
+            second-package (package! dir "two" "two")
+            installed (atom [])
+            first-adapter (package-adapter installed nil)
+            second-adapter (package-adapter installed nil)]
+        (try
+          (let [db-path (.getPath (io/file dir "sessions.db"))
+                [sid binding-one]
+                (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
+                  (activation/activate! (:dir first-package) {"babashka" first-adapter} store)
+                  (activation/activate! (:dir second-package) {"babashka" second-adapter} store)
+                  (let [env (loop-env/create-environment (router) {:db db-path :runtime-id "babashka"})]
+                    (try
+                      (let [ref (activation/session-binding! "babashka" nil)
+                            stored (:runtime-artifact-digest (db/db-get-session (:db-info env) (:session-id env)))]
+                        (expect (= (:digest first-package) stored))
+                        (expect (= stored (runtime/context env)))
+                        [(:session-id env) ref])
+                      (finally (loop-env/dispose-environment! env)))))]
+            (expect (identical? first-adapter (:adapter binding-one)))
+            (artifact/release! store binding-one)
+            (expect (= 0 (:deleted (artifact/collect! store))))
+            (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
+              (activation/activate! (:dir second-package) {"babashka" second-adapter} store)
+              (let [resumed (loop-env/create-environment (router) {:db db-path :session sid})
+                    fresh (activation/session-binding! "babashka" nil)]
+                (try
+                  (expect (= (:digest binding-one) (runtime/context resumed)))
+                  (expect (not (identical? second-adapter (runtime/adapter resumed))))
+                  (expect (= (:digest second-package) (:digest fresh)))
+                  (expect (identical? second-adapter (:adapter fresh)))
+                  (expect (= ["one" "two" "one"] (mapv :bytes @installed)))
+                  (finally
+                    (loop-env/dispose-environment! resumed)
+                    (artifact/release! store (:runtime/artifact resumed))
+                    (artifact/release! store fresh)))))
+            (binding [activation/*boot-view* (atom nil) runtime/*adapters* (atom {})]
+              (activation/activate! nil {"babashka" second-adapter} store)
+              (expect (= ["python"] (mapv :id (runtime/descriptors))))
+              (let [pinned (activation/session-binding! "babashka" (:digest binding-one))]
+                (try (expect (= (:digest first-package) (:digest pinned)))
+                     (finally (artifact/release! store pinned))))))
           (finally (checkpoint/delete-tree! dir))))))

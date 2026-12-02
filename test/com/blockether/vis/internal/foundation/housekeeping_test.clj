@@ -323,10 +323,10 @@
     (.getPath d)))
 
 (defn- with-homes
-  "Call `f` with ALL FIVE sweep seams pointed at throwaway directories. A test
+  "Call `f` with all sweep seams pointed at throwaway directories. A test
    that bound only the seam it cares about would leave the other targets
    resolving to the operator's real `~/.vis` — and this sweep deletes."
-  [{:keys [logs cache events python sandbox]} f]
+  [{:keys [logs cache events python sandbox artifacts]} f]
   (binding [housekeeping/*logs-home*
             (seam-path logs "vis-hk-idle-logs")
 
@@ -340,7 +340,10 @@
             (seam-path events "vis-hk-idle-events")
 
             housekeeping/*sandbox-home*
-            (seam-path sandbox "vis-hk-idle-sandbox")]
+            (seam-path sandbox "vis-hk-idle-sandbox")
+
+            housekeeping/*runtime-artifact-home*
+            (seam-path artifacts "vis-hk-idle-artifacts")]
 
     (f)))
 
@@ -492,7 +495,7 @@
         (expect (zero? (:deleted report)))
         (expect (zero? (:bytes report)))
         (expect (= [:logs :gateway-events :display :tui-attachments :python-archives :sweep-stamps
-                    :python-guest :python-pycache :sandbox-temp :python-runtime :python-sources]
+                    :python-guest :python-pycache :sandbox-temp :runtime-artifacts :python-runtime :python-sources]
                    (mapv :id (:targets report))))))
   ;; A startup-only sweep leaves logs behind when the daemon runs for weeks.
   (it

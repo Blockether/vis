@@ -512,7 +512,8 @@
 (defn claim-dir!
   "Best-effort process-lifetime claim for stores that can fall back to age."
   ^File [^File dir]
-  (try (claim-dir-required! dir) (catch Throwable _ dir)))
+  (locking claim-lock
+    (try (claim-dir-required! dir) (catch Throwable _ dir))))
 
 (defn claim-state
   "How `dir`'s in-use claim stands right now: `:held` while some process still

@@ -65,6 +65,7 @@
     [com.blockether.vis.internal.loop.atif :as atif]
     [com.blockether.vis.internal.session.atif-import :as atif-import]
     [com.blockether.vis.internal.session.runtime :as session-runtime]
+    [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
     [com.blockether.vis.internal.session.snapshot :as snapshot]
     [com.blockether.vis.internal.workspace.core :as workspace]
@@ -9588,15 +9589,15 @@
                    :before-commit!
                    (fn [tx fork-id remap whole?]
                      (vswap! staged conj fork-id)
-                     (let [{:keys [group-id project-id runtime-id]} (persistance/db-get-session tx sid)]
+                     (let [{:keys [group-id project-id runtime-id runtime-artifact-digest]} (persistance/db-get-session tx sid)]
                        (cond group-id (persistance/db-set-session-group! tx fork-id group-id)
                              project-id (persistance/db-set-session-project! tx fork-id project-id))
                        (if (or (nil? runtime-id) (= runtime-id session-runtime/python-id))
                          (python-env/fork-session-defs! sid fork-id remap whole?)
-                         (do (session-runtime/require-available! runtime-id)
-                             (let [format (session-runtime/snapshot (session-runtime/adapter {:runtime-id runtime-id}))]
-                               (when (contains? format "format_id")
-                                 (checkpoint/fork! sid fork-id remap whole? format)))))))})
+                         (let [binding (runtime-activation/session-binding! runtime-id runtime-artifact-digest)
+                               format (session-runtime/snapshot (:adapter binding))]
+                           (when (contains? format "format_id")
+                             (checkpoint/fork! sid fork-id remap whole? format))))))})
                 (throw (ex-info "Could not fork this session" {:type :session/fork-failed})))
             (catch Exception e
               (throw (ex-info "Could not fork this session" {:type :session/fork-failed} e)))
@@ -9657,9 +9658,16 @@
         tree
         (if atif (atif-import/session-tree atif) (:tree (snapshot/decode data)))
 
-        _
-        (doseq [{:keys [soul]} (:sessions tree)]
-          (session-runtime/require-available! (get soul :runtime_id session-runtime/python-id)))
+        tree
+        (update tree :sessions
+                (fn [sessions]
+                  (mapv (fn [{:keys [soul] :as entry}]
+                          (let [id (get soul :runtime_id session-runtime/python-id)
+                                binding (runtime-activation/session-binding! id (:runtime_artifact_digest soul))]
+                            (if-let [digest (runtime-activation/pin-session! binding)]
+                              (assoc-in entry [:soul :runtime_artifact_digest] digest)
+                              entry)))
+                        sessions)))
 
         root
         (or (some-> root

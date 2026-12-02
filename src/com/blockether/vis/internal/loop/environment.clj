@@ -36,6 +36,7 @@
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.runtime.activation :as runtime-activation]
             [com.blockether.vis.internal.runtime.python :as python-runtime]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -541,10 +542,10 @@
                                 (persistance/db-get-session db-info resolved-session-id))
             runtime-id (or (if persisted-session (:runtime-id persisted-session) runtime-id)
                            runtime/python-id)
-            _ (runtime/require-available! runtime-id)
+            runtime-binding (runtime-activation/session-binding! runtime-id (:runtime-artifact-digest persisted-session))
             guest-adapter (if (= runtime-id runtime/python-id)
                             python-runtime/adapter
-                            (runtime/adapter {:runtime-id runtime-id}))
+                            (:adapter runtime-binding))
             _ (when-not guest-adapter
                 (throw (ex-info "Session runtime is not installed" {:runtime-id runtime-id})))
             ;; A rebuild normally receives only the session id. Recover the immutable
@@ -627,7 +628,8 @@
                                                             (assoc :provider root-provider)
 
                                                             runtime-id
-                                                            (assoc :runtime-id runtime-id)
+                                                            (assoc :runtime-id runtime-id
+                                                                   :runtime-artifact-digest (runtime-activation/pin-session! runtime-binding))
 
                                                             origin
                                                             (assoc :origin origin)
@@ -884,6 +886,7 @@
                          :session-id session-id
                          :runtime-id runtime-id
                          :runtime/adapter guest-adapter
+                         :runtime/artifact (dissoc runtime-binding :adapter)
                          :session/scratch scratch
                          :session/scratch-warning-cache (when scratch (atom {}))
                          :session/scratch-release! (:release! @scratch-lease)

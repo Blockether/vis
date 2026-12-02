@@ -39,6 +39,7 @@
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.runtime.artifact :as runtime-artifact]
             [com.blockether.vis.internal.persistance.core :as p]
             [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
@@ -821,6 +822,8 @@
             (when trimmed
               (assoc (add-counts swept trimmed) :over-budget-deleted (:deleted trimmed))))]))
 
+(def ^:dynamic *runtime-artifact-home* nil)
+
 (def ^:private sweeps
   "Every self-deleting sweep, in report order. This is the ONE list: `sweep-stale!`
    runs it and `tasks` gives it to the janitor.
@@ -869,6 +872,12 @@
                [(merge {:id :sandbox-temp :root (canonical dir)}
                        window
                        (sweep-sandbox-temps! dir (:cutoff-ms window)))]))}
+     {:id :runtime-artifacts
+      :every-ms day-ms
+      :rows [:runtime-artifacts]
+      :root #(io/file (or *runtime-artifact-home* (runtime-artifact/root)))
+      :run (fn [^File dir _pass]
+             [(merge {:id :runtime-artifacts :root (canonical dir)} (runtime-artifact/collect! dir))])}
      {:id :python-versions
       :every-ms day-ms
       :rows [:python-runtime :python-sources]
@@ -900,7 +909,7 @@
    for a `sweep-targets` entry `{:id :root :days :cutoff-ms :file-count :deleted
    :bytes :dirs-removed :over-budget-deleted}`. A sweep with no work gives
    `{:id :deleted 0 :bytes 0}`. The claim-based rows are `:python-guest`,
-   `:python-runtime` and `:python-sources`. `:python-pycache` deletes bytecode
+   `:runtime-artifacts`, `:python-runtime` and `:python-sources`. `:python-pycache` deletes bytecode
    with no source and keeps other bytecode outside the hot roots within a budget.
 
    A missing directory is zero work, and a permission-denied subtree is skipped
