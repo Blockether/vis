@@ -46,3 +46,16 @@
           (expect (= "ftyp" (String. small 4 4 StandardCharsets/US_ASCII))))))
   (it "keeps bytes that are no recording"
       (expect (nil? (audio-compact/prepare (.getBytes "no audio" StandardCharsets/UTF_8))))))
+
+(defdescribe
+  early-prepare-test
+  (it "gives the compactor the upload's finished result, so the bytes are encoded once"
+      (let [calls (atom 0)
+            data (.getBytes "a recording" StandardCharsets/UTF_8)]
+        (with-redefs [audio-compact/prepare (fn [_] (swap! calls inc) {:duration 1.0})]
+          (audio-compact/start! data)
+          (expect (= [true {:duration 1.0}] (audio-compact/take-prepared data)))
+          (expect (nil? (audio-compact/take-prepared data)))
+          (expect (= 1 @calls)))))
+  (it "has no result for bytes that no upload started"
+      (expect (nil? (audio-compact/take-prepared (byte-array [1 2 3]))))))

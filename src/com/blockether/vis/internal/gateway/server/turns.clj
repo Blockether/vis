@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.app :as app]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
             [com.blockether.vis.internal.attachment.audio-transcribe :as audio-transcribe]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
@@ -135,7 +136,9 @@
             ;; Upload completion is the earliest instant the gateway owns the whole
             ;; recording. Start its local transcript here, before the tiny turn POST.
             (when (attachments/audio-media-type? media-type)
-              (refresh-upload-transcription upload))
+              (refresh-upload-transcription upload)
+              ;; The compactor takes this result when the turn stores the recording.
+              (audio-compact/start! bytes))
             (http/json-response 201 {:upload_id upload-id :size (alength bytes)})))))))
 
 (defn- resolve-upload-attachments

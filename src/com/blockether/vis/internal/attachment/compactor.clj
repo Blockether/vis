@@ -72,7 +72,9 @@
   [db id media-type ^bytes data]
   (let [audio (when (some-> media-type
                             (str/starts-with? "audio/"))
-                (perf/timed :attachment/audio (audio-compact/prepare data)))
+                (perf/timed :attachment/audio
+                            (let [[early? result] (audio-compact/take-prepared data)]
+                              (if early? result (audio-compact/prepare data)))))
         ^bytes payload (or (:bytes audio) data)
         out (or (smaller id payload)
                 (when (:bytes audio) {:bytes payload :codec codec/raw :size (alength payload)}))]

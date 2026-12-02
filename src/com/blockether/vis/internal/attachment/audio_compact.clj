@@ -19,7 +19,9 @@
             [taoensso.telemere :as tel])
   (:import (java.io File FileOutputStream InputStream)
            (java.nio.file Files)
-           (java.util.concurrent TimeUnit)))
+           (java.security MessageDigest)
+           (java.util HexFormat)
+           (java.util.concurrent Callable ExecutorService Executors Future ThreadFactory TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -28,6 +30,9 @@
 (def ^:private sample-rate "The sample rate of the stored recording, in Hz." 16000)
 
 (def ^:private bitrate "The AAC bit rate of the stored recording." "24k")
+
+;; The `fast` coder of the AAC encoder: a 45-minute memo took 3 s, not 8 s, with the
+;; same size, length and signal-to-noise ratio as the default `twoloop` coder.
 
 (def ^:private level-rate "The sample rate of the PCM that the bars come from, in Hz." 8000)
 
@@ -88,7 +93,7 @@
   [ffmpeg ^File in ^File out]
   [ffmpeg "-v" "error" "-nostdin" "-y" "-i" (str in)
    "-vn" "-map_metadata" "-1" "-ac" "1" "-ar" (str sample-rate)
-   "-c:a" "aac" "-b:a" bitrate "-movflags" "+faststart" (str out)
+   "-c:a" "aac" "-aac_coder" "fast" "-b:a" bitrate "-movflags" "+faststart" (str out)
    "-vn" "-ac" "1" "-ar" (str level-rate) "-f" "s16le" "pipe:1"])
 
 (defn- run-ffmpeg!
@@ -140,3 +145,51 @@
              (tel/log! {:level :warn :id ::failed :error e :msg "A stored recording stays as it is"})
              nil)
            (finally (.delete in) (.delete out))))))
+
+(def ^:private early-ttl-ms
+  "How long an early result waits for the compactor. An upload waits as long for its turn."
+  (* 10 60 1000))
+
+(defonce ^:private early-runs
+  ;; One run at a time: two uploads must not start two encoders next to the transcriber.
+  (delay (Executors/newSingleThreadExecutor
+           (reify ThreadFactory
+             (newThread [_ r] (doto (Thread. r "vis-recording-early") (.setDaemon true)))))))
+
+(defonce ^:private early
+  ;; SHA-256 of the original bytes -> {:at ms :run Future of [[prepare]]}.
+  (atom {}))
+
+(defn- digest
+  ^String [^bytes data]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") data)))
+
+(defn start!
+  "Start [[prepare]] of `data` now, before its turn stores it. An upload holds the
+   bytes about 2 s before the row exists, so [[take-prepared]] then gives the
+   compactor a finished result. Never throws."
+  [^bytes data]
+  (try (let [k (digest data)
+             now (System/currentTimeMillis)]
+         (swap! early
+                (fn [runs]
+                  (cond-> (into {}
+                                (remove (fn [[_ {:keys [at]}]] (> (- now (long at)) (long early-ttl-ms))))
+                                runs)
+                    (not (contains? runs k))
+                    (assoc k {:at now
+                              :run (.submit ^ExecutorService @early-runs
+                                            ^Callable (fn [] (prepare data)))})))))
+       (catch Exception e
+         (tel/log! {:level :warn :id ::early-failed :error e :msg "A recording is prepared later"}))))
+
+(defn take-prepared
+  "`[true result]` with the result of an early [[prepare]] of `data`, which it then
+   forgets, or nil when no early run has these bytes."
+  [^bytes data]
+  (when (seq @early)
+    (let [k (digest data)
+          [before _] (swap-vals! early dissoc k)]
+      (when-let [{:keys [^Future run]} (get before k)]
+        [true (try (.get run) (catch Exception _ nil))]))))
+
