@@ -471,6 +471,14 @@
                (str/trim))]
     (contains? viewer-document-media-types mt)))
 
+(defn stored-kind
+  "The stored kind of an attachment with `media-type`: a picture, a document that a
+   viewer shows, or another file."
+  [media-type]
+  (cond (str/starts-with? (str media-type) "image/") "image"
+        (viewer-document-media-type? media-type) "doc"
+        :else "file"))
+
 (def ^:private html-start-pattern
   "The start of an HTML page: its doctype or its `<html>` tag. HTML lets a page omit
    the tag, so the doctype alone names a page."
@@ -1210,6 +1218,7 @@
                                (assoc row
                                  :filename label
                                  :media-type mime
+                                 :kind (stored-kind mime)
                                  :base64 payload
                                  :size size
                                  :size-label (fmt/format-bytes size)))))

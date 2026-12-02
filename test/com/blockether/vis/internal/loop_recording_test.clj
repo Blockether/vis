@@ -242,7 +242,24 @@
 
           (expect (= 200 (:status response)))
           (expect (= [["shot.png" "cGljdHVyZQ=="]]
-                     (mapv (juxt #(get % "filename") #(get % "base64")) rows))))))))
+                     (mapv (juxt #(get % "filename") #(get % "base64")) rows)))))))
+  ;; Session 1fb27f24: before the loop stored a new turn, each read of its words
+  ;; sent the 27.4 MB upload of a recording from the registry.
+  (it "sends no upload copy of a recording with its words"
+      (with-redefs [state/soul (constantly {:id (random-uuid)})
+                    state/turn-attachments (constantly [{"filename" "memo.m4a"
+                                                         "media_type" "audio/mp4"
+                                                         "base64" "QUJD"}
+                                                        {"filename" "shot.png"
+                                                         "media_type" "image/png"
+                                                         "base64" "REVG"}])
+                    at/request-attachments! (fn [rows & _] rows)]
+        (let [response (#'turns-api/turn-attachments-handler
+                        {:path-params {:sid (str (random-uuid)) :tid "t1"}
+                         :query-params {"transcription_only" "true"}})]
+          (expect (= [["memo.m4a" nil] ["shot.png" "REVG"]]
+                     (mapv (juxt #(get % "filename") #(get % "base64"))
+                           (get (wire/parse-json (:body response)) "attachments"))))))))
 
 (defdescribe
   turn-attachment-bytes-test
@@ -312,7 +329,7 @@
 
 (defdescribe
   archived-attachment-id-test
-  (it "serves an archived upload by its original ID after persistence assigns a new ID"
+  (it "lists the stored upload and still serves it by its original ID"
       (let [db (h/store)
             sid (h/store-session! db {:channel :api})
             old-id (str (random-uuid))
@@ -334,7 +351,7 @@
               (let [response (#'turns-api/turn-attachments-handler
                               {:path-params {:sid (str sid) :tid tid}})
                     rows (get (wire/parse-json (:body response)) "attachments")]
-                (expect (= [old-id] (mapv #(get % "id") rows))))
+                (expect (= [durable-id] (mapv #(get % "id") rows))))
               (expect (= "image" (slurp (:body (route durable-id)))))
               (let [old (route old-id)]
                 (expect (= 200 (:status old)))

@@ -64,18 +64,11 @@
         (str/starts-with? (str media-type) "audio/") attachments/max-audio-bytes
         :else attachments/max-upload-image-bytes))
 
-(defn- upload-kind
-  "The stored kind of an upload: a picture, a document that the viewer shows, or a file."
-  [media-type]
-  (cond (str/starts-with? (str media-type) "image/") "image"
-        (attachments/viewer-document-media-type? media-type) "doc"
-        :else "file"))
-
 (defn- upload->attachment
   [{:keys [filename media-type bytes]}]
   {:filename filename
    :media-type media-type
-   :kind (upload-kind media-type)
+   :kind (attachments/stored-kind media-type)
    :size (alength ^bytes bytes)
    :base64 (.encodeToString (Base64/getEncoder) ^bytes bytes)})
 
@@ -709,8 +702,15 @@
                                                                  position
                                                                  words
                                                                  (:transcription-segments after)))
+          ;; A recording or a clip streams through its id once the turn has stored it,
+          ;; so its upload copy is never sent here.
           response (if transcription-only?
-                     (mapv #(cond-> % (:id %) (dissoc :base64)) refreshed)
+                     (mapv #(cond-> %
+                              (or (:id %)
+                                  (attachments/audio-media-type? (:media-type %))
+                                  (attachments/video-media-type? (:media-type %)))
+                              (dissoc :base64))
+                           refreshed)
                      refreshed)]
 
       (http/json-response {:attachments response}))

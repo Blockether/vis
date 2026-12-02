@@ -206,7 +206,7 @@
                                                       :filename "memo.m4a"
                                                       :media-type "application/octet-stream"}])]
 
-        (expect (= ["audio/mp4"] (mapv :media-type (:attached out))))
+        (expect (= [["audio/mp4" "file"]] (mapv (juxt :media-type :kind) (:attached out))))
         (expect (empty? (:skipped out))))))
 
 (defdescribe
@@ -241,7 +241,7 @@
               [{:base64 (.encodeToString (Base64/getEncoder) big) :filename "huge.png"}])]
 
         (expect (empty? (:skipped out)))
-        (expect (= ["image/png"] (mapv :media-type (:attached out))))))
+        (expect (= [["image/png" "image"]] (mapv (juxt :media-type :kind) (:attached out))))))
   (it "still refuses a still past the 25MB intake cap, naming that ceiling"
       (let [huge
             (byte-array (concat (seq tiny-png-bytes) (repeat (* 26 1024 1024) (byte 0))))

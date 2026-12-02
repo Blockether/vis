@@ -484,3 +484,19 @@
                          (h/raw-query s
                                       {:select [:media_type :compaction_pending]
                                        :from :session_attachment})))))))
+
+(defdescribe
+  upload-kind-rewrite-test
+  (it "gives each file that a person sent in an older store its own kind"
+      (let [s (h/store)
+            memo (ascii (apply str (repeat 4096 "memo")))
+            _ (stored-turn! s [["audio/mp4" memo] ["application/pdf" page] ["image/png" page]])]
+        (h/raw-query s
+                     {:raw (str "PRAGMA user_version = "
+                                (.indexOf ^java.util.List @#'sqlite-core/store-rewrites
+                                          @#'sqlite-core/store-upload-kinds!))})
+        (#'sqlite-core/rewrite-older-store! (:datasource s))
+        (expect (= {"audio/mp4" "file" "application/pdf" "doc" "image/png" "image"}
+                   (into {}
+                         (map (juxt :media_type :kind))
+                         (h/raw-query s {:select [:media_type :kind] :from :session_attachment})))))))

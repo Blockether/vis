@@ -969,6 +969,20 @@
                        "AND id NOT IN (SELECT attachment_id FROM session_attachment_audio)")
                   attachment-codec/raw (long attachment-codec/min-bytes)]))
 
+(defn- store-upload-kinds!
+  "Give each file that a person sent its own kind. An older store wrote the kind
+   image for every file that a person sent, also for a recording or a PDF."
+  [^DataSource ds]
+  (doseq [{:keys [id media_type]}
+          (jdbc/execute! ds
+                         [(str "SELECT id, media_type FROM session_attachment "
+                               "WHERE kind = 'image' AND session_turn_iteration_id IS NULL "
+                               "AND tool_call_id IS NULL AND media_type NOT LIKE 'image/%'")]
+                         {:builder-fn rs/as-unqualified-lower-maps})]
+    (jdbc/execute! ds
+                   ["UPDATE session_attachment SET kind = ? WHERE id = ?"
+                    (attachments/stored-kind media_type) id])))
+
 (def ^:private store-rewrites
   "One-time data rewrites of older stores, in order. `PRAGMA user_version` counts the
    rewrites that a store has already done. Append new rewrites; never reorder them."
@@ -976,7 +990,7 @@
    drop-council-machine-table! store-agent-teams! store-team-clocks! queue-attachment-compaction!
    move-attachment-bytes-last! requeue-unpacked-attachments! store-attachment-lengths!
    drop-activity-search-text! store-request-roots-once! drop-code-form-sources!
-   queue-unmeasured-recordings!])
+   queue-unmeasured-recordings! store-upload-kinds!])
 
 (defn- rewrites-done
   "The count of the store rewrites that this store has already done."

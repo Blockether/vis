@@ -2976,11 +2976,12 @@
            landed #(stored persistance/db-list-turns-attachments)
            queued #(stored persistance/db-list-queued-turn-attachments)]
        (cond (= "sent" (:status turn)) (or (queued) (live))
-             (and attachment-id (or (::archive turn) (::archive-error turn)))
-              (let [rows (landed)]
-                ;; Stored copies have new IDs. Older clients can still name an archived upload.
-                (if (seq rows) rows (or (live) rows (queued))))
-             :else (or (live) (landed) (queued)))))))
+             ;; The loop stores the files of a turn when the turn starts. Those rows
+             ;; have ids, a duration and a waveform, and a smaller recording; the
+             ;; registry keeps each upload as it arrived. Stored copies have new ids,
+             ;; so a client can still name a live upload.
+             :else (let [rows (landed)]
+                     (if (seq rows) rows (or (live) rows (queued)))))))))
 
 (defn turn-attachment
   "Metadata of attachment `aid` on turn `tid`, or nil. Live rows can carry

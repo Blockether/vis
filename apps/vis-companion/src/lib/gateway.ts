@@ -4376,12 +4376,15 @@ export class GatewayClient {
             })
           : latest;
         // An older gateway can omit both the bytes and the id of a path image.
-        // Keep only the bytes of the rows that have no binary route.
-        if (rows.some((row) => !row.id && !row.base64)) {
+        // Keep only the bytes of the rows that have no binary route. A recording or
+        // a clip streams through its id when it is played, so its bytes stay there.
+        const needsBytes = (row: TranscriptAttachment) =>
+          !row.id && !row.base64 && !/^(audio|video)\//.test(row.media_type ?? '');
+        if (rows.some(needsBytes)) {
           const inline = await read(path);
           rows = rows.map((row, index) => {
             const at = inline[index];
-            return !row.id && !row.base64 && sameSlot(row, at) && at.base64 ? { ...row, base64: at.base64 } : row;
+            return needsBytes(row) && sameSlot(row, at) && at.base64 ? { ...row, base64: at.base64 } : row;
           });
         }
       }

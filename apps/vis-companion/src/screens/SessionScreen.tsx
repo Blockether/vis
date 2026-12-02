@@ -260,6 +260,25 @@ function recordingReadDelay(attempt: number): number {
   return Math.min(30_000, 1000 * 2 ** (attempt - 1));
 }
 
+/** A recording whose words the gateway is still making. */
+function recordingAwaitsWords(row: TranscriptAttachment): boolean {
+  return (
+    !!row.media_type?.startsWith('audio/') &&
+    !row.transcription?.trim() &&
+    (!row.transcription_status || row.transcription_status === 'pending')
+  );
+}
+
+/** A recording that has no words yet, or no duration and waveform from the compactor yet. */
+function recordingAwaitsGateway(row: TranscriptAttachment): boolean {
+  return recordingAwaitsWords(row) || (!!row.media_type?.startsWith('audio/') && row.duration == null);
+}
+
+/** Whether the running turn reads its rows again after read number `reads`. */
+function runningRecordingsPending(rows: TranscriptAttachment[], reads: number): boolean {
+  return rows.some(recordingAwaitsWords) || (reads < RECORDING_READS && rows.some(recordingAwaitsGateway));
+}
+
 // A body frame may wait for stable rotation geometry, but lifecycle truth may
 // not: a terminal must stop the spinner/settle immediately and a new start must
 // replace any cached bubble without being painted as the previous turn.
@@ -5599,24 +5618,19 @@ export function SessionScreen({
   const runningTurnAttachments = runningTurn?.attachments;
   const runningTurnNeedsAttachmentRefresh =
     !runningTurnAttachments?.length ||
-    runningTurnAttachments.some(
-      (row) => row.media_type?.startsWith('audio/') && !row.transcription,
-    );
+    runningTurnAttachments.some(recordingAwaitsGateway);
   useEffect(() => {
     if (!runningTurnId || !runningTurnNeedsAttachmentRefresh) return;
     const controller = new AbortController();
     let cancelled = false;
     let timer: number | undefined;
+    // An older gateway never sends a duration: stop asking for it after a bound.
+    let reads = 0;
     const applyRows = (rows: TranscriptAttachment[]) => {
       if (cancelled || !rows.length) return;
       setFetchedRunningTurnAttachments({ id: runningTurnId, rows });
-      const pending = rows.some(
-        (row) =>
-          row.media_type?.startsWith('audio/') &&
-          !row.transcription &&
-          (!row.transcription_status || row.transcription_status === 'pending'),
-      );
-      if (pending) timer = window.setTimeout(refresh, 1000);
+      reads += 1;
+      if (runningRecordingsPending(rows, reads)) timer = window.setTimeout(refresh, 1000);
     };
     const refresh = async () => {
       try {
@@ -5638,13 +5652,7 @@ export function SessionScreen({
   const pendingRecordingTurns = turns
     .filter(
       (turn) =>
-        turn.turn_id !== runningTurnId &&
-        turn.attachments?.some(
-          (row) =>
-            row.media_type?.startsWith('audio/') &&
-            !row.transcription?.trim() &&
-            (!row.transcription_status || row.transcription_status === 'pending'),
-        ),
+        turn.turn_id !== runningTurnId && turn.attachments?.some(recordingAwaitsGateway),
     )
     .map((turn) => turn.turn_id)
     .join('|');
@@ -5700,14 +5708,7 @@ export function SessionScreen({
       );
       remaining = updates
         .filter(
-          ([, rows]) =>
-            rows === null ||
-            rows.some(
-              (row) =>
-                row.media_type?.startsWith('audio/') &&
-                !row.transcription?.trim() &&
-                (!row.transcription_status || row.transcription_status === 'pending'),
-            ),
+          ([, rows]) => rows === null || rows.some(recordingAwaitsGateway),
         )
         .map(([id]) => id);
       if (remaining.length && attempt < RECORDING_READS)

@@ -1696,6 +1696,21 @@ describe('GatewayClient turn cancellation', () => {
     expect(rows).toEqual([{ ...pathImage, base64: 'iVBORw0KGgo=' }, recording]);
   });
 
+  // Session 1fb27f24: a recording of a turn that was not stored yet has no id, and
+  // each refresh of its metadata read its whole upload again.
+  it('reads no bytes for a recording that has no id yet', async () => {
+    const recording = { filename: 'talk.m4a', media_type: 'audio/mp4', size: 28_000_000 };
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ attachments: [recording] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+
+    const rows = await client.fetchTurnAttachments('session-1', 'turn-1', undefined, true);
+
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual(['?transcription_only=true']);
+    expect(rows).toEqual([recording]);
+  });
+
   // Session 475b983a-62be-400c-aaf7-ff7bb4822c88: a transcript row leaves large bytes
   // in the store, and the row that shows the attachment reads them.
   it('reads the bytes of one stored attachment by its id', async () => {

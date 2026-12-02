@@ -60,6 +60,7 @@ describe('persisted recording transcriptions', () => {
           media_type: 'audio/wav',
           base64: 'AAAA',
           transcription_status: 'unavailable',
+          duration: 3,
         },
       ],
     };
@@ -69,6 +70,28 @@ describe('persisted recording transcriptions', () => {
     });
     await screen.findByText('NO TRANSCRIPTION');
     expect(fetchTurnAttachments).not.toHaveBeenCalled();
+  });
+
+  // Session 1fb27f24: a new recording had no words and showed `–:––` until a reload,
+  // because no read waited for the duration that the compactor stores later.
+  it('reads a recording again until it has a duration', async () => {
+    const attachment = {
+      id: 'recording',
+      filename: 'memo.m4a',
+      media_type: 'audio/mp4',
+      size: 28_000_000,
+      transcription_status: 'unavailable',
+    };
+    const turn = { turn_id: 'memo-turn', request: 'Listen', status: 'completed', iterations: [], attachments: [attachment] };
+    const fetchTurnAttachments = vi
+      .fn()
+      .mockResolvedValueOnce([attachment])
+      .mockResolvedValue([{ ...attachment, size: 8_000_000, duration: 2745, peaks: [10, 90] }]);
+    renderSessionScreen({
+      client: { cachedTranscript: () => [turn], transcript: async () => [turn], fetchTurnAttachments },
+    });
+    expect(await screen.findByText('0:00 / 45:45', {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(2);
   });
 });
 

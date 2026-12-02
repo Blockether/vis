@@ -1420,6 +1420,38 @@
                  (expect (= "landed.png" (get (first rows) "filename")))
                  (expect (= "REVG" (get (first rows) "base64")))))
              (finally (reset! registry saved)))))
+  (it "answers the stored recording, not the upload, once the turn has stored it"
+      ;; Session 1fb27f24: the Companion read the 27.4 MB upload of a finished turn
+      ;; and showed no duration, because the registry still held that upload.
+      (let [sid
+            (str (java.util.UUID/randomUUID))
+
+            registry
+            @#'state/registry
+
+            saved
+            @registry]
+
+        (try (reset! registry {sid {:next-seq 0
+                                    :turn-order ["t1"]
+                                    :turns {"t1" {:turn_id "t1"
+                                                  :session_id sid
+                                                  :status "error"
+                                                  :attachments [{:filename "memo.m4a"
+                                                                 :media-type "audio/mp4"
+                                                                 :base64 "QUJD"
+                                                                 :size 3}]}}}})
+             (with-redefs [persistance/db-list-turns-attachments
+                           (fn [_ ids & _]
+                             {(str (first ids)) [{:id "a1"
+                                                  :filename "memo.m4a"
+                                                  :media-type "audio/mp4"
+                                                  :size 2
+                                                  :duration 1.5}]})]
+               (expect (= [["a1" 1.5 nil]]
+                          (mapv #(mapv % ["id" "duration" "base64"])
+                                (state/turn-attachments sid "t1" {:inline-limit -1})))))
+             (finally (reset! registry saved)))))
   (it
     "finds a stored attachment by its id when the landed turn still holds its upload"
     ;; Session 1b75d634: the desktop app asked for the stored id of a phone picture and
