@@ -882,9 +882,12 @@
           ;; instead of silence.
           empty-reply-resend-events (atom [])
           _ (when-not (runtime/python-session? environment)
-              (runtime/context environment)
-              (when-not (runtime/enterable? environment)
-                (throw (ex-info "Session runtime is not enterable" {:runtime-id (:runtime-id environment)}))))
+              (when-not (and (runtime/enterable? environment)
+                             (do (runtime/context environment)
+                                 (runtime/enterable? environment)))
+                (throw (ex-info "This session runtime stopped. Start a new turn to open it again."
+                                 {:type :vis/runtime-not-enterable
+                                  :runtime-id (:runtime-id environment)}))))
           provider-tools (transcript/model-facing-tools environment)
           ask-opts
           (rt/with-default-ask-code-idle-timeout
@@ -3745,6 +3748,8 @@
                     false)])
                (some-> (:error trace-entry)
                        loop-errors/python-error-content)
+               (when (= :vis/runtime-not-enterable (get-in trace-entry [:error :type]))
+                 [(content/error "runtime_not_enterable" (get-in trace-entry [:error :message]))])
                (some-> (:error trace-entry)
                        loop-errors/user-error-content)
                (some-> (:error trace-entry)

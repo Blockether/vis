@@ -572,7 +572,8 @@
   ([handle] (wait handle nil))
   ([handle millis]
    (let [end (deadline millis)
-         opts {:token (str (random-uuid))}]
+         ;; The host scopes the token to this block. It does not need random bytes.
+         opts {:token (str (gensym "wait-"))}]
      (try (loop []
             (let [remaining (left end)
                   reply (await-step handle (assoc opts :timeout_ms (min 250 remaining)))]

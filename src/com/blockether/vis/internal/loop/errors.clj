@@ -124,8 +124,8 @@
 
 (def ^:private INFRASTRUCTURE_ERROR_TYPES
   ;; Provider/runtime failures cannot be repaired by feeding them to the model.
-  (into #{:svar.core/http-error :svar.core/stream-cancelled :svar.core/stream-idle-timeout
-          :svar.core/stream-semantic-timeout :svar.llm/all-providers-exhausted
+  (into #{:vis/runtime-not-enterable :svar.core/http-error :svar.core/stream-cancelled
+          :svar.core/stream-idle-timeout :svar.core/stream-semantic-timeout :svar.llm/all-providers-exhausted
           :svar.llm/circuit-open :svar.llm/provider-exhausted :svar.llm/provider-unavailable}
         perr/CONTEXT_OVERFLOW_TYPES))
 
@@ -395,6 +395,8 @@
         non-correctable? (non-correctable-log-message provider-failure)
         user-error?
         "User configuration error (unset env var / no usable provider) - failing turn once with the actionable message"
+        (= :vis/runtime-not-enterable (:type ex-data-map))
+        "Session runtime stopped - ending the turn"
         fatal? "Provider infrastructure error - failing turn without RLM restarts"
         :else "RLM iteration failed, feeding error to LLM"))
     (cond-> {::iteration-error iteration-error-data}

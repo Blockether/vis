@@ -29,9 +29,10 @@
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.view.sink :as view-sink]
             [com.blockether.vis.internal.workspace.core :as workspace]
-            [lazytest.core :refer [defdescribe expect it]])
+            [lazytest.core :refer [around-each defdescribe expect it]])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent ExecutionException]))
 
 (defn- package-file
   []
@@ -87,8 +88,18 @@
                                      {:stop-reason :end :content "Done"})))]
     (turn/run-turn! env "Use Babashka" {})))
 
+(defn- with-worker-deadline
+  [f]
+  (let [work (cancellation/worker-future "vis-babashka-e2e" (bound-fn [] (f)) {:platform? true})]
+    (try
+      (when (= ::timeout (deref work 90000 ::timeout))
+        (throw (ex-info "The Babashka test did not finish in 90 seconds." {})))
+      (catch ExecutionException ex (throw (.getCause ex)))
+      (finally (future-cancel work)))))
+
 (defdescribe
   babashka-runtime
+  (around-each [f] (with-worker-deadline f))
   ;; Optional runtime: the CI job stages the checksum-verified package first.
   (when-let [archive (package-file)]
     (it
@@ -245,7 +256,34 @@
 
 (defdescribe
   babashka-lifecycle
+  (around-each [f] (with-worker-deadline f))
   (when-let [^java.io.File archive (package-file)]
+    (it "ends the turn without asking the provider when the runtime is closed"
+      (with-runtime-store
+        (fn [dir open! activate!]
+          (binding [activation/*boot-view* (atom nil)
+                    runtime/*adapters* (atom {"python" python/adapter})]
+            (catalog! dir (Files/readAllBytes (.toPath archive)))
+            (activate! dir)
+            (let [env (open! {:runtime-id "babashka"})
+                  requests (atom [])
+                  cancel (atom false)]
+              (runtime/context env)
+              (runtime/close! (runtime/adapter env) env)
+              (expect (not (runtime/enterable? env)))
+              (let [result (with-redefs [svar/ask-code! (fn [_ opts]
+                                                         (swap! requests conj opts)
+                                                         {:stop-reason :end :content "Done"})]
+                             (turn/run-turn! env "Use Babashka"
+                               {:cancel-atom cancel
+                                ;; Stop a broken loop after the first retryable error.
+                                :hooks {:on-chunk (fn [{:keys [phase]}]
+                                                    (when (= :iteration-error phase)
+                                                      (reset! cancel true)))}}))]
+                (expect (= 1 (:iteration-count result)))
+                (expect (= "runtime_not_enterable" (get-in result [:answer 0 "code"])))
+                (expect (= :error (:status result)))
+                (expect (empty? @requests))))))))
     (it "uses the new jail grant before the next block"
       (with-runtime-store
         (fn [dir open! activate!]
@@ -401,6 +439,7 @@
               (f dir (open! {:runtime-id "babashka"})))))))))
 
 (defdescribe babashka-artifacts
+  (around-each [f] (with-worker-deadline f))
   (when-let [archive (package-file)]
     (it "stores, renders, reads and shows an image through the session attachment store"
       (with-jailed-artifact-session archive
