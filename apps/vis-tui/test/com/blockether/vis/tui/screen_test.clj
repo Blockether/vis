@@ -3410,6 +3410,21 @@ therapy line 2"
                      ((deref #'screen/persist-tabs-order!) pid ids))
                    (expect (= [[:reorder pid ids]] @calls)))))
 
+(defdescribe new-session-runtime-picker-test
+  (it "passes the selected runtime to session creation"
+      (with-redefs-fn {#'vis/available-runtimes (constantly [{"id" "babashka" "display_name" "Babashka"}
+                                                            {"id" "python" "display_name" "Python"}])
+                       #'screen/with-dialog-lock (fn [f] (f))
+                       #'dlg/searchable-select! (fn [_ _ items _]
+                                                 (expect (= ["python" "babashka"] (mapv :id items)))
+                                                 (second items))}
+        (fn [] (expect (= {:runtime-id "babashka"} (#'screen/choose-session-runtime! nil))))))
+  (it "does not create a session when the user cancels the choice"
+      (with-redefs-fn {#'vis/available-runtimes (constantly [{"id" "babashka" "display_name" "Babashka"}])
+                       #'screen/with-dialog-lock (fn [f] (f))
+                       #'dlg/searchable-select! (constantly nil)}
+        (fn [] (expect (nil? (#'screen/choose-session-runtime! nil)))))))
+
 ;; Regression, this Vis session (paraphrased: a new session that the user starts from a
 ;; session in a project must open in that same project): Ctrl+N filed the new session in
 ;; the project that was active in the rail, not in the project of the session.
@@ -3443,7 +3458,7 @@ therapy line 2"
                        @calls)))))
     ;; Regression, this Vis session (paraphrased: C-x n in a session inside a group must
     ;; start the new session in that same group): the new session was filed loose.
-    (it "starts the session in the group of the session it started from"
+    (it "starts the selected runtime in the group of the session it started from"
         (let [calls (atom [])]
           (with-redefs [vis/gateway-soul (fn [sid]
                                            (swap! calls conj [:soul sid])
@@ -3455,8 +3470,8 @@ therapy line 2"
                                                       (swap! calls conj [:assign id pid]))]
 
             (expect (= {:id "new" :history [] :group-id "g7" :project-id nil}
-                       ((deref #'screen/create-tab-session!) {} db nil "source")))
-            (expect (= [[:soul "source"] [:create {:root "/work/source" :group-id "g7"}]] @calls)
+                       ((deref #'screen/create-tab-session!) {} db {:runtime-id "babashka"} "source")))
+            (expect (= [[:soul "source"] [:create {:root "/work/source" :group-id "g7" :runtime-id "babashka"}]] @calls)
                     "The group carries its project, so nothing assigns one")
             (reset! calls [])
             (expect (= {:group-id nil :project-id "x"} (resolve db {:project-id "x"} "source")))

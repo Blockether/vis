@@ -618,6 +618,13 @@
                             (or target {:scope "global"})
                             {:timeout-ms 120000}))))
 
+(defn available-runtimes
+  "List the runtimes this gateway can start. Return nil for a gateway without a catalog."
+  []
+  (let [response (request! :get "/v1/runtimes" {:timeout-ms channel-read-timeout-ms})]
+    (when-not (= 404 (:status response))
+      (filterv #(true? (get % "available")) (get (checked-json response) "runtimes")))))
+
 ;; The idempotency key of each create that got no answer, by its options.
 (defonce ^:private unanswered-creates (atom {}))
 

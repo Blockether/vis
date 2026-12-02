@@ -64,6 +64,7 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
+import { useSessionRuntimePicker } from '../components/SessionRuntimePicker';
 import { Banner, ComposerButton, IconButton, LoadMore, Spinner, Text, TextButton } from '../components/ui';
 import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
 import { ZenPictures } from '../components/ZenPictures';
@@ -1637,12 +1638,14 @@ export function SessionScreen({
   const submitsInFlightRef = useRef(0);
   const turnsRef = useRef<TranscriptTurn[]>([]);
   const cancelRef = useRef<() => void>(() => undefined);
-  // The keys and the created session of a `/new-session` that failed. A retry of the same
-  // request reuses them, so it never makes a second session or sends the message twice.
+  const { chooseRuntime, runtimePicker } = useSessionRuntimePicker('session');
+  // Reuse the runtime choice, keys and session when the same `/new-session` fails.
+  // This prevents a second session or a duplicate message.
   const newSessionAttemptRef = useRef<{
     request: string;
     createKey: string;
     turnKey: string;
+    choice?: { runtimeId?: string };
     sid?: string;
   } | null>(null);
   // A cold open stays covered until its first transcript page has been placed. A
@@ -4756,6 +4759,13 @@ export function SessionScreen({
       const start = async () => {
         let createdId = attempt.sid;
         if (!createdId) {
+          const choice = attempt.choice ?? (await chooseRuntime(client));
+          if (!choice) {
+            setPrompt(authoredRequest);
+            newSessionAttemptRef.current = null;
+            return;
+          }
+          attempt.choice = choice;
           // Start in THIS session's project, as the TUI command does. Without a root,
           // the gateway used its own launch folder, which can be another project.
           const origin = session ?? (await client.session(sid));
@@ -4763,6 +4773,7 @@ export function SessionScreen({
             channel: 'web',
             root: projectPath(origin) || undefined,
             idempotencyKey: attempt.createKey,
+            ...choice,
           });
           createdId = created.id;
           // The message belongs to the session that the gateway answered with, also on a retry.
@@ -7130,6 +7141,7 @@ export function SessionScreen({
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             {screen}
+            {runtimePicker}
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>
         {previewed ? (

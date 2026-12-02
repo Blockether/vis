@@ -1881,7 +1881,7 @@
              (throw (ex-info (str "--tools: " (ex-message e)) {:vis/user-error true} e)))))))
 
 (defn- create-session*
-  [_provider-config {:keys [workspace-id root group-id]}]
+  [_provider-config {:keys [workspace-id root group-id runtime-id]}]
   (let [root
         (or root
             (when-not workspace-id (vis/workspace-normalize-root (System/getProperty "user.dir"))))
@@ -1890,6 +1890,9 @@
         (vis/gateway-create-session! (cond-> (merge {:channel :tui} @launch-session-options*)
                                        workspace-id
                                        (assoc :workspace-id workspace-id)
+
+                                       runtime-id
+                                       (assoc :runtime-id runtime-id)
 
                                        root
                                        (assoc :root root)

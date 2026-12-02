@@ -20,6 +20,7 @@ import {
   type SessionRowCommands,
 } from '../components/SessionList';
 import { SearchMessages } from '../components/SearchMessages';
+import { useSessionRuntimePicker } from '../components/SessionRuntimePicker';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
@@ -1701,18 +1702,23 @@ export function SessionsScreen({
     setProjectFolder({ conn: machine.conn, at });
   }, []);
 
+  const { chooseRuntime, runtimePicker } = useSessionRuntimePicker();
   const createSession = useCallback(
     // `groupId`: the reader asked on a GROUP's band, so the session is minted inside
     // that group and the new row appears at the top of the band they started it in.
     async (on: GatewayConn, root: string, groupId?: string) => {
-      const at = creationKey(clientFor(on).base, root, groupId);
-      const idempotencyKey = createKeysRef.current.get(at) ?? `companion:${randomUuid()}`;
-      createKeysRef.current.set(at, idempotencyKey);
-      setCreating({ at, label: 'Creating...' });
+      const client = clientFor(on);
+      const at = creationKey(client.base, root, groupId);
       setCreateError(null);
       try {
-        const session = await clientFor(on).createSession({ root, groupId, idempotencyKey });
-        createKeysRef.current.delete(at);
+        const choice = await chooseRuntime(client);
+        if (!choice) return;
+        const key = JSON.stringify([at, choice.runtimeId ?? 'python']);
+        const idempotencyKey = createKeysRef.current.get(key) ?? `companion:${randomUuid()}`;
+        createKeysRef.current.set(key, idempotencyKey);
+        setCreating({ at, label: 'Creating...' });
+        const session = await client.createSession({ root, groupId, idempotencyKey, ...choice });
+        createKeysRef.current.delete(key);
         // Open before refreshing the fleet. The full list walk is background work,
         // while the session the reader just requested is their immediate destination.
         if (session.id) await onOpen(on, session.id, true);
@@ -1722,7 +1728,7 @@ export function SessionsScreen({
       }
       setCreating(null);
     },
-    [load, onOpen],
+    [chooseRuntime, load, onOpen],
   );
 
   /** Copy the whole conversation and open the fork without waiting for the fleet read. */
@@ -2473,6 +2479,7 @@ export function SessionsScreen({
           }}
         />
       )}
+      {runtimePicker}
       {isSearchOpen && (
         <SessionSearchDialog
           query={query}

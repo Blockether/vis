@@ -4,6 +4,7 @@
             [charred.api :as json]
             [com.blockether.vis.contract.activity :as activity]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.chat :as chat]
             [com.blockether.vis.tui.content :as content]
@@ -66,6 +67,16 @@
                      (expect (= sid (:id (chat/make-session nil))))
                      (expect (= (vis/workspace-normalize-root (System/getProperty "user.dir"))
                                 (:root @request)))))))
+
+(defdescribe session-creation-runtime-test
+             (it "sends the selected runtime when it creates a session"
+                 (let [sid (random-uuid)]
+                   (with-redefs [vis/gateway-create-session! (fn [opts]
+                                                               (let [body (wire/->wire opts)]
+                                                                 (expect (= "babashka" (get body "runtime_id")))
+                                                                 (expect (document/valid-json? "gateway" "session_create_request" body)))
+                                                               {"id" (str sid) "runtime_id" "babashka"})]
+                     (expect (= "babashka" (:runtime-id (chat/make-session nil {:runtime-id "babashka"}))))))))
 
 (defdescribe
   rebuild-history-renders-answer-test

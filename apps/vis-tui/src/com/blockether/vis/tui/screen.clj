@@ -4492,7 +4492,7 @@
 (def ^:private tab-session-keys
   "The keys of a resumed session that its tab keeps. A launch with `--session-id` and an opened
    tab keep the same keys, so a subagent session opened at launch also knows its parent."
-  [:id :status :current-turn-id :history-cursor :archived-at :group-id :agent])
+  [:id :status :current-turn-id :history-cursor :archived-at :group-id :runtime-id :agent])
 
 (defn- paint-agent-wait!
   "Paint why the subagent session of `db` did not start, such as `Waiting for a7`, on the last
@@ -6962,6 +6962,26 @@
                        (:project-id (some #(when (= (:active-tab-id db) (:id %)) %) (:tabs db)))
                        (:active-project-id db)))}))
 
+(defn- choose-session-runtime!
+  "Return the create options, or nil if the user cancels."
+  [screen]
+  (let [runtimes (vis/available-runtimes)]
+    (cond (nil? runtimes) {}
+          (empty? runtimes) (throw (ex-info "No session runtimes are available" {}))
+          (= ["python"] (mapv #(get % "id") runtimes)) {}
+          :else (when-let [choice (with-dialog-lock
+                                    #(dlg/searchable-select!
+                                       screen
+                                       "Choose a session runtime"
+                                       (mapv (fn [runtime]
+                                               {:id (get runtime "id")
+                                                :label (get runtime "display_name")})
+                                             (sort-by (fn [runtime] [(not= "python" (get runtime "id"))
+                                                                     (get runtime "display_name")])
+                                                      runtimes))
+                                       {:placeholder "Filter runtimes…" :enter-label "choose"}))]
+                  {:runtime-id (:id choice)}))))
+
 (defn- create-tab-session!
   "Create the session for a new tab and file it in its group or project. This
    blocks, so call it on a worker. Returns the session with its group and project IDs."
@@ -6974,9 +6994,9 @@
 
         {:keys [id] :as session}
         (chat/make-session config
-                           {:root
-                            (or (:root opts) (get project "workspace_root") (:workspace/root db))
-                            :group-id gid})]
+                           (cond-> {:root (or (:root opts) (get project "workspace_root") (:workspace/root db))
+                                    :group-id gid}
+                             (:runtime-id opts) (assoc :runtime-id (:runtime-id opts))))]
 
     (when pid (vis/gateway-assign-project! id pid))
     (assoc session :group-id gid :project-id pid)))
@@ -10954,7 +10974,6 @@
                       ;; deferring expansion to its [:send-message] ships the
                       ;; cosmetic token to the provider instead of the pasted
                       ;; payload (the `/new-session` paste-loss bug).
-                      (state/dispatch [:reset-input])
                       (switch-session! {:action :new :seed-text seed}))
 
                     ;; Workspace operations are typed slash commands.
@@ -11227,10 +11246,8 @@
             ::recur)
 
         :new-session
-        ;; Start a fresh session with a clean composer draft.
-        ;; new session opens on a clean buffer.
+        ;; Clear the draft only after the user chooses the runtime.
         (do (when-not (:dialog-open? @state/app-db)
-              (state/dispatch [:reset-input])
               (switch-session! {:action :new}))
             ::recur)
 
@@ -12127,7 +12144,7 @@
                                                    :level :warn
                                                    :ttl-ms copy-success-ttl-ms)))
                                 (finally (vswap! hydrating-tabs* disj tab-id))))))))
-                 start-new-session!
+                 build-new-session!
                  ;; Ctrl+N / `+` / `/new-session`. NEVER blocks the input thread on
                  ;; the cold env/runtime build: a warm pool session opens instantly,
                  ;; and on a pool MISS we open an optimistic "Starting…" placeholder
@@ -12151,17 +12168,25 @@
                      (vis/worker-future
                        "tui-new-session-bind"
                        (fn []
-                         (try (let [{:keys [id history group-id project-id]}
+                         (try (let [{:keys [id history group-id project-id runtime-id]}
                                     (create-tab-session! config db opts source-sid)]
                                 (ensure-session-live! id)
                                 (state/dispatch [:bind-built-session build-id
-                                                 {:id id :group-id group-id :project-id project-id}
+                                                 {:id id :group-id group-id :project-id project-id
+                                                  :runtime-id runtime-id}
                                                  history (session-workspace id)])
                                 (persist-tabs!))
                               (catch Throwable e
                                 (vis/notify! (str "Failed to open new session: " (ex-message e))
                                              :level :error
                                              :ttl-ms copy-success-ttl-ms)))))))
+                 start-new-session!
+                 (fn [config seed-text & [opts]]
+                   (try (when-let [runtime-opts (if (:build-id opts) {} (choose-session-runtime! screen))]
+                          (when-not opts (state/dispatch [:reset-input]))
+                          (build-new-session! config seed-text (merge opts runtime-opts)))
+                        (catch Exception e
+                          (vis/notify! (ex-message e) :level :error :ttl-ms copy-success-ttl-ms))))
                  refresh-active-tab-impl! (fn []
                                             (let [db @state/app-db]
                                               (when-let [id (current-session-id)]

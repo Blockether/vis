@@ -388,6 +388,10 @@ export function renderSessionsScreen({
       signal: init?.signal,
     });
     if (!machine) return answer({});
+    if (url.pathname === '/v1/runtimes') {
+      const catalog = machine.routes?.[url.pathname];
+      return catalog ? answer(catalog) : new Response(null, { status: 404 });
+    }
     // Kept as an explicit fixture seam for endpoint-specific tests. The screen itself
     // receives these same totals on the session-list head below.
     if (url.pathname === '/v1/projects/overview') {

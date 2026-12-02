@@ -13,7 +13,15 @@
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gateway-view]
             [com.blockether.vis.internal.gateway.wiring :as wiring]
+            [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.loop :as lp]
+            [com.blockether.vis.internal.loop.environment :as environment]
+            [com.blockether.vis.internal.runtime.activation :as activation]
+            [com.blockether.vis.internal.runtime.artifact :as artifact]
+            [com.blockether.vis.internal.runtime.babashka :as babashka]
+            [com.blockether.vis.internal.runtime.python :as python]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.persistance.core :as persistance]
@@ -560,7 +568,7 @@
         (expect (= fixture (assoc-in body ["runtimes" 0 "version"] "1.0.0")))
         (expect (true? (get-in (call handler :get "/v1/capabilities")
                                [:body "session_runtime_selection"])))))
-  (it "keeps the first runtime on retries and refuses runtime changes and Python runs on other runtimes"
+  (it "keeps the first runtime on retries, rejects runtime changes, and dispatches Babashka blocks"
       (let [store (sqlite/db-open! :memory)
             handler (app)
             key (str (random-uuid))]
@@ -598,10 +606,59 @@
                 (expect (= "python" (some #(when (= sid (get % "id")) (get % "runtime_id"))
                                           listing))))
               (jdbc/execute! (:datasource store)
-                             ["UPDATE session_soul SET runtime_id = ? WHERE id = ?" "other" sid])
-              (with-redefs [lp/run-block! (fn [& _] (throw (ex-info "Must not execute" {})))]
-                (let [run (call handler :post (str uri "/run") {:code "print(1)"})]
-                  (expect (= 409 (:status run)))
-                  (expect (= ["unsupported-runtime" "other"]
-                             (mapv #(get-in run [:body "error" %]) ["type" "runtime_id"])))))))
+                             ["UPDATE session_soul SET runtime_id = ? WHERE id = ?" "babashka" sid])
+              (with-redefs [lp/run-block! (fn [id code]
+                                           (expect (= sid (str id)))
+                                           (expect (= "(println 1)" code))
+                                           {:result "1" :error? false})]
+                (let [run (call handler :post (str uri "/run") {:code "(println 1)"})]
+                  (expect (= 200 (:status run)))
+                  (expect (= {"result" "1" "is_error" false} (:body run)))
+                  (expect (document/valid-json? "gateway" "session_block" (:body run)))))))
           (finally (sqlite/db-close! store))))))
+
+(defdescribe direct-babashka-run-test
+  (let [os ({"Mac OS X" "macos" "Linux" "linux"} (System/getProperty "os.name"))
+        arch ({"aarch64" "arm64" "amd64" "x64" "x86_64" "x64"} (System/getProperty "os.arch"))
+        archive (io/file "target" (str "vis-runtime-babashka-" os "-" arch ".tar.gz"))]
+    (when (.isFile archive)
+      (it "runs blocks in the pinned Babashka worker before the first turn"
+          (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                              "vis-run-route-" (make-array java.nio.file.attribute.FileAttribute 0)))
+                store (io/file dir "store")
+                router (svar/make-router [{:id :lmstudio :api-key "test"
+                                           :base-url "http://127.0.0.1:1234/v1"
+                                           :models [{:name "model"}]}])
+                id (atom nil)]
+            (binding [activation/*boot-view* (atom nil)
+                      session-runtime/*adapters* (atom {"python" python/adapter})]
+              (try
+                (io/copy archive (io/file dir "babashka.tar.gz"))
+                (spit (io/file dir "catalog")
+                      (str "babashka " (util/sha256-hex (java.nio.file.Files/readAllBytes (.toPath archive))) "\n"))
+                (activation/activate! dir {"babashka" babashka/adapter} store)
+                (let [env (environment/create-environment router {:runtime-id "babashka"
+                                                                  :db (.getPath (io/file dir "sessions.db"))})
+                      sid (reset! id (:session-id env))
+                      handler (app)
+                      post! #(call handler :post (str "/v1/sessions/" sid "/run") {:code %})]
+                  (environment/cache-env! sid env)
+                  (binding [lp/*local-host-environment* env]
+                    (expect (= 200 (:status (post! "(def answer 42)"))))
+                    (let [{:keys [status body]} (post! "(println answer)")]
+                      (expect (= 200 status))
+                      (expect (= {"result" "42" "is_error" false} (update body "result" str/trim)))
+                      (expect (document/valid-json? "gateway" "session_block" body)))
+                    (let [{:keys [status body]} (post! "(throw (ex-info \"Block failed\" {}))")]
+                      (expect (= 200 status))
+                      (expect (true? (get body "is_error")))
+                      (expect (str/includes? (get body "result") "Block failed"))
+                      (expect (document/valid-json? "gateway" "session_block" body)))
+                    (expect (empty? (persistance/db-list-session-turns-meta (:db-info env) sid)))))
+                (finally
+                  (when @id
+                    (lp/close! @id)
+                    (checkpoint/delete-tree! (checkpoint/snapshot-dir @id)))
+                  (doseq [ref (vals (:active @activation/*boot-view*))]
+                    (artifact/release! store ref))
+                  (checkpoint/delete-tree! dir)))))))))

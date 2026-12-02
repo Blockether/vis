@@ -4460,8 +4460,8 @@
           "request_schema": "session_block_request",
           "response_schema": "session_block",
           "tag": "mutation",
-          "summary": "Run a Python block in a session",
-          "description": "Run one Python block in the session sandbox without a model call. The block waits for an active turn to finish. A block failure returns 200 with `is_error` set to true. An archived session or a session that uses a runtime other than Python returns 409.",
+          "summary": "Run a block in a session",
+          "description": "Run one block with the pinned runtime in the session sandbox without a model call. The block waits for an active turn to finish. A block failure returns 200 with `is_error` set to true. An archived session returns 409.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -14968,7 +14968,7 @@
     },
     "session_block_request": {
       "type": "object",
-      "description": "One Python block to run in the session sandbox, as the `py3` tool of the agent runs it. No model is called.",
+      "description": "One block in the language of the pinned session runtime. The gateway runs it in the session sandbox without a model call.",
       "properties": {
         "code": {
           "type": "string",

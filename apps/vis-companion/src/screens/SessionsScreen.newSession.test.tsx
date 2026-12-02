@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import gatewayAnswers from '../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -87,6 +88,29 @@ describe('where "New session" lives', () => {
 
     await screen.findByText('Just made');
     expect(named(/newer session/)).toHaveLength(0);
+  });
+
+  it('offers only available runtimes on the target machine and sends the selected ID', async () => {
+    const [python] = gatewayAnswers.answers['GET /v1/runtimes'].runtimes;
+    const babashka = { ...python, id: 'babashka', display_name: 'Babashka', language: 'clojure', tool_name: 'bb' };
+    const disabled = { ...python, id: 'disabled', display_name: 'Unavailable runtime', available: false };
+    const view = renderSessionsScreen({
+      machines: [{ ...alpha()[0], routes: { '/v1/runtimes': { runtimes: [babashka, disabled, python] } } }],
+    });
+    restore = view.restore;
+    await screen.findByText('First');
+
+    await startSession();
+    const picker = within(await screen.findByRole('dialog', { name: 'Choose a session runtime' }));
+    expect(picker.queryByRole('button', { name: 'Unavailable runtime' })).toBeNull();
+    expect(picker.getByRole('button', { name: 'Python' })).toBeVisible();
+    expect(view.requests.some((request) => request.method === 'POST' && request.path === '/v1/sessions')).toBe(false);
+    expect(view.requests.find((request) => request.path === '/v1/runtimes')?.machine).toBe(view.conns[0]?.url);
+    await userEvent.click(picker.getByRole('button', { name: 'Babashka' }));
+
+    await waitFor(() => expect(view.requests.find(
+      (request) => request.method === 'POST' && request.path === '/v1/sessions',
+    )?.body).toMatchObject({ root: '/Users/dev/project', runtime_id: 'babashka' }));
   });
 
   it('sends the canonical workspace root, never the home-shortened display path', async () => {

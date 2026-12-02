@@ -66,6 +66,7 @@ import type {
   SessionArtifactRow,
   Session,
   SessionCreated,
+  RuntimeDescriptor,
   SessionGoal,
   SessionGroup,
   SessionTeam,
@@ -4982,6 +4983,17 @@ export class GatewayClient {
     return { projects: answer.projects ?? [], groups: answer.session_groups ?? null };
   }
 
+  /** List the available runtimes. Older gateways have no catalog. */
+  async availableRuntimes(signal?: AbortSignal): Promise<RuntimeDescriptor[] | null> {
+    try {
+      const answer = await this.request<{ runtimes: RuntimeDescriptor[] }>('GET', '/v1/runtimes', undefined, signal);
+      return answer.runtimes.filter((runtime) => runtime.available === true);
+    } catch (error) {
+      if (error instanceof GatewayError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
   /**
    * Start a session. `groupId` starts it INSIDE that session group, so a reader who
    * asked for it on a group's band sees the new row there and not loose in the
@@ -4995,6 +5007,7 @@ export class GatewayClient {
     channel?: string;
     root?: string;
     groupId?: string;
+    runtimeId?: string;
     idempotencyKey?: string;
   }): Promise<SessionCreated> {
     return this.request<SessionCreated>('POST', '/v1/sessions', {
@@ -5002,6 +5015,7 @@ export class GatewayClient {
       channel: opts.channel ?? 'web',
       root: opts.root,
       group_id: opts.groupId,
+      runtime_id: opts.runtimeId,
       idempotency_key: opts.idempotencyKey,
     });
   }

@@ -79,6 +79,7 @@ export function renderSessionScreen({
     cancelTurn: () => Promise.resolve(null),
     cancelCurrentTurn: () => Promise.resolve(null),
     setSetting: () => Promise.resolve(null),
+    availableRuntimes: () => Promise.resolve(null),
     createSession: () => Promise.resolve(session),
     noteSessionModel: () => {},
     rememberRunningTurn: () => {},

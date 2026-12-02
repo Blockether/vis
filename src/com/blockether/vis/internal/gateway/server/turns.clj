@@ -14,7 +14,6 @@
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.persistance.core :as persistance]
-            [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.sink :as view-sink])
   (:import [java.io InputStream]
@@ -226,8 +225,8 @@
                                          (or (:message result) "invalid request")))))))
 
 (defn- run-block-handler
-  "POST /sessions/:sid/run — run one Python block `code` in the session sandbox,
-   as the `py3` tool of the agent runs it, with no model call. The
+  "POST /sessions/:sid/run — run one block `code` with the session runtime,
+   in the session sandbox and without a model call. The
    block waits for a running turn of the session. The answer is `result`, the text
    that the agent sees, and `is_error`. A failed block is a 200 answer with
    `is_error` true: the failure is the result."
@@ -239,15 +238,9 @@
         (get (http/body-json request) "code")
 
         session
-        (when sid (lp/by-id sid))
-
-        runtime-id
-        (:runtime-id session)]
+        (when sid (lp/by-id sid))]
 
     (cond (nil? session) (http/session-404 (get-in request [:path-params :sid]))
-          (not= session-runtime/python-id runtime-id)
-          (http/error-response 409 :unsupported-runtime "This route runs Python blocks only"
-                               :runtime_id runtime-id)
           (state/session-archived? sid) (http/session-archived-409 sid)
           (not (and (string? code) (not (str/blank? code))))
           (http/error-response 400 :invalid-request "code must be a non-blank string")

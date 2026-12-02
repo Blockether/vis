@@ -9,6 +9,22 @@
             [taoensso.telemere :as tel]
             [lazytest.core :refer [defdescribe expect it]]))
 
+(defdescribe session-runtime-catalog-test
+  (it "reads the gateway catalog and keeps only runtimes that can start"
+      (let [python (get-in (wire/parse-json (slurp (io/resource "vis-contract/fixtures/gateway-answers.json")))
+                           ["answers" "GET /v1/runtimes" "runtimes" 0])
+            babashka (assoc python "id" "babashka" "display_name" "Babashka"
+                            "language" "clojure" "tool_name" "bb")
+            answer {"runtimes" [babashka (assoc python "available" false)]}]
+        (expect (document/valid-json? "gateway" "runtime_list" answer))
+        (with-redefs [client/request! (fn [method path _opts]
+                                        (expect (= [:get "/v1/runtimes"] [method path]))
+                                        {:status 200 :body (wire/json-str answer)})]
+          (expect (= [(first (get answer "runtimes"))] (client/available-runtimes))))))
+  (it "leaves the gateway default in place when there is no catalog"
+      (with-redefs [client/request! (constantly {:status 404 :body "{}"})]
+        (expect (nil? (client/available-runtimes))))))
+
 (defdescribe move-queued-turn-test
   (it "patches the queued turn with a 1-based position"
       (with-redefs-fn {#'client/send-json! vector}

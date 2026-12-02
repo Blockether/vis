@@ -16,7 +16,19 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
     contract = Path(__file__).parents[2] / "vis-contract/resources/vis-contract"
     samples = json.loads((contract / "fixtures/gateway-answers.json").read_text())
     catalog = samples["answers"]["GET /v1/runtimes"]
-    selected = "other" if supports_selection else "python"
+    if supports_selection:
+        catalog["runtimes"].append(
+            dict(
+                catalog["runtimes"][0],
+                id="babashka",
+                display_name="Babashka",
+                language="clojure",
+                tool_name="bb",
+            )
+        )
+    selected = "babashka" if supports_selection else "python"
+    block = {"result": "4\n", "is_error": False}
+    turn = {"status": "completed", "content": [], "turn_id": "t1"}
     row = {"id": "s1", "runtime_id": selected}
 
     def respond(method, path, body):
@@ -29,6 +41,18 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
             return 200, catalog
         if path == "/v1/sessions/s1":
             return 200, row
+        if path == "/v1/sessions/s1/run":
+            assert method == "POST"
+            assert json.loads(body) == {"code": "(println (+ 2 2))"}
+            return 200, block
+        if path == "/v1/sessions/s1/seq":
+            return 200, {"seq": 0}
+        if path == "/v1/sessions/s1/turns":
+            assert method == "POST"
+            assert json.loads(body)["request"] == "Add two and two."
+            return 202, {"turn_id": "t1", "status": "queued"}
+        if path == "/v1/sessions/s1/turns/t1":
+            return 200, turn
         assert path == "/v1/sessions"
         if method == "GET":
             return 200, {"sessions": [row]}
@@ -47,6 +71,14 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
             assert created.runtime_id == selected
             assert (await created.read()).runtime_id == selected
             assert (await aio.Session.list())["sessions"][0].runtime_id == selected
+            if supports_selection:
+                assert (
+                    await client.routes.post_session_run(
+                        created.id, body={"code": "(println (+ 2 2))"}
+                    )
+                    == block
+                )
+                assert (await created.run("Add two and two."))["status"] == "completed"
 
     with endpoint(respond) as (url, calls):
         assert validate("gateway", "runtime_list", catalog) == catalog
@@ -63,8 +95,17 @@ def test_runtime_catalog_and_session_selection(supports_selection, asynchronous)
                 assert created.runtime_id == selected
                 assert created.read().runtime_id == selected
                 assert Session.list()["sessions"][0].runtime_id == selected
+                if supports_selection:
+                    assert (
+                        client.routes.post_session_run(
+                            created.id, body={"code": "(println (+ 2 2))"}
+                        )
+                        == block
+                    )
+                    assert created.run("Add two and two.")["status"] == "completed"
         requests = [(method, path) for method, path, _, _ in calls]
         create = ("POST", "/v1/sessions")
         assert requests.count(create) == 1
         if supports_selection:
             assert requests[requests.index(create) - 1] == ("GET", "/v1/capabilities")
+            assert validate("gateway", "session_block", block) == block
