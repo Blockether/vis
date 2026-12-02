@@ -32,6 +32,7 @@ SessionTurnRuntime.park.cfg pass
 SessionTurnRuntime.run-check.cfg pass
 SnapshotForkLifecycle.adversarial.cfg pass
 SnapshotForkLifecycle.cfg pass
+SnapshotForkLifecycle_PruneWait.cfg pass
 WorkerLifecycle.adversarial.cfg pass
 WorkerLifecycle.cfg pass
 mutants/BlockExecution_ClearAnyTag.cfg fail NoOldClear
@@ -171,6 +172,7 @@ faults/SnapshotForkLifecycle_ForkWithoutDeleteEpoch.cfg fail ProposalForkDeleteW
 mutants/SnapshotForkLifecycle_ForkWithoutSourceLock.cfg fail ForkOneSavePoint
 faults/SnapshotForkLifecycle_OpenWithoutReady.cfg fail ProposalReadyBeforeOpen
 mutants/SnapshotForkLifecycle_PruneWithoutLock.cfg fail PruneKeepsInUse
+mutants/SnapshotForkLifecycle_ReadCutBeforeLock.cfg fail PruneUsesLockedTurnList
 faults/SnapshotForkLifecycle_SaveWithoutDeleteEpoch.cfg fail ProposalSaveDeleteWins
 faults/SnapshotForkLifecycle_VerifyWithoutArtifactCheck.cfg fail ProposalCommittedComplete
 faults/WorkerLifecycle_NoDemandPin.cfg fail DemandPinProtectsSelection

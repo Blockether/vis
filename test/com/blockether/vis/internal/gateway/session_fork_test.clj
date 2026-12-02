@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.loop :as lp]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.python.env :as python-env]
+            [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]
             [com.blockether.vis.internal.gateway.event-check :as event-check]
             [com.blockether.vis.test-temp :as test-temp]
@@ -489,6 +490,39 @@
                                  [(paths/sandbox-defs-file sid) (paths/sandbox-spill-dir sid)
                                   (paths/sandbox-turns-dir sid)])))
              (finally (ps/db-close! store))))))
+
+(defdescribe sweep-during-turn-admission-test
+  (it "refuses a fork at a checkpoint that falls out of the window while the sweep waits"
+      (let [dir (temp-dir "vis-sweep-turn-admission")
+            store (ps/db-open! (str dir "/db"))
+            started (promise)]
+        (try
+          (with-redefs [lp/db-info (constantly store)
+                        paths/sandbox-defs-dir (constantly (str dir "/sandbox"))
+                        python-env/turn-states-kept 1]
+            (let [{:keys [sid turn-ids]} (seeded-session! store ["one" "two"])
+                  lock (checkpoint/defs-lock sid)]
+              (turn-states! sid turn-ids)
+              (let [sweep (checkpoint/with-defs-lock sid
+                            (let [job (future
+                                        (deliver started (Thread/currentThread))
+                                        (state/sweep-turn-states!))
+                                  thread (deref started 5000 nil)]
+                              (expect (some? thread))
+                              (loop [n 500]
+                                (when (and (pos? n) (not (.hasQueuedThread lock thread)))
+                                  (Thread/sleep 10)
+                                  (recur (dec n))))
+                              (expect (.hasQueuedThread lock thread))
+                              (ps/db-store-session-turn!
+                                store {:parent-session-id sid :user-request "three" :status :running})
+                              job))]
+                (expect (not= ::timeout (deref sweep 5000 ::timeout))))
+              (expect (= :checkpoint-pruned
+                         (try (state/fork-session! sid (first turn-ids))
+                              (catch clojure.lang.ExceptionInfo ex
+                                (-> ex ex-cause ex-data :snapshot-error)))))))
+          (finally (ps/db-close! store))))))
 
 (defdescribe fork-snapshot-publication-test
   (it "rolls back the workspace and fork when the before-commit callback fails"

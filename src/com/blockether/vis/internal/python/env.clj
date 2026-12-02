@@ -2647,10 +2647,10 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   [sid turn-ids kept]
   (when sid
     (try
-      (let [ids (mapv str (turn-ids))]
-        (checkpoint/with-snapshot-lock sid
-          (let [catalog (checkpoint/read-catalog sid)
-                refs (get catalog "turns")
+      (checkpoint/with-snapshot-lock sid
+        (let [ids (mapv str (turn-ids))
+              catalog (checkpoint/read-catalog sid)
+              refs (get catalog "turns")
               dir (io/file (paths/sandbox-turns-dir (str sid)))
               split (max 0 (- (count ids) (long kept)))
               window (subvec ids split)
@@ -2680,7 +2680,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
             (checkpoint/collect-revisions! sid catalog))
           (run! checkpoint/delete-tree! old-files)
           (when (and (.isDirectory dir) (zero? (alength (.list dir)))) (.delete dir))
-            (+ (count drop-ids) (count old-files)))))
+          (+ (count drop-ids) (count old-files))))
       (catch Exception _
         (tel/log! {:level :warn :id ::prune-turn-states-failed :data {:session-id (str sid)}})
         nil))))

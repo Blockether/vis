@@ -158,7 +158,8 @@ ForkCommitIf(ready) ==
   /\ UNCHANGED <<disk, save, restore, badFork, badPrune, forkImage, forkLost>>
 ForkCommit == ForkCommitIf(fork.phase = "ready")
 
-\* Read the turn list and prune under the file lock; keep the window plus the last
+\* Read the turn list after taking the file lock. SnapshotForkLifecycle_PruneWait
+\* checks turn admission before and after that read. Keep the window plus the last
 \* checkpoint before it. Zero retention removes turn states only (python/env.clj:2645-2686,
 \* gateway/state.clj:10980-11021,11204-11217, loop/python_exec.clj:998-1007).
 Prune(s, keep) ==

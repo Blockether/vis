@@ -1,6 +1,6 @@
 # Snapshot and fork lifecycle
 
-Both baseline configurations pass. The separate proposal checks a host
+Both baseline configurations and the prune-wait profile pass. The separate proposal checks a host
 catalog protocol; it does not approve an implementation.
 
 ## Code map
@@ -14,7 +14,7 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 | `ForkSelect`, `ForkCopySpill`, `ForkCopyDefs` | `python/env.clj:2750-2789`. Hold both snapshot locks in session ID order. Reject a tombstoned source or target. Reject a pruned ID after the last usable checkpoint in the requested prefix. A whole fork can use live state only with no turn snapshots or prune history. Publish one target catalog. |
 | `FenceDelete`, `Dispose`, `Clean` | `gateway/state.clj:11148-11172` fences after DB deletion and before scheduling teardown. `python/env.clj:2583-2593`; `session/checkpoint.clj:186-192` keep the tombstone while removing the files. The model assumes the initial fence write succeeds. |
 | `RestoreDefs` | `session/checkpoint.clj:287-293`; `python/env.clj:2885-2904`. Read and materialize one selected revision; replay uses those bytes after unlock. |
-| `Prune` | `gateway/state.clj:10980-11021`; `python/env.clj:2645-2686`. Serialize with snapshot work and retain pruned IDs in the catalog. The bounded check protects the copy set under the source lock. |
+| `Prune`, `LockPrune` | `gateway/state.clj:10980-11021`; `loop/python_exec.clj:998-1007`; `python/env.clj:2645-2686`. Read the turn list after taking the snapshot lock. Keep the retention window and the last checkpoint before it. Record pruned IDs in the catalog under the same lock. |
 
 A pending DB row is not an open session. A staged artifact is not a selected
 revision. The stress profile permits independently scheduled catalog cleanup.
@@ -30,6 +30,12 @@ requested IDs (`python/env.clj:2756-2769`); the fallback check requires the
 entire history to be empty (`:2775-2781`). `IgnorePruneHistory` changes only
 the second check.
 
+The prune-wait profile lets SQLite admit one more turn before or after pruning
+reads the list under the lock. The new turn has no checkpoint yet. The
+`ReadCutBeforeLock` mutant reads before the wait and can keep a checkpoint that
+should be pruned. A fork at that turn would succeed instead of reporting
+`checkpoint-pruned`.
+
 ## Bounds and results
 
 The small profile uses two sessions, three turn slots and no injected copy
@@ -42,6 +48,7 @@ fork independence and prune exclusion, not general progress.
 |---|---|---:|
 | `SnapshotForkLifecycle.cfg` | PASS, exhaustive | 16,435 |
 | `SnapshotForkLifecycle.adversarial.cfg` | PASS, exhaustive | 1,947,380 |
+| `SnapshotForkLifecycle_PruneWait.cfg` | PASS, exhaustive | 10 |
 
 | Mutant | Expected invariant failure |
 |---|---|
@@ -51,6 +58,7 @@ fork independence and prune exclusion, not general progress.
 | `IgnorePruneHistory` | `NoFallbackAfterPrune` |
 | `IgnorePrunedGap` | `NoPrunedGapCopy` |
 | `PruneWithoutLock` | `PruneKeepsInUse` |
+| `ReadCutBeforeLock` | `PruneUsesLockedTurnList` |
 | `SaveWithoutTombstoneCheck` | `NoTombstonedSave` |
 
 The cases below are in `faults/`.
