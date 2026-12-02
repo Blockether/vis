@@ -7264,6 +7264,9 @@
                   :turn-terminal
                   (state/dispatch [:sync-turn-terminal tab-id chunk])
 
+                  :turn-attachment-words
+                  (state/dispatch [:refresh-turn-attachment-words session-id chunk])
+
                   :title-sync
                   ;; Title generated/renamed in a SIBLING process (another
                   ;; TUI / web / the serve daemon) — the in-process value

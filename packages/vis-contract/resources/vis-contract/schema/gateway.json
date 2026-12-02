@@ -12971,6 +12971,10 @@
           "x-vis-payload": "task_event_payload"
         },
         {
+          "const": "turn.attachment_updated",
+          "x-vis-payload": "turn_attachment_updated_payload"
+        },
+        {
           "const": "turn.cancelled",
           "x-vis-turn-terminal": true,
           "x-vis-payload": "turn_terminal_payload"
@@ -19456,6 +19460,33 @@
         "request",
         "deliver"
       ]
+    },
+    "turn_attachment_updated_payload": {
+      "type": "object",
+      "description": "A stored turn attachment has new recording data. Read the attachment metadata again. This event can follow the end of the turn.",
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attachment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "change": {
+          "enum": ["measures", "words"]
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["turn_id", "attachment_id", "change"]
     },
     "turn_started_payload": {
       "type": "object",

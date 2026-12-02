@@ -1441,9 +1441,12 @@
                            (->> (str/split-lines text)
                                 (remove str/blank?)
                                 (keep wire/parse-json)
-                                (remove #(= (gateway-contract/journal-producer %) (producer-id)))))]
+                                (remove #(= (gateway-contract/journal-producer %) (producer-id)))))
+                 ;; A late attachment update can be the only line, or name an older turn.
+                 ;; It is not evidence that its producer is running a turn.
+                 turn-events (remove #(= "turn.attachment_updated" (get % "type")) foreign)]
 
-             (when (and (not terminal?) (seq foreign) (not (mirrored?))
+             (when (and (not terminal?) (seq turn-events) (not (mirrored?))
                         (= generation (file-generation f)))
                ;; Claim the COMPLETE lines we just read, pinned to their
                ;; generation, so neither the tailer nor a later hydrate
@@ -1452,8 +1455,8 @@
                ;; The turn this journal is about. `turn.started` is its first line,
                ;; but read the LAST foreign event when it isn't there, so ONE anchor
                ;; answers both "whose pid?" and "which turn_id?".
-               (let [anchor (or (some #(when (= "turn.started" (get % "type")) %) foreign)
-                                (last foreign))]
+               (let [anchor (or (some #(when (= "turn.started" (get % "type")) %) turn-events)
+                                (last turn-events))]
                  (if (producer-alive? (gateway-contract/journal-pid anchor))
                    ;; Live sibling: mirror its in-flight turn into the registry.
                    (when-let [f' @deliver-fn]

@@ -1645,6 +1645,24 @@ describe('GatewayClient turn cancellation', () => {
     expect(rows[0]?.transcription).toBe('ready words');
   });
 
+  it('does not reuse a metadata read that started before the attachment update', async () => {
+    const row = { id: 'a1', filename: 'talk.m4a', media_type: 'audio/mp4' };
+    let release!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }))
+      .mockResolvedValueOnce(Response.json({ attachments: [{ ...row, duration: 12 }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+
+    const poll = client.fetchTurnAttachments('session-1', 'turn-1', undefined, true);
+    const event = client.fetchTurnAttachments('session-1', 'turn-1', undefined, true, true);
+    release(Response.json({ attachments: [row] }));
+    expect(await poll).toEqual([row]);
+    expect(await event).toEqual([{ ...row, duration: 12 }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('does not reuse the original recording bytes after the stored format and size change', async () => {
     const row = { id: 'a1', filename: 'talk.wav', media_type: 'audio/mp4', size: 32, duration: 12, peaks: [0, 100] };
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ attachments: [row] }))

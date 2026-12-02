@@ -1013,6 +1013,11 @@
     (it "turn.queued.drained (gateway auto-start) projects to :delete"
         (expect (= {:phase :queue-sync :op :delete :turn-id "q1"}
                    (g->c {"type" "turn.queued.drained" "turn_id" "q1"}))))
+    (it "refreshes recording words, not measures the terminal does not show"
+        (let [frame {"type" "turn.attachment_updated" "turn_id" "t1" "attachment_id" "a1" "seq" 7}]
+          (expect (= {:phase :turn-attachment-words :turn-id "t1" :seq 7}
+                     (g->c (assoc frame "change" "words"))))
+          (expect (nil? (g->c (assoc frame "change" "measures"))))))
     (it "turn.started projects its submit correlation id with the canonical run-start clock"
         (expect (= {:phase :turn-start
                     :turn-id "t1"

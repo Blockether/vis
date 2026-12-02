@@ -1478,9 +1478,11 @@
   "The full attachments (`filename`/`media_type`/`base64`) of ONE turn. A queued row
    mirrored from another channel holds no bytes; while it is queued the gateway is
    their only source."
-  [sid tid]
-  (vec (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid) "/attachments"))
-            "attachments")))
+  ([sid tid] (turn-attachments sid tid false))
+  ([sid tid metadata-only?]
+   (vec (get (send-json! "GET" (str "/v1/sessions/" (enc sid) "/turns/" (enc tid) "/attachments"
+                                   (when metadata-only? "?transcription_only=true")))
+             "attachments"))))
 
 (defn cancel-turn!
   [sid tid]

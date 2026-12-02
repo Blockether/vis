@@ -1,7 +1,10 @@
 (ns com.blockether.vis.internal.loop-recording-test
   "Recording upload, prompt, durable transcript and resumed-context regression coverage."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
+            [com.blockether.vis.internal.attachment.compactor :as compactor]
             [com.blockether.vis.internal.attachment.audio-transcribe :as at]
             [com.blockether.vis.internal.attachment.codec :as codec]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
@@ -357,6 +360,49 @@
                 (expect (= 200 (:status old)))
                 (expect (= "image" (slurp (:body old)))))))
           (finally (swap! registry dissoc (str sid)))))))
+
+(defdescribe
+  recording-update-event-test
+  (it "publishes each new field after it can be read on a completed turn"
+      (let [db (h/store)
+            sid (h/store-session! db {:channel :api})
+            staged (assoc recording :base64 (apply str (repeat codec/min-bytes "AAAA")))
+            tid (str (persistence/db-store-session-turn!
+                       db {:parent-session-id sid :user-request "Listen" :attachments [staged]}))
+            aid (:id (first (persistence/db-list-turn-attachments db tid)))
+            frames (atom [])
+            tap (Object.)
+            request {:path-params {:sid (str sid) :tid tid}
+                     :query-params {"id" aid "transcription_only" "true"}}]
+        (persistence/db-update-session-turn!
+          db tid {:status :done :content [{:id "answer" :type "prose" :markdown "Done"}]})
+        (state/add-event-tap!
+          tap
+          (fn [id event]
+            (when (and (= (str sid) (str id)) (= "turn.attachment_updated" (get event "type")))
+              (swap! frames conj [event (get-in (wire/parse-json
+                                                  (:body (#'turns-api/turn-attachments-handler request)))
+                                                ["attachments" 0])]))))
+        (try
+          (with-redefs [lp/db-info (constantly db)
+                        at/request-attachments! (fn [rows & _] rows)
+                        at/transcribe-attachments (fn [rows] (mapv #(assoc % :transcription "New words") rows))
+                        audio-compact/take-prepared (constantly [true {:duration 2.5 :peaks [0 50 100]}])]
+            (compactor/drain! db)
+            (deref (#'turn/store-transcripts! db tid [staged]) 5000 ::timeout)
+            (persistence/db-set-turn-attachment-transcription! db tid 0 "New words" nil)
+            (expect (= ["measures" "words"] (mapv #(get-in % [0 "change"]) @frames)))
+            (expect (= 2.5 (get-in @frames [0 1 "duration"])))
+            (expect (= [0 50 100] (get-in @frames [0 1 "peaks"])))
+            (expect (= "New words" (get-in @frames [1 1 "transcription"])))
+            (doseq [[frame row] @frames]
+              (expect (= aid (get frame "attachment_id") (get row "id")))
+              (expect (= tid (get frame "turn_id")))
+              (expect (= (str sid) (get frame "session_id")))
+              (expect (document/valid-json? "gateway" "session_event" frame))
+              (expect (document/valid-json? "gateway" "turn_attachment_updated_payload"
+                                            (dissoc frame "schema" "seq" "ts" "session_id" "type")))))
+          (finally (state/remove-event-tap! tap))))))
 
 (defdescribe
   recording-stream-test

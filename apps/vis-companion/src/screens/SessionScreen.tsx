@@ -283,6 +283,23 @@ function recordingAwaitsGateway(row: TranscriptAttachment): boolean {
   return recordingAwaitsWords(row) || (!!row.media_type?.startsWith('audio/') && row.duration == null);
 }
 
+/** Keep data a transcript read found that an earlier metadata read did not. */
+function recordingRows(
+  read: TranscriptAttachment[] | undefined,
+  stored: TranscriptAttachment[] | undefined,
+): TranscriptAttachment[] | undefined {
+  if (!read?.length || !stored?.length) return read ?? stored;
+  return read.map((row) => {
+    const current = row.id && stored.find((item) => item.id === row.id);
+    if (!current) return row;
+    const measured = current.duration != null && row.duration == null;
+    const words = !!current.transcription && !row.transcription;
+    if (!measured && !words) return row;
+    const { transcription, transcription_segments, transcription_status } = words ? current : row;
+    return { ...(measured ? current : row), transcription, transcription_segments, transcription_status };
+  });
+}
+
 /** Whether the running turn reads its rows again after read number `reads`. */
 function runningRecordingsPending(rows: TranscriptAttachment[], reads: number): boolean {
   return rows.some(recordingAwaitsWords) || (reads < RECORDING_READS && rows.some(recordingAwaitsGateway));
@@ -292,7 +309,7 @@ function runningRecordingsPending(rows: TranscriptAttachment[], reads: number): 
 // not: a terminal must stop the spinner/settle immediately and a new start must
 // replace any cached bubble without being painted as the previous turn.
 function forcesRunningTurnFlushDuringRotation(event: SseEvent): boolean {
-  return TERMINAL_EVENTS.has(event.type) || event.type === 'turn.started';
+  return TERMINAL_EVENTS.has(event.type) || event.type === 'turn.started' || event.type === 'turn.attachment_updated';
 }
 
 // How often the jump button counts the messages below the reader while it shows. The
@@ -1019,6 +1036,12 @@ export function SessionScreen({
   const isArchived = session !== null && sessionIsArchived(session);
   const [isUnarchiving, setUnarchiving] = useState(false);
   const [turns, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
+  // Attachment reads can finish after the transcript read started. Keep their rows
+  // separate so an older transcript or the running-to-settled swap cannot undo them.
+  const [attachmentRows, setAttachmentRows] = useState<ReadonlyMap<string, TranscriptAttachment[]>>(() => new Map());
+  const rememberAttachmentRows = useCallback((tid: string, rows: TranscriptAttachment[]) => {
+    if (rows.length) setAttachmentRows((held) => new Map(held).set(tid, rows));
+  }, []);
   // Whether the turns on screen were confirmed against the gateway during THIS
   // visit. Cached rows paint the first frame, but a cached 'running' row is a
   // placeholder with no outcome: rendered before confirmation it spins and
@@ -1719,6 +1742,7 @@ export function SessionScreen({
     recordingRef.current = null;
     pendingVoiceRef.current = null;
     setTurns(cachedTranscript ?? []);
+    setAttachmentRows(new Map());
     setTurnsFresh(false);
     setEarlierRemaining(client.transcriptWindow(sid).offset);
     setLoadingEarlier(false);
@@ -3307,6 +3331,7 @@ export function SessionScreen({
 
   useEffect(() => {
     let disposed = false;
+    const attachmentReads = new AbortController();
     async function settle(event: SseEvent) {
       if (disposed) return;
       const type = event.type;
@@ -3636,6 +3661,16 @@ export function SessionScreen({
         }
       }
       if (lifecycle?.type === 'turn.started') setRunning(true);
+
+      const changedTurns = new Set(
+        batch.filter((event) => event.type === 'turn.attachment_updated').map((event) => eventString(event, 'turn_id')),
+      );
+      for (const tid of changedTurns) {
+        if (!tid) continue;
+        void client.fetchTurnAttachments(sid, tid, attachmentReads.signal, true, true)
+          .then((rows) => { if (!disposed) rememberAttachmentRows(tid, rows); })
+          .catch(() => undefined);
+      }
     };
 
     flushRunningTurnEventsBeforeRotationRestoreRef.current = flushEvents;
@@ -3785,6 +3820,7 @@ export function SessionScreen({
 
     return () => {
       disposed = true;
+      attachmentReads.abort();
       if (flushRunningTurnEventsBeforeRotationRestoreRef.current === flushEvents) {
         flushRunningTurnEventsBeforeRotationRestoreRef.current = null;
       }
@@ -3807,6 +3843,7 @@ export function SessionScreen({
     noteQueueOrder,
     restoreCancelledQueued,
     handOverSettledRow,
+    rememberAttachmentRows,
   ]);
 
   // Drop the veil once the transcript underneath it HOLDS STILL. Whoever asks
@@ -5396,9 +5433,11 @@ export function SessionScreen({
     () =>
       turns.map((turn) => {
         const streamed = cancelledTurnSnapshots.get(turn.turn_id);
-        return streamed ? cancelledTurnWithStreamedOutput(turn, streamed) : turn;
+        const projected = streamed ? cancelledTurnWithStreamedOutput(turn, streamed) : turn;
+        const rows = recordingRows(attachmentRows.get(turn.turn_id), projected.attachments);
+        return rows !== projected.attachments ? { ...projected, attachments: rows } : projected;
       }),
-    [turns, cancelledTurnSnapshots],
+    [turns, cancelledTurnSnapshots, attachmentRows],
   );
   const paintableTurns = useMemo(
     () =>
@@ -5633,11 +5672,7 @@ export function SessionScreen({
   // The sender's own copy of a recording has its bytes but not the local transcript
   // the gateway started at upload. Revalidate while that transcript is pending; the
   // player below keeps its DOM identity while only the words underneath catch up.
-  const [fetchedRunningTurnAttachments, setFetchedRunningTurnAttachments] = useState<{
-    id: string;
-    rows: TranscriptAttachment[];
-  } | null>(null);
-  const runningTurnAttachments = runningTurn?.attachments;
+  const runningTurnAttachments = runningTurnId ? (attachmentRows.get(runningTurnId) ?? runningTurn?.attachments) : undefined;
   const runningTurnNeedsAttachmentRefresh =
     !runningTurnAttachments?.length ||
     runningTurnAttachments.some(recordingAwaitsGateway);
@@ -5650,7 +5685,7 @@ export function SessionScreen({
     let reads = 0;
     const applyRows = (rows: TranscriptAttachment[]) => {
       if (cancelled || !rows.length) return;
-      setFetchedRunningTurnAttachments({ id: runningTurnId, rows });
+      rememberAttachmentRows(runningTurnId, rows);
       reads += 1;
       if (runningRecordingsPending(rows, reads)) timer = window.setTimeout(refresh, 1000);
     };
@@ -5667,15 +5702,12 @@ export function SessionScreen({
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh]);
+  }, [client, sid, runningTurnId, runningTurnNeedsAttachmentRefresh, rememberAttachmentRows]);
 
   // A recording can finish after its turn, or while this screen is closed. Recover
   // its words on reopening too; a terminal model response is not an ASR terminal.
-  const pendingRecordingTurns = turns
-    .filter(
-      (turn) =>
-        turn.turn_id !== runningTurnId && turn.attachments?.some(recordingAwaitsGateway),
-    )
+  const pendingRecordingTurns = preservedTurns
+    .filter((turn) => turn.turn_id !== runningTurnId && turn.attachments?.some(recordingAwaitsGateway))
     .map((turn) => turn.turn_id)
     .join('|');
   useEffect(() => {
@@ -5683,9 +5715,8 @@ export function SessionScreen({
     const controller = new AbortController();
     let timer: number | undefined;
     let remaining = pendingRecordingTurns.split('|');
-    // No event says a transcription finished, so this reads. It backs off, stops
-    // after `RECORDING_READS` and waits while the app is hidden: the 1 s loop
-    // ran forever for a turn that was deleted or whose worker died.
+    // Older gateways do not send `turn.attachment_updated`. Back off and stop
+    // after `RECORDING_READS`, or when the app is hidden.
     let attempt = 0;
     let reading = false;
     // A transcript row can be without bytes. It must not replace a copy that has them.
@@ -5719,15 +5750,9 @@ export function SessionScreen({
       );
       reading = false;
       if (controller.signal.aborted) return;
-      const byId = new Map(
-        updates.flatMap(([id, rows]) => (rows?.length ? [[id, rows] as const] : [])),
-      );
-      setTurns((current) =>
-        current.map((turn) => {
-          const rows = byId.get(turn.turn_id);
-          return rows ? { ...turn, attachments: rows } : turn;
-        }),
-      );
+      for (const [id, rows] of updates) {
+        if (rows) rememberAttachmentRows(id, rows);
+      }
       remaining = updates
         .filter(
           ([, rows]) => rows === null || rows.some(recordingAwaitsGateway),
@@ -5749,7 +5774,7 @@ export function SessionScreen({
       stopWake();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [client, sid, pendingRecordingTurns]);
+  }, [client, sid, pendingRecordingTurns, rememberAttachmentRows]);
 
   // The turn a fork is being cut through, so its own verb can say so while the
   // gateway copies the conversation. The fork is a session of its own; the app
@@ -5835,9 +5860,7 @@ export function SessionScreen({
     // A screenshot just sent lives only in this device's memory until the turn
     // is persisted: the live rail and the queue tray ship no attachment bytes.
     const liveAttachments =
-      (fetchedRunningTurnAttachments && fetchedRunningTurnAttachments.id === runningTurnId
-        ? fetchedRunningTurnAttachments.rows
-        : undefined) ??
+      (runningTurnId ? attachmentRows.get(runningTurnId) : undefined) ??
       runningTurn.attachments ??
       client.cachedSentAttachments(sid, runningTurn.id);
     // A restored turn lands still, like the transcript it joins. Only a turn that starts
@@ -5898,7 +5921,7 @@ export function SessionScreen({
     client,
     sid,
     connected,
-    fetchedRunningTurnAttachments,
+    attachmentRows,
     workspaceRoots,
     watching,
     traceViews,
@@ -5908,7 +5931,7 @@ export function SessionScreen({
   const settlingRow = useMemo(() => {
     if (!settlingShown || !settlingTurn?.id) return null;
     const attachments =
-      (fetchedRunningTurnAttachments?.id === settlingTurn.id ? fetchedRunningTurnAttachments.rows : undefined) ??
+      attachmentRows.get(settlingTurn.id) ??
       settlingTurn.attachments ??
       client.cachedSentAttachments(sid, settlingTurn.id);
     return (
@@ -5947,7 +5970,7 @@ export function SessionScreen({
     teamFor,
     settlingShown,
     settlingTurn,
-    fetchedRunningTurnAttachments,
+    attachmentRows,
     turns.length,
     client,
     sid,

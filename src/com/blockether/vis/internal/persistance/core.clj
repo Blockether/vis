@@ -507,6 +507,17 @@
   (fn [db-info & args]
     (apply (backend-op op) db-info args)))
 
+(defonce ^:private turn-attachment-update-listener (atom nil))
+
+(defn set-turn-attachment-update-listener!
+  "Set the listener for new data on stored turn attachments. It runs after the write commits."
+  [listener]
+  (reset! turn-attachment-update-listener listener))
+
+(defn- notify-turn-attachment-update! [address change]
+  (when-let [listener (and address @turn-attachment-update-listener)]
+    (listener address change)))
+
 (def ^:private store-ops
   "Every `Store` op forwarded to the backend, with the facade's own checks and
    bounds applied first, so every backend gets them for free."
@@ -514,6 +525,11 @@
     :db-store-iteration! (fn [db-info opts]
                            (check-iteration-opts! opts)
                            ((backend-op :db-store-iteration!) db-info opts))
+    :db-set-turn-attachment-transcription!
+    (fn [db-info tid position words segments]
+      (let [result ((backend-op :db-set-turn-attachment-transcription!) db-info tid position words segments)]
+        (notify-turn-attachment-update! (:changed result) :words)
+        (some? result)))
     :db-update-session-turn!
     (fn [db-info session-turn-id opts]
       ((backend-op :db-update-session-turn!) db-info session-turn-id (bound-turn-outcome opts)))))
@@ -540,7 +556,12 @@
 
 (def ^:private attachment-ops
   "Every `AttachmentStore` op forwarded to the backend."
-  (into {} (map (juxt identity forward)) (keys (:sigs AttachmentStore))))
+  (assoc (into {} (map (juxt identity forward)) (keys (:sigs AttachmentStore)))
+    :db-set-attachment-audio!
+    (fn [db-info id audio]
+      (notify-turn-attachment-update! ((backend-op :db-set-attachment-audio!) db-info id audio)
+                                      :measures)
+      nil)))
 
 (def ^:private session-read-ops
   "Every `SessionReadStore` op forwarded to the backend."

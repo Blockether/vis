@@ -34,6 +34,29 @@
                      :flushed))))
 
 (defdescribe
+  recording-update-test
+  (it "updates only the user message of the named turn"
+      (let [user (assoc (chat/user-message "Listen") :session-turn-id "t1"
+                        :recordings [{:path "original.wav"}])
+            other (assoc user :session-turn-id "t2")
+            assistant (assoc user :role :assistant)
+            rows [{"id" "a1" "source" "user" "filename" "memo.wav" "media_type" "audio/wav"
+                   "transcription" "New words."}]]
+        (reset! state/app-db {:session {:id "s1"} :active-tab-id "s1" :render-version 0
+                              :messages [user assistant other]})
+        (dotimes [_ 2]
+          (state/dispatch [:apply-turn-attachment-words "s1" "t1" 7 rows]))
+        (state/dispatch [:apply-turn-attachment-words "s1" "t1" 6
+                         [(assoc (first rows) "transcription" "Old words.")]])
+        (let [[updated unchanged-assistant unchanged-other] (:messages @state/app-db)]
+          (expect (str/includes? (:text updated) "New words."))
+          (expect (= 1 (count (re-seq #"New words\." (:text updated)))))
+          (expect (= (get-in user [:content 0 "id"]) (get-in updated [:content 0 "id"])))
+          (expect (= (:recordings user) (:recordings updated)))
+          (expect (= assistant unchanged-assistant))
+          (expect (= other unchanged-other))))))
+
+(defdescribe
   turn-request-options-test
   (it "lets the gateway snapshot settings instead of submitting a stale client projection"
       (let [enqueue

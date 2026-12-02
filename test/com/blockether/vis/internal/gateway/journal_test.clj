@@ -128,6 +128,16 @@
                                (expect (= "turn.failed" (get ev "type")))
                                (expect (= "interrupted" (get ev "status")))
                                (expect (= "T-orphan" (get ev "turn_id"))))))))
+  (it "does not reap a completed turn from a late attachment update alone"
+      (with-temp-journal
+        (fn [capture write!]
+          (let [sid "sid-late-attachment"
+                update (assoc (delta (str (random-uuid)) dead-pid "T-settled")
+                         :type "turn.attachment_updated" :session_id sid
+                         :attachment_id "A1" :change "words")]
+            (write! sid [update])
+            (journal/hydrate! sid)
+            (expect (empty? @capture))))))
   (it "treats a cancelled turn as terminal, not an orphan to fail again"
       (with-temp-journal
         (fn [capture write!]

@@ -1340,6 +1340,18 @@
          (run-event-taps! sid event)
          (when (or (not require-journal?) confirmed?) event))))))
 
+(defn- publish-turn-attachment-update!
+  "Tell subscribers to read the new metadata, also when the turn already ended."
+  [{:keys [session-id turn-id attachment-id]} change]
+  (try (append-event! (str session-id)
+                      "turn.attachment_updated"
+                      {:turn-id (str turn-id) :attachment-id (str attachment-id) :change (name change)})
+       (catch Exception e
+         (tel/log! {:level :warn :id ::turn-attachment-update-failed :error e}))))
+
+(defonce ^:private attachment-update-listener
+  (persistance/set-turn-attachment-update-listener! #'publish-turn-attachment-update!))
+
 (defn ingest-mirrored-event!
   "Deliver a FOREIGN gateway event (produced in another process, arriving via
    the cross-process bus, already in the canonical string-keyed wire shape)

@@ -1772,6 +1772,9 @@ export interface RecordingTranscription {
 
 export interface SseEvent {
   event_type?: string;
+  /** `turn.attachment_updated` only: the row and its new data. */
+  attachment_id?: string;
+  change?: 'measures' | 'words';
   reason?: string;
   /** `turn.queued.moved` only: queued turn IDs in their new order. */
   queue?: string[];

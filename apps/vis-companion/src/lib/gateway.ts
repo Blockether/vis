@@ -4352,19 +4352,27 @@ export class GatewayClient {
    * A refresh reads descriptors and transcription without downloading bytes.
    * It keeps any inline bytes this device already has. Editing asks for bytes.
    * Requests of the same kind share a read, but an empty result is not cached.
+   * An event-triggered read waits for a pending read and asks again: the earlier
+   * read could have missed the write that caused the event.
    */
   async fetchTurnAttachments(
     sid: string,
     tid: string | undefined,
     signal?: AbortSignal,
     metadataOnly = false,
+    afterPending = false,
   ): Promise<TranscriptAttachment[]> {
     if (!tid) return [];
     const cached = this.cachedSentAttachments(sid, tid);
     if (!metadataOnly && cached?.length && cached.every((row) => !!row.base64)) return cached;
     const key = `${sid}\u0000${tid}\u0000${metadataOnly}`;
     const inflight = this.attachmentFetches.get(key);
-    if (inflight) return inflight;
+    if (inflight) {
+      if (!afterPending) return inflight;
+      await inflight.catch(() => undefined);
+      signal?.throwIfAborted();
+      return this.fetchTurnAttachments(sid, tid, signal, metadataOnly, true);
+    }
     const pending = (async () => {
       const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments`;
       const read = async (url: string) =>

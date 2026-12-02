@@ -3100,6 +3100,7 @@ SessionEventType: TypeAlias = Literal[
     "task.ended",
     "task.started",
     "task.updated",
+    "turn.attachment_updated",
     "turn.cancelled",
     "turn.completed",
     "turn.failed",
@@ -4952,6 +4953,17 @@ class TaskUpdatedData(TypedDict):
     ts: int
 
 
+class TurnAttachmentUpdatedData(TypedDict):
+    """The `data` of an event of type `turn.attachment_updated`."""
+
+    attachment_id: str
+    change: Literal["measures", "words"]
+    position: NotRequired[int]
+    created_at: NotRequired[int]
+    schema: int
+    ts: int
+
+
 class TurnCancelledData(TypedDict):
     """The `data` of an event of type `turn.cancelled`."""
 
@@ -5754,6 +5766,14 @@ if TYPE_CHECKING:
         seq: int
         data: TaskUpdatedData
 
+    class TurnAttachmentUpdatedEvent(Event):
+        """An event of type `turn.attachment_updated`."""
+
+        type: Literal["turn.attachment_updated"]
+        seq: int
+        turn_id: str
+        data: TurnAttachmentUpdatedData
+
     class TurnCancelledEvent(Event):
         """An event of type `turn.cancelled`."""
 
@@ -5944,6 +5964,7 @@ if TYPE_CHECKING:
         | TaskEndedEvent
         | TaskStartedEvent
         | TaskUpdatedEvent
+        | TurnAttachmentUpdatedEvent
         | TurnCancelledEvent
         | TurnCompletedEvent
         | TurnFailedEvent

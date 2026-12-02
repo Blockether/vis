@@ -5676,6 +5676,19 @@
                                      (attachment-live-view-cols att)
                                      payload)]}))))))
 
+(defn- turn-attachment-address
+  "The session, turn and attachment IDs of a stored user attachment."
+  [db id]
+  (when-let [{:keys [session_id turn_id attachment_id]}
+             (query-one! db
+                         {:select [[:s.session_soul_id :session_id] [:t.id :turn_id] [:a.id :attachment_id]]
+                          :from [[:session_attachment :a]]
+                          :join [[:session_turn_soul :t] [:= :a.session_turn_soul_id :t.id]
+                                 [:session_state :s] [:= :t.session_state_id :s.id]]
+                          :where [:and [:= :a.id id] [:= :a.session_turn_iteration_id nil]
+                                  [:= :a.queued_turn_id nil]]})]
+    {:session-id session_id :turn-id turn_id :attachment-id attachment_id}))
+
 (defn db-set-turn-attachment-transcription!
   "Write the words a recording turned out to hold onto the row that already holds
    the recording, addressed by `(turn soul, position)` on the user rail
@@ -5697,47 +5710,47 @@
    `segments` is the same words cut into the timed lines a player follows, written
    beside them; a run that produced no times leaves the column as it was.
 
-   Returns true when the inbound row exists and has the requested words."
+   Returns a map when the row exists and has the requested words. Its `:changed`
+   address is present only if the write changed the words or segments."
   [db-info session-turn-soul-id position transcription segments]
-  (boolean
-    (when (and (ds db-info) session-turn-soul-id position (not (str/blank? (str transcription))))
-      (sqlite-write-tx!
-        db-info
-        (fn [tx-info]
-          (let [where
-                [:and [:= :session_turn_soul_id (->ref session-turn-soul-id)]
-                 [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil]
-                 [:= :position position]]
+  (when (and (ds db-info) session-turn-soul-id position (not (str/blank? (str transcription))))
+    (sqlite-write-tx!
+      db-info
+      (fn [tx-info]
+        (let [where
+              [:and [:= :session_turn_soul_id (->ref session-turn-soul-id)]
+               [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil] [:= :position position]]
 
-                segments-json
-                (->segments-json segments)
+              segments-json
+              (->segments-json segments)
 
-                row
-                (query-one! tx-info
-                            {:select [:transcription :transcription_segments]
-                             :from :session_attachment
-                             :where where})]
+              row
+              (query-one! tx-info
+                          {:select [:id :transcription :transcription_segments]
+                           :from :session_attachment
+                           :where where})]
 
-            (when row
-              (when (or (not= (str transcription) (:transcription row))
-                        (and segments-json (not= segments-json (:transcription_segments row))))
-                (execute! tx-info
-                          {:update :session_attachment
-                           :set (cond-> {:transcription (str transcription)}
-                                  segments-json
-                                  (assoc :transcription_segments segments-json))
-                           :where where})
-                ;; A prefix captured before these words existed cannot replay them.
-                ;; Rebuild the next request from durable history in every session state.
-                (execute! tx-info
-                          {:update :session_state
-                           :set {:prompt_cache_state nil}
-                           :where [:= :session_soul_id
-                                   {:select [:s.session_soul_id]
-                                    :from [[:session_state :s]]
-                                    :join [[:session_turn_soul :t] [:= :t.session_state_id :s.id]]
-                                    :where [:= :t.id (->ref session-turn-soul-id)]}]}))
-              true)))))))
+          (when row
+            {:changed
+             (when (or (not= (str transcription) (:transcription row))
+                       (and segments-json (not= segments-json (:transcription_segments row))))
+               (execute! tx-info
+                         {:update :session_attachment
+                          :set (cond-> {:transcription (str transcription)}
+                                 segments-json
+                                 (assoc :transcription_segments segments-json))
+                          :where where})
+               ;; A prefix captured before these words existed cannot replay them.
+               ;; Rebuild the next request from durable history in every session state.
+               (execute! tx-info
+                         {:update :session_state
+                          :set {:prompt_cache_state nil}
+                          :where [:= :session_soul_id
+                                  {:select [:s.session_soul_id]
+                                   :from [[:session_state :s]]
+                                   :join [[:session_turn_soul :t] [:= :t.session_state_id :s.id]]
+                                   :where [:= :t.id (->ref session-turn-soul-id)]}]})
+               (turn-attachment-address tx-info (:id row)))}))))))
 
 (defn db-append-iteration-attachment!
   "Append ONE artifact to an EXISTING iteration - a late artifact that the engine
@@ -9573,8 +9586,8 @@
   nil)
 
 (defn db-set-attachment-audio!
-  "Keep the duration in seconds and the loudness bars of the stored recording `id`.
-   An attachment that is gone keeps nothing."
+  "Keep the duration and loudness bars of recording `id`. Return its turn address
+   if it is a user attachment. An attachment that is gone keeps nothing."
   [db id {:keys [duration peaks]}]
   (sqlite-write-tx! db
                     (fn [tx]
@@ -9586,8 +9599,8 @@
                                              :duration (double duration)
                                              :peaks (->json (vec peaks))}]
                                    :on-conflict [:attachment_id]
-                                   :do-update-set [:duration :peaks]}))))
-  nil)
+                                   :do-update-set [:duration :peaks]})
+                        (turn-attachment-address tx id)))))
 
 ;; Backend
 

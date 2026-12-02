@@ -5956,6 +5956,32 @@
       (if workspace-id (update-tab db workspace-id #(stamp-turn-messages % metadata)) db))))
 
 (reg-event-fx
+  :refresh-turn-attachment-words
+  (fn [db [_ sid {:keys [turn-id seq]}]]
+    (let [tab-id (tab-id-for-session db sid)]
+      (when (and tab-id turn-id
+                 (some #(and (= :user (:role %)) (= turn-id (:session-turn-id %)))
+                       (:messages (db-for-tab db tab-id))))
+        {:fx [[:read-turn-attachment-words sid turn-id seq]]}))))
+
+(reg-event-db
+  :apply-turn-attachment-words
+  (fn [db [_ sid tid cursor rows]]
+    (if-let [tab-id (tab-id-for-session db sid)]
+      (update-tab db tab-id
+                  (fn [tab]
+                    (update tab :messages
+                            (fn [messages]
+                              (mapv (fn [message]
+                                      (if (and (= :user (:role message)) (= tid (:session-turn-id message))
+                                               (>= (long (or cursor 0)) (long (:attachment-words-seq message 0))))
+                                        (assoc (chat/refresh-attachment-words message rows)
+                                          :attachment-words-seq (or cursor 0))
+                                        message))
+                                    messages)))))
+      db)))
+
+(reg-event-fx
   :sync-turn-clock
   ;; The gateway's `turn.started` carries the canonical run clock, turn id,
   ;; AND the submitter's idempotency key (`:client-id`). Correlation matters:
@@ -7886,6 +7912,13 @@
 (reg-fx :dispatch
         (fn [event]
           (dispatch event)))
+
+(reg-fx :read-turn-attachment-words
+        (fn [sid tid cursor]
+          (vis/worker-future "tui-recording-words"
+                             #(when-let [rows (try (seq (vis/gateway-turn-attachments sid tid true))
+                                                  (catch Exception _ nil))]
+                                (dispatch [:apply-turn-attachment-words sid tid cursor rows])))))
 
 (reg-fx :settle-turn-terminal-later
         (fn [workspace-id sid terminal]

@@ -682,6 +682,27 @@
                    [(str (get att "filename")) transcript]))))
        vec))
 
+(defn- attachment-words-markdown [transcripts]
+  (str/join "" (map-indexed (fn [i [filename words]]
+                             (attachment-transcript-fence (inc (long i)) filename words))
+                           transcripts)))
+
+(defn refresh-attachment-words
+  "Replace just the attachment transcripts of a user message. Keep its content ID."
+  [message attachments]
+  (let [markdown (attachment-words-markdown (attachment-transcripts attachments))
+        previous (or (:attachment-words message) "")
+        text (str (:text message))]
+    (if (or (str/blank? markdown) (= previous markdown))
+      message
+      (let [base (if (str/ends-with? text previous)
+                   (subs text 0 (- (count text) (count previous)))
+                   text)
+            text (str (str/trimr base) markdown)]
+        (-> message
+            (assoc :text text :attachment-words markdown)
+            (assoc-in [:content 0 "markdown"] text))))))
+
 (defn- attachment-file-chips
   "Visible history labels for USER files with neither a visual nor transcript fence.
 
@@ -744,11 +765,7 @@
                                     (attachment-image-fence (inc (long i)) d))
                                   descs))
            file-chips
-           (str/join ""
-                     (map-indexed
-                       (fn [i [filename transcript]]
-                         (attachment-transcript-fence (inc (long i)) filename transcript))
-                       transcripts))))))
+           (attachment-words-markdown transcripts)))))
 
 (defn user-request-with-staged-attachments
   "Add composer attachments to the optimistic user message before the gateway reply.
@@ -820,6 +837,8 @@
                                          ;; like the live send path scopes them by :client-turn-id.
                                          :session-turn-id (get q "turn_id")
                                          :turn-position (get q "position")
+                                         :attachment-words (attachment-words-markdown
+                                                             (attachment-transcripts (get q "attachments")))
                                          :request-kind (some-> (get q "request_kind")
                                                                keyword)
                                          :council (get q "council"))
@@ -1413,6 +1432,13 @@
         (event-get event :idempotency-key)
         (assoc :client-id (event-get event :idempotency-key)))
 
+      ;; The TUI does not show recording measures. Refresh only the words.
+      "turn.attachment_updated"
+      (when (= "words" (event-get event :change))
+        {:phase :turn-attachment-words
+         :turn-id (event-get event :turn-id)
+         :seq (event-get event :seq)})
+
       ;; Terminal lifecycle events are also consumed by the persistent per-tab
       ;; subscription. The blocking submit/attach request normally sees the same
       ;; terminal, but it may be stranded across a transport/restart gap; this
@@ -1805,9 +1831,9 @@
   "Deliver turn header metadata independently of an event's visible progress."
   [on-chunk event]
   (when on-chunk
-    (when-let [chunk (gateway-event->chunk event)]
-      (on-chunk chunk))
-    (let [turn-id
+    (let [chunk (gateway-event->chunk event)
+          words? (= :turn-attachment-words (:phase chunk))
+          turn-id
           (event-get event :turn-id)
 
           position
@@ -1816,13 +1842,15 @@
           created-at
           (event-get event :created-at)]
 
+      (when (and chunk (not words?)) (on-chunk chunk))
       (when (and turn-id (or (pos-int? position) (nat-int? created-at)))
         (on-chunk (cond-> {:phase :turn-metadata :turn-id turn-id}
                     (pos-int? position)
                     (assoc :turn-position position)
 
                     (nat-int? created-at)
-                    (assoc :created-at-ms created-at)))))))
+                    (assoc :created-at-ms created-at))))
+      (when words? (on-chunk chunk)))))
 
 (defn subscribe-session-events!
   "PERSISTENT live event subscription for one open session tab.

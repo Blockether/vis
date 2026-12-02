@@ -2,7 +2,7 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayError } from '../lib/gateway';
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, subscriptionHub } from './session-screen-harness';
 
 // Regression: session 388aa964-07cf-498a-a6d7-71c49c86b491 reopened with a
 // playable recording but no transcription, even after the gateway finished it.
@@ -141,6 +141,30 @@ describe('pending recording reads', () => {
     });
     await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(20);
+  });
+
+  it('reads new words for a completed turn after its poll budget is spent', async () => {
+    vi.useFakeTimers();
+    const hub = subscriptionHub();
+    const fetchTurnAttachments = vi.fn().mockResolvedValue(pendingTurn.attachments);
+    const view = renderSessionScreen({
+      client: { cachedTranscript: () => [pendingTurn], transcript: async () => [pendingTurn], fetchTurnAttachments },
+      subscriptions: hub,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(60 * 60_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(20);
+    const player = view.container.querySelector('audio');
+    fetchTurnAttachments.mockResolvedValue([
+      { ...pendingTurn.attachments[0], duration: 12, transcription_status: undefined, transcription: 'New words.' },
+    ]);
+    await act(async () => {
+      hub.emit({ type: 'turn.attachment_updated', session_id: 's1', seq: 100, turn_id: 'recorded-turn', attachment_id: 'r', change: 'words' });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(21);
+    act(() => screen.getByText('TRANSCRIPTION').click());
+    expect(screen.getByText(/New words\./)).toBeInTheDocument();
+    expect(view.container.querySelector('audio')).toBe(player);
   });
 
   // Session 1fb27f24: the compactor measured a memo in seconds, but the backoff
