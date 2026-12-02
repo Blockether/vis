@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - SDK: Vis generates the Python and the Babashka `vis.ui` builders from one table in the view schema. The Python builders keep their signatures and results.
 - Python: the host renders the `ls` tree and the `attach` presentation. The printed text does not change.
 
+### Fixed
+
+- Sandbox: a blocking `concurrent.futures.wait` on a Task, such as a Council child, now stops the time limit of the block. Before, Vis stopped the block at its time limit while the Task still ran.
+
 ## [v0.8.14] - 2026-12-02
 
 ### Fixed

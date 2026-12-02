@@ -11831,6 +11831,20 @@ def catalog_probe(names: list[str], signature: str):
 
           (expect (nil? (:error result)) (pr-str result))
           (expect (= "handled\ncontinued" (str/trim (or (:stdout result) "")))))))
+  ;; Regression, user report: a blocking wait on a Task, such as a Council child, left the
+  ;; block clock running. The block stopped at its budget while the Task still ran.
+  (it "holds the budget while concurrent.futures.wait blocks on a Task"
+      (let [{:keys [ctx env]} *watchdog*
+            result (watchdog-block ctx
+                                   env
+                                   (str "from concurrent.futures import wait\n"
+                                        "timed = watchdog_probe.poll(0.9)\n"
+                                        "done, pending = wait([timed])\n"
+                                        "print(len(done), len(pending), timed.result().timed_out)\n"))]
+
+        (expect (nil? (:error result)) (pr-str result))
+        (expect (not (:timeout? result)))
+        (expect (= "1 0 False" (str/trim (or (:stdout result) ""))))))
   (it "preserves an extension-owned timeout as data and continues the same block"
       (let [{:keys [ctx env]}
             *watchdog*

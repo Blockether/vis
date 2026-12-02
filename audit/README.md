@@ -149,7 +149,7 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.blockether/imaging` | `0.1.17` | MIT | 24 KB | Blockether (in-house) |
 | `com.blockether/parinferish` | `0.2.4` | MIT | 70 KB | Blockether (in-house) |
 | `com.blockether/svar` | `0.7.253` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
-| `com.blockether/vis-python-runtime` | `git:6c020c4f5bbdb86ef64fd9529cdcb551e579a6f8` | MIT | source checkout | Blockether (in-house) |
+| `com.blockether/vis-python-runtime` | `git:3df3c250c08de4141a6f7e7e7fdbd7295f0c3cf0` | MIT | source checkout | Blockether (in-house) |
 | `com.cnuernber/charred` | `1.042` | MIT | 49 KB | 3rd-party |
 | `com.fasterxml.jackson.core/jackson-core` | `2.22.4` | Apache-2.0 | 585 KB | 3rd-party |
 | `com.fasterxml.jackson.dataformat/jackson-dataformat-cbor` | `2.22.4` | Apache-2.0 | 72 KB | 3rd-party |
