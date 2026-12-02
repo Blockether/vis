@@ -186,7 +186,10 @@
               (expect (= (= "complete" status)
                          (boolean (some #(str/includes? % "del session[\"goal_status\"]")
                                         @final-request)))
-                      status)))
+                      ;; Name the session lines that the final request saw.
+                      (str status
+                           " "
+                           (pr-str (filter #(str/includes? % "session[") @final-request))))))
           (finally (loop-env/dispose-environment! env)))))))
 
 (defdescribe
