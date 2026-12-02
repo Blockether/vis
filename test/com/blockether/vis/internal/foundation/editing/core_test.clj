@@ -1334,8 +1334,10 @@
                                                (safe-path (str ctx-root "/sub/file.clj")))
                                      ctx-root))
         (expect (throws? clojure.lang.ExceptionInfo #(safe-path "/etc/hosts")))
+        ;; Climb past the file system root, so the escape reaches /etc/hosts even
+        ;; when the temp dir is deep inside an always-reachable Vis state dir.
         (expect (throws? clojure.lang.ExceptionInfo
-                         #(safe-path (str ctx-root "/../../../../etc/hosts"))))
+                         #(safe-path (str ctx-root (apply str (repeat 64 "/..")) "/etc/hosts"))))
         ;; /tmp (and $TMPDIR) are ALWAYS reachable, independent of the bound
         ;; roots — scratch under the system temp dir just works.
         (binding [workspace/*filesystem-roots* nil]
