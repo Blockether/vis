@@ -2606,7 +2606,7 @@
                               " waited.logs[-4:] == 'ghij', callable(waited.logs),"
                               " waited.status, waited.status == waited['status'],"
                               " waited.out == waited['out'], waited.exit == 0,"
-                              " miss == \"'ShellResult' object has no attribute 'output'\"]"))))
+                              " miss.startswith(\"'shell' result has no attribute 'output'. Shape: {\") and 'out: str' in miss]"))))
              (finally (resources/stop-all! sid)))))
   (it
     "walks ready log windows with `next(page)` and a bounded `page.pages()` iterator"

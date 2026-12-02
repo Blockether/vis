@@ -974,11 +974,11 @@
       "name": "a wrong key after a wait",
       "steps": [
         "result = finish(sh, 30)",
-        "try:\n    result['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Keys: ', 1)\n    answer = [head, rest[rest.index('.'):]]"
+        "try:\n    result['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
         "'zzz' is not a key of 'shell' result.",
-        ". Read the keys it returned instead of guessing another name; use .get(k, default) when the field is optional."
+        true
       ],
       "args": [
         "stty -onlcr <&1 2>/dev/null; printf 'line1\\nline2\\nline3\\nline4\\nline5\\nline6\\nline7\\nline8\\nline9\\nline10\\nline11\\nline12\\n'"
@@ -987,11 +987,11 @@
     {
       "name": "a wrong key at the start",
       "steps": [
-        "try:\n    sh['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Keys: ', 1)\n    answer = [head, rest[rest.index('.'):]]"
+        "try:\n    sh['zzz']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
         "'zzz' is not a key of 'shell' result.",
-        ". Read the keys it returned instead of guessing another name; use .get(k, default) when the field is optional."
+        true
       ],
       "args": [
         "sleep 1"
@@ -1002,11 +1002,11 @@
       "steps": [
         "finish(sh)",
         "p = sh.logs()",
-        "try:\n    p['outp']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Keys: ', 1)\n    answer = [head, rest[rest.index('.'):]]"
+        "try:\n    p['outp']\nexcept KeyError as error:\n    head, rest = str(error.args[0]).split(' Shape: ', 1)\n    answer = [head, rest.startswith('{') and 'out: str' in rest]"
       ],
       "expect": [
         "'outp' is not a key of '_shell_logs' result.",
-        ". Did you mean 'out'? Read the keys it returned instead of guessing another name; use .get(k, default) when the field is optional."
+        true
       ],
       "args": [
         "stty -onlcr <&1 2>/dev/null; printf 'line1\\nline2\\nline3\\nline4\\nline5\\nline6\\nline7\\nline8\\nline9\\nline10\\nline11\\nline12\\n'"
@@ -1019,9 +1019,12 @@
         "try:",
         "    result.outp",
         "except AttributeError as error:",
-        "    answer = \"out\" in str(error)"
+        "    answer = [str(error).split(' Shape: ')[0], 'out: str' in str(error)]"
       ],
-      "expect": true,
+      "expect": [
+        "'shell' result has no attribute 'outp'.",
+        true
+      ],
       "args": [
         "stty -onlcr <&1 2>/dev/null; printf 'line1\\nline2\\nline3\\nline4\\nline5\\nline6\\nline7\\nline8\\nline9\\nline10\\nline11\\nline12\\n'"
       ]

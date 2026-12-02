@@ -491,17 +491,8 @@ def _shell_repr(result):
         return dict.__repr__(result)
 
 
-def _shell_attr_hint(self, name):
-    """Give the plain Python message. The shell prompt describes the fields."""
-    return f"'ShellResult' object has no attribute {name!r}"
-
-
 def install(namespace):
     """Attach host presentation to this session's runtime-owned result classes."""
     namespace["__VisDict__"].__repr__ = _mapping_repr
     namespace["__VisResult__"].__repr__ = _result_repr
-    shell = namespace["__VisShell__"]
-    shell.__repr__ = _shell_repr
-    # A terminal joins stderr to stdout, so `out` holds both. `err` reads the same text.
-    shell.err = shell.stdout
-    shell.__vis_attr_hint__ = _shell_attr_hint
+    namespace["__VisShell__"].__repr__ = _shell_repr

@@ -68,7 +68,10 @@ def test_a_field_answers_by_attribute_and_a_miss_is_a_plain_error(four_lines):
     assert json.loads(json.dumps(four_lines)) == dict(four_lines)
     with pytest.raises(AttributeError) as attribute:
         str(four_lines.outp)
-    assert str(attribute.value) == "'ShellResult' object has no attribute 'outp'"
+    assert str(attribute.value).startswith(
+        "'shell' result has no attribute 'outp'. Shape: {"
+    )
+    assert "exit: int" in str(attribute.value)
     assert four_lines.err == four_lines["out"]
     assert "err" not in four_lines
     with pytest.raises(KeyError) as key:

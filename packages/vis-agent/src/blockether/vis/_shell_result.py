@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from types import NotImplementedType
 from typing import Any, Never, cast
 
+from ._shape import shape_text
 from ._types_generated import ShellLogPage
 from ._wire import JSONValue
 
@@ -44,19 +45,6 @@ _SHELL_LOG_TEXT_READS = frozenset(
         "upper",
     )
 )
-
-
-def _shell_name_tip(names: Iterable[object], wanted: str) -> str:
-    # A near name contains the wrong name or is a part of it.
-    low = wanted.lower()
-    near = [
-        name
-        for name in names
-        if isinstance(name, str) and (low in name.lower() or name.lower() in low)
-    ]
-    if not near:
-        return ""
-    return " Did you mean " + " / ".join(repr(name) for name in near) + "?"
 
 
 class ShellLogs:
@@ -114,26 +102,17 @@ class ShellResult(dict[str, JSONValue]):
     def _vis_is_log_page(self) -> bool:
         return dict.get(self, "stage") == "logs"
 
-    def _vis_keys_text(self, empty: str) -> str:
-        return ", ".join(repr(key) for key in self) or empty
-
     def __missing__(self, key: object) -> Never:
-        if not isinstance(key, str):
-            raise KeyError(
-                f"cannot index this shell result with {key!r}: a dict is not "
-                "sliceable or positional — use list(d), d.items(), or a string key. "
-                f"Keys: {self._vis_keys_text('(no keys)')}"
-            )
-        # The runtime handle names a result by its tool. Use the same names, so that
-        # the two handles say the same words.
+        # The runtime handle names a result by its tool. Use the same words, so that
+        # the two handles say the same thing.
         stage = dict.get(self, "stage")
         tool = "shell" if stage in (None, "run", "background") else f"_shell_{stage}"
-        raise KeyError(
-            f"{key!r} is not a key of {tool!r} result. "
-            f"Keys: {self._vis_keys_text('(no keys)')}.{_shell_name_tip(self, key)} "
-            "Read the keys it returned instead of guessing another name; use "
-            ".get(k, default) when the field is optional."
-        )
+        if not isinstance(key, str):
+            raise KeyError(
+                f"cannot index {tool!r} result with {key!r}: use a string key. "
+                f"{shape_text(self)}"
+            )
+        raise KeyError(f"{key!r} is not a key of {tool!r} result. {shape_text(self)}")
 
     def __getitem__(self, key: str | slice) -> Any:
         """Return one field. On a log page, a slice reads the text of the page."""
@@ -155,7 +134,9 @@ class ShellResult(dict[str, JSONValue]):
         if alias is not None and alias in self:
             return dict.__getitem__(self, alias)
         raise AttributeError(
-            f"'ShellResult' object has no attribute {name!r}", name=name, obj=self
+            f"'shell' result has no attribute {name!r}. {shape_text(self)}",
+            name=name,
+            obj=self,
         )
 
     def _vis_log_text_concat(

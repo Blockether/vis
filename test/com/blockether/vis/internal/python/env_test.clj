@@ -833,7 +833,7 @@
           (expect (= "/elsewhere/home/workspace /elsewhere/home ~other/x\n" (:stdout result))))))
   (it "answers a ctx field by attribute as well as by key"
       ;; `session` is read the way a tool result is, so the dot must not be the one
-      ;; spelling that fails; a miss names the keys this map does carry.
+      ;; spelling that fails; a miss shows the shape of this map.
       (tpc/with-own
         [ctx {}]
         (ep/bind-ctx! ctx {"turn" 3 "workspace" {"root" "/workspace/first"}})
@@ -844,7 +844,8 @@
                             "try:\n    session.turnip\nexcept AttributeError as e:\n    print(e)"))]
           (expect (nil? (:error result)))
           (expect (str/includes? (:stdout result) "3 True"))
-          (expect (str/includes? (:stdout result) "'turnip' is not a field of this result map")))))
+          (expect (str/includes? (:stdout result)
+                                 "this result map has no attribute 'turnip'. Shape: {turn: int, workspace: {root}}")))))
   (it "seeds standalone contexts without a legacy root alias"
       (tpc/with-own
         [ctx {}]

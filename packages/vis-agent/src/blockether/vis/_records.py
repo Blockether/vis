@@ -9,6 +9,8 @@ from dataclasses import fields, is_dataclass
 from types import SimpleNamespace
 from typing import Any, Never, cast
 
+from ._shape import shape_text
+
 
 class _Record(dict[str, Any]):
     # ONE record: the typed public fields of one object that a tool answered. It
@@ -42,10 +44,7 @@ class _Record(dict[str, Any]):
         return sorted({*dict.keys(self), *object.__dir__(self)})
 
     def __vis_missing_field__(self, __vis_name__: object) -> str:
-        return (
-            f"{type(self).__name__} has no field {__vis_name__!r}; "
-            f"available fields: {', '.join(map(str, dict.keys(self))) or '(none)'}"
-        )
+        return f"{type(self).__name__} has no field {__vis_name__!r}. {shape_text(self)}"
 
     def __missing__(self, __vis_key__: str) -> Never:
         raise KeyError(self.__vis_missing_field__(__vis_key__))

@@ -262,8 +262,8 @@
                 "browser" ["Browser" "chromium"]
                 "frozen"
                 "AttributeError: Reservation is read-only; copy it with dict(r) to change it"
-                "missing" (str "AttributeError: Reservation has no field 'missing'; "
-                               "available fields: id, profile, browser")
+                "missing" (str "AttributeError: Reservation has no field 'missing'. "
+                               "Shape: {id: str, profile: str, browser: {engine}}")
                 "rows" ["Page" ["a" "b"] 2 "a"]
                 "plain" [true 42 [1 2]]
                 "repr"
@@ -279,8 +279,8 @@
             {"mapping" true
              "json"
              "{\"rows\": [{\"id\": \"r-x\", \"profile\": \"default\", \"browser\": {\"engine\": \"chromium\"}}]}"
-             "key" (str "KeyError: \"Reservation has no field 'session'; "
-                        "available fields: id, profile, browser\"")
+             "key" (str "KeyError: \"Reservation has no field 'session'. "
+                        "Shape: {id: str, profile: str, browser: {engine}}\"")
              "index" "TypeError: Reservation field name must be a string"
              "text" ["STATUS: DEV04" "Status(env='DEV04')"]
              "argument" "Reservation:r-x:chromium"
