@@ -4,8 +4,8 @@ import type { GatewayClient } from '../lib/gateway';
 import { isCommandRequest } from '../lib/gateway';
 import { useCommands } from '../lib/commands';
 import type { QueuedTurn, QueuePausedInfo } from '../lib/types';
-import { ChevronIcon, PencilIcon } from './icons';
-import { Button, CloseButton, IconButton, MetaButton } from './ui';
+import { ChevronIcon, PencilIcon, TrashIcon } from './icons';
+import { Button, IconButton, MetaButton } from './ui';
 
 type QueuedTurnsTrayProps = {
   client: GatewayClient;
@@ -129,7 +129,7 @@ export function QueuedTurnsTray({
             role="region"
             aria-label="Queued messages"
             tabIndex={0}
-            className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*3rem+3px)] mouse:max-h-[calc(4*2rem+3px)] @max-[26rem]:max-h-[calc(4*4.25rem+3px)] mouse:@max-[26rem]:max-h-[calc(4*3rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
+            className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
             <div role="list">
               {queued.map((item, index) => {
@@ -141,9 +141,34 @@ export function QueuedTurnsTray({
                   <div
                     key={item.turnId}
                     role="listitem"
-                    className={`flex items-center gap-2 border-t border-edge px-2.5 py-0.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none${canMove ? ' @max-[26rem]:flex-wrap @max-[26rem]:gap-y-0' : ''}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex items-center gap-2 border-t border-edge py-0.5 pr-2.5 first:border-t-0 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
                   >
-                    <div className={`flex min-w-0 flex-1 items-baseline gap-2 font-mono ${canMove ? '@max-[26rem]:basis-full' : ''}`}>
+                    {/* One narrow column at the row start: up above down. */}
+                    {canMove && (
+                      <div className="flex shrink-0 flex-col">
+                        <IconButton
+                          label={`Move up queued message ${index + 1}`}
+                          title="Move up"
+                          variant="quiet"
+                          className="h-5! w-7! after:content-none disabled:opacity-25"
+                          disabled={moving || busyIds.size > 0 || index === 0}
+                          onClick={() => onMove(item, index)}
+                        >
+                          <ChevronIcon open className="size-4 rotate-180" />
+                        </IconButton>
+                        <IconButton
+                          label={`Move down queued message ${index + 1}`}
+                          title="Move down"
+                          variant="quiet"
+                          className="h-5! w-7! after:content-none disabled:opacity-25"
+                          disabled={moving || busyIds.size > 0 || index === queued.length - 1}
+                          onClick={() => onMove(item, index + 2)}
+                        >
+                          <ChevronIcon open className="size-4" />
+                        </IconButton>
+                      </div>
+                    )}
+                    <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
                       <span className="shrink-0 text-ui font-bold text-accent-ink">#{index + 1}</span>
                       <span className="min-w-0 flex-1 truncate px-1 text-ui text-dialog-foreground">
                         {item.preview ||
@@ -154,31 +179,7 @@ export function QueuedTurnsTray({
                         <span className="shrink-0 text-meta text-accent-ink">next iter</span>
                       )}
                     </div>
-                    <div className={`ml-auto flex items-center gap-2 ${canMove ? '@max-[26rem]:w-full' : ''}`}>
-                      {canMove && (
-                        <div className="flex @max-[26rem]:mr-auto">
-                          <IconButton
-                            label={`Move up queued message ${index + 1}`}
-                            title="Move up"
-                            variant="quiet"
-                            className="size-11 after:content-none"
-                            disabled={moving || busyIds.size > 0 || index === 0}
-                            onClick={() => onMove(item, index)}
-                          >
-                            <ChevronIcon open className="size-4 rotate-180" />
-                          </IconButton>
-                          <IconButton
-                            label={`Move down queued message ${index + 1}`}
-                            title="Move down"
-                            variant="quiet"
-                            className="size-11 after:content-none"
-                            disabled={moving || busyIds.size > 0 || index === queued.length - 1}
-                            onClick={() => onMove(item, index + 2)}
-                          >
-                            <ChevronIcon open className="size-4" />
-                          </IconButton>
-                        </div>
-                      )}
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
                       {/* User decision: edit in the composer, where a picture can join the text. */}
                       <IconButton
                         label={`Edit queued message ${index + 1}`}
@@ -194,7 +195,7 @@ export function QueuedTurnsTray({
                       >
                         <PencilIcon className="size-3.5" />
                       </IconButton>
-                      {/* A command row has no Send now button; × stays at the row end. */}
+                      {/* A command row has no Send now button; the trash stays at the row end. */}
                       {sendNow && (
                         <Button
                           aria-label={
@@ -220,10 +221,11 @@ export function QueuedTurnsTray({
                           {isMarked ? 'Unsend' : 'Send it now'}
                         </Button>
                       )}
-                      <CloseButton
+                      <IconButton
                         label={`Remove queued message ${index + 1}`}
-                        isStandalone
-                        className="-mr-2"
+                        title="Remove from the queue"
+                        variant="remove"
+                        className="-mr-1.5"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -232,7 +234,9 @@ export function QueuedTurnsTray({
                             .catch(report)
                             .finally(() => markBusy(item.turnId, false));
                         }}
-                      />
+                      >
+                        <TrashIcon className="size-3.5" />
+                      </IconButton>
                     </div>
                   </div>
                 );
