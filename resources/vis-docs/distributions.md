@@ -228,15 +228,16 @@ vis-agent switch release                  # newest stable release
 vis-agent switch beta                     # the beta the installer index selects today
 vis-agent switch v0.2.46                  # that stable release
 vis-agent switch beta-<commit>            # that published beta build
-vis-agent switch 2fbb9f5                  # the published beta of that commit
+vis-agent switch 21c032c                  # the published beta of that commit
 vis-agent switch dev                      # newest main source, always JVM
 ```
 
 `switch list` prints the installed version and track. Then it lists the tracks, the published
 releases, and the published betas, and marks the entry of the installed build. It needs GitHub
-only for the published lists. If Vis cannot read them, you can still name a version.
+for the published lists and for a short commit. If Vis cannot read GitHub, name a version or the
+full 40-character commit.
 
-A commit of 7 to 40 lowercase hexadecimal characters selects the published beta of that commit. If no
+A commit of 7 to 40 hexadecimal characters selects the published beta of that commit. If no
 published beta has that commit, or more than one beta matches, the switch stops and installs
 nothing. A release has no commit identifier. Name it by its version.
 

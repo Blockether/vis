@@ -1647,7 +1647,7 @@ Usage: vis-agent switch list
   dev            Newest main source, always run on the JVM.
   vX.Y.Z         That stable release.
   beta-<commit>  That published beta build.
-  <commit>       The published beta of that commit: 7 to 40 lowercase hex characters.
+  <commit>       The published beta of that commit: 7 to 40 hex characters.
 
   A switch downloads the bundle it names and records the selection, so later
   launches use it. Use --keep-gateway to leave a running gateway alone.
@@ -1767,8 +1767,8 @@ vis_do_switch() {
     shift
   done
   [[ -n "$identifier" ]] || { vis_switch_usage; exit 1; }
-  if [[ "$identifier" =~ ^[0-9a-f]{7,40}$ ]]; then
-    identifier="$(vis_switch_commit_tag "$identifier")" || exit 1
+  if [[ "$identifier" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+    identifier="$(vis_switch_commit_tag "$(tr 'A-F' 'a-f' <<< "$identifier")")" || exit 1
   fi
   case "$identifier" in
     list)          vis_switch_list; exit 0 ;;

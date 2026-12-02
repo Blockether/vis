@@ -2765,6 +2765,9 @@
              (expect (zero? exit) output)
              (expect (= (str "update --track beta " beta) (str/trim output)) output)
              (expect (= "repos/example/vis/git/matching-refs/tags/beta-abc1234\n" api) api))
+           (let [{:keys [exit output]} (run! (str "[" (ref beta) "]") "ABC1234")]
+             (expect (zero? exit) output)
+             (expect (= (str "update --track beta " beta) (str/trim output)) output))
            (let [{:keys [exit output api]} (run! nil commit)]
              (expect (zero? exit) output)
              (expect (= (str "update --track beta " beta) (str/trim output)) output)

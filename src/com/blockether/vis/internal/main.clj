@@ -3336,7 +3336,7 @@
                "Check release updates, or rebuild the current dev source.")
      (help-row "vis-agent desktop --track dev"
                "Build from source once; leave the engine track unchanged.") "" "UPDATES"
-     (help-row "vis-agent update" "Install the latest complete native release (default).")
+     (help-row "vis-agent update" "Install the newest build of the recorded track (release).")
      (help-row "--track release|beta|dev" "Release, green-CI native beta, or main on JVM.")
      (help-row "vis-agent switch list" "Show the installed build and every version you can select.")
      (help-row "vis-agent switch <identifier>"
