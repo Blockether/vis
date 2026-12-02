@@ -242,7 +242,7 @@
               rows (live-frame steps width)
               [badge-line] (live-frame badges width)]
 
-          (expect (= ["✓ Compile — 18 s" "⠼ Run" "✕ Stop" "· Wait ✓ 📁"]
+          (expect (= ["✓ Compile — 18 s" "◉ Run" "✕ Stop" "· Wait ✓ 📁"]
                      (mapv #(str/replace (str/trimr (glyphs %)) "📁📁" "📁") rows)))
           (expect (= (mapv #(rgb (t/legible-ink % t/code-block-bg))
                            [t/status-ok t/header-active-tab-accent t/footer-error-fg t/dialog-hint])
@@ -318,7 +318,7 @@
             actual (row-containing frame "actual")
             source (row-containing frame "103 │")
             bar (row-containing frame "━━━")
-            step (row-containing frame "⠼ Run")
+            step (row-containing frame "◉ Run")
             badge (row-containing frame "needs postgres ×2")]
 
         (expect (nil? error))
@@ -341,7 +341,7 @@
                                            (when (= "━" (:ch cell)) x)))
                            bar)))
           (expect (= (= width 40) (not (str/includes? (glyphs bar) "42/44")))))
-        (doseq [[row start glyph] [[bar 3 "━"] [step 3 "⠼"] [badge 4 "n"] [source 5 "1"]]]
+        (doseq [[row start glyph] [[bar 3 "━"] [step 3 "◉"] [badge 4 "n"] [source 5 "1"]]]
           (expect (every? #(= " " (:ch %)) (take start row)))
           (expect (= glyph (:ch (nth row start)))))
         (let [x (str/index-of (glyphs section) "committed files")]

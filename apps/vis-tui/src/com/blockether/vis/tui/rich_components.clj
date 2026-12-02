@@ -387,7 +387,7 @@
             mark
             (case tone
               :running
-              "⠼"
+              "◉"
 
               :error
               "✕"
