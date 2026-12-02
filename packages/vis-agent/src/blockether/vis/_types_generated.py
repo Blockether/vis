@@ -2806,7 +2806,8 @@ class AgentsRecordError(TypedDict):
     Code provider_failed means another provider failure. Code not_started means that
     its turn never started. Code interrupted means that its turn stopped before its
     end. Code dependency_failed means that a task in after did not complete, so a
-    blocked child never started.
+    blocked child never started. Code turn_failed means that its turn ended with an
+    error, for example an engine fault; message gives that error.
     """
 
     code: Literal[
@@ -2815,6 +2816,7 @@ class AgentsRecordError(TypedDict):
         "not_started",
         "interrupted",
         "dependency_failed",
+        "turn_failed",
     ]
     message: str
     provider: NotRequired[str]

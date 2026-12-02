@@ -853,6 +853,19 @@
            :message
            "The child turn stopped before its end. Resume the child or run the task again."})))
 
+(defn- turn-failure
+  "Why the last turn of failed child `row` ended with an error, as {:code :message}, or nil. The
+   message is the error of that turn: an engine fault, such as a full heap, is not a fault of the
+   work of the child, and the parent must see that without a read of the child session."
+  [db row]
+  (when-let [block (some->> (ps/db-list-session-turns db (:session_id row))
+                            (drop (long (or (:resumed_turns row) 0)))
+                            last
+                            :content
+                            (some #(when (= "error" (get % "type")) %)))]
+    {:code "turn_failed"
+     :message (or (not-empty (str (get block "message"))) "The child turn failed.")}))
+
 (defn reconcile-child!
   "Store the end of open child `row` that has no live turn, and return the stored row. A finished
    last turn gives its status. A missing or unfinished turn fails the child."
@@ -1315,7 +1328,8 @@
         (when open? (get @questions sid))
 
         failure
-        (when (= "failed" status) (or (provider-failure db row) (stop-failure db row)))
+        (when (= "failed" status)
+          (or (provider-failure db row) (stop-failure db row) (turn-failure db row)))
 
         blocked
         (when (= "blocked" status) (dependency-failure db row))

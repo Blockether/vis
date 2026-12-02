@@ -2233,6 +2233,25 @@
 
         (expect (= "failed" (:status r)))
         (expect (= "interrupted" (get-in r [:error :code]))))
+      (let [crashed
+            (child! db leader {})
+
+            r
+            (rec crashed
+                 [{:id "t"
+                   :status :error
+                   :content [{"type" "error"
+                              "code" "turn_failed"
+                              "message" "Garbage-collected heap size exceeded. (Diagnostic: d1)"}]}])]
+
+        (expect (= "failed" (:status r)))
+        (expect (= {:code "turn_failed"
+                    :message "Garbage-collected heap size exceeded. (Diagnostic: d1)"}
+                   (:error r))
+                "An engine fault reaches the parent, not only a failed status")
+        (expect (document/valid-json? "agents"
+                                      "record"
+                                      (walk/stringify-keys (into {} (remove (comp nil? val)) r)))))
       (let [young
             (child! db leader {})
 

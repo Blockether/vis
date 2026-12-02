@@ -242,7 +242,8 @@ class SubagentRecord:
     session that is not a subagent of the caller. ``warning`` reports a file overlap. A child
     that a 429 stopped is ``failed`` with ``error`` (code ``rate_limited``) and ``alternatives``:
     the working provider and model routes for a new child. Another provider failure gives code
-    ``provider_failed``. Every record has the same keys
+    ``provider_failed``. A turn that ended with another error, such as an engine fault, gives
+    code ``turn_failed`` and that error as its ``message``. Every record has the same keys
     for each status; a key without a value is ``None``. A running child has values in
     ``notes``, ``messages``, ``step_secs``, ``elapsed_secs`` and ``alerts``: its current
     progress. A child that ended without an answer has its last ``notes``. The verifier
@@ -288,7 +289,9 @@ class SubagentRecord:
             )
             return f"{label} #{self.question_entry_id}; kind: {kind}"
         if self.error and self.error.get("code"):
-            return f"{label} {self.error['code']}"
+            message = " ".join(str(self.error.get("message") or "").split())
+            code = self.error["code"]
+            return f"{label} {code} - {message}" if message else f"{label} {code}"
         if self.result:
             return f"{label} - {' '.join(self.result.split())}"
         return label
