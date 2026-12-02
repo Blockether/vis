@@ -76,7 +76,7 @@
           (with-env!
             nil
             (fn []
-              (spit (io/file dir "state.yml") "toggles:\n  shell: true\n")
+              (spit (io/file dir "state.yml") "toggles:\n  bash: true\n")
               (expect (= "" (get (setting) "value")))
               (expect (= 200 (:status (write! {"action" "value" "value" "  Studio  "}))))
               (expect (= {"toggles" {"bash" true} "machine_name" "Studio"}

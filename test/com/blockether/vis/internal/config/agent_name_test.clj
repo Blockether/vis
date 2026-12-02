@@ -92,7 +92,7 @@
               (expect (= "Overlay" (state/session-agent-name sid)))
               (spit (io/file project ".vis/config.yml") "agent_name: Updated\n")
               (expect (= "Updated" (state/session-agent-name sid)))
-              (spit (io/file store "state.yml") "toggles:\n  shell: true\n")
+              (spit (io/file store "state.yml") "toggles:\n  bash: true\n")
               (let [events
                     (atom [])
 
