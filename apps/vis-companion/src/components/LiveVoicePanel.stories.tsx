@@ -29,6 +29,7 @@ const meta = {
     onStopSpeech: fn(),
     onCancelTask: fn(),
     onEnd: fn(),
+    onDismiss: fn(),
   },
 } satisfies Meta<typeof LiveVoicePanelContent>;
 export default meta;
