@@ -69,7 +69,7 @@
 (defn- activity-frame
   [block width]
   (let [entries
-        (#'render/activity-content-entries [block] (+ width 2) 0 "s" false)
+        (#'render/activity-content-entries [block] (+ width 4) 0 "s" false)
 
         captured
         (cap/capture!
@@ -311,7 +311,8 @@
     (doseq [width widths]
       (let [{:keys [error frames]} (capture-full width)
             frame (last frames)
-            end (dec width)
+            ;; Components end with the step rows, two columns before the bubble edge.
+            end (- width 3)
             section (row-containing frame "committed files")
             expected (row-containing frame "expected")
             continuation (row-containing frame ":ready")
@@ -323,6 +324,10 @@
 
         (expect (nil? error))
         (expect (every? some? [section expected continuation actual source bar step badge]))
+        (let [at (first (keep-indexed (fn [y row]
+                                        (when (str/includes? (glyphs row) "Build native") y))
+                                      frame))]
+          (expect (str/blank? (glyphs (nth frame (dec (long at)))))))
         (doseq [row frame]
           (expect (= " " (:ch (first row)) (:ch (last row))))
           (expect (= (rgb t/terminal-bg) (:bg (first row)) (:bg (last row)))))

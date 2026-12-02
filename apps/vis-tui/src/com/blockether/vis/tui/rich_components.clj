@@ -319,6 +319,19 @@
 
 (defn numbered-code? [block] (or (:start-line block) (seq (:marks block))))
 
+(defn shared?
+  "True when `block` is a shared component. The web client uses the same test."
+  [block]
+  (case (some-> (:type block)
+                name)
+    ("tally" "compare" "steps" "badge")
+    true
+
+    "code"
+    (boolean (numbered-code? block))
+
+    false))
+
 (defn- code-rows
   [{:keys [text language start-line marks]} width]
   (let [width

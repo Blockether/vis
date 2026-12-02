@@ -7168,8 +7168,9 @@
 
 (defn- activity-component-entries
   [block width col session-id]
+  ;; Components end where the step rows end: two columns stay free at the right edge.
   (let [text-col (+ (long col) (long code-block-h-pad))]
-    (when-let [rows (rich/rows block (- (long width) text-col) nil)]
+    (when-let [rows (rich/rows block (- (long width) text-col (long code-block-h-pad)) nil)]
       (mapv (fn [row]
               {:line (str activity-marker (activity-lead text-col) (:text row))
                :meta {:session-id (str session-id)
@@ -8466,7 +8467,21 @@
                            :operation-label "ACTIVITY"})}]
 
         (vec (concat [header]
-                     (when band-open? (cons blank (mapcat row-entry rows)))
+                     ;; A row with shared components stands apart, as on the web: one blank
+                     ;; row parts it from its neighbours. Other rows stay one list.
+                     (when band-open?
+                       (cons blank
+                             (let [rich? (fn [{:keys [presentation]}]
+                                           (boolean (some rich/shared?
+                                                          (concat (:content presentation)
+                                                                  (mapcat :content
+                                                                          (:sections presentation))))))]
+                               (mapcat (fn [row next-row]
+                                         (cond-> (vec (row-entry row))
+                                           (and next-row (or (rich? row) (rich? next-row)))
+                                           (conj blank)))
+                                       rows
+                                       (concat (rest rows) [nil])))))
                      (when band-open? page-entries)
                      [blank]))))))
 
