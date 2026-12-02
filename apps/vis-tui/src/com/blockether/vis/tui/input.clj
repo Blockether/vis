@@ -1113,8 +1113,8 @@
 
 (defn queue-focus-event
   "The event of `key` while C-x q e focuses the queue, or nil for a key that ends the focus
-   and goes on, C-g included. Arrows and 1-9 select, K and J move the selected row, Space
-   marks, Enter edits, `s` and `l` send now or later, Delete removes, `u` brings removed rows
+   and goes on, C-g included. Arrows and 1-9 select, Shift+Up and Shift+Down move the selected
+   row (K and J too, for a terminal that sends no Shift with an arrow), Space marks, Enter edits, `s` and `l` send now or later, Delete removes, `u` brings removed rows
    back and Esc ends the focus."
   [^KeyStroke key]
   (let [ktype
@@ -1124,8 +1124,8 @@
         (when (and (= KeyType/Character ktype) (not (.isCtrlDown key)) (not (.isAltDown key)))
           (.getCharacter key))]
 
-    (cond (= KeyType/ArrowUp ktype) [:queue-focus-move -1]
-          (= KeyType/ArrowDown ktype) [:queue-focus-move 1]
+    (cond (= KeyType/ArrowUp ktype) (if (.isShiftDown key) [:queue-focus-reorder -1] [:queue-focus-move -1])
+          (= KeyType/ArrowDown ktype) (if (.isShiftDown key) [:queue-focus-reorder 1] [:queue-focus-move 1])
           (= KeyType/Enter ktype) [:queue-focus-edit]
           (#{KeyType/Delete KeyType/Backspace} ktype) [:queue-focus-remove]
           (= KeyType/Escape ktype) [:queue-blur]

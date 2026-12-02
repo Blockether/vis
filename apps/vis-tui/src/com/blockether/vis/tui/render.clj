@@ -10814,7 +10814,7 @@
    `focus` is set it names the focus keys, and `u undo` while a removal can come back."
   [focus]
   (if focus
-    (str "↑↓ select · K/J move · Space mark · Enter edit · s send now · l send later · Del remove"
+    (str "↑↓ select · Shift+↑↓ move · Space mark · Enter edit · s send now · l send later · Del remove"
          (when (:undo? focus) " · u undo")
          " · Esc back")
     (str (keymap/label-for :queue-edit) " move, edit, send or remove a message")))

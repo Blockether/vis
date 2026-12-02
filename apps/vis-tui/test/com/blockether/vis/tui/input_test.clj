@@ -120,6 +120,8 @@
       (doseq [[key event]
               [[(special com.googlecode.lanterna.input.KeyType/ArrowUp) [:queue-focus-move -1]]
                [(special com.googlecode.lanterna.input.KeyType/ArrowDown) [:queue-focus-move 1]]
+               [(shift-special-key com.googlecode.lanterna.input.KeyType/ArrowUp) [:queue-focus-reorder -1]]
+               [(shift-special-key com.googlecode.lanterna.input.KeyType/ArrowDown) [:queue-focus-reorder 1]]
                [(char-key (Character. \K)) [:queue-focus-reorder -1]]
                [(char-key (Character. \J)) [:queue-focus-reorder 1]]
                [(char-key (Character. \2)) [:queue-focus-select 2]]
