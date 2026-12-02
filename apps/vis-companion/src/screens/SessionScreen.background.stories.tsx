@@ -44,17 +44,3 @@ type Story = StoryObj<typeof meta>;
 export const One: Story = {};
 export const Two: Story = { args: { subscriptions: subs(tasks) } };
 export const OnlyAgents: Story = { args: { subscriptions: subs(tasks.filter((t) => t.kind === 'subagent')) } };
-
-const child = { ...session, id: 'bg-tui', title: 'Port the chip to the TUI', agent: { role: 'subagent' as const, parent_id: session.id, leader_id: session.id } };
-const childClient = new Proxy({}, {
-  get(_, key) {
-    if (key === 'session') return async () => child;
-    if (key === 'cachedSession') return () => child;
-    return Reflect.get(client as object, key);
-  },
-}) as GatewayClient;
-const childTasks = [
-  { id: 'k1', session_id: child.id, name: 't3 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], started_at: now - 52_000 },
-  { id: 'k2', session_id: child.id, name: 't4 tool', label: 'spel.snapshot', kind: 'tool', state: 'running', view_ids: [], started_at: now - 9_000 },
-];
-export const Subagent: Story = { args: { client: childClient, sid: child.id, subscriptions: subs(childTasks) } };

@@ -76,3 +76,24 @@ describe('a subagent that did not start', () => {
     expect(screen.queryByText('What would you like to work on?')).not.toBeInTheDocument();
   });
 });
+
+// User report 2026-12-02: the footer of a subagent session listed the shells of the subagent.
+describe('the background chip', () => {
+  const rows = [
+    { id: 't1', session_id: 's1', name: 't1 shell', label: 'npx vitest run', kind: 'shell', state: 'running', view_ids: [], detached: true },
+  ];
+  const chip = { name: /background task/ };
+
+  it('lists the Tasks of a leader session', async () => {
+    const session = sessionFixture();
+    renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
+    expect(await screen.findByRole('button', chip)).toBeInTheDocument();
+  });
+
+  it('does not show in a subagent session', async () => {
+    const session = sessionFixture({ agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } });
+    renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('button', chip)).not.toBeInTheDocument();
+  });
+});

@@ -5397,7 +5397,9 @@
                   (state/background-task-cancelling? pending other)))
         (expect (= ended (sync ended [:sync-background-tasks "s1" {:seq 11 :task other}])))
         (expect (= [row] (:rows (state/background-task-dock ended))))
-        (expect (nil? (state/background-task-dock (assoc ended :session {:id "s2"})))))))
+        (expect (nil? (state/background-task-dock (assoc ended :session {:id "s2"}))))
+        ;; User report 2026-12-02: the footer of a subagent session listed the shells of the subagent.
+        (expect (nil? (state/background-task-dock (assoc-in ended [:session :agent] {:role "subagent"})))))))
 
 (defdescribe background-rows-test
   (it "shows a detached Task at once and a waited-for call only after the settle time"

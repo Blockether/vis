@@ -4125,13 +4125,14 @@
 
 (defn background-task-dock
   "The background work of the active session: the rows it shows, and the running subagents
-   that stop all also stops. Nil when it shows no row."
+   that stop all also stops. Nil when it shows no row, and in a subagent session: the leader
+   owns the work of its subagents."
   ([db] (background-task-dock db (System/currentTimeMillis)))
   ([db now]
    (let [sid (str (get-in db [:session :id]))
          {:keys [rows pending]} (get-in db [:background-tasks sid])
          shown (background-rows rows now)]
-     (when (seq shown)
+     (when (and (seq shown) (not= "subagent" (get-in db [:session :agent :role])))
        {:sid sid :rows shown :count (count shown)
         :agents (filterv #(= "subagent" (get % "kind")) rows)
         :pending (or pending #{})

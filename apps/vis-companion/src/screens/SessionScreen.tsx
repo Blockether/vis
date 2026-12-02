@@ -6611,10 +6611,6 @@ export function SessionScreen({
               leader={runningLeader}
             />
 
-            {/* A subagent has no composer. Show its own Tasks in the footer. */}
-            {isSubagent && backgroundChip && (
-              <div data-composer-controls className="flex w-full items-center justify-end border-t border-edge-strong pt-1 empty:hidden mouse:pt-0.5">{backgroundChip}</div>
-            )}
             {/* A subagent session takes no input: its leader gives it work. */}
             {!isSubagent && (
               <>
