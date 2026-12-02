@@ -1259,7 +1259,7 @@
                        (java.util.concurrent.ArrayBlockingQueue. 8)
 
                        dead?
-                       (volatile! false)
+                       (atom false)
 
                        unsubscribed
                        (atom 0)
@@ -1279,6 +1279,34 @@
                    (expect (not= ::timeout (deref pump 2000 ::timeout)))
                    (expect @dead?)
                    (expect (= 1 @unsubscribed)))))
+
+(defdescribe
+  fleet-overflow-does-not-block-fan-out
+  (it "offers to the next fleet sink while the full sink closes"
+      (let [close-entered (promise)
+            release-close (promise)
+            peer-event (promise)
+            out (proxy [java.io.ByteArrayOutputStream] []
+                  (close []
+                    (deliver close-entered true)
+                    @release-close))
+            queue (java.util.concurrent.ArrayBlockingQueue. 1)
+            sinks (atom {})
+            close! ((rv 'sse-closer) out queue (atom false) #(swap! sinks dissoc :full))
+            sink ((rv 'sse-sink) queue close!)]
+        (sink {"type" "queued"})
+        (reset! sinks (array-map :full sink :peer #(deliver peer-event %)))
+        (with-redefs-fn {#'state/fleet-sinks sinks}
+          (fn []
+            (let [event {"type" "session.status" "is_live" false "is_awaiting_input" false
+                         "awaiting_input_count" 0 "current_turn_id" nil}
+                  publisher (future (#'state/publish-fleet! [event]))]
+              (try
+                (expect (= true (deref close-entered 3000 ::timeout)))
+                (expect (= "session.status" (get (deref peer-event 3000 ::timeout) "type")))
+                (finally
+                  (deliver release-close true)
+                  (deref publisher 3000 ::timeout)))))))))
 
 (defdescribe sse-owner-pid-is-read-from-the-client-header
              (it "only a local vis client sends X-Vis-Client-Pid; anything else owns no pid"

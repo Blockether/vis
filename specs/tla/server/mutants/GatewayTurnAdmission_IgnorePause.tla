@@ -1,6 +1,6 @@
 ---- MODULE GatewayTurnAdmission_IgnorePause ----
 EXTENDS Naturals, FiniteSets
-CONSTANT SameClockTick
+CONSTANTS SameClockTick, WallClockOrder
 
 \* One SessionId. Submissions 1 and 2 have the same idempotency key.
 Tickets == 1..3
@@ -41,24 +41,26 @@ Submit(t) ==
                        /\ paused' = FALSE
     /\ UNCHANGED <<cancelled, preCancel, dropSweep, cancelFloor, resumeKick, badStart, badCancel>>
 
-\* Split the stop mark from the sweep. A same-millisecond queue row is
-\* older in action order but not strictly older on the server clock.
+\* This set represents the queue rows in epochs earlier than the stop mark.
+\* WallClockOrder injects the old failure when the clock stamps match.
+StoppedBacklog == IF WallClockOrder /\ SameClockTick THEN {} ELSE Queued
+
 Cancel(k) ==
     /\ current # NoTurn
     /\ ~cancelled
     /\ k = Key(current)
     /\ cancelled' = TRUE
     /\ preCancel' = Queued
-    /\ dropSweep' = IF SameClockTick THEN {} ELSE Queued
-    /\ UNCHANGED <<cancelFloor, resumeKick>>
+    /\ dropSweep' = StoppedBacklog
+    /\ cancelFloor' = StoppedBacklog
+    /\ UNCHANGED resumeKick
     /\ badCancel' = (badCancel \/ k # Key(current))
     /\ UNCHANGED <<rows, current, paused, badStart, used>>
 
 Sweep ==
     /\ cancelled
     /\ rows' = [t \in Tickets |-> IF t \in (dropSweep \cap Queued) THEN "deleted" ELSE rows[t]]
-    /\ cancelFloor' = dropSweep
-    /\ UNCHANGED <<current, paused, cancelled, preCancel, dropSweep, resumeKick, badStart, badCancel, used>>
+    /\ UNCHANGED <<current, paused, cancelled, preCancel, dropSweep, cancelFloor, resumeKick, badStart, badCancel, used>>
 
 \* For a cancelled turn, include the terminal path's second sweep in Finish.
 Finish(outcome) ==
@@ -70,8 +72,7 @@ Finish(outcome) ==
     /\ current' = NoTurn
     /\ cancelled' = FALSE
     /\ paused' = (outcome = "failed" /\ Queued # {})
-    /\ cancelFloor' = IF cancelled THEN dropSweep ELSE cancelFloor
-    /\ UNCHANGED <<preCancel, dropSweep, resumeKick, badStart, badCancel, used>>
+    /\ UNCHANGED <<preCancel, dropSweep, cancelFloor, resumeKick, badStart, badCancel, used>>
 
 ExplicitResume ==
     /\ paused' = FALSE

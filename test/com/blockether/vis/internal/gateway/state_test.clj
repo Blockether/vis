@@ -2263,6 +2263,40 @@
            (finally (swap! registry dissoc busy-sid queued-sid idle-sid))))))
 
 (defdescribe
+  cancel-and-queue-in-the-same-millisecond-test
+  (it "drops a request queued before cancel and starts one queued after it at the same time"
+      (let [sid (str (random-uuid))
+            token (cancellation/cancellation-token)
+            registry (atom {sid {:next-seq 0
+                                 :current-turn "r0"
+                                 :turn-order ["r0"]
+                                 :idempotency {"owner" "r0"}
+                                 :turns {"r0" {:turn_id "r0" :session_id sid :status "running"
+                                               :idempotency_key "owner" :cancel-token token}}}})
+            launched (atom [])]
+        (with-redefs-fn {#'state/registry registry
+                         #'lp/by-id (constantly {:id sid})
+                         #'scoped/values (constantly {})
+                         #'state/session-model (constantly nil)
+                         #'util/now-ms (fn ^long [] 100)
+                         #'state/start-cancel-terminal-backstop! (constantly nil)
+                         #'state/launch-turn-worker! (fn [_ tid _ _] (swap! launched conj tid))}
+          (fn []
+            (let [submit! (fn [text] (get-in (state/submit-turn! sid {:request text}) [:turn "turn_id"]))
+                  before (submit! "before")]
+              (expect (= "queued" (get (state/get-turn sid before) "status")))
+              (expect (= {:status "cancelling" :turn_id "r0"} (state/cancel-current-turn! sid "owner")))
+              (let [after (submit! "after")]
+                (expect (= "queued" (get (state/get-turn sid after) "status")))
+                ;; Let the cancelled turn reach its terminal before the queue kick.
+                (swap! registry update sid #(-> %
+                                               (dissoc :current-turn)
+                                               (assoc-in [:turns "r0" :status] "cancelled")))
+                (#'state/after-turn-terminal! sid "r0" {:cancel-token token})
+                (expect (= [after] @launched))
+                (expect (nil? (state/get-turn sid before))))))))))
+
+(defdescribe
   cancelled-backlog-test
   ;; The queue-storm regression: a user cancel must not merely SKIP the backlog
   ;; it stopped, it must DELETE it. Anything left `queued` is a live wire — any
@@ -2287,9 +2321,10 @@
           {:next-seq 0
            :subscribers {"test" #(swap! seen conj %)}
            :turns
-           {"r0" {:turn_id "r0" :session_id sid :status "running" :cancelling_at 100}
+           {"r0" {:turn_id "r0" :session_id sid :status "running" :cancelling_at 100 ::state/cancel-floor 1}
             "old" {:turn_id "old" :session_id sid :status "queued" :request "before" :queued_at 50}
-            "new" {:turn_id "new" :session_id sid :status "queued" :request "after" :queued_at 150}}
+            "new" {:turn_id "new" :session_id sid :status "queued" :request "after" :queued_at 150
+                   ::state/queue-epoch 1}}
            :turn-order ["r0" "old" "new"]
            :idempotency {"k-old" "old" "k-new" "new"}})
         (with-redefs-fn {#'state/launch-turn-worker! (fn [& args]
@@ -2440,7 +2475,7 @@
              sid
              {:next-seq 0
               ;; the floor a completed user cancel left behind
-              :cancel-floor 100
+              :cancel-floor 1
               ;; …and a paused queue, the state an explicit resume acts on
               :queue-paused {:reason "provider_error" :held 1 :fails 1 :gen 1}
               :turns
@@ -2481,12 +2516,13 @@
         (try (swap! registry assoc
                sid
                {:next-seq 0
-                :cancel-floor 1000
+                :cancel-floor 1
                 :turns
                 {"old"
                  {:turn_id "old" :session_id sid :status "queued" :request "before" :queued_at 500}
                  "new"
-                 {:turn_id "new" :session_id sid :status "queued" :request "after" :queued_at 2000}}
+                 {:turn_id "new" :session_id sid :status "queued" :request "after" :queued_at 2000
+                  ::state/queue-epoch 1}}
                 :turn-order ["old" "new"]})
              (with-redefs-fn {#'state/launch-turn-worker! (fn [& args]
                                                             (swap! launched conj
@@ -6346,26 +6382,29 @@
           sid
           {:next-seq 0
            :current-turn "r0"
-           :cancel-floor 50
+           :cancel-floor 1
            :turns {"r0" {:turn_id "r0" :session_id sid :status "running" :request "run"}
                    "q1" {:turn_id "q1"
                          :session_id sid
                          :status "queued"
                          :request "one"
                          :deliver "turn_end"
-                         :queued_at 100}
+                         :queued_at 100
+                         ::state/queue-epoch 1}
                    "q2" {:turn_id "q2"
                          :session_id sid
                          :status "queued"
                          :request "two"
                          :deliver "next_iteration"
-                         :queued_at 101}
+                         :queued_at 101
+                         ::state/queue-epoch 1}
                    "qc" {:turn_id "qc"
                          :session_id sid
                          :status "queued"
                          :request "/compact"
                          :deliver "turn_end"
-                         :queued_at 102}
+                         :queued_at 102
+                         ::state/queue-epoch 1}
                    "qh" {:turn_id "qh"
                          :session_id sid
                          :status "queued"

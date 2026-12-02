@@ -6,7 +6,8 @@ GatewayDiscovery.pre-fix.cfg fail OneBoot
 # Previous behavior: that child can register after the second client reads the registry.
 GatewayDiscovery.registration-race.cfg fail NoLaunchOverLiveRegistry
 # baseline: defect of the modeled code — a compressed stream can block close on the appending thread.
-GatewayFleetFanOut.adversarial.cfg fail AppenderDoesNotWaitForSocket
+GatewayFleetFanOut.adversarial.cfg pass
+faults/GatewayFleetFanOut_InlineClose.cfg fail AppenderDoesNotWaitForSocket  # behavior regression
 GatewayFleetFanOut.cfg pass
 GatewayJournal.adversarial.cfg pass
 GatewayJournal.cfg pass
@@ -18,7 +19,8 @@ GatewayRestartDrain.cfg pass
 # Previous behavior: a failed queue write still gets an acceptance receipt.
 GatewayRestartDrain.pre-fix.cfg fail AcceptedSurvivesExit
 # baseline: defect of the modeled code — a same-millisecond cancel can leave an older queued turn.
-GatewayTurnAdmission.adversarial.cfg fail NoAutoStartHeld
+GatewayTurnAdmission.adversarial.cfg pass
+faults/GatewayTurnAdmission_WallClockOrder.cfg fail NoAutoStartHeld  # behavior regression
 GatewayTurnAdmission.cfg pass
 
 mutants/GatewayDiscovery_NoOwnerCheck.cfg fail SuccessorKeepsEntry

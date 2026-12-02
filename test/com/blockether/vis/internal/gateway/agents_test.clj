@@ -1575,7 +1575,7 @@
                 stop-marked (promise)
                 stop-result (promise)
                 resume! ps/db-agent-resume!
-                mark! @#'state/update-turn!
+                mark! @#'state/update-existing-session!
                 agent-lock @#'state/agent-lock]
             (swap! registry assoc leader
                    {:turns {"leader-turn" {:status "running"
@@ -1588,10 +1588,12 @@
                #'state/register-agent-attempt! (fn [& _])
                #'agents/settle-task! (fn [& _])
                #'state/submit-turn! (fn [& _] {:status "queued"})
-               #'state/update-turn!
-               (fn [sid tid f]
-                 (mark! sid tid f)
-                 (deliver stop-marked true))
+               #'state/update-existing-session!
+               (fn [sid f]
+                 (let [[_ after :as change] (mark! sid f)]
+                   (when (some #(get-in % [:turns "leader-turn" :cancelling_at]) (vals after))
+                     (deliver stop-marked true))
+                   change))
                #'state/start-cancel-terminal-backstop! (fn [& _])
                #'state/drop-cancelled-backlog! (fn [& _])
                #'ps/db-agent-resume!

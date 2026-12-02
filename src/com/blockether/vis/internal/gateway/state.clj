@@ -477,7 +477,7 @@
   "The durable part of a turn record or launch map. The settings snapshot can hold
    secret values, so it stays out. A restored turn reads the current settings."
   [m]
-  (durable-value (cond-> (dissoc m :cancel-token)
+  (durable-value (cond-> (dissoc m :cancel-token ::queue-epoch ::cancel-floor)
                    (:engine-opts m)
                    (update :engine-opts dissoc :settings-snapshot))))
 
@@ -571,7 +571,7 @@
     change))
 
 (defn- update-existing-session!
-  "Apply f only to an existing registry record."
+  "Apply f only to an existing registry record. Return [before after] registry snapshots."
   [sid f]
   (let [sid
         (sid-key sid)
@@ -590,10 +590,8 @@
                         reg)))]
 
     (retire-council-input! sid before after)
-    (sync-queue! sid before after))
-  nil)
-
-(defn- update-turn! [sid tid f] (update-session! sid #(update-in % [:turns tid] f)))
+    (sync-queue! sid before after)
+    [before after]))
 
 (defn- turn-metadata
   "Read the engine's canonical header facts once its durable turn exists.
@@ -626,7 +624,7 @@
    with secret values, and `::run` holds the stall atom and the worker future of the live
    run, so no archive or wire view keeps these keys."
   [:cancel-token :messages :engine-opts :extra-body :turn-features :reasoning-default
-   ::cancel-disposer ::queued-claim ::run])
+   ::cancel-disposer ::queued-claim ::run ::queue-epoch ::cancel-floor])
 
 (defonce ^:private deferred-parked
   ;; session id -> turn id -> parked row that waits for the running turn of its session.
@@ -664,7 +662,7 @@
                         (assoc (select-keys (merge current patch)
                                             [:turn_id :session_id :status :idempotency_key
                                              :event_start_seq :started_at :queued_at :completed_at
-                                             :position :created_at :cancelling_at :request_kind])
+                                             :position :created_at :cancelling_at :request_kind ::cancel-floor])
                           ::archive archive
                           ::archive-error (nil? archive)
                           ::run-key (or (::run-key current)
@@ -5659,30 +5657,14 @@
              :stack (mapv #(util/redact-secret-text (str %)) (take 64 (.getStackTrace cause)))}))
         (take 8 (take-while some? (iterate #(.getCause ^Throwable %) throwable)))))
 
+(defn- queued-before-floor?
+  [floor turn]
+  (and (some? floor) (< (long (or (::queue-epoch turn) 0)) (long floor))))
+
 (defn- left-queued-by-cancel?
-  "True when queued turn `head` was submitted BEFORE the session's cancel floor
-   — the wall-clock of the last USER cancel, stamped on the entry as
-   `:cancel-floor` by [[drop-cancelled-backlog!]]. Such a turn was deliberately
-   stopped (the user pressed Esc while it sat in the backlog) so it must NEVER
-   auto-start again, no matter which path reaches the queue: a later terminal or
-   an attach/resume kick. This is the ONE provenance gate;
-   [[drain-next-queued!]] enforces it for every caller, and
-   [[take-marked-queued!]] applies it before a delivery into the running turn.
-
-   The floor is read from ONE entry-level key rather than scanning per-turn
-   `:cancelling_at` stamps, because a STALL force-cancel stamps `:cancelling_at`
-   too — that is a failure, not a user stop, and its backlog must still run.
-
-   A head queued AFTER the floor (\"stop that, run THIS\") — or a session with no
-   user cancel at all — drains normally."
-  [entry head]
-  (let [floor
-        (long (or (:cancel-floor entry) 0))
-
-        queued-at
-        (long (or (:queued_at head) 0))]
-
-    (and (pos? floor) (< queued-at floor))))
+  "Do not start a turn from before the last user cancel unless the user resumes it."
+  [entry turn]
+  (queued-before-floor? (:cancel-floor entry) turn))
 
 (defn- marked-for-next-iteration?
   "True when queued `turn` was marked `next_iteration` (send now)."
@@ -6794,7 +6776,7 @@
 
 (defn- drop-cancelled-backlog!
   "Terminally drop every turn still QUEUED for `sid` that was submitted BEFORE
-   turn `tid`'s user cancel fired (its `:cancelling_at` stamp). Stop means stop:
+   turn `tid`'s user cancel advanced the queue epoch. Stop means stop:
    the pre-cancel backlog dies WITH the cancel, in ONE atomic registry swap,
    instead of lingering as a record no path may auto-start.
 
@@ -6816,12 +6798,12 @@
   (let [dropped (volatile! [])]
     (update-session! sid
                      (fn [entry]
-                       (if-let [cancelling-at (get-in entry [:turns tid :cancelling_at])]
+                       (vreset! dropped [])
+                       (if-let [floor (get-in entry [:turns tid ::cancel-floor])]
                          (let [stale (filterv (fn [[_ turn]]
                                                 (and (= "queued" (:status turn))
-                                                     (< (long (or (:queued_at turn) 0))
-                                                        (long cancelling-at))))
-                                       (:turns entry))]
+                                                     (queued-before-floor? floor turn)))
+                                              (:turns entry))]
                            (vreset! dropped (mapv second stale))
                            (reduce (fn [e [stale-tid _]]
                                      (-> e
@@ -6832,12 +6814,7 @@
                                          (update :idempotency
                                                  (fn [m]
                                                    (into {} (remove (comp #{stale-tid} val) m))))))
-                                   ;; The cancel FLOOR: one entry-level stamp marking "everything
-                                   ;; submitted before this instant was stopped". Set only here,
-                                   ;; on a real user cancel, so [[left-queued-by-cancel?]] can
-                                   ;; refuse a straggler (a re-queue, a racing submit that landed
-                                   ;; mid-cancel) long after this sweep.
-                                   (assoc entry :cancel-floor (long cancelling-at))
+                                   entry
                                    stale))
                          entry)))
     ;; The row is gone after this swap, so its images ride on the frame: a channel
@@ -7016,6 +6993,7 @@
                                  :status "queued"
                                  :request request
                                  :queued_at queued-at
+                                 ::queue-epoch (or (::queue-epoch entry) 0)
                                  :engine-opts engine-opts
                                  :deliver gateway-contract/default-queued-turn-deliver}
                           ;; The submitter's OWN correlation id, echoed back on
@@ -7504,7 +7482,8 @@
                                        (-> payload
                                            (assoc :turn_id turn-id
                                                   :session_id (str sid)
-                                                  :status "queued")
+                                                  :status "queued"
+                                                  ::queue-epoch (or (::queue-epoch entry) 0))
                                            (assoc-in [:engine-opts :settings-snapshot] settings))
 
                                        key
@@ -8202,10 +8181,21 @@
    ;; Order the stop mark with child follow-up admission. Run the interrupt outside the lock:
    ;; its callbacks can also use Council.
    (let [turn (locking agent-lock
-                (let [turn (turn-record sid tid)]
-                  (when (= "running" (:status turn))
-                    (update-turn! sid tid #(assoc % :cancelling_at (util/now-ms))))
-                  turn))]
+                (let [sid-key (sid-key sid)
+                      [before _]
+                      (update-existing-session!
+                        sid
+                        (fn [entry]
+                          (if (= "running" (get-in entry [:turns tid :status]))
+                            ;; Advance the epoch in the same registry swap that marks the stop.
+                            ;; A submit in the same clock tick still lands on one side of it.
+                            (let [floor (inc (long (or (::queue-epoch entry) 0)))]
+                              (-> entry
+                                  (assoc ::queue-epoch floor :cancel-floor floor)
+                                  (update-in [:turns tid] assoc
+                                             :cancelling_at (util/now-ms) ::cancel-floor floor)))
+                            entry)))]
+                  (get-in before [sid-key :turns tid])))]
      (cond (nil? turn) {:error :turn-not-found}
            (not= "running" (:status turn)) {:error :not-running :status (:status turn)}
            :else (do (tel/log! :info ["gateway: cancelling turn" tid (str "source=" (name source))])

@@ -1,6 +1,6 @@
 ---- MODULE GatewayFleetFanOut ----
 EXTENDS Naturals, Sequences, FiniteSets
-CONSTANTS MaxEvent, QueueCap, BlockingClose
+CONSTANTS MaxEvent, QueueCap, BlockingClose, InlineClose
 Subscribers == {1, 2}
 EventIds == 1..MaxEvent
 
@@ -35,7 +35,7 @@ CloseInProgress == \E c \in Subscribers : life[c] = "closing"
 
 Publish ==
     /\ pending = {}
-    /\ ~CloseInProgress
+    /\ AppenderDoesNotWaitForSocket
     /\ seq < MaxEvent
     /\ seq' = seq + 1
     /\ pending' = {c \in Subscribers : life[c] = "attached"}
@@ -43,7 +43,7 @@ Publish ==
 
 Offer(c) ==
     /\ c \in pending
-    /\ ~CloseInProgress
+    /\ AppenderDoesNotWaitForSocket
     /\ pending' = pending \ {c}
     /\ IF Len(queues[c]) < QueueCap
           THEN /\ queues' = [queues EXCEPT ![c] = Append(@, seq)]
@@ -56,7 +56,7 @@ Offer(c) ==
 \* A sink exception must not stop iteration over the captured subscriber set.
 SinkThrows(c) ==
     /\ c \in pending
-    /\ ~CloseInProgress
+    /\ AppenderDoesNotWaitForSocket
     /\ life' = [life EXCEPT ![c] = "closed"]
     /\ pending' = pending \ {c}
     /\ lostPeers' = (lostPeers \/ ~((pending \ {c}) \subseteq pending'))
@@ -93,5 +93,5 @@ ReadyHasSubscription == ~badReady
 OverflowCloses == ~badOverflow
 FaultKeepsPeers == ~lostPeers
 FifoWrites == \A c \in Subscribers : \A i \in 2..Len(sent[c]) : sent[c][i-1] < sent[c][i]
-AppenderDoesNotWaitForSocket == ~CloseInProgress
+AppenderDoesNotWaitForSocket == ~(InlineClose /\ CloseInProgress)
 ====

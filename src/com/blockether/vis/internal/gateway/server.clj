@@ -725,27 +725,29 @@
       "Accept-Encoding")))
 
 (defn- sse-closer
-  "Zero-arg terminator for ONE SSE connection: mark it dead, unsubscribe, close
-   the socket, and unpark the writer. The wake sentinel is the point - a pump
-   parked in `.poll` does not notice a closed socket until its next
-   `HEARTBEAT_MS` keepalive write throws, which is exactly how long a daemon
-   kept counting a client that had already vanished."
+  "Stop one SSE connection. Wake an idle writer before cleanup. On overflow,
+   run cleanup on a separate thread: closing a gzip stream can write to the socket."
   [^OutputStream out ^ArrayBlockingQueue queue dead? unsubscribe!]
-  (fn []
-    (vreset! dead? true)
-    (try (unsubscribe!) (catch Throwable _ nil))
-    (try (.close out) (catch Throwable _ nil))
-    (.offer queue sse-wake)
-    nil))
+  (let [cleanup! (fn []
+                   (try (unsubscribe!) (catch Throwable _ nil))
+                   (try (.close out) (catch Throwable _ nil)))]
+    (fn close!
+      ([] (close! false))
+      ([overflow?]
+       (when (compare-and-set! dead? false true)
+         (.offer queue sse-wake)
+         (if overflow?
+           (Thread/startVirtualThread cleanup!)
+           (cleanup!)))
+       nil))))
 
 (defn- sse-sink
   "NON-BLOCKING fan-out sink for one SSE connection: offer the event onto the
    bounded `queue`, never touch the socket. On overflow (the client is not
-   draining) the subscriber is dead - `close!` unsubscribes it, closes the
-   socket and unparks the writer. The appending (turn) thread NEVER waits here."
+   draining) mark the subscriber dead and move cleanup off the appending thread."
   [^ArrayBlockingQueue queue close!]
   (fn [event]
-    (when-not (.offer queue event) (close!))))
+    (when-not (.offer queue event) (close! true))))
 
 (defn- pump-sse!
   "Drain `queue` onto the connection — the SINGLE writer loop, run on the SSE
@@ -947,7 +949,7 @@
 
 (defn- track-sse!
   [sub-id owner-pid client-id close! ^ArrayBlockingQueue queue dead?]
-  (let [wake! (fn [] (vreset! dead? true) (.offer queue sse-wake))
+  (let [wake! (fn [] (reset! dead? true) (.offer queue sse-wake))
         state (swap! instance/server-state
                      (fn [st]
                        (when st
@@ -994,7 +996,7 @@
               (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
 
               dead?
-              (volatile! false)
+              (atom false)
 
               unsubscribe-all!
               (fn []
@@ -1103,7 +1105,7 @@
               (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
 
               dead?
-              (volatile! false)
+              (atom false)
 
               close!
               (sse-closer out
@@ -1154,7 +1156,7 @@
              (write-body-to-stream [_ _ output-stream]
                (let [^OutputStream out (sse-stream output-stream gzip?)
                      queue (ArrayBlockingQueue. (int SSE_QUEUE_CAP))
-                     dead? (volatile! false)
+                     dead? (atom false)
                      close! (sse-closer out queue dead? (constantly nil))
                      sub (bus/subscribe! (assoc source :scope scope) pattern (sse-sink queue close!))]
                  (try
