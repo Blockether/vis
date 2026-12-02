@@ -17,6 +17,8 @@ _SHELL_LOG_ALIASES = {
     "bytes": "limit",
 }
 _SHELL_LOG_PAGE_CAP = 10
+# Other attribute names of a field. A terminal joins stderr to stdout, so `out` holds both.
+_SHELL_FIELD_ALIASES = {"err": "out"}
 # The text reads that a log page answers from its `out` text.
 _SHELL_LOG_TEXT_READS = frozenset(
     (
@@ -42,6 +44,23 @@ _SHELL_LOG_TEXT_READS = frozenset(
         "upper",
     )
 )
+
+
+def _shell_field_notes(keys: Iterable[object], empty: str) -> str:
+    # Each key with its short meaning from the shell-result schema.
+    try:
+        from ._contracts import definition
+
+        notes = definition("shell-result", "shell_result")["properties"]
+    except (ImportError, OSError, KeyError, ValueError):
+        notes = {}
+    lines = [
+        f"\n  {key}: {notes[key]['description']}"
+        if isinstance(notes.get(key), dict) and "description" in notes[key]
+        else f"\n  {key}"
+        for key in keys
+    ]
+    return "".join(lines) or empty
 
 
 def _shell_name_tip(names: Iterable[object], wanted: str) -> str:
@@ -149,6 +168,9 @@ class ShellResult(dict[str, JSONValue]):
                 return getattr(out, name)
         if name in self:
             return dict.__getitem__(self, name)
+        alias = _SHELL_FIELD_ALIASES.get(name)
+        if alias is not None and alias in self:
+            return dict.__getitem__(self, alias)
         fields = [
             key
             for key in self
@@ -158,9 +180,10 @@ class ShellResult(dict[str, JSONValue]):
         example = f"r[{example!r}] is r.{example}" if example else "r[key] is r.key"
         raise AttributeError(
             f"{name!r} is not a field of this shell result. A field answers by key, "
-            f"and by attribute when no dict method has its name: {example}. "
-            f"Keys: {self._vis_keys_text('(none)')}."
-            f"{_shell_name_tip(self, name)}"
+            f"and by attribute when no dict method has its name: {example}."
+            f"{_shell_name_tip(self, name)} Method: logs(offset, lines). "
+            "r.err is r.out: the terminal joins stderr to stdout. "
+            f"Keys:{_shell_field_notes(self, ' (none)')}"
         )
 
     def _vis_log_text_concat(

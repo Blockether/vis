@@ -491,8 +491,33 @@ def _shell_repr(result):
         return dict.__repr__(result)
 
 
+def _shell_attr_hint(namespace):
+    """Name each shell field with its schema meaning when an attribute is missing."""
+    example = namespace["__vis_dot_example__"]
+    name_tip = namespace["__vis_name_tip__"]
+
+    def hint(self, name):
+        from blockether.vis._shell_result import _shell_field_notes
+
+        keys = list(self)
+        return (
+            f"{name!r} is not a field of this shell result. A field answers by key, "
+            "and by attribute when no dict method has its name: "
+            f"{example([key for key in keys if key == 'exit'] + keys)}."
+            f"{name_tip(keys, name)}{self.__vis_attr_methods__} "
+            "r.err is r.out: the terminal joins stderr to stdout. "
+            f"Keys:{_shell_field_notes(keys, ' (none)')}"
+        )
+
+    return hint
+
+
 def install(namespace):
     """Attach host presentation to this session's runtime-owned result classes."""
     namespace["__VisDict__"].__repr__ = _mapping_repr
     namespace["__VisResult__"].__repr__ = _result_repr
-    namespace["__VisShell__"].__repr__ = _shell_repr
+    shell = namespace["__VisShell__"]
+    shell.__repr__ = _shell_repr
+    # A terminal joins stderr to stdout, so `out` holds both. `err` reads the same text.
+    shell.err = shell.stdout
+    shell.__vis_attr_hint__ = _shell_attr_hint(namespace)

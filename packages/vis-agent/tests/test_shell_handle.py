@@ -73,6 +73,9 @@ def test_a_field_answers_by_attribute_and_a_miss_names_the_fields(four_lines):
     assert "when no dict method has its name: r['exit'] is r.exit." in str(
         attribute.value
     )
+    assert "\n  exit: exit code; None while it runs" in str(attribute.value)
+    assert four_lines.err == four_lines["out"]
+    assert "err" not in four_lines
     with pytest.raises(KeyError) as key:
         four_lines["nope"]
     assert "'nope' is not a key of 'shell' result." in str(key.value)

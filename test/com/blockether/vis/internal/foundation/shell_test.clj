@@ -2592,7 +2592,7 @@
             c
             (py-ctx {:session-id sid})]
 
-        (try (expect (= [true true true true true true "exited" true true true true true]
+        (try (expect (= [true true true true true true true true "exited" true true true true true true]
                         (py c
                             (str
                               "sh = await shell('printf abcdefghij', id='aliases')\n"
@@ -2602,11 +2602,13 @@
                               "    miss = str(e)\n"
                               "[waited.stdout == waited['out'], 'stdout' not in waited,"
                               " waited.stderr == waited['out'], 'stderr' not in waited,"
+                              " waited.err == waited['out'], 'err' not in waited,"
                               " waited.logs[-4:] == 'ghij', callable(waited.logs),"
                               " waited.status, waited.status == waited['status'],"
                               " waited.out == waited['out'], waited.exit == 0,"
                               " miss.startswith(\"'output' is not a field of this shell result\"),"
-                              " \"Did you mean 'out'?\" in miss]"))))
+                              " \"Did you mean 'out'?\" in miss,"
+                              " '\\n  out: stdout AND stderr' in miss]"))))
              (finally (resources/stop-all! sid)))))
   (it
     "walks ready log windows with `next(page)` and a bounded `page.pages()` iterator"
