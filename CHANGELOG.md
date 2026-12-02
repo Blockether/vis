@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.9] - 2026-12-02
+
+### Added
+
+- Launcher: an update follows the recorded track.
+
+### Fixed
+
+- Attachments: small recordings stream with their waveform, and their measures show without a reload.
+- Snapshots: Vis orders checkpoint commits and context disposal, and reads the turn list under the prune lock.
+- Shell: the PTY bridge socket closes when its start fails.
+- Council: a stopped leader stays idle after a restart.
+- Queue: rows have no numbers, and quick moves stay steady.
+- Launcher: an update accepts commits in uppercase, finds the beta of a commit from its tag, and shows correct texts.
+- Companion: Android Vis does not freeze during a sign-in.
+
+### Changed
+
+- Turns: Vis keeps the replay of settled turns in a bounded cache. SQLite gives a turn a new revision when one of its steps changes. In long sessions, the turn start reads the history up to 6 times faster.
+- Turns: the turn start reads the provider history without Activity rows and request health.
+- Store: each iteration keeps its tool, failure and fold counts. A usage read does not decode the steps. The new columns have no CHECK, so the first start after the update does not scan the iteration table.
+- Companion: one shared clock drives each running time, and the phase line renders once a second.
+
 ## [v0.8.8] - 2026-12-02
 
 ### Fixed
