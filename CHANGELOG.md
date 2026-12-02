@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.11] - 2026-12-02
+
+### Added
+
+- Runtime: the Babashka guest gets the full sandbox surface.
+- Extensions: when an old Python extension uses the removed `blockether.vis.extension` module, Vis shows the command that updates it. For an extension in the root of its repository, the command names the root folder.
+
+### Fixed
+
+- Runtime: a turn ends when Vis cannot enter its runtime. Before, the turn retried without end after the rename from `shell` to `bash`.
+- Python: Vis does not write hang diagnostics for a discarded block, and it keeps the diagnostics when a cancellation races the unwind.
+- Store: Vis removes expired cache rows and old shell log metadata.
+- Council: the record of a failed child turn gives its error, with the code `turn_failed`.
+- Native: the gateway heap limit is 8 GB, not 5 GB.
+
+### Changed
+
+- Gateway: the journal tailer does not copy idle heads on each poll. The session list reads less from the store. Extension callbacks use the same threads again.
+
 ## [v0.8.10] - 2026-12-02
 
 ### Added
