@@ -34,12 +34,12 @@
            "print('NATIVE_KEYWORDS_READY')\n"
            ;; #207: execute the owned-process and capture boundary in the image.
            "import importlib\n"
-           "child = await shell('sleep 30')\n"
+           "child = await bash('sleep 30')\n"
            "assert isinstance(child, importlib.import_module('asyncio').Task)\n"
            "assert child.cancel() and not child.cancel()\n"
-           "try:\n    await child\nexcept asyncio.CancelledError:\n    pass\nelse:\n    raise AssertionError('cancel did not reach the child')\n"
+           "done, _ = await wait(child, timeout=10)\nassert child in done, 'cancel did not reach the child'\n"
            "assert child.cancelled() and child.logs().status == 'stopped'\n"
-           "await shell('printf native-result; exit 7', id='native-recovery')\n"
+           "await bash('printf native-result; exit 7', id='native-recovery')\n"
            "print('NATIVE_PROCESS_CLEANUP_READY')\n"
            "from pathlib import Path\n"
            ;; Cold root and subtree listings must keep native overlays without building an index.
@@ -70,8 +70,8 @@
                                          {:code (str "assert scan_kept == 279\n"
                                                      "assert len(list(scan_root.iterdir())) == 1\n"
                                                      "recovered = next(t for t in asyncio.all_tasks() if getattr(t, 'id', None) == 'native-recovery')\n"
-                                                     "result = await recovered\n"
-                                                     "assert result.exit == 7 and result.out == 'native-result'\n"
+                                                     "done, _ = await wait(recovered, timeout=30)\n"
+                                                     "assert recovered in done and recovered.exit == 7 and recovered.out == 'native-result'\n"
                                                      "print('NATIVE_TRAVERSAL_RECOVERED')")})}}]
          whole @#'native/whole-body
          stream @#'native/stream-body
