@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Attachments: recordings can be up to 64 MiB.
 - Runtime: Vis claims cached Python before it returns it, and closes the races that the TLA+ models found.
 - Docs: the site build uses `ws` 8.23.1 (GHSA-37g9-w4hg-h9qr).
+- Turns: when a provider stream breaks after answer text or tool input, Vis sends the request again. Before, the turn stopped.
+- TUI: a running step shows a dot in a circle. Shared components in an Activity row stop two columns before the edge.
 
 ### Changed
 
