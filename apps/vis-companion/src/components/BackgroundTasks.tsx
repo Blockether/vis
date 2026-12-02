@@ -297,7 +297,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
               );
             })}
             {error && <MenuNote><span role="alert">{error}</span></MenuNote>}
-            <div className="flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
+            <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 font-mono text-meta">
               {confirming
                 ? <span role="alert" className="font-bold text-err-ink">{scope}</span>
                 : (
