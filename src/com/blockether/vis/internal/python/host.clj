@@ -23,6 +23,7 @@
             [com.blockether.vis.internal.config.runtime-settings :as rt]
             [com.blockether.vis.internal.persistance.codec :as codec]
             [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
             [taoensso.telemere :as tel]))
@@ -318,8 +319,9 @@
           {"id" (:id row) "name" (:name row)})
         (throw (ex-info (str "no Task tool named `" arg "` in this session") {})))
 
+      ;; Wire keys, as in a tool result: a SubagentTask reads `child_id`, not `child-id`.
       (= tool "_task_list")
-      (into [] (keep #(task/guest-task sid (:id %))) (task/tasks sid))
+      (into [] (keep #(some-> (task/guest-task sid (:id %)) wire/->wire)) (task/tasks sid))
 
       (= tool "_task_await_batch")
       (mapv (fn [[id options]] (await-task sid call id (dissoc options "timeout_ms"))) arg)

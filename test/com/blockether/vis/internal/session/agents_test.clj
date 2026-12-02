@@ -741,6 +741,79 @@
                           "A watch without an active child ends at once"))
                 (finally (task/sweep! leader :session-close)))))))))
 
+;; Does council.changed have a reason to exist in a block? Real guest blocks, real SubagentTasks.
+(defn- block!
+  "Run `code` as one leader block and return its stdout."
+  [ctx owner code]
+  (let [result (binding [extension/*current-environment* owner]
+                 (python-env/run-python-block ctx code))]
+    (or (:stdout result) (pr-str result))))
+
+(def ^:private handles-code
+  "import asyncio\nkids = {t.session_id: t for t in asyncio.all_tasks() if type(t).__name__ == 'SubagentTask'}\n")
+
+(defdescribe council-changed-in-blocks-test
+  (it "wakes a block on a question only where await of a child cannot"
+      (let [db (h/store)
+            leader (str (h/store-session! db {:channel :api}))
+            owner {:db-info db :session-id leader}
+            first-child (child! db leader {:status "running"})
+            second-child (child! db leader {:status "running"})
+            first-ask (atom (delay nil))
+            second-ask (atom (delay nil))
+            ask-later (fn [child]
+                        (future (Thread/sleep 400)
+                                (outcome #(agents/ask {:db-info db :session-id child} "Which parser?"
+                                                      {:reply_timeout_s 8}))))]
+        (doseq [child [first-child second-child]]
+          (agents/register-task! owner (agents/info db child) (fn [_]) nil))
+        (with-fake-runtime db (atom #{leader})
+          (fn [entries]
+           (with-redefs [ps/db-council-get (fn [_ id] (get @entries id))]
+            (let [ctx (#'shell-fixture/py-ctx owner)]
+              (try
+                (expect (str/includes? (block! ctx owner (str handles-code "print(len(kids))")) "2"))
+                ;; 1. One child: await returns the running child when it asks. No watch is needed.
+                (let [asked (ask-later first-child)]
+                  (expect (str/includes?
+                            (block! ctx owner
+                                    (str handles-code
+                                         "a = kids[" (pr-str first-child) "]\n"
+                                         "r = await a\n"
+                                         "print('await-woke', r is a, a.done())"))
+                            "await-woke True False"))
+                  (reset! first-ask asked))
+                ;; 2. Two children in asyncio.wait: a question does not wake the wait.
+                (let [asked (ask-later second-child)]
+                  (expect (str/includes?
+                            (block! ctx owner
+                                    (str handles-code
+                                         "done, _ = await asyncio.wait(list(kids.values()), timeout=2, "
+                                         "return_when=asyncio.FIRST_COMPLETED)\n"
+                                         "print('wait-woke', len(done))"))
+                            "wait-woke 0"))
+                  ;; 3. The same wait with a watch wakes with the asking child.
+                  (expect (str/includes?
+                            (block! ctx owner
+                                    (str handles-code
+                                         "watch = council.changed()\n"
+                                         "done, _ = await asyncio.wait([*kids.values(), watch], timeout=2, "
+                                         "return_when=asyncio.FIRST_COMPLETED)\n"
+                                         "print('watch-woke', done == {watch}, "
+                                         (pr-str second-child) " in [r['session_id'] for r in watch.result()['requests']])"))
+                            "watch-woke True True"))
+                  (reset! second-ask asked))
+                ;; 4. No active child: the watch ends at once with an empty batch.
+                (doseq [child [first-child second-child]]
+                  (agents/finish! db child "cancelled"))
+                (doseq [asked [@first-ask @second-ask]] (deref asked 10000 nil))
+                (expect (str/includes?
+                          (block! ctx owner
+                                  "import asyncio\nw = council.changed()\nr = await asyncio.wait_for(w, 2)\nprint('idle', r['requests'])")
+                          "idle []"))
+                (finally (python-env/dispose-python-context! ctx)
+                         (task/sweep! leader :session-close))))))))))
+
 ;; Issue #388 a child had 64 iterations, no warning and a hard stop without a handoff. A
 ;; parent could not add iterations, so the only option was a new child without the context.
 (defdescribe
