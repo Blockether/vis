@@ -100,6 +100,56 @@
               (expect (empty? @@#'pyx/session-contexts))
               (expect (empty? @@#'pyx/context-builds)))))))))
 
+(defdescribe extension-context-disposal-test
+  (it "does not install a context row after disposal marks the session"
+    (let [checked (promise)
+          release (promise)
+          disposer (promise)
+          rows @#'pyx/session-contexts
+          cache-key [::sandbox :fixture]
+          row {:context ::local}
+          disposed-at-install (promise)
+          disposed? env/python-context-disposed?]
+      (add-watch rows ::installation
+                 (fn [_ _ _ new]
+                   (when (contains? new cache-key)
+                     (deliver disposed-at-install (disposed? ::sandbox)))))
+      (with-redefs-fn {#'env/python-context-disposed? (fn [session]
+                                                      (let [marked? (disposed? session)]
+                                                        (deliver checked true)
+                                                        @release
+                                                        marked?))
+                       #'env/py-close-session! (constantly nil)
+                       #'env/close-extension-contexts! pyx/close-session-contexts!
+                       #'pyx/discard-context! (constantly nil)}
+        (fn []
+          (let [install (future (#'pyx/install-built-context! cache-key row))]
+            (try
+              (expect (true? (deref checked 5000 false)))
+              (let [dispose (future (deliver disposer (Thread/currentThread))
+                                    (env/dispose-python-context! ::sandbox))
+                    ^Thread thread (deref disposer 5000 nil)
+                    deadline (+ (System/nanoTime) 5000000000)]
+                (try
+                  (expect (some? thread))
+                  ;; Disposal must reach the mark or wait for the publication lock.
+                  (expect (loop []
+                            (cond (disposed? ::sandbox) true
+                                  (= Thread$State/BLOCKED (.getState thread)) true
+                                  (> (System/nanoTime) deadline) false
+                                  :else (do (Thread/onSpinWait) (recur)))))
+                  (deliver release true)
+                  (expect (= row (deref install 5000 ::timeout)))
+                  (expect (false? (deref disposed-at-install 5000 ::timeout)))
+                  (finally
+                    (deliver release true)
+                    (expect (nil? (deref dispose 5000 ::timeout))))))
+              (expect (disposed? ::sandbox))
+              (expect (empty? @rows))
+              (finally
+                (deliver release true)
+                (deref install 5000 ::timeout)))))))))
+
 (defn- call-worker
   [key]
   (try (worker/run key "fixture" "None")

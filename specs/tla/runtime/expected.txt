@@ -11,8 +11,8 @@ CouncilRequestWatch.cfg pass
 ExtensionReload.adversarial.cfg pass
 ExtensionReload.cfg pass
 ExtensionReload.cleanup.cfg pass
-# baseline: defect of the modeled code — disposal can mark an already-admitted publication before the row update.
-ExtensionReload.disposal-race.cfg fail NoPublicationAfterDisposalMark
+ExtensionReload.disposal-race.cfg pass
+mutants/ExtensionReload_DisposalWithoutPublicationLock.cfg fail NoPublicationAfterDisposalMark
 HostCallRPC.adversarial.cfg pass
 HostCallRPC.cfg pass
 HostTaskSettlement.adversarial.cfg pass

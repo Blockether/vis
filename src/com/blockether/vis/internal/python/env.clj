@@ -1572,6 +1572,11 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   [session]
   (contains? @disposed-sessions session))
 
+(defn ^:no-doc with-context-disposal-lock!
+  "Run `f` without allowing Python context disposal to mark a session."
+  [f]
+  (locking disposed-sessions (f)))
+
 (def ^:private restore-reports
   "Python context -> what its restore brought back. `:lost` maps each name the
    restart could not bring back to the reason; `:held` is every name the snapshot

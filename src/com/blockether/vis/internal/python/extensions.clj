@@ -2199,12 +2199,13 @@
           old
           (get @session-contexts cache-key)]
 
-      (when (or closed? (env/python-context-disposed? (first cache-key)))
-        (discard-context! (:context row) false)
-        (throw (ex-info "Python extension session is no longer running" {:type ::session-closed})))
-      (swap! session-contexts assoc cache-key row)
-      (discard-context! (:context old))
-      row)))
+      (if (env/with-context-disposal-lock!
+            #(when-not (or closed? (env/python-context-disposed? (first cache-key)))
+               (swap! session-contexts assoc cache-key row)))
+        (do (discard-context! (:context old))
+            row)
+        (do (discard-context! (:context row) false)
+            (throw (ex-info "Python extension session is no longer running" {:type ::session-closed})))))))
 
 (defn- session-context!
   "Answer the session context for `cache-key`, and call `build!` when it is missing.
