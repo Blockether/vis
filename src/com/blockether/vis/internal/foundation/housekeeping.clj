@@ -36,6 +36,8 @@
    `purge!` removes journal files and sandbox snapshots directly, confined to the
    events or sandbox store."
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
@@ -45,7 +47,9 @@
             [taoensso.telemere :as tel])
   (:import [com.blockether.vispython Locations]
            [java.io File]
+           [java.lang ProcessHandle]
            [java.nio.file FileVisitResult Files LinkOption Path SimpleFileVisitor]
+           [java.util.concurrent TimeUnit]
            [java.nio.file.attribute BasicFileAttributes]))
 
 (def default-stale-days "Age past which unattended state is worth mentioning: two weeks." 14)
@@ -54,6 +58,18 @@
 (def ^:const scratch-idle-ms (* 7 (long day-ms)))
 
 (def ^:private ^:const hour-ms 3600000)
+
+(def default-log-budget-bytes (* 2 1024 1024 1024))
+
+(def default-scratch-budget-bytes (* 10 1024 1024 1024))
+
+(def default-sandbox-budget-bytes (* 2 1024 1024 1024))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" scratch-no-follow
+  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+
+(defn- scratch-directory? [^File dir]
+  (Files/isDirectory (.toPath dir) scratch-no-follow))
 
 (defn- ms->days ^long [^long ms] (long (quot ms (long day-ms))))
 
@@ -230,6 +246,110 @@
    is not empty, or a file another process already took, is not an error here."
   [^Path p]
   (try (Files/deleteIfExists p) (catch Throwable _ false)))
+
+(defn- sweep-oldest!
+  "Remove stale items, then remove the oldest items until the store fits."
+  [entries cutoff budget remove!]
+  (reduce (fn [acc {:keys [newest-ms bytes] :as entry}]
+            (let [stale? (< (long newest-ms) (long cutoff))]
+              (if (or stale? (> (long (:held acc)) (long budget)))
+                (if-let [deleted (remove! entry)]
+                  (-> acc
+                      (update :held - bytes)
+                      (update :deleted + deleted)
+                      (update :bytes + bytes)
+                      (update :over-budget-deleted + (if stale? 0 deleted)))
+                  acc)
+                (reduced acc))))
+          {:held (transduce (map :bytes) + 0 entries) :deleted 0 :bytes 0 :over-budget-deleted 0}
+          (sort-by (juxt :newest-ms :file) entries)))
+
+(defn- pid-alive?
+  [pid]
+  (when-let [pid (and pid (parse-long pid))]
+    (when (pos? (long pid))
+      (let [process (ProcessHandle/of pid)]
+        (and (.isPresent process) (.isAlive ^ProcessHandle (.get process)))))))
+
+(defn- session-live?
+  [sid dir]
+  (or (journal/live-turn-id sid)
+      (and dir (paths/with-claim-lock #(= :held (paths/claim-state dir))))))
+
+(defn- protected-log?
+  [^File root ^File file]
+  (let [relative
+        (str (.relativize (.toPath root) (.toPath file)))
+
+        sid
+        (second (re-find #"(?:^|/)shell/([a-f0-9-]{36})/" relative))
+
+        pid
+        (or (second (re-find #"-pid(\d+)(?:\.|$)" relative))
+            (second (re-find #"(?:^|/)pyext-(\d+)-" relative))
+            (second (re-find #"(?:^|/)vis-[^-]+-(\d+)-[^/]+\.jfr$" relative)))]
+
+    (or (and sid (session-live? sid (paths/scratch-directory sid))) (pid-alive? pid))))
+
+(defn sweep-logs!
+  "Sweep regular logs, including nested shell logs. Keep logs of live owners and
+   any other file marked by `protected?`."
+  [^File root cutoff budget protected?]
+  (let [canon
+        (canonical root)
+
+        entries
+        (transient [])
+
+        dirs
+        (transient [])]
+
+    (Files/walkFileTree (.toPath root)
+                        (proxy [SimpleFileVisitor] []
+                          (visitFile [^Path p ^BasicFileAttributes attrs]
+                            (when (.isRegularFile attrs)
+                              (conj! entries
+                                     {:file (.toFile p)
+                                      :bytes (.size attrs)
+                                      :newest-ms (.toMillis (.lastModifiedTime attrs))}))
+                            FileVisitResult/CONTINUE)
+                          (visitFileFailed [_p _e] FileVisitResult/CONTINUE)
+                          (postVisitDirectory [^Path p _e]
+                            (when (not= root (.toFile p)) (conj! dirs (.toFile p)))
+                            FileVisitResult/CONTINUE)))
+    (let [entries
+          (persistent! entries)
+
+          emptied
+          (volatile! #{})
+
+          swept
+          (sweep-oldest! entries
+                         cutoff
+                         budget
+                         (fn [{:keys [^File file newest-ms bytes]}]
+                           (when (and (under? canon (canonical file))
+                                      (not (protected-log? root file))
+                                      (not (protected? file))
+                                      (= newest-ms (.lastModified file))
+                                      (= bytes (.length file))
+                                      (delete-quietly! (.toPath file)))
+                             (vswap! emptied conj (.getParentFile file))
+                             1)))
+
+          removed
+          (reduce (fn [n ^File dir]
+                    (if (and (or (contains? @emptied dir) (< (.lastModified dir) (long cutoff)))
+                             (under? canon (canonical dir))
+                             (delete-quietly! (.toPath dir)))
+                      (do (vswap! emptied conj (.getParentFile dir)) (inc n))
+                      n))
+                  0
+                  (persistent! dirs))]
+
+      (assoc (dissoc swept :held)
+        :file-count (count entries)
+        :dirs-removed removed))))
 
 (defn- sweep-files!
   "Delete every regular file under `root` older than `cutoff`, then directories
@@ -415,12 +535,6 @@
   {:deleted (+ (long (:deleted a)) (long (:deleted b)))
    :bytes (+ (long (:bytes a)) (long (:bytes b)))})
 
-(def ^:private ^"[Ljava.nio.file.LinkOption;" scratch-no-follow
-  (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-
-(defn- scratch-directory? [^File dir]
-  (Files/isDirectory (.toPath dir) scratch-no-follow))
-
 (defn- detach-scratch!
   "Rename a free directory under the claim lock. A later sweep retries removal
    if this process stops before it can empty the renamed directory."
@@ -430,59 +544,165 @@
                 (into-array java.nio.file.CopyOption [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
     detached))
 
+(defn- linked-worktree?
+  [^Path marker]
+  (when (Files/isRegularFile marker scratch-no-follow)
+    (try (when (< (Files/size marker) 8192)
+           (when-let [[_ gitdir] (re-matches #"gitdir: ([^\r\n]+)"
+                                             (str/trim (Files/readString marker)))]
+             (let [admin (.resolve (.getParent marker) ^String gitdir)
+                   pointer (.resolve admin "gitdir")]
+
+               (and (Files/isRegularFile (.resolve admin "commondir") scratch-no-follow)
+                    (Files/isRegularFile pointer scratch-no-follow)
+                    (< (Files/size pointer) 8192)
+                    (= (canonical (.toFile marker))
+                       (canonical (.toFile (.resolve admin
+                                                     (str/trim (Files/readString pointer))))))))))
+         (catch java.io.IOException _ false))))
+
+(defn- git-worktrees
+  "Find linked worktrees, innermost first. Skip repository metadata and symlinks."
+  [^File dir]
+  (let [found (volatile! [])]
+    (Files/walkFileTree (.toPath dir)
+                        (proxy [SimpleFileVisitor] []
+                          (preVisitDirectory [^Path path _attrs]
+                            (if (= ".git" (str (.getFileName path)))
+                              FileVisitResult/SKIP_SUBTREE
+                              FileVisitResult/CONTINUE))
+                          (visitFile [^Path path ^BasicFileAttributes attrs]
+                            (when (and (.isRegularFile attrs)
+                                       (= ".git" (str (.getFileName path)))
+                                       (linked-worktree? path))
+                              (vswap! found conj (.getParent path)))
+                            FileVisitResult/CONTINUE)
+                          (visitFileFailed [_p _e] FileVisitResult/CONTINUE)))
+    (map #(.toFile ^Path %) (sort-by #(- (.getNameCount ^Path %)) @found))))
+
+(defn- remove-worktree!
+  [^File worktree]
+  (try (let [argv
+             ["git" "-c" "core.fsmonitor=false" "-C" (.getPath worktree) "worktree" "remove"
+              "--force" "--" (.getPath worktree)]
+
+             builder
+             (doto (ProcessBuilder. ^java.util.List argv)
+               (.redirectOutput java.lang.ProcessBuilder$Redirect/DISCARD)
+               (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD))
+
+             ;; Do not let a caller's Git environment point the command at a different repo.
+             env
+             (.environment builder)
+
+             _
+             (doseq [key
+                     (vec (.keySet env))
+
+                     :when (str/starts-with? key "GIT_")]
+
+               (.remove env key))
+
+             process
+             (.start builder)]
+
+         (try (and (.waitFor process 120 TimeUnit/SECONDS) (zero? (.exitValue process)))
+              (finally (when (.isAlive process) (.destroyForcibly process)))))
+       (catch java.io.IOException _ false)))
+
+(defn- remove-scratch!
+  "A free path cannot be claimed while its worktrees are removed and it is detached."
+  [^File root ^File dir]
+  (let [worktrees (git-worktrees dir)]
+    (when-let [{:keys [file worktrees]} (paths/with-claim-lock
+                                          root
+                                          (fn []
+                                            (when (and (scratch-directory? dir)
+                                                       (not (session-live? (.getName dir) dir))
+                                                       (every? remove-worktree! worktrees))
+                                              {:file (when (scratch-directory? dir)
+                                                       (detach-scratch! root dir))
+                                               :worktrees (count worktrees)})))]
+      (let [deleted (+ (long worktrees) (if file (delete-tree! file) 0))]
+        (when (and (pos? deleted) (or (nil? file) (not (.exists ^File file)))) deleted)))))
+
 (defn delete-session-scratch!
   "Remove the session scratch after its last user releases its claim."
   [session-id]
   (when-let [dir (paths/scratch-directory session-id)]
     (let [root (paths/scratch-root)]
-      (when (scratch-directory? root)
-        (when-let [detached (paths/with-claim-lock root
-                             (fn []
-                               (when (and (scratch-directory? dir) (not= :held (paths/claim-state dir)))
-                                 (detach-scratch! root dir))))]
-          (reclaim-dir! detached (canonical root)))))))
+      (when (and (scratch-directory? root) (scratch-directory? dir))
+        (let [{:keys [bytes]} (tree-stats dir)]
+          (when-let [deleted (remove-scratch! root dir)]
+            {:deleted deleted :bytes bytes}))))))
 
-(defn- older-than? [^long cutoff ^java.util.Date date]
-  (and date (< (.getTime date) cutoff)))
-
-(defn- scratch-expired?
-  [db-info ^File dir ^long cutoff]
+(defn- scratch-owner
+  [^File dir]
   (let [store (File. dir ".vis-db")]
-    (when (and (Files/isRegularFile (.toPath store) scratch-no-follow)
-               (= (:db-file db-info) (slurp store)))
-      (let [sid (parse-uuid (.getName dir))]
-        (if-let [session (p/db-get-session db-info sid)]
-          (and (< (.lastModified dir) cutoff)
-               (older-than? cutoff (:created-at session))
-               (every? #(older-than? cutoff (:created-at %))
-                       (p/db-list-session-turns-meta db-info sid)))
-          true)))))
+    (when (Files/isRegularFile (.toPath store) scratch-no-follow) (slurp store))))
+
+(defn- activity-ms
+  [row turns]
+  (when-let [^java.util.Date created (:created-at row)]
+    (reduce max
+            (.getTime created)
+            (keep #(some-> ^java.util.Date (:created-at %)
+                           .getTime)
+                  turns))))
 
 (defn sweep-session-scratch!
-  "Remove unclaimed scratch for this database after deletion or 7 days without a turn."
-  [{:keys [db-file] :as db-info} now]
-  (let [root (paths/scratch-root)
-        cutoff (- (long now) scratch-idle-ms)]
-    (when (and db-file (scratch-directory? root))
-      (reduce
-        (fn [counts ^File dir]
-          (let [id (.getName dir)
-                detached
-                (cond (and (re-matches #"\.reclaim-[a-f0-9-]+" id) (scratch-directory? dir))
-                      dir
+  "Remove unclaimed scratch past the idle window, then oldest unclaimed scratch
+   over the budget. Use file times when the session belongs to another database.
+   `:age-only?` keeps recently used scratch, even when the session row is gone."
+  ([db-info now] (sweep-session-scratch! db-info now {}))
+  ([{:keys [db-file] :as db-info} now
+    {:keys [idle-ms budget-bytes keep-sessions age-only?]
+     :or {idle-ms scratch-idle-ms budget-bytes default-scratch-budget-bytes}}]
+   (let [root (paths/scratch-root)]
+     (when (and db-file (scratch-directory? root))
+       (let [entries
+             (into
+               []
+               (keep
+                 (fn [^File dir]
+                   (let [id (.getName dir)]
+                     (when (scratch-directory? dir)
+                       (try (cond (re-matches #"\.reclaim-[a-f0-9-]+" id) (assoc (tree-stats dir)
+                                                                            :file dir
+                                                                            :newest-ms 0
+                                                                            :detached? true)
+                                  (and (parse-uuid id)
+                                       (not (contains? keep-sessions id))
+                                       (not (session-live? id dir)))
+                                  (let [sid (parse-uuid id)
+                                        owned? (= db-file (scratch-owner dir))
+                                        row (when owned? (p/db-get-session db-info sid))
+                                        stats (tree-stats dir)
+                                        activity (if row
+                                                   (activity-ms
+                                                     row
+                                                     (p/db-list-session-turns-meta db-info sid))
+                                                   0)]
 
-                      (paths/scratch-directory id)
-                      (paths/with-claim-lock root
-                        (fn []
-                          (when (and (scratch-directory? dir)
-                                     (not= :held (paths/claim-state dir))
-                                     (scratch-expired? db-info dir cutoff))
-                            (detach-scratch! root dir)))))]
-            (if detached
-              (add-counts counts (reclaim-dir! detached (canonical root)))
-              counts)))
-        {:deleted 0 :bytes 0}
-        (.listFiles root)))))
+                                    (when activity
+                                      (assoc stats
+                                        :file dir
+                                        :newest-ms
+                                        (if (and owned? (nil? row) (not age-only?))
+                                          0
+                                          (max (:newest-ms stats) activity (.lastModified dir)))))))
+                            (catch Exception _ nil))))))
+               (.listFiles root))]
+         (dissoc (sweep-oldest! entries
+                                (- (long now) (long idle-ms))
+                                (if age-only? Long/MAX_VALUE budget-bytes)
+                                (fn [{:keys [^File file detached?]}]
+                                  (try (if detached?
+                                         (let [n (delete-tree! file)]
+                                           (when (and (pos? n) (not (.exists file))) n))
+                                         (remove-scratch! root file))
+                                       (catch java.io.IOException _ nil))))
+           :held))))))
 
 (defn scratch-size-warning
   "Text for the agent when its scratch files exceed 10 GiB. Never deletes files."
@@ -609,7 +829,9 @@
 (defn- trim-pycache!
   "Remove the oldest cold entries until `held` is within `budget`."
   [entries ^String canon held budget]
-  (let [parents (java.util.HashSet.)
+  (let [parents
+        (java.util.HashSet.)
+
         {:keys [report]}
         (reduce (fn [{:keys [held] :as acc} [_ ^File file size]]
                   (cond (<= (long held) (long budget)) (reduced acc)
@@ -621,8 +843,14 @@
                         :else acc))
                 {:held held :report {:deleted 0 :bytes 0}}
                 (sort-by first entries))]
+
     (reduce (fn [report ^File parent]
-              (loop [report report, dir parent]
+              (loop [report
+                     report
+
+                     dir
+                     parent]
+
                 (if (and (under? canon (canonical dir))
                          (empty? (.list dir))
                          (delete-quietly! (.toPath dir)))
@@ -728,6 +956,7 @@
    the logs. The other roots run each day."
   [{:id :logs
     :dir logs-dir
+    :budget-bytes default-log-budget-bytes
     :retention-days default-retention-days
     :every-ms default-log-sweep-interval-ms}
    {:id :gateway-events :dir events-dir :retention-days default-retention-days :every-ms day-ms}
@@ -811,10 +1040,13 @@
         (sweep-window pass retention-days)
 
         swept
-        (sweep-files! dir canon (:cutoff-ms window))
+        (if (= id :logs)
+          (sweep-logs! dir (:cutoff-ms window) (or budget-override budget-bytes) (constantly false))
+          (sweep-files! dir canon (:cutoff-ms window)))
 
         trimmed
-        (when budget-bytes (trim-to-budget! dir canon (long (or budget-override budget-bytes))))]
+        (when (and budget-bytes (not= id :logs))
+          (trim-to-budget! dir canon (long (or budget-override budget-bytes))))]
 
     [(merge {:id id :root canon}
             window
@@ -1034,6 +1266,69 @@
   (if-let [uuid (parse-uuid id)]
     (try (some? (p/db-get-session db-info uuid)) (catch Throwable _ true))
     false))
+
+(defn sweep-sandbox-turns!
+  "Remove old or over-budget legacy turn snapshots of inactive sessions. A
+   session row proves ownership; an absent row only proves absence in this DB. Live
+   definitions and the current checkpoint are not part of this store.
+   For an operator who has checked the other stores, `:orphans-only?` selects
+   snapshots with no row in this DB without an age window or a budget."
+  ([db-info now] (sweep-sandbox-turns! db-info now {}))
+  ([db-info now
+    {:keys [budget-bytes keep-sessions orphans-only?]
+     :or {budget-bytes default-sandbox-budget-bytes}}]
+   (let [root
+         (sandbox-dir)
+
+         scratch
+         (paths/scratch-root)
+
+         eligible?
+         (fn [sid]
+           (let [row (p/db-get-session db-info (parse-uuid sid))]
+             (if orphans-only?
+               (nil? row)
+               (or row
+                   (when-let [dir (paths/scratch-directory sid)]
+                     (and (scratch-directory? dir) (= (:db-file db-info) (scratch-owner dir))))))))
+
+         entries
+         (when (and (:db-file db-info) (scratch-directory? root))
+           (into []
+                 (keep (fn [^File dir]
+                         (let [name
+                               (.getName dir)
+
+                               sid
+                               (first (str/split name #"\." 2))]
+
+                           (when (and (= name (str sid ".turns"))
+                                      (parse-uuid sid)
+                                      (scratch-directory? dir)
+                                      (not (contains? keep-sessions sid))
+                                      (not (session-live? sid (paths/scratch-directory sid)))
+                                      (eligible? sid))
+                             (assoc (tree-stats dir)
+                               :file dir
+                               :sid sid)))))
+                 (.listFiles root)))]
+
+     (dissoc (sweep-oldest!
+               entries
+               (if orphans-only? Long/MAX_VALUE (- (long now) (* default-retention-days day-ms)))
+               budget-bytes
+               (fn [{:keys [^File file sid]}]
+                 (let [remove! (fn []
+                                 (when (and (scratch-directory? file)
+                                            (not (session-live? sid (paths/scratch-directory sid)))
+                                            (eligible? sid))
+                                   (let [n (delete-tree! file)]
+                                     (when (and (pos? n) (not (.exists file))) n))))]
+                   ;; The publisher takes the scratch claim before it writes a turn.
+                   (if (scratch-directory? scratch)
+                     (paths/with-claim-lock scratch remove!)
+                     (remove!)))))
+       :held))))
 
 (defn- scan-sandbox
   "Report snapshot files of sessions with no row, and temp files of killed writes,

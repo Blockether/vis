@@ -7,6 +7,8 @@
    `*cache-home*`, `*python-home*`, `*events-home*` and `*sandbox-home*`; no test
    may read, let alone delete, anything under the real `~/.vis`."
   (:require [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.janitor :as janitor]
@@ -76,8 +78,8 @@
           (doseq [sid [old claimed recent idle foreign orphan detached]]
             (let [dir (io/file root (str sid))]
               (when-not (= sid detached)
-                (touch! dir ".vis-db" 2 (if (= sid foreign) "/other/store/vis.db" db-file)))
-              (touch! dir "tmp/output" 2 "temporary data")
+                (touch! dir ".vis-db" 15 (if (= sid foreign) "/other/store/vis.db" db-file)))
+              (touch! dir "tmp/output" (if (= sid old) 15 2) "temporary data")
               (.setLastModified dir old-ms)))
           (let [dir (io/file root (str claimed))]
             (paths/with-claim-lock root #(paths/claim-dir! dir))
@@ -89,6 +91,116 @@
                 (expect (not (.exists (io/file root (str sid))))))
               (finally
                 (paths/with-claim-lock root #(paths/release-dir-claim! dir)))))))))
+
+(defdescribe
+  disk-budgets-test
+  (it "removes oldest nested logs first and keeps live owners past the age window"
+      (let [root
+            (tmp-dir "vis-log-budget")
+
+            now
+            (System/currentTimeMillis)
+
+            sid
+            (str (random-uuid))
+
+            old
+            (touch! root "2026-09-11/shell/old/output.log" 6 "past")
+
+            new
+            (touch! root "2026-09-12/shell/new/output.log" 1 "keep")
+
+            session-log
+            (touch! root (str "2026-09-12/shell/" sid "/output.log") 40 "live")
+
+            pid-log
+            (touch! root (str "2026-09-12/gateway-live-pid" (paths/process-id) ".log") 40 "live")]
+
+        (with-redefs [journal/live-turn-id #(when (= % sid) "running")]
+          (let [report (housekeeping/sweep-logs! root (- now (* 14 day-ms)) 12 (constantly false))]
+            (expect (= 1 (:over-budget-deleted report)))
+            (expect (not (.exists old)))
+            (expect (not (.exists (.getParentFile old))))
+            (expect (every? #(.exists ^File %) [new session-log pid-log]))))))
+  (it
+    "removes a linked worktree through Git when scratch exceeds its budget"
+    (let [home
+          (tmp-dir "vis-worktree-budget")
+
+          root
+          (io/file home "scratch")
+
+          repo
+          (io/file home "repo")
+
+          id
+          (str (random-uuid))
+
+          dir
+          (io/file root id)
+
+          worktree
+          (io/file dir "tmp" "worktree")
+
+          db-file
+          (str (io/file home "vis.db"))
+
+          now
+          (System/currentTimeMillis)
+
+          git
+          (fn [& args]
+            (apply shell/sh "git" "-C" (str repo) args))]
+
+      (.mkdirs repo)
+      (expect (zero? (:exit (git "init" "-q"))))
+      (expect (zero? (:exit (git "-c" "user.email=test@example.com"
+                                 "-c" "user.name=Test"
+                                 "commit" "-qm"
+                                 "Initialize" "--allow-empty"))))
+      (touch! dir ".vis-db" 0 db-file)
+      (expect (zero? (:exit (git "worktree" "add" "-q" "--detach" (str worktree)))))
+      (with-redefs [paths/scratch-root
+                    (constantly root)
+
+                    p/db-get-session
+                    (constantly {:created-at (java.util.Date. now)})
+
+                    p/db-list-session-turns-meta
+                    (constantly [])]
+
+        (let [report (housekeeping/sweep-session-scratch! {:db-file db-file} now {:budget-bytes 0})]
+          (expect (pos? (:over-budget-deleted report)))
+          (expect (not (.exists dir)))
+          (expect (= 1
+                     (count (re-seq #"(?m)^worktree "
+                                    (:out (git "worktree" "list" "--porcelain"))))))))))
+  (it "removes the oldest inactive sandbox turns, not current or foreign turns"
+      (let [root
+            (tmp-dir "vis-turn-budget")
+
+            [old recent live active foreign]
+            (repeatedly 5 #(str (random-uuid)))
+
+            snapshot
+            (fn [sid]
+              (io/file root (str sid ".turns") "state.py"))]
+
+        (doseq [[sid age] [[old 5] [recent 1] [live 40] [active 40] [foreign 40]]]
+          (touch! root (str sid ".turns/state.py") age "1234"))
+        (binding [housekeeping/*sandbox-home* root]
+          (with-redefs [journal/live-turn-id #(when (= % live) "running")
+                        paths/scratch-directory #(io/file root "scratch" (str %))
+                        paths/claim-state #(if (= active (.getName ^File %)) :held :none)
+                        p/db-get-session (fn [_ sid]
+                                           (when (#{old recent live active} (str sid)) {}))]
+
+            (let [report (housekeeping/sweep-sandbox-turns! {:db-file "/test/vis.db"}
+                                                            (System/currentTimeMillis)
+                                                            {:budget-bytes 4})]
+              (expect (pos? (:over-budget-deleted report)))
+              (expect (not (.exists ^File (snapshot old))))
+              (expect (every? #(.exists ^File (snapshot %)) [recent live active foreign]))))))))
 
 (defdescribe scan-journals-test
              (it "reports only `.ndjson` journals older than the cutoff"

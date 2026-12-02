@@ -2553,8 +2553,11 @@
                            :every-ms 3600000
                            :on "vis.session.deleted"
                            :run (fn []
-                                  (let [result (housekeeping/sweep-session-scratch! (lp/db-info)
-                                                                                     (util/now-ms))]
+                                  (let [db (lp/db-info)
+                                        now (util/now-ms)
+                                        turns (housekeeping/sweep-sandbox-turns! db now)
+                                        scratch (housekeeping/sweep-session-scratch! db now)
+                                        result (merge-with + turns scratch)]
                                     (when (pos? (:deleted result 0)) result)))})
 
          ;; Old extension snapshots of the global folder and of each project (#509).
