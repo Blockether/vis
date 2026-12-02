@@ -23,6 +23,10 @@
 
 ;; Fixtures
 
+;; The gateway wiring fills this slot in production. Through the var, `with-redefs` of
+;; `journal/live-turn-id` reaches housekeeping.
+(housekeeping/set-live-turn-id-fn! #'journal/live-turn-id)
+
 (defn- tmp-dir ^File [prefix] (test-temp/temp-dir prefix))
 
 ;; `scan` and `purge!` also read the sandbox directory. Each test gets its own,

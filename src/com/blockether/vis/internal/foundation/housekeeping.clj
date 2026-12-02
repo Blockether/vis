@@ -37,7 +37,6 @@
    events or sandbox store."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
@@ -271,9 +270,18 @@
       (let [process (ProcessHandle/of pid)]
         (and (.isPresent process) (.isAlive ^ProcessHandle (.get process)))))))
 
+(defonce ^:private live-turn-id-fn
+  ;; Slot: the gateway wiring sets `gateway.journal/live-turn-id`.
+  (atom (constantly nil)))
+
+(defn set-live-turn-id-fn!
+  "Set the function that returns the turn that runs for a session in any Vis process."
+  [f]
+  (reset! live-turn-id-fn f))
+
 (defn- session-live?
   [sid dir]
-  (or (journal/live-turn-id sid)
+  (or (@live-turn-id-fn sid)
       (and dir (paths/with-claim-lock #(= :held (paths/claim-state dir))))))
 
 (defn- protected-log?

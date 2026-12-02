@@ -11,6 +11,7 @@
    wiring live."
   (:require [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.council.core :as council]
+            [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.foundation.introspection :as introspection]
             [com.blockether.vis.internal.foundation.mcp.sampling :as sampling]
             [com.blockether.vis.internal.automation.core :as automation]
@@ -112,6 +113,8 @@
     (sampling/install-model! #'router/llm-text!)
     (journal/set-relevant-sid-fn! #'state/session-known?)
     (python-exec/set-history-owner-fn! #'journal/process-stamp)
+    ;; Housekeeping keeps the files of a session whose turn runs in any process.
+    (housekeeping/set-live-turn-id-fn! #'journal/live-turn-id)
     (journal/set-relevant-sids-fn! #'state/tracked-session-ids)
     ;; Task events go to the session journal in every process that owns the database,
     ;; also a persisted CLI run without the HTTP server.
