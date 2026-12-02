@@ -63,7 +63,7 @@ jobs:
           cache-dependency-path: packages/vis-agent/pyproject.toml
       - run: python -m pip install './packages/vis-agent[docs]'
         working-directory: .
-      - run: clojure -X:deps prep
+      - run: bin/prepare-jvm
         working-directory: .
       - run: clojure -M:test --namespace com.blockether.vis.internal.docs.core-test --namespace com.blockether.vis.internal.docs.corpus-test
         working-directory: .
@@ -113,7 +113,7 @@ jobs:
           cache-dependency-path: packages/vis-agent/pyproject.toml
       - run: python -m pip install './packages/vis-agent[docs]'
         working-directory: .
-      - run: clojure -X:deps prep
+      - run: bin/prepare-jvm
         working-directory: .
       - run: npm ci
       - run: npm run build

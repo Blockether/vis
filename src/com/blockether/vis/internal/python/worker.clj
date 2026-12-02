@@ -772,17 +772,16 @@
             (try
               ;; Only the control channel can report block output. Do not retain
               ;; process output, which could contain data the model did not print.
-              (.start (doto (Thread. ^Runnable
-                              #(try (with-open [in (.getInputStream process)]
-                                      (.transferTo in (java.io.OutputStream/nullOutputStream)))
-                                    (catch IOException _ nil))
-                              "vis-runtime-worker-output")
-                        (.setDaemon true)))
+              (.start (.newThread (util/daemon-thread-factory "vis-runtime-worker-output")
+                                  ^Runnable
+                                  #(try (with-open [in (.getInputStream process)]
+                                          (.transferTo in (java.io.OutputStream/nullOutputStream)))
+                                        (catch IOException _ nil))))
               (if-let [accepted (await-worker-connection server process deadline)]
                 (let [peer (child/peer-over accepted)
-                      thread (Thread. ^Runnable #(child/pump! peer serve (constantly "The runtime worker stopped."))
-                                "vis-runtime-worker-pump")]
-                  (.setDaemon thread true)
+                      thread (.newThread (util/daemon-thread-factory "vis-runtime-worker-pump")
+                                         ^Runnable
+                                         #(child/pump! peer serve (constantly "The runtime worker stopped.")))]
                   (.start thread)
                   {:process process :peer peer :deadline deadline
                    :close! (fn [] (try (.close ^SocketChannel (:channel peer))
