@@ -1574,8 +1574,9 @@
         (jdbc/execute! (:datasource s1) ["DROP TABLE session_attachment"])
         (jdbc/execute! (:datasource s1)
                        ["CREATE TABLE session_attachment (id TEXT PRIMARY KEY NOT NULL)"])
-        (jdbc/execute! (:datasource s1)
-                       ["ALTER TABLE session_state DROP COLUMN prompt_cache_state"])
+        (jdbc/execute! (:datasource s1) ["DROP INDEX idx_session_state_prompt_cache_expiry"])
+        (doseq [column ["prompt_cache_state" "prompt_cache_expires_at"]]
+          (jdbc/execute! (:datasource s1) [(str "ALTER TABLE session_state DROP COLUMN " column)]))
         (doseq [suffix ["ai" "bd" "bu" "au"]]
           (jdbc/execute! (:datasource s1) [(str "DROP TRIGGER trg_transcript_request_fts_" suffix)]))
         (jdbc/execute! (:datasource s1) ["DROP TABLE transcript_request_fts"])
@@ -1604,7 +1605,8 @@
               ;; NOT NULL without a DEFAULT is not addable in SQLite: left alone
               ;; rather than failing the open.
               (expect (not (contains? cols "media_type"))))
-            (expect (contains? (table-columns s2 "session_state") "prompt_cache_state"))
+            (expect (every? (table-columns s2 "session_state")
+                            ["prompt_cache_state" "prompt_cache_expires_at"]))
             (expect (every? (table-columns s2 "session_turn_iteration")
                             ["council_input" "council_publications" "user_input" "llm_assistant_raw"
                              "presentation_content" "presentation_status" "presentation_repair"]))

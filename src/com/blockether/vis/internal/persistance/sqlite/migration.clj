@@ -818,7 +818,11 @@
         (recur (assoc acc (str/lower-case (.getString rs "name")) (.getString rs "sql")))
         acc))))
 
-(defn- ensure-unique-index!
+(def ^:private replaced-indexes
+  "Query indexes for which an earlier V1 used a different definition."
+  #{"idx_activity_invocation_running"})
+
+(defn- ensure-index-definition!
   [^java.sql.Connection conn {:keys [name sql]}]
   (with-open [tx (.createStatement conn)]
     (.executeUpdate tx "BEGIN IMMEDIATE")
@@ -829,23 +833,25 @@
          (.executeUpdate tx "COMMIT")
          (catch Exception e
            (.executeUpdate tx "ROLLBACK")
-           (throw (ex-info "Cannot restore a required unique store index"
+           (throw (ex-info "Cannot restore a required store index"
                            {:type :persistance/invalid-store-schema :index name}
                            e))))))
 
 (defn- reconcile-canonical-indexes!
-  "Add missing query indexes and restore the definitions of required unique indexes."
+  "Add missing query indexes and restore the definitions of changed and unique indexes."
   [^DataSource ds locations]
   (let [objects (canonical-objects (migration-sql-texts locations))]
     (with-open [conn (.getConnection ds)]
       (let [held (existing-indexes conn)]
         (doseq [{:keys [kind name sql] :as object} objects
                 :when (= "index" kind)]
+
           (let [key (str/lower-case name)
                 current (get held key)]
-            (if (re-find #"(?i)^create\s+unique\s+index" sql)
+
+            (if (or (replaced-indexes key) (re-find #"(?i)^create\s+unique\s+index" sql))
               (when-not (and current (= (schema-sql-key sql) (schema-sql-key current)))
-                (ensure-unique-index! conn object))
+                (ensure-index-definition! conn object))
               (when-not (contains? held key)
                 (try (execute-ddl! conn sql) (catch Throwable _ nil))))))))))
 

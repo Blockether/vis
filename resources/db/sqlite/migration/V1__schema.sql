@@ -372,6 +372,7 @@ CREATE TABLE session_state (
   llm_root_provider     TEXT,
   llm_root_model        TEXT,
   prompt_cache_state    BLOB,  -- Nippy: one latest exact provider-prefix checkpoint
+  prompt_cache_expires_at INTEGER,
   created_at            INTEGER NOT NULL,
 
   UNIQUE (session_soul_id, version)
@@ -380,6 +381,9 @@ CREATE TABLE session_state (
 -- Each workspace pins to exactly one session_state (1:1 invariant).
 CREATE UNIQUE INDEX uq_session_state_workspace
   ON session_state(workspace_id);
+
+CREATE INDEX idx_session_state_prompt_cache_expiry
+  ON session_state(prompt_cache_expires_at) WHERE prompt_cache_state IS NOT NULL;
 
 CREATE INDEX idx_session_state_soul
   ON session_state(session_soul_id, version);
@@ -1358,7 +1362,8 @@ CREATE TABLE activity_invocation (
   PRIMARY KEY (history_id, id),
   UNIQUE (history_id, sequence)
 );
-CREATE INDEX idx_activity_invocation_running ON activity_invocation(history_id, state, sequence);
+CREATE INDEX idx_activity_invocation_running
+  ON activity_invocation(history_id, sequence) WHERE state = 'running';
 
 -- Sparse settings follow the entity, not a cached runtime or a client.
 CREATE TABLE session_setting (

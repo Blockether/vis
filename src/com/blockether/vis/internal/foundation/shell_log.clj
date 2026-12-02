@@ -14,11 +14,10 @@
    finished\": the process's own status belongs to its handle, not to a read of
    its log. `is-truncated` is a cap on THIS read alone and never on the file.
 
-   The log is PERSISTENT and belongs to the SESSION: it outlives the process's
-   exit, a daemon restart, and the turn that started the command. It dies with
-   the session — [[delete-session-logs!]] runs where the session record is
-   deleted, and the DB index row is scoped to the session soul, so the database
-   cascade retires it in the same breath.
+   A log belongs to its session. It survives the command and a daemon restart.
+   The disk sweep removes old logs. The database sweep removes their catalog
+   rows after the files are gone. When a session is deleted,
+   [[delete-session-logs!]] removes its files and the database deletes its rows.
 
    Bytes on disk, index in the DB. The log never becomes a row: it is an
    file read by offset, and sqlite would turn every pump flush into
@@ -32,7 +31,9 @@
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as persistance])
   (:import (java.io File InputStream OutputStream RandomAccessFile)
-           (java.nio.charset StandardCharsets)))
+           (java.lang ProcessHandle)
+           (java.nio.charset StandardCharsets)
+           (java.nio.file Files LinkOption)))
 
 (defn log-chunk?
   [x]
@@ -125,6 +126,14 @@
       (let [n (.read in buffer 0 (alength buffer))]
         (when-not (neg? n) (when (pos? n) (.write out buffer 0 n) (.flush out)) (recur))))))
 
+(defonce ^:private active-sinks (atom {}))
+
+(defn- release-sink!
+  [key token]
+  (swap! active-sinks (fn [sinks]
+                        (let [left (disj (get sinks key) token)]
+                          (if (seq left) (assoc sinks key left) (dissoc sinks key))))))
+
 (defn close!
   "Flush and close a sink. Idempotent and never throws — a log that cannot be
    closed must not take the shell's teardown down with it."
@@ -132,6 +141,8 @@
   (when-let [^OutputStream out (:out sink)]
     (try (.flush out) (catch Throwable _ nil))
     (try (.close out) (catch Throwable _ nil)))
+  (when-let [[key token] (:claim sink)]
+    (release-sink! key token))
   nil)
 
 (defn delete-session-logs!
@@ -313,11 +324,21 @@
   "Start a run with an empty log. The pump writes to `:out`; readers use `:path`."
   ([session id] (open! session id nil))
   ([session id generation]
-   (let [^File f (if generation
-                   (io/file (session-dir session) "generations" (str (safe-name generation) ".log"))
-                   (io/file (session-dir session) (str (safe-name id) ".log")))]
-     (io/make-parents f)
-     {:path (.getPath f) :out (bounded-output f)})))
+   (let [^File f
+         (if generation
+           (io/file (session-dir session) "generations" (str (safe-name generation) ".log"))
+           (io/file (session-dir session) (str (safe-name id) ".log")))
+
+         key
+         [(str session) (str id)]
+
+         token
+         (Object.)]
+
+     (swap! active-sinks update key (fnil conj #{}) token)
+     (try (io/make-parents f)
+          {:path (.getPath f) :out (bounded-output f) :claim [key token]}
+          (catch Throwable t (release-sink! key token) (throw t))))))
 
 (defn- log-layout
   "Read the truncation marker at the head boundary, if present. Its count
@@ -593,6 +614,50 @@
 
 (def index-kind "`kind` of a shell-log sidecar row." :shell-log)
 
+(defn- owner-alive?
+  "True while the Vis process that indexed an unfinished run is still alive."
+  [pid]
+  (when (and (integer? pid) (pos? (long pid)))
+    (try (some-> ^ProcessHandle (.orElse (ProcessHandle/of (long pid)) nil)
+                 (.isAlive))
+         (catch SecurityException _ true))))
+
+(def ^:private ^"[Ljava.nio.file.LinkOption;" follow-links (make-array LinkOption 0))
+
+(defn- missing-file?
+  "True only when the file is known not to exist. An inaccessible file stays."
+  [^File file]
+  (Files/notExists (.toPath file) follow-links))
+
+(defn active?
+  "True while this process holds a sink for the catalog entry."
+  [{:keys [session_soul_id aggregate_key]}]
+  (contains? @active-sinks [session_soul_id aggregate_key]))
+
+(defn- legacy-run-live?
+  "For old unfinished rows without an owner PID, keep the row while a process
+   holds the session scratch claim."
+  [session]
+  (when-let [dir (paths/scratch-directory session)]
+    (paths/with-claim-lock #(= :held (paths/claim-state dir)))))
+
+(defn orphaned?
+  "True when the catalog entry has no active sink, owner, or readable log path.
+   The disk sweep owns expiry. Wait until it removes the file."
+  [date-dirs {:keys [session_soul_id aggregate_key log_path owner_pid ended_at] :as row}]
+  (and (not (active? row))
+       (not (owner-alive? owner_pid))
+       (or (str/blank? log_path) (missing-file? (io/file log_path)))
+       (let [session
+             (safe-name session_soul_id)
+
+             filename
+             (str (safe-name aggregate_key) ".log")]
+
+         (and (missing-file? (io/file (paths/logs-dir) "shell" session filename))
+              (every? #(missing-file? (io/file % "shell" session filename)) date-dirs)))
+       (not (and (nil? ended_at) (nil? owner_pid) (legacy-run-live? session_soul_id)))))
+
 (defn index!
   "Upsert the row that makes ONE log findable by session: the command, the
    log path, the start, and — once the pump has seen the child die — the end and
@@ -605,15 +670,17 @@
    [[session-logs]] reads back."
   [db-info session id data]
   (when (and db-info (seq (str session)) (seq (str id)))
-    (try (persistance/db-put-extension-aggregate! db-info
-                                                  {:extension-id index-extension-id
-                                                   :aggregate-key (str id)
-                                                   :kind index-kind
-                                                   :session-soul-id (str session)
-                                                   :index-data (wire/->wire (assoc data
-                                                                              :id (str id)
-                                                                              :session-id
-                                                                              (str session)))})
+    (try (persistance/db-put-extension-aggregate!
+           db-info
+           {:extension-id index-extension-id
+            :aggregate-key (str id)
+            :kind index-kind
+            :session-soul-id (str session)
+            :index-data (wire/->wire (cond-> (assoc data
+                                               :id (str id)
+                                               :session-id (str session))
+                                       (nil? (:ended-at data))
+                                       (assoc :owner-pid (paths/process-id))))})
          (catch Throwable _ nil))))
 
 (defn session-logs

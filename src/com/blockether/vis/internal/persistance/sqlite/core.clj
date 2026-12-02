@@ -17,7 +17,10 @@
    Connection lifecycle:
      (db-open! db-spec)   -> {:datasource ds :path ...}
      (db-close! store)    -> idempotent dispose"
-  (:require [com.blockether.vis.internal.util :as util :refer [now-ms]]
+  (:require [com.blockether.svar.core :as svar]
+            [com.blockether.vis.internal.util :as util :refer [now-ms]]
+            [com.blockether.vis.internal.foundation.shell-log :as shell-log]
+            [com.blockether.vis.internal.janitor :as janitor]
             [com.blockether.vis.internal.activity.core :as activity]
             [com.blockether.vis.internal.activity.event :as activity-event]
             [com.blockether.vis.contract.activity :as activity-contract]
@@ -1374,11 +1377,16 @@
             answer)))
       (f))))
 
+(declare queue-store-prune!)
+
+(defn- prune-task-id [^HikariDataSource pool] [:sqlite-prune (.getPoolName pool)])
+
 (defn- retire-disk-pool!
   "Close one pool generation, then drop its hold on the database files: they stay
    held (`paths/held-file?`) until its last connection is gone."
   [{:keys [pool holder]}]
   (close-pool! pool)
+  (locking pool (janitor/cancel! (prune-task-id pool)))
   (drop-data-version-probe! pool)
   (when holder (paths/release-held-files! holder)))
 
@@ -1402,6 +1410,7 @@
                                     file
                                     {:before #(rewrite-older-store! pool)
                                      :open? #(not (.isClosed pool))})
+         (queue-store-prune! pool file)
          pool
          (catch Throwable t (try (.close pool) (catch Throwable _ nil)) (throw t)))))
 
@@ -2174,6 +2183,30 @@
             :prompt_cache_state
             <-blob)))
 
+(defn- prompt-cache-expiry
+  "First millisecond when this checkpoint cannot be read. An invalid entry has no lifetime."
+  [state]
+  (let [route
+        (:route state)
+
+        provider
+        (when (vector? route) (first route))
+
+        at-ms
+        (get-in state [:entry :at-ms])]
+
+    (if (and (or (keyword? provider) (string? provider))
+             (integer? at-ms)
+             (<= 0 at-ms Long/MAX_VALUE))
+      (long (min Long/MAX_VALUE (+' at-ms (:ttl-ms (svar/provider-prompt-cache provider)) 1)))
+      0)))
+
+(defn- prompt-cache-columns
+  "Write the checkpoint and its expiry together."
+  [state]
+  {:prompt_cache_state (when (some? state) (->blob state))
+   :prompt_cache_expires_at (when (some? state) (prompt-cache-expiry state))})
+
 (defn db-set-session-prompt-cache-state!
   "Overwrite one session state's exact provider-prefix checkpoint. Nil clears it."
   [db-info session-state-id state]
@@ -2182,9 +2215,64 @@
                       (fn [tx-info]
                         (execute! tx-info
                                   {:update :session_state
-                                   :set {:prompt_cache_state (when (some? state) (->blob state))}
+                                   :set (prompt-cache-columns state)
                                    :where [:= :id (->ref session-state-id)]})
                         state))))
+
+(defn- prune-prompt-cache-batch!
+  "Clear up to `limit` expired checkpoints. Backfill old rows in a smaller batch."
+  [db now limit]
+  (let
+    [legacy
+     (query-sql!
+       db
+       ["SELECT id, prompt_cache_state FROM session_state
+                         WHERE prompt_cache_state IS NOT NULL AND prompt_cache_expires_at IS NULL
+                         ORDER BY rowid LIMIT ?"
+        (min 4 (long limit))])
+
+     ;; Read and decode old checkpoints without holding the write lock.
+     backfill
+     (mapv (fn [{:keys [id prompt_cache_state]}]
+             [id prompt_cache_state
+              (try (prompt-cache-expiry (<-blob prompt_cache_state)) (catch Exception _ 0))])
+           legacy)
+
+     expired
+     (query-sql!
+       db
+       ["SELECT id FROM session_state
+                         WHERE prompt_cache_state IS NOT NULL AND prompt_cache_expires_at <= ?
+                         ORDER BY prompt_cache_expires_at LIMIT ?"
+        now (- limit (count backfill))])]
+
+    (when (or (seq backfill) (seq expired))
+      (sqlite-write-tx!
+        db
+        (fn [tx]
+          (doseq [[id blob expiry] backfill]
+            (if (<= (long expiry) (long now))
+              (query-sql!
+                tx
+                ["UPDATE session_state
+                                               SET prompt_cache_state = NULL
+                                               WHERE id = ? AND prompt_cache_expires_at IS NULL
+                                               AND prompt_cache_state = ?"
+                 id blob])
+              (query-sql!
+                tx
+                ["UPDATE session_state
+                                               SET prompt_cache_expires_at = ?
+                                               WHERE id = ? AND prompt_cache_expires_at IS NULL
+                                               AND prompt_cache_state = ?"
+                 expiry id blob])))
+          (when (seq expired)
+            (execute! tx
+                      {:update :session_state
+                       :set (prompt-cache-columns nil)
+                       :where [:and [:in :id (mapv :id expired)]
+                               [:<= :prompt_cache_expires_at now]]}))))
+      (+ (count backfill) (count expired)))))
 
 (defn db-resolve-session-id
   [db-info selector]
@@ -5792,7 +5880,7 @@
                ;; Rebuild the next request from durable history in every session state.
                (execute! tx-info
                          {:update :session_state
-                          :set {:prompt_cache_state nil}
+                          :set {:prompt_cache_state nil :prompt_cache_expires_at nil}
                           :where [:= :session_soul_id
                                   {:select [:s.session_soul_id]
                                    :from [[:session_state :s]]
@@ -7168,11 +7256,10 @@
 
                   ;; The checkpoint must describe the last copied turn, and the fork numbers
                   ;; that turn the same: the next request then follows it directly.
-                  prompt-cache-blob
+                  fork-cache
                   (when (= (count cut) (:position (peek cut)))
                     (some-> prompt-cache-state
-                            (prompt-cache-fork (count cut))
-                            ->blob))
+                            (prompt-cache-fork (count cut))))
 
                   workspace-id
                   (or workspace-id (create-workspace-id! tx-info))
@@ -7223,8 +7310,8 @@
                                     (assoc :llm_root_provider
                                       (name (->kw (:llm_root_provider current))))
 
-                                    prompt-cache-blob
-                                    (assoc :prompt_cache_state prompt-cache-blob))]})
+                                    fork-cache
+                                    (merge (prompt-cache-columns fork-cache)))]})
               ;; An ordinary fork keeps the session settings and the routing lock of its source.
               (doseq [[table owner]
                       {:session_setting :owner_id :session_routing_policy :session_id}
@@ -7372,7 +7459,7 @@
     {:soul soul
      :parent-id (when (contains? tree parent) parent)
      ;; The prompt cache belongs to the provider account, the workspace to this machine.
-     :state (dissoc state :prompt_cache_state :workspace_id)
+     :state (dissoc state :prompt_cache_state :prompt_cache_expires_at :workspace_id)
      :settings (query!
                  tx-info
                  {:select [:setting_id :value] :from :session_setting :where [:= :owner_id sid]})
@@ -8620,6 +8707,101 @@
 
                           (or (:next.jdbc/update-count (first result)) 0))))))
 
+(defn- delete-shell-catalog-rows!
+  "Delete inspected rows that have not changed or gained a sink."
+  [tx rows]
+  (let [stale (remove shell-log/active? rows)]
+    (if (seq stale)
+      (let [values (str/join "," (repeat (count stale) "(?, ?)"))
+            sql (str "WITH stale(id, updated_at) AS (VALUES "
+                     values
+                     ") "
+                     "DELETE FROM extension_aggregate WHERE id IN (SELECT id FROM stale) "
+                     "AND (id, updated_at) IN (SELECT id, updated_at FROM stale)")]
+
+        (:next.jdbc/update-count
+          (first (query-sql! tx (into [sql] (mapcat (juxt :id :updated_at)) stale)))))
+      0)))
+
+(defn- prune-shell-catalog-batch!
+  "Walk one keyset page of shell rows. Delete only the version we inspected."
+  [db [after-ms after-rowid] before-ms limit]
+  (let
+    [batch
+     (query-sql!
+       db
+       ["SELECT id, rowid, updated_at, session_soul_id, aggregate_key,
+                           CASE WHEN json_valid(index_data) THEN index_data ->> '$.log_path' END AS log_path,
+                           CASE WHEN json_valid(index_data) THEN index_data ->> '$.owner_pid' END AS owner_pid,
+                           CASE WHEN json_valid(index_data) THEN index_data ->> '$.ended_at' END AS ended_at
+                         FROM extension_aggregate
+                         WHERE extension_id = ? AND kind = ?
+                           AND (updated_at, rowid) > (?, ?) AND updated_at <= ?
+                         ORDER BY updated_at, rowid LIMIT ?"
+        shell-log/index-extension-id (->edn-text shell-log/index-kind) after-ms after-rowid
+        before-ms limit])]
+    (when (seq batch)
+      (let [date-dirs (vec (paths/log-date-dirs))
+            orphaned (into []
+                           (comp (map #(update % :aggregate_key <-edn-text))
+                                 (filter #(shell-log/orphaned? date-dirs %)))
+                           batch)
+            deleted
+            (if (seq orphaned) (sqlite-write-tx! db #(delete-shell-catalog-rows! % orphaned)) 0)]
+
+        {:deleted deleted
+         :next (when (= limit (count batch)) ((juxt :updated_at :rowid) (peek batch)))}))))
+
+(def ^:private prune-idle-ms (* 60 60 1000))
+
+(defn- queue-store-prune!
+  "Run one pass at a time. Yield between batches and wait an hour between walks."
+  [^HikariDataSource pool file]
+  (let [db
+        {:datasource pool}
+
+        task-id
+        (prune-task-id pool)
+
+        open?
+        #(not (.isClosed pool))]
+
+    (letfn
+      [(queue! [delay-ms walk]
+         (locking pool
+           (when (open?) (janitor/submit! {:id task-id :delay-ms delay-ms :run #(pass! walk)}))))
+       (pass! [walk]
+         (when (open?)
+           (let [{:keys [cutoff cursor freed?] :or {cursor [Long/MIN_VALUE Long/MIN_VALUE]}}
+                 walk
+
+                 now
+                 (now-ms)]
+
+             (try (let [checkpoints
+                        (prune-prompt-cache-batch! db now 16)
+
+                        catalog
+                        (when cursor (prune-shell-catalog-batch! db cursor (or cutoff now) 256))
+
+                        {:keys [deleted next]}
+                        catalog
+
+                        more?
+                        (or (some? checkpoints) next)
+
+                        freed?
+                        (or freed? (some? checkpoints) (pos? (long (or deleted 0))))]
+
+                    (if more?
+                      (queue! 1000 {:cutoff (or cutoff now) :cursor next :freed? freed?})
+                      (do (when freed? (maintenance/vacuum-async! pool file {:open? open?}))
+                          (queue! prune-idle-ms nil)))
+                    (when (or checkpoints (pos? (long (or deleted 0))))
+                      {:checkpoints checkpoints :shell-logs deleted}))
+                  (catch Exception e (queue! prune-idle-ms walk) (throw e))))))]
+      (queue! 10000 nil))))
+
 (defn db-swap-extension-aggregate!
   [db-info opts f args]
   (when (ds db-info)
@@ -9288,7 +9470,8 @@
                       (let [batch (query! tx
                                           {:select [:id :sequence :payload]
                                            :from [:activity_invocation]
-                                           :where [:and [:= :history_id aid] [:= :state "running"]
+                                           :where [:and [:= :history_id aid]
+                                                   [:= :state [:inline "running"]]
                                                    [:> :sequence after]]
                                            :order-by [[:sequence :asc]]
                                            :limit 32})
@@ -9322,13 +9505,15 @@
   "Read only histories with a known process owner and an invocation to settle."
   [db]
   (when (ds db)
-    (query! db {:select [:h.id :h.owner_pid :h.owner_started_at]
-                :from [[:activity_history :h]]
-                :where [:and [:<> :h.owner_pid nil]
-                        [:exists {:select [:i.id]
-                                  :from [[:activity_invocation :i]]
-                                  :where [:and [:= :i.history_id :h.id]
-                                          [:= :i.state "running"]]}]]})))
+    (query! db
+            {:select [:h.id :h.owner_pid :h.owner_started_at]
+             :from [[:activity_history :h]]
+             :where [:and [:<> :h.owner_pid nil]
+                     [:exists
+                      {:select [:i.id]
+                       :from [[:activity_invocation :i]]
+                       :where [:and [:= :i.history_id :h.id]
+                               [:= :i.state [:inline "running"]]]}]]})))
 
 (defn db-activity-page
   "A session-authorized, keyset page of complete records. Search never clips retention."
