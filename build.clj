@@ -1389,8 +1389,10 @@
              ;; The heap ceiling of the JVM gateway (`:vis` in deps.edn). Without it the
              ;; Serial GC takes 80 % of RAM as the maximum heap and lets garbage grow
              ;; toward it: 4.4 GB of a 6.2 GB gateway was garbage on a 36 GB Mac (#544).
-             ;; A runtime `-Xmx` still overrides it.
-             "-R:MaxHeapSize=5g"
+             ;; With 5 GB, a busy gateway stopped a turn with OutOfMemoryError: a burst of
+             ;; allocation filled the heap before a full collection. A runtime `-Xmx` still
+             ;; overrides it.
+             "-R:MaxHeapSize=8g"
              ;; Enable stack dumps and diagnostic attach without restarting the gateway.
              "--enable-monitoring=threaddump,jcmd"
              ;; ── Embedded CPython ────────────────────────────────────────────
