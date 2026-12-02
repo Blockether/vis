@@ -69,6 +69,10 @@ from dataclasses import dataclass, replace
 from blockether import vis
 
 # `gh run view --json <these>` is the whole payload the view is built from: one call per poll.
+# The released SDK has `vis.Shell`; `vis.Bash` replaces it from the next release.
+# Both have the same calls. Remove the fallback after that release.
+_Bash = getattr(vis, "Bash", None) or vis.Shell
+
 RUN_FIELDS = "jobs,status,conclusion,workflowName,headBranch,url,displayTitle,number,event,databaseId"
 
 # `gh run list --json <these>` is what `runs()` reads: the identity and state of the
@@ -871,7 +875,7 @@ def _shell(command, seconds=120):
     view = _watch_view.get()
     if view is not None and view.is_interrupted:
         raise vis.errors.ViewClosed(view.id, reason=view.reason, note=view.note)
-    handle = vis.Bash(command)
+    handle = _Bash(command)
     finished = False
     try:
         try:
@@ -990,7 +994,7 @@ def _login(hostname="github.com") -> Account:
         raise GhMissing("GitHub CLI is not installed; install `gh`, then ask again")
 
     quoted = shlex.quote(hostname)
-    process = vis.Bash(
+    process = _Bash(
         "GH_BROWSER=true gh auth login "
         f"--hostname {quoted} --git-protocol https --web --skip-ssh-key",
         stdin="tty",
