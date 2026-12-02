@@ -143,6 +143,25 @@ describe('pending recording reads', () => {
     expect(fetchTurnAttachments).toHaveBeenCalledTimes(20);
   });
 
+  // Session 1fb27f24: the compactor measured a memo in seconds, but the backoff
+  // read it after 1, 3, 7 and 15 s, so its duration showed only after 20 s.
+  it('reads a recording that waits only for its measures every 2 s', async () => {
+    vi.useFakeTimers();
+    const unmeasured = {
+      turn_id: 'memo-turn',
+      request: 'Listen',
+      status: 'completed',
+      iterations: [],
+      attachments: [{ id: 'r', filename: 'm.m4a', media_type: 'audio/mp4', transcription_status: 'unavailable' }],
+    };
+    const fetchTurnAttachments = vi.fn().mockResolvedValue(unmeasured.attachments);
+    renderSessionScreen({
+      client: { cachedTranscript: () => [unmeasured], transcript: async () => [unmeasured], fetchTurnAttachments },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(fetchTurnAttachments).toHaveBeenCalledTimes(6);
+  });
+
   it('drops a turn the gateway no longer has', async () => {
     const gone = vi.fn().mockRejectedValue(new GatewayError(404, 'not found'));
     expect(await readsInAMinute(gone)).toBe(1);

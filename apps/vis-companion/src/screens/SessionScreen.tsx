@@ -256,9 +256,16 @@ const PAGE_KEY_STEP = 0.9;
 /** Reads of a pending recording's transcription before it waits for a wake: about 7.5 minutes. */
 const RECORDING_READS = 20;
 
-/** The wait after read `attempt` of a pending recording: 1, 2, 4 … 30 s. */
-function recordingReadDelay(attempt: number): number {
-  return Math.min(30_000, 1000 * 2 ** (attempt - 1));
+/** The wait between reads of a recording that waits only for its duration and waveform. */
+const RECORDING_MEASURES_READ_MS = 2000;
+
+/**
+ * The wait after read `attempt` of a pending recording: 1, 2, 4 … 30 s while words
+ * are pending. The compactor measures a 45-minute memo in about 3 s, so a recording
+ * that waits only for its measures is read every 2 s.
+ */
+function recordingReadDelay(attempt: number, wordsPending: boolean): number {
+  return wordsPending ? Math.min(30_000, 1000 * 2 ** (attempt - 1)) : RECORDING_MEASURES_READ_MS;
 }
 
 /** A recording whose words the gateway is still making. */
@@ -5722,8 +5729,9 @@ export function SessionScreen({
           ([, rows]) => rows === null || rows.some(recordingAwaitsGateway),
         )
         .map(([id]) => id);
+      const wordsPending = updates.some(([, rows]) => rows === null || rows.some(recordingAwaitsWords));
       if (remaining.length && attempt < RECORDING_READS)
-        timer = window.setTimeout(refresh, recordingReadDelay(attempt));
+        timer = window.setTimeout(refresh, recordingReadDelay(attempt, wordsPending));
     };
     void refresh();
     // A wake resumes a paused or spent loop with a fresh budget.
