@@ -626,6 +626,12 @@
   (let [painted (vec (mapcat #(str/split % #"\n" -1) lines))]
     (into [(str "<!-- vis:" (name type) " " (count painted) " -->")] painted)))
 
+(defn- data-line
+  "Carry the fields a page cannot show as one JSON comment line inside a counted block."
+  [data]
+  (when (seq data)
+    (str "<!-- vis:data " (str/replace (wire/json-str data) "-->" "--\\u003e") " -->")))
+
 (defmethod node->markdown :divider [_ _] (marked-lines :divider ["---"]))
 
 (defmethod node->markdown :paragraph [{:keys [text]} _] (marked-lines :paragraph [text]))
@@ -635,9 +641,10 @@
   (marked-lines :heading [(str (apply str (repeat (long level) "#")) " " text)]))
 
 (defmethod node->markdown :code
-  [{:keys [text language]} _]
-  (let [fenced (vec (fenced (str/split text #"\n" -1)))]
-    (marked-lines :code (update fenced 0 str (or language "")))))
+  [{:keys [text language] :as node} _]
+  (let [fenced (vec (fenced (str/split text #"\n" -1)))
+        data (data-line (select-keys node [:start-line :marks]))]
+    (marked-lines :code (cond->> (update fenced 0 str (or language "")) data (cons data)))))
 
 (defmethod node->markdown :spinner
   [{:keys [text is-active]} _]
@@ -646,12 +653,6 @@
 (defmethod node->markdown :button
   [{:keys [label clicks]} _]
   (marked-lines :button [(str label " (button; " (long (or clicks 0)) " activations)")]))
-
-(defn- data-line
-  "Carry the fields a page cannot show as one JSON comment line inside a counted block."
-  [data]
-  (when (seq data)
-    (str "<!-- vis:data " (str/replace (wire/json-str data) "-->" "--\\u003e") " -->")))
 
 (defn- anchor-lines
   "The diff lines of a thread anchor as text: `4`, `2-4` for a range, or
@@ -711,6 +712,19 @@
   [n]
   (let [d (double n)]
     (if (== d (Math/rint d)) (str (long d)) (str d))))
+
+(defmethod node->markdown :tally
+  [{:keys [segments total] :as node} _]
+  (marked-lines :tally
+                [(data-line (select-keys node [:label :segments :total]))
+                 (str (str/join " · " (map #(str (:count %) " " (:label %)) segments))
+                      (when total (str " (" (reduce + (map :count segments)) " of " total ")")))]))
+
+(defmethod node->markdown :compare
+  [{:keys [rows] :as node} _]
+  (marked-lines :compare
+                (cons (data-line (select-keys node [:label :rows]))
+                      (map #(str (:label %) ": " (:text %)) rows))))
 
 (defmethod node->markdown :badge
   [{:keys [badges] :as node} _]
@@ -1331,7 +1345,7 @@
 (def ^:private marked-types
   "The node types whose markdown form starts with a counted `vis:` marker."
   (into #{:paragraph :heading :divider :code :spinner :button :card :diff :thread :scene :image :media
-          :badge :list :chart :canvas :board}
+          :badge :list :chart :canvas :board :tally :compare}
         (vals spec/field-types)))
 
 (def ^:private presentation-marker
@@ -1439,12 +1453,22 @@
                            (invalid-markdown! at "a heading needs a level from 1 to 6"))]
     {:type :heading :level (count marks) :text (str/join "\n" (cons text (drop 2 lines)))}))
 
+(defn- read-data
+  "The fields a counted block carried in its `vis:data` line, or nil."
+  [at line]
+  (when-let [[_ json] (re-matches #"<!-- vis:data (.*) -->" (str line))]
+    (let [data (wire/parse-json json)]
+      (when-not (map? data) (invalid-markdown! at "a `vis:data` line needs a JSON object"))
+      (wire/->engine data))))
+
 (defmethod markdown->node :code
   [_ {:keys [at lines]}]
-  (let [[_ fence language] (or (re-matches #"(`{3,})(.*)" (second lines))
+  (let [data (read-data at (second lines))
+        code (drop (if data 2 1) lines)
+        [_ fence language] (or (re-matches #"(`{3,})(.*)" (str (first code)))
                                (invalid-markdown! at "code needs a fence"))]
-    (when-not (= fence (last lines)) (invalid-markdown! at "code needs its closing fence"))
-    (cond-> {:type :code :text (str/join "\n" (butlast (drop 2 lines)))}
+    (when-not (= fence (last code)) (invalid-markdown! at "code needs its closing fence"))
+    (cond-> (assoc data :type :code :text (str/join "\n" (butlast (rest code))))
       (seq language)
       (assoc :language language))))
 
@@ -1460,14 +1484,6 @@
      :text (if working (second working) text)
      :is-active (boolean working)
      :variant :braille}))
-
-(defn- read-data
-  "The fields a counted block carried in its `vis:data` line, or nil."
-  [at line]
-  (when-let [[_ json] (re-matches #"<!-- vis:data (.*) -->" (str line))]
-    (let [data (wire/parse-json json)]
-      (when-not (map? data) (invalid-markdown! at "a `vis:data` line needs a JSON object"))
-      (wire/->engine data))))
 
 (defmethod markdown->node :diff
   [_ {:keys [at lines]}]
@@ -1534,6 +1550,14 @@
   (let [node (update (merge {:type :board :columns [] :issues []} (read-data at (second lines)))
                      :columns toned)]
     (with-meta node {:elided (counted-behind #"… ([0-9]+) more issues" (peek lines))})))
+
+(defmethod markdown->node :tally
+  [_ {:keys [at lines]}]
+  (update (assoc (read-data at (second lines)) :type :tally) :segments toned))
+
+(defmethod markdown->node :compare
+  [_ {:keys [at lines]}]
+  (update (assoc (read-data at (second lines)) :type :compare) :rows toned))
 
 (defmethod markdown->node :badge
   [_ {:keys [at lines]}]

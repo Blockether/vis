@@ -57,6 +57,8 @@ __all__ = [
     "Section",
     "Spinner",
     "Stat",
+    "Tally",
+    "Compare",
     "Status",
     "Steps",
     "Table",
@@ -90,6 +92,8 @@ __all__ = [
     "status",
     "progress",
     "stat",
+    "tally",
+    "compare",
     "steps",
     "timeline",
     "badge",
@@ -553,10 +557,30 @@ def _ui_divider(node_id: object, *, is_growing: bool | None = None) -> dict[str,
 
 
 def _ui_code(
-    node_id: object, text: object, *, language: str | None = None, **spec: JSONInput
+    node_id: object,
+    text: object,
+    *,
+    language: str | None = None,
+    start_line: int | None = None,
+    marks: Sequence[int] | None = None,
+    **spec: JSONInput,
 ) -> dict[str, Any]:
-    """Literal code. Whitespace is kept, and content is never executed."""
-    return _live_node("code", node_id, dict(spec, text=str(text), language=language))
+    """Literal code. Whitespace is kept, and content is never executed.
+
+    ``start_line`` numbers each line from that line number. ``marks`` holds the line
+    numbers to mark, such as the line where a check failed.
+    """
+    return _live_node(
+        "code",
+        node_id,
+        dict(
+            spec,
+            text=str(text),
+            language=language,
+            start_line=start_line,
+            marks=None if marks is None else list(marks),
+        ),
+    )
 
 
 def _ui_spinner(
@@ -628,6 +652,32 @@ def _ui_stat(
 ) -> dict[str, Any]:
     """Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."""
     return _live_node("stat", node_id, dict(spec, stats=stats))
+
+
+def _ui_tally(
+    node_id: object,
+    segments: Sequence[Mapping[str, JSONValue]] | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
+    """Return counts as one bar of coloured shares, with each count under it.
+
+    Give each segment a `label`, a `count` and a `tone`, for example
+    ``{"label": "passed", "count": 41, "tone": "ok"}``. Options: `total`, the count of
+    all items, while the work runs, and `label`.
+    """
+    return _live_node("tally", node_id, dict(spec, segments=segments))
+
+
+def _ui_compare(
+    node_id: object,
+    rows: Sequence[Mapping[str, JSONValue]] | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
+    """Return labelled values one under the other, such as expected and actual values.
+
+    Give each row a `label` and a `text`, and optionally a `tone` and a `language`.
+    """
+    return _live_node("compare", node_id, dict(spec, rows=rows))
 
 
 def _ui_steps(
@@ -1784,6 +1834,8 @@ button: Final = _ui_button
 status: Final = _ui_status
 progress: Final = _ui_progress
 stat: Final = _ui_stat
+tally: Final = _ui_tally
+compare: Final = _ui_compare
 steps: Final = _ui_steps
 timeline: Final = _ui_timeline
 badge: Final = _ui_badge
@@ -2031,6 +2083,40 @@ class Progress(Node):
         has priority over `done` and `total`.
         """
         return self._op("set", value=value, done=done, total=total, label=label)
+
+
+class Tally(Node):
+    """Counts as one bar of coloured shares, such as passed and failed tests."""
+
+    def set(
+        self,
+        segments: Sequence[Mapping[str, JSONValue]] | None = None,
+        *,
+        total: int | None = None,
+        label: str | None = None,
+    ) -> _vis.View:
+        """Replace the segments, the total or the label. None keeps the current value."""
+        return self._op(
+            "set",
+            segments=None if segments is None else [dict(one) for one in segments],
+            total=total,
+            label=label,
+        )
+
+
+class Compare(Node):
+    """Labelled values one under the other, such as expected and actual values."""
+
+    def set(
+        self,
+        rows: Sequence[Mapping[str, JSONValue]] | None = None,
+        *,
+        label: str | None = None,
+    ) -> _vis.View:
+        """Replace the rows or the label. None keeps the current value."""
+        return self._op(
+            "set", rows=None if rows is None else [dict(one) for one in rows], label=label
+        )
 
 
 class Stat(Node):
@@ -2794,6 +2880,8 @@ _LIVE_NODES = {
     "status": Status,
     "progress": Progress,
     "stat": Stat,
+    "tally": Tally,
+    "compare": Compare,
     "steps": Steps,
     "timeline": Timeline,
     "badge": Badge,

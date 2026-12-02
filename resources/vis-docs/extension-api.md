@@ -172,7 +172,34 @@ The tool result stays separate from the presentation.
 `activity.ActivityMarkdown`, `activity.ActivityCode`, `activity.ActivityDiff`,
 `activity.ActivityTable`, `activity.ActivityFile`, `activity.ActivityImage`,
 `activity.ActivityVideo`, `activity.ActivityAudio`, `activity.ActivityProgress`,
-`activity.ActivityTerminal`, `activity.ActivityTerminalLine`.
+`activity.ActivityTerminal`, `activity.ActivityTerminalLine`, `activity.ActivityTally`,
+`activity.ActivityTallySegment`, `activity.ActivityCompare`, `activity.ActivityCompareRow`,
+`activity.ActivitySteps`, `activity.ActivityStep`, `activity.ActivityBadge`,
+`activity.ActivityBadgeItem`.
+
+An Activity block and the [component](components.md) of the same name look the same in each
+client. A test run is a good example. Show the counts as `ActivityTally`, and give each failing test
+its own `ActivitySection`. Put the outer test names in `trail`, which shows them dim before the
+headline, at most 8 names. Show the expected and actual values as `ActivityCompare`. Give
+`ActivityCode` a `start_line` and `marks` to show line numbers and to mark the failing line.
+
+```python
+from blockether.vis import activity
+
+activity.ActivityPresentation(
+    "Run tests",
+    "1 failed, 41 passed",
+    (activity.ActivityTally((activity.ActivityTallySegment("passed", 41, "ok"),
+                             activity.ActivityTallySegment("failed", 1, "error"))),),
+    (activity.ActivitySection(
+        "restores its files",
+        "runtime_test.clj:82 · Expected: (= :ok (:status result))",
+        (activity.ActivityCompare((
+            activity.ActivityCompareRow("expected", ":ok", "ok", "clojure"),
+            activity.ActivityCompareRow("actual", ":error", "error", "clojure"))),),
+        trail=("runtime-test", "runs a turn")),),
+)
+```
 
 **Read a receipt.** `activity.ActivityReceipt`, `activity.ActivityArgumentGroup`, `activity.ActivityCounts`,
 `activity.ActivityDiffLine`, `activity.ActivityEvidence`, `activity.ActivityGroup`,

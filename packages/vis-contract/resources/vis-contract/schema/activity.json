@@ -648,12 +648,51 @@
               "language": {
                 "type": "string",
                 "maxLength": 256
-              }
+              },
+              "start_line": {"$ref": "view.json#/$defs/code_start_line"},
+              "marks": {"$ref": "view.json#/$defs/code_marks"}
             },
             "required": [
               "type",
               "text"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "tally"},
+              "segments": {"$ref": "view.json#/$defs/tally_segments"},
+              "total": {"$ref": "view.json#/$defs/tally_total"}
+            },
+            "required": ["type", "segments"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "compare"},
+              "rows": {"$ref": "view.json#/$defs/compare_rows"}
+            },
+            "required": ["type", "rows"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "steps"},
+              "steps": {"type": "array", "items": {"$ref": "view.json#/$defs/step"}, "minItems": 1, "maxItems": 200}
+            },
+            "required": ["type", "steps"]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "badge"},
+              "badges": {"type": "array", "items": {"$ref": "view.json#/$defs/badge_item"}, "minItems": 1, "maxItems": 32}
+            },
+            "required": ["type", "badges"]
           },
           {
             "type": "object",
@@ -912,6 +951,17 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f\\u2028\\u2029]*$",
           "x-vis-max-bytes": 512
         },
+        "trail": {
+          "description": "The outer names of the headline, from the outside in, such as the describe blocks of a test. They show before the headline, quieter than it.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\u0000-\\u001f\\u007f\\u2028\\u2029]+$"
+          }
+        },
         "summary_format": {
           "$ref": "#/$defs/text_format"
         },
@@ -937,6 +987,9 @@
         },
         "summary_format": {
           "$ref": "#/$defs/section/properties/summary_format"
+        },
+        "trail": {
+          "$ref": "#/$defs/section/properties/trail"
         },
         "outcome": {
           "$ref": "#/$defs/section/properties/summary"

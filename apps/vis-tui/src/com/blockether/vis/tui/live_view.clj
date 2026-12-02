@@ -57,6 +57,8 @@
             [com.blockether.vis.tui.picture :as picture]
             [com.blockether.vis.tui.primitives :as p]
             [com.blockether.vis.tui.render :as render]
+            [com.blockether.vis.tui.rich-components :as rich
+             :refer [flat-text md-runs run-segments runs-cut runs-width segment-line tone-fg tone-glyph]]
             [com.blockether.vis.tui.theme :as t]
             [com.blockether.vis.tui.time-axis :as time-axis]
             [com.blockether.vis.tui.transient :as tr]
@@ -94,7 +96,6 @@
   {:stat "nothing counted yet"
    :steps "no steps yet"
    :timeline "no lanes yet"
-   :badge "no badges yet"
    :list "no items yet"
    :chart "no data yet"
    :log "no output yet"
@@ -102,34 +103,6 @@
    :link "no links"
    :canvas "no cards yet"
    :board "no columns yet"})
-
-(def ^:private tone-glyph
-  "One cell that says the tone WITHOUT colour, for a terminal that has none, a
-   screenshot in review, and a human who does not see red."
-  {:ok "✓" :error "✗" :warn "!" :running "▸" :idle "·"})
-
-(defn- tone-fg
-  "The ink one tone wears. The vocabulary is the engine's own closed `live-tones`,
-   so a colour the phone paints is a colour the terminal paints."
-  ([tone] (tone-fg tone t/dialog-fg))
-  ([tone default]
-   (case tone
-     :ok
-     t/status-ok
-
-     :warn
-     t/footer-warning-fg
-
-     :error
-     t/footer-error-fg
-
-     :running
-     t/header-active-tab-accent
-
-     :idle
-     t/dialog-hint
-
-     default)))
 
 (defn- log-ink
   "Use readable theme ink when an accent cannot serve as small log text."
@@ -157,37 +130,6 @@
 
 (defn- clamp ^long [^long v ^long lo ^long hi] (max lo (min hi v)))
 
-(defn- flat-text
-  "One cell's worth of text: a newline would eat the row under it and padding is
-   the rail's job."
-  [x]
-  (-> (str x)
-      (str/replace #"\s*\n\s*" " ")
-      str/trim))
-
-(def ^:private markdown-mark
-  "What could START inline markdown. Text holding none of these cannot hold any
-   and skips the walker entirely: a table repaints its whole window on every
-   patch, so the ordinary cell — a host name, a count — must not pay for a parse
-   it cannot need."
-  #"[*_`\[]")
-
-(defn- md-runs
-  "ONE line of styled runs: `text` read as INLINE markdown through the TUI's own
-   markdown walker — the same one the transcript above the band paints through —
-   so a `code span`, a **bold** word or a link inside a live node reads here
-   exactly as it reads there.
-
-   This is why the node vocabulary needs no `markdown` type and refuses one: the
-   markup lives INSIDE the strings a node already carries, where every surface
-   and the model's own document render it, instead of in a node whose shape only
-   one surface could paint."
-  [text]
-  (let [flat (flat-text text)]
-    (if (re-find markdown-mark flat)
-      (into [] (comp (map :runs) cat) (layout/ast->lines (vis/markdown->ast flat) 4096))
-      [{:text flat}])))
-
 (defn- md-lines
   "`text` laid out into `width` columns as styled lines — [[md-runs]]'s walker
    with its wrapping. A line the wrapper BROKE is justified edge to edge and the
@@ -208,44 +150,6 @@
                      (every? #(str/blank? (:text %)) runs)))
            (mapv (fn [{:keys [runs wrap?]}]
                    (if wrap? (layout/justify-line-runs runs w) runs)))))))
-
-(defn- runs-width
-  "How many columns `runs` (or segments — both are `:text` carriers) put down."
-  ^long [runs]
-  (reduce (fn [^long w r]
-            (+ w (long (p/display-width (str (:text r))))))
-          0
-          runs))
-
-(defn- runs-cut
-  "`runs` cut to `w` display columns, the last run that still fits ellipsized —
-   the styled twin of `primitives/ellipsize`, so a cell too long for its column
-   says so with the same `…` the rest of the TUI uses. Every other key a run
-   carries rides through the cut, so this trims painted SEGMENTS — ink, styles
-   and all — as readily as markdown runs."
-  [runs w]
-  (loop [out
-         []
-
-         used
-         0
-
-         rs
-         (seq runs)]
-
-    (if (or (nil? rs) (>= (long used) (long w)))
-      out
-      (let [run
-            (first rs)
-
-            shown
-            (p/ellipsize (str (:text run)) (- (long w) (long used)))]
-
-        (recur (cond-> out
-                 (seq shown)
-                 (conj (assoc run :text shown)))
-               (+ (long used) (long (p/display-width shown)))
-               (next rs))))))
 
 (defn- elapsed-text
   "How long the view has been open, the way a person reads a duration — `13s`,
@@ -798,29 +702,6 @@
                                     (map-indexed vector content)))]
                    (update (vec widths) idx #(+ (long %) slack)))))))
 
-(defn- run-segments
-  "Styled markdown runs as [[paint-segments!]] segments over one base ink: a code
-   span or a link takes the accent the transcript gives it, bold adds BOLD and
-   italic adds ITALIC, and every other run wears the ink of the row it is on."
-  [runs fg styles]
-  (mapv (fn [{:keys [text style]}]
-          {:text text
-           :fg
-           (if (or (contains? style :code) (contains? style :link)) t/header-active-tab-accent fg)
-           :styles (cond-> (vec styles)
-                     (contains? style :bold)
-                     (conj p/BOLD)
-
-                     (contains? style :italic)
-                     (conj p/ITALIC))})
-        runs))
-
-(defn- segment-line
-  "The plain line a row of segments reads as — what a test, a screenshot and a
-   copied screen all see, taken FROM the segments instead of measured twice."
-  [segments]
-  (apply str (map :text segments)))
-
 (defn- cell-segments
   "One table cell: its inline markdown cut to the column and padded to it, on the
    side its declared alignment asks for."
@@ -903,14 +784,20 @@
           {:kind :heading :node-id id :runs runs :text (segment-line runs)})
         (md-lines (str (apply str (repeat (long level) "#")) " " text) text-w)))
 
+(defn- rich-rows
+  [{:keys [id] :as node} {:keys [text-w fresh]}]
+  (mapv #(assoc % :node-id id) (rich/rows node text-w fresh)))
+
 (defmethod node-rows :code
-  [{:keys [id text]} {:keys [text-w]}]
-  (into []
-        (mapcat (fn [line]
-                  (map (fn [part]
-                         {:kind :code :node-id id :text part})
-                       (p/fold-cols line text-w))))
-        (str/split text #"\n" -1)))
+  [{:keys [id text] :as node} {:keys [text-w] :as ctx}]
+  (if (rich/numbered-code? node)
+    (rich-rows node ctx)
+    (into []
+          (mapcat (fn [line]
+                    (map (fn [part]
+                           {:kind :code :node-id id :text part})
+                         (p/fold-cols line text-w))))
+          (str/split text #"\n" -1))))
 
 (def ^:private scene-max-rows
   "Cell rows a scene may take: 40 pixels high, so the nodes under it stay on screen."
@@ -1200,91 +1087,19 @@
     [{:kind :empty :node-id id :text (empty-text :stat)}]))
 
 (defmethod node-rows :steps
-  [{:keys [id steps]} {:keys [text-w fresh is-expanded]}]
+  [{:keys [id steps] :as node} {:keys [text-w fresh is-expanded]}]
   (if (seq steps)
     (let [{:keys [shown behind]} (windowed steps is-expanded false)]
-      (cond-> (mapv
-                (fn [{:keys [label detail value tone] :as step}]
-                  (let [is-fresh (contains? fresh (:id step))
-                        ink (tone-fg tone)
-                        styles (if is-fresh [p/BOLD] [])
-                        said (into
-                               [{:text (str (get tone-glyph tone "·") " ") :fg ink :styles styles}]
-                               cat
-                               [(run-segments (md-runs label) ink styles)
-                                (when (seq (flat-text detail))
-                                  (into [{:text " — " :fg t/dialog-hint}]
-                                        (run-segments (md-runs detail) t/dialog-hint [])))])
-                        ;; What the step REPORTS rides the right edge, where a table
-                        ;; keeps its numbers, so a checklist and a table beside it read
-                        ;; down the same column.
-                        reported (when (seq (flat-text value))
-                                   (run-segments (md-runs value) t/dialog-hint []))
-                        ;; …and it KEEPS that slot: a step too long for the band
-                        ;; trims its own words with the same `…`, instead of
-                        ;; pushing what it reports off the row.
-                        fitted (cond-> said
-                                 reported
-                                 (runs-cut (max 1 (- (long text-w) (runs-width reported) 1))))
-                        segments (cond-> fitted
-                                   reported
-                                   (conj {:text (apply str
-                                                  (repeat (max 1
-                                                               (- (long text-w)
-                                                                  (runs-width fitted)
-                                                                  (runs-width reported)))
-                                                          \space))})
-
-                                   reported
-                                   (into reported))]
-
-                    {:kind :step
-                     :node-id id
-                     :item-id (:id step)
-                     :tone tone
-                     :is-fresh is-fresh
-                     :segments segments
-                     :text (segment-line segments)}))
-                shown)
-        (pos? (long behind))
-        (conj (more-row id behind "step"))))
+      (cond-> (mapv #(assoc % :node-id id) (rich/rows (assoc node :steps shown) text-w fresh))
+        (pos? (long behind)) (conj (more-row id behind "step"))))
     [{:kind :empty :node-id id :text (empty-text :steps)}]))
 
-(defmethod node-rows :badge
-  [{:keys [id badges]} {:keys [text-w fresh]}]
-  (if (seq badges)
-    ;; Badges pack left to right at their own width. A new row starts where the
-    ;; next badge does not fit, so no badge is cut while the band has room.
-    (let [width
-          (max 1 (long text-w))
+(defmethod node-rows :badge [node ctx]
+  (or (seq (rich-rows node ctx)) [{:kind :empty :node-id (:id node) :text "no badges yet"}]))
 
-          chips
-          (mapv (fn [{:keys [label tone] :as badge}]
-                  (let [ink
-                        (tone-fg tone)
+(defmethod node-rows :tally [node ctx] (rich-rows node ctx))
 
-                        styles
-                        (if (contains? fresh (:id badge)) [p/BOLD] [])]
-
-                    (runs-cut (into
-                                [{:text (str (get tone-glyph tone "•") " ") :fg ink :styles styles}]
-                                (run-segments (md-runs label) ink styles))
-                              width)))
-                badges)
-
-          lines
-          (reduce (fn [lines chip]
-                    (let [line (peek lines)]
-                      (cond (empty? line) (conj (pop lines) chip)
-                            (> (+ (runs-width line) 3 (runs-width chip)) width) (conj lines chip)
-                            :else (conj (pop lines) (into (conj line {:text "   "}) chip)))))
-                  [[]]
-                  chips)]
-
-      (mapv (fn [segments]
-              {:kind :badge :node-id id :segments segments :text (segment-line segments)})
-            lines))
-    [{:kind :empty :node-id id :text (empty-text :badge)}]))
+(defmethod node-rows :compare [node ctx] (rich-rows node ctx))
 
 (defmethod node-rows :list
   [{:keys [id items is-ordered]} {:keys [text-w fresh is-expanded]}]
@@ -2711,7 +2526,7 @@
   "The natural content width, before indentation and the search control."
   [text-w row]
   (case (:kind row)
-    (:columns :picture)
+    (:columns :picture :rich-bar :rich-source)
     (long text-w)
 
     (:field :progress)
@@ -3417,21 +3232,10 @@
         (str/join "  ·  " (remove str/blank? [(str bar "  " pct "%") counted]))))))
 
 (defn- paint-segments!
-  "One row painted in SEVERAL inks, left to right inside the body's own margin.
-   The strip of counters is the only row where the ink changes mid-line, and it
-   has to: a counter's tone belongs on the counter. A segment that reaches the
-   band's edge is cut there, so a strip too wide for the terminal ends in an
-   ellipsis instead of in the chrome."
   [g left row inner-w segments]
   (fill! g left row inner-w t/dialog-fg)
-  (reduce (fn [^long used {:keys [text fg bg styles]}]
-            (let [shown (p/ellipsize (p/expand-tabs text) (max 0 (- (long inner-w) 3 used)))]
-              (when (seq shown)
-                (p/set-colors! g (or fg t/dialog-fg) (or bg t/dialog-bg))
-                (p/styled g (or styles []) (p/put-str! g (+ (long left) 2 used) row shown)))
-              (+ used (long (p/display-width shown)))))
-          0
-          segments))
+  (rich/paint-segments! g (+ (long left) 2) row (- (long inner-w) 3)
+                        t/dialog-fg t/dialog-bg segments))
 
 (defn- paint-table-row!
   "Paint table focus inside cell rails without shifting the row or its choice mark."
@@ -3759,8 +3563,9 @@
                                        [{:text "   "}]))
                                    (:items entry))))
 
-    :step
-    (paint-segments! g left row inner-w (:segments entry))
+    (:step :badge :rich-bar :rich-line :rich-source)
+    (do (fill! g left row inner-w t/dialog-fg)
+        (rich/paint-row! g (+ (long left) 2) row (- (long inner-w) 3) entry))
 
     :log
     (paint-plain! g left row inner-w (log-ink (:tone entry)) (:text entry))

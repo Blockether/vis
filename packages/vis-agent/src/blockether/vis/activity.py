@@ -42,6 +42,14 @@ __all__ = [
     "ActivityProgress",
     "ActivityTerminalLine",
     "ActivityTerminal",
+    "ActivityTallySegment",
+    "ActivityTally",
+    "ActivityCompareRow",
+    "ActivityCompare",
+    "ActivityStep",
+    "ActivitySteps",
+    "ActivityBadgeItem",
+    "ActivityBadge",
     "ActivitySection",
     "ActivityPresentation",
     "publish",
@@ -450,9 +458,16 @@ class ActivityMarkdown(ActivityText):
 
 @dataclass(frozen=True, slots=True)
 class ActivityCode(ActivityText):
-    """Code with an optional language hint."""
+    """Code with an optional language hint.
+
+    ``start_line`` is the line number of the first line: each line then shows its
+    number. ``marks`` holds the line numbers to mark, such as the line where a check
+    failed. Without ``start_line``, the first line is line 1.
+    """
 
     language: str | None = None
+    start_line: int | None = field(default=None, kw_only=True)
+    marks: tuple[int, ...] | None = field(default=None, kw_only=True)
     type: ClassVar[str] = "code"
 
     def __post_init__(self) -> None:
@@ -460,6 +475,26 @@ class ActivityCode(ActivityText):
         if self.language is not None:
             limit = _activity_block(self.type)["language"]["maxLength"]
             _bounded_text(self.language, limit, "Activity language")
+        if self.start_line is None and self.marks is None:
+            return
+        if self.type != "code":
+            raise ValueError("Only Activity code takes start_line and marks")
+        start = 1 if self.start_line is None else self.start_line
+        if type(start) is not int or start < 1:
+            raise ValueError("Activity code start_line must be a line number")
+        if self.marks is not None:
+            end = start + 1 + self.text.count("\n")
+            limit = _view_rule("code_marks")["maxItems"]
+            if (
+                not isinstance(self.marks, (tuple, list))
+                or len(self.marks) > limit
+                or len(set(self.marks)) != len(self.marks)
+                or any(type(one) is not int or not start <= one < end for one in self.marks)
+            ):
+                raise ValueError(
+                    "Activity code marks must be distinct line numbers of the code"
+                )
+            object.__setattr__(self, "marks", tuple(self.marks))
 
 
 @dataclass(frozen=True, slots=True)
@@ -685,6 +720,263 @@ class ActivityTerminal(_ActivityBlock):
         return value
 
 
+def _view_rule(*path: str) -> Any:
+    """One rule of the view schema. It owns the shared component vocabulary."""
+    from blockether.vis import _contracts
+
+    return _contracts.rule("view", *path)
+
+
+def _tone(value: object, name: str) -> None:
+    tones = _view_rule("tone")["enum"]
+    if value not in tones:
+        raise ValueError(f"{name} tone must be {_one_of(tones)}")
+
+
+def _label(value: object, rule: Mapping[str, Any], name: str) -> None:
+    _bounded_text(value, rule["maxLength"], name)
+    if not cast(str, value).strip():
+        raise ValueError(f"{name} must not be blank")
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTallySegment:
+    """One count of an ActivityTally, such as the passed tests, and its tone.
+
+    ``tone`` is ``"ok"``, ``"error"``, ``"warn"``, ``"idle"`` or ``"running"``.
+    """
+
+    label: str
+    count: int
+    tone: str
+
+    def __post_init__(self) -> None:
+        rules = _view_rule("tally_segment", "properties")
+        _label(self.label, rules["label"], "Activity tally label")
+        if type(self.count) is not int or self.count < 0:
+            raise ValueError("Activity tally count must be a count")
+        _tone(self.tone, "Activity tally")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh tally segment in contract form."""
+        return {"label": self.label, "count": self.count, "tone": self.tone}
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityTally(_ActivityBlock):
+    """Counts as one bar of coloured shares, with each count under it.
+
+    Use it for test results: ``passed`` in ``"ok"``, ``failed`` in ``"error"`` and
+    ``skipped`` in ``"idle"``. Give ``total`` while the work runs: the share above the
+    sum of the counts shows as still to come.
+    """
+
+    segments: tuple[ActivityTallySegment, ...]
+    total: int | None = None
+    type: ClassVar[str] = "tally"
+
+    def __post_init__(self) -> None:
+        rule = _view_rule("tally_segments")
+        if (
+            not isinstance(self.segments, (tuple, list))
+            or not rule["minItems"] <= len(self.segments) <= rule["maxItems"]
+            or any(not isinstance(one, ActivityTallySegment) for one in self.segments)
+        ):
+            raise ValueError(
+                f"Activity tally requires {rule['minItems']} to {rule['maxItems']} "
+                "ActivityTallySegments"
+            )
+        object.__setattr__(self, "segments", tuple(self.segments))
+        if self.total is not None and (
+            type(self.total) is not int
+            or self.total < 1
+            or self.total < sum(one.count for one in self.segments)
+        ):
+            raise ValueError("Activity tally total must be at least the sum of its counts")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this tally."""
+        value: dict[str, Any] = {
+            "type": self.type,
+            "segments": [one.to_wire() for one in self.segments],
+        }
+        if self.total is not None:
+            value["total"] = self.total
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityCompareRow:
+    """One labelled value of an ActivityCompare, such as ``expected`` or ``actual``.
+
+    ``tone`` colours the value: ``"ok"`` for the expected value, ``"error"`` for the
+    actual one. ``language`` asks for syntax colours.
+    """
+
+    label: str
+    text: str
+    tone: str | None = None
+    language: str | None = None
+
+    def __post_init__(self) -> None:
+        rules = _view_rule("compare_row", "properties")
+        _label(self.label, rules["label"], "Activity compare label")
+        _bounded_text(self.text, rules["text"]["maxLength"], "Activity compare text")
+        if self.tone is not None:
+            _tone(self.tone, "Activity compare")
+        if self.language is not None:
+            _label(self.language, rules["language"], "Activity compare language")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh comparison row in contract form."""
+        value = {"label": self.label, "text": self.text}
+        if self.tone is not None:
+            value["tone"] = self.tone
+        if self.language is not None:
+            value["language"] = self.language
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityCompare(_ActivityBlock):
+    """Labelled values one under the other, such as a failed check's expected and actual values."""
+
+    rows: tuple[ActivityCompareRow, ...]
+    type: ClassVar[str] = "compare"
+
+    def __post_init__(self) -> None:
+        rule = _view_rule("compare_rows")
+        if (
+            not isinstance(self.rows, (tuple, list))
+            or not rule["minItems"] <= len(self.rows) <= rule["maxItems"]
+            or any(not isinstance(one, ActivityCompareRow) for one in self.rows)
+        ):
+            raise ValueError(
+                f"Activity compare requires {rule['minItems']} to {rule['maxItems']} "
+                "ActivityCompareRows"
+            )
+        object.__setattr__(self, "rows", tuple(self.rows))
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of this comparison."""
+        return {"type": self.type, "rows": [one.to_wire() for one in self.rows]}
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityStep:
+    """One step of ActivitySteps, the same step that a live view shows.
+
+    ``tone`` is ``"ok"``, ``"error"``, ``"warn"``, ``"idle"`` or ``"running"``.
+    ``detail`` is short text such as a duration. ``value`` is the share done, 0 to 1.
+    """
+
+    id: str
+    label: str
+    tone: str = "idle"
+    detail: str | None = None
+    value: float | None = None
+
+    def __post_init__(self) -> None:
+        # The schema gives these names no length limit, only text that is not blank.
+        for name in ("id", "label"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Activity step {name} must be text that is not blank")
+        _tone(self.tone, "Activity step")
+        if self.detail is not None and not (
+            isinstance(self.detail, str) and self.detail.strip()
+        ):
+            raise ValueError("Activity step detail must not be blank")
+        if self.value is not None and (
+            type(self.value) not in (int, float) or not 0 <= self.value <= 1
+        ):
+            raise ValueError("Activity step value must be from 0 to 1")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh step in contract form."""
+        value: dict[str, Any] = {"id": self.id, "label": self.label, "tone": self.tone}
+        if self.detail is not None:
+            value["detail"] = self.detail
+        if self.value is not None:
+            value["value"] = self.value
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class ActivitySteps(_ActivityBlock):
+    """Steps and their state, such as the phases of a build."""
+
+    steps: tuple[ActivityStep, ...]
+    type: ClassVar[str] = "steps"
+
+    def __post_init__(self) -> None:
+        rule = _activity_block(self.type)["steps"]
+        if (
+            not isinstance(self.steps, (tuple, list))
+            or not rule["minItems"] <= len(self.steps) <= rule["maxItems"]
+            or any(not isinstance(one, ActivityStep) for one in self.steps)
+        ):
+            raise ValueError(
+                f"Activity steps requires {rule['minItems']} to {rule['maxItems']} "
+                "ActivitySteps"
+            )
+        object.__setattr__(self, "steps", tuple(self.steps))
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of these steps."""
+        return {"type": self.type, "steps": [one.to_wire() for one in self.steps]}
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityBadgeItem:
+    """One short label of an ActivityBadge, with an optional tone."""
+
+    id: str
+    label: str
+    tone: str | None = None
+
+    def __post_init__(self) -> None:
+        # The schema gives these names no length limit, only text that is not blank.
+        for name in ("id", "label"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Activity badge {name} must be text that is not blank")
+        if self.tone is not None:
+            _tone(self.tone, "Activity badge")
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return a fresh badge in contract form."""
+        value = {"id": self.id, "label": self.label}
+        if self.tone is not None:
+            value["tone"] = self.tone
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityBadge(_ActivityBlock):
+    """Short labels in a row, such as the reasons why tests were skipped."""
+
+    badges: tuple[ActivityBadgeItem, ...]
+    type: ClassVar[str] = "badge"
+
+    def __post_init__(self) -> None:
+        rule = _activity_block(self.type)["badges"]
+        if (
+            not isinstance(self.badges, (tuple, list))
+            or not rule["minItems"] <= len(self.badges) <= rule["maxItems"]
+            or any(not isinstance(one, ActivityBadgeItem) for one in self.badges)
+        ):
+            raise ValueError(
+                f"Activity badge requires {rule['minItems']} to {rule['maxItems']} "
+                "ActivityBadgeItems"
+            )
+        object.__setattr__(self, "badges", tuple(self.badges))
+
+    def to_wire(self) -> dict[str, Any]:
+        """Return the wire dict of these badges."""
+        return {"type": self.type, "badges": [one.to_wire() for one in self.badges]}
+
+
 ActivityBlock: TypeAlias = (
     ActivityText
     | ActivityHeading
@@ -698,6 +990,10 @@ ActivityBlock: TypeAlias = (
     | ActivityAudio
     | ActivityProgress
     | ActivityTerminal
+    | ActivityTally
+    | ActivityCompare
+    | ActivitySteps
+    | ActivityBadge
 )
 
 
@@ -720,8 +1016,25 @@ class ActivitySection:
     summary: str
     content: tuple[ActivityBlock, ...] = ()
     summary_format: _ActivitySummaryFormat | None = field(default=None, kw_only=True)
+    trail: tuple[str, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
+        rule = _activity_rule("section", "properties", "trail")
+        if (
+            not isinstance(self.trail, (tuple, list))
+            or len(self.trail) > rule["maxItems"]
+            or any(
+                not isinstance(name, str)
+                or not 0 < len(name) <= rule["items"]["maxLength"]
+                or any(ord(c) < 32 or ord(c) in (127, 8232, 8233) for c in name)
+                for name in self.trail
+            )
+        ):
+            raise ValueError(
+                f"Activity trail must hold at most {rule['maxItems']} one-line names of "
+                f"at most {rule['items']['maxLength']} characters"
+            )
+        object.__setattr__(self, "trail", tuple(self.trail))
         byte_limit = _activity_text_bytes()
         for name in ("headline", "summary"):
             value = getattr(self, name)
@@ -756,6 +1069,8 @@ class ActivitySection:
         }
         if self.summary_format is not None:
             value["summary_format"] = self.summary_format
+        if self.trail:
+            value["trail"] = list(self.trail)
         return value
 
 

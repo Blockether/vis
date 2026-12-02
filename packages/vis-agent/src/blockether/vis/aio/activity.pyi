@@ -4,8 +4,12 @@
 from blockether.vis.activity import Activity as Activity
 from blockether.vis.activity import ActivityArgumentGroup as ActivityArgumentGroup
 from blockether.vis.activity import ActivityAudio as ActivityAudio
+from blockether.vis.activity import ActivityBadge as ActivityBadge
+from blockether.vis.activity import ActivityBadgeItem as ActivityBadgeItem
 from blockether.vis.activity import ActivityBlock as ActivityBlock
 from blockether.vis.activity import ActivityCode as ActivityCode
+from blockether.vis.activity import ActivityCompare as ActivityCompare
+from blockether.vis.activity import ActivityCompareRow as ActivityCompareRow
 from blockether.vis.activity import ActivityCounts as ActivityCounts
 from blockether.vis.activity import ActivityDiff as ActivityDiff
 from blockether.vis.activity import ActivityDiffLine as ActivityDiffLine
@@ -22,7 +26,11 @@ from blockether.vis.activity import ActivityReceipt as ActivityReceipt
 from blockether.vis.activity import ActivityResource as ActivityResource
 from blockether.vis.activity import ActivityRow as ActivityRow
 from blockether.vis.activity import ActivitySection as ActivitySection
+from blockether.vis.activity import ActivityStep as ActivityStep
+from blockether.vis.activity import ActivitySteps as ActivitySteps
 from blockether.vis.activity import ActivityTable as ActivityTable
+from blockether.vis.activity import ActivityTally as ActivityTally
+from blockether.vis.activity import ActivityTallySegment as ActivityTallySegment
 from blockether.vis.activity import ActivityTerminal as ActivityTerminal
 from blockether.vis.activity import ActivityTerminalLine as ActivityTerminalLine
 from blockether.vis.activity import ActivityText as ActivityText

@@ -5444,6 +5444,133 @@
         "cards": [],
         "text": []
       }
+    },
+    {
+      "name": "tally counts may not pass the total",
+      "view": {
+        "title": "Checks",
+        "nodes": [
+          {
+            "id": "a",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "t",
+            "type": "tally",
+            "segments": [
+              {
+                "label": "passed",
+                "count": 5,
+                "tone": "ok"
+              },
+              {
+                "label": "failed",
+                "count": 2,
+                "tone": "error"
+              }
+            ],
+            "total": 6
+          }
+        ]
+      },
+      "expect": {
+        "class": "node",
+        "cards": [
+          "t"
+        ],
+        "text": [
+          "node t /total - the counts are more than the total (total)"
+        ]
+      }
+    },
+    {
+      "name": "tally and compare nodes with code marks are accepted",
+      "view": {
+        "title": "Checks",
+        "nodes": [
+          {
+            "id": "t",
+            "type": "tally",
+            "segments": [
+              {
+                "label": "passed",
+                "count": 41,
+                "tone": "ok"
+              },
+              {
+                "label": "failed",
+                "count": 1,
+                "tone": "error"
+              }
+            ],
+            "total": 42
+          },
+          {
+            "id": "c",
+            "type": "compare",
+            "rows": [
+              {
+                "label": "expected",
+                "text": ":success",
+                "tone": "ok"
+              },
+              {
+                "label": "actual",
+                "text": "nil",
+                "tone": "error"
+              }
+            ]
+          },
+          {
+            "id": "k",
+            "type": "code",
+            "text": "a\nb\n",
+            "language": "clojure",
+            "start_line": 102,
+            "marks": [
+              104
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "class": "ok",
+        "cards": [],
+        "text": []
+      }
+    },
+    {
+      "name": "code marks are lines of the code",
+      "view": {
+        "title": "Checks",
+        "nodes": [
+          {
+            "id": "a",
+            "type": "paragraph",
+            "text": "x"
+          },
+          {
+            "id": "k",
+            "type": "code",
+            "text": "a\nb",
+            "start_line": 10,
+            "marks": [
+              11,
+              12
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "class": "node",
+        "cards": [
+          "k"
+        ],
+        "text": [
+          "node k /marks/1 - a mark is not a line of the code (marks)"
+        ]
+      }
     }
   ],
   "patches": [

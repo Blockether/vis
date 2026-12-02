@@ -5,6 +5,7 @@
  */
 
 import type { SseEvent } from './types';
+import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
 import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
 
 import type { ActivityProjection, ActivityRow } from './activity';
@@ -81,6 +82,8 @@ export const LIVE_NODE_TYPES = [
   'status',
   'progress',
   'stat',
+  'tally',
+  'compare',
   'steps',
   'timeline',
   'badge',
@@ -109,7 +112,7 @@ export const LIVE_NODE_TYPES = [
 export const LIVE_INPUT_TYPES = HUMAN_INPUT_FIELD_TYPES;
 
 /** How a surface COLOURS one line, row, step or stat (`live-tones`). CLOSED. */
-export const LIVE_TONES = ['idle', 'running', 'ok', 'warn', 'error'] as const;
+export const LIVE_TONES = viewSchema.$defs.tone.enum as readonly ViewTone[];
 
 /**
  * Everything a patch can do to a view (`live-ops`). CLOSED.
@@ -201,7 +204,7 @@ export const LIVE_NOTE_CHARS = 500;
 
 export type LiveNodeType = (typeof LIVE_NODE_TYPES)[number];
 export type LiveInputType = (typeof LIVE_INPUT_TYPES)[number];
-export type LiveTone = (typeof LIVE_TONES)[number];
+export type LiveTone = ViewTone;
 export type LivePlacement = (typeof LIVE_PLACEMENTS)[number];
 export type LiveLinkTarget = (typeof LIVE_LINK_TARGETS)[number];
 export type LiveAlign = (typeof LIVE_ALIGNS)[number];
@@ -254,7 +257,7 @@ export interface LiveStep {
   label: string;
   tone: LiveTone;
   detail?: string;
-  value?: string;
+  value?: string | number | null;
 }
 
 /** A known list of phases, each carrying its own tone. */
@@ -397,7 +400,16 @@ export interface LiveHeadingNode extends LiveNodeBase {
   text: string;
   level: 1 | 2 | 3 | 4 | 5 | 6;
 }
-export interface LiveCodeNode extends LiveNodeBase {
+export interface LiveTallyNode extends LiveNodeBase, TallyDetail {
+  type: 'tally';
+}
+
+export interface LiveCompareNode extends LiveNodeBase {
+  type: 'compare';
+  rows: CompareRow[];
+}
+
+export interface LiveCodeNode extends LiveNodeBase, CodeLines {
   type: 'code';
   text: string;
   language?: string;
@@ -706,6 +718,8 @@ export type LiveLeafNode =
   | LiveLinkNode
   | LiveParagraphNode
   | LiveHeadingNode
+  | LiveTallyNode
+  | LiveCompareNode
   | LiveCodeNode
   | LiveSpinnerNode
   | LiveButtonNode
@@ -942,7 +956,7 @@ function selectedIds(value: unknown, items: { id: string }[]): string[] {
 /** An unknown tone paints as `idle` rather than as nothing: the LINE still matters. */
 function tone(value: unknown): LiveTone {
   const name = text(value);
-  return (LIVE_TONES as readonly string[]).includes(name) ? (name as LiveTone) : 'idle';
+  return isViewTone(name) ? name : 'idle';
 }
 
 function align(value: unknown): LiveAlign {
@@ -985,7 +999,7 @@ function stepFromWire(raw: Record<string, unknown>): LiveStep | null {
     label: text(raw.label) || id,
     tone: tone(raw.tone),
     detail: optionalText(raw.detail),
-    value: optionalText(raw.value),
+    value: typeof raw.value === 'number' ? raw.value : optionalText(raw.value),
   };
 }
 
@@ -1550,12 +1564,20 @@ function liveNodeFromWire(raw: unknown): LiveNode | null {
         text: text(node.text),
         level: Math.min(6, Math.max(1, count(node.level, 2))) as LiveHeadingNode['level'],
       };
+    case 'tally':
+      return validTally(node) ? { ...base, type: 'tally', segments: node.segments,
+        ...(node.total === undefined ? {} : { total: node.total }) } : null;
+    case 'compare':
+      return validCompareRows(node.rows) ? { ...base, type: 'compare', rows: node.rows } : null;
     case 'code':
+      if (!validCodeLines(node)) return null;
       return {
         ...base,
         type: 'code',
         text: text(node.text),
         language: optionalText(node.language),
+        ...(node.start_line === undefined ? {} : { start_line: node.start_line }),
+        ...(node.marks === undefined ? {} : { marks: node.marks }),
       };
     case 'spinner':
       return {
@@ -2145,6 +2167,8 @@ function applySet(node: LiveLeafNode, op: Record<string, unknown>): LiveNode {
       return node;
     case 'paragraph':
     case 'heading':
+    case 'tally':
+    case 'compare':
     case 'code':
     case 'spinner':
     case 'button':

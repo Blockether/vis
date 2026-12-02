@@ -1082,6 +1082,17 @@
         (sequential? values) (mapv #(normalize-live-item kind %) values)
         :else values))
 
+(defn- normalize-tone-rows
+  "Rows without ids, such as tally segments and compare rows: each tone takes its
+   engine form. A value that is no sequence stays as it is, so the node check refuses it."
+  [values]
+  (if (sequential? values)
+    (mapv #(if (and (map? %) (some? (:tone %)))
+             (update % :tone (partial schema-term view-spec/live-tones))
+             %)
+          values)
+    values))
+
 (defn- normalize-live-order
   "How a table PAINTS its rows. Absent means insertion order — the order the
    human watched them arrive in, which is the one order no surface can get wrong."
@@ -1342,7 +1353,21 @@
                  (assoc :level (schema-long (:level node)))
 
                  (and (= type :code) (some? (:language node)))
-                 (assoc :language (schema-text (:language node))))
+                 (assoc :language (schema-text (:language node)))
+
+                 (and (= type :code) (some? (:start-line node)))
+                 (assoc :start-line (schema-long (:start-line node)))
+
+                 (and (= type :code) (some? (:marks node)))
+                 (assoc :marks (mapv schema-long (:marks node))))
+
+               :tally
+               (cond-> (assoc base :segments (normalize-tone-rows (:segments node)))
+                 (some? (:total node))
+                 (assoc :total (schema-long (:total node))))
+
+               :compare
+               (assoc base :rows (normalize-tone-rows (:rows node)))
 
                :spinner
                (assoc base
@@ -1973,8 +1998,17 @@
                (text-items value))
    :selected-ids (fn [_ value]
                    (text-items value))
+   ;; Compare rows have no id; table rows have one.
    :rows (fn [_ value]
-           (normalize-live-items :rows value))
+           (if (and (sequential? value) (seq value) (every? #(and (map? %) (not (contains? % :id))) value))
+             (normalize-tone-rows value)
+             (normalize-live-items :rows value)))
+   :segments (fn [_ value]
+               (normalize-tone-rows value))
+   :start-line (fn [_ value]
+                 (schema-long value))
+   :marks (fn [_ value]
+            (if (sequential? value) (mapv schema-long value) value))
    :groups (fn [_ value]
              (normalize-live-items :groups value))
    :stats (fn [_ value]

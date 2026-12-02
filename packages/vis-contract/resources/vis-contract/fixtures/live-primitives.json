@@ -319,6 +319,43 @@
       ]
     },
     {
+      "id": "tally",
+      "type": "tally",
+      "label": "Tests",
+      "total": 44,
+      "segments": [
+        {
+          "label": "passed",
+          "count": 41,
+          "tone": "ok"
+        },
+        {
+          "label": "failed",
+          "count": 1,
+          "tone": "error"
+        }
+      ]
+    },
+    {
+      "id": "compare",
+      "type": "compare",
+      "label": "Values",
+      "rows": [
+        {
+          "label": "expected",
+          "text": "{:status :ok}",
+          "tone": "ok",
+          "language": "clojure"
+        },
+        {
+          "label": "actual",
+          "text": "{:status :error}",
+          "tone": "error",
+          "language": "clojure"
+        }
+      ]
+    },
+    {
       "id": "steps",
       "type": "steps",
       "label": "Steps",

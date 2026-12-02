@@ -6,6 +6,7 @@ import {
   ACTIVITY_SETTLED,
 } from '../dev/story-data';
 import { ActivityPanel } from './ActivityPanel';
+import { BUILD_RESULT, CLOJURE_TESTS, LINT_RESULT, NODE_TESTS, PYTHON_TESTS, REPL_RESULT } from '../dev/rich-activity';
 
 /**
  * WHAT THE MODEL IS DOING, WHILE IT IS DOING IT.
@@ -92,4 +93,41 @@ export const AllGroups: Story = {
     await userEvent.click(lastStep);
     await expect(lastStep).toHaveAttribute('aria-expanded', 'false');
   },
+};
+
+const revealResults: NonNullable<Story['play']> = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  for (const toggle of canvas.getAllByRole('button', { name: 'Expand Activity' })) {
+    await userEvent.click(toggle);
+  }
+  for (const card of canvasElement.querySelectorAll<HTMLElement>('[data-activity-rich]')) {
+    await userEvent.click(within(card).getByRole('button', { expanded: false }));
+    const first = card.querySelector<HTMLElement>('[data-activity-section] button');
+    if (first) await userEvent.click(first);
+  }
+};
+
+export const TestPresentation: Story = { args: { activity: CLOJURE_TESTS }, play: revealResults };
+export const LintPresentation: Story = { args: { activity: LINT_RESULT }, play: revealResults };
+export const ReplPresentation: Story = { args: { activity: REPL_RESULT }, play: revealResults };
+export const BuildPresentation: Story = { args: { activity: BUILD_RESULT }, play: revealResults };
+
+export const RichGallery: Story = {
+  render: () => (
+    <div className="relative left-1/2 w-[calc(100vw-3.25rem)] max-w-[96rem] -translate-x-1/2 gap-6 md:grid md:grid-cols-3">
+      <div className="min-w-0">
+        <p className="font-mono text-meta uppercase tracking-widest text-dialog-hint">Tests</p>
+        <ActivityPanel activity={[CLOJURE_TESTS, PYTHON_TESTS, NODE_TESTS]} />
+      </div>
+      <div className="min-w-0">
+        <p className="font-mono text-meta uppercase tracking-widest text-dialog-hint">Lint</p>
+        <ActivityPanel activity={LINT_RESULT} />
+      </div>
+      <div className="min-w-0">
+        <p className="font-mono text-meta uppercase tracking-widest text-dialog-hint">REPL · Build</p>
+        <ActivityPanel activity={[REPL_RESULT, BUILD_RESULT]} />
+      </div>
+    </div>
+  ),
+  play: revealResults,
 };

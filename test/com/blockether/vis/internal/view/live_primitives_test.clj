@@ -648,3 +648,28 @@
       (expect (= "   "
                  (get-in (node (materializer/apply-patch view legacy) "board")
                          [:cards 0 :picture :alt]))))))
+
+(defdescribe
+  shared-component-patch-test
+  (it "takes set patches on tally, compare and code marks"
+      (watching
+        [{:id "t" :type "tally" :segments [{:label "passed" :count 1 :tone "ok"}] :total 3}
+         {:id "c" :type "compare" :rows [{:label "expected" :text "1"}]}
+         {:id "k" :type "code" :text "a\nb\nc" :start-line 10 :marks [11]}]
+        (fn [view]
+          (let [id (:id view)]
+            (engine/patch-live!
+              id
+              [{:op :set :node-id "t" :segments [{:label "passed" :count 2 :tone "ok"}
+                                                  {:label "failed" :count 1 :tone "error"}]}
+               {:op :set :node-id "c" :rows [{:label "expected" :text "1" :tone "ok"}
+                                             {:label "actual" :text "2" :tone "error"}]}
+               {:op :set :node-id "k" :marks [10 12]}])
+            (expect (= [:ok :error] (mapv :tone (:segments (node (engine/live-view id) "t")))))
+            (expect (= 3 (:total (node (engine/live-view id) "t"))))
+            (expect (= ["1" "2"] (mapv :text (:rows (node (engine/live-view id) "c")))))
+            (expect (= [10 12] (:marks (node (engine/live-view id) "k"))))
+            (expect (throws? Exception
+                             #(engine/patch-live! id [{:op :set :node-id "k" :marks [13]}])))
+            (expect (throws? Exception
+                             #(engine/patch-live! id [{:op :set :node-id "t" :total 2}]))))))))

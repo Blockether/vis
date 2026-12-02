@@ -55,13 +55,12 @@ import { ariaShortcut, nodeShortcuts } from '../lib/app-shortcuts';
 import { formatDuration } from '../lib/time-axis';
 import {
   ArrowOutIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotIcon,
-  CircleXIcon,
 } from './icons';
 import { COMMAND_ICONS } from './icons';
+import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
+import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
+import { LineMark, ToneMark } from './ViewTone';
+export { ToneMark } from './ViewTone';
 import type { GatewayClient } from '../lib/gateway';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent } from '../lib/types';
@@ -88,7 +87,6 @@ import {
   orderedRows,
   timelineGeometry,
   timelineStill,
-  type LiveBadgeNode,
   type LiveCardNode,
   type LiveChartNode,
   type LiveChartScale,
@@ -104,7 +102,6 @@ import {
   type LiveProgressNode,
   type LiveStatNode,
   type LiveStatusNode,
-  type LiveStepsNode,
   type LiveGroup,
   type LiveRow,
   type LiveShortcut,
@@ -146,37 +143,13 @@ const TONE_INK: Record<LiveTone, string> = {
 };
 
 /**
- * The ink of a tone MARK. Words beside a mark keep the body ink, because text never
- * wears a data colour. A mark that says "nothing happened yet" steps back to the hint.
- */
-const MARK_INK: Record<LiveTone, string> = {
-  idle: 'text-dialog-hint',
-  running: 'text-accent-ink',
-  ok: 'text-ok',
-  warn: 'text-warn',
-  error: 'text-err',
-};
-
-/** The tone as a WORD, so a state reads without colour and without the icon (#417). */
-const TONE_WORD: Record<LiveTone, string> = {
-  idle: 'Waiting',
-  running: 'Running',
-  // Neutral: an ok status is not a test verdict, and "Passed" read as one (#430).
-  ok: 'OK',
-  warn: 'Warning',
-  error: 'Failed',
-};
-
-/**
  * What a node with nothing in it SAYS. The engine's own sentences
  * (`view.materializer/empty-line`), so the phone, the terminal and the document
  * report an empty table with one wording rather than three.
  */
 const EMPTY_LINE = {
   stat: 'nothing counted yet',
-  steps: 'no steps yet',
   timeline: 'no lanes yet',
-  badge: 'no badges yet',
   list: 'no items yet',
   chart: 'no data yet',
   log: 'no output yet',
@@ -250,27 +223,6 @@ function Empty({ children }: { children: string }) {
   return <p className="font-mono text-ui italic text-dialog-hint">{children}</p>;
 }
 
-/**
- * The tone, as a SHAPE. One ring with five interiors says WHICH state, and the
- * colour agrees: colour alone is not a state for the readers who cannot separate
- * green from the amber beside it.
- *
- * Each row that holds the mark centres it on the line. Do not add `MARK_NUDGE`: it
- * moves a centred mark 2px under the caps.
- */
-const TONE_MARK: Record<LiveTone, typeof CircleDotIcon> = {
-  idle: CircleDashedIcon,
-  running: CircleDotIcon,
-  ok: CircleCheckIcon,
-  warn: CircleAlertIcon,
-  error: CircleXIcon,
-};
-
-export function ToneMark({ tone, className = 'size-3' }: { tone: LiveTone; className?: string }) {
-  const Drawn = TONE_MARK[tone];
-  return <Drawn className={`${className} shrink-0 ${MARK_INK[tone]}`} />;
-}
-
 /** The mark of a canvas card or arrow, with the word of its state for a screen reader. */
 function canvasMark(tone: LiveTone, className?: string) {
   return (
@@ -278,29 +230,6 @@ function canvasMark(tone: LiveTone, className?: string) {
       <ToneMark tone={tone} className={className} />
       <span className="sr-only">{TONE_WORD[tone]}</span>
     </>
-  );
-}
-
-/**
- * A mark ON ITS LINE. The box is one line tall in the type of the words beside it,
- * and the mark is centred in it. The mark then stands on the first line of those
- * words, however they wrap and whatever size the mark is. A padding guessed for one
- * size put the marks of a step rail below the labels they belong to.
- */
-function LineMark({
-  tone,
-  className = 'size-3',
-  boxClassName = '',
-}: {
-  tone: LiveTone;
-  className?: string;
-  boxClassName?: string;
-}) {
-  const Drawn = TONE_MARK[tone];
-  return (
-    <span className={`flex h-[1lh] shrink-0 items-center ${boxClassName}`}>
-      <Drawn className={`${className} ${MARK_INK[tone]}`} />
-    </span>
   );
 }
 
@@ -502,64 +431,6 @@ function StatRow({ node }: { node: LiveStatNode }) {
   );
 }
 
-/**
- * Steps on a RAIL. Each mark stands on the first line of its label (`LineMark`).
- * The rail runs from under one mark to the line box of the next, with the same
- * margin at both ends, so every gap on it is equal whether a step has a detail or
- * not. The step in flight, or the one that failed, is the loud one; a step not
- * reached yet steps back.
- */
-function StepsRows({ node }: { node: LiveStepsNode }) {
-  if (node.steps.length === 0) return <Empty>{EMPTY_LINE.steps}</Empty>;
-  return (
-    <ol className="min-w-0 font-mono text-body">
-      {node.steps.map((step, index) => {
-        const isLast = index === node.steps.length - 1;
-        const isCurrent = step.tone === 'running' || step.tone === 'error';
-        const ink =
-          step.tone === 'error'
-            ? 'text-err'
-            : step.tone === 'idle'
-              ? 'text-dialog-hint'
-              : 'text-white';
-        return (
-          <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5">
-            <span className="flex flex-col items-center">
-              <LineMark tone={step.tone} className="size-3.5" />
-              {!isLast && (
-                <span aria-hidden="true" className="w-px flex-1 bg-edge-strong" />
-              )}
-            </span>
-            <span className={`min-w-0 ${isLast ? '' : 'pb-3'}`}>
-              <span
-                className={`block [overflow-wrap:anywhere] ${ink} ${isCurrent ? 'font-bold' : ''}`}
-              >
-                <InlineMarkdown>{step.label}</InlineMarkdown>
-                <span className="sr-only">, {TONE_WORD[step.tone]}</span>
-              </span>
-              {step.detail && (
-                <span className="mt-0.5 block text-meta text-dialog-hint [overflow-wrap:anywhere]">
-                  <InlineMarkdown>{step.detail}</InlineMarkdown>
-                </span>
-              )}
-            </span>
-            <span className="tabular-nums text-dialog-hint">{step.value}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** The ink of a lane's bar: the tone mark's colour, filled. */
-const BAR_INK: Record<LiveTone, string> = {
-  idle: 'bg-dialog-hint',
-  running: 'bg-accent-ink',
-  ok: 'bg-ok',
-  warn: 'bg-warn',
-  error: 'bg-err',
-};
-
 // The clock of a running timeline. It ticks once a second only while `ticking`.
 function useClock(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -654,30 +525,6 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
         })}
       </ol>
     </div>
-  );
-}
-
-/** Short labels side by side (`badge`). The mark says the tone; only a failure colours its word. */
-function BadgeRow({ node }: { node: LiveBadgeNode }) {
-  if (node.badges.length === 0) return <Empty>{EMPTY_LINE.badge}</Empty>;
-  return (
-    <ul className="flex min-w-0 flex-wrap gap-1.5 font-mono text-meta">
-      {node.badges.map((badge) => (
-        <li
-          key={badge.id}
-          data-badge={badge.id}
-          className={`inline-flex min-w-0 items-start gap-1.5 border px-2 py-0.5 ${
-            badge.tone === 'error' ? 'border-err text-err' : 'border-edge-strong text-white'
-          }`}
-        >
-          {badge.tone !== 'idle' && <LineMark tone={badge.tone} />}
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            <InlineMarkdown>{badge.label}</InlineMarkdown>
-          </span>
-          {badge.tone !== 'idle' && <span className="sr-only">, {TONE_WORD[badge.tone]}</span>}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -2192,22 +2039,25 @@ function NodeCell({
           <InlineMarkdown>{node.text}</InlineMarkdown>
         </ViewHeading>
       )}
-      {node.type === 'code' && (
-        <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
-          {node.language && (
-            <span className="block pb-1 font-mono text-meta text-dialog-hint">
-              {node.language}
-            </span>
-          )}
-          <pre
-            tabIndex={0}
-            aria-label={node.label || 'Code'}
-            className="max-h-64 overflow-auto whitespace-pre font-mono text-body text-code-foreground"
-          >
-            <code>{node.text}</code>
-          </pre>
-        </div>
-      )}
+      {node.type === 'code' &&
+        (node.start_line !== undefined || node.marks?.length ? (
+          <NumberedCode {...node} />
+        ) : (
+          <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
+            {node.language && (
+              <span className="block pb-1 font-mono text-meta text-dialog-hint">
+                {node.language}
+              </span>
+            )}
+            <pre
+              tabIndex={0}
+              aria-label={node.label || 'Code'}
+              className="max-h-64 overflow-auto whitespace-pre font-mono text-body text-code-foreground"
+            >
+              <code>{node.text}</code>
+            </pre>
+          </div>
+        ))}
       {node.type === 'spinner' && (
         <p className="flex items-center gap-2 font-mono text-body text-white">
           {node.is_active && !presentation.isSettled && (
@@ -2239,11 +2089,13 @@ function NodeCell({
         <div className="flex pt-4">{statusAction}</div>
       )}
       {node.type === 'stat' && <StatRow node={node} />}
-      {node.type === 'steps' && <StepsRows node={node} />}
+      {node.type === 'tally' && <TallyBar {...node} />}
+      {node.type === 'compare' && <CompareGrid rows={node.rows} />}
+      {node.type === 'steps' && <StepsRows steps={node.steps} />}
       {node.type === 'timeline' && (
         <TimelineRows node={node} isSettled={presentation.isSettled} />
       )}
-      {node.type === 'badge' && <BadgeRow node={node} />}
+      {node.type === 'badge' && <BadgeRow badges={node.badges} />}
       {node.type === 'list' && <ListRows node={node} />}
       {node.type === 'chart' && <ChartView node={node} />}
       {node.type === 'log' && (
@@ -2555,7 +2407,7 @@ export function LiveViewPanel({
           bands beside it. Only the standalone dialog keeps a frame. */}
       <section
         className={`live-view-panel min-w-0 overflow-clip ${
-          isCard ? 'border border-edge-strong bg-panel' : ''
+          isCard ? 'bg-panel outline -outline-offset-1 outline-edge-strong' : ''
         }`}
         data-execution-run={embedded || undefined}
         data-live-view-id={view.id}

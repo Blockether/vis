@@ -255,5 +255,130 @@
       ]
     },
     "text": "ACTIVITY\n\ngrep [succeeded] (5ms)\n  same query\n  Result: 2 matches\n  file: src/main.clj\n  arguments:\n  {\"query\":\"[REDACTED]\"}\n  result:\n  first result\n  second result\n\ngrep [failed]\n  same query\n  Error: Directory unavailable\n  error:\n  Directory unavailable\n\n  shell [running]\n    command running\n\n  shell [cancelled]\n    cancelled command\n\npatch [succeeded]\n  src/main.clj\n  diff:\n  src/main.clj\n  --- before\n  @@ -1 +1 @@\n  -old\n  +[REDACTED]\n   kept\n   \n  Diff truncated\n  Diff redacted\n  Patched source\n  Retained preview\n  Verification\n  Plain text\n  **Ready**\n  print(1)\n  print(2)\n  -old\n  +new\n  Check\tState\n  Unit\tPassed\n  image: Screenshot (image-1)\n  video: Playback (video-1)\n  audio: Recording (audio-1)\n  file: Report (file-1)\n  Checks: 1/2\n  Waiting\n  Details\n  Still bounded\n  Section output\n  Details truncated\n\nshell [failed] (1200ms)\n  npm test\n  npm test\n  ~/vis · exit 1\n  → Tests: 41 passed\n  $ cd apps/web && npm test | tail -3\n  … 12 earlier lines\n  Tests: 41 passed\n  warning: slow test"
+  },
+  {
+    "name": "shared components in a test presentation",
+    "projection": {
+      "state": "failed",
+      "counts": {
+        "running": 0,
+        "succeeded": 0,
+        "failed": 1,
+        "cancelled": 0
+      },
+      "rows": [
+        {
+          "id": "copy-shared",
+          "sequence": 1,
+          "operation": "clj.run_tests",
+          "presenter": "generic",
+          "signal": "observation",
+          "state": "failed",
+          "summary": "1 failed, 41 passed",
+          "resources": [],
+          "evidence": [],
+          "presentation": {
+            "headline": "Run Clojure tests",
+            "summary": "1 failed, 41 passed",
+            "verdict": "failed",
+            "content": [
+              {
+                "type": "tally",
+                "segments": [
+                  {
+                    "label": "passed",
+                    "count": 41,
+                    "tone": "ok"
+                  },
+                  {
+                    "label": "failed",
+                    "count": 1,
+                    "tone": "error"
+                  },
+                  {
+                    "label": "skipped",
+                    "count": 0,
+                    "tone": "idle"
+                  }
+                ],
+                "total": 44
+              },
+              {
+                "type": "steps",
+                "steps": [
+                  {
+                    "id": "compile",
+                    "label": "Compile",
+                    "tone": "ok",
+                    "detail": "18 s"
+                  },
+                  {
+                    "id": "run",
+                    "label": "Run",
+                    "tone": "running"
+                  }
+                ]
+              },
+              {
+                "type": "badge",
+                "badges": [
+                  {
+                    "id": "pg",
+                    "label": "needs postgres ×2",
+                    "tone": "warn"
+                  },
+                  {
+                    "id": "win",
+                    "label": "win32 only"
+                  }
+                ]
+              }
+            ],
+            "sections": [
+              {
+                "headline": "restores its committed files",
+                "trail": [
+                  "runtime",
+                  "run-turn!"
+                ],
+                "summary": "runtime_test.clj:103",
+                "content": [
+                  {
+                    "type": "compare",
+                    "rows": [
+                      {
+                        "label": "form",
+                        "text": "(= :success (:status result))",
+                        "language": "clojure"
+                      },
+                      {
+                        "label": "expected",
+                        "text": ":success",
+                        "tone": "ok"
+                      },
+                      {
+                        "label": "actual",
+                        "text": "nil",
+                        "tone": "error"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "code",
+                    "text": "  manifest (read-manifest sid)\n  (expect (= :success (:status result)))",
+                    "language": "clojure",
+                    "start_line": 102,
+                    "marks": [
+                      103
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "text": "ACTIVITY\n\nclj.run_tests [failed]\n  1 failed, 41 passed\n  Run Clojure tests\n  1 failed, 41 passed\n  41 passed · 1 failed · 0 skipped (42 of 44)\n  Compile: ok · 18 s\n  Run: running\n  needs postgres ×2 · win32 only\n  runtime › run-turn! › restores its committed files\n  runtime_test.clj:103\n  form: (= :success (:status result))\n  expected: :success\n  actual: nil\n    manifest (read-manifest sid)\n    (expect (= :success (:status result)))"
   }
 ]

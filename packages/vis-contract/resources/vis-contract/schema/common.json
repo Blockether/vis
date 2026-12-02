@@ -122,6 +122,14 @@
         "the range of lines ends before it starts",
         "anchor"
       ],
+      "tally_total": [
+        "the counts are more than the total",
+        "total"
+      ],
+      "code_mark": [
+        "a mark is not a line of the code",
+        "marks"
+      ],
       "repeated_item_id": [
         "two items have the id \"{id}\"",
         "unique"

@@ -1138,3 +1138,40 @@
                    (expect (= md again))
                    (expect (= (dissoc field :id :name)
                               (dissoc (first (:nodes (:view back))) :id :name))))))
+
+
+(defdescribe
+  shared-component-round-trip-test
+  (it "reads a tally, a comparison and numbered code back as the nodes that painted them"
+      (let [v
+            (view {:id "t"
+                   :type :tally
+                   :label "Tests"
+                   :segments [{:label "passed" :count 41 :tone :ok}
+                              {:label "failed" :count 1 :tone :error}]
+                   :total 44}
+                  {:id "c"
+                   :type :compare
+                   :label "Check"
+                   :rows [{:label "expected" :text ":success" :tone :ok}
+                          {:label "actual" :text "nil\n  more" :tone :error :language "clojure"}]}
+                  {:id "k"
+                   :type :code
+                   :label "Source"
+                   :text "a\nb"
+                   :language "clojure"
+                   :start-line 102
+                   :marks [103]})
+
+            {:keys [md again back]}
+            (repainted v)]
+
+        (expect (= md again))
+        (expect (= [{:segments [{:label "passed" :count 41 :tone :ok}
+                                {:label "failed" :count 1 :tone :error}]
+                     :total 44}
+                    {:rows [{:label "expected" :text ":success" :tone :ok}
+                            {:label "actual" :text "nil\n  more" :tone :error :language "clojure"}]}
+                    {:text "a\nb" :start-line 102 :marks [103]}]
+                   (mapv #(select-keys % [:segments :total :rows :text :start-line :marks])
+                         (:nodes (:view back))))))))

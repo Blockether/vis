@@ -14,6 +14,7 @@
             [com.blockether.vis.tui.keymap :as keymap]
             [com.blockether.vis.tui.markers :as m]
             [com.blockether.vis.tui.primitives :as p]
+            [com.blockether.vis.tui.rich-components :as rich]
             [com.blockether.vis.tui.markdown-layout :as layout]
             [com.blockether.vis.tui.table :as table]
             [com.blockether.vis.tui.terminal-image :as timg]
@@ -2344,13 +2345,15 @@
                                (contains? #{:error :running} (:status-tone meta)) tone-fg
                                :else t/result-highlight-fg)
                          band-bg)
-          (p/styled g
-                    [p/BOLD]
-                    (p/put-str! g
-                                (+ (long x) (long (:operation-col meta)))
-                                y
-                                (p/ellipsize (str (:operation-label meta))
-                                             (max 0 (- (long iw) (long (:operation-col meta)))))))
+          (let [offset (long (:operation-col meta))
+                room (max 0 (- iw offset))
+                at (+ x offset)]
+            (if-let [{:keys [trail headline]} (:name-parts meta)]
+              (rich/paint-segments! g at y room band-fg band-bg
+                                    [{:text trail :fg t/dialog-hint}
+                                     {:text headline :fg t/dialog-fg}])
+              (p/styled g [p/BOLD]
+                        (p/put-str! g at y (p/ellipsize (str (:operation-label meta)) room)))))
           ;; An Activity row IS a disclosure: pressing it opens that
           ;; invocation's bounded evidence through the one detail
           ;; expansion store, so bulk fold and `C-x t` reach it too.
@@ -2365,6 +2368,10 @@
                         :collapsed? (:collapsed? meta)}))
           (draw-band-copy! g meta x y iw right-inset viewport-top)
           (draw-path-target! g meta x y iw viewport-top))
+
+      :activity-component
+      (let [offset (long (:content-col meta))]
+        (rich/paint-row! g (+ x offset) y (- iw offset) (:component-row meta)))
 
       ;; A path keeps its name: the directory reads quiet because it is
       ;; only where the file lives, the filename wears the darker ink
@@ -2566,7 +2573,7 @@
 
         (p/set-colors! g band-fg band-bg)
         (p/fill-rect! g fbx y fill-iw 1)
-        (when-not (= :activity-live-entry (:kind meta))
+        (when-not (#{:activity-live-entry :activity-component} (:kind meta))
           (p/paint-styled-line! g x y raw band-fg band-bg t/code-block-fg t/code-block-bg))
         (register-toggle-region! meta viewport-top y x iw)
         (paint-activity-kind! g
@@ -3654,7 +3661,9 @@
                     padding (max 0 (- room (p/display-width prefix)))]
 
                 (str (subs line 0 1) prefix (apply str (repeat padding " ")) suffix))
-              line)
+              (if (:trail-section? meta)
+                (str activity-marker (p/ansi-truncate-cols (:headline-prefix meta) iw))
+                line))
 
             marker
             (when (pos? (count line)) (subs line 0 1))
@@ -5986,6 +5995,7 @@
         (fn [block]
           (let [text (error-comparable (:text block))]
             (and (contains? #{"text" "code" "markdown"} (kind block))
+                 (not (rich/numbered-code? block))
                  (not (str/blank? text))
                  (str/includes? said text))))
 
@@ -7156,96 +7166,112 @@
                     :segments segments}})
           (activity-terminal-rows block (- (long width) text-col (long code-block-h-pad)) tail))))
 
+(defn- activity-component-entries
+  [block width col session-id]
+  (let [text-col (+ (long col) (long code-block-h-pad))]
+    (when-let [rows (rich/rows block (- (long width) text-col) nil)]
+      (mapv (fn [row]
+              {:line (str activity-marker (activity-lead text-col) (:text row))
+               :meta {:session-id (str session-id)
+                      :kind :activity-component
+                      :content-col text-col
+                      :component-row row}})
+            rows))))
+
+(defn- activity-markdown-entries
+  [group width col session-id running?]
+  (let [[_ block]
+        (first group)
+
+        kind
+        (:type block)
+
+        text
+        (:text block)
+
+        ast
+        (case kind
+          "markdown"
+          (vis/markdown->ast text)
+
+          "heading"
+          [:ast {} [:h {:level 3} text]]
+
+          "text"
+          [:ast {} [:p {} text]]
+
+          ("code" "diff")
+          [:ast {} [:code {:lang (if (= kind "diff") "diff" (:language block))} text]]
+
+          "table"
+          [:ast {}
+           (into [:table {}]
+                 (mapcat (fn [[_ table]]
+                           (let [paths (vec (:paths table))]
+                             (cons (into [:tr {}] (map #(vector :th {} %) (:columns table)))
+                                   (map-indexed
+                                     (fn [at row]
+                                       (let [path (not-empty (str (nth paths at "")))]
+                                         (into [:tr {}]
+                                               (map-indexed (fn [col cell]
+                                                              (if (and path
+                                                                       (zero? (long col)))
+                                                                [:td {:path path} cell]
+                                                                [:td {} cell]))
+                                                            row))))
+                                     (:rows table)))))
+                         group))]
+
+          "progress"
+          [:ast {}
+           [:p {}
+            (str (:label block)
+                 " · "
+                 (if (:total block)
+                   (str (:value block) " / " (:total block))
+                   (if running? "In progress…" "Stopped")))]]
+
+          [:ast {} [:p {} (str (:label block))]])
+
+        ;; Code rows set their words in by `code-block-h-pad` inside the band, and a
+        ;; heading's gutter mark fills that pad. Every other row takes the same inset,
+        ;; so all words of a body share one left edge.
+        text-col
+        (+ (long col) (long code-block-h-pad))
+
+        entries
+        (mapv (fn [entry]
+                (update entry
+                        :meta assoc
+                        :activity-content? true
+                        :activity-content-col
+                        (if (some #(str/starts-with? (str (:line entry)) %)
+                                  [md-code-marker md-h3-marker])
+                          col
+                          text-col)))
+              (layout/ast->entries
+                ast
+                (max 1
+                     (- (long width)
+                        (if (contains? #{"code" "diff"} kind) (long col) text-col)))
+                {:mode :channel :code-spacing? false :session-id session-id}))]
+
+    (concat (when (= kind "heading")
+              [{:line "" :meta {:activity-content? true :activity-content-col col}}])
+            entries)))
+
 (defn- activity-content-entries
-  "Render symbol content through the existing Markdown/table/code painter, set in
-   from the paper's edge to `col`, the column its step's words start in.
-   Adjacent tables with identical headers share a grid, retaining each header.
-   Attachment references are left out: their files show on the attachment card."
+  "Render the shared components or Markdown at the step's inset. Adjacent tables
+   with the same columns share a grid. Attachments have their own cards."
   [blocks width col session-id running?]
   (vec
     (mapcat
       (fn [group]
-        (if (= "terminal" (:type (second (first group))))
-          (activity-terminal-entries (second (first group)) width col session-id nil)
-          (let [[_ block]
-                (first group)
-
-                kind
-                (:type block)
-
-                text
-                (:text block)
-
-                ast
-                (case kind
-                  "markdown"
-                  (vis/markdown->ast text)
-
-                  "heading"
-                  [:ast {} [:h {:level 3} text]]
-
-                  "text"
-                  [:ast {} [:p {} text]]
-
-                  ("code" "diff")
-                  [:ast {} [:code {:lang (if (= kind "diff") "diff" (:language block))} text]]
-
-                  "table"
-                  [:ast {}
-                   (into [:table {}]
-                         (mapcat (fn [[_ table]]
-                                   (let [paths (vec (:paths table))]
-                                     (cons (into [:tr {}] (map #(vector :th {} %) (:columns table)))
-                                           (map-indexed
-                                             (fn [at row]
-                                               (let [path (not-empty (str (nth paths at "")))]
-                                                 (into [:tr {}]
-                                                       (map-indexed (fn [col cell]
-                                                                      (if (and path
-                                                                               (zero? (long col)))
-                                                                        [:td {:path path} cell]
-                                                                        [:td {} cell]))
-                                                                    row))))
-                                             (:rows table)))))
-                                 group))]
-
-                  "progress"
-                  [:ast {}
-                   [:p {}
-                    (str (:label block)
-                         " · "
-                         (if (:total block)
-                           (str (:value block) " / " (:total block))
-                           (if running? "In progress…" "Stopped")))]]
-
-                  [:ast {} [:p {} (str (:label block))]])
-
-                ;; Code rows set their words in by `code-block-h-pad` inside the band, and a
-                ;; heading's gutter mark fills that pad. Every other row takes the same inset,
-                ;; so all words of a body share one left edge.
-                text-col
-                (+ (long col) (long code-block-h-pad))
-
-                entries
-                (mapv (fn [entry]
-                        (update entry
-                                :meta assoc
-                                :activity-content? true
-                                :activity-content-col
-                                (if (some #(str/starts-with? (str (:line entry)) %)
-                                          [md-code-marker md-h3-marker])
-                                  col
-                                  text-col)))
-                      (layout/ast->entries
-                        ast
-                        (max 1
-                             (- (long width)
-                                (if (contains? #{"code" "diff"} kind) (long col) text-col)))
-                        {:mode :channel :code-spacing? false :session-id session-id}))]
-
-            (concat (when (= kind "heading")
-                      [{:line "" :meta {:activity-content? true :activity-content-col col}}])
-                    entries))))
+        (let [[_ block] (first group)]
+          (or (activity-component-entries block width col session-id)
+              (if (= "terminal" (:type block))
+                (activity-terminal-entries block width col session-id nil)
+                (activity-markdown-entries group width col session-id running?)))))
       (partition-by (fn [[index block]]
                       (if (= "table" (:type block)) (:columns block) index))
                     (map-indexed vector (activity-content-blocks blocks))))))
@@ -7294,6 +7320,18 @@
                              headline)
                            cols)))))
 
+(defn- section-name-parts
+  "Fit the trail before cutting the headline. Only the trail uses muted ink."
+  [trail headline ^long room]
+  (let [headline (p/expand-tabs (rich/flat-text headline))
+        sep " › "
+        trail (map (comp p/expand-tabs rich/flat-text) trail)
+        space (- room (p/display-width headline) (p/display-width sep))
+        context (when (and (seq trail) (>= space (p/display-width (first trail))))
+                  (fit-section-name (str/join sep trail) space))]
+    {:trail (if (seq context) (str context sep) "")
+     :headline (fit-section-name headline room)}))
+
 (defn- activity-section-entries
   "Show each section as one closed head line; its body opens only on its own press.
    Sections take the body inset, so they read as part of the opened row. A head keeps
@@ -7330,11 +7368,14 @@
               open?
               (and openable? (expanded? section-key false))
 
+              trail?
+              (seq (:trail section))
+
               mark
-              (when openable? (if open? " ▾" " ▸"))
+              (when openable? (if trail? (if open? "▾ " "▸ ") (if open? " ▾" " ▸")))
 
               separator
-              (when summary " · ")
+              (when summary (if trail? "  " " · "))
 
               fixed
               (+ (p/display-width (str mark)) (p/display-width (str separator)))
@@ -7343,7 +7384,7 @@
               (p/display-width (str summary))
 
               name-w
-              (p/display-width headline)
+              (p/display-width (str/join " › " (conj (vec (:trail section)) headline)))
 
               ;; The summary keeps up to half of the row; the name gets the rest.
               name-room
@@ -7353,11 +7394,21 @@
                      (max (min name-w (long section-name-floor))
                           (- room fixed (min summary-w (quot room 2))))))
 
+              parts
+              (section-name-parts (:trail section) headline (max 0 name-room))
+
               name
-              (fit-section-name headline (max 1 name-room))
+              (str (:trail parts) (:headline parts))
+
+              name-col
+              (+ inset (if trail? (p/display-width mark) 0))
 
               lead
-              (str (activity-lead inset) name mark separator)
+              (if trail?
+                (let [used (+ name-col (p/display-width name))
+                      gap (when summary (max 2 (- (long width) 2 used summary-w)))]
+                  (str (activity-lead inset) mark name (when gap (activity-lead gap))))
+                (str (activity-lead inset) name mark separator))
 
               prefix
               (str lead
@@ -7375,8 +7426,10 @@
                       :links (activity-summary-links summary-entry (p/display-width lead))
                       :node-id (when openable? (str node-id ":" section-key))
                       :collapsed? (not open?)
-                      :operation-col inset
-                      :operation-label name}}]
+                      :operation-col name-col
+                      :operation-label name
+                      :trail-section? (boolean trail?)
+                      :name-parts parts}}]
 
           ;; One blank row parts the step's own body from its sections; the sections
           ;; themselves follow one another as one list.
@@ -7868,19 +7921,66 @@
                                                              caption " · "
                                                              :else " ")
 
+                                                       ;; Only child rows are indented, never a top-level operation.
+                                                       ;; EVERY ROW OPENS SHUT: groups, running work and failures too.
+                                                       ;; A closed row is its head line alone; its tone carries the state.
+                                                       openable?
+                                                       (activity-row-openable? row)
+
+                                                       open?
+                                                       (and openable? (expanded? id false))
+
+                                                       suffix
+                                                       (let [aside
+                                                             (some-> (:aside presentation)
+                                                                     str/trim
+                                                                     not-empty)
+
+                                                             aside
+                                                             (when aside
+                                                               (if (> (count aside) 28)
+                                                                 (str "…"
+                                                                      (subs aside
+                                                                            (- (count aside) 27)))
+                                                                 aside))]
+
+                                                         (not-empty (str/join "  "
+                                                                              (remove str/blank?
+                                                                                [aside
+                                                                                 (activity-row-tail
+                                                                                   row)]))))
+
+                                                       mark
+                                                       (when openable? (if open? " ▾" " ▸"))
+
+                                                       name-parts
+                                                       (when (seq (:trail presentation))
+                                                         (let [room (- (long width) (long col) 2
+                                                                       (p/display-width suffix)
+                                                                       (p/display-width mark))
+                                                               name-room (if caption
+                                                                           (max (min room (long section-name-floor))
+                                                                                (- room (min (quot room 2)
+                                                                                             (+ 3 (p/display-width caption)))))
+                                                                           room)]
+                                                           (section-name-parts (:trail presentation) headline
+                                                                               (max 0 name-room))))
+
                                                        lead-word
-                                                       (if caption
-                                                         (let [available
-                                                               (max 1
-                                                                    (- (long width)
-                                                                       (long col)
-                                                                       (count (activity-row-tail
-                                                                                row))
-                                                                       2))]
-                                                           (ellipsize-cols
-                                                             headline
-                                                             (max 1 (quot (* available 3) 5))))
-                                                         headline)
+                                                       (if name-parts
+                                                         (str (:trail name-parts) (:headline name-parts))
+                                                         (if caption
+                                                           (let [available
+                                                                 (max 1
+                                                                      (- (long width)
+                                                                         (long col)
+                                                                         (count (activity-row-tail
+                                                                                  row))
+                                                                         2))]
+                                                             (ellipsize-cols
+                                                               headline
+                                                               (max 1 (quot (* available 3) 5))))
+                                                           headline))
 
                                                        object
                                                        (when-not presentation
@@ -7919,38 +8019,6 @@
                                                                                    row))))
                                                                        (long width)))
                                                            text))
-
-                                                       ;; Only child rows are indented, never a top-level operation.
-                                                       ;; EVERY ROW OPENS SHUT: groups, running work and failures too.
-                                                       ;; A closed row is its head line alone; its tone carries the state.
-                                                       openable?
-                                                       (activity-row-openable? row)
-
-                                                       open?
-                                                       (and openable? (expanded? id false))
-
-                                                       suffix
-                                                       (let [aside
-                                                             (some-> (:aside presentation)
-                                                                     str/trim
-                                                                     not-empty)
-
-                                                             aside
-                                                             (when aside
-                                                               (if (> (count aside) 28)
-                                                                 (str "…"
-                                                                      (subs aside
-                                                                            (- (count aside) 27)))
-                                                                 aside))]
-
-                                                         (not-empty (str/join "  "
-                                                                              (remove str/blank?
-                                                                                [aside
-                                                                                 (activity-row-tail
-                                                                                   row)]))))
-
-                                                       mark
-                                                       (when openable? (if open? " ▾" " ▸"))
 
                                                        path-cells
                                                        (when (and (or caption object)
@@ -8051,7 +8119,8 @@
                                                                 :status-glyph (activity-row-glyph
                                                                                 row)
                                                                 :operation-col col
-                                                                :operation-label lead-word})}
+                                                                :operation-label lead-word
+                                                                :name-parts name-parts})}
 
                                                        detail-row
                                                        {:line (str activity-marker

@@ -7,6 +7,8 @@ component, its Python builder, and where it works.
 
 - **You build a form and need the right input for a value.** Find it in [Inputs](#inputs).
 - **You show work in a live view and want progress, counters, or a log.** Read [State](#state).
+- **You show test results, or an expected and an actual value.** Read [Tally](#tally),
+  [Compare](#compare), and [Code](#code).
 - **You want rows, links, or cards that a person can select.** Read [Data](#data).
 - **You want short labels, a list of points, or numbers as a chart.** Read [Badge](#badge),
   [List](#list), and [Chart](#chart).
@@ -70,7 +72,12 @@ stays the accessible name. [App icons](live-views.md#apps) use a separate list.
 ### Code
 
 `ui.code(id, text, language="python")` shows literal code. Vis keeps the whitespace and never
-runs the code.
+runs the code. To show line numbers, give `start_line`, the number of the first line. To mark
+lines, give `marks`, a list of line numbers. Each mark must be a line of the code.
+
+```python
+ui.code("source", text, language="clojure", start_line=80, marks=[82])
+```
 
 ### Divider
 
@@ -104,6 +111,30 @@ and an optional `tone`. The Companion app shows each counter as a tile. A counte
 ui.stat("summary", stats=[{"id": "open", "label": "Open", "value_text": "3"},
                            {"id": "failed", "label": "Failed", "value_text": "1",
                             "tone": "error"}])
+```
+
+### Tally
+
+`ui.tally(id, segments=[...])` shows counts as one bar of colored parts, with each count below the
+bar. Each segment has `label`, `count`, and `tone`. While the work runs, give `total`, the count of
+all items. The bar then shows the part that is not counted yet. The counts must not be more than
+`total`. Change the counts with `view[id].set(segments, total=...)`.
+
+```python
+ui.tally("tests", segments=[{"label": "passed", "count": 41, "tone": "ok"},
+                            {"label": "failed", "count": 1, "tone": "error"}], total=44)
+```
+
+### Compare
+
+`ui.compare(id, rows=[...])` shows values one below the other, with their labels in one column.
+Use it for an expected value and an actual value. Each row has `label` and `text`, an optional
+`tone`, and an optional `language`. A view takes 1 to 16 rows. Change the rows with
+`view[id].set(rows)`.
+
+```python
+ui.compare("values", rows=[{"label": "expected", "text": ":ok", "tone": "ok"},
+                           {"label": "actual", "text": ":error", "tone": "error"}])
 ```
 
 ### Steps

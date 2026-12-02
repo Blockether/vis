@@ -56,6 +56,11 @@
       (expect (= "Rejected [REDACTED] / [REDACTED]"
                  (util/redact-secret-text "Rejected a.b / a" ["a" "a.b"])))
       (expect (= "[REDACTED]" (util/redact-secret-text "[REDACTED]" ["RED" "["]))))
+  (it "keeps a map, a vector or a list after a credential-like key"
+      ;; A test failure showed `{:tokens [REDACTED]"input" 3}`: only the opening brace went.
+      (doseq [text ["{:tokens {\"input\" 3 \"output\" 4} :ok true}" "token: [1 2]"
+                    ":credentials (read-config)"]]
+        (expect (= text (util/redact-secret-text text)))))
   (it "preserves ordinary output and source marker literals"
       (doseq [text ["18 tests passed" "token budget is 42" "password is required"
                     "return {'__vis_object__': 'Example'}" "{:status :ok :count 3}"]]

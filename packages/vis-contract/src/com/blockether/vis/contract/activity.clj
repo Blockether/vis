@@ -63,6 +63,16 @@
                           (let [paths (get block "paths")]
                             (or (nil? paths) (= (count paths) (count (get block "rows"))))))
 
+                     "tally"
+                     (or (nil? (get block "total"))
+                         (<= (long (reduce + (map #(get % "count") (get block "segments"))))
+                             (long (get block "total"))))
+
+                     "code"
+                     (let [start (long (get block "start_line" 1))
+                           end (+ start 1 (count (filter #{\newline} (get block "text"))))]
+                       (every? #(< (dec start) (long %) end) (get block "marks")))
+
                      true))
                  blocks))))
 
@@ -163,8 +173,23 @@
           (distinct (map :operation ordered)))))
 
 (defn- content-copy-text
-  [{:keys [type text columns rows label value total attachment-id command lines omitted-lines]}]
+  [{:keys [type text columns rows label value total attachment-id command lines omitted-lines
+           segments steps badges]}]
   (case (name type)
+    "tally"
+    (str (str/join " · " (map #(str (:count %) " " (:label %)) segments))
+         (when total (str " (" (reduce + (map :count segments)) " of " total ")")))
+
+    "compare"
+    (str/join "\n" (map #(str (:label %) ": " (:text %)) rows))
+
+    "steps"
+    (str/join "\n" (map #(str (:label %) ": " (name (:tone % "idle")) (when (:detail %) (str " · " (:detail %))))
+                        steps))
+
+    "badge"
+    (str/join " · " (map :label badges))
+
     "table"
     (str/join "\n" (map #(str/join "\t" %) (cons columns rows)))
 
@@ -220,8 +245,9 @@
                  (when error-summary (str "Error: " error-summary))]
                 (map #(str (name (:type %)) ": " (:id %)) resources)
                 (map evidence-text evidence)
-                (mapcat (fn [{:keys [headline summary aside outcome content]}]
-                          (concat [headline summary aside (when outcome (str "→ " outcome))]
+                (mapcat (fn [{:keys [trail headline summary aside outcome content]}]
+                          (concat [(str/join " › " (concat trail [headline])) summary aside
+                                   (when outcome (str "→ " outcome))]
                                   (map content-copy-text content)))
                         sections)
                 (when is-truncated ["Details truncated"]))]

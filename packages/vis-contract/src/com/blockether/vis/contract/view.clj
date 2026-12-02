@@ -1594,6 +1594,23 @@
                   (range)
                   (when (sequential? (get node "previews")) (get node "previews"))))
 
+        "tally"
+        (let [total (get node "total")
+              counts (keep #(when (map? %) (get % "count")) (get node "segments"))]
+          (when (and (int? total) (every? int? counts) (> (long (reduce + counts)) (long total)))
+            [(line "/total" "tally_total")]))
+
+        "code"
+        (let [text (get node "text")
+              start (get node "start_line" 1)
+              marks (get node "marks")]
+          (when (and (string? text) (int? start) (sequential? marks))
+            (let [end (+ (long start) 1 (count (filter #{\newline} text)))]
+              (keep-indexed (fn [i mark]
+                              (when (and (int? mark) (not (<= (long start) (long mark) (dec end))))
+                                (line (str "/marks/" i) "code_mark")))
+                            marks))))
+
         ("stat" "steps" "badge" "list" "chart")
         (let [k (name (:key (get item-bounds (keyword kind))))]
           (some->> (when (sequential? (get node k))

@@ -711,10 +711,18 @@
   [{:keys [text level]} _]
   (marked-lines :heading [(str (apply str (repeat (long level) "#")) " " text)]))
 
+(declare tagged-json)
+
 (defmethod node->markdown :code
-  [{:keys [text language]} _]
+  [{:keys [text language start-line marks]} _]
   (let [fenced (vec (fenced (str/split text #"\n" -1)))]
-    (marked-lines :code (update fenced 0 str (or language "")))))
+    (marked-lines :code
+                  (concat (when (or start-line marks)
+                            [(tagged-json "lines"
+                                          (cond-> {}
+                                            start-line (assoc :start-line start-line)
+                                            marks (assoc :marks marks)))])
+                          (update fenced 0 str (or language ""))))))
 
 (defn- tagged-json
   "One line: `tag`, then `value` as wire JSON. JSON keeps every text exact."
@@ -831,6 +839,14 @@
 (defmethod node->markdown :badge
   [node _]
   (marked-lines :badge [(tagged-json "badge" (select-keys node [:badges]))]))
+
+(defmethod node->markdown :tally
+  [node _]
+  (marked-lines :tally [(tagged-json "tally" (select-keys node [:segments :total]))]))
+
+(defmethod node->markdown :compare
+  [node _]
+  (marked-lines :compare [(tagged-json "compare" (select-keys node [:rows]))]))
 
 (defmethod node->markdown :list
   [node _]
@@ -1484,7 +1500,7 @@
 (def ^:private marked-types
   "The node types whose markdown form starts with a counted `vis:` marker."
   (into #{:paragraph :heading :divider :code :spinner :button :card :diff :thread :scene :image
-          :media :badge :list :chart :canvas :board}
+          :media :badge :list :chart :canvas :board :tally :compare}
         (vals spec/field-types)))
 
 (def ^:private presentation-marker
@@ -1592,12 +1608,18 @@
                            (invalid-markdown! at "a heading needs a level from 1 to 6"))]
     {:type :heading :level (count marks) :text (str/join "\n" (cons text (drop 2 lines)))}))
 
+(declare tagged-value)
+
 (defmethod markdown->node :code
   [_ {:keys [at lines]}]
-  (let [[_ fence language] (or (re-matches #"(`{3,})(.*)" (second lines))
+  (let [numbered (str/starts-with? (str (second lines)) "lines ")
+        numbering (when numbered (tagged-value at "lines" (second lines)))
+        lines (if numbered (cons (first lines) (drop 2 lines)) lines)
+        [_ fence language] (or (re-matches #"(`{3,})(.*)" (str (second lines)))
                                (invalid-markdown! at "code needs a fence"))]
     (when-not (= fence (last lines)) (invalid-markdown! at "code needs its closing fence"))
-    (cond-> {:type :code :text (str/join "\n" (butlast (drop 2 lines)))}
+    (cond-> (merge {:type :code :text (str/join "\n" (butlast (drop 2 lines)))}
+                   (select-keys numbering [:start-line :marks]))
       (seq language)
       (assoc :language language))))
 
@@ -1668,6 +1690,14 @@
 (defmethod markdown->node :badge
   [_ {:keys [at lines]}]
   (update (merge {:type :badge :badges []} (tagged-value at "badge" (second lines))) :badges toned))
+
+(defmethod markdown->node :tally
+  [_ {:keys [at lines]}]
+  (update (merge {:type :tally :segments []} (tagged-value at "tally" (second lines))) :segments toned))
+
+(defmethod markdown->node :compare
+  [_ {:keys [at lines]}]
+  (update (merge {:type :compare :rows []} (tagged-value at "compare" (second lines))) :rows toned))
 
 (defmethod markdown->node :list
   [_ {:keys [at lines]}]

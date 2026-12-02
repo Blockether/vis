@@ -410,6 +410,8 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   bare = false,
   frameless = false,
   padded = true,
+  startLine,
+  lineMarks,
 }: {
   value: string;
   language: string;
@@ -421,14 +423,20 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   frameless?: boolean;
   /** Omit vertical code padding when the enclosing band owns its spacing. */
   padded?: boolean;
+  startLine?: number;
+  lineMarks?: number[];
 }) {
-  const gutter = splitGutter(value);
+  const hasLineDetail = startLine !== undefined || Boolean(lineMarks?.length);
+  const gutter = hasLineDetail ? null : splitGutter(value);
   const marks = extractMarks(gutter ? gutter.code : value);
   const source = marks.text;
   const lines = segmentsToLines(applyMarks(highlightSegments(source, language), marks.ranges));
+  const lineWidth = startLine === undefined ? 0 : String(startLine + lines.length - 1).length;
+  const marked = lineMarks?.length ? new Set(lineMarks) : undefined;
 
   return (
     <div
+      data-view-code={hasLineDetail || undefined}
       className={`relative overflow-hidden bg-code ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
@@ -450,37 +458,52 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
         tabIndex={0}
       >
         <code className="block [tab-size:2]">
-          {lines.map((segments, index) => (
-            <div
-              key={index}
-              className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-3' : frameless ? 'px-3' : 'px-3 first:pr-16'}`}
-            >
-              {gutter && (
-                <span
-                  className="mr-3 shrink-0 select-none text-right text-code-duration"
-                  aria-hidden="true"
-                >
-                  {gutter.gutters[index] ?? ''}
+          {lines.map((segments, index) => {
+            const number = (startLine ?? 1) + index;
+            const isMarked = marked?.has(number) ?? false;
+            return (
+              <div
+                key={index}
+                data-code-mark={isMarked ? number : undefined}
+                className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-3' : frameless ? 'px-3' : 'px-3 first:pr-16'}${isMarked ? ' bg-err-surface' : ''}`}
+              >
+                {startLine !== undefined && (
+                  <span
+                    data-code-number
+                    aria-hidden="true"
+                    className={`mr-2 shrink-0 select-none border-r pr-2 text-right tabular-nums ${isMarked ? 'border-err-edge text-err' : 'border-edge text-code-duration'}`}
+                    style={{ width: `calc(${lineWidth}ch + 0.5rem + 1px)` }}
+                  >
+                    {number}
+                  </span>
+                )}
+                {gutter && (
+                  <span
+                    className="mr-3 shrink-0 select-none text-right text-code-duration"
+                    aria-hidden="true"
+                  >
+                    {gutter.gutters[index] ?? ''}
+                  </span>
+                )}
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {segments.length === 0
+                    ? ' '
+                    : segments.map((segment, segmentIndex) =>
+                        // A default-coloured run inherits the `<pre>`'s own class:
+                        // wrapping it in a span buys nothing and costs a box to
+                        // style, lay out, and paint on every scroll frame.
+                        segment.className === CODE_DEFAULT_CLASS ? (
+                          <Fragment key={segmentIndex}>{segment.text}</Fragment>
+                        ) : (
+                          <span className={segment.className} key={segmentIndex}>
+                            {segment.text}
+                          </span>
+                        ),
+                      )}
                 </span>
-              )}
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                {segments.length === 0
-                  ? ' '
-                  : segments.map((segment, segmentIndex) =>
-                      // A default-coloured run inherits the `<pre>`'s own class:
-                      // wrapping it in a span buys nothing and costs a box to
-                      // style, lay out, and paint on every scroll frame.
-                      segment.className === CODE_DEFAULT_CLASS ? (
-                        <Fragment key={segmentIndex}>{segment.text}</Fragment>
-                      ) : (
-                        <span className={segment.className} key={segmentIndex}>
-                          {segment.text}
-                        </span>
-                      ),
-                    )}
-              </span>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </code>
       </pre>
     </div>

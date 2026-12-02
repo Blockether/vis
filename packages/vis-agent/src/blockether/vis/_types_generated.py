@@ -508,6 +508,12 @@ class ViewComponentVariant21(TypedDict):
     level: int
 
 
+ViewCodeStartLine: TypeAlias = int
+
+
+ViewCodeMarks: TypeAlias = list[int]
+
+
 class ViewComponentVariant22(TypedDict):
     id: CommonNonBlankString
     type: Literal["code"]
@@ -515,12 +521,69 @@ class ViewComponentVariant22(TypedDict):
     label: NotRequired[CommonNonBlankString]
     text: str
     language: NotRequired[CommonNonBlankString]
+    start_line: NotRequired[ViewCodeStartLine]
+    marks: NotRequired[ViewCodeMarks]
+
+
+class ViewTallySegment(TypedDict):
+    """One count of a tally, such as the passed tests, with the tone that colours its
+    share.
+    """
+
+    label: CommonNonBlankString
+    count: int
+    tone: ViewTone
+
+
+ViewTallySegments: TypeAlias = list[ViewTallySegment]
+
+
+ViewTallyTotal: TypeAlias = int
+
+
+class ViewComponentVariant23(TypedDict):
+    """Counts as one bar of coloured shares with a labelled count under it, such as
+    passed, failed and skipped tests.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["tally"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    segments: ViewTallySegments
+    total: NotRequired[ViewTallyTotal]
+
+
+class ViewCompareRow(TypedDict):
+    """One labelled value of a comparison, such as the expected or the actual value of
+    a check.
+    """
+
+    label: CommonNonBlankString
+    text: str
+    tone: NotRequired[ViewTone]
+    language: NotRequired[CommonNonBlankString]
+
+
+ViewCompareRows: TypeAlias = list[ViewCompareRow]
+
+
+class ViewComponentVariant24(TypedDict):
+    """Labelled values one under the other, each on its tone, such as the expected and
+    the actual value of a failed check.
+    """
+
+    id: CommonNonBlankString
+    type: Literal["compare"]
+    is_growing: NotRequired[ViewIsGrowing]
+    label: NotRequired[CommonNonBlankString]
+    rows: ViewCompareRows
 
 
 ViewSpinnerVariant: TypeAlias = Literal["braille", "dots", "line", "pulse"]
 
 
-class ViewComponentVariant23(TypedDict):
+class ViewComponentVariant25(TypedDict):
     id: CommonNonBlankString
     type: Literal["spinner"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -530,7 +593,7 @@ class ViewComponentVariant23(TypedDict):
     is_active: bool
 
 
-class ViewComponentVariant24(TypedDict):
+class ViewComponentVariant26(TypedDict):
     id: CommonNonBlankString
     type: Literal["button"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -544,7 +607,7 @@ class ViewComponentVariant24(TypedDict):
     clicks: NotRequired[int]
 
 
-class ViewComponentVariant25(TypedDict):
+class ViewComponentVariant27(TypedDict):
     id: CommonNonBlankString
     type: Literal["divider"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -592,7 +655,7 @@ class ViewDiffPreview(TypedDict):
     node: JSONValue
 
 
-class ViewComponentVariant26(TypedDict):
+class ViewComponentVariant28(TypedDict):
     id: CommonNonBlankString
     type: Literal["diff"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -620,7 +683,7 @@ class ViewPicture(TypedDict):
     height: NotRequired[int]
 
 
-class ViewComponentVariant27(TypedDict):
+class ViewComponentVariant29(TypedDict):
     """A picture. With `before`, the surface compares the old picture with the new one."""
 
     id: CommonNonBlankString
@@ -663,7 +726,7 @@ class ViewMedia(TypedDict):
     url: NotRequired[JSONValue]
 
 
-class ViewComponentVariant28(TypedDict):
+class ViewComponentVariant30(TypedDict):
     """A sound or a video that the person plays: base64 `data` with its `media_type`,
     or a web `url`. With `before`, the surface also plays the old version. A surface
     plays nothing until the person starts it. The media type starts with the kind.
@@ -711,7 +774,7 @@ class ViewSceneObject(TypedDict):
     is_emissive: bool
 
 
-class ViewComponentVariant29(TypedDict):
+class ViewComponentVariant31(TypedDict):
     """A 3D picture that the owner describes and every surface draws. x points right, y
     up and z to the viewer; the camera fits the rectangle from (0, 0) to (width,
     height) at z = 0.
@@ -794,7 +857,7 @@ class ViewBoardIssue(TypedDict):
     updated_at: NotRequired[int]
 
 
-class ViewComponentVariant30(TypedDict):
+class ViewComponentVariant32(TypedDict):
     """A board of issues in columns, as a team plans its work. A person drags an issue
     to another column or place, opens an issue to read and change it, and makes new
     issues. The owner chooses which issues the board shows: an app filters and
@@ -990,7 +1053,7 @@ class ViewCanvasCard(TypedDict):
     edges: NotRequired[list[ViewCanvasEdge]]
 
 
-class ViewComponentVariant31(TypedDict):
+class ViewComponentVariant33(TypedDict):
     """A board of items with arrows between them, which a person can pan and zoom. An
     item is a card, a shape, a sticky note, a comment, a frame or a text. A surface
     puts the items in steps: an item goes one step after the last item that it comes
@@ -1012,7 +1075,7 @@ class ViewComponentVariant31(TypedDict):
     threads: NotRequired[list[JSONValue]]
 
 
-class ViewComponentVariant32(TypedDict):
+class ViewComponentVariant34(TypedDict):
     id: CommonNonBlankString
     type: Literal["thread"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1023,7 +1086,7 @@ class ViewComponentVariant32(TypedDict):
     is_resolved: NotRequired[bool]
 
 
-class ViewComponentVariant33(TypedDict):
+class ViewComponentVariant35(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1044,7 +1107,7 @@ ViewDatetimeText: TypeAlias = str
 ViewDatetimeMode: TypeAlias = Literal["date", "time", "datetime"]
 
 
-class ViewComponentVariant34(TypedDict):
+class ViewComponentVariant36(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1062,7 +1125,7 @@ class ViewComponentVariant34(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant35(TypedDict):
+class ViewComponentVariant37(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1079,7 +1142,7 @@ class ViewComponentVariant35(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant36(TypedDict):
+class ViewComponentVariant38(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1096,7 +1159,7 @@ class ViewComponentVariant36(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant37(TypedDict):
+class ViewComponentVariant39(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1113,7 +1176,7 @@ class ViewComponentVariant37(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant38(TypedDict):
+class ViewComponentVariant40(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1131,7 +1194,7 @@ class ViewComponentVariant38(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant39(TypedDict):
+class ViewComponentVariant41(TypedDict):
     id: CommonNonBlankString
     name: CommonNonBlankString
     label: CommonNonBlankString
@@ -1149,12 +1212,12 @@ class ViewComponentVariant39(TypedDict):
     is_growing: NotRequired[ViewIsGrowing]
 
 
-class ViewComponentVariant40OptionsItem(TypedDict):
+class ViewComponentVariant42OptionsItem(TypedDict):
     value: CommonNonBlankString
     label: CommonNonBlankString
 
 
-class ViewComponentVariant40(TypedDict):
+class ViewComponentVariant42(TypedDict):
     """With `is_multiple`, a person can choose more than one option, and the answer is
     a list in option order. Without it, the answer is one value or null. For a
     single select, from `x-vis-fold-at` options on, a client shows the field as one
@@ -1170,7 +1233,7 @@ class ViewComponentVariant40(TypedDict):
     is_secret: NotRequired[Literal[False]]
     default: NotRequired[JSONValue]
     validate: NotRequired[list[JSONValue]]
-    options: list[ViewComponentVariant40OptionsItem]
+    options: list[ViewComponentVariant42OptionsItem]
     value: NotRequired[ViewInputValue]
     type: Literal["select"]
     is_growing: NotRequired[ViewIsGrowing]
@@ -1218,6 +1281,8 @@ ViewComponent: TypeAlias = (
     | ViewComponentVariant38
     | ViewComponentVariant39
     | ViewComponentVariant40
+    | ViewComponentVariant41
+    | ViewComponentVariant42
 )
 
 

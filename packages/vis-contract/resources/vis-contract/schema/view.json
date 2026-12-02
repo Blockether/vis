@@ -911,6 +911,60 @@
         "value_text"
       ]
     },
+    "tally_segment": {
+      "description": "One count of a tally, such as the passed tests, with the tone that colours its share.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 64},
+        "count": {"type": "integer", "minimum": 0},
+        "tone": {"$ref": "#/$defs/tone"}
+      },
+      "required": ["label", "count", "tone"]
+    },
+    "tally_segments": {
+      "description": "The counts of a tally, in the order that the bar shows them.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/tally_segment"},
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "tally_total": {
+      "description": "All items that the tally expects. The share above the sum of the counts shows as still to come.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "compare_row": {
+      "description": "One labelled value of a comparison, such as the expected or the actual value of a check.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 64},
+        "text": {"type": "string", "maxLength": 20000},
+        "tone": {"default": "idle", "$ref": "#/$defs/tone"},
+        "language": {"$ref": "common.json#/$defs/non_blank_string", "maxLength": 256}
+      },
+      "required": ["label", "text"]
+    },
+    "compare_rows": {
+      "description": "The rows of a comparison, in the order that they show.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/compare_row"},
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "code_start_line": {
+      "description": "The line number of the first line of the code. With it, each line shows its number.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "code_marks": {
+      "description": "The line numbers that the code marks, such as the line where a check failed. Each one is a line of the code.",
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1},
+      "uniqueItems": true,
+      "maxItems": 200
+    },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -2392,6 +2446,12 @@
             },
             "language": {
               "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "start_line": {
+              "$ref": "#/$defs/code_start_line"
+            },
+            "marks": {
+              "$ref": "#/$defs/code_marks"
             }
           },
           "required": [
@@ -2399,6 +2459,33 @@
             "type",
             "text"
           ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Counts as one bar of coloured shares with a labelled count under it, such as passed, failed and skipped tests.",
+          "properties": {
+            "id": {"$ref": "common.json#/$defs/non_blank_string"},
+            "type": {"const": "tally"},
+            "is_growing": {"$ref": "#/$defs/is_growing"},
+            "label": {"$ref": "common.json#/$defs/non_blank_string"},
+            "segments": {"$ref": "#/$defs/tally_segments"},
+            "total": {"$ref": "#/$defs/tally_total"}
+          },
+          "required": ["id", "type", "segments"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Labelled values one under the other, each on its tone, such as the expected and the actual value of a failed check.",
+          "properties": {
+            "id": {"$ref": "common.json#/$defs/non_blank_string"},
+            "type": {"const": "compare"},
+            "is_growing": {"$ref": "#/$defs/is_growing"},
+            "label": {"$ref": "common.json#/$defs/non_blank_string"},
+            "rows": {"$ref": "#/$defs/compare_rows"}
+          },
+          "required": ["id", "type", "rows"]
         },
         {
           "type": "object",
@@ -4149,7 +4236,9 @@
           "toggle": ["label"],
           "paragraph": ["label", "text"],
           "heading": ["label", "level", "text"],
-          "code": ["label", "language", "text"],
+          "code": ["label", "language", "marks", "start_line", "text"],
+          "tally": ["label", "segments", "total"],
+          "compare": ["label", "rows"],
           "spinner": ["is_active", "label", "text", "variant"],
           "button": ["clicks", "is_disabled", "label"],
           "diff": ["label", "new_revision", "old_revision", "patch", "previews"],
@@ -4241,6 +4330,18 @@
             },
             "node_id": {
               "$ref": "common.json#/$defs/non_blank_string"
+            },
+            "segments": {
+              "$ref": "#/$defs/tally_segments"
+            },
+            "rows": {
+              "$ref": "#/$defs/compare_rows"
+            },
+            "start_line": {
+              "$ref": "#/$defs/code_start_line"
+            },
+            "marks": {
+              "$ref": "#/$defs/code_marks"
             },
             "title": {
               "$ref": "common.json#/$defs/non_blank_string"

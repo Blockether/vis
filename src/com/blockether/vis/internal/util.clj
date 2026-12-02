@@ -164,7 +164,8 @@
   #"(?i)(?:password|passwd|passphrase|secret|token|authorization|cookie|otp|(?:api|private|access)[_-]?key|credentials?)")
 
 (def ^:private secret-value-pattern
-  #"(\[REDACTED\]|\[SECRET HANDLE\]|\"(?:[^\"\\]++|\\.)*+(?:\"|\z)|'(?:[^'\\]++|\\.)*+(?:'|\z)|[^\s,;}\])\"']+)")
+  ;; A bare value never opens a map, a vector or a list: that is structure, not a secret.
+  #"(\[REDACTED\]|\[SECRET HANDLE\]|\"(?:[^\"\\]++|\\.)*+(?:\"|\z)|'(?:[^'\\]++|\\.)*+(?:'|\z)|[^\s,;{(\[}\])\"'][^\s,;}\])\"']*)")
 
 (def ^:private secret-assignment-pattern
   (re-pattern (str "(?i)(?<![\\w.-])(?=[\\w.-]*"

@@ -517,3 +517,36 @@ def test_single_large_activity_invocation_roundtrips_as_one_page():
     fixture["rows"].append({**fixture["rows"][0], "id": "second", "sequence": 2})
     with pytest.raises(ValueError):
         ActivityProjection.from_wire(fixture)
+
+
+def test_shared_blocks_take_the_bounds_of_the_contract():
+    tally = vis.ActivityTally(
+        (vis.ActivityTallySegment("passed", 41, "ok"), vis.ActivityTallySegment("failed", 1, "error")),
+        44,
+    )
+    assert tally.to_wire()["total"] == 44
+    with pytest.raises(ValueError):
+        vis.ActivityTally((vis.ActivityTallySegment("passed", 3, "ok"),), 2)
+    code = vis.ActivityCode("a\nb", "clojure", start_line=10, marks=(10, 11))
+    assert (code.to_wire()["start_line"], code.to_wire()["marks"]) == (10, [10, 11])
+    for marks in ((12,), (9,), (10, 10)):
+        with pytest.raises(ValueError):
+            vis.ActivityCode("a\nb", start_line=10, marks=marks)
+    row = vis.ActivityCompareRow("expected", ":ok", "ok", "clojure")
+    assert vis.ActivityCompare((row,)).to_wire()["rows"][0]["tone"] == "ok"
+    section = vis.ActivitySection("case", "why", trail=("outer", "inner"))
+    assert section.to_wire()["trail"] == ["outer", "inner"]
+    with pytest.raises(ValueError):
+        vis.ActivitySection("case", "why", trail=tuple(f"n{i}" for i in range(9)))
+
+
+def test_step_and_badge_names_have_no_length_limit_as_in_the_schema():
+    # The engine accepts a 600-character step or badge label, so the SDK must too.
+    long = "x" * 600
+    assert vis.ActivityStep("a", long, "ok").to_wire()["label"] == long
+    assert vis.ActivityBadgeItem(long, long).to_wire()["label"] == long
+    for blank in ("", " "):
+        with pytest.raises(ValueError):
+            vis.ActivityStep("a", blank)
+        with pytest.raises(ValueError):
+            vis.ActivityBadgeItem(blank, "label")

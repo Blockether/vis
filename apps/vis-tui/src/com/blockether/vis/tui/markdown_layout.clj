@@ -647,6 +647,13 @@
    "cljc" :clojure
    "edn" :clojure})
 
+(defn color-source
+  "Apply syntax colors to source in a supported fence language. Preserve each line."
+  ^String [^String text language]
+  (if-let [lang (highlighted-langs (some-> language name str/lower-case))]
+    (highlight-source lang text)
+    text))
+
 (def ^:private ^com.blockether.vis.render.BoundedCache mermaid-cache
   "Bounded access-order cache for rendered mermaid diagrams. A diagram costs a
    full rank / order / place pass, which must not repeat on every repaint; a

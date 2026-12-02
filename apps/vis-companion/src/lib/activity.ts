@@ -10,12 +10,13 @@
  * addressed from a distance by an anchor. Protocol 9 gives both running and settled
  * revisions the one `block.activity` event type; the settled revision is durable. It
  * is parsed here and painted by `ActivityPanel` —
- * neither of which the Live View rail knows about. The two surfaces share a
- * transport, nothing else.
+ * the Live View rail shares some body components, but not the Activity lifecycle.
  *
  * History-backed snapshots are bounded windows, not complete histories. Their
  * durable identity and cursor let the clients retrieve every retained operation.
  */
+import type { LiveBadge, LiveStep } from './live-view';
+import { isViewTone, tallySum, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail } from './view-detail';
 import activitySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/activity.json';
 
 const PAGE_ROW_LIMIT = activitySchema.$defs.projection.properties.history['x-vis-max-page-rows'];
@@ -24,6 +25,9 @@ const RESOURCE_LIMIT = activitySchema.$defs.row.properties.resources.maxItems;
 const SUMMARY_BYTE_LIMIT = activitySchema.$defs.section.properties.summary['x-vis-max-bytes'];
 const HANDLE_LIMIT = activitySchema.$defs.handle_id;
 const ASIDE_LIMIT = activitySchema.$defs.presentation.properties.aside;
+const CONTENT_SHAPES = activitySchema.$defs.content.items.oneOf;
+const ACTIVITY_STEPS = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'steps')!.properties.steps!;
+const ACTIVITY_BADGES = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'badge')!.properties.badges!;
 type TerminalSchema = {
   properties: {
     command: { maxItems: number; items: { maxLength: number } };
@@ -31,7 +35,7 @@ type TerminalSchema = {
   };
 };
 const TERMINAL_LIMIT = (
-  activitySchema.$defs.content.items.oneOf as unknown as Array<{
+  CONTENT_SHAPES as unknown as Array<{
     properties: { type: { const?: string } };
   }>
 ).find((shape) => shape.properties.type.const === 'terminal') as unknown as TerminalSchema;
@@ -192,7 +196,12 @@ export type ActivityEvidence = ActivityTextEvidence | ActivityDiffEvidence;
 
 export type ActivityContent =
   | { type: 'heading' | 'text' | 'markdown'; text: string }
-  | { type: 'code' | 'diff'; text: string; language?: string }
+  | ({ type: 'code'; text: string; language?: string } & CodeLines)
+  | { type: 'diff'; text: string; language?: string }
+  | ({ type: 'tally' } & TallyDetail)
+  | { type: 'compare'; rows: CompareRow[] }
+  | { type: 'steps'; steps: Array<Omit<LiveStep, 'value'> & { value?: number | null }> }
+  | { type: 'badge'; badges: Array<Omit<LiveBadge, 'tone'> & Partial<Pick<LiveBadge, 'tone'>>> }
   | { type: 'table'; columns: string[]; rows: string[][]; paths?: string[] }
   | {
       type: 'image' | 'video' | 'audio' | 'file';
@@ -259,10 +268,36 @@ function activityContentFromWire(value: unknown): ActivityContent[] | null {
       case 'markdown':
         if (!hasExactKeys(b, ['type', 'text']) || typeof b.text !== 'string') return null;
         break;
+      case 'tally':
+        if (!hasExactKeys(b, ['type', 'segments'], ['total']) || !validTally(b)) return null;
+        break;
+      case 'compare':
+        if (!hasExactKeys(b, ['type', 'rows']) || !validCompareRows(b.rows)) return null;
+        break;
+      case 'steps':
+      case 'badge': {
+        const steps = b.type === 'steps';
+        const key = steps ? 'steps' : 'badges';
+        const items = b[key];
+        const { minItems, maxItems } = steps ? ACTIVITY_STEPS : ACTIVITY_BADGES;
+        if (!hasExactKeys(b, ['type', key]) || !Array.isArray(items) ||
+          items.length < minItems || items.length > maxItems) return null;
+        if (!items.every((item) => {
+          const detail = record(item);
+          const nonblank = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+          return detail && hasExactKeys(detail, steps ? ['id', 'label', 'tone'] : ['id', 'label'],
+            steps ? ['detail', 'value'] : ['tone']) && nonblank(detail.id) && nonblank(detail.label) &&
+            ((detail.tone === undefined && !steps) || isViewTone(detail.tone)) &&
+            (detail.detail === undefined || nonblank(detail.detail)) &&
+            (detail.value == null || (typeof detail.value === 'number' && detail.value >= 0 && detail.value <= 1));
+        })) return null;
+        break;
+      }
       case 'code':
       case 'diff':
         if (
-          !hasExactKeys(b, ['type', 'text'], ['language']) ||
+          !hasExactKeys(b, ['type', 'text'], b.type === 'code' ? ['language', 'start_line', 'marks'] : ['language']) ||
+          (b.type === 'code' && !validCodeLines(b)) ||
           typeof b.text !== 'string' ||
           (b.language !== undefined && !string(b.language))
         )
@@ -337,6 +372,7 @@ function activityContentFromWire(value: unknown): ActivityContent[] | null {
 
 export interface ActivitySection {
   headline: string;
+  trail?: string[];
   summary: string;
   summary_format?: ActivityTextFormat;
   content: ActivityContent[];
@@ -385,6 +421,7 @@ function activityPresentationFromWire(value: unknown): ActivityPresentation | nu
     !raw ||
     !hasExactKeys(raw, ['headline', 'summary', 'content'], [
       'sections',
+      'trail',
       'summary_format',
       'handle_id',
       'verdict',
@@ -408,11 +445,16 @@ function activityPresentationFromWire(value: unknown): ActivityPresentation | nu
         section,
         ['headline', 'summary', 'content'],
         index === 0
-          ? ['sections', 'summary_format', 'handle_id', 'verdict', 'outcome', 'aside']
-          : ['summary_format'],
+          ? ['sections', 'trail', 'summary_format', 'handle_id', 'verdict', 'outcome', 'aside']
+          : ['trail', 'summary_format'],
       )
     )
       return null;
+    const trail = section.trail;
+    const trailSchema = activitySchema.$defs.section.properties.trail;
+    if (trail !== undefined && (!Array.isArray(trail) || trail.length > trailSchema.maxItems ||
+      !trail.every((name) => typeof name === 'string' && name.length > 0 &&
+        [...name].length <= trailSchema.items.maxLength && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name)))) return null;
     for (const key of ['headline', 'summary']) {
       const line = section[key];
       if (
@@ -566,6 +608,15 @@ export function activityContentWithoutError(
 export function activityCopyText(activity: ActivityProjection): string {
   const contentText = (block: ActivityContent): string => {
     if ('text' in block) return block.text;
+    if (block.type === 'tally') {
+      // Copy every count, also a zero, as the engine does (activity-copy.json).
+      const counts = block.segments.map(({ count, label }) => `${count} ${label}`).join(' · ');
+      return block.total === undefined ? counts : `${counts} (${tallySum(block.segments)} of ${block.total})`;
+    }
+    if (block.type === 'compare') return block.rows.map((row) => `${row.label}: ${row.text}`).join('\n');
+    if (block.type === 'steps') return block.steps.map((step) =>
+      `${step.label}: ${step.tone}${step.detail ? ` · ${step.detail}` : ''}`).join('\n');
+    if (block.type === 'badge') return block.badges.map((badge) => badge.label).join(' · ');
     if (block.type === 'table')
       return [block.columns, ...block.rows].map((row) => row.join('\t')).join('\n');
     if (block.type === 'terminal')
@@ -608,7 +659,7 @@ export function activityCopyText(activity: ActivityProjection): string {
         ...(row.presentation.sections ?? []),
       ];
       for (const section of sections) {
-        add(section.headline);
+        add([...(section.trail ?? []), section.headline].join(' › '));
         add(section.summary);
         add(section.aside);
         if (section.outcome) add(`→ ${section.outcome}`);

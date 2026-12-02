@@ -300,7 +300,7 @@
             pane
             (lv/opened view)]
 
-        (expect (= ["✓ Stable   ! Beta   • Docs"] (texts pane "labels")))
+        (expect (= [" Stable   Beta   Docs"] (texts pane "labels")))
         (expect (= ["1. Pin the release — After the checks pass" "2. Deploy the playground"]
                    (texts pane "todo")))
         (let [bars (texts pane "load")]

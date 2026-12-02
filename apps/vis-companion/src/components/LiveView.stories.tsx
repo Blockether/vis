@@ -1,3 +1,4 @@
+import { SHARED_DETAIL_VIEW } from '../dev/rich-activity';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
@@ -440,3 +441,5 @@ export const ComposedLayout: Story = {
     await expect(within(dialog).getByRole('textbox', { name: 'Item name' })).toBeVisible();
   },
 };
+
+export const SharedComponents: Story = { args: { view: SHARED_DETAIL_VIEW, isSettled: true } };
