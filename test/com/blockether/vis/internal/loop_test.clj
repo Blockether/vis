@@ -3231,6 +3231,59 @@
         (expect (= {:attempts 0 :declined :output-started :output-phase :content :output-chunks 2}
                    (stream-recovery-outcome dropped {:output-phase :content :output-chunks 2}))))))
 
+(defn- stream-replay-run
+  "Run one turn whose provider streams answer text and then drops the stream on the
+   first `drops` requests. Answers the request count, the chunks and the result."
+  [drops]
+  (let [router (svar/make-router [{:id :lmstudio
+                                   :base-url "http://127.0.0.1:1234/v1"
+                                   :api-key "test"
+                                   :models [{:name "model" :context 200000}]}])
+        environment (loop-env/create-environment router {:db :memory})
+        calls (atom 0)
+        chunks (atom [])]
+
+    (try (with-redefs-fn {#'svar/session-capability (constantly nil)
+                          #'iteration/STREAM_REPLAY_DELAYS_MS [1 1 1]
+                          #'svar/ask-code! (fn [_ {:keys [on-chunk]}]
+                                             (when (<= (swap! calls inc) drops)
+                                               (on-chunk {:content "Partial answer"})
+                                               (throw (ex-info "Stream connection error: closed"
+                                                               {:type :svar.core/http-error
+                                                                :stream? true
+                                                                :content-acc-len 14})))
+                                             {:stop-reason :end :tool-calls [] :content "done" :tokens {}})}
+           #(let [tid (persistance/db-store-session-turn! (:db-info environment)
+                                                          {:parent-session-id (:session-id environment)
+                                                           :user-request "answer"})
+                  result (iteration/iteration-loop environment
+                                                   "answer"
+                                                   {:session-turn-id tid
+                                                    :hooks {:on-chunk (fn [chunk] (swap! chunks conj chunk))}})]
+              {:calls @calls :chunks @chunks :result result}))
+         (finally (loop-env/dispose-environment! environment)))))
+
+;; Regression, session 4898d047: a stream that dropped after 181 answer chunks ended
+;; the turn. Vis runs a block only after the whole reply, so it re-sends, as pi does.
+(defdescribe
+  stream-replay-after-output-test
+  (it "re-sends a reply whose stream dropped after answer text"
+      (let [{:keys [calls chunks result]} (stream-replay-run 1)
+            resets (filter #(= :provider-retry-reset (:phase %)) chunks)]
+        (expect (= 2 calls))
+        (expect (= [:stream-dropped] (mapv #(get-in % [:event :reason]) resets)))
+        (expect (str/includes? (pr-str (:answer result)) "done"))
+        (expect (not (str/includes? (pr-str (:answer result)) "interrupted")))))
+  (it "stops after the replay schedule and names the retries"
+      (let [{:keys [calls result]} (stream-replay-run 10)]
+        (expect (= 4 calls))
+        (expect (= :error (:status result)))
+        (expect (str/includes? (pr-str result) "Automatic recovery stopped after 3 retries"))))
+  (it "does not re-send after a block started"
+      (expect (nil? (#'iteration/stream-replay-delay-ms
+                      (ex-info "closed" {:type :svar.core/http-error :stream? true})
+                      {:replays 0 :output-started? true :blocks-started? true})))))
+
 (def ^:private failed-iteration-routing (deref #'iteration/failed-iteration-routing))
 
 ;; Regression, issue #402: a request that failed on the auth-fallback provider was
@@ -8842,7 +8895,8 @@
 
 (defdescribe
   reasoning-only-stream-no-replay-test
-  (doseq [phase [:form-start :tool-start :form-result :content :assistant-prose]]
+  ;; Streamed text alone is replayed; see `stream-replay-after-output-test`.
+  (doseq [phase [:form-start :tool-start :form-result]]
     (it (str "does not replay after " (name phase))
         (let [environment (loop-env/create-environment (helper-router :lmstudio nil) {:db :memory})
               tid (persistance/db-store-session-turn! (:db-info environment)

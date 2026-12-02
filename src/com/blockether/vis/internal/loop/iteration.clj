@@ -60,17 +60,63 @@
    answer output had already streamed, which Svar never re-sends. Nil otherwise.
 
    `replay-evidence` is the `next-replay-evidence` value of the failed attempt:
-   the first output phase and the chunk count that made a replay unsafe."
-  [^Throwable e replay-evidence]
-  (let [chain (loop-errors/bounded-cause-chain e)]
-    (when (some #(or (perr/stream-truncated-error? %)
-                     (perr/stream-connection-error? %)
-                     (perr/pre-output-stream-abort? %))
-                chain)
-      (let [attempts (count (filter #(= :llm.routing/provider-retry (:event/type %))
-                                    (some #(:routed/trace (ex-data %)) chain)))]
-        (cond replay-evidence (merge {:attempts attempts :declined :output-started} replay-evidence)
-              (pos? attempts) {:attempts attempts :declined :retry-budget-exhausted})))))
+   the first output phase and the chunk count that made a replay unsafe.
+   `replays` counts the re-sends of Vis after streamed output (`stream-replay-delay-ms`)."
+  ([^Throwable e replay-evidence] (stream-recovery-outcome e replay-evidence 0))
+  ([^Throwable e replay-evidence replays]
+   (let [chain (loop-errors/bounded-cause-chain e)]
+     (when (some #(or (perr/stream-truncated-error? %)
+                      (perr/stream-connection-error? %)
+                      (perr/pre-output-stream-abort? %))
+                 chain)
+       (let [attempts (+ (long replays)
+                         (count (filter #(= :llm.routing/provider-retry (:event/type %))
+                                        (some #(:routed/trace (ex-data %)) chain))))]
+         (cond (pos? (long replays)) {:attempts attempts :declined :retry-budget-exhausted}
+               replay-evidence (merge {:attempts attempts :declined :output-started} replay-evidence)
+               (pos? attempts) {:attempts attempts :declined :retry-budget-exhausted}))))))
+
+(def ^:private STREAM_REPLAY_DELAYS_MS
+  "Waits before each re-send of an iteration request whose stream broke after answer
+   text or tool input had streamed. Svar does not re-send it, because Svar cannot
+   know what its caller did with that output. Vis runs a block only after the whole
+   reply arrived, so nothing ran, and the `:provider-retry-reset` chunk tells each
+   channel to drop the partial reply. The pi coding agent uses the same schedule."
+  [2000 4000 8000])
+
+(defn- stream-replay-delay-ms
+  "The wait before Vis re-sends the request after stream failure `e`, or nil. Only a
+   dropped or truncated stream after streamed output qualifies: Svar already spent
+   its own recovery on a stream without output. Nil after a block started, after a
+   cancel, or when `replays` used the whole `STREAM_REPLAY_DELAYS_MS` schedule."
+  [^Throwable e {:keys [replays output-started? blocks-started? cancelled?]}]
+  (when (and output-started?
+             (not blocks-started?)
+             (not cancelled?)
+             (< (long replays) (count STREAM_REPLAY_DELAYS_MS))
+             (some #(or (perr/stream-truncated-error? %) (perr/stream-connection-error? %))
+                   (loop-errors/bounded-cause-chain e)))
+    (nth STREAM_REPLAY_DELAYS_MS replays)))
+
+(defn- stream-replay-chunk
+  "The `:provider-retry-reset` chunk that announces re-send `attempt` after stream
+   failure `e`, so each channel drops the partial reply as for a Svar re-send."
+  [iteration-position ^Throwable e attempt delay-ms]
+  (let [limit (count STREAM_REPLAY_DELAYS_MS)
+        reason (if (some perr/stream-truncated-error? (loop-errors/bounded-cause-chain e))
+                 :stream-truncated
+                 :stream-dropped)]
+    {:phase :provider-retry-reset
+     :iteration iteration-position
+     :attempt attempt
+     :max-retries limit
+     :delay-ms delay-ms
+     :error {:type :llm.routing/provider-retry :message (ex-message e)}
+     :event {:event/type :llm.routing/provider-retry
+             :reason reason
+             :attempt attempt
+             :delay-ms delay-ms
+             :error (ex-message e)}}))
 
 (defn- failed-iteration-routing
   "The routing summary of a failed iteration. After a fallback, svar names the
@@ -103,11 +149,15 @@
    `send!` takes an attempt `{:extra-body … :env …}` and answers `{:result r :env e}`,
    where `e` is the env the attempt ran with. A `::retry-context-overflow` result
    re-sends with the projection its recovery installed; that recovery owns its bound.
-   Svar owns every provider retry: transport, stream and auth recovery."
+   A `::retry-stream-interrupted` result re-sends a reply whose stream broke after
+   output; `stream-replay-delay-ms` owns that bound. Svar owns every other provider
+   retry: transport, stream and auth recovery."
   [send! attempt]
   (loop [attempt attempt]
     (let [{:keys [result env]} (send! attempt)]
-      (if (= ::retry-context-overflow result) (recur (assoc attempt :env env)) result))))
+      (if (contains? #{::retry-context-overflow ::retry-stream-interrupted} result)
+        (recur (assoc attempt :env env))
+        result))))
 
 (defn- empty-reply-resend-chunk
   "Live-progress chunk for ONE of svar's same-model empty-reply re-sends.
@@ -3253,6 +3303,14 @@
         task-view-home
         (atom {})
 
+        ;; Re-sends after a stream broke with output; see `stream-replay-delay-ms`.
+        stream-replays
+        (atom 0)
+
+        ;; A block of this attempt started, so a re-send could run it twice.
+        blocks-started?
+        (atom false)
+
         iteration-result
         ;; Per-iteration request attempts; see [[request-with-retries]].
         (with-council-execution
@@ -3344,6 +3402,7 @@
                         (reset! provider-output-started? false)
                         (reset! provider-replay-evidence nil)
                         (reset! provider-stream {})
+                        (reset! blocks-started? false)
                         (run-iteration
                           (assoc attempt-env :task-view-home task-view-home)
                           @effective-messages-atom
@@ -3400,6 +3459,9 @@
                                              (reset! provider-replay-evidence nil))
                                          (provider-output-chunk? chunk)
                                          (do (reset! provider-output-started? true)
+                                             (when (#{:form-start :tool-start :form-result}
+                                                    (:phase chunk))
+                                               (reset! blocks-started? true))
                                              (swap! provider-replay-evidence next-replay-evidence
                                                chunk)))
                                        (emit-hook! on-chunk chunk "Provider chunk hook failed"))
@@ -3409,6 +3471,33 @@
                             :previous-blocks (vec (mapcat (comp :blocks second) trailer-iters))}
                            :extra-body current-extra-body})
                         (catch Exception e
+                          (if (when-let [replay-delay-ms
+                                         (stream-replay-delay-ms
+                                           e
+                                           {:replays @stream-replays
+                                            :output-started? @provider-output-started?
+                                            :blocks-started? @blocks-started?
+                                            :cancelled? (boolean (and cancel-atom @cancel-atom))})]
+                                (let [attempt (swap! stream-replays inc)]
+                                  (tel/log! {:level :warn
+                                             :id ::stream-replay
+                                             :data (merge request-context
+                                                          @provider-replay-evidence
+                                                          {:attempt attempt :delay-ms replay-delay-ms})
+                                             :msg "Stream broke after output: re-sending the request"})
+                                  (emit-hook! on-chunk
+                                              (stream-replay-chunk (inc (long (or iteration 0)))
+                                                                   e
+                                                                   attempt
+                                                                   replay-delay-ms)
+                                              "Provider chunk hook failed")
+                                  ;; A Stop during the wait ends the turn as a cancel.
+                                  (try (Thread/sleep (long replay-delay-ms))
+                                       true
+                                       (catch InterruptedException _
+                                         (.interrupt (Thread/currentThread))
+                                         false))))
+                            ::retry-stream-interrupted
                           (if-let [recovery (context-overflow-recovery!
                                               {:error e
                                                :output-started? provider-output-started?
@@ -3458,7 +3547,8 @@
                                                 :cancelled? (boolean (and cancel-atom @cancel-atom))
                                                 :stream-recovery (stream-recovery-outcome
                                                                    e
-                                                                   @provider-replay-evidence)})]
+                                                                   @provider-replay-evidence
+                                                                   @stream-replays)})]
                                   ;; The provider answered before the block failed: charge that response.
                                   (cond-> failed
                                     (and @answered-usage
@@ -3466,7 +3556,7 @@
                                          (nil? (get-in failed
                                                        [::loop-errors/iteration-error :data
                                                         :api-usage])))
-                                    (assoc :api-usage @answered-usage)))))))]
+                                    (assoc :api-usage @answered-usage))))))))]
 
                   {:result result :env env}))
               {:extra-body iteration-extra-body :env environment})))]
