@@ -2,23 +2,27 @@
 VARIABLES phase, disposed, publishedDisposed
 vars == <<phase, disposed, publishedDisposed>>
 
-\* session/checkpoint.clj:226-244. The catalog lock covers capture through
-\* publication. This case holds the owner and terminal gate current and the
-\* catalog open. Disposal uses a separate host atom, not that lock
-\* (python/env.clj:1570-1573,1601-1617,2626-2627).
+\* session/checkpoint.clj:226-249. The catalog lock covers capture through
+\* publication. The owner and terminal gate stay current. The Python disposal
+\* lock covers CheckLive through Commit, but not Stage or Refuse
+\* (python/env.clj:1607-1608,2627-2630).
 Init == /\ phase = "admitted" /\ disposed = FALSE /\ publishedDisposed = FALSE
 Stage == /\ phase = "admitted" /\ ~disposed
          /\ phase' = "staged"
          /\ UNCHANGED <<disposed, publishedDisposed>>
-Dispose == /\ ~disposed
-           /\ disposed' = TRUE
-           /\ UNCHANGED <<phase, publishedDisposed>>
-CommitIf(live) == /\ phase = "staged" /\ live
-                  /\ phase' = "published" /\ publishedDisposed' = disposed
-                  /\ UNCHANGED disposed
+DisposeIf(allowed) == /\ ~disposed /\ allowed
+                     /\ disposed' = TRUE
+                     /\ UNCHANGED <<phase, publishedDisposed>>
+Dispose == DisposeIf(phase /= "checked")
+CheckLive(live) == /\ phase = "staged" /\ live
+                   /\ phase' = "checked"
+                   /\ UNCHANGED <<disposed, publishedDisposed>>
+Commit == /\ phase = "checked"
+          /\ phase' = "published" /\ publishedDisposed' = disposed
+          /\ UNCHANGED disposed
 Refuse == /\ phase \in {"admitted", "staged"} /\ disposed
           /\ phase' = "refused"
           /\ UNCHANGED <<disposed, publishedDisposed>>
-Next == Stage \/ Dispose \/ CommitIf(~disposed) \/ Refuse \/ UNCHANGED vars
+Next == Stage \/ Dispose \/ CheckLive(~disposed) \/ Commit \/ Refuse \/ UNCHANGED vars
 NoPublishFromDisposedContext == ~publishedDisposed
 ====

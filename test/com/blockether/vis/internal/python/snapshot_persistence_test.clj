@@ -62,6 +62,69 @@
                     (apply write! file text opts))]
       (f))))
 
+(defdescribe checkpoint-disposal-test
+  (it "does not mark a context disposed while its catalog commit is in progress"
+      (let [sid "dispose-during-commit"
+            worker (str (random-uuid))
+            owner (env/begin-snapshot! worker sid "run")
+            entered (promise)
+            release (promise)
+            disposer (promise)
+            disposed-at-publish (atom nil)
+            publish! checkpoint/publish-receipt!]
+        (with-redefs-fn {#'env/guest-value (capture "new")
+                         #'env/py-close-session! (constantly nil)
+                         #'checkpoint/publish-receipt!
+                         (fn [sid catalog receipt]
+                           (deliver entered true)
+                           @release
+                           (reset! disposed-at-publish (env/python-context-disposed? worker))
+                           (publish! sid catalog receipt))}
+          (fn []
+            (let [save (future (env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
+              (try
+                (expect (true? (deref entered 5000 false)))
+                (let [dispose (future (deliver disposer (Thread/currentThread))
+                                      (env/dispose-python-context! worker))
+                      ^Thread thread (deref disposer 5000 nil)
+                      deadline (+ (System/nanoTime) 5000000000)]
+                  (expect (some? thread))
+                  ;; Wait until disposal reaches the mark or waits for the commit.
+                  (expect (loop []
+                            (cond (env/python-context-disposed? worker) true
+                                  (= Thread$State/BLOCKED (.getState thread)) true
+                                  (> (System/nanoTime) deadline) false
+                                  :else (do (Thread/onSpinWait) (recur)))))
+                  (deliver release true)
+                  (expect (= :committed (:status (deref save 5000 nil))))
+                  (expect (nil? (deref dispose 5000 ::timeout)))
+                  (expect (true? (env/python-context-disposed? worker)))
+                  (expect (false? @disposed-at-publish)))
+                (finally (deliver release true) (deref save 5000 nil))))))))
+
+  (it "keeps the previous revision when disposal wins before publication"
+      (let [sid "dispose-before-commit"
+            worker (str (random-uuid))
+            _ (save! sid "old")
+            owner (env/begin-snapshot! worker sid "run")
+            capture! (capture "new")
+            entered (promise)
+            release (promise)]
+        (with-redefs-fn {#'env/guest-value (fn [session expr]
+                                            (when (str/includes? expr ".snapshot(")
+                                              (deliver entered true)
+                                              @release)
+                                            (capture! session expr))
+                         #'env/py-close-session! (constantly nil)}
+          (fn []
+            (let [save (future (env/checkpoint-session-turn! worker sid "turn" owner (fn [f] (f)) true))]
+              (try
+                (expect (true? (deref entered 5000 false)))
+                (expect (nil? (deref (future (env/dispose-python-context! worker)) 5000 ::timeout)))
+                (finally (deliver release true)))
+              (expect (= :refused (:status (deref save 5000 nil)))))))
+        (expect (old-revision? (read-back! sid "resume-after-dispose" (constantly nil)))))))
+
 (defdescribe snapshot-persistence-test
   (it "keeps one live revision when the source write fails after spill capture"
       (save! "live" "old")

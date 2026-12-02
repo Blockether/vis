@@ -1604,7 +1604,8 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
    the processes rather than entering an interpreter that may be wedged."
   [session]
   (when session
-    (swap! disposed-sessions conj session)
+    (locking disposed-sessions
+      (swap! disposed-sessions conj session))
     (task/sweep! (python-host/task-session session) :worker-death)
     (swap! restore-reports dissoc session)
     (discard-block-stdout! session)
@@ -2624,7 +2625,9 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
   ([session sid turn-id owner while-current! publish?]
    (let [captured (volatile! nil)]
      (checkpoint/publish! sid turn-id (snapshot-worker-generation session) owner
-                          while-current! publish? #(not (python-context-disposed? session))
+                          ;; Only the final check and catalog write share the disposal lock.
+                          (fn [commit!] (while-current! #(locking disposed-sessions (commit!))))
+                          publish? #(not (python-context-disposed? session))
                           (fn [previous]
                             (let [[snap src] (capture-snapshot session sid)]
                               (when (and (string? src)
@@ -2660,9 +2663,9 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
               keep-ids (cond-> (set window) carried (conj carried))
               keep-files (set (map turn-file-base keep-ids))
               drop-ids (if (or (zero? kept) (empty? ids))
-                             (keys refs)
-                             (let [known (set ids)]
-                               (filter #(and (known %) (not (keep-ids %))) (keys refs))))
+                         (keys refs)
+                         (let [known (set ids)]
+                           (filter #(and (known %) (not (keep-ids %))) (keys refs))))
               old-files (remove (fn [^java.io.File f]
                                   (let [name (.getName f)]
                                     (and (not (str/starts-with? name "."))

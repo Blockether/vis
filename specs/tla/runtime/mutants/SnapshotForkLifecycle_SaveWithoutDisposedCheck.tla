@@ -1,5 +1,5 @@
 ---- MODULE SnapshotForkLifecycle_SaveWithoutDisposedCheck ----
 EXTENDS SnapshotForkLifecycle_DisposedSave
 
-MutationNext == Stage \/ Dispose \/ CommitIf(TRUE) \/ Refuse \/ UNCHANGED vars
+MutationNext == Stage \/ Dispose \/ CheckLive(TRUE) \/ Commit \/ Refuse \/ UNCHANGED vars
 ====

@@ -9,12 +9,12 @@ Paths below are relative to `src/com/blockether/vis/internal/`.
 
 | Model action | Code |
 |---|---|
-| `SaveLock`, `SaveCommit`, `SaveAbort` | `python/env.clj:2626-2635`; `session/checkpoint.clj:61-63,211-249,261-285`. Stage source and values as one revision. Atomically select both refs, or retain the prior refs on failure. |
+| `SaveLock`, `SaveCommit`, `SaveAbort` | `python/env.clj:2627-2638`; `session/checkpoint.clj:61-63,211-249,261-285`. Stage source and values as one revision. Atomically select both refs, or retain the prior refs on failure. |
 | `ForkRow`, `ForkCommit`, `ForkRollback` | `gateway/state.clj:9636-9664`; `persistance/sqlite/core.clj:6968-6971,7135-7138`. The copy callback runs inside the row transaction. A failed callback rolls back the row. The gateway cleans staged files on failure and announces the destination only after success. |
 | `ForkSelect`, `ForkCopySpill`, `ForkCopyDefs` | `python/env.clj:2750-2789`. Hold both snapshot locks in session ID order. Reject a tombstoned source or target. Reject a pruned ID after the last usable checkpoint in the requested prefix. A whole fork can use live state only with no turn snapshots or prune history. Publish one target catalog. |
 | `FenceDelete`, `Dispose`, `Clean` | `gateway/state.clj:11148-11172` fences after DB deletion and before scheduling teardown. `python/env.clj:2583-2593`; `session/checkpoint.clj:186-192` keep the tombstone while removing the files. The model assumes the initial fence write succeeds. |
-| `RestoreDefs` | `session/checkpoint.clj:287-293`; `python/env.clj:2885-2904`. Read and materialize one selected revision; replay uses those bytes after unlock. |
-| `Prune`, `LockPrune` | `gateway/state.clj:10980-11021`; `loop/python_exec.clj:998-1007`; `python/env.clj:2645-2686`. Read the turn list after taking the snapshot lock. Keep the retention window and the last checkpoint before it. Record pruned IDs in the catalog under the same lock. |
+| `RestoreDefs` | `session/checkpoint.clj:287-293`; `python/env.clj:2888-2907`. Read and materialize one selected revision; replay uses those bytes after unlock. |
+| `Prune`, `LockPrune` | `gateway/state.clj:10980-11021`; `loop/python_exec.clj:998-1007`; `python/env.clj:2648-2689`. Read the turn list after taking the snapshot lock. Keep the retention window and the last checkpoint before it. Record pruned IDs in the catalog under the same lock. |
 
 A pending DB row is not an open session. A staged artifact is not a selected
 revision. The stress profile permits independently scheduled catalog cleanup.
@@ -92,10 +92,13 @@ Before shipping any adapter, run the same conformance cases: native source save,
 
 ## Context disposal check
 
-`SnapshotForkLifecycle_DisposedSave.cfg` checks the liveness guard at publication
-(`session/checkpoint.clj:242-244`; `python/env.clj:2626-2627`). One admitted
-save stages a revision while the context is live. The host can then mark the
-context disposed without a catalog tombstone (`python/env.clj:1570-1573,1601-1617`).
-The owner and terminal gate stay current. `SaveWithoutDisposedCheck` removes only
-the final liveness guard. Publication after disposal fails
-`NoPublishFromDisposedContext`. The disposal check at staging remains in place.
+`SnapshotForkLifecycle_DisposedSave.cfg` checks Python context disposal while the
+catalog stays open and the owner and terminal gate stay current. One admitted
+save stages a revision while the context is live. The dispose mark and the final
+liveness check and catalog write use the same lock (`python/env.clj:1607-1608,2627-2630`;
+`session/checkpoint.clj:242-244`). Capture and worker teardown do not hold this
+lock. If disposal wins, the save keeps the previous revision.
+
+`SaveWithoutDisposedLock` lets disposal occur after the final check but before
+the write, as in the old code. `SaveWithoutDisposedCheck` removes the check but
+keeps the lock. Both fail `NoPublishFromDisposedContext`.
