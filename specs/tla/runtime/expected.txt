@@ -4,6 +4,7 @@ BlockExecution.adversarial.cfg pass
 BlockExecution.cfg pass
 CouncilChildTurn.adversarial.cfg pass
 CouncilChildTurn.cfg pass
+CouncilLeaderWake.cfg pass
 CouncilRequestWatch.cfg pass
 ExtensionReload.adversarial.cfg pass
 ExtensionReload.cfg pass
@@ -49,6 +50,9 @@ mutants/CouncilChildTurn_LeaderLive.cfg fail NoRestartAfterLeaderStops
 mutants/CouncilChildTurn_OneSpawn.cfg fail OneSpawn
 mutants/CouncilChildTurn_ReplyCancel.cfg fail NoReplyAfterCancel
 mutants/CouncilChildTurn_BudgetStatus.cfg fail CancelledStaysCancelled
+mutants/CouncilLeaderWake_KeepStop.cfg fail NoRefuseLive
+mutants/CouncilLeaderWake_NoStopCheck.cfg fail NoWakeAfterStop
+mutants/CouncilLeaderWake_ForgetOnRestart.cfg fail NoWakeAfterStop
 mutants/CouncilRequestWatch_NoTurnEnd.cfg fail NoWatchAfterTurn
 mutants/CouncilRequestWatch_NoChildSweep.cfg fail WaitsOnlyForActiveChild
 mutants/CouncilRequestWatch_NoRecheck.cfg fail WaitsOnlyForActiveChild

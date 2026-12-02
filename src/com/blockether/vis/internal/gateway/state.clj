@@ -4542,12 +4542,17 @@
 (defn- note-stop!
   "Record on the registry whether a stop ended the turn of `sid` that ends with `patch`. Council
    does not wake a stopped session until the person starts a turn: see [[council-wake-eligible?]].
-   Any other end clears it. A restart forgets it."
+   Any other end clears it. Without a record, as after a restart, the store gives the answer."
   [sid patch]
-  (update-existing-session! sid
-                            #(if (= "cancelled" (:status patch))
-                               (assoc % :stopped? true)
-                               (dissoc % :stopped?))))
+  (update-existing-session! sid #(assoc % :stopped? (= "cancelled" (:status patch)))))
+
+(defn- stopped?
+  "True when a stop ended the latest turn of `sid`. The registry knows each turn end of this
+   process. A gateway that started again reads the latest turn from the store."
+  [db sid entry]
+  (if (contains? entry :stopped?)
+    (:stopped? entry)
+    (= "cancelled" (some-> (peek (persistance/db-list-session-turns-meta db sid)) :status name))))
 
 (defn- finish-turn!
   [sid tid patch]
@@ -7131,7 +7136,7 @@
          (or (:council entry)
              (and (not (:current-turn entry))
                   (not (:queue-paused entry))
-                  (or (not (:stopped? entry)) (some? (agents/info db sid)))
+                  (or (not (stopped? db sid entry)) (some? (agents/info db sid)))
                   ;; Local terminal state precedes journal cleanup and its cached marker.
                   (let [live-tid (get (journal/live-turns) (str sid))]
                     (or (nil? live-tid)

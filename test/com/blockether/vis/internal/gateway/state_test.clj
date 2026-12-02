@@ -4498,7 +4498,17 @@
         (run {:session_id "lead" :status "cancelled"}
              (fn []
                (#'state/note-stop! "lead" {:status "cancelled"})
-               (expect (true? (state/council-wake-eligible? ::db "lead"))))))))
+               (expect (true? (state/council-wake-eligible? ::db "lead"))))))
+    ;; specs/tla/runtime/CouncilLeaderWake.tla: a restart empties the registry, not the store.
+    (it "keeps a stopped session idle after a gateway restart"
+        (run nil
+             (fn []
+               (with-redefs-fn {#'persistance/db-list-session-turns-meta
+                                (constantly [{:status :completed} {:status :cancelled}])}
+                 #(expect (false? (state/council-wake-eligible? ::db "lead"))))
+               (with-redefs-fn {#'persistance/db-list-session-turns-meta
+                                (constantly [{:status :cancelled} {:status :completed}])}
+                 #(expect (true? (state/council-wake-eligible? ::db "lead")))))))))
 
 ;; Regression, reported in Vis session 74b502e2: a 429 failed the leader turn. Then each of its
 ;; four subagent results started one more leader turn, and each one failed with the same error.
