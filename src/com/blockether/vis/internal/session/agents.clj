@@ -1165,7 +1165,8 @@
    Omit `after` to read all open requests. Use the last cursor to wait for new requests.
    A request that is open when you start the watch can settle the Task at once.
    If another Task wins the wait, reuse the pending watch or cancel it.
-   Cancelling the watch does not cancel the child."
+   Cancelling the watch does not cancel the child. With no active child, the watch ends with an
+   empty batch. The end of the turn cancels the watch."
   ([env] (changed env {}))
   ([env opts]
    (when-let [extra (seq (dissoc opts "after" :after))]
