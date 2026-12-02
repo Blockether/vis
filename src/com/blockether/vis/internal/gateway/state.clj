@@ -1349,7 +1349,7 @@
        (catch Exception e
          (tel/log! {:level :warn :id ::turn-attachment-update-failed :error e}))))
 
-(defonce ^:private attachment-update-listener
+(defonce attachment-update-listener
   (persistance/set-turn-attachment-update-listener! #'publish-turn-attachment-update!))
 
 (defn ingest-mirrored-event!
