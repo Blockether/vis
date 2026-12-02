@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Review: the review app runs Git again. Version 0.8.11 removed `Shell` from the SDK, and the review app still used it through `vis-lang-interface` 5.0.0.
+
 ## [v0.8.11] - 2026-12-02
 
 ### Added

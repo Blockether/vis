@@ -5,6 +5,8 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from blockether import vis
+from vis_lang_interface import process
 
 from vis_review import git
 
@@ -18,6 +20,11 @@ def command(root, *args, check=True):
         text=True,
         check=check,
     ).stdout.strip()
+
+
+def test_git_starts_through_the_sdk_bash_entity():
+    # Vis 0.8.11 renamed Shell to Bash. Interface v5.0.0 still started Git through Shell.
+    assert process.bash_entity() is vis.Bash
 
 
 @pytest.fixture
