@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class JailedProcess extends Process {
   private static final int SIGTERM = 15;
   private static final int SIGKILL = 9;
+  private static final int PTY_POLL_MIN_MS = 10;
+  private static final int PTY_POLL_MAX_MS = 100;
   private final int process;
   private final long pid;
   private final boolean normalTermination;
@@ -74,15 +76,21 @@ public final class JailedProcess extends Process {
   private void startPtyReader(int fd, java.io.PipedOutputStream sink) {
     Thread.ofPlatform().daemon().name("visjail-pty-read-" + pid).start(() -> {
       byte[] buffer = new byte[8192];
+      // An idle shell polls less often: 10 ms after output, up to 100 ms when quiet.
+      // The timeout only delays exit detection; output wakes the poll at once.
+      int timeout = PTY_POLL_MIN_MS;
       try (sink) {
         while (true) {
-          int ready = Jail.poll(fd, 10);
+          int ready = Jail.poll(fd, timeout);
           if (ready > 0) {
+            timeout = PTY_POLL_MIN_MS;
             int count = Jail.read(fd, buffer);
             if (count <= 0) break;
             sink.write(buffer, 0, count);
             sink.flush();
-          } else if (exit.isDone()) {
+          } else if (!exit.isDone()) {
+            timeout = Math.min(PTY_POLL_MAX_MS, timeout * 2);
+          } else {
             int count = Jail.read(fd, buffer);
             if (count <= 0) break;
             sink.write(buffer, 0, count);
