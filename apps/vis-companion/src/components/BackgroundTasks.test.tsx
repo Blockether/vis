@@ -193,6 +193,13 @@ it('keeps the scroll offset from the bottom when a new Task makes the list talle
   expect(scroller.scrollTop).toBe(40);
 });
 
+it('selects a clicked row that has no view', () => {
+  mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10 })]);
+  fireEvent.click(chip());
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Tests' }));
+  expect(dialog().querySelector('[aria-current="true"]')).toHaveTextContent('Tests');
+});
+
 it('opens the selected Task view with Enter', () => {
   const view = { id: 'output', title: 'Output', nodes: [], seq: 0 };
   const { onOpenView } = mount([row('t1', 'Watch files', { started_at: 20 }), row('t2', 'Tests', { started_at: 10, view_ids: [view.id] })], { views: [view] });

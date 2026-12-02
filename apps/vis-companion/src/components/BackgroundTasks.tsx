@@ -259,7 +259,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
       </MetaButton>
       {menu && (
         <Menu label="Background tasks" at={menu} onDismiss={dismiss}>
-          <div ref={content} tabIndex={-1} data-command-popover className="outline-none [overflow-anchor:none]">
+          <div ref={content} tabIndex={-1} data-command-popover className="select-none outline-none [overflow-anchor:none]">
             <MenuHeading tone="accent">
               <span className="flex justify-between gap-3"><span>Background · {total}</span><span>{toggleChord}</span></span>
             </MenuHeading>
@@ -273,7 +273,7 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
                   <MenuItem
                     title={label(task)}
                     isCurrent={isCurrent}
-                    onSelect={view ? () => openView(task) : undefined}
+                    onSelect={() => view ? openView(task) : setSelectedId(task.id)}
                     action={
                       <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
                         <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
