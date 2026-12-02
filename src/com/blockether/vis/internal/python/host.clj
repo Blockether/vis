@@ -232,6 +232,13 @@
         "MCP call"))
     (str binding-name (or display "(...)"))))
 
+(defn- task-label
+  "What the row says runs: the tool with its first text argument, else the call."
+  [binding-name args name]
+  (if-let [text (when (string? (first args)) (first args))]
+    (str binding-name " " text)
+    name))
+
 (defn- task-outcome [reply]
   (cond (get reply "cancelled") {:state :cancelled}
         (contains? reply "error") {:state :failed :error (get reply "error")
@@ -294,7 +301,7 @@
               mcp? (= :mcp (:kind tool-spec))
               name (task-name (:kind tool-spec) arg args (get request "call_display"))
               row (task/start! sid (assoc tool-spec :name name
-                                           :label (if mcp? name arg)
+                                           :label (if mcp? name (task-label arg args name))
                                            :public-name (when mcp? name)
                                            :origin *task-origin* :hold-activity *hold-task-activity*
                                            :cancel-on-request? (= "shell" arg))

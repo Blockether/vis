@@ -187,6 +187,18 @@ async with asyncio.TaskGroup() as group:
 print(member.result())")]
             (expect (= "[1, 2]\n3\n4\n" (:stdout answer)) (pr-str answer)))))))
 
+(defdescribe worker-host-task-label-test
+  (it "labels a Task tool row with its first text argument, else with the call"
+      (with-worker-context
+        (fn [session]
+          (env/set-python-bindings! session [{:sym 'task-value :task? true :val identity}])
+          (let [answer (env/run-python-block session
+                          "first = task_value('git push origin main --force-with-lease')
+second = task_value(2)")]
+            (expect (nil? (:error answer)) (pr-str answer))
+            (expect (= ["task_value git push origin main --force-with-lease" "task_value(2)"]
+                       (mapv :label (task/wire-tasks (python-host/task-session session))))))))))
+
 (defdescribe worker-host-task-turn-stop-test
   (it "stops the Task awaited by the active block and keeps the other Task alive"
       (with-worker-context
