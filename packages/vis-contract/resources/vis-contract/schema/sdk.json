@@ -3842,6 +3842,7 @@
       "GET /v1/sessions/:sid/trajectory.json",
       "GET /v1/sessions/:sid/turns/:tid/attachments",
       "GET /v1/sessions/:sid/turns/:tid/attachments/:aid",
+      "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link",
       "GET /v1/sessions/:sid/turns/:tid/trace",
       "GET /v1/sessions/:sid/usage",
       "DELETE /v1/sessions/:sid/views/live/:view-id",

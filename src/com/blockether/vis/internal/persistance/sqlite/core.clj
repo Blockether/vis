@@ -957,13 +957,26 @@
                        "WHERE bytes IS NOT NULL AND storage_codec = ? "
                        "AND size_bytes IS NOT length(bytes)") attachment-codec/raw]))
 
+(defn- queue-unmeasured-recordings!
+  "Let each stored `raw` recording that has no duration and waveform wait for one more
+   compaction. A compactor before [[com.blockether.vis.internal.attachment.audio-compact]]
+   kept a recording as it arrived, so a client loaded all of it before it showed a player."
+  [^DataSource ds]
+  (jdbc/execute! ds
+                 [(str "UPDATE session_attachment SET compaction_pending = 1 "
+                       "WHERE bytes IS NOT NULL AND storage_codec = ? AND length(bytes) >= ? "
+                       "AND media_type LIKE 'audio/%' "
+                       "AND id NOT IN (SELECT attachment_id FROM session_attachment_audio)")
+                  attachment-codec/raw (long attachment-codec/min-bytes)]))
+
 (def ^:private store-rewrites
   "One-time data rewrites of older stores, in order. `PRAGMA user_version` counts the
    rewrites that a store has already done. Append new rewrites; never reorder them."
   [retired-store-rewrite! drop-stored-activity-rows! drop-log-table! drop-improve-tables!
    drop-council-machine-table! store-agent-teams! store-team-clocks! queue-attachment-compaction!
    move-attachment-bytes-last! requeue-unpacked-attachments! store-attachment-lengths!
-   drop-activity-search-text! store-request-roots-once! drop-code-form-sources!])
+   drop-activity-search-text! store-request-roots-once! drop-code-form-sources!
+   queue-unmeasured-recordings!])
 
 (defn- rewrites-done
   "The count of the store rewrites that this store has already done."
@@ -4783,6 +4796,31 @@
           (:live_activity_id row)
           (assoc :activity-id (:live_activity_id row)))))))
 
+(defn- with-audio
+  "`rows` with `:duration` and `:peaks` on each stored recording that the attachment
+   compactor measured. One read for all of them, and none when no row is audio."
+  [db-info rows]
+  (let [ids (into []
+                  (comp (filter #(str/starts-with? (str (:media-type %)) "audio/"))
+                        (keep :id)
+                        (map str))
+                  rows)]
+    (if (empty? ids)
+      rows
+      (let [found (into {}
+                        (map (fn [{:keys [attachment_id duration peaks]}]
+                               [attachment_id {:duration (double duration) :peaks (vec (<-json peaks))}]))
+                        (query! db-info
+                                {:select [:attachment_id :duration :peaks]
+                                 :from :session_attachment_audio
+                                 :where [:in :attachment_id ids]}))]
+        (mapv #(merge % (get found (str (:id %)))) rows)))))
+
+(defn- with-audio-groups
+  "[[with-audio]] for each vector of rows in the map `groups`."
+  [db-info groups]
+  (update-vals groups #(with-audio db-info %)))
+
 (defn db-list-turn-attachments
   "Ordered INBOUND user images persisted for one `session_turn_soul` (the `user`
    rail only - `session_turn_iteration_id IS NULL`). Returns `[{:id :source
@@ -4794,13 +4832,14 @@
   (if-not (and (ds db-info) session-turn-soul-id)
     []
     (let [soul-id-s (->ref session-turn-soul-id)]
-      (mapv row->attachment
-            (query! db-info
-                    {:select [:*]
-                     :from :session_attachment
-                     :where [:and [:= :session_turn_soul_id soul-id-s]
-                             [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil]]
-                     :order-by [[:position :asc]]})))))
+      (with-audio db-info
+                  (mapv row->attachment
+                        (query! db-info
+                                {:select [:*]
+                                 :from :session_attachment
+                                 :where [:and [:= :session_turn_soul_id soul-id-s]
+                                         [:= :session_turn_iteration_id nil] [:= :queued_turn_id nil]]
+                                 :order-by [[:position :asc]]}))))))
 
 (def ^:private turn-attachment-inline-columns
   "The columns of a `session_attachment` row whose `bytes` BLOB is read only when
@@ -4815,7 +4854,9 @@
 
 (defn- inbound-attachments
   [db-info sql params inline-limit]
-  (reduce (fn [m {:keys [source_id id bytes] :as row}]
+  (with-audio-groups
+    db-info
+    (reduce (fn [m {:keys [source_id id bytes] :as row}]
             (update m
                     source_id
                     (fn [rows]
@@ -4825,7 +4866,7 @@
                                 (and inline-limit (nil? bytes))
                                 (dissoc :base64)))))))
           {}
-          (query-sql! db-info (into [sql] params))))
+          (query-sql! db-info (into [sql] params)))))
 
 (defn- attachment-columns [inline-limit] (if inline-limit turn-attachment-inline-columns "*"))
 
@@ -5019,12 +5060,13 @@
   (if-not (and (ds db-info) iteration-id)
     []
     (let [iter-id-s (->ref iteration-id)]
-      (mapv row->attachment
-            (query! db-info
-                    {:select [:*]
-                     :from :session_attachment
-                     :where [:= :session_turn_iteration_id iter-id-s]
-                     :order-by [[:tool_call_id :asc] [:position :asc]]})))))
+      (with-audio db-info
+                  (mapv row->attachment
+                        (query! db-info
+                                {:select [:*]
+                                 :from :session_attachment
+                                 :where [:= :session_turn_iteration_id iter-id-s]
+                                 :order-by [[:tool_call_id :asc] [:position :asc]]}))))))
 
 (defn db-list-iterations-attachments
   "Batch variant of [[db-list-iteration-attachments]]: OUTBOUND tool artifacts
@@ -5042,15 +5084,17 @@
                  vec)]
     (if-not (and (ds db-info) (seq ids))
       {}
-      (reduce (fn [m row]
-                (update m (:session_turn_iteration_id row) (fnil conj []) (row->attachment row)))
-              {}
+      (with-audio-groups
+        db-info
+        (reduce (fn [m row]
+                  (update m (:session_turn_iteration_id row) (fnil conj []) (row->attachment row)))
+                {}
               (query! db-info
                       {:select [:*]
                        :from :session_attachment
                        :where [:in :session_turn_iteration_id ids]
                        :order-by [[:session_turn_iteration_id :asc] [:tool_call_id :asc]
-                                  [:position :asc]]})))))
+                                  [:position :asc]]}))))))
 
 (def ^:private attachment-meta-select
   "Every `session_attachment` column EXCEPT the `bytes` BLOB, plus a computed
@@ -5084,12 +5128,13 @@
   (if-not (and (ds db-info) iteration-id)
     []
     (let [iter-id-s (->ref iteration-id)]
-      (mapv row->attachment-meta
-            (query! db-info
-                    {:select attachment-meta-select
-                     :from :session_attachment
-                     :where [:= :session_turn_iteration_id iter-id-s]
-                     :order-by [[:tool_call_id :asc] [:position :asc]]})))))
+      (with-audio db-info
+                  (mapv row->attachment-meta
+                        (query! db-info
+                                {:select attachment-meta-select
+                                 :from :session_attachment
+                                 :where [:= :session_turn_iteration_id iter-id-s]
+                                 :order-by [[:tool_call_id :asc] [:position :asc]]}))))))
 
 (defn db-list-iterations-attachments-meta
   "Batch variant of [[db-list-iteration-attachments-meta]]: bytes-free rows for
@@ -5106,10 +5151,12 @@
                  vec)]
     (if-not (and (ds db-info) (seq ids))
       {}
-      (reduce
-        (fn [m row]
-          (update m (:session_turn_iteration_id row) (fnil conj []) (row->attachment-meta row)))
-        {}
+      (with-audio-groups
+        db-info
+        (reduce
+          (fn [m row]
+            (update m (:session_turn_iteration_id row) (fnil conj []) (row->attachment-meta row)))
+          {}
         (query-sql!
           db-info
           (into
@@ -5122,7 +5169,7 @@
                "FROM session_attachment WHERE session_turn_iteration_id IN ("
                (str/join "," (repeat (count ids) "?"))
                ") ORDER BY session_turn_iteration_id ASC, tool_call_id ASC, position ASC")]
-            ids))))))
+            ids)))))))
 
 (defn db-list-turn-all-attachments
   "EVERY attachment hanging off one TURN - user images AND tool artifacts
@@ -5144,7 +5191,7 @@
            (mapv row->attachment)
            ;; user (no iteration) first, then tool, stable within each by position
            (sort-by (juxt #(if (= :user (:source %)) 0 1) :position))
-           vec))))
+           (with-audio db-info)))))
 
 (defn db-list-session-attachments
   "EVERY attachment across a whole SESSION - user images AND tool artifacts -
@@ -5176,7 +5223,7 @@
                      (assoc (row->attachment row)
                        :turn-soul-id (:session_turn_soul_id row)
                        :iteration-id (:session_turn_iteration_id row))))
-             vec)))))
+             (with-audio db-info))))))
 
 (def ^:private session-attachment-meta-select
   "[[attachment-meta-select]] qualified to the `a` alias, plus the turn columns
@@ -5215,7 +5262,7 @@
                      (assoc (row->attachment-meta row)
                        :turn-soul-id (:session_turn_soul_id row)
                        :iteration-id (:session_turn_iteration_id row))))
-             vec)))))
+             (with-audio db-info))))))
 
 (defn db-read-attachment
   "Read ONE persisted attachment by its bare row id (as returned by the
@@ -5231,7 +5278,7 @@
   (when-let [id-s (and (ds db-info) (->ref attachment-id))]
     (when-let [row (query-one! db-info
                                {:select [:*] :from :session_attachment :where [:= :id id-s]})]
-      (row->attachment row))))
+      (first (with-audio db-info [(row->attachment row)])))))
 
 (defn db-read-attachment-bytes
   "Read the inline payload of one attachment without building an envelope."
@@ -9477,26 +9524,49 @@
                                         :limit 1}))]
           (execute! tx
                     {:update :session_attachment :set {:compaction_pending 0} :where [:= :id id]})
-          {:id id
-           :bytes (:bytes (query-one! tx
-                                      {:select [:bytes]
-                                       :from :session_attachment
-                                       :where [:and [:= :id id]
-                                               [:= :storage_codec attachment-codec/raw]]}))})))))
+          (let [{:keys [media_type storage_codec bytes]}
+                (query-one! tx
+                            {:select [:media_type :storage_codec :bytes]
+                             :from :session_attachment
+                             :where [:= :id id]})]
+            {:id id
+             :media-type media_type
+             :bytes (when (= attachment-codec/raw storage_codec) bytes)}))))))
 
 (defn db-finish-attachment-compaction!
   "Write the compacted payload of the taken attachment `id`: `compacted` is
    `{:bytes :codec :size}`, with `:size` the length of the payload that a read
-   gives back. The row changes only while it still holds the `stored` bytes `raw`,
+   gives back, and `:media-type` when the compactor changed the format of the
+   payload. The row changes only while it still holds the `stored` bytes `raw`,
    so a write that came while the compactor worked stays."
-  [db id stored {:keys [^bytes bytes codec size]}]
+  [db id stored {:keys [^bytes bytes codec size media-type]}]
   (sqlite-write-tx! db
                     (fn [tx]
                       (execute! tx
                                 {:update :session_attachment
-                                 :set {:bytes bytes :storage_codec codec :size_bytes (long size)}
+                                 :set (cond-> {:bytes bytes
+                                               :storage_codec codec
+                                               :size_bytes (long size)}
+                                        media-type (assoc :media_type (str media-type)))
                                  :where [:and [:= :id id] [:= :storage_codec attachment-codec/raw]
                                          [:= :bytes stored]]})))
+  nil)
+
+(defn db-set-attachment-audio!
+  "Keep the duration in seconds and the loudness bars of the stored recording `id`.
+   An attachment that is gone keeps nothing."
+  [db id {:keys [duration peaks]}]
+  (sqlite-write-tx! db
+                    (fn [tx]
+                      (when (query-one! tx
+                                        {:select [:id] :from :session_attachment :where [:= :id id]})
+                        (execute! tx
+                                  {:insert-into :session_attachment_audio
+                                   :values [{:attachment_id id
+                                             :duration (double duration)
+                                             :peaks (->json (vec peaks))}]
+                                   :on-conflict [:attachment_id]
+                                   :do-update-set [:duration :peaks]}))))
   nil)
 
 ;; Backend

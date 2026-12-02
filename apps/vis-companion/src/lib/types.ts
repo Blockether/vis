@@ -962,7 +962,12 @@ export interface GatewayAttachment {
  * attachment in the gateway's store and keeps its `size`: read them with
  * `GatewayClient.fetchAttachmentBytes`.
  */
-export type TranscriptAttachment = Omit<GatewayAttachment, 'base64'> & { base64?: string };
+export type TranscriptAttachment = Omit<GatewayAttachment, 'base64'> & {
+  base64?: string;
+  /** Length in seconds and waveform peaks from 0 to 100 for an audio attachment. */
+  duration?: number;
+  peaks?: number[];
+};
 
 /**
  * ONE artifact a tool call PRODUCED (an `attach`ed image/file), as the
@@ -1002,6 +1007,8 @@ export interface IterationAttachment {
   transcription_status?: string;
   /** {@link GatewayAttachment.transcription_segments} for a PRODUCED recording. */
   transcription_segments?: TranscriptionSegment[];
+  duration?: number;
+  peaks?: number[];
   /** Stable identity of the settled live view this artifact is the record of. */
   view_id?: string;
   /** Trusted producer identity for a settled live-view receipt. */
@@ -1009,9 +1016,8 @@ export interface IterationAttachment {
 }
 
 /**
- * The answer of `GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link` for a
- * `reference` attachment (#451, contract `$defs/attachment_link`). A frame, a download
- * link and another app cannot send the gateway token, so they open `content_url`.
+ * The signed address of a stored turn attachment or an iteration `reference`
+ * attachment. A media element or download link can open it without the gateway token.
  */
 export interface AttachmentLink {
   /**

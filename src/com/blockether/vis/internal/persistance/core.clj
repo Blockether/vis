@@ -346,11 +346,13 @@
   "Attachment compaction operations of a persistence backend, with the `Store` dispatch.
    They are a separate protocol for the same JVM method-size limit as `AutomationStore`."
   (db-claim-next-attachment-compaction! [db-info]
-    "Take the next waiting attachment, clear its wait and answer `{:id :bytes}` with its
-     `raw` bytes in the same transaction. Nil when none waits.")
+    "Take the next waiting attachment, clear its wait and answer `{:id :media-type :bytes}`
+     with its `raw` bytes in the same transaction. Nil when none waits.")
   (db-finish-attachment-compaction! [db-info id stored compacted]
-    "Write `compacted`, `{:bytes :codec :size}`, for one taken attachment. The row changes
-     only while it still holds the `stored` bytes `raw`."))
+    "Write `compacted`, `{:bytes :codec :size}` and an optional new `:media-type`, for one
+     taken attachment. The row changes only while it still holds the `stored` bytes `raw`.")
+  (db-set-attachment-audio! [db-info id audio]
+    "Keep `audio`, `{:duration :peaks}`, of the stored recording `id`."))
 
 (defprotocol SessionReadStore
   "Session read operations of a persistence backend, with the `Store` dispatch. They

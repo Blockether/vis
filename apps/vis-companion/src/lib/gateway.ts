@@ -4369,7 +4369,10 @@ export class GatewayClient {
           ? received.map((row, index) => {
               const at = latest[index];
               const local = (row.id ? localById.get(row.id) : undefined) ?? (sameSlot(row, at) ? at : undefined);
-              return local?.base64 ? { ...local, ...row, base64: local.base64 } : row;
+              // A compacted recording can have a new format or size under the same ID.
+              const changedRecording = row.media_type.startsWith('audio/') && local &&
+                (local.media_type !== row.media_type || (local.size !== undefined && row.size !== undefined && local.size !== row.size));
+              return local?.base64 && !changedRecording ? { ...local, ...row, base64: local.base64 } : row;
             })
           : latest;
         // An older gateway can omit both the bytes and the id of a path image.
@@ -4407,6 +4410,21 @@ export class GatewayClient {
     return 'response' in payload
       ? bytesAsBase64(new Uint8Array(await payload.response.arrayBuffer()))
       : payload.base64;
+  }
+
+  /** A signed streaming URL, or null when the gateway has no link route. */
+  async turnAttachmentStreamUrl(sid: string, tid: string, id: string, signal?: AbortSignal): Promise<string | null> {
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/attachments/${encodeURIComponent(id)}/link`;
+    try {
+      const link = await this.request<AttachmentLink>('GET', path, undefined, signal);
+      if (typeof link?.content_url !== 'string' || !link.content_url.startsWith('/') || typeof link.expires_at !== 'number') {
+        throw new GatewayError(0, 'attachment link: the gateway sent no address');
+      }
+      return this.gatewayUrl(link.content_url);
+    } catch (error) {
+      if (error instanceof GatewayError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   /** One stored attachment as a Blob, without base64 encoding for playback or sharing. */

@@ -1645,6 +1645,22 @@ describe('GatewayClient turn cancellation', () => {
     expect(rows[0]?.transcription).toBe('ready words');
   });
 
+  it('does not reuse the original recording bytes after the stored format and size change', async () => {
+    const row = { id: 'a1', filename: 'talk.wav', media_type: 'audio/mp4', size: 32, duration: 12, peaks: [0, 100] };
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ attachments: [row] }))
+      .mockResolvedValueOnce(new Response('compacted bytes', { headers: { 'Content-Type': row.media_type } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+    client.rememberSentAttachments('session-1', 'turn-1', [{ ...row, media_type: 'audio/wav', size: 100, base64: 'AAAA' }]);
+
+    const metadata = await client.fetchTurnAttachments('session-1', 'turn-1', undefined, true);
+    expect(metadata).toEqual([row]);
+    const blob = await client.fetchAttachmentBlob('session-1', 'turn-1', 'a1');
+    expect(blob.type).toBe('audio/mp4');
+    expect(await blob.text()).toBe('compacted bytes');
+  });
+
   it('restores attachment metadata without bytes and still reads inline bytes for editing', async () => {
     const row = { id: 'a1', filename: 'talk.m4a', media_type: 'audio/mp4', size: 32_000_000 };
     const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify({
@@ -1691,6 +1707,26 @@ describe('GatewayClient turn cancellation', () => {
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/v1/sessions/session-1/turns/turn-1/attachments/a1');
     expect(bytes).toBe('AAAA');
+  });
+
+  it('resolves a turn attachment ticket to a stream URL and maps only 404 to fallback', async () => {
+    const path = '/v1/sessions/session-1/turns/turn-1/attachments/a1';
+    const link = { content_url: `${path}?expires=123&ticket=abc`, expires_at: 123 };
+    const schema = gatewaySchema.$defs.turn_attachment_link.properties;
+    expect(link.content_url).toMatch(new RegExp(schema.content_url.pattern));
+    expect(link.expires_at).toBeGreaterThanOrEqual(schema.expires_at.minimum);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(link))
+      .mockResolvedValueOnce(Response.json({ error: { type: 'not-found' } }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ error: { type: 'forbidden' } }, { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { GatewayClient } = await import('./gateway');
+    const client = new GatewayClient(conn);
+
+    await expect(client.turnAttachmentStreamUrl('session-1', 'turn-1', 'a1')).resolves.toBe(`${conn.url}${link.content_url}`);
+    await expect(client.turnAttachmentStreamUrl('session-1', 'turn-1', 'a1')).resolves.toBeNull();
+    await expect(client.turnAttachmentStreamUrl('session-1', 'turn-1', 'a1')).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(`${conn.url}${path}/link`));
   });
 
   it('keeps a downloaded attachment in a Blob without encoding base64', async () => {

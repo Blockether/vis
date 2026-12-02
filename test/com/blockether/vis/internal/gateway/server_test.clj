@@ -678,7 +678,8 @@
                                     "UTF-8"))}) attachment (first (:attachments @submitted))]
            (expect (= 201 (:status uploaded))) (expect (= 202 (:status response))) (expect
                                                                                      (= 2 @calls))
-           (expect (= "ready words" (:transcription attachment))))))))
+           (expect (= "ready words" (:transcription attachment)))
+           (expect (= "file" (:kind attachment))))))))
 
 (defdescribe list-turns-status-filter-routes-to-queued-overlay
              (it "list turns status filter routes to queued overlay"

@@ -342,6 +342,41 @@
           (finally (swap! registry dissoc (str sid)))))))
 
 (defdescribe
+  recording-stream-test
+  (it "keeps the measures of a stored recording and streams its byte ranges from a signed link"
+      (let [db (h/store)
+            sid (h/store-session! db {:channel :api})
+            tid (str (persistence/db-store-session-turn!
+                       db {:parent-session-id sid :user-request "Listen" :attachments [recording]}))
+            aid (:id (first (persistence/db-list-turn-attachments db tid)))
+            request {:path-params {:sid (str sid) :tid tid :aid aid}}
+            link (fn [request] (#'turns-api/turn-attachment-link-handler request))]
+        (persistence/db-set-attachment-audio! db aid {:duration 2.5 :peaks [0 50 100]})
+        (with-redefs [lp/db-info (constantly db)
+                      at/request-attachments! identity]
+          (let [listed (#'turns-api/turn-attachments-handler
+                        {:path-params {:sid (str sid) :tid tid} :query-params {"id" aid}})
+                answer (link request)
+                url (get (wire/parse-json (:body answer)) "content_url")
+                [_ path query] (re-matches #"([^?]+)\?(.*)" url)
+                params (into {} (map #(vec (str/split % #"=" 2))) (str/split query #"&"))
+                read (fn [params headers]
+                       (#'turns-api/turn-attachment-bytes-handler
+                        (assoc request :uri path :query-params params :headers headers)))
+                ranged (read params {"range" "bytes=1-3"})]
+            (expect (= [[2.5 [0 50 100]]]
+                       (mapv (juxt #(get % "duration") #(get % "peaks"))
+                             (get (wire/parse-json (:body listed)) "attachments"))))
+            (expect (= 200 (:status answer)))
+            (expect (= (str "/v1/sessions/" sid "/turns/" tid "/attachments/" aid) path))
+            (expect (= 206 (:status ranged)))
+            (expect (= "bytes 1-3/5" (get-in ranged [:headers "Content-Range"])))
+            (expect (= "udi" (slurp (:body ranged))))
+            (expect (= "audio" (slurp (:body (read params {})))))
+            (expect (= 401 (:status (read (assoc params "ticket" "forged") {}))))
+            (expect (= 404 (:status (link (assoc-in request [:path-params :aid] "missing"))))))))))
+
+(defdescribe
   offloaded-recording-poll-test
   (it "does not fetch external storage for speech in a metadata poll"
       (let [db (h/store)

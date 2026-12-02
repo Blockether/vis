@@ -343,19 +343,14 @@ describe('a running transcript row without canonical session state', () => {
     expect(document.querySelectorAll('audio')).toHaveLength(1);
   });
 
-  it('loads a cold-restored recording as a Blob in the live and settling rows', async () => {
+  it('streams a cold-restored recording on Play in the live and settling rows', async () => {
     const turnId = 'cold-audio';
-    const row = { id: 'stored-audio', filename: 'remote.m4a', media_type: 'audio/mp4', size: 32_000_000 };
-    const blob = new Blob(['recording'], { type: row.media_type });
-    const fetchAttachmentBlob = vi.fn().mockResolvedValue(blob);
+    const row = { id: 'stored-audio', filename: 'remote.m4a', media_type: 'audio/mp4', size: 4_000_000, duration: 2745, peaks: [40, 100] };
+    const url = 'http://gateway.test/v1/sessions/s1/turns/cold-audio/attachments/stored-audio?expires=123&ticket=abc';
+    const turnAttachmentStreamUrl = vi.fn().mockResolvedValue(url);
+    const fetchAttachmentBlob = vi.fn();
     const fetchTurnAttachments = vi.fn(async (_sid: string, id: string) => id === turnId ? [row] : []);
     const listeners = new Set<(event: Record<string, unknown>) => void>();
-    const createUrl = vi.fn().mockReturnValue('blob:remote-recording');
-    class TestURL extends URL {
-      static createObjectURL = createUrl;
-      static revokeObjectURL = vi.fn();
-    }
-    vi.stubGlobal('URL', TestURL);
     let view: ReturnType<typeof renderSessionScreen> | undefined;
     try {
       view = renderSessionScreen({
@@ -368,6 +363,7 @@ describe('a running transcript row without canonical session state', () => {
           cachedTranscript: () => [],
           transcript: async () => [],
           fetchTurnAttachments,
+          turnAttachmentStreamUrl,
           fetchAttachmentBlob,
         },
         subscriptions: {
@@ -382,11 +378,14 @@ describe('a running transcript row without canonical session state', () => {
         },
       });
 
-      const load = await screen.findByRole('button', { name: 'Load recording' });
+      const play = await screen.findByRole('button', { name: 'Play' });
+      expect(screen.getByText('0:00 / 45:45')).toBeVisible();
+      expect(document.querySelector('[data-live] audio')).not.toHaveAttribute('src');
+      expect(turnAttachmentStreamUrl).not.toHaveBeenCalled();
       expect(fetchAttachmentBlob).not.toHaveBeenCalled();
-      fireEvent.click(load);
-      await waitFor(() => expect(document.querySelector('[data-live] audio')).toHaveAttribute('src', 'blob:remote-recording'));
-      expect(fetchAttachmentBlob).toHaveBeenCalledWith('s1', turnId, row.id, expect.any(AbortSignal), row.size);
+      fireEvent.click(play);
+      await waitFor(() => expect(document.querySelector('[data-live] audio')).toHaveAttribute('src', url));
+      expect(turnAttachmentStreamUrl).toHaveBeenCalledWith('s1', turnId, row.id, expect.any(AbortSignal));
 
       act(() => {
         for (const listener of listeners) {
@@ -394,13 +393,17 @@ describe('a running transcript row without canonical session state', () => {
           listener({ type: 'turn.started', turn_id: 'next-turn', request: 'next request', seq: 3 });
         }
       });
-      fireEvent.click(await screen.findByRole('button', { name: 'Load recording' }));
-      await waitFor(() => expect(document.querySelector('[data-settling] audio')).toHaveAttribute('src', 'blob:remote-recording'));
-      expect(fetchAttachmentBlob).toHaveBeenCalledTimes(2);
-      expect(createUrl).toHaveBeenLastCalledWith(blob);
+      const settling = await waitFor(() => {
+        const row = document.querySelector<HTMLElement>('[data-settling]');
+        expect(row).toBeInTheDocument();
+        return row!;
+      });
+      fireEvent.click(await within(settling).findByRole('button', { name: 'Play' }));
+      await waitFor(() => expect(settling.querySelector('audio')).toHaveAttribute('src', url));
+      expect(turnAttachmentStreamUrl).toHaveBeenCalledTimes(2);
+      expect(fetchAttachmentBlob).not.toHaveBeenCalled();
     } finally {
       view?.unmount();
-      vi.unstubAllGlobals();
     }
   });
 

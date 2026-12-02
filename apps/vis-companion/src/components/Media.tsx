@@ -2,10 +2,10 @@ import {
   createContext,
   useContext,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
-  type ChangeEvent,
-  type CSSProperties,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   type VideoHTMLAttributes,
@@ -49,7 +49,7 @@ import {
   PlayIcon,
   ShareIcon,
 } from './icons';
-import { BandButton, Disclosure, Fold, IconButton, PROSE } from './ui';
+import { BandButton, Disclosure, Fold, IconButton, PROSE, Spinner } from './ui';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with
@@ -375,27 +375,18 @@ const TRANSCRIPTION_STATUS_LABEL: Record<string, string> = {
   silent: 'NO SPEECH',
 };
 
-/**
- * The needle a recording's player and its own words SHARE.
- *
- * The player arrives as `children`, so the card that paints the transcript cannot
- * reach into it — the two meet here instead. The card owns the `<audio>` handle and
- * the current position; the player fills the handle and publishes the position as it
- * advances; a line of the transcript seeks by writing `currentTime`. A player
- * standing on its own reads the default below and behaves exactly as it did before.
- */
+/** The player reports the current position to the transcript and starts playback when a line is pressed. */
 type RecordingTimeline = {
   /** Where the needle is, in seconds. */
   position: number;
-  /** The card's `<audio>` handle, or null when no card is listening. */
-  audioRef: RefObject<HTMLAudioElement | null> | null;
+  playFromRef: RefObject<((seconds: number) => void) | null> | null;
   /** The player's report that the needle moved. */
   onPosition: (seconds: number) => void;
 };
 
 const RecordingTimelineContext = createContext<RecordingTimeline>({
   position: 0,
-  audioRef: null,
+  playFromRef: null,
   onPosition: () => undefined,
 });
 
@@ -412,111 +403,300 @@ export function clockTime(seconds: number): string {
   return hours > 0 ? `${hours}:${String(mins).padStart(2, '0')}:${secs}` : `${mins}:${secs}`;
 }
 
-/**
- * The control that plays ONE recording, in this app's own face.
- *
- * `<audio controls>` hands the row to the PLATFORM, and the platform paints a grey
- * lozenge with its own typeface, its own AirPlay and overflow buttons and its own
- * idea of contrast — a widget from another program parked on the transcript's own
- * paper. The element itself stays, because it is what decodes and plays; it is
- * hidden behind the three things a listener actually uses: a play/pause button at
- * thumb size, a scrubber that fills with the accent ink as it advances, and the
- * clock. Nothing else — every further glyph is column width taken from the only
- * part anybody drags.
- *
- * The scrubber is a real `input[type=range]`, so a keyboard and a screen reader
- * get seeking for free; only its face is ours.
- */
+const WAVE_BOX = 40;
+const WAVE_PITCH = 3;
+const WAVE_BAR = 2;
+const WAVE_FLOOR = 2;
+const WAVE_STEP = 0.05;
+const WAVE_FLAT = Array<number>(64).fill(0);
+const WAVE_ROOM = 3;
+
+/** Keep the loudest sample of each group when the speech rail narrows. */
+const cutWaveTo = (source: number[], count: number) =>
+  Array.from({ length: count }, (_, index) => {
+    const from = Math.floor((index * source.length) / count);
+    const to = Math.max(from + 1, Math.floor(((index + 1) * source.length) / count));
+    let peak = 0;
+    for (let at = from; at < to; at += 1) peak = Math.max(peak, source[at]);
+    return peak;
+  });
+
+/** The waveform is also the scrubber. Its value is a fraction of the recording. */
+export function AudioWaveform({
+  peaks,
+  value,
+  label,
+  onSeek,
+  valueText,
+  isDisabled = false,
+  className = '',
+}: {
+  peaks?: number[];
+  value: number;
+  label: string;
+  onSeek: (value: number) => void;
+  valueText?: string;
+  isDisabled?: boolean;
+  className?: string;
+}) {
+  // Re-cut the same peaks to the available rail, preserving the wave's rhythm
+  // instead of stretching a handful of bars across a wide transcript.
+  const [room, setRoom] = useState(0);
+  const frame = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const node = frame.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  const source = peaks?.length ? peaks : WAVE_FLAT;
+  const fits = room > 0 ? Math.max(8, Math.floor(room / WAVE_ROOM)) : source.length;
+  const bars = fits >= source.length ? source : cutWaveTo(source, fits);
+  const played = value * bars.length;
+  const clamp = (next: number) => onSeek(Math.max(0, Math.min(1, next)));
+  const seekAt = (event: PointerEvent<HTMLSpanElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width <= 0) return;
+    clamp((event.clientX - box.left) / box.width);
+  };
+  const release = (event: PointerEvent<HTMLSpanElement>) => {
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+  return (
+    <span className={`flex min-h-11 min-w-0 items-center mouse:min-h-6 ${className}`}>
+      <span
+        ref={frame}
+        role="slider"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={1}
+        aria-valuenow={Math.round(value * 1000) / 1000}
+        aria-valuetext={valueText}
+        aria-disabled={isDisabled || undefined}
+        tabIndex={isDisabled ? -1 : 0}
+        className="flex h-5 w-full min-w-0 touch-none items-center aria-disabled:cursor-default cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        onPointerDown={(event) => {
+          if (isDisabled) return;
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          seekAt(event);
+        }}
+        onPointerMove={(event) => {
+          if (!isDisabled && event.currentTarget.hasPointerCapture?.(event.pointerId)) seekAt(event);
+        }}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onKeyDown={(event) => {
+          if (isDisabled) return;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') clamp(value + WAVE_STEP);
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') clamp(value - WAVE_STEP);
+          else if (event.key === 'Home') onSeek(0);
+          else if (event.key === 'End') onSeek(1);
+          else return;
+          event.preventDefault();
+        }}
+      >
+        <svg
+          viewBox={`0 0 ${bars.length * WAVE_PITCH} ${WAVE_BOX}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="h-full w-full"
+        >
+          {bars.map((peak, index) => {
+            const height = Math.max(WAVE_FLOOR, Math.round(peak * WAVE_BOX));
+            return (
+              <rect
+                key={index}
+                x={index * WAVE_PITCH}
+                y={(WAVE_BOX - height) / 2}
+                width={WAVE_BAR}
+                height={height}
+                rx={1}
+                className={index < played ? 'fill-accent-ink' : 'meter-rest fill-edge'}
+              />
+            );
+          })}
+        </svg>
+      </span>
+    </span>
+  );
+}
+
+type ResolveRecordingSource = (signal: AbortSignal) => Promise<string>;
+
+function positiveDuration(seconds = 0): number {
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+}
+
+async function playRecording(audio: HTMLAudioElement, onFailure: () => void) {
+  try {
+    await audio.play();
+  } catch (error) {
+    // If the browser requires a second press after a link request, keep the link.
+    if (!(error instanceof DOMException && error.name === 'NotAllowedError')) onFailure();
+  }
+}
+
+function useRecordingPlayback({
+  audioRef, resolveSrc, hasError, setHasError, seek, elapsed,
+}: {
+  audioRef: RefObject<HTMLAudioElement | null>;
+  resolveSrc?: ResolveRecordingSource;
+  hasError: boolean;
+  setHasError: (hasError: boolean) => void;
+  seek: (seconds: number) => void;
+  elapsed: number;
+}) {
+  const request = useRef<AbortController | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  useEffect(() => () => request.current?.abort(), []);
+
+  const playFrom = (seconds?: number) => {
+    const audio = audioRef.current;
+    if (!audio || request.current) return;
+    setHasError(false);
+    if (!resolveSrc || (audio.hasAttribute('src') && !hasError)) {
+      if (seconds !== undefined || audio.ended) seek(seconds ?? 0);
+      void playRecording(audio, () => setHasError(true));
+      return;
+    }
+
+    const controller = new AbortController();
+    request.current = controller;
+    setIsLoading(true);
+    const failed = () => {
+      if (!controller.signal.aborted) setHasError(true);
+    };
+    void resolveSrc(controller.signal).then((url) => {
+      if (controller.signal.aborted) return;
+      audio.src = url;
+      seek(seconds ?? elapsed);
+      void playRecording(audio, failed);
+    }).catch(failed).finally(() => {
+      request.current = null;
+      if (!controller.signal.aborted) setIsLoading(false);
+    });
+  };
+  return { playFrom, isLoading };
+}
+
+function RecordingPlayButton({
+  onClick, isDisabled, isLoading, hasError, isPlaying,
+}: {
+  onClick: () => void;
+  isDisabled: boolean;
+  isLoading: boolean;
+  hasError: boolean;
+  isPlaying: boolean;
+}) {
+  return (
+    <IconButton
+      onClick={onClick}
+      variant="primary"
+      disabled={isLoading || isDisabled}
+      aria-busy={isLoading}
+      label={isLoading ? 'Loading recording' : hasError ? 'Retry playback' : isPlaying ? 'Pause' : 'Play'}
+    >
+      {isLoading ? <Spinner tone="accent" /> : isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+    </IconButton>
+  );
+}
+
+/** Play and seek a recording without loading its audio until playback starts. */
 export function RecordingPlayer({
   src,
+  resolveSrc,
+  duration,
+  peaks,
   onError,
 }: {
-  /** Where the bytes are. Absent while the URL is still being fetched. */
   src?: string;
-  /** The bytes would not decode — the caller paints its own failure line. */
+  /** Get the audio source on demand, including on retry. */
+  resolveSrc?: ResolveRecordingSource;
+  /** Length in seconds and peaks from 0 to 100, known before the audio loads. */
+  duration?: number;
+  peaks?: number[];
   onError?: () => void;
 }) {
   const timeline = useContext(RecordingTimelineContext);
-  const ownRef = useRef<HTMLAudioElement>(null);
-  // Inside a recording card the CARD owns the element and the clock, so a sentence
-  // pressed in the transcript moves this scrubber too. Alone, the player owns both.
-  const audioRef = timeline.audioRef ?? ownRef;
+  const audioRef = useRef<HTMLAudioElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasError, setHasError] = useState(false);
   const [ownElapsed, setOwnElapsed] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const elapsed = timeline.audioRef ? timeline.position : ownElapsed;
-  // A stream still being fetched reports `Infinity` or `NaN` for its length, and
-  // a scrubber cannot be drawn against either: until the metadata lands the bar
-  // stays empty and inert rather than jumping to a made-up position.
-  const total = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const [mediaDuration, setMediaDuration] = useState(0);
+  const elapsed = timeline.playFromRef ? timeline.position : ownElapsed;
+  const total = positiveDuration(duration) || positiveDuration(mediaDuration);
   const position = total > 0 ? Math.min(elapsed, total) : 0;
+  const clock = `${clockTime(position)} / ${total > 0 ? clockTime(total) : '–:––'}`;
 
   const moveTo = (seconds: number) => {
-    setOwnElapsed(seconds);
-    timeline.onPosition(seconds);
+    if (timeline.playFromRef) timeline.onPosition(seconds);
+    else setOwnElapsed(seconds);
   };
+
+  const seek = (seconds: number) => {
+    const audio = audioRef.current;
+    if (audio?.hasAttribute('src')) audio.currentTime = seconds;
+    moveTo(seconds);
+  };
+
+  const { playFrom, isLoading } = useRecordingPlayback({
+    audioRef, resolveSrc, hasError, setHasError, seek, elapsed,
+  });
+  useImperativeHandle(timeline.playFromRef, () => playFrom);
 
   const toggle = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    try {
-      if (audio.paused) void Promise.resolve(audio.play()).catch(() => undefined);
-      else audio.pause();
-    } catch {
-      // A platform that refuses playback leaves the button exactly where it was.
-    }
-  };
-
-  const seek = (event: ChangeEvent<HTMLInputElement>) => {
-    const audio = audioRef.current;
-    const next = Number(event.target.value);
-    if (!audio || !Number.isFinite(next)) return;
-    audio.currentTime = next;
-    moveTo(next);
+    if (audioRef.current?.paused === false) audioRef.current.pause();
+    else playFrom();
   };
 
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        className="hidden"
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-        onDurationChange={(event) => setDuration(event.currentTarget.duration)}
-        onTimeUpdate={(event) => moveTo(event.currentTarget.currentTime)}
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => {
-          setIsPlaying(false);
-          moveTo(0);
-        }}
-        onError={onError}
-      />
-      <button
-        type="button"
-        onClick={toggle}
-        aria-label={isPlaying ? 'Pause' : 'Play'}
-        className="flex size-11 shrink-0 items-center justify-center border border-field-edge bg-thinking-surface text-accent-ink mouse:size-9 mouse:hover:text-accent"
-      >
-        {isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
-      </button>
-      <input
-        type="range"
-        min={0}
-        max={total || 1}
-        step="any"
-        value={position}
-        onChange={seek}
-        disabled={total <= 0}
-        aria-label="Seek"
-        style={{ '--played': `${total > 0 ? (position / total) * 100 : 0}%` } as CSSProperties}
-        className="h-1 w-full min-w-0 flex-1 cursor-pointer appearance-none bg-[linear-gradient(to_right,var(--color-accent-ink)_var(--played),var(--color-code-edge)_var(--played))] disabled:cursor-default [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent-ink [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:bg-accent-ink"
-      />
-      <span className="shrink-0 font-mono text-chip tabular-nums text-footer-muted">
-        {clockTime(position)} / {clockTime(total)}
-      </span>
-    </div>
+    <>
+      <div className="flex min-w-0 items-center gap-3">
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="none"
+          className="hidden"
+          onLoadedMetadata={(event) => setMediaDuration(event.currentTarget.duration)}
+          onDurationChange={(event) => setMediaDuration(event.currentTarget.duration)}
+          onTimeUpdate={(event) => moveTo(event.currentTarget.currentTime)}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => {
+            setIsPlaying(false);
+            moveTo(0);
+          }}
+          onError={() => {
+            setIsPlaying(false);
+            setHasError(true);
+            onError?.();
+          }}
+        />
+        <RecordingPlayButton
+          onClick={toggle}
+          isDisabled={!src && !resolveSrc}
+          isLoading={isLoading}
+          hasError={hasError}
+          isPlaying={isPlaying}
+        />
+        <AudioWaveform
+          peaks={peaks?.map((peak) => peak / 100)}
+          value={total > 0 ? position / total : 0}
+          valueText={clock}
+          label="Seek"
+          isDisabled={total <= 0}
+          onSeek={(fraction) => seek(fraction * total)}
+          className="flex-1"
+        />
+        <span className="shrink-0 font-mono text-chip tabular-nums text-footer-muted">{clock}</span>
+      </div>
+      {hasError ? (
+        <p role="status" className="font-mono text-chip text-err-ink">Could not play the recording.</p>
+      ) : null}
+    </>
   );
 }
 
@@ -584,7 +764,7 @@ export function MediaRecording({
   action?: ReactNode;
   children: ReactNode;
 }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const playFromRef = useRef<((seconds: number) => void) | null>(null);
   const [position, setPosition] = useState(0);
   const [isTranscriptOpen, setIsTranscriptOpen] = useState(false);
   const transcript = transcription?.trim() ?? '';
@@ -599,18 +779,6 @@ export function MediaRecording({
     -1,
   );
 
-  const playFrom = (seconds: number) => {
-    const audio = audioRef.current;
-    setPosition(seconds);
-    if (!audio) return;
-    try {
-      audio.currentTime = seconds;
-      void Promise.resolve(audio.play()).catch(() => undefined);
-    } catch {
-      // A platform that refuses playback still moved the needle there.
-    }
-  };
-
   return (
     <figure className="mt-2.5 min-w-0 first:mt-0">
       {/* ONE card: the player, and the name strip DOCKED under it on the same
@@ -621,7 +789,7 @@ export function MediaRecording({
       <div className="min-w-0 border border-edge-strong bg-code">
         <div className="min-w-0 p-2">
           <RecordingTimelineContext.Provider
-            value={{ position, audioRef, onPosition: setPosition }}
+            value={{ position, playFromRef, onPosition: setPosition }}
           >
             {children}
           </RecordingTimelineContext.Provider>
@@ -656,9 +824,9 @@ export function MediaRecording({
               <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
                 {lines.map((line, index) => (
                   <button
-                    key={`${line.start}-${index}`}
+                    key={`${line.start}:${line.end}:${line.text}`}
                     type="button"
-                    onClick={() => playFrom(line.start)}
+                    onClick={() => playFromRef.current?.(line.start)}
                     aria-current={index === activeLine ? 'true' : undefined}
                     className={`block w-full min-w-0 cursor-pointer whitespace-pre-wrap break-words border-0 py-0.5 text-left text-meta italic ${PROSE} ${index === activeLine ? 'bg-accent text-accent-foreground' : 'bg-transparent text-dialog-hint mouse:hover:text-accent'}`}
                   >
@@ -727,6 +895,11 @@ export function mediaSummary(pictures: { size?: number }[]): string {
 
 /** `PNG · 287KB` — the right half of a plate's caption, spelled the same way
  *  for a picture the human sent and one the model produced. */
-export function mediaMeta(item: { filename?: string; media_type?: string; size?: number }): string {
-  return [artifactMedia(item), attachmentBytes(item.size)].filter(Boolean).join(' · ');
+export function mediaMeta(item: { filename?: string; media_type?: string; size?: number; duration?: number }): string {
+  const duration = item.duration;
+  return [
+    item.media_type === 'audio/mp4' ? 'M4A' : artifactMedia(item),
+    attachmentBytes(item.size),
+    duration !== undefined && Number.isFinite(duration) && duration > 0 ? clockTime(duration) : '',
+  ].filter(Boolean).join(' · ');
 }

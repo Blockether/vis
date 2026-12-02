@@ -1742,6 +1742,10 @@
     "GET /v1/sessions/:sid/turns/:tid/attachments": {
       "attachments": []
     },
+    "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": {
+      "content_url": "/v1/sessions/43abacd6-5359-47f3-a32f-cb8cf485e200/turns/1139e0ba-e06c-4948-9242-9710344932a9/attachments/c371f824-07c5-4815-9e98-9b6abef1d464?expires=1796247518039&ticket=z_O5pxnvTH6R3JQg7IwyxFC7Me0_gE5DWDVUn3WVADo",
+      "expires_at": 1796247518039
+    },
     "GET /v1/sessions/:sid/turns/:tid/trace": {
       "iterations": []
     },

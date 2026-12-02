@@ -333,9 +333,11 @@
 
 (def ^:private ticket-routes
   "The routes that accept a ticket in place of the bearer token: the content of a
-   previewed file, and the bytes of an attachment that keeps a reference (#451)."
+   previewed file, the bytes of an attachment that keeps a reference (#451), and
+   the bytes of an attachment that a person sent with a turn."
   [#"^/v1/sessions/[^/]+/fs/file/content$"
-   #"^/v1/sessions/[^/]+/iterations/[^/]+/attachments/\d+$"])
+   #"^/v1/sessions/[^/]+/iterations/[^/]+/attachments/\d+$"
+   #"^/v1/sessions/[^/]+/turns/[^/]+/attachments/[^/]+$"])
 
 (defn content-ticket-request?
   "True when `request` asks for file content or for the bytes of a referenced
@@ -382,6 +384,12 @@
    session id, so one kind of ticket can never stand for the other."
   ^String [sid iid idx expires]
   (signed-ticket "attachment" sid iid idx expires))
+
+(defn turn-attachment-ticket
+  "The ticket for attachment `aid` of turn `tid` in `sid`, until `expires`. Its first
+   line is `turn attachment`, so it cannot stand for another kind of ticket."
+  ^String [sid tid aid expires]
+  (signed-ticket "turn attachment" sid tid aid expires))
 
 (defn- url-encode
   ^String [s]
@@ -547,18 +555,15 @@
    "Content-Security-Policy" "sandbox"
    "Cache-Control" "private"})
 
-(defn file-content-response
-  "The streamed answer for `file` with `headers`: 206 for the one byte range that the
-   `Range` header of `request` asks, 416 for a range past the end, else 200 with the
-   whole file. The file is read in chunks while the socket takes them.
+(defn- ranged-response
+  "The answer for `size` bytes with `headers`: 206 for the one byte range that the
+   `Range` header of `request` asks, 416 for a range past the end, else 200 with all
+   bytes. `(body first-byte length)` gives the stream of the bytes.
 
-   A file of a type that the gateway compresses is always whole, without
-   `Accept-Ranges`: a byte range of a compressed answer names other bytes."
-  [request ^java.io.File file headers]
-  (let [size
-        (.length file)
-
-        ranges?
+   A type that the gateway compresses is always whole, without `Accept-Ranges`: a
+   byte range of a compressed answer names other bytes."
+  [request ^long size headers body]
+  (let [ranges?
         (not (http/compressed-media-type? (get headers "Content-Type")))
 
         wanted
@@ -579,10 +584,25 @@
                     :headers (assoc headers
                                "Content-Range" (str "bytes " first-byte "-" last-byte "/" size)
                                "Content-Length" (str length))
-                    :body (file-range-body file first-byte length)})
-          :else {:status 200
-                 :headers (assoc headers "Content-Length" (str size))
-                 :body (file-range-body file 0 size)})))
+                    :body (body first-byte length)})
+          :else {:status 200 :headers (assoc headers "Content-Length" (str size)) :body (body 0 size)})))
+
+(defn file-content-response
+  "The streamed answer for `file` with `headers`, with the byte ranges of
+   [[ranged-response]]. The file is read in chunks while the socket takes them."
+  [request ^java.io.File file headers]
+  (ranged-response request (.length file) headers #(file-range-body file %1 %2)))
+
+(defn bytes-content-response
+  "The answer for the stored bytes `data` with `headers`, with the byte ranges of
+   [[ranged-response]]. A media element on a phone asks for ranges, and some play
+   only from a server that answers them."
+  [request ^bytes data headers]
+  (ranged-response request
+                   (alength data)
+                   headers
+                   (fn [first-byte length]
+                     (java.io.ByteArrayInputStream. data (int first-byte) (int length)))))
 
 (defn- query-string-param
   "The query param `k` when it is one string, else nil. A repeated param is refused."

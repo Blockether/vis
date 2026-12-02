@@ -3419,6 +3419,16 @@ class TurnAttachments(TypedDict):
     attachments: list[dict[str, JSONValue]]
 
 
+class TurnAttachmentLink(TypedDict):
+    """The answer of GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link. A media
+    element cannot send the gateway token, so it opens content_url. The route
+    answers 404 attachment-not-found for an unknown attachment.
+    """
+
+    content_url: str
+    expires_at: int
+
+
 class TurnTrace(TypedDict):
     iterations: list[dict[str, JSONValue]]
 
@@ -5325,6 +5335,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/turns": "TurnList",
     "GET /v1/sessions/:sid/turns/:tid": "TurnRecord",
     "GET /v1/sessions/:sid/turns/:tid/attachments": "TurnAttachments",
+    "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link": "TurnAttachmentLink",
     "GET /v1/sessions/:sid/turns/:tid/trace": "TurnTrace",
     "GET /v1/sessions/:sid/usage": "SessionUsage",
     "GET /v1/sessions/:sid/views/input": "ViewRequests",

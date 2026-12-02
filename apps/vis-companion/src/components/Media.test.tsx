@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { mediaFrameClass } from '../lib/media-frame';
 import { MediaPlate, MediaRecording, RecordingPlayer, clipTeaserSrc, mediaMeta, mediaSummary } from './Media';
@@ -97,6 +97,29 @@ describe('MediaRecording', () => {
 // overflow buttons, and its own idea of contrast. What a listener uses is a
 // button, a scrubber and a clock.
 describe('RecordingPlayer', () => {
+  it('resolves a source before playing a timed line', async () => {
+    const resolveSrc = vi.fn().mockResolvedValue('blob:timed');
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    try {
+      const { container } = render(
+        <MediaRecording transcriptionSegments={[{ start: 5, end: 9, text: 'a timed line' }]}>
+          <RecordingPlayer resolveSrc={resolveSrc} duration={30} />
+        </MediaRecording>,
+      );
+      const audio = container.querySelector('audio')!;
+      expect(audio).not.toHaveAttribute('src');
+      await userEvent.click(screen.getByText('TRANSCRIPTION'));
+      expect(resolveSrc).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'a timed line' }));
+      expect(resolveSrc).toHaveBeenCalledWith(expect.any(AbortSignal));
+      expect(audio).toHaveAttribute('src', 'blob:timed');
+      expect(audio.currentTime).toBe(5);
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('0:05 / 0:30')).toBeVisible();
+    } finally {
+      play.mockRestore();
+    }
+  });
 
   // An hour-long recording is the case that made this necessary, and `61:15` is
   // not a time anybody reads.

@@ -15,7 +15,6 @@ import {
   useState,
   type ComponentProps,
   type CSSProperties,
-  type PointerEvent,
   type ReactNode,
 } from 'react';
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
@@ -146,7 +145,9 @@ import {
   mediaTileContentClass,
   type MediaLayout,
 } from '../lib/media-frame';
+import { mediaStreamSrc } from '../lib/media-stream';
 import {
+  AudioWaveform,
   ClipVideo,
   MediaGrid,
   MediaPlate,
@@ -3826,109 +3827,6 @@ const speechFrom = (text: string, position: number) => {
   return text.slice(boundary < 0 ? approximate : boundary + 1).trimStart();
 };
 
-const WAVE_BOX = 40;
-const WAVE_PITCH = 3;
-const WAVE_BAR = 2;
-const WAVE_FLOOR = 2;
-const WAVE_STEP = 0.05;
-const WAVE_FLAT = 64;
-const WAVE_ROOM = 3;
-
-/** Keep the loudest sample of each group when the speech rail narrows. */
-const cutWaveTo = (source: number[], count: number) =>
-  Array.from({ length: count }, (_, index) => {
-    const from = Math.floor((index * source.length) / count);
-    const to = Math.max(from + 1, Math.floor(((index + 1) * source.length) / count));
-    let peak = 0;
-    for (let at = from; at < to; at += 1) peak = Math.max(peak, source[at]);
-    return peak;
-  });
-
-/** The spoken reply's measured shape and seek interaction. */
-function SpeechWaveform({
-  peaks,
-  value,
-  label,
-  onSeek,
-  className = '',
-}: {
-  peaks: number[];
-  value: number;
-  label: string;
-  onSeek: (value: number) => void;
-  className?: string;
-}) {
-  // Re-cut the same peaks to the available rail, preserving the wave's rhythm
-  // instead of stretching a handful of bars across a wide transcript.
-  const [room, setRoom] = useState(0);
-  const frame = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
-    const node = frame.current;
-    if (!node || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, []);
-  const source = peaks.length ? peaks : new Array<number>(WAVE_FLAT).fill(0);
-  const fits = room > 0 ? Math.max(8, Math.floor(room / WAVE_ROOM)) : source.length;
-  const bars = fits >= source.length ? source : cutWaveTo(source, fits);
-  const played = value * bars.length;
-  const clamp = (next: number) => onSeek(Math.max(0, Math.min(1, next)));
-  const seekAt = (event: PointerEvent<HTMLSpanElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    if (box.width <= 0) return;
-    clamp((event.clientX - box.left) / box.width);
-  };
-  return (
-    <span className={`flex min-h-11 min-w-0 items-center mouse:min-h-6 ${className}`}>
-      <span
-        ref={frame}
-        role="slider"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={1}
-        aria-valuenow={Math.round(value * 1000) / 1000}
-        tabIndex={0}
-        className="flex h-5 w-full min-w-0 cursor-pointer touch-none items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          seekAt(event);
-        }}
-        onPointerUp={(event) => event.currentTarget.releasePointerCapture?.(event.pointerId)}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') clamp(value + WAVE_STEP);
-          else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') clamp(value - WAVE_STEP);
-          else if (event.key === 'Home') onSeek(0);
-          else if (event.key === 'End') onSeek(1);
-          else return;
-          event.preventDefault();
-        }}
-      >
-        <svg
-          viewBox={`0 0 ${bars.length * WAVE_PITCH} ${WAVE_BOX}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          className="h-full w-full"
-        >
-          {bars.map((peak, index) => {
-            const height = Math.max(WAVE_FLOOR, Math.round(peak * WAVE_BOX));
-            return (
-              <rect
-                key={index}
-                x={index * WAVE_PITCH}
-                y={(WAVE_BOX - height) / 2}
-                width={WAVE_BAR}
-                height={height}
-                rx={1}
-                className={index < played ? 'fill-accent' : 'meter-rest fill-edge'}
-              />
-            );
-          })}
-        </svg>
-      </span>
-    </span>
-  );
-}
 export function SpeechBlock({ text }: { text: string }) {
   const [open, setOpen] = useState(true);
   const [speaking, setSpeaking] = useState(false);
@@ -4053,7 +3951,7 @@ export function SpeechBlock({ text }: { text: string }) {
           >
             {speaking ? <PauseIcon /> : <PlayIcon />}
           </IconButton>
-          <SpeechWaveform
+          <AudioWaveform
             className="flex-1"
             peaks={track?.peaks ?? []}
             value={position}
@@ -5039,7 +4937,7 @@ function attachmentKey(att: TranscriptAttachment, index: number): string {
   return `${index}:${att.media_type}:${att.filename}:${att.size ?? att.base64?.length ?? 0}`;
 }
 
-/** A recording, a clip or a file of at most this size loads with its row. A larger one waits for a press. */
+/** Clips and files of at most this size load with their rows. Recordings always wait for Play. */
 const AUTO_LOAD_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 
 type StoredBytesState = 'loading' | 'failed';
@@ -5062,9 +4960,14 @@ interface StoredBytes {
   state: (att: TranscriptAttachment) => StoredBytesState | undefined;
   asset: (att: TranscriptAttachment) => StoredAttachment | undefined;
   load: (att: TranscriptAttachment) => Promise<Blob>;
+  resolveRecording: (att: TranscriptAttachment, signal: AbortSignal) => Promise<string>;
 }
 
-/** A picture and a small file load with their row; a large file waits for a press. */
+function isStoredAttachment(att: TranscriptAttachment): boolean {
+  return !!att.id && (!att.base64 || att.media_type.startsWith('audio/'));
+}
+
+/** A picture and a small file load with their row. A recording only reads its metadata. */
 function useStoredBytes(
   attachments: TranscriptAttachment[],
   client: GatewayClient | undefined,
@@ -5086,7 +4989,7 @@ function useStoredBytes(
     };
   }, [source]);
   useLayoutEffect(() => {
-    const ids = new Set(attachments.filter((att) => !att.base64).map((att) => att.id));
+    const ids = new Set(attachments.filter(isStoredAttachment).map((att) => att.id));
     for (const [id, entry] of reads.current) {
       if (ids.has(id)) continue;
       reads.current.delete(id);
@@ -5141,9 +5044,16 @@ function useStoredBytes(
         : Promise.reject(new Error('The attachment has no bytes to read.')),
     [read],
   );
-  const canLoad = (att: TranscriptAttachment) => !!source && !!att.id && !att.base64;
+  const resolveRecording = async (att: TranscriptAttachment, signal: AbortSignal) => {
+    if (!source || !att.id) throw new Error('The recording has no bytes to read.');
+    const url = await source.client.turnAttachmentStreamUrl(source.sid, source.turnId, att.id, signal);
+    signal.throwIfAborted();
+    return url ? mediaStreamSrc(url) : (await read(att.id, att.size ?? 0)).url;
+  };
+  const canLoad = (att: TranscriptAttachment) => !!source && isStoredAttachment(att);
   const isEager = (att: TranscriptAttachment) =>
-    att.media_type.startsWith('image/') || (att.size ?? 0) <= AUTO_LOAD_ATTACHMENT_BYTES;
+    !att.media_type.startsWith('audio/') &&
+    (att.media_type.startsWith('image/') || (att.size ?? 0) <= AUTO_LOAD_ATTACHMENT_BYTES);
   const eager = attachments
     .filter((att) => canLoad(att) && isEager(att))
     .map((att) => `${att.id}:${att.size ?? 0}`)
@@ -5157,7 +5067,7 @@ function useStoredBytes(
   }, [eager, read]);
 
   const row = (att: TranscriptAttachment) =>
-    !att.base64 && att.id && snapshot?.source === source ? snapshot?.rows.get(att.id) : undefined;
+    att.id && isStoredAttachment(att) && snapshot?.source === source ? snapshot?.rows.get(att.id) : undefined;
   return {
     canLoad,
     state: (att) => {
@@ -5170,6 +5080,7 @@ function useStoredBytes(
       return typeof current === 'object' ? current : undefined;
     },
     load,
+    resolveRecording,
   };
 }
 
@@ -5197,6 +5108,48 @@ function StoredBytesCue({
         {state === 'failed' ? `Could not load the ${noun}. Try again` : `Load ${noun}`}
       </TextButton>
     </div>
+  );
+}
+
+// Keep the player when the gateway fills in the ID, size or format of this slot.
+function recordingKey(attachment: TranscriptAttachment, index: number): string {
+  return `${index}:${attachment.filename}`;
+}
+
+function UserRecording({ attachment, stored }: { attachment: TranscriptAttachment; stored: StoredBytes }) {
+  const name = attachment.filename || 'recording';
+  const shareName = attachment.media_type === 'audio/mp4' && !/\.(m4a|mp4)$/i.test(name)
+    ? `${name.replace(/\.[^.]+$/, '')}.m4a`
+    : name;
+  const inline = hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : undefined;
+  const canLoad = stored.canLoad(attachment);
+  const load = canLoad
+    ? () => stored.load(attachment)
+    : inline ? async () => (await fetchArtifact(inline)).blob() : undefined;
+  return (
+    <MediaRecording
+      name={attachment.filename}
+      meta={mediaMeta(attachment)}
+      transcription={attachment.transcription}
+      transcriptionSegments={attachment.transcription_segments}
+      transcriptionStatus={attachment.transcription_status}
+      action={load ? (
+        <MediaShareButton
+          name={shareName}
+          mediaType={attachment.media_type}
+          noun="Recording"
+          load={load}
+        />
+      ) : null}
+    >
+      <RecordingPlayer
+        duration={attachment.duration}
+        peaks={attachment.peaks}
+        resolveSrc={canLoad
+          ? (signal) => stored.resolveRecording(attachment, signal)
+          : inline ? () => Promise.resolve(inline) : undefined}
+      />
+    </MediaRecording>
   );
 }
 
@@ -5416,52 +5369,55 @@ function UserMessageParts({ parts }: { parts: UserMessagePart[] }) {
   );
 }
 
-export const UserMessage = memo(function UserMessage({
-  children,
-  attachments,
-  requestKind = 'user',
-  council,
-  position,
-  createdAt,
-  client,
-  sid,
-  turnId,
+function UserAttachments({
+  attachments, client, sid, turnId,
 }: {
-  children: string;
-  attachments?: TranscriptAttachment[];
-  requestKind?: RequestKind;
-  council?: CouncilRequest;
-  position?: number;
-  createdAt?: number;
-  /** With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
+  attachments: TranscriptAttachment[];
   client?: GatewayClient;
   sid?: string;
   turnId?: string;
 }) {
-  const councilNote = requestKind === 'council' ? council?.note : undefined;
-  const councilContent = requestKind === 'council' ? councilRequestContent(council) : undefined;
-  const [councilOpen, setCouncilOpen] = useState(false);
-  const councilDetailsId = useId();
-  const parts = parseUserMessage(children);
-  const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
-  // Persisted user images re-render from DB-owned base64 (survives a restart even
-  // after the original clipboard/temp source file is gone). Tool artifacts render
-  // in the assistant trace, so only the `user` rail belongs in the user bubble.
-  const userAttachments = useMemo(
-    () => (attachments ?? []).filter((a) => (a.source ?? 'user') === 'user'),
-    [attachments],
+  const stored = useStoredBytes(attachments, client, sid, turnId);
+  const media = attachments.filter((att) =>
+    att.media_type.startsWith('audio/') || ((att.base64 || stored.canLoad(att)) && /^(image|video)\//.test(att.media_type)),
   );
-  const stored = useStoredBytes(userAttachments, client, sid, turnId);
-  const mediaAttachments = userAttachments.filter(
-    (a) => (!!a.base64 || stored.canLoad(a)) && /^(image|video|audio)\//.test(a.media_type),
+  const files = attachments.filter((att) => !/^(image|video|audio)\//.test(att.media_type));
+  return (
+    <>
+      <UserFileAttachments files={files} stored={stored} />
+      <UserMediaAttachments attachments={media} stored={stored} sid={sid} turnId={turnId} />
+    </>
   );
-  const files = userAttachments.filter((a) => !/^(image|video|audio)\//.test(a.media_type));
-  // An empty request still parses to ONE empty text part, so "is there a body?" is
-  // a question about the WORDS, never about the array's length. A message with
-  // nothing at all in it keeps its bubble, because that empty paper is all there
-  // is of it; a message whose whole content is the file it carries does not,
-  // because the attachment below already stands for it.
-  const hasBody = words || userAttachments.length === 0;
+}
+
+function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[]; stored: StoredBytes }) {
+  if (!files.length) return null;
+  return (
+    <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
+      <DocStack>
+        {files.map((attachment, index) => (
+          <UserFileAttachment
+            key={attachmentKey(attachment, index)}
+            attachment={attachment}
+            asset={stored.asset(attachment)}
+            onLoad={stored.canLoad(attachment) ? stored.load : undefined}
+            isLoadFailed={stored.state(attachment) === 'failed'}
+          />
+        ))}
+      </DocStack>
+    </div>
+  );
+}
+
+function UserMediaAttachments({
+  attachments: mediaAttachments, stored, sid, turnId,
+}: {
+  attachments: TranscriptAttachment[];
+  stored: StoredBytes;
+  sid?: string;
+  turnId?: string;
+}) {
+  if (!mediaAttachments.length) return null;
   // The very rule the assistant rail follows (`mediaGroupLayout`): ONE picture
   // is a plate with its own caption, several are a gallery. A clip always keeps
   // the plate, since the platform's controls do not fit a gallery tile, and a
@@ -5484,7 +5440,6 @@ export const UserMessage = memo(function UserMessage({
     const src = stored.asset(att)?.url ?? (hasAttachmentBytes(att) ? attachmentSrc(att) : null);
     return src ? (
       <ExpandableImage
-        key={att.id ?? `pic-${index}`}
         src={src}
         overlayId={att.id && sid && turnId ? `${sid}/${turnId}/${att.id}` : undefined}
         alt={att.filename ?? 'attachment'}
@@ -5493,164 +5448,211 @@ export const UserMessage = memo(function UserMessage({
         className={fill ? mediaTileContentClass : mediaContentClass}
       />
     ) : (
-      <StoredBytesCue key={att.id ?? `pic-${index}`} attachment={att} noun="picture" stored={stored} />
+      <StoredBytesCue attachment={att} noun="picture" stored={stored} />
     );
   };
+  return (
+    <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
+      {/* The clip the user sent replays from the SAME DB-owned bytes as a
+          picture, so it survives a restart after the source file is gone. */}
+      {/* A recording the user sent replays from those same bytes — it just
+          has no picture, so it stands as a row rather than on a plate. */}
+      {recordings.map((att, index) => (
+        <UserRecording key={recordingKey(att, index)} attachment={att} stored={stored} />
+      ))}
+      {clips.map((att, index) => {
+        const asset = stored.asset(att);
+        const src = asset?.url ?? (hasAttachmentBytes(att) ? attachmentSrc(att) : null);
+        return (
+          <MediaPlate
+            key={att.id ?? attachmentKey(att, index)}
+            name={att.filename}
+            meta={mediaMeta(att)}
+            action={
+              src ? (
+                <MediaShareButton
+                  name={att.filename || 'video'}
+                  mediaType={att.media_type}
+                  noun="Video"
+                  load={async () => asset?.blob ?? (await fetchArtifact(src)).blob()}
+                />
+              ) : null
+            }
+          >
+            {src ? (
+              <ClipVideo src={src} controls className={mediaContentClass} />
+            ) : (
+              <StoredBytesCue attachment={att} noun="video" stored={stored} />
+            )}
+          </MediaPlate>
+        );
+      })}
+      {layout === 'grid' ? (
+        <MediaGrid summary={mediaSummary(pictures)}>
+          {pictures.map((att, index) => (
+            <MediaTile key={att.id ?? attachmentKey(att, index)}>{picture(att, index, true)}</MediaTile>
+          ))}
+        </MediaGrid>
+      ) : (
+        pictures.map((att, index) => (
+          <MediaPlate
+            key={att.id ?? attachmentKey(att, index)}
+            name={att.filename}
+            meta={mediaMeta(att)}
+            size={att.base64 ? inlinePictureSize(att.base64) : stored.asset(att)?.pictureSize}
+          >
+            {picture(att, index, false)}
+          </MediaPlate>
+        ))
+      )}
+    </div>
+  );
+}
+
+function UserMessageHeading({
+  isCouncil, council, councilContent, councilOpen, councilDetailsId, onToggleCouncil, position, createdAt,
+}: {
+  isCouncil: boolean;
+  council?: CouncilRequest;
+  councilContent?: string;
+  councilOpen: boolean;
+  councilDetailsId: string;
+  onToggleCouncil: () => void;
+  position?: number;
+  createdAt?: number;
+}) {
+  const hasCouncilNote = isCouncil && council?.note !== undefined;
+  const hasCouncilEntries = !!council?.entries?.length;
+  return (
+    <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
+      <span>
+        {isCouncil ? 'Council' : 'You'}
+        {isCouncil &&
+          council &&
+          ` · Thread #${council.thread_id}`}
+      </span>
+      <div className="flex items-center gap-2">
+        {hasCouncilNote && hasCouncilEntries && (
+          <Disclosure
+            isOpen={councilOpen}
+            aria-controls={councilDetailsId}
+            onClick={onToggleCouncil}
+          >
+            {councilOpen ? 'Hide Council messages' : 'Show Council messages'}
+          </Disclosure>
+        )}
+        {councilContent !== undefined && (hasCouncilNote || hasCouncilEntries) && (
+          <CopyChip value={councilContent} label="Copy Council message" />
+        )}
+        <TurnStamp position={position} createdAt={createdAt} />
+      </div>
+    </div>
+  );
+}
+
+function UserCouncilMessageBody({
+  council, content, detailsId, isOpen,
+}: {
+  council?: CouncilRequest;
+  content: string;
+  detailsId: string;
+  isOpen: boolean;
+}) {
+  if (council?.note === undefined) return <CouncilRequestBody>{content}</CouncilRequestBody>;
+  return (
+    <>
+      <div className="truncate">{council.note}</div>
+      {council.entries?.length ? (
+        <Fold id={detailsId} isOpen={isOpen}>
+          {() => council.entries?.map((entry) => (
+            <div key={entry.entry_id} className="mt-2">
+              {entry.note !== undefined && <div className="font-bold">{entry.note}</div>}
+              <CouncilRequestBody>{entry.content}</CouncilRequestBody>
+            </div>
+          ))}
+        </Fold>
+      ) : null}
+    </>
+  );
+}
+
+export const UserMessage = memo(function UserMessage({
+  children,
+  attachments,
+  requestKind = 'user',
+  council,
+  position,
+  createdAt,
+  client,
+  sid,
+  turnId,
+}: {
+  children: string;
+  attachments?: TranscriptAttachment[];
+  requestKind?: RequestKind;
+  council?: CouncilRequest;
+  position?: number;
+  createdAt?: number;
+  /** With `sid` and `turnId`: reads the bytes that a transcript row left in the store. */
+  client?: GatewayClient;
+  sid?: string;
+  turnId?: string;
+}) {
+  const isCouncil = requestKind === 'council';
+  const councilContent = isCouncil ? councilRequestContent(council) : undefined;
+  const [councilOpen, setCouncilOpen] = useState(false);
+  const councilDetailsId = useId();
+  const parts = parseUserMessage(children);
+  const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
+  // Persisted user images re-render from DB-owned base64 (survives a restart even
+  // after the original clipboard/temp source file is gone). Tool artifacts render
+  // in the assistant trace, so only the `user` rail belongs in the user bubble.
+  const userAttachments = useMemo(
+    () => (attachments ?? []).filter((a) => (a.source ?? 'user') === 'user'),
+    [attachments],
+  );
+  // An empty request still parses to ONE empty text part, so "is there a body?" is
+  // a question about the WORDS, never about the array's length. A message with
+  // nothing at all in it keeps its bubble, because that empty paper is all there
+  // is of it; a message whose whole content is the file it carries does not,
+  // because the attachment below already stands for it.
+  const hasBody = words || userAttachments.length === 0;
   // The bubble uses the same prose rule as answers. Its raw text can contain
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
     <article className="mt-4 w-full" data-transcript-message>
-      <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-        <span>
-          {requestKind === 'council' ? 'Council' : 'You'}
-          {requestKind === 'council' &&
-            council &&
-            ` · Thread #${council.thread_id}`}
-        </span>
-        <div className="flex items-center gap-2">
-          {councilNote !== undefined && !!council?.entries?.length && (
-            <Disclosure
-              isOpen={councilOpen}
-              aria-controls={councilDetailsId}
-              onClick={() => setCouncilOpen((open) => !open)}
-            >
-              {councilOpen ? 'Hide Council messages' : 'Show Council messages'}
-            </Disclosure>
-          )}
-          {councilContent !== undefined && (councilNote !== undefined || !!council?.entries?.length) && (
-            <CopyChip value={councilContent} label="Copy Council message" />
-          )}
-          <TurnStamp position={position} createdAt={createdAt} />
-        </div>
-      </div>
+      <UserMessageHeading
+        isCouncil={isCouncil}
+        council={council}
+        councilContent={councilContent}
+        councilOpen={councilOpen}
+        councilDetailsId={councilDetailsId}
+        onToggleCouncil={() => setCouncilOpen((open) => !open)}
+        position={position}
+        createdAt={createdAt}
+      />
       {/* A message that is ONLY an attachment has no body, and the bubble painted
           for it anyway was a bare strip of paper with the role's rail down its
           side — a blank quotation standing over the file the human actually sent.
           The rail carries on down the attachment blocks below. */}
-      {requestKind === 'council' || hasBody ? (
+      {isCouncil || hasBody ? (
         <div
           className={`${RAIL_SPINE} block whitespace-pre-wrap break-words border-l border-you-role bg-code px-3 py-2 text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         >
-          {councilNote !== undefined ? (
-            <>
-              <div className="truncate">{councilNote}</div>
-              {!!council?.entries?.length && (
-                <Fold id={councilDetailsId} isOpen={councilOpen}>
-                  {() => council.entries?.map((entry) => (
-                    <div key={entry.entry_id} className="mt-2">
-                      {entry.note !== undefined && <div className="font-bold">{entry.note}</div>}
-                      <CouncilRequestBody>{entry.content}</CouncilRequestBody>
-                    </div>
-                  ))}
-                </Fold>
-              )}
-            </>
-          ) : requestKind === 'council' ? (
-            <CouncilRequestBody>{councilContent ?? children}</CouncilRequestBody>
+          {isCouncil ? (
+            <UserCouncilMessageBody
+              council={council}
+              content={councilContent ?? children}
+              detailsId={councilDetailsId}
+              isOpen={councilOpen}
+            />
           ) : (
             <UserMessageParts parts={parts} />
           )}
         </div>
       ) : null}
-      {files.length > 0 && (
-        <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
-          <DocStack>
-            {files.map((attachment, index) => (
-              <UserFileAttachment
-                key={attachmentKey(attachment, index)}
-                attachment={attachment}
-                asset={stored.asset(attachment)}
-                onLoad={stored.canLoad(attachment) ? stored.load : undefined}
-                isLoadFailed={stored.state(attachment) === 'failed'}
-              />
-            ))}
-          </DocStack>
-        </div>
-      )}
-      {mediaAttachments.length > 0 && (
-        <div className={`mt-2.5 min-w-0 ${RAIL_SPINE_PAPER}`}>
-          {/* The clip the user sent replays from the SAME DB-owned bytes as a
-              picture, so it survives a restart after the source file is gone. */}
-          {/* A recording the user sent replays from those same bytes — it just
-              has no picture, so it stands as a row rather than on a plate. */}
-          {recordings.map((att, index) => {
-            const asset = stored.asset(att);
-            const src = asset?.url ?? (hasAttachmentBytes(att) ? attachmentSrc(att) : null);
-            return (
-              <MediaRecording
-                key={attachmentKey(att, index)}
-                name={att.filename}
-                meta={mediaMeta(att)}
-                transcription={att.transcription}
-                transcriptionSegments={att.transcription_segments}
-                transcriptionStatus={att.transcription_status}
-                action={
-                  src ? (
-                    <MediaShareButton
-                      name={att.filename || 'recording'}
-                      mediaType={att.media_type}
-                      noun="Recording"
-                      load={async () => asset?.blob ?? (await fetchArtifact(src)).blob()}
-                    />
-                  ) : null
-                }
-              >
-                {src ? (
-                  <RecordingPlayer src={src} />
-                ) : (
-                  <StoredBytesCue attachment={att} noun="recording" stored={stored} />
-                )}
-              </MediaRecording>
-            );
-          })}
-          {clips.map((att, index) => {
-            const asset = stored.asset(att);
-            const src = asset?.url ?? (hasAttachmentBytes(att) ? attachmentSrc(att) : null);
-            return (
-              <MediaPlate
-                key={att.id ?? `clip-${index}`}
-                name={att.filename}
-                meta={mediaMeta(att)}
-                action={
-                  src ? (
-                    <MediaShareButton
-                      name={att.filename || 'video'}
-                      mediaType={att.media_type}
-                      noun="Video"
-                      load={async () => asset?.blob ?? (await fetchArtifact(src)).blob()}
-                    />
-                  ) : null
-                }
-              >
-                {src ? (
-                  <ClipVideo src={src} controls className={mediaContentClass} />
-                ) : (
-                  <StoredBytesCue attachment={att} noun="video" stored={stored} />
-                )}
-              </MediaPlate>
-            );
-          })}
-          {layout === 'grid' ? (
-            <MediaGrid summary={mediaSummary(pictures)}>
-              {pictures.map((att, index) => (
-                <MediaTile key={att.id ?? `tile-${index}`}>{picture(att, index, true)}</MediaTile>
-              ))}
-            </MediaGrid>
-          ) : (
-            pictures.map((att, index) => (
-              <MediaPlate
-                key={att.id ?? `plate-${index}`}
-                name={att.filename}
-                meta={mediaMeta(att)}
-                size={att.base64 ? inlinePictureSize(att.base64) : stored.asset(att)?.pictureSize}
-              >
-                {picture(att, index, false)}
-              </MediaPlate>
-            ))
-          )}
-        </div>
-      )}
+      <UserAttachments attachments={userAttachments} client={client} sid={sid} turnId={turnId} />
     </article>
   );
 });

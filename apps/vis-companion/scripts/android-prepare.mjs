@@ -795,7 +795,7 @@ if (!existsSync(mainActivityPath) || readFileSync(mainActivityPath, 'utf8') !== 
  * client reads the stream from the gateway and hands its bytes to the WebView. It copies
  * the Range header and the status, so the player can seek. It never buffers the file.
  *
- * The proxy reads only a gateway file stream with a ticket. Any other source gets 400,
+ * The proxy reads only a gateway file or turn attachment stream with a ticket. Any other source gets 400,
  * so a page in the WebView cannot use the proxy to read other hosts.
  */
 const mediaProxyClientPath = join(javaPackageDir, 'MediaProxyClient.java');
@@ -821,7 +821,7 @@ import java.util.regex.Pattern;
 public class MediaProxyClient extends BridgeWebViewClient {
 
     private static final String PROXY_PATH = "/_vis/media";
-    private static final Pattern STREAM_PATH = Pattern.compile("^/v1/sessions/[^/]+/fs/file/content$");
+    private static final Pattern STREAM_PATH = Pattern.compile("^/v1/sessions/[^/]+/(?:fs/file/content|turns/[^/]+/attachments/[^/]+)$");
     private static final String[] COPIED_HEADERS = {
         "Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control"
     };
@@ -860,7 +860,7 @@ public class MediaProxyClient extends BridgeWebViewClient {
             && PROXY_PATH.equals(url.getPath());
     }
 
-    /** An http(s) URL of GET /v1/sessions/:sid/fs/file/content with a ticket. */
+    /** An http(s) URL for a file preview or turn attachment with a ticket. */
     static boolean isGatewayStream(Uri src) {
         if (src == null || src.getHost() == null || src.getHost().isEmpty()) {
             return false;

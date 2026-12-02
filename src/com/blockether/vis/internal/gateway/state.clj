@@ -2411,7 +2411,8 @@
     (map-indexed
       (fn [idx
            {:keys [id tool-call-id kind media-type filename size audience version transcription
-                   transcription-segments transcription-status view-id owner storage-uri]}]
+                   transcription-segments transcription-status view-id owner storage-uri duration
+                   peaks]}]
         (cond-> {:index idx
                  :iteration_id (str iteration-id)
                  :tool_call_id tool-call-id
@@ -2461,7 +2462,15 @@
           ;; sentence is sounding to highlight it, and where to seek when the
           ;; reader taps one.
           (seq transcription-segments)
-          (assoc :transcription_segments (wire/->wire (vec transcription-segments))))))
+          (assoc :transcription_segments (wire/->wire (vec transcription-segments)))
+
+          ;; The length and loudness bars of a stored recording, so a client draws its
+          ;; player before it reads one byte of the audio.
+          (some? duration)
+          (assoc :duration duration)
+
+          (seq peaks)
+          (assoc :peaks (vec peaks)))))
     rows))
 
 (defn- live-attachment-descriptors

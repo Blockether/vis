@@ -64,10 +64,18 @@
         (str/starts-with? (str media-type) "audio/") attachments/max-audio-bytes
         :else attachments/max-upload-image-bytes))
 
+(defn- upload-kind
+  "The stored kind of an upload: a picture, a document that the viewer shows, or a file."
+  [media-type]
+  (cond (str/starts-with? (str media-type) "image/") "image"
+        (attachments/viewer-document-media-type? media-type) "doc"
+        :else "file"))
+
 (defn- upload->attachment
   [{:keys [filename media-type bytes]}]
   {:filename filename
    :media-type media-type
+   :kind (upload-kind media-type)
    :size (alength ^bytes bytes)
    :base64 (.encodeToString (Base64/getEncoder) ^bytes bytes)})
 
@@ -85,13 +93,9 @@
                                          {:status 404 :code :attachment_upload_not_found})))
                        upload))
                    ids)]
-    (map (fn [{:keys [media-type] :as upload}]
+    (map (fn [upload]
            (let [attachment (upload->attachment upload)]
-             (assoc attachment
-                    :kind (cond (str/starts-with? media-type "image/") "image"
-                                (attachments/viewer-document-media-type? media-type) "doc"
-                                :else "file")
-                    :audience (attachments/attachment-audience attachment))))
+             (assoc attachment :audience (attachments/attachment-audience attachment))))
          rows)))
 
 (defn- refresh-upload-transcription
@@ -526,20 +530,21 @@
             (http/error-response 401 :invalid-ticket "missing or invalid content ticket"))))))
 
 (defn- stored-bytes-response
-  "The 200 answer with the stored bytes `bs` of attachment `att`. The bytes of an
-   attachment id never change, so the answer is `immutable`-cacheable."
-  [att ^bytes bs]
-  {:status 200
-   :headers {"Content-Type" (or (not-empty (str (:media-type att))) "application/octet-stream")
-             "Content-Length" (str (alength bs))
-             "Cache-Control" "private, max-age=31536000, immutable"
-             ;; The web app shares this origin (`vis-agent web`) and keeps
-             ;; its saved gateway tokens there. An agent-made HTML or SVG
-             ;; file opened straight from this URL must not run script as
-             ;; that origin.
-             "Content-Security-Policy" "sandbox"
-             "X-Content-Type-Options" "nosniff"}
-   :body (java.io.ByteArrayInputStream. bs)})
+  "The answer with the stored bytes `bs` of attachment `att`, with `Range` support so
+   that a player can start a long recording at once. The bytes of an attachment id
+   never change, so the answer is `immutable`-cacheable."
+  [request att ^bytes bs]
+  (fs-api/bytes-content-response
+    request
+    bs
+    {"Content-Type" (or (not-empty (str (:media-type att))) "application/octet-stream")
+     "Cache-Control" "private, max-age=31536000, immutable"
+     ;; The web app shares this origin (`vis-agent web`) and keeps
+     ;; its saved gateway tokens there. An agent-made HTML or SVG
+     ;; file opened straight from this URL must not run script as
+     ;; that origin.
+     "Content-Security-Policy" "sandbox"
+     "X-Content-Type-Options" "nosniff"}))
 
 (defn- attachment-bytes-handler
   "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx — the raw bytes of ONE
@@ -570,7 +575,7 @@
                                           state/attachment-bytes))]
 
                   (cond reference (reference-response request sid att reference)
-                        bs (stored-bytes-response att bs)
+                        bs (stored-bytes-response request att bs)
                         :else (http/error-response 404
                                                    :attachment-not-found "unknown attachment"
                                                    :iteration_id (str (path-iid request))
@@ -713,24 +718,61 @@
 
 (defn- turn-attachment-bytes-handler
   "GET /v1/sessions/:sid/turns/:tid/attachments/:aid — the raw bytes of ONE
-   attachment that a user sent with turn `:tid`, with its own Content-Type. The
-   JSON route sends the bytes as base64, a third larger, and reads the payload of
-   each attachment of the turn. This route reads only the payload of `:aid`."
+   attachment that a user sent with turn `:tid`, with its own Content-Type and
+   `Range` support. The JSON route sends the bytes as base64, a third larger, and
+   reads the payload of each attachment of the turn. This route reads only the
+   payload of `:aid`. The signed `content_url` of the link route opens it without
+   the bearer token, so a media element can stream it."
+  [request]
+  (let [sid (http/path-sid request)
+        tid (path-tid request)
+        aid (get-in request [:path-params :aid])]
+
+    ;; The ticket goes first: without one, a caller cannot tell a session that exists.
+    (or (when (fs-api/content-ticket-request? request)
+          (fs-api/ticket-refusal request
+                                 (when (and sid tid (string? aid))
+                                   #(fs-api/turn-attachment-ticket (str sid) (str tid) aid %))
+                                 "ask the attachment link route again"))
+        (if sid
+          (let [att (some-> (state/turn-attachment sid tid aid)
+                            wire/->engine)
+                reference (attachment-storage/reference-path (:storage-uri att))
+                ^bytes bs (when (and att (not reference)) (state/attachment-bytes att))]
+
+            (cond reference (reference-response request sid att reference)
+                  bs (stored-bytes-response request att bs)
+                  :else (http/error-response 404
+                                             :attachment-not-found "unknown attachment"
+                                             :turn_id (str tid)
+                                             :attachment_id (str aid))))
+          (http/session-404 (get-in request [:path-params :sid]))))))
+
+(defn- turn-attachment-link-handler
+  "GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link — a signed address of the
+   bytes of one attachment that a person sent with turn `:tid`. A media element
+   cannot send the bearer token, so it streams a recording from this address only
+   when the person plays it. The ticket names this session, turn and attachment
+   only, and expires like the media address of the file preview."
   [request]
   (if-let [sid (http/path-sid request)]
     (let [tid (path-tid request)
-          aid (get-in request [:path-params :aid])
-          att (some-> (state/turn-attachment sid tid aid)
-                      wire/->engine)
-          reference (attachment-storage/reference-path (:storage-uri att))
-          ^bytes bs (when (and att (not reference)) (state/attachment-bytes att))]
+          aid (get-in request [:path-params :aid])]
 
-      (cond reference (reference-response request sid att reference)
-            bs (stored-bytes-response att bs)
-            :else (http/error-response 404
-                                       :attachment-not-found "unknown attachment"
-                                       :turn_id (str tid)
-                                       :attachment_id (str aid))))
+      (if-not (and tid (state/turn-attachment sid tid aid))
+        (http/error-response 404
+                             :attachment-not-found "unknown attachment"
+                             :turn_id (str tid)
+                             :attachment_id (str aid))
+        (let [expires (fs-api/ticket-expiry)]
+          (http/json-response
+            {:content-url (str "/v1/sessions/" sid
+                               "/turns/" tid
+                               "/attachments/" aid
+                               "?expires=" expires
+                               "&ticket="
+                               (fs-api/turn-attachment-ticket (str sid) (str tid) aid expires))
+             :expires-at expires}))))
     (http/session-404 (get-in request [:path-params :sid]))))
 
 (def handlers
@@ -749,6 +791,7 @@
    [:get "/v1/sessions/:sid/turns/:tid/trace"] turn-trace-handler
    [:get "/v1/sessions/:sid/turns/:tid/attachments"] turn-attachments-handler
    [:get "/v1/sessions/:sid/turns/:tid/attachments/:aid"] turn-attachment-bytes-handler
+   [:get "/v1/sessions/:sid/turns/:tid/attachments/:aid/link"] turn-attachment-link-handler
    [:post "/v1/sessions/:sid/turns/:tid/cancel"] cancel-turn-handler
    [:post "/v1/sessions/:sid/cancel-current"] cancel-current-turn-handler
    [:post "/v1/sessions/:sid/drain-queue"] drain-idle-handler

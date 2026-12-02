@@ -181,18 +181,65 @@ it('loads a picture whose bytes its transcript row left in the store', async () 
   expect(revoke.mock.calls).toEqual([['blob:attachment-1'], ['blob:attachment-2']]);
 });
 
-it('loads a large recording only when the reader asks for it', async () => {
+it('shows a recording’s duration and waveform and only streams on Play', async () => {
+  const url = 'http://gateway.test/v1/sessions/s1/turns/t1/attachments/a2?expires=123&ticket=abc';
+  let allowLink!: (url: string) => void;
+  const turnAttachmentStreamUrl = vi.fn(() => new Promise<string>((resolve) => { allowLink = resolve; }));
+  const fetchAttachmentBlob = vi.fn();
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  try {
+    const view = render(
+      <UserMessage
+        attachments={[
+          { id: 'a2', filename: 'talk.wav', media_type: 'audio/mp4', size: 2_000_000, duration: 2745.41, peaks: [20, 100, 40] },
+        ]}
+        client={{ turnAttachmentStreamUrl, fetchAttachmentBlob } as unknown as GatewayClient}
+        sid="s1"
+        turnId="t1"
+      >
+        {''}
+      </UserMessage>,
+    );
+    const audio = view.container.querySelector('audio')!;
+    const waveform = view.getByRole('slider', { name: 'Seek' });
+    expect(view.getByText('talk.wav')).toBeVisible();
+    expect(view.getByRole('button', { name: 'Save talk.m4a' })).toBeVisible();
+    expect(view.getByText('0:00 / 45:45')).toBeVisible();
+    expect(view.getByText(/M4A · .+ · 45:45/)).toBeVisible();
+    expect(Array.from(waveform.querySelectorAll('rect'), (bar) => bar.getAttribute('height'))).toEqual(['8', '40', '16']);
+    expect(audio).not.toHaveAttribute('src');
+    expect(audio).toHaveAttribute('preload', 'none');
+    expect(turnAttachmentStreamUrl).not.toHaveBeenCalled();
+    expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+    vi.spyOn(waveform, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, 100, 20));
+    fireEvent(waveform, new MouseEvent('pointerdown', { bubbles: true, clientX: 60 }));
+    expect(view.getByText('22:52 / 45:45')).toBeVisible();
+    expect(waveform.querySelectorAll('.fill-accent-ink')).toHaveLength(2);
+    expect(turnAttachmentStreamUrl).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole('button', { name: 'Play' }));
+    expect(view.getByRole('button', { name: 'Loading recording' })).toBeDisabled();
+    expect(turnAttachmentStreamUrl).toHaveBeenCalledWith('s1', 't1', 'a2', expect.any(AbortSignal));
+    await act(async () => allowLink(url));
+    expect(audio).toHaveAttribute('src', url);
+    expect(audio.currentTime).toBeCloseTo(1372.705);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+  } finally {
+    play.mockRestore();
+  }
+});
+
+it('falls back to a Blob on Play and reuses it when sharing on an older gateway', async () => {
   stubObjectUrls();
   const blob = new Blob(['recording'], { type: 'audio/mp4' });
-  const { client, fetchAttachmentBlob } = storeOf({ a2: blob });
+  const { fetchAttachmentBlob } = storeOf({ a2: blob });
+  const turnAttachmentStreamUrl = vi.fn().mockResolvedValue(null);
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   const view = render(
     <UserMessage
-      attachments={[
-        { id: 'a2', filename: 'talk.m4a', media_type: 'audio/mp4', size: 33_208_749, transcription: 'the words' },
-      ]}
-      client={client}
+      attachments={[{ id: 'a2', filename: 'talk.m4a', media_type: 'audio/mp4', size: 33_208_749 }]}
+      client={{ turnAttachmentStreamUrl, fetchAttachmentBlob } as unknown as GatewayClient}
       sid="s1"
       turnId="t1"
     >
@@ -200,9 +247,9 @@ it('loads a large recording only when the reader asks for it', async () => {
     </UserMessage>,
   );
 
-  expect(view.getByText('talk.m4a')).toBeVisible();
+  expect(view.getByRole('slider', { name: 'Seek' }).querySelectorAll('rect')).toHaveLength(64);
   expect(fetchAttachmentBlob).not.toHaveBeenCalled();
-  fireEvent.click(view.getByRole('button', { name: 'Load recording' }));
+  fireEvent.click(view.getByRole('button', { name: 'Play' }));
   await waitFor(() => expect(view.container.querySelector('audio')).toHaveAttribute('src', 'blob:attachment-1'));
   expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1);
   fireEvent.click(view.getByRole('button', { name: 'Save talk.m4a' }));
@@ -210,18 +257,18 @@ it('loads a large recording only when the reader asks for it', async () => {
     dialogTitle: 'Share recording',
     noun: 'Recording',
   }));
+  expect(fetchAttachmentBlob).toHaveBeenCalledTimes(1);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it('keeps the control of a recording whose load failed', async () => {
-  stubObjectUrls();
-  const fetchAttachmentBlob = vi.fn()
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValue(new Blob(['recording'], { type: 'audio/mp4' }));
+it('retries a failed link request without falling back to a Blob', async () => {
+  const url = 'http://gateway.test/recording';
+  const turnAttachmentStreamUrl = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(url);
+  const fetchAttachmentBlob = vi.fn();
   const view = render(
     <UserMessage
       attachments={[{ id: 'a2', filename: 'talk.m4a', media_type: 'audio/mp4', size: 33_208_749 }]}
-      client={{ fetchAttachmentBlob } as unknown as GatewayClient}
+      client={{ turnAttachmentStreamUrl, fetchAttachmentBlob } as unknown as GatewayClient}
       sid="s1"
       turnId="t1"
     >
@@ -229,11 +276,12 @@ it('keeps the control of a recording whose load failed', async () => {
     </UserMessage>,
   );
 
-  fireEvent.click(view.getByRole('button', { name: 'Load recording' }));
-  fireEvent.click(await view.findByRole('button', { name: 'Could not load the recording. Try again' }));
-  await waitFor(() => expect(view.container.querySelector('audio')).not.toBeNull());
+  fireEvent.click(view.getByRole('button', { name: 'Play' }));
+  fireEvent.click(await view.findByRole('button', { name: 'Retry playback' }));
+  await waitFor(() => expect(view.container.querySelector('audio')).toHaveAttribute('src', url));
+  expect(turnAttachmentStreamUrl).toHaveBeenCalledTimes(2);
+  expect(fetchAttachmentBlob).not.toHaveBeenCalled();
 });
-
 
 it('aborts an outstanding download and ignores its result after unmount', async () => {
   const { create } = stubObjectUrls();

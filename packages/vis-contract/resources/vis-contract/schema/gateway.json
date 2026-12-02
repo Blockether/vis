@@ -6349,7 +6349,12 @@
               "headers": [
                 "Content-Range"
               ],
-              "description": "The requested range is outside the referenced file."
+              "description": "The requested range is outside the attachment."
+            },
+            "401": {
+              "transport": "json",
+              "schema": "error_response",
+              "description": "The content ticket is missing, invalid, or expired. Get a new signed link."
             }
           },
           "parameters": [
@@ -6359,7 +6364,7 @@
               "schema": {
                 "type": "string"
               },
-              "description": "An optional byte range for a file-reference attachment."
+              "description": "An optional single byte range of the attachment."
             },
             {
               "name": "download",
@@ -6372,15 +6377,48 @@
                 ]
               },
               "description": "Set to `1` to download a file reference. Otherwise display it inline when the browser can."
+            },
+            {
+              "name": "expires",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The Unix time in milliseconds at which the signed link expires."
             }
           ],
           "tag": "observation",
+          "auth": "content_ticket",
+          "security": "gateway_or_content_ticket",
           "summary": "Download a turn attachment",
-          "description": "Read the raw bytes of one attachment with its media type. A file reference also accepts a byte range. An inline attachment returns the full body.",
+          "description": "Read the raw bytes of one attachment with its media type. The route accepts a single byte range, so a player can start a long recording before all bytes arrive. A link from the turn attachment link call authorizes the request without a bearer token. If the request has no content ticket, send the gateway protocol header.",
           "section": "Attachments"
         }
       },
       "path": "/v1/sessions/:sid/turns/:tid/attachments/:aid",
+      "path_parameters": {
+        "aid": "The id of the attachment that the person sent with the turn."
+      }
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "turn_attachment_link",
+          "tag": "observation",
+          "summary": "Get a signed link to a turn attachment",
+          "description": "Get a signed link to the bytes of one attachment that the person sent with the turn. A media element cannot send a bearer token, so it plays a recording from this link and reads only the byte ranges that it needs. The link expires after 12 hours.",
+          "section": "Attachments",
+          "statuses": {
+            "200": {
+              "description": "The signed content URL and its expiry time."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/turns/:tid/attachments/:aid/link",
       "path_parameters": {
         "aid": "The id of the attachment that the person sent with the turn."
       }
@@ -14089,6 +14127,27 @@
           "type": "string",
           "pattern": "^/v1/sessions/[^/?#]+/iterations/[^/?#]+/attachments/[0-9]+\\?expires=[0-9]+&ticket=[A-Za-z0-9_-]+$",
           "description": "The address of GET /v1/sessions/:sid/iterations/:iid/attachments/:idx for this attachment, relative to the gateway origin. Its expires and ticket query parameters authorize the request without a bearer token. The ticket names this session, this iteration and this index only. The route streams the file from disk and answers Range requests. Its Content-Disposition is inline. Add download=1 to the query to get attachment, so that a browser saves the file under its name. A wrong ticket gets 401 invalid-ticket, and a ticket after expires_at gets 401 ticket-expired."
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Epoch milliseconds after which the ticket in content_url is refused. Ask the link route again for a new address."
+        }
+      }
+    },
+    "turn_attachment_link": {
+      "type": "object",
+      "description": "The answer of GET /v1/sessions/:sid/turns/:tid/attachments/:aid/link. A media element cannot send the gateway token, so it opens content_url. The route answers 404 attachment-not-found for an unknown attachment.",
+      "additionalProperties": false,
+      "required": [
+        "content_url",
+        "expires_at"
+      ],
+      "properties": {
+        "content_url": {
+          "type": "string",
+          "pattern": "^/v1/sessions/[^/?#]+/turns/[^/?#]+/attachments/[^/?#]+\\?expires=[0-9]+&ticket=[A-Za-z0-9_-]+$",
+          "description": "The address of GET /v1/sessions/:sid/turns/:tid/attachments/:aid for this attachment, relative to the gateway origin. Its expires and ticket query parameters authorize the request without a bearer token. The ticket names this session, this turn and this attachment only. The route answers Range requests. A wrong ticket gets 401 invalid-ticket, and a ticket after expires_at gets 401 ticket-expired."
         },
         "expires_at": {
           "type": "integer",

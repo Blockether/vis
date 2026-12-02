@@ -2,6 +2,7 @@
   "What the database keeps after the attachment compactor: the step stores a payload
    as it arrived, and the background pass keeps the same payload in fewer bytes."
   (:require [com.blockether.imaging :as imaging]
+            [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
             [com.blockether.vis.internal.attachment.compactor :as compactor]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
             [com.blockether.vis.internal.attachment.storage :as as]
@@ -438,3 +439,48 @@
             (rows s)]
 
         (expect (Arrays/equals other ^bytes (:bytes after))))))
+
+(defdescribe
+  recording-compaction-test
+  (it "stores the smaller recording and keeps its duration and loudness bars"
+      (let [s (h/store)
+            memo (ascii (apply str (repeat 4096 "memo")))
+            small (ascii "small")
+            _ (stored-turn! s [["audio/x-m4a" memo]])
+            id (:id (first (rows s)))]
+        (with-redefs [audio-compact/prepare (fn [^bytes data]
+                                              (expect (Arrays/equals memo data))
+                                              {:duration 1.5
+                                               :peaks [0 100]
+                                               :bytes small
+                                               :media-type "audio/mp4"})]
+          (compactor/drain! s))
+        (expect (Arrays/equals small (read-back s id)))
+        (expect (= ["audio/mp4" 1.5 [0 100]]
+                   ((juxt :media-type :duration :peaks) (persistance/db-read-attachment s id))))))
+  (it "keeps the bytes and the type of a recording that is small already"
+      (let [s (h/store)
+            memo (ascii (apply str (repeat 4096 "memo")))
+            _ (stored-turn! s [["audio/mpeg" memo]])
+            id (:id (first (rows s)))]
+        (with-redefs [audio-compact/prepare (constantly {:duration 2.0 :peaks [5]})]
+          (compactor/drain! s))
+        (expect (Arrays/equals memo (read-back s id)))
+        (expect (= ["audio/mpeg" 2.0 [5]]
+                   ((juxt :media-type :duration :peaks) (persistance/db-read-attachment s id))))))
+  (it "lets a recording that an older compactor kept wait for one more pass"
+      (let [s (h/store)
+            memo (ascii (apply str (repeat 4096 "memo")))
+            _ (stored-turn! s [["audio/mp4" memo] ["text/html" page]])]
+        (h/raw-query s {:update :session_attachment :set {:compaction_pending 0}})
+        (h/raw-query s
+                     {:raw (str "PRAGMA user_version = "
+                                (.indexOf ^java.util.List @#'sqlite-core/store-rewrites
+                                          @#'sqlite-core/queue-unmeasured-recordings!))})
+        (#'sqlite-core/rewrite-older-store! (:datasource s))
+        (expect (= {"audio/mp4" 1 "text/html" 0}
+                   (into {}
+                         (map (juxt :media_type :compaction_pending))
+                         (h/raw-query s
+                                      {:select [:media_type :compaction_pending]
+                                       :from :session_attachment})))))))

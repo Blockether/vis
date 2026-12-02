@@ -1116,6 +1116,25 @@ CREATE INDEX idx_attachment_compaction_pending
   WHERE compaction_pending = 1;
 
 -- =============================================================================
+-- session_attachment_audio
+--
+-- What a player shows of a stored recording before it reads one byte of it:
+-- its length and the loudness bars of its waveform. The attachment compactor
+-- writes the row when it makes the recording small. A separate table, so that
+-- no older store builds `session_attachment` again to add two columns.
+-- =============================================================================
+CREATE TABLE session_attachment_audio (
+  attachment_id             TEXT PRIMARY KEY NOT NULL
+                            REFERENCES session_attachment(id) ON DELETE CASCADE,
+
+  -- The length of the recording in seconds.
+  duration                  REAL NOT NULL CHECK (duration >= 0),
+
+  -- A JSON array of loudness bars from 0 to 100, the loudest at 100.
+  peaks                     TEXT NOT NULL
+);
+
+-- =============================================================================
 -- transcript full-text search (FTS5)
 --
 -- Session search used to be four `LIKE '%q%'` predicates over the whole

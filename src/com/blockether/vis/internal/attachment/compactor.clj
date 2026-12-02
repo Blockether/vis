@@ -1,12 +1,14 @@
 (ns com.blockether.vis.internal.attachment.compactor
-  "The attachment compactor: janitor tasks that shrink stored payloads LOSSLESSLY.
+  "The attachment compactor: janitor tasks that shrink stored payloads.
 
    A step stores each payload as it arrived, with `compaction_pending` set, so that
    no step waits for an optimiser. A pass reads each waiting row and makes it
    smaller in two steps: [[image-convert/compact]] gives a PNG the same picture in
    fewer bytes, then [[codec/pack]] stores any payload as a zstd frame when that
    saves enough. Every read gives the same bytes back as before the pass, except
-   for a compacted PNG, which shows the same pixels and metadata.
+   for a compacted PNG, which shows the same pixels and metadata, and a recording.
+   [[audio-compact/prepare]] stores a recording again as 16 kHz mono AAC, which is
+   lossy by intent, and keeps its duration and waveform bars for the clients.
 
    The work runs on the janitor ([[janitor/submit!]]), so it never runs at the same
    time as a vacuum or a sweep of the same store. A pass stops after [[slice-ms]]
@@ -20,7 +22,9 @@
    [[watch!]] names a store to the janitor; [[wake!]] asks for a pass soon after a
    write. A pass also runs every [[poll-ms]], so a wake that came before the write
    committed loses nothing."
-  (:require [com.blockether.vis.internal.attachment.codec :as codec]
+  (:require [clojure.string :as str]
+            [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
+            [com.blockether.vis.internal.attachment.codec :as codec]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
             [com.blockether.vis.internal.janitor :as janitor]
             [com.blockether.vis.internal.perf :as perf]
@@ -62,6 +66,25 @@
                     :msg (str "Attachment " id " stays as it is: its compaction failed")})
          nil)))
 
+(defn- compact!
+  "Compact the taken row `id` with the stored bytes `data`. A recording first becomes
+   the smaller recording of [[audio-compact/prepare]], and its measures stay with it."
+  [db id media-type ^bytes data]
+  (let [audio (when (some-> media-type
+                            (str/starts-with? "audio/"))
+                (perf/timed :attachment/audio (audio-compact/prepare data)))
+        ^bytes payload (or (:bytes audio) data)
+        out (or (smaller id payload)
+                (when (:bytes audio) {:bytes payload :codec codec/raw :size (alength payload)}))]
+
+    (when out
+      (persistance/db-finish-attachment-compaction!
+        db
+        id
+        data
+        (cond-> out (:bytes audio) (assoc :media-type (:media-type audio)))))
+    (when audio (persistance/db-set-attachment-audio! db id (select-keys audio [:duration :peaks])))))
+
 (defn drain!
   "Compact the waiting rows of `db`, one at a time, until none waits or
    `budget-ms` has passed (nil: no limit). The time is checked before each row,
@@ -78,10 +101,9 @@
        ;; Each pass takes one row at least, so a pass always moves on.
        (if (and deadline (pos? n) (>= (util/now-ms) (long deadline)))
          {:rows n :more? true}
-         (if-let [{:keys [id bytes]} (persistance/db-claim-next-attachment-compaction! db)]
-           (do (when-let [out (some->> bytes
-                                       (smaller id))]
-                 (persistance/db-finish-attachment-compaction! db id bytes out))
+         (if-let [{:keys [id media-type bytes]}
+                  (persistance/db-claim-next-attachment-compaction! db)]
+           (do (when bytes (compact! db id media-type bytes))
                (recur (inc n)))
            {:rows n :more? false}))))))
 
