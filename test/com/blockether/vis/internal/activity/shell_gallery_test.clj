@@ -48,7 +48,11 @@
         (event/invocation ctx nil)
 
         common
-        {:operation :bash :presenter :bash :activity (presenter/for-tool :bash) :args [command]}
+        {:operation :bash
+         :presenter :bash
+         :activity (presenter/for-tool :bash)
+         :args [command]
+         :workspace-root (str home "/vis")}
 
         events
         (cond-> [(event/start-event ctx invocation common)]

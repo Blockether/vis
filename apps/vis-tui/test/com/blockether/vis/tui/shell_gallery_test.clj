@@ -46,7 +46,7 @@
                          "rows" rows})))
 
 (defn- rendered
-  [entries open?]
+  [entries expansions]
   (render/format-answer-with-thinking-data*
     ""
     [{:forms [{:code
@@ -61,7 +61,22 @@
     {:show-thinking false :show-iterations true}
     nil
     false
-    {:session-id "shell-gallery" :detail-expansions {:vis.channel-tui/expand-all-details? open?}}))
+    {:session-id "shell-gallery" :detail-expansions expansions}))
+
+(def ^:private all-open {:vis.channel-tui/expand-all-details? true})
+
+(defn- expansions
+  "The fold state of one picture. Closed means the turn, the Activity band and the Bash group
+   are open and each command row is closed: that is the list a person reads first."
+  [entries open?]
+  (if open?
+    all-open
+    (into {}
+          (comp (keep :node-id)
+                (filter #(re-find #"(?:digest|#band|#group)$" %))
+                (map (fn [node-id]
+                       [["shell-gallery" node-id] true])))
+          (:line-meta (rendered entries all-open)))))
 
 (defn- capture
   [open?]
@@ -69,7 +84,7 @@
         (entries)
 
         {:keys [lines line-meta]}
-        (rendered entries open?)
+        (rendered entries (expansions entries open?))
 
         rows
         (+ 2 (count lines))]
@@ -95,7 +110,7 @@
                    (.refresh ^TerminalScreen screen)))})))
 
 (defn write-gallery!
-  "Write the closed and the open Bash gallery as PNGs in OUT-DIR. Returns the paths."
+  "Write the Bash gallery with closed rows and with open rows as PNGs in OUT-DIR. Returns the paths."
   [out-dir]
   (mapv (fn [[open? file]]
           (let [captured (capture open?)]
@@ -121,4 +136,27 @@
                                  (get-in row [:presentation :headline])]]
 
                      (expect (str/includes? text (subs headline 0 (min 12 (count headline))))
+                             headline))))
+             ;; A real session showed a passed mark on a server that still ran after its call returned.
+             (it "marks a command as passed only when the engine gives that verdict"
+                 (let [text
+                       (cap/frame-text (capture false))]
+
+                   (doseq [row
+                           (:rows (projection (entries)))
+
+                           :let [headline
+                                 (get-in row [:presentation :headline])
+
+                                 verdict
+                                 (some-> (get-in row [:presentation :verdict]) name)
+
+                                 mark
+                                 (cond (= "running" (some-> (:state row) name)) "●"
+                                       (= "failed" verdict) "✗"
+                                       (= "passed" verdict) "✓"
+                                       :else "·")]]
+
+                     (expect (str/includes? text
+                                            (str mark " " (subs headline 0 (min 12 (count headline)))))
                              headline)))))

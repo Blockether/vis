@@ -2351,8 +2351,17 @@
               (rich/paint-segments! g at y room band-fg band-bg
                                     [{:text trail :fg t/dialog-hint}
                                      {:text headline :fg t/dialog-fg}])
-              (p/styled g [p/BOLD]
-                        (p/put-str! g at y (p/ellipsize (str (:operation-label meta)) room)))))
+              (if-let [{:keys [glyph tone label]} (:state-mark meta)]
+                ;; The mark wears the state; the command keeps the ink of its row.
+                (rich/paint-segments! g at y room band-fg band-bg
+                                      [{:text (str glyph " ") :fg (rich/tone-fg tone)}
+                                       {:text (str label)
+                                        :fg (if (contains? #{:error :running} (:status-tone meta))
+                                              tone-fg
+                                              t/result-highlight-fg)
+                                        :styles [p/BOLD]}])
+                (p/styled g [p/BOLD]
+                          (p/put-str! g at y (p/ellipsize (str (:operation-label meta)) room))))))
           ;; An Activity row IS a disclosure: pressing it opens that
           ;; invocation's bounded evidence through the one detail
           ;; expansion store, so bulk fold and `C-x t` reach it too.
@@ -6591,8 +6600,15 @@
                "idle")))
 
 (defn- activity-row-tone
+  "The state of a row; a settled row whose presenter says `failed`, as a command that exits 1, is an error."
   [row]
-  (case (activity-row-state row)
+  (case (let [state (activity-row-state row)
+              verdict (some-> (get-in row [:presentation :verdict]) name)]
+          (cond (not= :succeeded state) state
+                (= "failed" verdict) :failed
+                ;; A command without a verdict did not pass: it was stopped or still runs.
+                (and (= "bash" (:presenter row)) (nil? verdict)) :idle
+                :else state))
     :running
     :running
 
@@ -7750,7 +7766,8 @@
                                headline
                                (:headline presentation)]
 
-                           (if (str/blank? (str headline))
+                           ;; A command row names its own command and wears a state mark.
+                           (if (or (str/blank? (str headline)) (= "bash" (:presenter row)))
                              row
                              (assoc-in row
                                [:presentation :headline]
@@ -8049,8 +8066,16 @@
                                                                {:line outcome :outcome? true}
                                                                entry))))
 
+                                                       ;; A failed command shows its error under the command, so the reader gets
+                                                       ;; the whole line before the row opens.
+                                                       command-error
+                                                       (when (and (= "bash" (:presenter row))
+                                                                  (= :error (activity-row-tone row))
+                                                                  (:outcome? summary-entry))
+                                                         (not-empty (:line summary-entry)))
+
                                                        caption
-                                                       (when-not rich? (not-empty (:line summary-entry)))
+                                                       (when-not (or rich? command-error) (not-empty (:line summary-entry)))
 
                                                        ;; The tally counts the work, so a summary beside it says
                                                        ;; the same numbers a second time.
@@ -8118,13 +8143,25 @@
                                                                  (max 1
                                                                       (- (long width)
                                                                          (long col)
-                                                                         (count (activity-row-tail
-                                                                                  row))
+                                                                         (p/display-width
+                                                                           (str suffix))
                                                                          2))]
                                                              (ellipsize-cols
                                                                headline
                                                                (max 1 (quot (* available 3) 5))))
                                                            headline))
+
+                                                       ;; A command row wears a state mark, as on the web: its mark says how the
+                                                       ;; command ended, so the row needs no number and no exit code.
+                                                       state-mark
+                                                       (when (and (= "bash" (:presenter row)) (not name-parts))
+                                                         (let [tone (activity-row-tone row)]
+                                                           {:glyph (if (= :running tone) "●" (get rich/tone-glyph tone "·"))
+                                                            :tone tone
+                                                            :label lead-word}))
+
+                                                       lead-word
+                                                       (if state-mark (str (:glyph state-mark) " " lead-word) lead-word)
 
                                                        object
                                                        (when-not presentation
@@ -8264,7 +8301,8 @@
                                                                                 row)
                                                                 :operation-col col
                                                                 :operation-label lead-word
-                                                                :name-parts name-parts})}
+                                                                :name-parts name-parts
+                                                                :state-mark state-mark})}
 
                                                        detail-row
                                                        {:line (str activity-marker
@@ -8299,6 +8337,18 @@
                                                                            {:kind :activity-component
                                                                             :item-id id
                                                                             :content-col col
+                                                                            :component-row {:kind :rich-line
+                                                                                            :text shown
+                                                                                            :segments [{:text shown :fg t/dialog-hint}]}})}))
+
+                                                     (and command-error (not open?))
+                                                     (conj (let [at (+ (long col) 2)
+                                                                 shown (p/ellipsize command-error (max 1 (- (long width) at 2)))]
+                                                             {:line (str activity-marker (activity-lead at) shown)
+                                                              :meta (merge meta-base
+                                                                           {:kind :activity-component
+                                                                            :item-id id
+                                                                            :content-col at
                                                                             :component-row {:kind :rich-line
                                                                                             :text shown
                                                                                             :segments [{:text shown :fg t/dialog-hint}]}})}))

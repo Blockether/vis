@@ -245,18 +245,37 @@
         [cwd stages]))))
 
 (defn- shell-state
-  "The end state of a command: stopped, timed out, failed or its exit code. A running
-   command has none, because its row does not change when the process ends."
-  [status exit timed-out?]
+  "A state that the verdict mark cannot say: stopped, timed out, failed to start, or started
+   and left to run. The exit code stays in the terminal block. A running call has none."
+  [status timed-out?]
   (cond (= "stopped" status) (if (true? timed-out?) "timed out" "stopped")
         (= "failed" status) "failed"
-        (integer? exit) (str "exit " exit)))
+        (= "started" status) "started"))
+
+(defn- shell-result
+  "The result of one finished call. A command that runs after its call returns was only
+   started: a later call on its handle gives the verdict."
+  [value]
+  (cond-> value
+    (= "running" (field value "status"))
+    (assoc "status" "started")))
+
+(defn- shell-directory
+  "The working directory for display, or nil at the workspace root. A directory in the
+   workspace shows its path from the root; another directory writes the home directory as `~`."
+  [workspace-root cwd]
+  (let [root (some-> workspace-root str (str/replace #"/+$" "") not-empty)]
+    (cond (str/blank? cwd) nil
+          (= cwd root) nil
+          (and root (str/starts-with? cwd (str root "/"))) (subs cwd (inc (count root)))
+          :else (home-path cwd))))
 
 (defn- shell-aside
-  "Muted row context: the working directory and the end state of the command."
-  [cwd state]
+  "Muted row context: a working directory other than the workspace root and an end state that
+   the mark cannot say."
+  [workspace-root cwd state]
   (let [cwd
-        (when-not (str/blank? cwd) (home-path cwd))
+        (shell-directory workspace-root cwd)
 
         cwd
         (when cwd (if (> (count cwd) 64) (str "…" (subs cwd (- (count cwd) 63))) cwd))]
@@ -264,11 +283,81 @@
     (not-empty (summary-line
                  [cwd state]))))
 
+(def ^:private plumbing-stage-re
+  "A later stage that only shapes the output for the reader: a pager, a cut or an echo of the
+   exit code. The terminal block keeps it; the headline does not."
+  #"^(?:\|\s*(?:head|tail)(?:\s+-n)?(?:\s+-?\d+)?|\|\s*cat|[;&|]+\s*echo\s+['\"]?[A-Za-z_]*=?\$(?:\?|\{PIPESTATUS\[\d+\]\})['\"]?)$")
+
+(def ^:private echoed-exit-re
+  "A last stage that prints the exit code as `NAME=$?` or `NAME=${PIPESTATUS[N]}`."
+  #"^;\s*echo\s+['\"]?([A-Za-z_]+)=\$(?:\?|\{PIPESTATUS\[\d+\]\})['\"]?$")
+
+(defn- command-headline
+  "The command that the agent ran, without output plumbing: leading environment assignments,
+   stream redirections, pagers, cuts and an echo of the exit code."
+  [stages]
+  (let [stages
+        (into [] (remove #(re-matches plumbing-stage-re %)) stages)
+
+        strip
+        (fn [stage]
+          (-> stage
+              (str/replace #"\s*(?:[12&]?>>?\s*/dev/null|[12]>&[12])(?=\s|$)" "")
+              str/trim))
+
+        stages
+        (into [] (comp (map strip) (remove str/blank?)) stages)
+
+        stages
+        (if-let [first-stage (first stages)]
+          (let [bare (str/replace first-stage #"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+" "")]
+            (assoc stages 0 (if (str/blank? bare) first-stage bare)))
+          stages)]
+
+    (when (seq stages) (join-stages stages))))
+
+(defn- echoed-exit
+  "The exit code that the command echoed as its last stdout line, or nil."
+  [stages lines]
+  (when-let [[_ name] (some->> (peek stages) (re-matches echoed-exit-re))]
+    (some->> (last (filter #(= "stdout" (get % "stream")) lines))
+             (#(get % "text"))
+             str/trim
+             (re-matches (re-pattern (str "\\Q" name "\\E=(-?\\d{1,9})")))
+             second
+             parse-long)))
+
+(defn- shell-outcome
+  "What the reader must know before the row opens, or nil. A failure names its first error
+   line, or says that there is no output. A success shows its output only when that is one
+   line: the mark already says that the command passed, and a count of lines says nothing."
+  [lines omitted failed?]
+  (let [texts
+        (into [] (comp (map #(assoc % "text" (str/trim (get % "text"))))
+                       (remove #(str/blank? (get % "text"))))
+              lines)
+
+        stderr
+        (filter #(= "stderr" (get % "stream")) texts)
+
+        error-line
+        (some #(when (re-find #"(?i)\b(?:error|fatal|failed|denied|not found|no such|refused|cannot)\b"
+                              (get % "text"))
+                 %)
+              texts)
+
+        total
+        (+ (count texts) (long omitted))]
+
+    (cond failed? (get (or (first stderr) error-line (peek texts)) "text" "no output")
+          (= 1 total) (get (first texts) "text"))))
+
 (defn- shell-presentation
-  "One command as one row: the command as headline, the directory and the end state at the
-   edge, the last output line as outcome and one terminal block on request. Every call on a
-   handle uses the same headline, so a wait or a read is never a new command."
-  [value]
+  "One command as one row: the command without output plumbing as headline, the directory and
+   a stop at the edge, a verdict, a one-line outcome and one terminal block on
+   request. An exit code that the command echoes as its last line is its verdict. Every call on
+   a handle uses the same headline, so a wait or a read is never a new command."
+  [workspace-root value]
   (let [command
         (paths/compact-path-text nil (str/trim (str (or (field value "command") ""))))
 
@@ -305,19 +394,39 @@
         lines
         (subvec lines dropped)
 
+        echoed
+        (when (integer? exit) (echoed-exit stages lines))
+
+        ;; The exit code that the command reports; an echoed code is the last stdout line.
+        reported-exit
+        (if (some? echoed) echoed exit)
+
+        state
+        (shell-state (field value "status") (field value "timed_out"))
+
+        ;; A stop by a person is neither passed nor failed.
+        failed?
+        (boolean (or (contains? #{"failed" "timed out"} state)
+                     (and (not= "stopped" state)
+                          (integer? reported-exit)
+                          (not (zero? (long reported-exit))))))
+
         outcome
-        (when-not running?
-          (some->> (rseq lines)
-                   (some #(when-not (str/blank? (get % "text")) (get % "text")))
-                   str/trim
-                   (#(session-preview % 120))
-                   not-empty))
+        (when (and (not running?) (or (integer? reported-exit) (seq lines)))
+          (some-> (shell-outcome (cond-> lines (some? echoed) (subvec 0 (dec (count lines))))
+                                 (if (some? echoed) 0 omitted)
+                                 failed?)
+                  (session-preview 120)
+                  not-empty))
+
+        headline
+        (or (command-headline stages) shown-command)
 
         aside
-        (shell-aside cwd (shell-state (field value "status") exit (field value "timed_out")))]
+        (shell-aside workspace-root cwd state)]
 
     (cond-> {"headline"
-             (if (seq stages) (session-preview shown-command shell-command-chars) "Shell command")
+             (if (seq stages) (session-preview headline shell-command-chars) "Shell command")
              "summary" ""
              "content"
              (cond (seq stages) [(cond-> {"type" "terminal" "command" stages "lines" lines}
@@ -334,8 +443,11 @@
       outcome
       (assoc "outcome" outcome)
 
-      (and (integer? exit) (not (zero? (long exit))))
-      (assoc "verdict" "failed"))))
+      (and failed? (not running?))
+      (assoc "verdict" "failed")
+
+      (and (not failed?) (not running?) (integer? reported-exit) (not= "stopped" state))
+      (assoc "verdict" "passed"))))
 
 (defn- shell-overlap
   "Length of the suffix of `left` that is a prefix of `right`, in linear time."
@@ -404,8 +516,9 @@
         aside
         (get presentation "aside" "")
 
-        [_ cwd]
-        (when-not (re-matches #"exit -?\d+" aside) (re-matches #"(.+?)(?: · exit -?\d+)?" aside))
+        ;; A stored row can also end in `exit N`, which this presenter wrote before.
+        cwd
+        (not-empty (str/replace aside #"(?:^| · )(?:stopped|timed out|failed|started|exit -?\d+)$" ""))
 
         stream-text
         (fn [stream]
@@ -462,8 +575,14 @@
                     (dissoc "exit")
 
                     (= :running (:state current))
-                    (assoc "status" "running"))]
-        (cond-> (shell-presentation value)
+                    (assoc "status" "running")
+
+                    ;; Only the last call says that the command still runs.
+                    (and (not= :running (:state current))
+                         (re-find #"(?:^| · )started$" (get (last presentations) "aside" "")))
+                    (assoc "status" "started"))]
+        ;; The directory of a receipt is already in its display form.
+        (cond-> (shell-presentation nil value)
           (seq errors)
           (assoc "sections"
             (mapv (fn [error]
@@ -862,7 +981,9 @@
 
       (cond (str/starts-with? op "council.") (council-presentation op value)
             (str/starts-with? op "automations.") (automation-presentation op value)
-            (or (= op "bash") (str/starts-with? op "_bash-")) (shell-presentation (or (get-in value ["__vis_shell_task__" "snapshot"]) value))
+            (or (= op "bash") (str/starts-with? op "_bash-")) (shell-presentation (:workspace-root details)
+                                                                                       (shell-result
+                                                                                         (or (get-in value ["__vis_shell_task__" "snapshot"]) value)))
             :else {"headline" headline "summary" summary "content" content}))))
 
 (defn for-tool
@@ -876,4 +997,12 @@
              :render (fn [details value]
                        (result-presentation (assoc details :operation operation) value))}
       (contains? summary-only-results op)
-      (assoc :summary-only true))))
+      (assoc :summary-only true)
+
+      ;; A running command is named by its command, not by a generic verb.
+      (= op "bash")
+      (assoc :start
+        (fn [details [command]]
+          (when (and (string? command) (not (str/blank? command)))
+            (shell-presentation (:workspace-root details)
+                                {"command" command "status" "running"})))))))

@@ -25,6 +25,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "passed",
             "content": [
               {
                 "command": ["git status --short","| head -12"],
@@ -56,9 +57,7 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis \u00b7 exit 0",
-            "outcome": "M packages/vis-inference/src/java/com/blockether/vis/inference/Tensors.java",
-            "headline": "git status --short | head -12"
+            "headline": "git status --short"
           },
           "presenter": "bash",
           "duration_ms": 1200,
@@ -111,6 +110,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "passed",
             "content": [
               {
                 "command": ["git log --oneline -5"],
@@ -138,8 +138,6 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis \u00b7 exit 0",
-            "outcome": "2a6297f0d test(native): read the worker hang report as hang.json",
             "headline": "git log --oneline -5"
           },
           "presenter": "bash",
@@ -193,6 +191,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "failed",
             "content": [
               {
                 "command": ["npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1","| tail -15","; echo EXIT=${PIPESTATUS[0]}"],
@@ -212,9 +211,9 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis/apps/vis-companion \u00b7 exit 0",
-            "outcome": "EXIT=1",
-            "headline": "npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIP\u2026"
+            "aside": "apps/vis-companion",
+            "outcome": "bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+            "headline": "npx tsc --noEmit --ignoreConfig --strict bad.ts"
           },
           "presenter": "bash",
           "duration_ms": 1200,
@@ -275,7 +274,7 @@
                 "type": "terminal",
                 "exit": 1
               }],
-            "aside": "~/vis \u00b7 exit 1",
+            "outcome": "no output",
             "headline": "lsof -nP -iTCP:7999 -sTCP:LISTEN"
           },
           "presenter": "bash",
@@ -329,6 +328,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "passed",
             "content": [
               {
                 "command": ["GH_PAGER=cat gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.conclusion,.name]|@tsv'"],
@@ -356,9 +356,7 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis \u00b7 exit 0",
-            "outcome": "46990490842 skipped Beta Native",
-            "headline": "GH_PAGER=cat gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[\u2026"
+            "headline": "gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.\u2026"
           },
           "presenter": "bash",
           "duration_ms": 1200,
@@ -411,6 +409,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "passed",
             "content": [
               {
                 "command": ["wc -l src/com/blockether/vis/internal/activity/*.clj"],
@@ -438,8 +437,6 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis \u00b7 exit 0",
-            "outcome": "2545 total",
             "headline": "wc -l src/com/blockether/vis/internal/activity/*.clj"
           },
           "presenter": "bash",
@@ -493,6 +490,7 @@
           "presentation": 
           {
             "summary": "",
+            "verdict": "passed",
             "content": [
               {
                 "command": ["grep -rn 'shell-presentation' src","| head -5"],
@@ -512,9 +510,7 @@
                 "type": "terminal",
                 "exit": 0
               }],
-            "aside": "~/vis \u00b7 exit 0",
-            "outcome": "src/com/blockether/vis/internal/activity/presenter.clj:865: (or (= op \"bash\") (str/starts-with? op \"_bash-\")) (shell-pre\u2026",
-            "headline": "grep -rn 'shell-presentation' src | head -5"
+            "headline": "grep -rn 'shell-presentation' src"
           },
           "presenter": "bash",
           "duration_ms": 1200,
@@ -583,8 +579,7 @@
                 "type": "terminal",
                 "exit": 1
               }],
-            "aside": "~/vis \u00b7 exit 1",
-            "outcome": "error: failed to push some refs to 'github.com:Blockether/vis.git'",
+            "outcome": "error: src refspec refs/heads/no-such-branch-xyz does not match any",
             "headline": "git push --dry-run origin refs/heads/no-such-branch-xyz"
           },
           "presenter": "bash",
@@ -613,6 +608,66 @@
     }
   },
   {
+    "command": "python3 -m http.server 8123 --bind 127.0.0.1",
+    "name": "Server left running",
+    "projection": 
+    {
+      "counts": 
+      {
+        "running": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "succeeded": 1
+      },
+      "state": "succeeded",
+      "rows": [
+        {
+          "result_summary": "{\"command\" \"python3 -m http.server 8123 --bind 127.0.0.1\", \"id\" \"job-9\", \"cwd\" \"/home/dev/vis\", \"status\" \"running\", \"out\" \"\", \"exit\" nil}",
+          "argument_key": "6c4ca569286132c9988fc40c63c4b56d2654330cb898aabb91ee41cb303d99bb",
+          "handle_id": "job-9",
+          "id": "shell-server-left-running",
+          "summary": "python3 -m http.server 8123 --bind 127.0.0.1",
+          "signal": "generic",
+          "sequence": 1,
+          "operation": "bash",
+          "presentation": 
+          {
+            "summary": "",
+            "content": [
+              {
+                "command": ["python3 -m http.server 8123 --bind 127.0.0.1"],
+                "lines": [],
+                "type": "terminal"
+              }],
+            "aside": "started",
+            "headline": "python3 -m http.server 8123 --bind 127.0.0.1"
+          },
+          "presenter": "bash",
+          "duration_ms": 1200,
+          "state": "succeeded",
+          "evidence": [
+            {
+              "text": "[\"python3 -m http.server 8123 --bind 127.0.0.1\"]",
+              "kind": "arguments"
+            }],
+          "resources": [
+            {
+              "id": "job-9",
+              "type": "bash-handle"
+            }]
+        }]
+    },
+    "result": 
+    {
+      "command": "python3 -m http.server 8123 --bind 127.0.0.1",
+      "id": "job-9",
+      "cwd": "/home/dev/vis",
+      "status": "running",
+      "out": "",
+      "exit": null
+    }
+  },
+  {
     "command": "clojure -M:test --namespace com.blockether.vis.internal.activity.presenter-test",
     "name": "Command in progress",
     "projection": 
@@ -636,8 +691,13 @@
           "presentation": 
           {
             "summary": "",
-            "content": [],
-            "headline": "Run command"
+            "content": [
+              {
+                "command": ["clojure -M:test --namespace com.blockether.vis.internal.activity.presenter-test"],
+                "lines": [],
+                "type": "terminal"
+              }],
+            "headline": "clojure -M:test --namespace com.blockether.vis.internal.activity.presenter-test"
           },
           "presenter": "bash",
           "state": "running",

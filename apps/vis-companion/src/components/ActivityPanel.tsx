@@ -880,6 +880,30 @@ function hasSharedDetail(block: ActivityContent): boolean {
       (block.start_line !== undefined || Boolean(block.marks?.length)));
 }
 
+/** The mark of a row: its state, and for a command the verdict of its exit code. */
+function stepTone(row: ActivityRow): 'running' | 'error' | 'ok' | 'idle' {
+  const verdict = row.presentation?.verdict;
+  if (row.state === 'running') return 'running';
+  if (row.state === 'failed' || verdict === 'failed') return 'error';
+  // A command without a verdict did not pass: it was stopped or still runs.
+  const settled = row.presenter !== 'bash' || verdict === 'passed';
+  return row.state === 'succeeded' && settled ? 'ok' : 'idle';
+}
+
+/** Why a command failed, on its own line under the closed row. */
+function CommandError({ reason }: { reason: string }) {
+  return (
+    <p
+      data-activity-summary
+      data-activity-outcome
+      className="line-clamp-2 pb-1 pl-6 font-mono text-meta font-normal text-dialog-hint [overflow-wrap:anywhere]"
+      title={reason}
+    >
+      {reason}
+    </p>
+  );
+}
+
 function ActivityStep({
   row,
   depth = 0,
@@ -906,8 +930,7 @@ function ActivityStep({
   // sessions, so a team call does not open into them here.
   const sections = TEAM_CALLS.has(row.operation) ? [] : (presentation?.sections ?? []);
   const rich = Boolean(firstTally || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
-  const tone = running ? 'running' : failed || presentation?.verdict === 'failed' ? 'error' :
-    row.state === 'succeeded' ? 'ok' : 'idle';
+  const tone = stepTone(row);
   const summary = presentation ? '' : activityStepObject(row);
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
   // failed belongs to the body, said once, under the head, to a reader who opened it.
@@ -921,6 +944,8 @@ function ActivityStep({
   );
   const linkedSummary =
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
+  // A failed command says why on its own line: the reason is the news, and the head is full.
+  const commandError = row.presenter === 'bash' && tone === 'error' && captionIsOutcome && !rich;
   const delta = activityStepDelta(row);
   const duration = formatActivityDuration(row.duration_ms);
   // One Bash handle is ONE command: its receipt already joins every call on that handle,
@@ -994,10 +1019,11 @@ function ActivityStep({
       {aside && (
         <span
           data-activity-aside
-          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate font-mono font-normal text-dialog-hint sm:block ${rich ? 'border border-edge px-1.5' : ''}`}
+          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate font-mono font-normal text-dialog-hint [direction:rtl] sm:block ${rich ? 'border border-edge px-1.5' : ''}`}
           title={aside}
         >
-          {aside}
+          {/* Cut the front, so the end state at the end stays. */}
+          <bdi dir="ltr">{aside}</bdi>
         </span>
       )}
       {duration && (
@@ -1031,8 +1057,10 @@ function ActivityStep({
       {lead}
     </span>
   );
-  const label = rich ? (
-    <span className="flex min-w-0 max-w-full flex-auto items-center gap-2">
+  // A command row wears its mark too: its verdict is the exit code, not the row state.
+  const marked = rich || row.presenter === 'bash';
+  const label = marked ? (
+    <span className={`flex min-w-0 max-w-full items-center gap-2 ${rich ? 'flex-auto' : ''}`}>
       <ToneMark tone={tone} className="size-4" />
       {name}
       <span className="sr-only">, {TONE_WORD[tone]}</span>
@@ -1052,7 +1080,7 @@ function ActivityStep({
           )}
         </span>
       )}
-      {!rich && !linkedSummary && captionLabel}
+      {!rich && !linkedSummary && !commandError && captionLabel}
       {(rich || !linkedSummary) && metadata}
     </span>
   );
@@ -1092,6 +1120,7 @@ function ActivityStep({
           {!rich && linkedSummary && captionLabel}
           {!rich && linkedSummary && metadata}
         </Headline>
+        {commandError && !open && <CommandError reason={caption} />}
         {rich && (caption || aside) && (
           <div className={`flex min-w-0 flex-wrap items-baseline gap-x-2 pb-2 font-mono text-meta text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
             {aside && <span className="sm:hidden">{aside}</span>}

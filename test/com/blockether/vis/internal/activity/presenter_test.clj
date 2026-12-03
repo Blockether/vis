@@ -251,7 +251,7 @@
                                :status "exited"})]
         (expect (= "printf 'a b' && false" (get view "headline")))
         (expect (= "" (get view "summary")))
-        (expect (= "exit 1" (get view "aside")))
+        (expect (not (contains? view "aside")))
         (expect (= "b" (get view "outcome")))
         (expect (= "failed" (get view "verdict")))
         (expect (= [{"type" "terminal"
@@ -271,19 +271,22 @@
 
         (expect (re-matches #".{80}…" (get view "headline")))
         (expect (= [command] (get-in view ["content" 0 "command"])))
-        (expect (not (contains? view "verdict")))
-        (expect (= "exit 0" (get view "aside")))))
-  (it "shows the end state of each command at the edge, also a success"
-      ;; User request: a row shows its state, not only a failure.
-      (doseq [[value aside] [[{:exit 0 :status "exited"} "exit 0"]
+        (expect (= "passed" (get view "verdict")))
+        (expect (not (contains? view "aside")))))
+  (it "shows at the edge only a stop that the verdict mark cannot say"
+      ;; User request: the mark shows the exit state, so `exit N` is not repeated at the edge.
+      (doseq [[value aside] [[{:exit 0 :status "exited"} nil]
+                             [{:exit 1 :status "exited"} nil]
                              [{:exit 143 :status "stopped"} "stopped"]
                              [{:status "stopped" :timed_out true} "timed out"]
                              [{:status "failed"} "failed"]]]
         (expect (= aside (get (result-view {:operation :_bash-wait} (assoc value :command "npm test"))
                               "aside"))
                 value))
-      (expect (not (contains? (result-view {:operation :bash} {:command "npm run dev" :status "running"})
-                              "aside"))))
+      ;; A real session showed a passed mark on a server that still ran after its call returned.
+      (let [view (result-view {:operation :bash} {:command "npm run dev" :status "running" :exit nil})]
+        (expect (= "started" (get view "aside")))
+        (expect (not (contains? view "verdict")))))
   (it
     "splits stages at top-level operators and keeps quoted operators inside a stage"
     (let [view (result-view
@@ -305,9 +308,9 @@
                           :status "exited"
                           :exit 2})]
 
-        (expect (= "npm test | tail -3" (get view "headline")))
+        (expect (= "npm test" (get view "headline")))
         (expect (= ["npm test" "| tail -3"] (get-in view ["content" 0 "command"])))
-        (expect (= "~/vis/apps/web/src · exit 2" (get view "aside")))
+        (expect (= "~/vis/apps/web/src" (get view "aside")))
         (expect (= "ok" (get view "outcome")))))
   (it "writes the home directory as ~ in the command and its output"
       (let [home
@@ -327,7 +330,7 @@
                    (get-in view ["content" 0 "command"])))
         (expect (= "  File \"~/vis-decisions/x.py\", line 1"
                    (get-in view ["content" 0 "lines" 0 "text"])))
-        (expect (= "~/vis-decisions · exit 1" (get view "aside")))))
+        (expect (= "~/vis-decisions" (get view "aside")))))
   (it "removes terminal escapes, resolves redraws and marks stderr lines"
       (let [view (result-view {:operation :bash}
                               {:command "build"
@@ -352,7 +355,8 @@
         (expect (= 50 (get block "omitted_lines")))
         (expect (= 200 (count (get block "lines"))))
         (expect (= "line 50" (get-in block ["lines" 0 "text"])))
-        (expect (= "line 249" (get view "outcome")))
+        ;; A success with more than one line has no outcome: its mark says that it passed.
+        (expect (not (contains? view "outcome")))
         (expect (contract/valid-presentation? view))))
   ;; Every call on one handle reads as the same command, so a wait or a read in a later
   ;; block never looks like a second run.
@@ -370,7 +374,59 @@
         (doseq [op [:bash :_bash-logs :_bash-wait :_bash-type]]
           (expect (= {"headline" "npm test" "summary" ""} (view op running))))
         (doseq [op [:_bash-wait :_bash-logs :_bash-stop]]
-          (expect (= {"headline" "npm test" "summary" "" "outcome" "2"} (view op exited))))))
+          (expect (= {"headline" "npm test" "summary" ""} (view op exited))))))
+  (it "names the command without output plumbing and keeps it in the terminal block"
+      (let [command
+            "GH_PAGER=cat gh run list --limit 5 2>&1 | head -12"
+
+            view
+            (result-view {:operation :bash} {:command command :out "a\nb" :status "exited" :exit 0})]
+
+        (expect (= "gh run list --limit 5" (get view "headline")))
+        (expect (= ["GH_PAGER=cat gh run list --limit 5 2>&1" "| head -12"]
+                   (get-in view ["content" 0 "command"])))))
+  (it "takes an echoed exit code as the verdict and names the first error as the outcome"
+      ;; A command that echoes its exit code exits 0 itself; the echoed code is what it reports.
+      (let [view
+            (result-view {:operation :bash}
+                         {:command "npx tsc bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}"
+                          :out "warning: slow\nbad.ts(1,7): error TS2322: no\nEXIT=1\n"
+                          :status "exited"
+                          :exit 0})]
+
+        (expect (= "npx tsc bad.ts" (get view "headline")))
+        (expect (= "failed" (get view "verdict")))
+        (expect (not (contains? view "aside")))
+        (expect (= "bad.ts(1,7): error TS2322: no" (get view "outcome")))
+        (expect (= 0 (get-in view ["content" 0 "exit"])))
+        (expect (contract/valid-presentation? view))))
+  (it "names a running command by its command, not by a generic verb"
+      (let [view ((:start (presenter/for-tool :bash)) {} ["cd web && npm test 2>&1 | tail -3"])]
+        (expect (= "npm test" (get view "headline")))
+        (expect (= "web" (get view "aside")))
+        (expect (not (contains? view "verdict")))
+        (expect (contract/valid-presentation? view))))
+  (it "shows the output of a success only when it is one line, and says when a failure has none"
+      (let [outcome
+            (fn [value]
+              (get (result-view {:operation :bash} (merge {:command "run" :status "exited"} value))
+                   "outcome"))]
+
+        (expect (= "656c76e82" (outcome {:exit 0 :out "656c76e82\n"})))
+        (expect (nil? (outcome {:exit 0})))
+        (expect (nil? (outcome {:exit 0 :out "a\nb\n"})))
+        (expect (= "no output" (outcome {:exit 1})))))
+  (it "shows the directory only away from the workspace root, as a path from that root"
+      ;; User request: the same root directory on each row is noise.
+      (let [aside
+            (fn [command cwd]
+              (get (result-view {:operation :bash :workspace-root "/work/vis"}
+                                {:command command :cwd cwd :status "exited" :exit 0})
+                   "aside"))]
+
+        (expect (nil? (aside "npm test" "/work/vis")))
+        (expect (= "apps/web" (aside "cd apps/web && npm test" "/work/vis")))
+        (expect (= "/work/vis-docs" (aside "npm test" "/work/vis-docs")))))
   (it "does not invent an exit code that the command did not report"
       (let [view (result-view {:operation :_bash-wait}
                               {:command "sleep 10" :exit nil :status "exited"})]

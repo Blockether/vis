@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Runtime: in Babashka, `vis/ls`, `vis/show`, `vis/edit`, `vis/attach` and the log tools give the same text, limits and errors as in Python. The `vis.ui` builders use the same defaults as in Python.
 - SDK: Vis generates the Python and the Babashka `vis.ui` builders from one table in the view schema. The Python builders keep their signatures and results.
 - Python: the host renders the `ls` tree and the `attach` presentation. The printed text does not change.
+- Activity: a Bash row in the TUI and in Companion shows a mark for the result of the command: passed, failed, running, or no verdict. The headline is the command without output plumbing. The directory shows only when it is not the workspace root. A failed command shows its first error line below the command. The row has no exit code, no line count and no row number. A command that still runs after its call returns shows `started`.
 
 ### Removed
 

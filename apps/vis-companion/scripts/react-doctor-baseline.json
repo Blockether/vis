@@ -17,7 +17,7 @@
   "src/components/ActivityPanel.tsx react-doctor/no-array-index-as-key 476b2fb14eb5996039aeb3715757a7006070a9b48b4fa16f7c7512c0042ef2c5": 1,
   "src/components/ActivityPanel.tsx react-doctor/no-array-index-as-key 98ca168d770d8877363a1dc3a5f545211db5dabe5f0d27f76f6c2bd8615a3d1c": 1,
   "src/components/ActivityPanel.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 11,
-  "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function 0fa24efb26edca5df2f576f713176aa6ed825aa52e5bb99e1d2d5b9c3944def1": 1,
+  "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function 42b05d60eed274c6185307b2d3e50343e9d4f7b3a2f30b1a399120f84e96845a": 1,
   "src/components/ActivityPanel.tsx react-doctor/no-high-complexity-react-function 4ebd70a7b3aa0db09f96bc9bdc788e1746286c8d4e054bd3d87a30dbc2d71443": 1,
   "src/components/ActivityPanel.tsx react-hooks-js/set-state-in-effect 8b6082d1ea44bae7a386277dd6119376714baab9894e79aea7b863d76727f2fc": 1,
   "src/components/AgentDock.tsx react-hooks-js/purity d8171d118e19556010680eb7b3001365c6aed91869027eb5edd26dca0c6c2609": 1,

@@ -718,7 +718,15 @@
         (argument-key ctx args)
 
         target-identity
-        (read-key ctx operation args)]
+        (read-key ctx operation args)
+
+        ;; A built-in can name its running row from its arguments, as Bash names the command.
+        start-presentation
+        (when-let [start (get-in details [:activity :start])]
+          (some->> (start details args)
+                   wire/->wire
+                   redact
+                   (compact-presentation workspace-root)))]
 
     (checked
       (cond-> (merge (base-event ctx invocation operation presenter :start)
@@ -753,6 +761,9 @@
                                                             (util/redact-secret-text (or label "")))
                                    max-summary-bytes)
            "content" []})
+
+        start-presentation
+        (assoc :presentation start-presentation)
 
         label
         (assoc :label
