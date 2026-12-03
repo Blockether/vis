@@ -20,28 +20,8 @@ _DATA = Path(__file__).with_name("_data")
 if not _DATA.is_dir():
     _DATA = Path(__file__).resolve().parents[4] / "vis-contract/resources/vis-contract"
 
-_SCHEMA_NAMES = (
-    "activity",
-    "agents",
-    "automations",
-    "common",
-    "config",
-    "content",
-    "council",
-    "diff",
-    "evals",
-    "gateway",
-    "keymap",
-    "provider",
-    "runtime",
-    "sdk",
-    "shell-result",
-    "symbol",
-    "task",
-    "toggle",
-    "view",
-    "voice",
-)
+# The bundled files are the catalog. Keep the same allowlist in a source checkout.
+_SCHEMA_NAMES = tuple(sorted(path.stem for path in (_DATA / "schema").glob("*.json")))
 
 
 @cache

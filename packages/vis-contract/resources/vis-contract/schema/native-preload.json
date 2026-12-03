@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/native-preload.json",
+  "title": "Vis native image preload declarations",
+  "description": "The namespaces that an extension jar needs to load during the native image build.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/namespace_name"
+  },
+  "$defs": {
+    "namespace_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+    }
+  }
+}

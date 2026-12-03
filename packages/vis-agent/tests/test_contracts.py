@@ -30,6 +30,11 @@ def test_schemas_are_the_only_contract_resources():
         assert not hasattr(_contracts, retired)
 
 
+def test_native_preload_accepts_names_but_not_qualified_vars():
+    assert _contracts.problems("native-preload", None, ["example.my-module"]) == []
+    assert _contracts.problems("native-preload", None, ["example.my-module/start!"])
+
+
 def test_gateway_routes_and_lease_policy_are_shared():
     gateway = _contracts.schema("gateway")
     routes = gateway["x-vis-routes"]

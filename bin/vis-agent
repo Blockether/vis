@@ -1481,11 +1481,11 @@ ensure_source_prepared() {
 ensure_source_jail() {
   local source_root="$1" lock marker source
   lock="$source_root/resources/vis-jail/release.json"
-  # The launcher can start a checkout from before the lock format changed.
-  [[ -f "$lock" ]] || lock="$source_root/resources/vis-jail/release.edn"
-  [[ -f "$lock" ]] || return 0  # Older managed checkouts still bundle the jail with Python.
+  # Older checkouts can use a different lock format, or bundle the jail with Python.
+  # Let the checkout's build task check its own pin if no JSON lock exists.
+  [[ -f "$lock" || -f "$source_root/src/java/com/blockether/vis/jail/Jail.java" ]] || return 0
   marker="$source_root/target/vis-jail/.source-prepared"
-  if [[ -f "$marker" && ! "$lock" -nt "$marker" && ! "$source_root/build.clj" -nt "$marker" ]]; then
+  if [[ -f "$lock" && -f "$marker" && ! "$lock" -nt "$marker" && ! "$source_root/build.clj" -nt "$marker" ]]; then
     for source in "$source_root"/src/java/com/blockether/vis/jail/*.java; do
       [[ ! "$source" -nt "$marker" ]] || break
     done

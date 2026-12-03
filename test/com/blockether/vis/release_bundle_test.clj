@@ -2856,6 +2856,36 @@
                  (expect (not (str/includes? output "unknown")) (str expected "\n" output))))
              (finally (delete-tree! dir))))))
 
+(defdescribe source-jail-prep-test
+  (it "prepares a standalone jail without depending on the old lock name"
+      (let [root (.toFile (Files/createTempDirectory "vis-source-jail-" (make-array FileAttribute 0)))
+            checkout (doto (io/file root "checkout") .mkdirs)
+            launcher (slurp "bin/vis-agent")
+            fn-body (re-find #"(?s)ensure_source_jail\(\) \{.*?\n\}\n" launcher)
+            jail-source (io/file checkout "src/java/com/blockether/vis/jail/Jail.java")
+            jail-class (io/file checkout "target/vis-jail/com/blockether/vis/jail/Jail.class")
+            lock (io/file checkout "resources/vis-jail/release.json")
+            marker (io/file checkout "target/vis-jail/.source-prepared")
+            run! #(run-bash ["bash" "-c" (str fn-body "ensure_source_jail \"$1\"")
+                            "source-jail-test" (str checkout)]
+                           {"PATH" (str root ":" (System/getenv "PATH"))})]
+        (try
+          (write-executable! (io/file root "clojure")
+                             "#!/usr/bin/env bash\nprintf '%s\n' \"$*\"\n")
+          (expect (= {:exit 0 :output ""} (run!)))
+          (io/make-parents jail-source)
+          (spit jail-source "")
+          (io/make-parents jail-class)
+          (expect (= {:exit 0 :output "-T:build jail-prebuild :reuse true\n"} (run!)))
+          (spit jail-class "")
+          (expect (= {:exit 0 :output "-T:build jail-prebuild :reuse true\n"} (run!)))
+          (io/delete-file marker)
+          (io/make-parents lock)
+          (spit lock "{}")
+          (expect (= {:exit 0 :output "-T:build jail-prebuild :reuse true\n"} (run!)))
+          (expect (= {:exit 0 :output ""} (run!)))
+          (finally (delete-tree! root))))))
+
 ;; Regression: a source run from any directory other than the checkout
 ;; died with "Could not locate com/blockether/vis/core". tools.deps caches the
 ;; project roots RELATIVELY and the JVM resolves them against `user.dir`, which

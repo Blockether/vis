@@ -178,16 +178,10 @@
                  (expect (registered-type? (reflection-entries)
                                            "ring.adapter.jetty9.handlers.sync__init"))))
 
-(def ^:private manifest-file (io/file "resources" "META-INF" "vis" "manifest.edn"))
-
 (defn- manifest-initialization-nses
-  "Namespaces derived from the ordered initializer symbols in the closed manifest,
-   read through the SAME parser `build.clj` derives native reachability from, so a
-   change of manifest shape reaches this gate instead of silently voiding it."
+  "Read the initializer namespaces through the same manifest reader as the native build."
   []
-  (->> (manifest/parse (str manifest-file) (slurp manifest-file))
-       (map (comp symbol namespace :register))
-       set))
+  (into #{} (map (comp symbol namespace)) (manifest/initializers)))
 
 (defn- first-party-source-dirs
   "Clojure source roots the build derives from root paths and local dependencies."
