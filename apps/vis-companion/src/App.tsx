@@ -77,9 +77,8 @@ import {
   parseShareLink,
   onSharedText,
   receiveSharedText,
-  peekPendingShare,
+  peekUnclaimedShare,
   claimPendingShare,
-  isPendingShareClaimed,
   dropPendingShare,
   type SharedPayload,
 } from './lib/share-intake';
@@ -410,7 +409,7 @@ export function App({ launch = null }: AppProps = {}) {
   // The share still owed a session. The SHELL holds it because the list is the
   // chooser: until a composer takes it, every screen that could receive it has
   // to be able to say what is waiting.
-  const [pendingShare, setPendingShare] = useState<SharedPayload | null>(peekPendingShare);
+  const [pendingShare, setPendingShare] = useState<SharedPayload | null>(peekUnclaimedShare);
   // The search question is fleet-wide, so the SHELL owns it: the bar opens the search
   // dialog, and the list answers in it (`SessionSearchDialog`).
   const [query, setQuery] = useState('');
@@ -622,7 +621,7 @@ export function App({ launch = null }: AppProps = {}) {
   // taking it before the human chose.
   const openSharedTarget = useCallback(
     (conn: GatewayConn, sid: string, fresh = false) => {
-      claimPendingShare();
+      claimPendingShare({ gateway: normalizeBase(conn.url), sid });
       closeSearch();
       openGatewaySession(conn, sid, fresh);
     },
@@ -695,19 +694,21 @@ export function App({ launch = null }: AppProps = {}) {
   const handledShareNonce = useRef(0);
 
   // Every new payload opens the chooser, including a share from inside Vis.
-  // Claiming re-notifies the same object: it must not navigate away from the
-  // destination the user just picked. Only recent restored shares steer a launch.
+  // Claimed shares no longer need the chooser. Only recent unclaimed shares
+  // from storage steer a launch.
   useEffect(() => {
-    let current = peekPendingShare();
+    let current = peekUnclaimedShare();
     let disposed = false;
     setPendingShare(current);
-    const off = onSharedText((share) => {
+    const off = onSharedText(() => {
+      const share = peekUnclaimedShare();
       if (share && share !== current) setShareNonce((nonce) => nonce + 1);
       current = share;
       setPendingShare(share);
     });
-    void hydratePendingShare().then((share) => {
+    void hydratePendingShare().then(() => {
       if (disposed) return;
+      const share = peekUnclaimedShare();
       current = share;
       setPendingShare(share);
       if (share && Date.now() - (share.at ?? 0) < RESUMABLE_SHARE_MS) {
@@ -964,7 +965,7 @@ export function App({ launch = null }: AppProps = {}) {
     handledShareNonce.current = shareNonce;
     // The banner shows before this effect runs. A tap in that time names the
     // destination: do not go back to the list.
-    if (isPendingShareClaimed()) return;
+    if (!peekUnclaimedShare()) return;
     void openSharedSession();
   }, [shareNonce, routeApplied, openSharedSession]);
 

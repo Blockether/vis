@@ -43,6 +43,7 @@ import {
   onSharedText,
   parseShareLink,
   peekPendingShare,
+  peekUnclaimedShare,
   receiveSharedText,
   resetShareIntakeForTests,
   takePendingShare,
@@ -50,6 +51,7 @@ import {
 } from './share-intake';
 import type { SharedPayload } from './share-intake';
 
+const target = { gateway: 'https://gateway.example', sid: 'a' };
 const KEY = 'vis.pendingShare';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -247,9 +249,9 @@ describe('pending slot', () => {
 
   it('pastes exactly once', () => {
     receiveSharedText({ text: 'hi' });
-    claimPendingShare();
-    expect(takePendingShare()?.text).toBe('hi');
-    expect(takePendingShare()).toBeNull();
+    claimPendingShare(target);
+    expect(takePendingShare(target)?.text).toBe('hi');
+    expect(takePendingShare(target)).toBeNull();
     expect(peekPendingShare()).toBeNull();
   });
 
@@ -271,8 +273,8 @@ describe('pending slot', () => {
   it('clears both copies once taken', async () => {
     receiveSharedText({ url: 'https://e.com' });
     await settle();
-    claimPendingShare();
-    takePendingShare();
+    claimPendingShare(target);
+    takePendingShare(target);
     await settle();
     expect(native.store.has(KEY)).toBe(false);
     expect(globalThis.localStorage.getItem(KEY)).toBeNull();
@@ -285,26 +287,51 @@ describe('pending slot', () => {
 describe('destination claim', () => {
   it('refuses every take until a destination is named', () => {
     receiveSharedText({ text: 'memo' });
-    expect(takePendingShare()).toBeNull();
+    expect(takePendingShare(target)).toBeNull();
     expect(peekPendingShare()?.text).toBe('memo');
-    claimPendingShare();
-    expect(takePendingShare()?.text).toBe('memo');
+    claimPendingShare(target);
+    expect(takePendingShare(target)?.text).toBe('memo');
+  });
+
+  it('does not give a parked share to a different gateway or session', () => {
+    receiveSharedText({ text: 'memo' });
+    claimPendingShare(target);
+    expect(peekUnclaimedShare()).toBeNull();
+    for (const other of [{ ...target, sid: 'b' }, { ...target, gateway: 'https://other.example' }]) {
+      expect(takePendingShare(other)).toBeNull();
+      expect(claimPendingShare(other)).toBeNull();
+    }
+    expect(takePendingShare(target)?.text).toBe('memo');
+  });
+
+  it('keeps the destination across a restart', async () => {
+    await hydratePendingShare();
+    receiveSharedText({ text: 'memo' });
+    claimPendingShare(target);
+    await settle();
+    resetShareIntakeForTests();
+    await hydratePendingShare();
+    expect(peekUnclaimedShare()).toBeNull();
+    expect(takePendingShare({ ...target, sid: 'b' })).toBeNull();
+    expect(takePendingShare(target)?.text).toBe('memo');
   });
 
   it('wakes a composer that is already mounted', () => {
     const seen: Array<SharedPayload | null> = [];
     receiveSharedText({ text: 'memo' });
     onSharedText((share) => seen.push(share));
-    claimPendingShare();
+    claimPendingShare(target);
     expect(seen[0]?.text).toBe('memo');
   });
 
   it('makes a share that arrives after the claim ask again', () => {
     receiveSharedText({ text: 'first' });
-    claimPendingShare();
+    claimPendingShare(target);
     receiveSharedText({ text: 'second' });
-    expect(takePendingShare()).toBeNull();
-    expect(peekPendingShare()?.text).toBe('first\nsecond');
+    const other = { ...target, sid: 'b' };
+    claimPendingShare(other);
+    expect(takePendingShare(other)?.text).toBe('second');
+    expect(takePendingShare(target)?.text).toBe('first');
   });
 
   it('drops without a claim, because refusing is a destination too', async () => {
@@ -370,7 +397,7 @@ describe('hydration across a cold start', () => {
 
   it('RACE: a take before hydration cannot erase the parked share', async () => {
     native.store.set(KEY, JSON.stringify({ text: 'parked', at: Date.now() }));
-    expect(takePendingShare()).toBeNull();
+    expect(takePendingShare(target)).toBeNull();
     await settle();
     expect(peekPendingShare()?.text).toBe('parked');
     expect(native.store.has(KEY)).toBe(true);
@@ -379,8 +406,8 @@ describe('hydration across a cold start', () => {
   it('does not resurrect a share that was already taken', async () => {
     native.store.set(KEY, JSON.stringify({ text: 'parked', at: Date.now() }));
     await hydratePendingShare();
-    claimPendingShare();
-    expect(takePendingShare()?.text).toBe('parked');
+    claimPendingShare(target);
+    expect(takePendingShare(target)?.text).toBe('parked');
     await settle();
     expect(await hydratePendingShare()).toBeNull();
     expect(native.store.has(KEY)).toBe(false);

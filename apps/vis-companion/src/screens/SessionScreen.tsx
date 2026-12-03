@@ -173,7 +173,6 @@ import { watchComposerInputDiagnostics } from '../lib/diagnostics';
 import {
   appendSharedText,
   hydratePendingShare,
-  isPendingShareClaimed,
   onSharedText,
   peekPendingShare,
   takePendingShare,
@@ -4363,11 +4362,12 @@ export function SessionScreen({
   }
 
   const drainShare = useEffectEvent(() => {
-    if (!canAttach && peekPendingShare()?.files?.length) {
-      if (isPendingShareClaimed()) setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+    const destination = { gateway: client.base, sid };
+    if (!canAttach && peekPendingShare(destination)?.files?.length) {
+      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
       return;
     }
-    const share = takePendingShare();
+    const share = takePendingShare(destination);
     if (!share) return;
     setPrompt((current) => appendSharedText(current, share));
     const files = share.files ?? [];

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as attachments from '../lib/attachments';
 import { attachmentCapabilities, attachmentFeature } from '../lib/attachment-fixtures';
 import { claimPendingShare, dropPendingShare, peekPendingShare, receiveSharedText } from '../lib/share-intake';
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
 const table = () => new File(['name,total\ncafé,2\n'], 'rows.csv', { type: 'text/csv' });
 
@@ -54,15 +54,23 @@ it('does not read dropped files without advertised limits', async () => {
   expect(fromFiles).not.toHaveBeenCalled();
 });
 
-it('explains why a claimed file share is still pending', async () => {
-  renderSessionScreen({
+it('keeps a file share pending for its chosen session', async () => {
+  const first = renderSessionScreen({
     client: { cachedCapabilities: () => null, capabilities: async () => null },
   });
-  receiveSharedText({ files: [{ name: 'rows.csv', path: '/shared/rows.csv', type: 'text/csv' }] });
-  claimPendingShare();
+  receiveSharedText({ text: 'For the first session', files: [{ name: 'rows.csv', path: '/shared/rows.csv', type: 'text/csv' }] });
+  claimPendingShare({ gateway: 'http://gateway.example.com', sid: 's1' });
   try {
     expect(await screen.findByText(attachments.ATTACHMENTS_UNAVAILABLE)).toBeInTheDocument();
+    first.unmount();
+    const second = renderSessionScreen({ session: sessionFixture({ id: 's2' }) });
+    await waitFor(() => expect(editor()).toBeEnabled());
+    expect(editor()).toHaveValue('');
     expect(peekPendingShare()?.files).toHaveLength(1);
+    second.unmount();
+    renderSessionScreen();
+    await waitFor(() => expect(editor()).toHaveValue('For the first session'));
+    expect(peekPendingShare()).toBeNull();
   } finally {
     dropPendingShare();
   }

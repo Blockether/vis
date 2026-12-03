@@ -213,7 +213,18 @@ let pending: SharedPayload | null = null;
 // a row in the list, a fresh session, a fork — no composer may take it, or the
 // session that happens to be mounted swallows the memo before the list can even
 // offer the choice.
-let claimed = false;
+export interface ShareDestination {
+  gateway: string;
+  sid: string;
+}
+
+interface ClaimedShare {
+  destination: ShareDestination;
+  share: SharedPayload;
+}
+
+const claimed = new Map<string, ClaimedShare>();
+const destinationKey = ({ gateway, sid }: ShareDestination) => JSON.stringify([gateway, sid]);
 let hydrated = false;
 let hydration: Promise<SharedPayload | null> | null = null;
 
@@ -232,8 +243,29 @@ function parseStored(raw: string | null): SharedPayload | null {
   }
 }
 
-async function persist(share: SharedPayload | null): Promise<void> {
-  const value = share ? JSON.stringify(share) : null;
+function restoreShares(raw: string | null): SharedPayload | null {
+  if (!raw) return null;
+  try {
+    const stored = JSON.parse(raw);
+    if (!Array.isArray(stored?.claimed)) return parseStored(raw);
+    for (const entry of stored.claimed) {
+      const target = entry?.destination;
+      if (typeof target?.gateway !== 'string' || typeof target?.sid !== 'string') continue;
+      const share = parseStored(JSON.stringify(entry.share ?? null));
+      if (!share) continue;
+      const key = destinationKey(target);
+      const live = claimed.get(key);
+      claimed.set(key, { destination: target, share: live ? mergeShares(share, live.share) : share });
+    }
+    return parseStored(JSON.stringify(stored.pending ?? null));
+  } catch {
+    return null;
+  }
+}
+
+async function persist(): Promise<void> {
+  const stored = claimed.size ? { pending, claimed: [...claimed.values()] } : pending;
+  const value = stored ? JSON.stringify(stored) : null;
   try {
     if (value === null) globalThis.localStorage?.removeItem(PENDING_SHARE_KEY);
     else globalThis.localStorage?.setItem(PENDING_SHARE_KEY, value);
@@ -257,7 +289,7 @@ async function persist(share: SharedPayload | null): Promise<void> {
  */
 async function flush(): Promise<void> {
   if (!hydrated) await hydratePendingShare();
-  await persist(pending);
+  await persist();
 }
 
 /**
@@ -265,7 +297,7 @@ async function flush(): Promise<void> {
  * share the SAME promise, so a cold-start handoff is never read twice.
  */
 export async function hydratePendingShare(): Promise<SharedPayload | null> {
-  if (hydrated) return pending;
+  if (hydrated) return peekPendingShare();
   hydration ??= (async () => {
     const raw = await bridged(
       async () => (await Preferences.get({ key: PENDING_SHARE_KEY })).value ?? null,
@@ -278,14 +310,14 @@ export async function hydratePendingShare(): Promise<SharedPayload | null> {
       },
     );
     hydrated = true;
-    const stored = parseStored(raw);
+    const stored = restoreShares(raw);
     if (stored) {
       // A share can land WHILE the read is in flight. Neither may win: the
       // parked one is older, so it leads, and the live drop follows it.
       const live = pending;
       pending = live ? mergeShares(stored, live) : stored;
     }
-    return pending;
+    return peekPendingShare();
   })();
   return hydration;
 }
@@ -302,17 +334,15 @@ export function receiveSharedText(share: SharedPayload): SharedPayload | null {
     ? mergeShares(pending, normalized)
     : { ...normalized, at: Date.now() };
   pending = merged;
-  // A new payload is a new question. Whatever destination was named applies to
-  // what was already taken, not to what just landed.
-  claimed = false;
   void flush();
   notify(merged);
   return merged;
 }
 
 /** The share still owed a composer, if any. Synchronous after hydration. */
-export function peekPendingShare(): SharedPayload | null {
-  return pending;
+export function peekPendingShare(destination?: ShareDestination): SharedPayload | null {
+  if (destination) return claimed.get(destinationKey(destination))?.share ?? null;
+  return pending ?? claimed.values().next().value?.share ?? null;
 }
 
 function notify(share: SharedPayload | null): void {
@@ -323,33 +353,31 @@ function notify(share: SharedPayload | null): void {
  * composer take it; the notify is what lets the session that is ALREADY open
  * drain without remounting.
  */
-export function claimPendingShare(): SharedPayload | null {
-  if (!pending) return null;
-  claimed = true;
-  notify(pending);
-  return pending;
+export function claimPendingShare(destination: ShareDestination): SharedPayload | null {
+  if (!pending) return peekPendingShare(destination);
+  const key = destinationKey(destination);
+  const previous = claimed.get(key);
+  const share = previous ? mergeShares(previous.share, pending) : pending;
+  claimed.set(key, { destination: { ...destination }, share });
+  pending = null;
+  void flush();
+  notify(share);
+  return share;
 }
 
 /**
  * The share landed in a composer. Removes it so it is pasted exactly once, and
- * answers null while no destination has been claimed.
+ * answers null unless this composer matches the claimed destination.
  */
-export function takePendingShare(): SharedPayload | null {
+export function takePendingShare(destination: ShareDestination): SharedPayload | null {
   // Always through `flush()`, even on an empty take: a take can happen before the
   // cold-start read has landed, and `flush()` is what waits for it — returning
   // early here would leave a parked share unhydrated and lost.
-  if (!claimed) {
-    void flush();
-    return null;
-  }
-  const share = pending;
-  pending = null;
-  claimed = false;
+  const key = destinationKey(destination);
+  const share = claimed.get(key)?.share ?? null;
+  if (share) claimed.delete(key);
   void flush();
-  // No notify on an empty take, though: a listener that drains on notify would
-  // answer its own message forever.
-  if (!share) return null;
-  notify(null);
+  if (share) notify(peekPendingShare());
   return share;
 }
 
@@ -359,18 +387,20 @@ export function takePendingShare(): SharedPayload | null {
  * copies can go with it.
  */
 export function dropPendingShare(): SharedPayload | null {
-  const share = pending;
-  pending = null;
-  claimed = false;
+  const share = peekPendingShare();
+  if (pending) pending = null;
+  else {
+    const first = claimed.keys().next();
+    if (!first.done) claimed.delete(first.value);
+  }
   void flush();
-  if (!share) return null;
-  notify(null);
+  if (share) notify(peekPendingShare());
   return share;
 }
 
-/** True when the user named a destination and no composer has the share yet. */
-export function isPendingShareClaimed(): boolean {
-  return claimed && pending !== null;
+/** The share that still needs a destination, if any. */
+export function peekUnclaimedShare(): SharedPayload | null {
+  return pending;
 }
 
 /** Watch for shares that arrive while a screen is already mounted. */
@@ -385,7 +415,7 @@ export function onSharedText(handler: ShareListener): () => void {
 export function resetShareIntakeForTests(): void {
   listeners.clear();
   pending = null;
-  claimed = false;
+  claimed.clear();
   hydrated = false;
   hydration = null;
 }
