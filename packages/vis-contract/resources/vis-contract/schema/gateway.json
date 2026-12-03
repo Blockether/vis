@@ -6525,6 +6525,20 @@
           "response": "json",
           "extension": "background",
           "response_schema": "turn_trace",
+          "parameters": [
+            {
+              "name": "before",
+              "in": "query",
+              "schema": {"type": "integer", "minimum": 1},
+              "description": "The iterations_offset from a transcript turn with trace_revision. Return the steps before this offset when the revision matches. Otherwise, return the full trace."
+            },
+            {
+              "name": "trace_revision",
+              "in": "query",
+              "schema": {"type": "string"},
+              "description": "The trace_revision from the same transcript turn as before."
+            }
+          ],
           "tag": "observation",
           "summary": "Read a turn trace",
           "description": "Read the recorded iterations of a turn in this session.",
@@ -15453,6 +15467,10 @@
                   "type": "object"
                 }
               },
+              "trace_revision": {
+                "type": "string",
+                "description": "Revision of the recorded steps. Present on a settled turn when a window omits earlier steps."
+              },
               "council": {
                 "anyOf": [
                   {
@@ -15491,10 +15509,14 @@
       "type": "object",
       "properties": {
         "iterations": {
-          "type": "array",
+          "type": ["array", "null"],
           "items": {
             "type": "object"
           }
+        },
+        "prefix_revision": {
+          "type": "string",
+          "description": "Present only when iterations contains the requested prefix, for the matching trace_revision. An old gateway returns the full trace without this field."
         }
       },
       "required": [

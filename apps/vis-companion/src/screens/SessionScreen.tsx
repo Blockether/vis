@@ -445,9 +445,6 @@ function ballastRoomFor(transcript: HTMLElement, mounted: number, earlier: numbe
   const mean = transcript.offsetHeight / Math.max(1, mounted);
   return Math.min(BALLAST_MAX, Math.ceil(earlier * mean * BALLAST_SPARE));
 }
-// How long a reveal of earlier turns waits for their earlier steps. After this time
-// the turns mount with their newest steps only, and read the rest themselves.
-const EARLIER_STEPS_WAIT_MS = 1200;
 // Last-resort reveal for the loading veil. The veil is dropped by whoever
 // finishes first — the transcript read, or the scroll effect one animation
 // frame after the first paint — and BOTH can be lost on mobile: a webview that
@@ -529,17 +526,6 @@ function turnHasStarted(
     liveTurnId === turnId ||
     turns.some((turn) => rowId(turn) === turnId && turn.status !== 'queued')
   );
-}
-
-/** Ends when `work` ends or after `ms`, whichever comes first. `work` must not reject. */
-function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(resolve, ms);
-    void work.then(() => {
-      window.clearTimeout(timer);
-      resolve();
-    });
-  });
 }
 
 /** The settled durable row for this exact canonical turn id. */
@@ -6044,18 +6030,7 @@ export function SessionScreen({
     anchorPrepend();
   };
 
-  // The turns that the next reveal mounts. A long turn holds only its newest steps.
-  // Steps that land after the turn mounted make it taller than the transcript
-  // measured it, and the view jumps under a reader who scrolls. So their steps are
-  // read ahead, and the reveal waits for a read that is not complete.
-  const nextEarlierTurns = useMemo(
-    () => paintableTurns.slice(Math.max(0, visibleStart - INITIAL_VISIBLE_TURNS), visibleStart),
-    [paintableTurns, visibleStart],
-  );
-  useEffect(() => {
-    if (!loading) void client.warmTurnTraces(sid, nextEarlierTurns);
-  }, [client, sid, loading, nextEarlierTurns]);
-  // The session whose reveal waits for those steps.
+  // Do not fetch hidden traces. Each visible trace reads its own missing steps.
   const revealingEarlierRef = useRef('');
 
   // "Earlier" has two sources: rows already fetched but hidden by the render
@@ -6075,14 +6050,12 @@ export function SessionScreen({
     if (visibleStart <= 2 * INITIAL_VISIBLE_TURNS) readEarlierPage();
     const asked = sid;
     revealingEarlierRef.current = asked;
-    const steps = client.warmTurnTraces(sid, nextEarlierTurns, true);
     // The turns land above the reader. The ballast takes their height, so they can
     // mount in a flick. Without that room they wait until the transcript stops moving.
     // Measured on an iOS simulator: turns that mounted in a flick with a scroll write
     // showed the transcript some hundred pixels away from its line for one frame, at
     // each step of the ramp.
-    void (steps ? settledWithin(steps, EARLIER_STEPS_WAIT_MS) : Promise.resolve())
-      .then(() => (ballastHoldsReveal() ? undefined : untilScrollRests()))
+    void (ballastHoldsReveal() ? Promise.resolve() : untilScrollRests())
       .then(() => {
         if (revealingEarlierRef.current === asked) revealingEarlierRef.current = '';
         if (earlierSidRef.current !== asked) return;

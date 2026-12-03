@@ -30,7 +30,6 @@ function sessionHolding(
   held: number,
   total: number,
   transcriptEarlier: () => Promise<unknown>,
-  warmTurnTraces: () => Promise<void> | null = () => null,
 ) {
   let offset = total - held;
   return renderSessionScreen({
@@ -42,7 +41,6 @@ function sessionHolding(
           offset = 0;
           return older;
         }),
-      warmTurnTraces,
     },
   });
 }
@@ -120,30 +118,15 @@ describe('scrolling up to the oldest turn', () => {
     });
   });
 
-  // User report: a session full of images jumped under a reader who scrolled up. Its turns
-  // mounted with their newest steps only, and the earlier steps made them taller later.
-  it('mounts earlier turns after their earlier steps are read', async () => {
-    let finishRead!: () => void;
-    const read = new Promise<void>((resolve) => {
-      finishRead = resolve;
+  // User report: do not land earlier rows in the middle of a flick.
+  it('reveals held turns without waiting for hidden traces', async () => {
+    const transcriptEarlier = vi.fn(async () => null);
+    sessionHolding(12, 12, transcriptEarlier);
+    await waitFor(() => {
+      scrollNearOldest();
+      expect(screen.getByText('Turn 3')).toBeInTheDocument();
     });
-    sessionHolding(12, 12, () => Promise.resolve(null), () => read);
-    // The mark arms when the opening window is mounted to its oldest turn.
-    await waitFor(() =>
-      expect(
-        [...watchers].some((watcher) =>
-          [...watcher.targets].some((target) => target.hasAttribute('data-earlier-turns')),
-        ),
-      ).toBe(true),
-    );
-
-    await act(async () => scrollNearOldest());
-    // The window did not widen: the rule above the oldest turn still counts the held turns.
-    expect(screen.getByLabelText('4 earlier turns')).toBeInTheDocument();
-    expect(screen.queryByText('Turn 3')).not.toBeInTheDocument();
-
-    await act(async () => finishRead());
-    expect(await screen.findByText('Turn 3')).toBeInTheDocument();
+    expect(transcriptEarlier).not.toHaveBeenCalled();
   });
 
   it('reads the next page while held turns are still above the reader', async () => {

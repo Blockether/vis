@@ -64,7 +64,7 @@ describe('a windowed turn trace', () => {
     expect(turnTrace).not.toHaveBeenCalled();
     near(true);
     near(true);
-    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal));
+    expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't1', expect.any(AbortSignal), turn);
     const updated = { ...newest, assistant_prose: 'Newer streamed progress' };
     view.rerender(<AssistantMessage turn={{ ...turn, iterations: [updated] }} client={client} sid="s1" />);
     await act(async () => resolve([earliest, newest]));
@@ -72,6 +72,15 @@ describe('a windowed turn trace', () => {
     expect(screen.getByText('Newer streamed progress')).toBeVisible();
     expect(screen.queryByText('Latest progress')).toBeNull();
     expect(view.container.querySelector('[data-anchor="skip"]')).toBeNull();
+  });
+
+  it('can open an earlier trace without an intersection observer', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const turnTrace = vi.fn().mockResolvedValue([earliest, newest]);
+    render(<AssistantMessage turn={turn} client={traceClient(turnTrace)} sid="s1" />);
+    expect(turnTrace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Load earlier steps' }));
+    expect(await screen.findByText('Earlier progress')).toBeVisible();
   });
 
   it('keeps the answer and retries a failed history read on request', async () => {

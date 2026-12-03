@@ -62,6 +62,15 @@
       (with-redefs [client/request! (constantly {:status 404 :body "{}"})]
         (expect (nil? (client/available-runtimes))))))
 
+(defdescribe full-turn-trace-test
+  (it "reads the full trace without a transcript window"
+      (let [answer {"iterations" [{"position" 1} {"position" 2}]}]
+        (expect (document/valid-json? "gateway" "turn_trace" answer))
+        (with-redefs-fn {#'client/send-json! (fn [method path]
+                                             (expect (= ["GET" "/v1/sessions/s1/turns/t1/trace"] [method path]))
+                                             answer)}
+          #(expect (= (get answer "iterations") (client/turn-trace "s1" "t1")))))))
+
 (defdescribe move-queued-turn-test
   (it "patches the queued turn with a 1-based position"
       (with-redefs-fn {#'client/send-json! vector}

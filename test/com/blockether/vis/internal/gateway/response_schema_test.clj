@@ -70,6 +70,43 @@
           :response-schema
           name))
 
+(defdescribe turn-trace-prefix-response
+  (it "excludes the held suffix and returns the full trace for a stale revision"
+      (let [store (sqlite/db-open! :memory)]
+        (try
+          (let [sid (h/store-session! store {:channel :api})
+                tid (persistance/db-store-session-turn! store {:parent-session-id sid :user-request "Probe"})
+                base (str "/v1/sessions/" sid)
+                trace-url (str base "/turns/" tid "/trace")
+                handler (app)]
+            (dotimes [_ 3]
+              (h/store-iteration! store {:session-turn-id tid :code "pass" :assistant-prose (apply str (repeat 1024 "x"))}))
+            (persistance/db-update-session-turn! store tid {:status :success})
+            (with-redefs [lp/db-info (constantly store)]
+              (let [page (:body (call handler :get (str base "/transcript?limit=1&iteration_limit=2")))
+                    turn (first (get page "turns"))
+                    revision (get turn "trace_revision")
+                    at (get turn "iterations_offset")
+                    read-prefix (fn [rev] (:body (call handler :get (str trace-url "?before=" at "&trace_revision=" rev))))
+                    full (:body (call handler :get trace-url))
+                    prefix (read-prefix revision)]
+                (expect (document/valid-json? "gateway" "transcript" page))
+                (expect (document/valid-json? "gateway" "turn_trace" prefix))
+                (expect (= 1 at))
+                (expect (seq revision))
+                (expect (= revision (get prefix "prefix_revision")))
+                (expect (= (get full "iterations") (into (get prefix "iterations") (get turn "iterations"))))
+                (expect (< (count (wire/json-str prefix)) (count (wire/json-str full))))
+                ;; Retry with the same number of iterations: counts alone cannot validate a prefix.
+                (persistance/db-retry-session-turn! store tid {:status :running})
+                (dotimes [_ 3]
+                  (h/store-iteration! store {:session-turn-id tid :code "pass" :assistant-prose "Replacement"}))
+                (let [replacement (:body (call handler :get trace-url))]
+                  (expect (= 3 (count (get replacement "iterations"))))
+                  (expect (not= full replacement))
+                  (expect (= replacement (read-prefix revision)))))))
+          (finally (sqlite/db-close! store))))))
+
 (defdescribe session-inspect-response
   (it "answers the same session view as the extension door"
       (let [store (sqlite/db-open! :memory)]

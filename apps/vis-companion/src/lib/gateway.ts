@@ -1013,13 +1013,7 @@ const transcriptStamps = new Map<string, string>();
 /** Turns per windowed transcript fetch — the page the UI pulls and pushes. */
 export const TRANSCRIPT_PAGE = 24;
 
-/** The newest turns whose earlier steps the opening reads with the transcript. */
-const OPENING_TRACE_TURNS = 2;
-
-/**
- * Complete turn traces kept in memory. A page of history mounts from this cache, and
- * the page before it is read ahead, so the bound is two pages.
- */
+/** Complete turn traces kept in memory for the next visit. */
 export const TURN_TRACE_CACHE_LIMIT = 2 * TRANSCRIPT_PAGE;
 
 /** One windowed transcript response. */
@@ -5911,43 +5905,9 @@ export class GatewayClient {
     const warming = transcriptPrefetches.get(this.snapshotKey('transcript', sid));
     if (warming && (await warming)) {
       const rows = this.cachedTranscript(sid);
-      if (rows) {
-        void this.warmTurnTraces(sid, rows.slice(-OPENING_TRACE_TURNS), true);
-        return rows;
-      }
+      if (rows) return rows;
     }
-    const rows = await this.transcript(sid, signal, TRANSCRIPT_PAGE, true);
-    // The session opens at its end, so its newest turns are in view. Their `TurnTrace`
-    // read started only after they mounted, and the loading sheet waited for it.
-    void this.warmTurnTraces(sid, rows.slice(-OPENING_TRACE_TURNS), true);
-    return rows;
-  }
-
-  /**
-   * Start reading the earlier steps of the long turns in `rows`, before these turns
-   * mount. A turn that mounts with its newest steps only becomes taller when the rest
-   * lands. The transcript measured it before that, so the view jumps under a reader
-   * who scrolls. The result ends when each read ends, and it never rejects. It is null
-   * when no row needs a read.
-   */
-  warmTurnTraces(sid: string, rows: readonly TranscriptTurn[], urgent = false): Promise<void> | null {
-    const reads: Promise<unknown>[] = [];
-    for (const turn of rows) {
-      if (!(turn.iterations_offset ?? 0) || turn.status === 'running') continue;
-      const key = `${sid}\u0000${turn.turn_id}`;
-      let read = this.turnTraceWarms.get(key);
-      if (!read) {
-        if (this.cachedTurnTrace(sid, turn)) continue;
-        const started = this.readTurnTrace(sid, turn.turn_id, undefined, urgent).finally(() => {
-          if (this.turnTraceWarms.get(key) === started) this.turnTraceWarms.delete(key);
-        });
-        this.turnTraceWarms.set(key, started);
-        read = started;
-      }
-      // A failed warm costs nothing: the turn reads its steps again when it mounts.
-      reads.push(read.catch(() => undefined));
-    }
-    return reads.length ? Promise.all(reads).then(() => undefined) : null;
+    return this.transcript(sid, signal, TRANSCRIPT_PAGE, true);
   }
 
   /**
@@ -6943,31 +6903,18 @@ export class GatewayClient {
     }
   }
 
-  /**
-   * The complete steps of turns that this process already read, by turn id.
-   *
-   * The transcript sends only the newest steps of a long turn, and `TurnTrace`
-   * reads the rest when the turn comes near the reader. Without this cache, each
-   * visit painted the short list first and the turn grew a moment later, so the
-   * view jumped. Memory only and bounded, like `sentAttachments`.
-   */
-  private readonly turnTraces = new Map<string, TranscriptIteration[]>();
-
-  /** Trace reads that `warmTurnTraces` started, by the key of `turnTraces`. */
-  private readonly turnTraceWarms = new Map<string, Promise<TranscriptIteration[]>>();
+  /** Complete traces by session and turn, in least recently used order. */
+  private readonly turnTraces = new Map<string, { rows: TranscriptIteration[]; revision?: string }>();
 
   /** The complete steps of `turn`, or null when this process has not read all of them. */
   cachedTurnTrace(sid: string, turn: TranscriptTurn): TranscriptIteration[] | null {
     const key = `${sid}\u0000${turn.turn_id}`;
-    const rows = this.turnTraces.get(key);
-    // A trace that was read while the turn ran has fewer steps than the settled turn.
-    const total =
-      turn.iterations_total ?? (turn.iterations_offset ?? 0) + (turn.iterations?.length ?? 0);
-    if (!rows || rows.length < total) return null;
-    // Map order is the LRU order: re-insert to mark this trace as used.
+    const trace = this.turnTraces.get(key);
+    const total = turn.iterations_total ?? (turn.iterations_offset ?? 0) + (turn.iterations?.length ?? 0);
+    if (!trace || trace.revision !== turn.trace_revision || trace.rows.length < total) return null;
     this.turnTraces.delete(key);
-    this.turnTraces.set(key, rows);
-    return rows;
+    this.turnTraces.set(key, trace);
+    return trace.rows;
   }
 
   /**
@@ -6986,31 +6933,25 @@ export class GatewayClient {
    * with everything that happened while we were away instead of a blank one.
    * The rows also go to `cachedTurnTrace` for the next visit.
    */
-  turnTrace(sid: string, tid: string, signal?: AbortSignal): Promise<TranscriptIteration[]> {
-    // Join the read that a warm started. It has no signal, so no caller aborts it.
-    const warming = this.turnTraceWarms.get(`${sid}\u0000${tid}`);
-    if (warming) return warming.catch(() => this.readTurnTrace(sid, tid, signal));
-    return this.readTurnTrace(sid, tid, signal);
-  }
-
-  private async readTurnTrace(
-    sid: string,
-    tid: string,
-    signal?: AbortSignal,
-    urgent = false,
+  async turnTrace(
+    sid: string, tid: string, signal?: AbortSignal, turn?: TranscriptTurn,
   ): Promise<TranscriptIteration[]> {
-    const response = await this.request<{ iterations?: unknown }>(
+    const revision = turn?.trace_revision;
+    const before = turn?.iterations_offset;
+    const query = revision && before ? `?before=${before}&trace_revision=${encodeURIComponent(revision)}` : '';
+    const response = await this.request<{ iterations?: TranscriptIteration[]; prefix_revision?: string }>(
       'GET',
-      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/trace`,
+      `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}/trace${query}`,
       undefined,
       signal,
-      urgent,
     );
-    const rows = Array.isArray(response.iterations) ? (response.iterations as TranscriptIteration[]) : [];
-    if (this.isSessionDeleted(sid)) return rows;
+    const prefix = !!query && response.prefix_revision === revision;
+    const iterations = Array.isArray(response.iterations) ? response.iterations : [];
+    const rows = prefix ? iterations.concat(turn?.iterations ?? []) : iterations;
+    if (this.isSessionDeleted(sid) || (revision && !prefix)) return rows;
     const key = `${sid}\u0000${tid}`;
     this.turnTraces.delete(key);
-    this.turnTraces.set(key, rows);
+    this.turnTraces.set(key, { rows, revision });
     while (this.turnTraces.size > TURN_TRACE_CACHE_LIMIT) {
       const oldest = this.turnTraces.keys().next();
       if (oldest.done) break;

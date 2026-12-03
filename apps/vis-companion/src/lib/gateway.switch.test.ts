@@ -100,48 +100,46 @@ describe('bounded reads during session switches', () => {
     expect(fetched).toHaveBeenCalledOnce();
   });
 
-  // Regression, user report: a session opened slowly. The steps of the long turn in view
-  // were read only after that turn mounted, and the loading sheet waited for them.
-  it('reads the steps of the newest long turn with the opening page', async () => {
-    const steps = [{ position: 1 }, { position: 2 }];
-    const turns = [
-      { turn_id: 'old', status: 'completed', iterations: [{ position: 2 }], iterations_offset: 1 },
-      { turn_id: 'short', status: 'completed', iterations: [{ position: 1 }] },
-      { turn_id: 'long', status: 'completed', iterations: [{ position: 2 }], iterations_offset: 1 },
-    ];
-    const fetched = vi.fn(async (input: RequestInfo | URL) =>
-      String(input).includes('/trace')
-        ? new Response(JSON.stringify({ iterations: steps }))
-        : new Response(JSON.stringify({ turns, total: 3, offset: 0 })),
-    );
+  it('opens with one page and only asks for the missing trace prefix on demand', async () => {
+    const steps = Array.from({ length: 10 }, (_, at) => ({
+      position: at + 1, assistant_prose: 'x'.repeat(1024),
+    }));
+    const turn = (id: string) => ({
+      turn_id: id, status: 'done', iterations: steps.slice(2), iterations_offset: 2, iterations_total: 10,
+    });
+    const oldPage = { turns: [turn('t1'), turn('t2')], total: 2, offset: 0 };
+    const page = { ...oldPage, turns: oldPage.turns.map((row) => ({ ...row, trace_revision: 'a'.repeat(64) })) };
+    const full = { iterations: steps };
+    const prefix = { iterations: steps.slice(0, 2), prefix_revision: page.turns[1].trace_revision };
+    const bodies: string[] = [];
+    const fetched = vi.fn(async (input: RequestInfo | URL) => {
+      const body = JSON.stringify(String(input).includes('/trace') ? prefix : page);
+      bodies.push(body);
+      return new Response(body);
+    });
     vi.stubGlobal('fetch', fetched);
     const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
-    await client.openingTranscript('s1');
-    await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(2));
-    expect(String(fetched.mock.calls[1][0])).toContain('/turns/long/trace');
-
-    expect(await client.turnTrace('s1', 'long', new AbortController().signal)).toEqual(steps);
+    const rows = await client.openingTranscript('s1');
+    expect(fetched).toHaveBeenCalledOnce();
+    expect(bodies.join('').length).toBeLessThan(JSON.stringify(oldPage).length + 2 * JSON.stringify(full).length);
+    expect(await client.turnTrace('s1', 't2', undefined, rows[1])).toEqual(steps);
+    expect(String(fetched.mock.calls[1][0])).toContain(`/turns/t2/trace?before=2&trace_revision=${prefix.prefix_revision}`);
     expect(fetched).toHaveBeenCalledTimes(2);
+    expect(bodies[1].length).toBeLessThan(JSON.stringify(full).length);
+    expect(client.cachedTurnTrace('s1', rows[1])).toEqual(steps);
+    expect(client.cachedTurnTrace('s1', { ...rows[1], trace_revision: 'different' })).toBeNull();
   });
 
-  // Regression, user report: a session full of images jumped under a reader who scrolled up.
-  // Its turns mounted short, and their earlier steps made them taller a moment later.
-  it('reads the earlier steps of a page of turns before they mount', async () => {
-    const steps = [{ position: 1 }, { position: 2 }];
-    const fetched = vi.fn(async () => new Response(JSON.stringify({ iterations: steps })));
+  it('uses the full replacement without appending a stale suffix when a revision changes', async () => {
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ iterations: [{ position: 1 }] })));
     vi.stubGlobal('fetch', fetched);
-    const { GatewayClient, TRANSCRIPT_PAGE } = await import('./gateway');
+    const { GatewayClient } = await import('./gateway');
     const client = new GatewayClient({ url: 'http://gateway.example.com' });
-    const page = Array.from({ length: TRANSCRIPT_PAGE }, (_, index) => ({
-      turn_id: `t${index}`, status: 'completed', iterations: [{ position: 2 }], iterations_offset: 1,
-    }));
-    await client.warmTurnTraces('s1', [...page, { turn_id: 'short', status: 'completed', iterations: [] }]);
-    expect(fetched).toHaveBeenCalledTimes(TRANSCRIPT_PAGE);
-    for (const turn of page) expect(client.cachedTurnTrace('s1', turn)).toEqual(steps);
-    // Nothing is left to read, so the caller does not wait.
-    expect(client.warmTurnTraces('s1', page)).toBeNull();
-    expect(fetched).toHaveBeenCalledTimes(TRANSCRIPT_PAGE);
+    const turn = { turn_id: 'changed', trace_revision: 'old', iterations_offset: 1, iterations: [{ position: 2 }] };
+    expect(await client.turnTrace('s1', 'changed', undefined, turn)).toEqual([{ position: 1 }]);
+    expect(client.cachedTurnTrace('s1', turn)).toBeNull();
+    expect(fetched).toHaveBeenCalledOnce();
   });
 
   it('keeps only the newest turn traces', async () => {

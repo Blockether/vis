@@ -4607,11 +4607,6 @@ function TurnStamp({ position, createdAt }: { position?: number; createdAt?: num
   );
 }
 
-// A windowed turn reads its earlier steps when its trace nears the reader, in both step modes
-// and without a control, as the TUI shows every step. A control that counted the hidden steps
-// opened in Compact mode as a few notes and digests.
-const HISTORY_NEAR_MARGIN = '100%';
-
 /**
  * Whether a windowed turn in the scroller's view still waits for its earlier steps.
  * They land above the turn's newest steps, so all content above them in view moves.
@@ -4624,16 +4619,40 @@ export function earlierStepsPendingInView(scroller: Element): boolean {
   });
 }
 
-function TurnTrace({
-  turn,
-  ...props
-}: Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & { turn: TranscriptTurn }) {
-  // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
-  const [history, setHistory] = useState<TranscriptIteration[] | null>(() =>
-    (turn.iterations_offset ?? 0) > 0 && props.client && props.sid
-      ? props.client.cachedTurnTrace(props.sid, turn)
-      : null,
+function mergeTraceHistory(turn: TranscriptTurn, history: TranscriptIteration[] | null): TranscriptIteration[] {
+  const recent = turn.iterations ?? [];
+  if (!history) return recent;
+  if (turn.trace_revision) return history;
+  // Streamed steps win over an older history response for the same iteration.
+  const key = (step: TranscriptIteration, index: number) => step.position ?? step.id ?? index;
+  const merged = new Map(history.map((step, index) => [key(step, index), step]));
+  recent.forEach((step, index) => merged.set(key(step, index), step));
+  return [...merged.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+}
+
+function cachedHistory(turn: TranscriptTurn, client?: GatewayClient, sid?: string) {
+  return turn.iterations_offset && client && sid ? client.cachedTurnTrace(sid, turn) : null;
+}
+
+function EarlierStepsButton({ failed, onClick }: { failed: boolean; onClick: () => void }) {
+  return (
+    <LoadMore label={failed ? 'Try loading earlier steps again' : 'Load earlier steps'}
+      tone={failed ? 'error' : undefined} onClick={onClick}>
+      {failed ? 'Try again' : 'Load earlier steps'}
+    </LoadMore>
   );
+}
+
+type TurnTraceProps = Omit<ComponentProps<typeof IterationTrace>, 'iterations'> & { turn: TranscriptTurn };
+
+function TurnTrace(props: TurnTraceProps) {
+  return <WindowedTurnTrace key={props.turn.trace_revision} {...props} />;
+}
+
+function WindowedTurnTrace({ turn, ...props }: TurnTraceProps) {
+  // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
+  const [history, setHistory] = useState(() =>
+    cachedHistory(turn, props.client, props.sid));
   const [historyError, setHistoryError] = useState('');
   const markRef = useRef<HTMLDivElement>(null);
   const reading = useRef(false);
@@ -4644,23 +4663,15 @@ function TurnTrace({
     alive.current = controller.signal;
     return () => controller.abort();
   }, []);
-  const iterations = useMemo(() => {
-    const recent = turn.iterations ?? [];
-    if (!history) return recent;
-    // Streamed steps win over an older history response for the same iteration.
-    const merged = new Map(history.map((step, index) => [step.position ?? step.id ?? index, step]));
-    recent.forEach((step, index) => merged.set(step.position ?? step.id ?? index, step));
-    return [...merged.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  }, [history, turn.iterations]);
-  const earlier = history ? 0 : (turn.iterations_offset ?? 0);
-  const canRead = earlier > 0 && !!props.client && !!props.sid;
+  const iterations = useMemo(() => mergeTraceHistory(turn, history), [history, turn]);
+  const canRead = !history && !!turn.iterations_offset && !!props.client && !!props.sid;
   const readHistory = async () => {
     const signal = alive.current;
     if (reading.current || !signal || !props.client || !props.sid) return;
     reading.current = true;
     setHistoryError('');
     try {
-      const rows = await props.client.turnTrace(props.sid, turn.turn_id, signal);
+      const rows = await props.client.turnTrace(props.sid, turn.turn_id, signal, turn);
       // The steps land above the reader, so wait until the transcript stops moving.
       await untilScrollRests(signal);
       if (!signal.aborted) setHistory(rows);
@@ -4674,19 +4685,16 @@ function TurnTrace({
     reach.current = readHistory;
   });
   // A failed read waits for the reader's retry, not for the next scroll past it.
-  const isArmed = canRead && !historyError;
+  const canObserve = typeof IntersectionObserver !== 'undefined';
+  const isArmed = canRead && !historyError && canObserve;
   useEffect(() => {
     const mark = markRef.current;
     if (!isArmed || !mark) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      void reach.current();
-      return;
-    }
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) void reach.current();
       },
-      { root: scrollerOf(mark), rootMargin: HISTORY_NEAR_MARGIN },
+      { root: scrollerOf(mark) },
     );
     observer.observe(mark);
     return () => observer.disconnect();
@@ -4697,11 +4705,7 @@ function TurnTrace({
       {isArmed && (
         <div ref={markRef} aria-hidden="true" data-anchor="skip" data-earlier-steps="" className="h-px" />
       )}
-      {canRead && historyError && (
-        <LoadMore label="Try loading earlier steps again" tone="error" onClick={() => void readHistory()}>
-          Try again
-        </LoadMore>
-      )}
+      {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
       {historyError && <p role="alert" className="text-ui text-err-ink">{historyError}</p>}
       <IterationTrace {...props} iterations={iterations} whole={props.whole || history !== null} />
     </>

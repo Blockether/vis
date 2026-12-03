@@ -3600,6 +3600,7 @@ SessionSuggestions: TypeAlias = list[JSONValue]
 class TranscriptTurnsItem(TypedDict):
     turn_id: str
     iterations: list[dict[str, JSONValue]]
+    trace_revision: NotRequired[str]
     council: NotRequired[TurnCouncil | None]
 
 
@@ -3633,7 +3634,8 @@ class TurnAttachmentLink(TypedDict):
 
 
 class TurnTrace(TypedDict):
-    iterations: list[dict[str, JSONValue]]
+    iterations: list[dict[str, JSONValue]] | None
+    prefix_revision: NotRequired[str]
 
 
 class SessionUsageUsageExtensions(TypedDict):

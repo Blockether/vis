@@ -490,9 +490,13 @@
 
 (defn- turn-trace-handler
   [request]
-  (if (http/path-sid request)
-    (http/json-response {:iterations (state/turn-trace (http/path-sid request)
-                                                       (get-in request [:path-params :tid]))})
+  (if-let [sid (http/path-sid request)]
+    (let [tid (get-in request [:path-params :tid])
+          before (some-> (get-in request [:query-params "before"]) parse-long)
+          revision (get-in request [:query-params "trace_revision"])]
+      (http/json-response (if (and before revision)
+                            (or (state/turn-trace-response tid before revision) {:iterations nil})
+                            {:iterations (state/turn-trace sid tid)})))
     (http/session-404 (get-in request [:path-params :sid]))))
 
 (defn- path-iid [request] (get-in request [:path-params :iid]))

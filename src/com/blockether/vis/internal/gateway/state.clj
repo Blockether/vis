@@ -4052,6 +4052,11 @@
   (str (subs object 0 (dec (.length object))) (when (> (.length object) 2) ",")
        "\"" field "\":" value "}"))
 
+(defn- trace-revision
+  "A retry replaces the persisted steps with new IDs. IDs also detect added or removed steps."
+  [iterations]
+  (util/sha256-hex (pr-str (mapv :id iterations))))
+
 (defn- transcript-turn
   "Hydrate one persisted turn in the canonical remote-channel shape and attach
    the canonical TUI/CLI bubble-footer strings."
@@ -4221,6 +4226,9 @@
                            :request (or (council-text (:council turn)) (:user-request turn))))
           (some? iteration-limit)
           (assoc :iterations-offset iteration-offset :iterations-total (count all-iterations))
+
+          (and (pos? iteration-offset) (not in-flight?))
+          (assoc :trace-revision (trace-revision all-iterations))
 
           (seq (get att-by-soul (str (:id turn))))
           (assoc :attachments (get att-by-soul (str (:id turn))))
@@ -4539,10 +4547,9 @@
    Each iteration carries the same attachment descriptors as the transcript: the
    human's own list, without bytes. `:iteration_id` and `:index` name the byte
    endpoint row, so a client loads an earlier step's image from there."
-  [db turn-id]
+  [db iterations]
   (let [iters
-        (->> (persistance/db-list-session-turn-iterations db turn-id)
-             (mapv with-display-iteration))
+        (mapv with-display-iteration iterations)
 
         atts-by-iter
         (when (seq iters)
@@ -4558,17 +4565,26 @@
                               it))
                           iters))))
 
-(defn turn-trace
-  "The canonical persisted iteration trace for one turn id. Returns a possibly
-   empty vector for a valid id, nil for an invalid id or read failure."
-  [_sid tid]
-  (try (when-let [turn-id (some-> tid
-                                  str
-                                  parse-uuid)]
-         (hydrated-turn-trace (lp/db-info) turn-id))
+(defn turn-trace-response
+  "Read only the prefix when the window still describes these persisted steps."
+  [tid before revision]
+  (try (when-let [turn-id (some-> tid str parse-uuid)]
+         (let [db (lp/db-info)
+               iterations (vec (persistance/db-list-session-turn-iterations db turn-id))
+               prefix? (and before (<= 1 (long before) (count iterations))
+                            (= revision (trace-revision iterations)))]
+           (cond-> {:iterations (hydrated-turn-trace db (if prefix?
+                                                          (subvec iterations 0 before)
+                                                          iterations))}
+             prefix? (assoc :prefix-revision revision))))
        (catch Throwable t
          (tel/log! :warn ["gateway: turn-trace hydration failed" tid (ex-message t)])
          nil)))
+
+(defn turn-trace
+  "Read the full persisted trace for one turn, or nil on failure."
+  [_sid tid]
+  (:iterations (turn-trace-response tid nil nil)))
 
 (defn- report-agent-outcome!
   [db sid tid child]

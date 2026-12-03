@@ -1685,6 +1685,7 @@ export interface TranscriptTurn {
   /** Number of earlier steps omitted from this window. */
   iterations_offset?: number;
   iterations_total?: number;
+  trace_revision?: string;
   /** The subagents that this turn started, in the row shape of the `subscription.ready` agents. Absent without subagents. */
   agents?: Subagent[];
   /** The stored clock of the team of this turn. Absent without subagents. */
