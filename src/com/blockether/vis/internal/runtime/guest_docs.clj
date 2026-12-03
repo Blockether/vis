@@ -185,7 +185,7 @@
            (for [[id entry] shim-verbs
                  :let [name (builtin-name naming id)]
                  :when (or (nil? signatures) (contains? signatures name))]
-             (let [page (tool-page d id entry name (get signatures name))]
+             (let [page (tool-page d id entry name (when-not (= "ls" id) (get signatures name)))]
                [name (assoc page :rendered (corpus/entry-text (assoc page :name name) "callable"))]))))))
 
 (def ^:private python-shim-records

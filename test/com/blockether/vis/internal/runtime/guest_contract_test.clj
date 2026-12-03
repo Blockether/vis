@@ -5,6 +5,7 @@
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.worker-peer :as peer]
@@ -63,12 +64,9 @@
         (doseq [row rows]
           (matches! "binding_row" (wire/->wire row)))))
   (it "accepts MCP bindings with and without a tool input schema"
-      (let [door (fn [payload]
-                   (wire/json-str (case (nth (json/read-json payload) 2)
-                                    "dir" {"names" ["echo"]}
-                                    "attribute" {"name" "echo"})))
-            schema {"type" "object"}]
-        (with-redefs [guest/mcp-lookup (constantly door)]
+      (let [schema {"type" "object"}]
+        (with-redefs [guest/bound-row (constantly {})
+                      mcp/guest-catalog (constantly {"attributes" {"echo" "echo"}})]
           (doseq [expected [nil schema]]
             (let [rows (#'guest/mcp-rows {:language :clojure} "fixture" "fixture" [{"name" "echo" "input_schema" expected}])
                   row (get rows "fixture.echo")]

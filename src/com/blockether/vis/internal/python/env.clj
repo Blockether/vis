@@ -800,7 +800,11 @@
       (add-protected-names! session protected)
       (when (seq tools) (python-host/install-tools! session tools (partial py-install-tool!)))
       (python-host/mark-task-tools! session entries)
-      (update-json! session "__vis_task_tools__" (into {} (map (juxt :name #(boolean (or (:task-kind %) (:task? %))))) entries))
+      (update-json! session "__vis_task_tools__"
+                    (into {} (map (fn [{:keys [name task? task-kind]}]
+                                    [name (cond
+                                            (or (= :mcp task-kind) (and (= "bash" name) task?)) "rpc"
+                                            :else (boolean (or task? task-kind)))]) entries)))
       (doseq [{:keys [name val]}
               entries
 
@@ -1233,7 +1237,10 @@ def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib
                                            (apropos-rows (keywordize-facts facts) pattern))))
      "__vis_doc__" (discovery-tool 'doc
                                    (fn [facts target live]
-                                     (doc-text (keywordize-facts facts) target live)))}
+                                     (let [{:strs [doc signature]} live
+                                            text (when (seq doc)
+                                                   (if signature (str target signature "\n\n" doc) doc))]
+                                        (doc-text (keywordize-facts facts) target text))))}
     (partial py-install-sync-tool!))
   (exec! session "import vis_introspection\nvis_introspection.install(globals())")
   (doseq [[sym text] introspection-doc]

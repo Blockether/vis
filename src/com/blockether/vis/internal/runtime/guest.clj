@@ -10,6 +10,7 @@
             [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.editing.core :as editing]
+            [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.foundation.shim-ls :as ls]
@@ -351,46 +352,28 @@
               seq)
       (extension/registered-extensions)))
 
-(defn- mcp-lookup
-  [ctx]
-  (when (bound-row ctx "__vis_mcp_call__")
-    (let [shim
-          (some #(when (= "foundation-mcp" (:ext/name %)) %) (extensions ctx))
-
-          bindings
-          (some-> (first (extension/ext-sandbox-shims shim))
-                  :shim/bindings)]
-
-      (some-> bindings
-              (apply [])
-              (get "__vis_mcp_catalog__")))))
-
 (defn- mcp-rows
   [ctx id alias schemas]
-  (when-let [door (mcp-lookup ctx)]
+  (when (bound-row ctx "__vis_mcp_call__")
     (extension/with-context
       {:env (:environment ctx)}
       (let [{:strs [naming]} (guest-docs/descriptor (:language ctx))
-            lookup #(json/read-json (door (wire/json-str (into [id "tool"] %))))
             schema-by-name (into {} (map (juxt #(get % "name") identity)) schemas)]
-
         (into {}
-              (keep (fn [member]
-                      (when-let [exact (get (lookup ["attribute" member]) "name")]
-                        (let [name (guest-docs/qualified-name naming alias member)
-                              {:strs [description input_schema]} (get schema-by-name exact)
-                              binding-id (str alias "." member)]
-
-                          [binding-id
-                           {"id" binding-id
-                            "name" name
-                            "local" false
-                            "body" description
-                            "doc" (when description
-                                    (str description "\n\nInput schema: " (wire/json-str input_schema)))
-                            "contract" input_schema
-                            "prefix" ["mcp_call" id exact]}]))))
-              (get (lookup ["dir"]) "names"))))))
+              (map (fn [[member exact]]
+                     (let [name (guest-docs/qualified-name naming alias member)
+                           {:strs [description input_schema]} (get schema-by-name exact)
+                           binding-id (str alias "." member)]
+                       [binding-id
+                        {"id" binding-id
+                         "name" name
+                         "local" false
+                         "body" description
+                         "doc" (when description
+                                 (str description "\n\nInput schema: " (wire/json-str input_schema)))
+                         "contract" input_schema
+                         "prefix" ["mcp_call" id exact]}])))
+              (get (mcp/guest-catalog id "tool") "attributes"))))))
 
 (defn- bind-reply
   [value tools remove]
@@ -835,7 +818,7 @@
                         (when (and (#{"doc" "skill"} kind) (= wanted (corpus/normalize-name name)))
                           (corpus/entry-text entry)))
                       (corpus/entries)))
-              (when (mcp-lookup ctx)
+              (when (bound-row ctx "__vis_mcp_call__")
                 (some-> (corpus/resolve-entry (str/replace-first target separator "."))
                         corpus/entry-text))))))))
 

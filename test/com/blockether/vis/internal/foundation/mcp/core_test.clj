@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.foundation.mcp.core-test
   (:require [babashka.http-client :as http]
+            [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
@@ -13,8 +14,10 @@
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.loop.environment :as loop-env]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.extensions :as py-extensions]
             [com.blockether.vis.test-python-context :as tpc]
+            [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
@@ -1210,12 +1213,18 @@
                                         [server {"python_name" (#'mcp/python-name server)}]))
                                  servers)}}})
 
+(defn- bind-servers!
+  [ctx & servers]
+  (ep/bind-ctx! ctx (apply servers-ctx servers) (System/getProperty "user.home")
+                (mcp/guest-catalogs extension/*current-environment*)))
+
 (defn- bind-verb!
   "Bind the symbols of the MCP extension in `ctx`, as the engine does at each turn."
-  [ctx]
-  (loop-env/sync-active-extension-symbols!
-    {:python-context ctx :extensions (atom [mcp/vis-extension]) :active-extensions (atom [])}
-    [mcp/vis-extension]))
+  ([ctx] (bind-verb! ctx {}))
+  ([ctx env]
+   (loop-env/sync-active-extension-symbols!
+     (assoc env :python-context ctx :extensions (atom [mcp/vis-extension]) :active-extensions (atom []))
+     [mcp/vis-extension])))
 
 (defn- extension-call!
   "Call `tool` through `vis.tools`, as an extension of a session with the MCP
@@ -1431,6 +1440,42 @@
                        (expect (not-any? #(= ["resources/read" {"uri" "skill://pdf-processing/secret.md"}] %)
                                          @sent)))))))
 
+(defdescribe mcp-python-rpc-test
+  (it "passes both argument forms to the fake server, one host request per call"
+      (let [sid (str (random-uuid))
+            server "python-fixture"
+            path (.getCanonicalPath (io/file "test/resources/mcp/fake_mcp_server.py"))]
+        (try
+          (expect (= [server]
+                     (get (mcp/set-session-servers! sid
+                                                   {server {"transport" "stdio"
+                                                            "command" "python3"
+                                                            "args" [path]}})
+                          "connected")))
+          (tpc/with-own [ctx {} (constantly [(System/getProperty "user.dir")])
+                         {:session-id sid :worker? true :jail-enabled? true}]
+            (binding [extension/*current-environment* {:session-id sid}]
+              (bind-verb! ctx {:session-id sid})
+              (bind-servers! ctx server)
+              (let [calls (atom [])
+                    dispatch python-host/dispatch]
+                (with-redefs [python-host/dispatch
+                              (fn [& args]
+                                (when (= (first args) ctx) (swap! calls conj (vec (take-last 2 args))))
+                                (apply dispatch args))]
+                  (let [answer (ep/run-python-block ctx
+                                                   (str "print((await python_fixture.echo(msg='ok'))['content'][0]['text'])\n"
+                                                        "print((await python_fixture.echo({'msg': 'also'}))['content'][0]['text'])"))]
+                    (expect (nil? (:error answer)))
+                    (expect (= "echo: ok\necho: also\n" (:stdout answer)))
+                    (let [requests (filterv (fn [[tool]]
+                                              (or (= "__vis_mcp_call__" tool) (str/starts-with? tool "_task_")))
+                                            @calls)]
+                      (expect (= ["_task_invoke" "_task_invoke"] (mapv first requests)))
+                      (doseq [[_ payload] requests]
+                        (expect (document/valid-json? "runtime" "host_invoke_arguments" (json/read-json payload))))))))))
+          (finally (mcp/set-session-servers! sid {}))))))
+
 (defdescribe mcp-warm-discovery-test
   (it "requires explicit discovery on a cold catalog and never lists on a warm lookup"
       (let [sent (atom [])
@@ -1449,7 +1494,7 @@
               (tpc/with-own
                 [ctx {}]
                 (bind-verb! ctx)
-                (ep/bind-ctx! ctx (servers-ctx "alpha"))
+                (bind-servers! ctx "alpha")
                 (let [cold (ep/run-python-block
                              ctx
                              (str "import inspect\n"
@@ -1461,6 +1506,7 @@
                   (expect (zero? @listed))
                   (expect (empty? @sent)))
                 (expect (nil? (:error (ep/run-python-block ctx "doc(alpha)"))))
+                (bind-servers! ctx "alpha")
                 (let [before [@listed @sent]
                       warm (ep/run-python-block
                              ctx
@@ -1497,16 +1543,18 @@
           (tpc/with-own
             [ctx {}]
             (bind-verb! ctx)
-            (ep/bind-ctx! ctx (servers-ctx "alpha"))
+            (bind-servers! ctx "alpha")
+            (expect (nil? (:error (ep/run-python-block ctx "doc(alpha)"))))
+            (bind-servers! ctx "alpha")
             (let
               [result
                (ep/run-python-block
                  ctx
                  (str
                    "import asyncio\n"
-                   "_ = doc(alpha)\nwork = alpha.resolve_library_id(query='x')\n"
+                   "work = alpha.resolve_library_id(query='x')\n"
                    "assert isinstance(work, asyncio.Task), type(work)\n"
-                   "assert work.get_name().endswith(' alpha.resolve_library_id'), work.get_name()\n"
+                   "assert work.get_name() == 'alpha.resolve-library-id', work.get_name()\n"
                    "r = await work\n"
                    "print(r['tool'], r['content'][0]['text'], r['structured_content']['library'])\n"
                    "print(doc(alpha.resolve_library_id).splitlines()[0])\n"
@@ -1558,11 +1606,13 @@
             (tpc/with-own
               [ctx {}]
               (bind-verb! ctx)
-              (ep/bind-ctx! ctx (servers-ctx "alpha"))
+              (bind-servers! ctx "alpha")
+              (expect (nil? (:error (ep/run-python-block ctx "doc(alpha)"))))
+              (bind-servers! ctx "alpha")
               (let [result (ep/run-python-block
                              ctx
                              (str
-                               "import inspect\n_ = doc(alpha)\n" "sig = inspect.signature(alpha.save_issue)\n"
+                               "import inspect\n" "sig = inspect.signature(alpha.save_issue)\n"
                                "for p in sig.parameters.values():\n"
                                "    print(str(p).replace(' = ...', '').replace('=...', ''))\n"
                                "print(sig.return_annotation.__name__,"
@@ -1591,8 +1641,10 @@
               (tpc/with-own
                 [ctx {}]
                 (bind-verb! ctx)
-                (ep/bind-ctx! ctx (servers-ctx "alpha"))
-                (expect (nil? (:error (ep/run-python-block ctx "_ = doc(alpha)\nslow = alpha.resolve_library_id(query='slow')"))))
+                (bind-servers! ctx "alpha")
+                (expect (nil? (:error (ep/run-python-block ctx "doc(alpha)"))))
+                (bind-servers! ctx "alpha")
+                (expect (nil? (:error (ep/run-python-block ctx "slow = alpha.resolve_library_id(query='slow')"))))
                 (expect (true? (deref started 3000 false)))
                 (let [result (ep/run-python-block
                                ctx
@@ -1612,7 +1664,7 @@
             [ctx {}]
             (bind-verb! ctx)
             (ep/run-python-block ctx "alpha = 5\n")
-            (ep/bind-ctx! ctx (servers-ctx "alpha" "time"))
+            (bind-servers! ctx "alpha" "time")
             (let [taken
                   (ep/run-python-block
                     ctx
@@ -1621,12 +1673,14 @@
                          "del alpha\n"))
 
                   _
-                  (ep/bind-ctx! ctx (servers-ctx "alpha" "time"))
+                  (do (bind-servers! ctx "alpha" "time")
+                      (expect (nil? (:error (ep/run-python-block ctx "doc(alpha)"))))
+                      (bind-servers! ctx "alpha" "time"))
 
                   freed
                   (ep/run-python-block
                     ctx
-                    "_ = doc(alpha)\nprint((await alpha.resolve_library_id(query='x'))['tool'])\n")]
+                    "print((await alpha.resolve_library_id(query='x'))['tool'])\n")]
 
               (expect (nil? (:error taken)))
               (expect (= "5 module ['mcp_time'] <mcp_time: doc(mcp_time) prints its page>\n"
@@ -1635,8 +1689,8 @@
               (expect (= "resolve-library-id\n" (:stdout freed))))))))
   (it "takes away the name of a server that left"
       (tpc/with-own [ctx {}]
-                    (ep/bind-ctx! ctx (servers-ctx "alpha" "figma-dev"))
-                    (ep/bind-ctx! ctx (servers-ctx "figma-dev"))
+                    (bind-servers! ctx "alpha" "figma-dev")
+                    (bind-servers! ctx "figma-dev")
                     (let [result (ep/run-python-block
                                    ctx
                                    "print('alpha' in globals(), figma_dev, __vis_mcp_names__)\n")]

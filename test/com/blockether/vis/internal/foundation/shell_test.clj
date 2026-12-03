@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -2229,6 +2230,35 @@
       (if (some-> (java.lang.ProcessHandle/of pid) (.orElse nil) (.isAlive))
         (if (< n 160) (do (Thread/sleep 25) (recur (inc n))) false)
         true))))
+
+(defdescribe shell-python-rpc-test
+  (it "uses one request to start a shell and one to wait on its handle"
+      (let [sid (str (random-uuid))
+            env {:session-id sid}
+            roots (constantly [(System/getProperty "user.dir")])]
+        (try
+          (tpc/with-own [ctx {} roots {:session-id sid :worker? true :jail-enabled? true}]
+            (ep/set-python-bindings! ctx
+                                     (map (fn [[sym val]] {:sym sym :val val :task? (= 'bash sym)})
+                                          (extension/builtin-sandbox-bindings (constantly env))))
+            (let [calls (atom [])
+                  dispatch python-host/dispatch]
+              (with-redefs [python-host/dispatch
+                            (fn [& args]
+                              (when (= (first args) ctx) (swap! calls conj (nth args (- (count args) 2))))
+                              (apply dispatch args))]
+                (expect (= [0 "one"]
+                           (py ctx "sh = await bash('printf one', wait=5)\n[sh.exit, sh.out.strip()]")))
+                (expect (= true (py ctx "sh = await bash('printf two')\nTrue")))
+                (expect (= [0 "two"]
+                           (py ctx "done, pending = wait(sh, timeout=5)\nassert done == {sh} and not pending\n[sh.exit, sh.out.strip()]")))
+                (expect (= "TypeError"
+                           (py ctx (str "try:\n    wait([])\nexcept TypeError as exc:\n"
+                                        "    kind = type(exc).__name__\nkind"))))
+                (expect (= ["_task_invoke" "_task_invoke" "__vis_wait_first__" "__vis_wait_first__"]
+                           (filterv #(or (= "__vis_wait_first__" %) (= "bash" %) (str/starts-with? % "_task_"))
+                                    @calls))))))
+          (finally (resources/stop-all! sid))))))
 
 (defdescribe shell-attach-signature-test
   (it "binds the keyword-only attach call before recovering a live alias"

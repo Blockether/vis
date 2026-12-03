@@ -91,7 +91,7 @@ def _facts(namespace):
     return facts
 
 
-def _live_doc(namespace, target):
+def _live_facts(namespace, target):
     """Read an already bound object without imports or dynamic member lookup."""
     import inspect
     import types
@@ -99,13 +99,13 @@ def _live_doc(namespace, target):
     parts = target.split(".")
     obj = namespace.get(parts[0])
     if obj is None:
-        return ""
+        return None
     for name in parts[1:]:
         obj = inspect.getattr_static(obj, name, None)
         if type(obj) in (staticmethod, classmethod):
             obj = obj.__func__
         if obj is None:
-            return ""
+            return None
     if type(obj) in (
         types.FunctionType,
         types.BuiltinFunctionType,
@@ -116,18 +116,16 @@ def _live_doc(namespace, target):
     else:
         doc = inspect.getattr_static(obj, "__doc__", None)
     if not isinstance(doc, str):
-        return ""
+        return None
+    facts = {"doc": doc}
     if type(obj) in (types.FunctionType, types.BuiltinFunctionType):
         try:
-            return (
-                target
-                + str(inspect.signature(obj, follow_wrapped=False, eval_str=False))
-                + "\n\n"
-                + doc
+            facts["signature"] = str(
+                inspect.signature(obj, follow_wrapped=False, eval_str=False)
             )
         except (TypeError, ValueError):
             pass
-    return doc
+    return facts
 
 
 class _AproposResults(list):
@@ -171,7 +169,7 @@ def install(namespace):
             name = getattr(target, "__name__", target)
         name = "" if name is None else str(name)
         facts = _facts(namespace)
-        return _ask(namespace, "__vis_doc__", [facts, name, _live_doc(namespace, name)])
+        return _ask(namespace, "__vis_doc__", [facts, name, _live_facts(namespace, name)])
 
     class item(namespace["__vis_AproposItem__"]):
         def __repr__(self):

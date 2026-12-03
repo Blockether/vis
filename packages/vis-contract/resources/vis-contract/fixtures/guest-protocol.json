@@ -615,6 +615,15 @@
       "also": "host_call"
     },
     {
+      "definition": "host_invoke_arguments",
+      "value": {"session": "example", "args": ["__vis_mcp_call__"], "tool_args": ["example", "echo", [], {"msg": "ok"}], "kwargs": {}}
+    },
+    {
+      "definition": "host_cancel_event",
+      "value": {"event": "host_cancel", "id": 71},
+      "also": "guest_to_host_event"
+    },
+    {
       "definition": "block_stdout_event",
       "value": {"event": "block_stdout", "session": "example", "call": "block-1", "data": "NDIK"},
       "also": "guest_to_host_event"

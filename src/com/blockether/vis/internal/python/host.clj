@@ -101,7 +101,7 @@
   (cond
     (= "_task_start" tool) (cond-> reply
                              (= :bash (get reply "kind")) (update "snapshot" shell-display))
-    (= "_task_await" tool) (cond-> reply
+    (contains? #{"_task_await" "_task_invoke"} tool) (cond-> reply
                              (get reply "snapshot") (update "snapshot" shell-display)
                              (get reply "value") (update "value" guest-display))
     (contains? #{"__vis_bash_snapshot__" "_bash_poll" "_bash_wait" "_bash_cancel" "_bash_type"} tool)
@@ -378,17 +378,38 @@
                             (task-outcome (answer binding-name f args)))))
                       (task-outcome (answer binding-name f args)))))))
 
+(defn- invoke-guest-task!
+  [sid call binding-name f args spec display]
+  (let [row (start-guest-task! sid binding-name f args (assoc spec :detachable? false) display)
+        id (:id row)
+        options {:block call :token [call id] :timeout-ms 250
+                 :hold rt/*blocking-wall-hold*}]
+    (try
+      (let [result (loop []
+                     (let [outcome (task/await! sid id options)]
+                       (if (= :running (:state outcome)) (recur) outcome)))]
+        (task/observed! sid id)
+        (task/acknowledge! sid id)
+        (task-reply result))
+      (catch InterruptedException e
+        (task/cancel! sid id :agent :cancel nil)
+        (throw e))
+      (finally (task/await! sid id (assoc options :leave? true))))))
+
 (defn- task-call [session call tool f request]
   (let [[arg x] (get request "args")
         sid (task-session session)]
     (cond
-      (= tool "_task_start")
+      (contains? #{"_task_start" "_task_invoke"} tool)
       (if-let [tool-spec (and f (get-in @task-tools [session arg]))]
         (let [args (call-args (guest-records (get request "tool_args"))
                               (guest-records (get request "kwargs")))
               args (if (= "council.run" arg) (council-arguments sid args) args)
-              row (start-guest-task! sid arg f args tool-spec (get request "call_display"))]
-          {"id" (:id row) "name" (:name row)})
+              display (get request "call_display")]
+          (if (= "_task_invoke" tool)
+            (invoke-guest-task! sid call arg f args tool-spec display)
+            (let [row (start-guest-task! sid arg f args tool-spec display)]
+              {"id" (:id row) "name" (:name row)})))
         (throw (ex-info (str "no Task tool named `" arg "` in this session") {})))
 
       ;; Wire keys, as in a tool result: a SubagentTask reads `child_id`, not `child-id`.
@@ -411,7 +432,7 @@
           "_task_rename" (when owned? (task/rename! sid arg (str x))))))))
 
 (def ^:private task-ops
-  #{"_task_start" "_task_await" "_task_ack" "_task_cancel" "_task_state" "_task_cancelling"
+  #{"_task_start" "_task_invoke" "_task_await" "_task_ack" "_task_cancel" "_task_state" "_task_cancelling"
     "_task_uncancel" "_task_rename" "_task_list" "_task_snapshot" "_task_await_batch"})
 
 (defn call-bound-tool

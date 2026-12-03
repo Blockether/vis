@@ -7,6 +7,7 @@
             [clojure.string :as string]
             [charred.api :as json]
             [com.blockether.vis.internal.python.env :as ep]
+            [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.activity.core :as activity]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.editing.core :as editing]
@@ -238,6 +239,27 @@
                                "print('AGENTS.md' in text.split(), 'vis-host-python/' in text, "
                                "'ls.py' in batch.split() and 'core.clj' in batch.split(), "
                                "ls(d, pattern='ls.py').split('\\n')[1:] == ['ls.py'])"))))))))
+
+(defdescribe
+  ls-page-rpc-test
+  (it "reads a page list through one request in the confined worker"
+      (let [roots (constantly [(System/getProperty "user.dir")])]
+        (tpc/with-own
+          [ctx {} roots {:worker? true :jail-enabled? true}]
+          (let [calls (atom [])
+                dispatch python-host/dispatch]
+
+            (with-redefs [python-host/dispatch (fn [& args]
+                                                 (when (= (first args) ctx)
+                                                   (swap! calls conj (nth args (- (count args) 2))))
+                                                 (apply dispatch args))]
+              (expect (= "3 [1, 2, 3]\n"
+                         (out ctx
+                              (str "first = ls('resources/vis-host-python', limit=1)\n"
+                                   "pages = list(first.pages(3))\n"
+                                   "print(len(pages), [p.next_offset for p in pages])"))))
+              (expect (= ["__vis_ls_page__" "__vis_page_call__"]
+                         (filterv #{"__vis_ls_page__" "__vis_page_call__"} @calls)))))))))
 
 (defdescribe
   ls-shim-failure-test
@@ -602,8 +624,8 @@
          "import json\n"
          "saved = __vis_ls_page__\n" "saved_page = __vis_page_call__\n"
          "cursor = {'door': 'page.next', 'replay': {'tool': 'ls', 'args': [['e']], 'kwargs': {'offset': [7]}}}\n"
-         "def bridge(paths, opts):\n"
-         "    assert paths == 'd' and opts == {}\n"
+         "def bridge(paths, args, opts):\n"
+         "    assert paths == 'd' and args == () and opts == {}\n"
          "    return {'__vis_page__': {'text': 'first', 'next_offset': 1, 'next': cursor, 'data': {}}}\n"
          "def page_call(request):\n" "    assert request == cursor\n"
          "    return {'__vis_page__': {'text': 'second', 'next_offset': [None], 'next': None, 'data': {}}}\n"

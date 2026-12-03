@@ -199,7 +199,7 @@
                         (throw error))))
                nil)]
     ;; The cancel snapshot sees this call even if the executor has not run it.
-    (swap! (:serving peer) assoc id {:call (get message "call") :task task})
+    (swap! (:serving peer) assoc id {:call (get message "call") :tool (get message "tool") :task task})
     (try (.execute ^ExecutorService (:workers peer) task)
          (catch Throwable error
            (swap! (:serving peer) dissoc id)

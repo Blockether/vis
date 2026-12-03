@@ -13,7 +13,7 @@ def __vis_install_mcp__():
     g = globals()
     # The sandbox name of each server that is bound now. `_bind` is its only writer.
     bound = {}
-    catalogs = None
+    catalogs = {}
 
     def _door(name):
         door = g.get(name)
@@ -26,15 +26,6 @@ def __vis_install_mcp__():
 
     def _call(*args):
         return _door("__vis_mcp_call__")(*args)
-
-    def _arguments(handle, args, kwargs):
-        if len(args) > 1 or (args and not isinstance(args[0], dict)):
-            raise TypeError(
-                repr(handle) + " takes keyword arguments, or one dict of arguments"
-            )
-        merged = dict(args[0]) if args else {}
-        merged.update(kwargs)
-        return merged
 
     def _public(name):
         # A private name is never a tool: `hasattr` probes of the runtime
@@ -102,30 +93,18 @@ def __vis_install_mcp__():
         return plain.get(word, unknown) if isinstance(word, str) else unknown
 
     def _catalog(server, kind, operation, name=None):
-        if catalogs is not None:
-            row = catalogs.get(server, {}).get(kind)
-            if row is None:
-                raise RuntimeError(
-                    f"MCP server {server!r} is not available in this block."
-                )
-            if "error" in row:
-                raise RuntimeError(row["error"])
-            signatures = row["signatures"]
-            if operation == "dir":
-                return {"names": list(row["attributes"])}
-            if operation == "signature":
-                return signatures.get(name, {"missing": True})
-            exact = row["attributes"].get(name) if operation == "attribute" else name
-            return {"name": exact} if exact in signatures else {"missing": True}
-
-        import json
-
-        answer = json.loads(
-            _door("__vis_mcp_catalog__")(json.dumps([server, kind, operation, name]))
-        )
-        if "error" in answer:
-            raise RuntimeError(answer["error"])
-        return answer
+        row = catalogs.get(server, {}).get(kind)
+        if row is None:
+            raise RuntimeError(f"MCP server {server!r} is not available in this block.")
+        if "error" in row:
+            raise RuntimeError(row["error"])
+        signatures = row["signatures"]
+        if operation == "dir":
+            return {"names": list(row["attributes"])}
+        if operation == "signature":
+            return signatures.get(name, {"missing": True})
+        exact = row["attributes"].get(name) if operation == "attribute" else name
+        return {"name": exact} if exact in signatures else {"missing": True}
 
     def _member(parent, cls, kind, name, *, exact):
         if exact and not isinstance(name, str):
@@ -199,13 +178,9 @@ def __vis_install_mcp__():
 
         def __call__(self, *args, **kwargs):
             server, _, name = self._parts
-            if catalogs is not None:
-                return _call(server, ["prompt", name], list(args), kwargs)
-            params = {"name": name}
-            arguments = _arguments(self, args, kwargs)
-            if arguments:
-                params["arguments"] = arguments
-            return _call(server, "prompts/get", params)
+            task = _call(server, ["prompt", name], list(args), kwargs)
+            task.set_name(self.__vis_doc_name__())
+            return task
 
     class _Prompts(_Handle):
         __slots__ = ()
@@ -228,9 +203,9 @@ def __vis_install_mcp__():
 
         def __call__(self, *args, **kwargs):
             server, tool = self._parts
-            if catalogs is not None:
-                return _call(server, tool, list(args), kwargs)
-            return _call(server, tool, _arguments(self, args, kwargs))
+            task = _call(server, tool, list(args), kwargs)
+            task.set_name(self.__vis_doc_name__())
+            return task
 
     class _Server(_Handle):
         __slots__ = ()
@@ -254,7 +229,7 @@ def __vis_install_mcp__():
 
     def _bind(g, data):
         nonlocal catalogs
-        catalogs = data.get("mcp_catalogs")
+        catalogs = data.get("mcp_catalogs") or {}
         # Runs before each block. It reads only `_b`: a block global named `set`
         # or `str` must not stop the next block.
         try:

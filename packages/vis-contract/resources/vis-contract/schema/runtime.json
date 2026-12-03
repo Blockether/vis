@@ -360,7 +360,7 @@
           "type": "string",
           "description": "Parse this JSON string to get the arguments.",
           "contentMediaType": "application/json",
-          "contentSchema": {"$ref": "#/$defs/host_call_arguments"}
+          "contentSchema": {"oneOf": [{"$ref": "#/$defs/host_call_arguments"}, {"$ref": "#/$defs/host_invoke_arguments"}]}
         }
       },
       "required": ["id", "op", "session", "call", "tool", "payload"]
@@ -379,6 +379,19 @@
         }
       },
       "required": ["args", "kwargs"]
+    },
+    "host_invoke_arguments": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Invoke a tool and wait for its result in this request. The connection and active call, not the inner session, choose the caller.",
+      "properties": {
+        "session": {"type": ["string", "null"]},
+        "args": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "string", "minLength": 1}},
+        "tool_args": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
+        "kwargs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/guest_value"}},
+        "call_display": {"type": "string"}
+      },
+      "required": ["args", "tool_args", "kwargs"]
     },
     "host_call_reply": {
       "type": "object",
@@ -677,9 +690,19 @@
       },
       "required": ["event", "session", "call", "data"]
     },
+    "host_cancel_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Cancel the pending host request with this id on the same connection. The host does not reply to the event.",
+      "properties": {
+        "event": {"const": "host_cancel"},
+        "id": {"type": "integer", "minimum": 1}
+      },
+      "required": ["event", "id"]
+    },
     "guest_to_host_event": {
-      "description": "Send output events without an id. The host does not reply.",
-      "oneOf": [{"$ref": "#/$defs/block_stdout_event"}]
+      "description": "Send output or cancel a host request. The host does not reply to the event.",
+      "oneOf": [{"$ref": "#/$defs/block_stdout_event"}, {"$ref": "#/$defs/host_cancel_event"}]
     },
     "binding_delta": {
       "type": "object",

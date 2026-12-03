@@ -260,6 +260,14 @@
                {"error" "Vis could not serve this Python host callback"}))]
     (when (child/claim-reply! peer id) (child/send-line! peer (assoc reply "id" id)))))
 
+(defn- cancel-host-request!
+  [peer {:strs [event id]}]
+  (when (= "host_cancel" event)
+    (let [[before after] (swap-vals! (:serving peer)
+                                    #(if (= "_task_invoke" (get-in % [id :tool])) (dissoc % id) %))]
+      (when-not (identical? before after)
+        (.cancel ^Future (get-in before [id :task]) true)))))
+
 (defn- fail-host-calls!
   "Release matching callbacks that still owe a reply."
   [peer matches? reason]
@@ -900,7 +908,8 @@
                   state {:process process :peer peer :log log}
                   thread (Thread. ^Runnable
                                   #(child/pump! peer
-                                                serve-host-call!
+                                                (with-meta serve-host-call!
+                                                  {:receive-event! (partial cancel-host-request! peer)})
                                                 (fn []
                                                   (str "the python worker exited; see "
                                                        (.getAbsolutePath log))))

@@ -2473,6 +2473,12 @@
                         candidates)
      "signatures" signatures}))
 
+(defn guest-catalog
+  "Read one authorized catalog from the gateway cache only."
+  [server kind]
+  (try (catalog-descriptor kind (warm-catalog server kind))
+       (catch clojure.lang.ExceptionInfo e {"error" (ex-message e)})))
+
 (defn guest-catalogs
   "Snapshot the authorized MCP handles for one guest block without contacting MCP servers.
    New members become visible at the next block. Calls recheck the selected target."
@@ -2480,48 +2486,8 @@
   (binding [extension/*current-environment* env]
     (into {}
           (map (fn [server]
-                 [server
-                  (into {}
-                        (map (fn [kind]
-                               [kind
-                                (try (catalog-descriptor kind (warm-catalog server kind))
-                                     (catch clojure.lang.ExceptionInfo e
-                                       {"error" (ex-message e)}))]))
-                        ["tool" "prompt"])]))
+                 [server (into {} (map (fn [kind] [kind (guest-catalog server kind)])) ["tool" "prompt"])]))
           (keys (visible-servers (:session-id env))))))
-
-(defn- catalog-answer
-  "Read one entry for a client with no block catalog."
-  [[server kind operation wanted]]
-  (let [rows
-        (warm-catalog server kind)
-
-        {:strs [attributes signatures]}
-        (catalog-descriptor kind rows)
-
-        exact
-        (if (= operation "attribute") (get attributes wanted) wanted)]
-
-    (case operation
-      "names"
-      {"names" (mapv #(get % "name") rows)}
-
-      "dir"
-      {"names" (vec (keys attributes))}
-
-      "signature"
-      (get signatures wanted {"missing" true})
-
-      (if (contains? signatures exact) {"name" exact} {"missing" true}))))
-
-(defn- bridge-bindings
-  "The synchronous catalog read of the sandbox shim. Takes JSON and gives JSON."
-  []
-  {"__vis_mcp_catalog__" (fn [request]
-                           (json/write-json-str
-                             (try (catalog-answer (json/read-json (str request)))
-                                  (catch clojure.lang.ExceptionInfo failure
-                                    {"error" (ex-message failure)}))))})
 
 (defn- handle-arguments
   "The one dict of arguments of a call of the handle `target`: one dict, keyword
@@ -2595,34 +2561,32 @@
    the one dict of arguments of the call, and `:argv` gives the arguments of the
    verb for the `:args` that the hooks give back. Nil when the session has no
    server with that name."
-  [env [requested tool arguments]]
-  (let [server
-        (or (canonical-name requested) requested)
-
-        tool
-        (when (and (string? tool) (not (str/blank? tool))) tool)
-
-        prompt
-        (when (and (= "prompts/get" tool) (map? arguments)) (get arguments "name"))
-
-        given
-        (if prompt (get arguments "arguments") arguments)]
-
+  [env [requested tool arguments kwargs :as original]]
+  (let [server (or (canonical-name requested) requested)
+        exact? (some? kwargs)
+        exact-prompt? (and exact? (vector? tool) (= 2 (count tool)) (= "prompt" (first tool)))
+        prompt (cond exact-prompt? (second tool)
+                     (and (not exact?) (= "prompts/get" tool) (map? arguments))
+                     (get arguments "name"))
+        tool-name (when (and (string? tool) (not (str/blank? tool))) tool)]
     (when (contains? (visible-servers (:session-id env)) server)
-      {:name (str/join "."
-                       (cons (python-name server)
-                             (cond prompt ["prompts" (identifier prompt)]
-                                   (= "prompts/list" tool) ["prompts"]
-                                   tool [(identifier tool)])))
-       :args [(if (nil? given) {} given)]
-       :argv (fn [[given]]
-               (cond prompt [server tool
-                             (cond-> (dissoc arguments "arguments")
-                               (seq given)
-                               (assoc "arguments" given))]
-                     (= "prompts/list" tool) (cond-> [server tool] (seq given) (conj given))
-                     tool [server tool given]
-                     :else [server]))})))
+      (let [given (cond exact? (handle-arguments tool arguments kwargs)
+                        prompt (get arguments "arguments")
+                        :else arguments)]
+        {:name (str/join "."
+                         (cons (python-name server)
+                               (cond prompt ["prompts" (identifier prompt)]
+                                     (and (not exact?) (= "prompts/list" tool)) ["prompts"]
+                                     tool-name [(identifier tool-name)])))
+         :args [(or given {})]
+         :argv (fn [[updated]]
+                 (cond exact? (if (= updated given) original [server tool [] updated])
+                       prompt [server tool
+                               (cond-> (dissoc arguments "arguments")
+                                 (seq updated) (assoc "arguments" updated))]
+                       (= "prompts/list" tool) (cond-> [server tool] (seq updated) (conj updated))
+                       tool-name [server tool updated]
+                       :else [server]))}))))
 
 (def ^:private resource-source
   "The `:source` of the attachment descriptor of an MCP resource."
@@ -2852,7 +2816,7 @@
                              "Do not repeat a call that can already have changed data.")
                         mcp-prompt))
      :ext/sandbox-shims
-     [{:shim/name "mcp" :shim/bindings bridge-bindings :shim/source "vis-host-python/mcp.py"}]
+     [{:shim/name "mcp" :shim/source "vis-host-python/mcp.py"}]
      :ext/kind "foundation"}))
 
 (defn register! [] (extension/register-extension! vis-extension))

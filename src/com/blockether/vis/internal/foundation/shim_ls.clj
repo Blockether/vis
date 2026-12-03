@@ -264,8 +264,13 @@
   {"__vis_list_directories__" (fn list-directories [args-json]
                                 (json/write-json-str (observed-listing (json/read-json
                                                                          (str args-json)))))
-   "__vis_ls_page__" (fn ls-page [paths opts]
-                       (ls-reply! extension/*current-environment* paths opts))})
+   "__vis_ls_page__" (fn ls-page [paths args kwargs]
+                       (when (> (count args) 2)
+                         (access/fail! "TypeError" "ls takes at most three positional arguments."))
+                       (when-let [duplicate (some #(when (contains? kwargs %) %) (take (count args) ["depth" "is_hidden"]))]
+                         (access/fail! "TypeError" (str "ls got multiple values for " duplicate ".")))
+                       (ls-reply! extension/*current-environment* paths
+                                  (merge (zipmap ["depth" "is_hidden"] args) kwargs)))})
 
 (def vis-extension
   (extension/extension
