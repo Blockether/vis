@@ -2264,8 +2264,9 @@
 ;; ── Breadcrumb ──────────────────────────────────────────────────────────────
 
 (defn breadcrumb
-  "Header path of child session `sid` from its cached team, such as `LEADER → IMPLEMENT · Fix
-   parser`: `{:text :parent-id}`, or nil when the TUI does not know the parent."
+  "Header path of child session `sid` from its cached team, such as `LEADER > IMPLEMENT · Fix
+   parser`: `{:text :parent-id}`, or nil when the TUI does not know the parent. The step mark
+   is `>`, not `→`: the terminal font draws the arrow small and low (user report)."
   [sid]
   (let [pairs
         (numbered (:agents (summary sid)))
@@ -2286,7 +2287,7 @@
                                                   pairs))]
                         (name-of parent-pair)
                         "LEADER")
-                      " → "
+                      " > "
                       (name-of pair))})))))
 
 (defn wait-line
