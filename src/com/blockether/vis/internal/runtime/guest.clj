@@ -874,7 +874,8 @@
       (binding [render/*spelling* (some-> (:language ctx) guest-docs/descriptor (get "spelling"))]
         (let [args (mapv decode-bytes args)
               args (if (= id "council.run") (host/council-arguments (:session ctx) args) args)
-              value (host/guest-display (apply invoke ctx args))]
+              value (apply invoke ctx args)
+              value (if (:legacy-sdk? ctx) value (host/guest-display value))]
           (encode-bytes (if-let [store (:page-store ctx)]
                           (pages/seal store (:session ctx) value)
                           value)))))))

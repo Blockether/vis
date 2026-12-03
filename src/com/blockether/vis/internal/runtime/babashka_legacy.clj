@@ -95,6 +95,21 @@
   [features wire-name]
   (if (= 1 (get features "protocol")) (str/replace wire-name "_" "-") wire-name))
 
+(defn sdk-binding
+  "Keep the protocol 1 SDK binding for the wait result."
+  [row]
+  (cond-> row
+    (= "wait-first" (get row "id")) (assoc "local" false "keyword_result" true)))
+
+(defn sdk-handler
+  "Adapt startup context and wait for an SDK package pinned to protocol 1."
+  [ctx tool]
+  (case tool
+    "guest.context" (fn [] (guest/block-context ctx))
+    "wait-first" (fn [handles & args]
+                   (update-vals (apply (guest/handler ctx tool) handles args) #(mapv handles %)))
+    (guest/handler (assoc ctx :legacy-sdk? true) tool)))
+
 (defn service
   "Serve a call from an old worker."
   [{:keys [session active tools environment features]} message]

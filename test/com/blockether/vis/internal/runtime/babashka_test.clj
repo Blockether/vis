@@ -463,7 +463,11 @@
                 (expect (not (identical? (runtime/adapter reopened) (runtime/adapter current))))
                 (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))
                 (when legacy?
-                  (expect (nil? (get @(:features (runtime/context reopened)) "sdk"))))
+                  (let [features @(:features (runtime/context reopened))]
+                    (expect (= 1 (get features "protocol")))
+                    (when (= 2 (get features "sdk"))
+                      (expect (= "{:done [], :pending []}\n"
+                                 (:stdout (guest/run-block! reopened "(prn (vis/wait-first []))" nil)))))))
                 (expect (= ":fresh\n" (:stdout (guest/run-block! current "(println :fresh)" nil))))
                 (expect (= 2 (get @(:features (runtime/context current)) "sdk")))))
             (binding [activation/*boot-view* (atom nil)

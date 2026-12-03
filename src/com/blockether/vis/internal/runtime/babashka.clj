@@ -117,8 +117,9 @@
     {"value"
      (wire/json-str
        (try (if-let [invoke (and (= (legacy/wire-name @features "host_call") op) (= session caller) (get @active call))]
-              (if-let [handler (guest/handler (assoc context :environment environment :call call
-                                                           :cancel-token (:cancel-token (meta invoke))) tool)]
+              (if-let [handler ((if (= 1 (get @features "protocol")) legacy/sdk-handler guest/handler)
+                                (assoc context :environment environment :call call
+                                               :cancel-token (:cancel-token (meta invoke))) tool)]
                 (let [{:strs [args kwargs]} (json/read-json payload)]
                   (when-not (and (vector? args) (or (nil? kwargs) (map? kwargs)))
                     (throw (ex-info "Invalid guest tool arguments." {})))
@@ -170,6 +171,7 @@
           facts (guest/catalog (assoc context :environment (or (some-> environment :extension-sync deref :env)
                                                                 environment))
                                :clojure current)
+          facts (if (= 1 (get @features "protocol")) (mapv legacy/sdk-binding facts) facts)
           by-id (into {} (map (juxt #(get % "id") identity)) facts)
           before (into {} (map (juxt #(get % "id") identity)) @catalog-rows)
           stale (keep (fn [[id row]] (when (not= (get row "name") (get-in by-id [id "name"])) id)) before)
