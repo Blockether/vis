@@ -110,6 +110,24 @@ describe('session metadata audit lease', () => {
     expect(session).toHaveBeenCalledTimes(12);
   });
 
+  it('falls back to 30 seconds after an idle audit fails and restores the lease on success', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const read = vi.fn(async () => idle).mockResolvedValueOnce(idle).mockRejectedValueOnce(new Error('Offline'));
+    const { session, events } = open(true, read);
+    await advance(0);
+    act(() => events.emit(ready));
+    await advance(auditMs);
+    expect(session).toHaveBeenCalledTimes(2);
+    await advance(29_999);
+    expect(session).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(session).toHaveBeenCalledTimes(3);
+    await advance(auditMs - 1);
+    expect(session).toHaveBeenCalledTimes(3);
+    await advance(1);
+    expect(session).toHaveBeenCalledTimes(4);
+  });
+
   it('keeps the legacy cadence until a gateway grants a lease', async () => {
     const { session } = open(true);
     await advance(0);
@@ -130,7 +148,7 @@ describe('session metadata audit lease', () => {
     await advance(1);
     expect(session).toHaveBeenCalledTimes(2);
     await advance(3_600_000 - 15_000);
-    expect(session).toHaveBeenCalledTimes(16);
+    expect(session).toHaveBeenCalledTimes(121);
   });
 
   it('adopts a remote turn when ready disagrees during a fresh idle audit', async () => {
@@ -222,6 +240,39 @@ describe('session metadata audit lease', () => {
     act(() => events.emit({ ...ready, cursor: 10, current_turn_id: null }));
     await act(async () => { finish([]); });
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
+  });
+
+  it('recovers a remote running turn when its trace is temporarily unavailable', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const running = { ...idle, live: true, current_turn_id: 'remote-without-trace', running_request: 'Remote request with delayed trace' };
+    const read = vi.fn(async (): Promise<typeof idle> => running).mockResolvedValueOnce(idle);
+    const trace = vi.fn(async (): Promise<[]> => []).mockRejectedValueOnce(new Error('Temporary trace read failure'));
+    const { events } = open(true, read, undefined, trace);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'remote-without-trace' }));
+    await advance(0);
+    expect(trace).toHaveBeenCalledOnce();
+    await advance(30_000);
+    expect(trace).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Remote request with delayed trace')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeVisible();
+  });
+
+  it('does not wait for the lease when adoption is stuck on a trace read', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const running = { ...idle, live: true, current_turn_id: 'stuck-trace', running_request: 'A remote turn' };
+    const read = vi.fn(async (): Promise<typeof idle> => running).mockResolvedValueOnce(idle);
+    const trace = vi.fn(async (_sid?: string, _tid?: string, _signal?: AbortSignal): Promise<[]> => [])
+      .mockImplementationOnce(() => new Promise<[]>(() => {}));
+    const { events } = open(true, read, undefined, trace);
+    await advance(0);
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'stuck-trace' }));
+    await advance(0);
+    expect(trace).toHaveBeenCalledOnce();
+    await advance(30_000);
+    expect(trace).toHaveBeenCalledTimes(2);
+    expect(trace.mock.calls[0][2]?.aborted).toBe(true);
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeVisible();
   });
 
   it('clears a painted running turn within 30 seconds when its status probe is unavailable', async () => {

@@ -1010,10 +1010,7 @@ const listedSessions = new Set<string>();
  */
 const transcriptStamps = new Map<string, string>();
 
-export const SESSION_METADATA_AUDIT = {
-  ...gatewaySchema['x-vis-session-metadata-audit'],
-  maxRetryMs: gatewaySchema.$defs.subscription_ready_payload.properties.audit_after_ms.const,
-};
+export const SESSION_METADATA_AUDIT = gatewaySchema['x-vis-session-metadata-audit'];
 
 /** Turns per windowed transcript fetch — the page the UI pulls and pushes. */
 export const TRANSCRIPT_PAGE = 24;

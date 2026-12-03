@@ -1050,10 +1050,13 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
 }
 
 /** Schedule metadata reads without letting repeated ready frames extend a lease. */
-function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<boolean>, isRunning: () => boolean) {
+function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<'idle' | 'running' | false>, isRunning: () => boolean) {
   const cadence = SESSION_METADATA_AUDIT;
   let auditMs = cadence.legacy_live_ms;
+  let readyIdle: boolean | null = null;
+  let appliedIdle = false;
   let lastReadAt = Date.now();
+  let audited = false;
   let failures = 0;
   let requested = 0;
   let repaired = 0;
@@ -1064,8 +1067,9 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
   let timer: number;
   function arm() {
     window.clearTimeout(timer);
-    const interval = requested > repaired ? cadence.repair_retry_ms : live ? auditMs : cadence.disconnected_ms;
-    const cap = isRunning() ? cadence.legacy_live_ms : cadence.maxRetryMs;
+    const repairing = requested > repaired;
+    const cap = live && readyIdle && appliedIdle && !isRunning() && !repairing ? auditMs : cadence.legacy_live_ms;
+    const interval = repairing ? cadence.repair_retry_ms : live ? cap : cadence.disconnected_ms;
     const due = lastReadAt + Math.min(cap, interval * 2 ** failures);
     if (!stopped) timer = window.setTimeout(tick, Math.max(0, due - Date.now()));
   }
@@ -1075,17 +1079,25 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
     attempt?.abort();
     const current = (attempt = new AbortController());
     const revision = requested;
-    const ok = await read(revision > repaired, current.signal).catch(() => false);
-    if (attempt !== current) return;
-    if (ok) repaired = revision;
-    failures = ok ? 0 : failures + 1;
-    attempt = null;
+    // Pending adoption must not hold the five-minute lease either.
+    audited = true;
+    appliedIdle = false;
     lastReadAt = Date.now();
+    timer = window.setTimeout(() => void tick(true), cadence.legacy_live_ms);
+    const result = await read(revision > repaired, current.signal).catch(() => false as const);
+    if (attempt !== current) return;
+    if (result) repaired = revision;
+    appliedIdle = result === 'idle';
+    failures = result ? 0 : failures + 1;
+    attempt = null;
     arm();
   }
   arm();
   return {
-    ready: (verdict?: 'repair' | 'disagree') => {
+    ready: (idle: boolean, verdict?: 'repair' | 'disagree', lease?: number) => {
+      if (!idle) appliedIdle = false;
+      readyIdle = idle;
+      auditMs = lease && Number.isFinite(lease) ? lease : cadence.legacy_live_ms;
       // An HTTP read started before this ready frame cannot apply its snapshot.
       // Abort it even if the frame agrees with what the screen already paints.
       const pending = attempt !== null;
@@ -1104,21 +1116,28 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
         void tick();
         return;
       }
-      if (pending) arm();
+      arm();
     },
-    reschedule: () => { if (!attempt) arm(); },
+    openedIdle: () => {
+      if (readyIdle !== null || audited) return;
+      appliedIdle = true;
+      arm();
+    },
+    reschedule: () => {
+      if (isRunning()) appliedIdle = false;
+      if (!attempt) arm();
+    },
     repair: () => { requested += 1; void tick(); },
     wake: () => void tick(true),
     connection: (connected: boolean) => {
       if (connected === live) return;
       live = connected;
-      if (!live) auditMs = cadence.legacy_live_ms;
+      if (!live) {
+        auditMs = cadence.legacy_live_ms;
+        readyIdle = null;
+        appliedIdle = false;
+      }
       if (!attempt) arm();
-    },
-    lease: (cursor: unknown, interval: number | undefined) => {
-      if (typeof cursor !== 'number' || !interval || !Number.isFinite(interval) || auditMs === interval) return;
-      auditMs = interval;
-      if (live && !attempt) arm();
     },
     stop: () => { stopped = true; attempt?.abort(); window.clearTimeout(timer); },
   };
@@ -1653,6 +1672,7 @@ export function SessionScreen({
   const probeTurnOnWakeRef = useRef<(() => void) | null>(null);
   const reconcileRefusedStopRef = useRef<(() => void) | null>(null);
   const rescheduleAuditRef = useRef<(() => void) | null>(null);
+  const noteIdleOpenRef = useRef<(() => void) | null>(null);
   // turn id -> what THIS device authored for a message it queued behind the running
   // turn. A user cancel drops the whole pre-cancel backlog server-side
   // (`drop-cancelled-backlog!`), so without a local copy the text, its pastes and its
@@ -2856,6 +2876,9 @@ export function SessionScreen({
       // on screen when the bubble takes it over, or the two swap places and the
       // turn flickers.
       await adoptRunningTurn(row, controller.signal, rows);
+      if (!controller.signal.aborted && rows && row && !(row.live ?? row.status === 'running')) {
+        noteIdleOpenRef.current?.();
+      }
     })();
     return () => controller.abort();
   }, [client, sid, loadTranscript, acceptQueueBacklog, adoptRunningTurn]);
@@ -2863,7 +2886,7 @@ export function SessionScreen({
   // The replay cursor repairs gaps immediately. The gateway's audit lease also
   // catches metadata changes that never reached the stream.
   useEffect(() => {
-    const reconcileOnce = async (repair: boolean, signal: AbortSignal) => {
+    const reconcileOnce = async (repair: boolean, signal: AbortSignal): Promise<'idle' | 'running' | false> => {
       // Reconciliation uses the running-turn snapshot taken before later transcript and
       // queue reads, so a newly started turn cannot be cleared by an older verdict.
       const runningTurnBefore = runningTurnRef.current;
@@ -2897,10 +2920,12 @@ export function SessionScreen({
           ? client.transcript(sid, signal, undefined, true)
           : client.transcriptIfMoved(sid, next, signal);
       let nextTurns: TranscriptTurn[] | null = null;
+      let transcriptOk = true;
       try {
         nextTurns = await read();
       } catch {
         if (repair) return false;
+        transcriptOk = false;
       }
       if (signal.aborted) return false;
       // A warm read can already have moved the cache while the screen held old rows.
@@ -2975,14 +3000,15 @@ export function SessionScreen({
           return false;
         }
       }
-      if ((await adoptRunningTurn(next, signal, rowsNow)) === false && repair) return false;
+      if ((await adoptRunningTurn(next, signal, rowsNow)) === false) return false;
       if (signal.aborted) return false;
       // Consumed either way: with no new turns the wake's own pin was enough.
       resumePinRef.current = false;
-      return true;
+      return transcriptOk && (gatewayRunning ? 'running' : 'idle');
     };
     const audit = sessionAudit(reconcileOnce, () => runningRef.current);
     rescheduleAuditRef.current = audit.reschedule;
+    noteIdleOpenRef.current = audit.openedIdle;
     reconcileRefusedStopRef.current = audit.repair;
     const stopLive = subscriptions.subscribeConnection(audit.connection);
     // Every wake signal, DOM *and* native resume (a Capacitor iOS webview can
@@ -3029,8 +3055,7 @@ export function SessionScreen({
       (event) => {
         if (event.type === 'event.elided' && event.reason === 'replay_unavailable') return audit.repair();
         if (event.type !== 'subscription.ready') return;
-        if (typeof event.is_live !== 'boolean') return audit.ready();
-        audit.lease(event.cursor, event.audit_after_ms);
+        if (typeof event.is_live !== 'boolean') return audit.ready(false);
         const nextSession = client.noteSessionGoal(sid, event.goal);
         if (nextSession) setSession(nextSession);
         const agentName = eventString(event, 'agent_name');
@@ -3058,13 +3083,18 @@ export function SessionScreen({
         } else if (event.is_live === false) {
           latestReplayHeadRef.current = null;
         }
-        audit.ready(event.is_repair ? 'repair' : running !== painted ? 'disagree' : undefined);
+        audit.ready(
+          !event.is_live && !running,
+          event.is_repair ? 'repair' : running !== painted ? 'disagree' : undefined,
+          typeof event.cursor === 'number' ? event.audit_after_ms : undefined,
+        );
       },
       { replay: false },
     );
     return () => {
       if (reconcileRefusedStopRef.current === audit.repair) reconcileRefusedStopRef.current = null;
       rescheduleAuditRef.current = null;
+      noteIdleOpenRef.current = null;
       audit.stop();
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);
       stopWake();
