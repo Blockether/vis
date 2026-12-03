@@ -86,7 +86,9 @@
        distinct
        (str/join File/pathSeparator)))
 
-(def ^:private assets {"sdk.clj" "vis/extension.clj" "worker.clj" "worker.clj"})
+;; `sdk.bb` is the guest namespace `vis.extension`. The suffix keeps JVM AOT, which compiles
+;; each `.clj` namespace under resources, away from this Babashka-only file.
+(def ^:private assets {"sdk.clj" "sdk.bb" "worker.clj" "worker.clj"})
 
 (defn- remove-assets!
   [dir]
