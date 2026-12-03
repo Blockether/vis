@@ -705,13 +705,8 @@
 (defn soul
   ([sid] (soul sid nil))
   ([sid include]
-   (try (let [path (str "/v1/sessions/" (enc sid))
-              row (send-json! "GET" (cond-> path include (str "?include=" (name include))))]
-          ;; Compatible older gateways ignore include=resume. Their queued
-          ;; projection is still bounded and never reads the full turn list.
-          (if (and (= include :resume) (not (contains? row "resume")))
-            (send-json! "GET" (str path "?include=queued"))
-            row))
+   (try (send-json! "GET" (cond-> (str "/v1/sessions/" (enc sid))
+                           include (str "?include=" (name include))))
         (catch clojure.lang.ExceptionInfo e
           (when-not (= 404 (:http-status (ex-data e))) (throw e))))))
 

@@ -980,7 +980,49 @@
               (expect (= "Saved" (:title session)))
               (expect (= {"root" "/test"} (:workspace session)))
               (expect (= {:total 247 :offset 237 :has-more true} (:history-cursor session)))
-              (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns session))))))))))
+              (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns session)))))))))
+  (it "samples the legacy cursor before reading the queue"
+      (let [sid (str (random-uuid))
+            base (str "/v1/sessions/" sid)
+            row {"id" sid "status" "idle"}
+            calls (atom [])
+            seq-no (atom 11)
+            drained {"turn_id" "q1" "status" "completed" "request" "look"}]
+        (with-redefs-fn
+          {#'vis/send-json! (fn [_ path]
+                             (swap! calls conj path)
+                             (cond (= path (str base "?include=resume")) row
+                                   (= path (str base "/seq")) {"seq" @seq-no}
+                                   (= path (str base "?include=queued"))
+                                   (do (reset! seq-no 14)
+                                       (assoc row "queued_turns" [{"turn_id" "q1"}]))
+                                   (= path (str base "/transcript?limit=10&attachments=descriptors"))
+                                   {"turns" [drained]}
+                                   :else (throw (ex-info "Unexpected exchange" {:path path}))))
+           #'vis/gateway-mux-subscribe! (fn [_ _ cursor]
+                                         (swap! calls conj cursor)
+                                         (fn []))}
+          (fn []
+            (let [session (chat/resume-session sid)]
+              ((chat/subscribe-session-events! sid identity (:event-cursor session)))
+              (expect (= ["q1" "q1"] (mapv :session-turn-id (:history session))))
+              (expect (empty? (:queued-turns session)))
+              (expect (= [(str base "?include=resume") (str base "/seq")
+                          (str base "?include=queued")
+                          (str base "/transcript?limit=10&attachments=descriptors") 11]
+                         @calls)))))))
+  (it "does not attach a running snapshot that completed before the transcript read"
+      (let [sid (str (random-uuid))]
+        (with-redefs [vis/gateway-soul (fn [_ _] {"id" sid "status" "running" "current_turn_id" "t1"
+                                                  "resume" {"cursor" 10 "queued_turns" [{"turn_id" "t2"}]}})
+                      vis/gateway-transcript-page
+                      (fn [_ _] {"turns" [{"turn_id" "t1" "status" "completed"}
+                                         {"turn_id" "t2" "status" "completed"}]})]
+          (let [session (chat/resume-session sid)]
+            (expect (= "idle" (:status session)))
+            (expect (nil? (:current-turn-id session)))
+            (expect (empty? (:queued-turns session)))
+            (expect (= 10 (:event-cursor session))))))))
 
 (defdescribe
   queue-sync-event-chunk-test

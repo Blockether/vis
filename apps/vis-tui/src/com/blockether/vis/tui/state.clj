@@ -6400,6 +6400,10 @@
                                                      (apply-queue-order turn-ids)))
                     db))))
 
+(defn- settled-turn?
+  [tab turn-id]
+  (boolean (some #(= turn-id (chat/settled-turn-id %)) (some-> (:messages tab) rseq))))
+
 (reg-event-fx
   :sync-queued-turn
   ;; Reconcile queue mirrors by gateway turn ID. Adds are idempotent, updates rewrite
@@ -6412,6 +6416,8 @@
          :as chunk}]]
     (let [workspace-id (or workspace-id (current-tab-id db))]
       (cond (not (and workspace-id turn-id)) {:db db}
+            (and (contains? #{:add :update} op)
+                 (settled-turn? (db-for-tab db workspace-id) turn-id)) {:db db}
             ;; Each local move waits for its own echo. During a quick burst, the echo of an
             ;; earlier step must not pull the row back. Any other order is the gateway truth.
             (= :move op)
@@ -7146,7 +7152,8 @@
                       busy?
                       (boolean (or (:loading? target) (:gateway-turn-id target)))]
 
-                  (cond (or (nil? workspace-id) (nil? session) (nil? turn-id) ours?) {:db db}
+                  (cond (or (nil? workspace-id) (nil? session) (nil? turn-id) ours?
+                            (settled-turn? target turn-id)) {:db db}
                         busy? {:db (update-tab db
                                                workspace-id
                                                #(assoc %

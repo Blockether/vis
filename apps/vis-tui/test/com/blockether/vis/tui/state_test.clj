@@ -4891,6 +4891,19 @@
                      (expect (= :council (:request-kind (first (:messages db)))))
                      (expect (= {"thread_id" 42} (:council (first (:messages db)))))
                      (expect (= 777 (:turn-start-ms db))))))
+             (it "ignores queued and started replays for a turn already in the transcript tail"
+                 (let [messages [{:role :user :session-turn-id "t9" :text "from web"}
+                                 {:role :assistant :session-turn-id "t9" :text "done"}]]
+                   (with-redefs [vis/worker-future (fn [_ _] nil)
+                                 vis/cancellation-set-future! (fn [_ _] nil)]
+                     (reset! state/app-db
+                       {:session {:id "s1"} :active-tab-id "s1" :messages messages :render-version 0})
+                     (state/dispatch [:sync-queued-turn nil {:op :add :turn-id "t9" :text "from web"}])
+                     (state/dispatch [:sibling-turn-started nil {:turn-id "t9" :request "from web"}])
+                     (let [db @state/app-db]
+                       (expect (= messages (:messages db)))
+                       (expect (empty? (:pending-sends db)))
+                       (expect (not (:loading? db)))))))
              (it "no-ops when the tab is already mid-turn"
                  (reset! state/app-db {:session {:id "s1"}
                                        :render-version 0

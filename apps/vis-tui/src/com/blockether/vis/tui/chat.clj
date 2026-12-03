@@ -1908,6 +1908,12 @@
   ([provider-config opts]
    {:building (vis/worker-future "tui-session-build" #(create-session* provider-config opts))}))
 
+(defn settled-turn-id
+  "The gateway ID of a settled assistant message, not a live placeholder."
+  [message]
+  (when (and (= :assistant (:role message)) (not (:pending? message)))
+    (:session-turn-id message)))
+
 (defn resume-session
   "Bind one saved session and its bounded history tail. Older turns load on scroll."
   [session-id]
@@ -1917,48 +1923,61 @@
               (when (seq id)
                 (let [rows (vis/gateway-list-sessions {:id-prefix id :limit 2})]
                   (when (= 1 (count rows)) (get (first rows) "id")))))]
-    (when-let [soul (and sid (vis/gateway-soul sid :resume))]
-      (let [id (java.util.UUID/fromString (get soul "id"))
-            _ (apply-open-tools! id)
-            resume (get soul "resume")
-            agent (get soul "agent")
-            started (get soul "running_started_at")
-            now (get soul "server_time_ms")
-            page (history-page id {:limit resume-tail-turns})]
-        (merge {:id id
-                :runtime-id (get soul "runtime_id")
-                :history (:messages page)
-                :history-cursor (select-keys page [:offset :total :has-more])
-                :archived-at (get soul "archived_at")
-                :group-id (get soul "group_id")
-                :goal (gateway-contract/newer-session-goal nil (get soul "goal"))
-                :agent (when agent (select-keys (wire/->engine agent) [:role :parent-id :leader-id]))
-                :team (get soul "team")
-                :status (get soul "status")
-                :title (not-empty (get soul "title"))
-                :current-turn-id (get soul "current_turn_id")
-                :running-client-id (get resume "running_client_id")
-                :running-request (get soul "running_request")
-                :running-request-kind (some-> (get soul "running_request_kind") keyword)
-                :running-council (get soul "running_council")
-                :running-position (get soul "running_position")
-                :running-created-at (get soul "running_created_at")
-                :running-started-at (when (nat-int? started)
-                                      (if (nat-int? now)
-                                        (- (System/currentTimeMillis) (max 0 (- (long now) (long started))))
-                                        started))
-                :queue-paused (some-> (or (get resume "queue_paused") (get soul "queue_paused"))
-                                      wire/->engine)
-                :queued-turns (mapv (fn [t]
-                                      {:turn-id (get t "turn_id")
-                                       :text (get t "request")
-                                       :preview-text (get t "request_preview")
-                                       :client-id (get t "idempotency_key")
-                                       :queued-at-ms (get t "queued_at")
-                                       :deliver (get t "deliver")})
-                                    (or (get resume "queued_turns") (get soul "queued_turns")))}
-               (when resume {:event-cursor (get resume "cursor")
-                             :workspace (get resume "workspace")}))))))
+    (when-let [row (and sid (vis/gateway-soul sid :resume))]
+      (let [resume (get row "resume")
+            ;; An older gateway ignores include=resume. Read its cursor before
+            ;; the queue so that any later drain is included in the replay.
+            cursor (or (get resume "cursor")
+                       (try (vis/gateway-current-seq sid) (catch Exception _ 0))
+                       0)
+            soul (if resume row (vis/gateway-soul sid :queued))]
+        (when soul
+          (let [id (java.util.UUID/fromString (get soul "id"))
+                _ (apply-open-tools! id)
+                agent (get soul "agent")
+                started (get soul "running_started_at")
+                now (get soul "server_time_ms")
+                page (history-page id {:limit resume-tail-turns})
+                ;; The tail may already contain the result of a turn that the
+                ;; earlier projection still showed as queued or running.
+                settled (into #{} (keep settled-turn-id) (:messages page))
+                current (get soul "current_turn_id")
+                stale-current? (contains? settled current)]
+            (merge {:id id
+                    :event-cursor cursor
+                    :runtime-id (get soul "runtime_id")
+                    :history (:messages page)
+                    :history-cursor (select-keys page [:offset :total :has-more])
+                    :archived-at (get soul "archived_at")
+                    :group-id (get soul "group_id")
+                    :goal (gateway-contract/newer-session-goal nil (get soul "goal"))
+                    :agent (when agent (select-keys (wire/->engine agent) [:role :parent-id :leader-id]))
+                    :team (get soul "team")
+                    :status (if stale-current? "idle" (get soul "status"))
+                    :title (not-empty (get soul "title"))
+                    :current-turn-id (when-not stale-current? current)
+                    :running-client-id (get resume "running_client_id")
+                    :running-request (get soul "running_request")
+                    :running-request-kind (some-> (get soul "running_request_kind") keyword)
+                    :running-council (get soul "running_council")
+                    :running-position (get soul "running_position")
+                    :running-created-at (get soul "running_created_at")
+                    :running-started-at (when (nat-int? started)
+                                          (if (nat-int? now)
+                                            (- (System/currentTimeMillis) (max 0 (- (long now) (long started))))
+                                            started))
+                    :queue-paused (some-> (or (get resume "queue_paused") (get soul "queue_paused"))
+                                          wire/->engine)
+                    :queued-turns (mapv (fn [t]
+                                          {:turn-id (get t "turn_id")
+                                           :text (get t "request")
+                                           :preview-text (get t "request_preview")
+                                           :client-id (get t "idempotency_key")
+                                           :queued-at-ms (get t "queued_at")
+                                           :deliver (get t "deliver")})
+                                        (remove #(contains? settled (get % "turn_id"))
+                                                (or (get resume "queued_turns") (get soul "queued_turns"))))}
+                   (when resume {:workspace (get resume "workspace")}))))))))
 
 (defn turn!
   "Submit a user request through the canonical in-process gateway. Blocking."
