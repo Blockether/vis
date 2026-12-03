@@ -10487,7 +10487,7 @@
                                    :uri "/v1/sessions"
                                    :body (java.io.ByteArrayInputStream.
                                            (.getBytes (wire/json-str body) "UTF-8"))})]
-              (expect (= [400 {"error" {"type" "invalid-request" "message" message}}]
+              (expect (= [400 {"error" {"type" "invalid-request" "message" message "is_public" true}}]
                          [(:status answer) (wire/parse-json (:body answer))])))))))
   (it "keeps host-created sessions off the list, adds their cost, and deletes them with the parent"
       (let [db (persistance/db-create-connection! :memory)
