@@ -142,6 +142,29 @@
               (expect (= [reply] @watched))
               (expect (= [[:capture-hang false]] @stops))
               (finally (deliver reply {})))))))
+  (it "does not collect hang evidence when a cancelled block returned its outcome"
+      (let [token (cancellation/cancellation-token)
+            stops (atom [])
+            env {:python-context "cancel-after-unwind"
+                 :sandbox-ns ::sandbox
+                 :cancel-token token
+                 :python-context-retired-atom (atom false)
+                 :python-sandbox-factory (constantly (delay :replacement))}]
+        (with-redefs-fn
+          {#'python-env/run-python-block (fn [& _]
+                                           (cancellation/cancel! token)
+                                           {:stdout "" :error {:message "KeyboardInterrupt"}})
+           #'python-env/begin-snapshot! (constantly nil)
+           #'python-env/checkpoint-session-turn! (constantly nil)
+           #'python-env/pending-guest-replies (constantly [])
+           #'python-env/interrupt-guest! (constantly true)
+           #'python-env/retire-python-context!
+           (fn
+             ([_] (swap! stops conj :capture-hang))
+             ([_ _ capture-hang?] (swap! stops conj (if capture-hang? :capture-hang :skip-hang))))}
+          (fn []
+            (expect (= :vis/interrupted (get-in (python-exec/execute-code env "pass") [:error :type])))
+            (expect (= [:skip-hang] @stops))))))
   (it "does not replace a retired sandbox when cancellation wins renewal"
       (let [session "cancel-before-renew"
             token (cancellation/cancellation-token)

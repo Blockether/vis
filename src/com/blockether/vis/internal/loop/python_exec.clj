@@ -915,7 +915,9 @@
                    (:python-sandbox-factory environment)
                    (= python-context (env/python-context-if-built environment)))
           ;; A cancelled wait can finish before the guest or its unwind watcher.
-          (let [reason (if (or cancelled? (::unconfirmed-unwind? exec))
+          ;; Only that wait marks the unwind as unconfirmed. A cancelled block that
+          ;; returned its outcome has unwound, so its stop is planned.
+          (let [reason (if (::unconfirmed-unwind? exec)
                          :unconfirmed-unwind
                          :discarded-invocation)]
             (retire-python-context-once! python-context environment reason nil))
