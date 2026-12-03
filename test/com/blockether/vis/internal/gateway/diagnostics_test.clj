@@ -556,3 +556,13 @@
                       (expect (str/includes? stacks "hang-virtual-fixture")))))))
             (expect (.isAlive process))
             (finally (.destroyForcibly process) (.waitFor process 5 TimeUnit/SECONDS))))))))
+
+(defdescribe
+  hang-stack-bound-test
+  (it "keeps the bottom frames of a deep stack, where a held lock was taken"
+      (let [stack (mapv #(str "frame-" %) (range 300))
+            kept (#'diagnostics/bounded-stack stack)]
+        (expect (= "frame-0" (first kept)))
+        (expect (= "frame-299" (peek kept)))
+        (expect (some #(str/includes? % "188 frames omitted") kept))
+        (expect (= (mapv #(str "frame-" %) (range 10)) (#'diagnostics/bounded-stack (mapv #(str "frame-" %) (range 10))))))))

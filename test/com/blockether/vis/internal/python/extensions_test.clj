@@ -7886,6 +7886,24 @@ ext.tool(ask_validated)
               (expect (= ::pyx/session-closed (deref call 10000 nil)))
               (expect (empty? @@#'pyx/session-contexts))
               (expect (empty? @@#'pyx/context-builds))))))
+    (it "closes owned views and stops workers without the session lock"
+        ;; A view lock that another thread held stopped every extension call of the gateway.
+        (isolated
+          (fn []
+            (let [lock-free?
+                  #(deref (future (locking @#'pyx/session-contexts true)) 2000 false)
+
+                  seen
+                  (atom [])]
+
+              (swap! @#'pyx/session-contexts assoc ["w-lock" "ext"] {:context "ctx-lock"})
+              (with-redefs-fn {#'human-input/close-owned-by! (fn [_] (swap! seen conj [:view (lock-free?)]))
+                               #'task/sweep! (fn [_ _] (swap! seen conj [:task (lock-free?)]))
+                               #'pyx/stop-trusted-worker! (fn [_] (swap! seen conj [:worker (lock-free?)]))}
+                #(pyx/close-session-contexts! "w-lock"))
+              (expect (seq @seen))
+              (expect (every? second @seen) (pr-str @seen))
+              (expect (empty? @@#'pyx/session-contexts))))))
     (it "starts the contexts of active extensions with a context or a hook, before a call"
         (isolated
           (fn []

@@ -138,13 +138,29 @@
               "Gateway hang diagnostic saved locally")
     result))
 
+(def ^:private STACK_TOP_FRAMES 64)
+
+(def ^:private STACK_BOTTOM_FRAMES
+  "A lock is held where a deep stack started. Keep its bottom frames too."
+  48)
+
+(defn- bounded-stack
+  [stack]
+  (let [frames (mapv str stack)
+        omitted (- (count frames) STACK_TOP_FRAMES STACK_BOTTOM_FRAMES)]
+    (if (pos? omitted)
+      (-> (subvec frames 0 STACK_TOP_FRAMES)
+          (conj (str "... " omitted " frames omitted ..."))
+          (into (subvec frames (- (count frames) STACK_BOTTOM_FRAMES))))
+      frames)))
+
 (defn- thread-entry
   [id thread-name virtual? state stack]
   {:id id
    :name (util/redact-secret-text (str thread-name))
    :virtual virtual?
    :state (str state)
-   :stack (mapv str (take 64 stack))})
+   :stack (bounded-stack stack)})
 
 (defn- jvm-thread-dump
   "Every platform and virtual thread from the JVM JSON thread dump. Returns nil

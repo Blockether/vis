@@ -626,11 +626,16 @@
   (pyext/stop-worker! worker)
   (.remove evaluation-locks worker))
 
-(defn- stop-unused-worker!
-  "Stop trusted worker `worker` when no extension namespace uses it. The shared
-   registration worker stays."
+(defn- unused-worker?
+  "True when no extension namespace uses trusted worker `worker`. The shared
+   registration worker is always in use."
   [worker]
-  (when (and (not= worker pyext/shared-key) (not-any? #{worker} (vals @context-workers)))
+  (and (not= worker pyext/shared-key) (not-any? #{worker} (vals @context-workers))))
+
+(defn- stop-unused-worker!
+  "Stop trusted worker `worker` when no extension namespace uses it."
+  [worker]
+  (when (unused-worker? worker)
     (stop-trusted-worker! worker)))
 
 (defn- open-context!
@@ -1758,6 +1763,45 @@
   session-contexts
   (atom {}))
 
+(def ^:private ^ThreadLocal unlock-actions
+  ;; Thread -> actions that wait until the thread releases `session-contexts`.
+  (ThreadLocal.))
+
+(defn- run-unlock-actions!
+  "Run the actions that this thread put off while it held `session-contexts`."
+  []
+  (when-let [^java.util.ArrayList actions (.get unlock-actions)]
+    (.remove unlock-actions)
+    (doseq [f actions]
+      (try (f)
+           (catch Throwable t
+             (tel/log! {:level :warn
+                        :id ::unlock-action-failed
+                        :data {:error (ex-message t)}
+                        :msg "Python extension cleanup failed"}))))))
+
+(defn- after-session-unlock!
+  "Run `f` when this thread does not hold `session-contexts`. Each extension call
+   needs that lock, so a view lock, a task or a worker process must not be awaited
+   while it is held: one slow close then stops the full gateway."
+  [f]
+  (if (Thread/holdsLock session-contexts)
+    (let [^java.util.ArrayList actions (or (.get unlock-actions)
+                                           (let [actions (java.util.ArrayList.)]
+                                             (.set unlock-actions actions)
+                                             actions))]
+      (.add actions f))
+    (f))
+  nil)
+
+(defmacro ^:private with-session-contexts
+  "Hold `session-contexts` for `body`. When the outermost hold ends, run the
+   actions that [[after-session-unlock!]] put off."
+  [& body]
+  `(let [outer?# (not (Thread/holdsLock session-contexts))]
+     (try (locking session-contexts ~@body)
+          (finally (when outer?# (run-unlock-actions!))))))
+
 (defonce ^:private context-lifecycle
   ;; Context -> snapshot and admitted calls. Guarded by session-contexts.
   (atom {}))
@@ -1804,7 +1848,7 @@
 (defn- discard-context!
   ([ctx] (discard-context! ctx true))
   ([ctx close-in-worker?]
-   (locking session-contexts
+   (with-session-contexts
      (when ctx
        (let [{:keys [calls snapshot]} (get @context-lifecycle ctx)]
          (if (and close-in-worker? (pos? (long (or calls 0))))
@@ -1813,19 +1857,23 @@
                  ;; A pending namespace was never opened in its worker.
                  opened? (not (pending-context? ctx))]
 
-             ;; An owned live view and the subscriptions end with the context that made them.
-             (task/sweep! ctx :session-close)
-             (try (view/close-owned-by! ctx) (catch Throwable _ nil))
              (bus/forget-context! ctx)
              (swap! pending-contexts dissoc ctx)
              (swap! live-contexts disj ctx)
              (swap! context-workers dissoc ctx)
              (swap! context-lifecycle dissoc ctx)
-             (try (python-host/forget-session! ctx) (catch Throwable _ nil))
-             (when (and close-in-worker? opened? (pyext/worker-live? worker))
-               (try (pyext/close-session! worker ctx) (catch Throwable _ nil)))
-             (stop-unused-worker! worker)
-             (delete-unused-snapshot! snapshot))))))
+             (delete-unused-snapshot! snapshot)
+             ;; An owned live view and the Tasks end with the context that made them.
+             ;; These wait on view locks, Task owners and worker processes.
+             (after-session-unlock!
+               (fn []
+                 (try (task/sweep! ctx :session-close) (catch Throwable _ nil))
+                 (try (view/close-owned-by! ctx) (catch Throwable _ nil))
+                 (try (python-host/forget-session! ctx) (catch Throwable _ nil))
+                 (when (and close-in-worker? opened? (pyext/worker-live? worker))
+                   (try (pyext/close-session! worker ctx) (catch Throwable _ nil)))
+                 (when (with-session-contexts (unused-worker? worker))
+                   (stop-trusted-worker! worker)))))))))
    nil))
 
 (defn- context-retired?
@@ -1843,7 +1891,7 @@
 (defn- release-context!
   [ctx]
   (let [worker (worker-for ctx)]
-    (locking session-contexts
+    (with-session-contexts
       (when (contains? @context-lifecycle ctx)
         (let [state (swap! context-lifecycle update-in [ctx :calls] dec)]
           (when (and (zero? (long (get-in state [ctx :calls]))) (get-in state [ctx :closing?]))
@@ -2077,7 +2125,7 @@
    of each opened registration, and the worker of each session that realized one."
   [retired]
   (let [retired (into #{} (remove nil?) retired)]
-    (locking session-contexts
+    (with-session-contexts
       (swap! stale-workers into
         (concat (keep #(when (and (contains? @live-contexts %) (not (pending-context? %)))
                          (worker-for %))
@@ -2105,7 +2153,7 @@
   (doseq [ctx (filterv #(and (= worker (worker-for %)) (not (pending-context? %))) @live-contexts)]
     (if-let [reopen (get-in @context-lifecycle [ctx :reopen])]
       ;; The Python that drove an owned live view is gone.
-      (do (try (view/close-owned-by! ctx) (catch Throwable _ nil))
+      (do (after-session-unlock! #(view/close-owned-by! ctx))
           (bus/forget-context! ctx)
           (swap! pending-contexts assoc ctx reopen))
       (do (swap! session-contexts #(into {}
@@ -2119,7 +2167,7 @@
    and the end of its call tries again. Call with the load lock held, because a load
    evaluates registrations in the shared worker."
   []
-  (locking session-contexts
+  (with-session-contexts
     (doseq [worker
             @stale-workers
 
@@ -2144,7 +2192,7 @@
 (defn- install-built-context!
   "Publish a built `row` for `cache-key`, unless the session closed during the build."
   [cache-key row]
-  (locking session-contexts
+  (with-session-contexts
     (let [closed?
           (get-in @context-builds [cache-key :closed?])
 
@@ -2167,7 +2215,7 @@
   [cache-key {source-ctx :context :keys [snapshot]} build!]
   (loop []
 
-    (let [[step value] (locking session-contexts
+    (let [[step value] (with-session-contexts
                          (when (or (env/python-context-disposed? (first cache-key))
                                    (pyext/extension-session-closed? (first cache-key)))
                            (throw (ex-info "Python extension session is no longer running"
@@ -2193,7 +2241,7 @@
         (try (install-built-context!
                cache-key
                (assoc (perf/timed :pyext/context-build (build!)) :source-context source-ctx))
-             (finally (locking session-contexts
+             (finally (with-session-contexts
                         (swap! context-builds dissoc cache-key)
                         (delete-unused-snapshot! snapshot))
                       (deliver value true)
@@ -2347,7 +2395,7 @@
         (loop [attempt 1]
           (let [[target target-f] (session-call-target ext-name effective-env ctx f)
                 leased
-                (locking session-contexts
+                (with-session-contexts
                   (when-let [waits-on (cond (contains? *suspended-contexts* target) "vis.tools"
                                             (python-host/serving? target) "host")]
                     (throw (ex-info (str "Extension `" ext-name
@@ -4771,7 +4819,7 @@
   "Stop the session's separate trusted extension worker and forget its namespaces.
    Teardown does not enter an interpreter that may be blocked in native code."
   [worker]
-  (locking session-contexts
+  (with-session-contexts
     (pyext/close-extension-admission! worker)
     ;; A build in progress publishes nothing for a closed session.
     (swap! context-builds (fn [builds]
@@ -4781,13 +4829,15 @@
                                            (assoc k (assoc build :closed? true))))
                                        builds
                                        builds)))
-    (stop-trusted-worker! (pyext/extension-worker-key worker))
     (let [locals (into []
                        (filter (fn [[[k _] _]]
                                  (= worker k)))
-                       @session-contexts)]
-      (doseq [extension-worker (distinct (map #(worker-for (:context (second %))) locals))]
-        (stop-trusted-worker! extension-worker))
+                       @session-contexts)
+          ;; Resolve the workers now: a discarded context no longer names its worker.
+          workers (into [] (distinct) (cons (pyext/extension-worker-key worker)
+                                            (map #(worker-for (:context (second %))) locals)))]
+      ;; Teardown does not wait for a worker process while it holds the lock.
+      (after-session-unlock! #(run! stop-trusted-worker! workers))
       (when (seq locals)
         (swap! session-contexts #(apply dissoc % (map first locals)))
         (doseq [[_ row] locals]
@@ -5136,7 +5186,7 @@ __import__('vis_sdk').load()
 (defn- release-scan-snapshots!
   "Release roots of a completed or superseded scan and remove unused snapshots."
   [snapshots old-snapshots]
-  (locking session-contexts
+  (with-session-contexts
     (swap! loading-snapshots #(apply disj % snapshots))
     (doseq [snapshot (distinct (concat old-snapshots snapshots))]
       (delete-unused-snapshot! snapshot))))
@@ -5212,7 +5262,7 @@ __import__('vis_sdk').load()
            (preparing-package! (get-in plan [:package-metadata "name"]))
            (let [frozen (try (prepare-root! plan) (catch Throwable t {:error t}))]
              (when-let [^File dir (:dir frozen)]
-               (locking session-contexts
+               (with-session-contexts
                  (swap! loading-snapshots conj (.getCanonicalPath dir))))
              (swap! prepared assoc key frozen))))
        {:plans plans
