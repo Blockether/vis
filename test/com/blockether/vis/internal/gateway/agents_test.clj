@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.gateway.agents-test
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.svar.core :as svar]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as contract]
             [com.blockether.vis.contract.wire :as wire]
@@ -71,11 +72,18 @@
       (drain!))
     @n))
 
+(def ^:private test-router
+  "A router that needs no provider of this machine. CI has no provider configuration."
+  (delay (svar/make-router [{:id :lmstudio
+                              :api-key "test"
+                              :base-url "http://127.0.0.1:1234/v1"
+                              :models [{:name "model"}]}])))
+
 (defn- with-team
   "Run `f` with a leader and one child for each status of `statuses`, in a store and a journal
    directory of this test. `f` gets `{:db :leader :children :events}`. `events` collects each
    `session.team_updated` as `[sid event]`. With `watched?`, a client stream watches the leader.
-   `task` is the task of each child. Steps are not rate limited."
+   `task` is the task of each child. Steps are not rate limited. The router is a test router."
   [{:keys [statuses watched? task files]} f]
   (let [db
         (h/store)
@@ -118,6 +126,9 @@
 
     (with-redefs [lp/db-info
                   (constantly db)
+
+                  loop-router/get-router
+                  (fn [& _] @test-router)
 
                   journal/publish!
                   (fn [& _])
@@ -1202,6 +1213,7 @@
           id (:id (#'state/register-agent-attempt! env (agents/info db a3) nil))]
 
       (with-redefs-fn {#'lp/db-info (constantly db)
+                       #'loop-router/get-router (fn [& _] @test-router)
                        #'state/broadcast-team! (fn [& _])
                        #'state/deliver-task! (fn [_ _ child-id _]
                                                (swap! delivered conj child-id))}
