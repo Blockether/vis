@@ -168,6 +168,9 @@
       (let [{^Path source :requested ^Path target :target}
             (resolve-target! env requested op)
 
+            display
+            (expand-home env requested)
+
             write?
             (= "file-write" op)
 
@@ -190,12 +193,12 @@
                                                           (.getFileAttributeView directory BasicFileAttributeView)))
                     verify! (fn []
                               (when-not (named? source target directory name key parent-key)
-                                (changed! source))
+                                (changed! display))
                               (authorize! env op target)
                               (when write? (authorize! env "file-read" target)))
                     opts (cond-> #{StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS}
                            write? (conj StandardOpenOption/WRITE))]
-                (when-not (= expected key) (changed! source))
+                (when-not (= expected key) (changed! display))
                 (when (.isDirectory attrs)
                   (fail! "IsADirectoryError" (str "[Errno 21] Is a directory: '" source "'")))
                 (when-not (.isRegularFile attrs)

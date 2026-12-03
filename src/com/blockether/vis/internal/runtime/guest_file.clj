@@ -298,17 +298,17 @@
     (.truncate channel (.position channel))))
 
 (defn- verified-digest!
-  [{:keys [target channel verify!]} expect]
+  [{:keys [channel verify!]} display expect]
   (verify!)
   (when-not (= expect
                (some-> (read-bounded channel max-text-bytes)
                        util/sha256-hex))
-    (access/changed! target))
+    (access/changed! display))
   (verify!))
 
 (defn- atomic-write!
   [{:keys [^Path target ^SecureDirectoryStream directory ^Path name] :as opened} ^Path temp data
-   expect permit!]
+   display expect permit!]
   (let [mode
         (bit-and 8r7777 (long (Files/getAttribute target "unix:mode" nofollow)))
 
@@ -335,10 +335,10 @@
                                             (.fileKey (Files/readAttributes temp
                                                                             BasicFileAttributes
                                                                             nofollow))))
-                            (access/changed! temp)))]
+                            (access/changed! display)))]
 
         (try (overwrite! out data)
-             (verified-digest! opened expect)
+             (verified-digest! opened display expect)
              (check-temp!)
              (permit!)
              ;; The POSIX attribute view preserves ordinary permissions. The Unix
@@ -351,7 +351,7 @@
 
                  (.setPermissions replacement (.permissions (.readAttributes original))))
                (Files/setAttribute temp "unix:mode" (int mode) nofollow))
-             (verified-digest! opened expect)
+             (verified-digest! opened display expect)
              (check-temp!)
              (.move directory temp-name directory name)
              (finally (try (when (same-temp?) (.deleteFile directory temp-name))
@@ -380,7 +380,7 @@
             (*before-edit-commit*)
             (let [monitor (commit-locks (bit-and 63 (hash file-key)))]
               (locking monitor
-                (verified-digest! opened expect)
+                (verified-digest! opened display expect)
                 (let [parent (.getParent target)
                       temp (.resolve parent (str ".vis-edit-" (UUID/randomUUID) ".tmp"))
                       blocked #(or (access/refusal env "file-write" parent)
@@ -388,10 +388,11 @@
 
                   (if (blocked)
                     ;; An exact grant permits changing its file, not adding or replacing names.
-                    (do (verified-digest! opened expect) (overwrite! channel data))
+                    (do (verified-digest! opened display expect) (overwrite! channel data))
                     (atomic-write! opened
                                    temp
                                    data
+                                   display
                                    expect
                                    #(when-let [reason (blocked)] (access/fail! "PermissionError"
                                                                                reason))))))))

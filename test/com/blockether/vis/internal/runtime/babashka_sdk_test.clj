@@ -740,8 +740,9 @@
                                           #(if (= kind :content)
                                              (spit (.toFile file) "external")
                                              (move!))]
-                              (expect (= (str path ": file changed during the call; no edit was written.\n")
-                                         (block! env (edit-code path)))))
+                              (let [display (if (= kind :link) (.getFileName path) path)]
+                                (expect (= (str display ": file changed during the call; no edit was written.\n")
+                                           (block! env (edit-code display))))))
                             (expect (= (if (= kind :content) "external" "old") (slurp (.toFile path))))))
                         (let [mode (PosixFilePermissions/fromString "rw-r-----")]
                           (spit (.toFile file) "old")
