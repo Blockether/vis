@@ -16,7 +16,18 @@
            ;; `fff-index/with-index` leases a pooled fff index: `[binding (lease …)]`,
            ;; exactly a `let` binding pair, so kondo resolves the bound index symbol.
            com.blockether.vis.internal.workspace.fff-index/with-index clojure.core/let}
- :linters {;; Telemere generates these vars through macros, so dependency analysis cannot
+ ;; Product values use JSON. Tests and guest-language source display can use
+ ;; the Clojure printer. Apply overrides only outside product paths so they do
+ ;; not replace clj-kondo's checks for synthetic namespaces in product files.
+ :ns-groups [{:name vis-non-product
+              :filename-pattern "^(?!(?:\\./)?(?:(?:src|apps/vis-tui/src|packages/[^/]+/src|bin)/|build\\.clj$))"}]
+ :config-in-ns {vis-non-product {:linters {:discouraged-var {:level :off}}}}
+ :linters {:discouraged-var
+           {clojure.core/pr-str {:level :error :message "Use JSON (wire/json-str)"}
+            clojure.core/prn-str {:level :error :message "Use JSON (wire/json-str)"}
+            clojure.core/prn {:level :error :message "Use JSON (wire/json-str)"}
+            clojure.core/pr {:level :error :message "Use JSON (wire/json-str)"}}
+           ;; Telemere generates these vars through macros, so dependency analysis cannot
            ;; discover them even though they resolve at compile time.
            :unresolved-var {:exclude [taoensso.telemere/handler:file
                                       taoensso.telemere/handler:console
