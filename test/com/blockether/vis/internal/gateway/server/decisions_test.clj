@@ -63,7 +63,9 @@
                          body (wire/parse-json (:body response))]
 
                      (expect (= 409 (:status response)))
-                     (expect (= "provider-unavailable" (get-in body ["error" "reason"])))
+                     (expect (= {"type" "error" "reason" "provider-unavailable" "is_public" true
+                                 "message" "OpenAI decision models need an OpenAI API key."}
+                                (get body "error")))
                      (expect (document/valid-json? "gateway" "error_response" body))))))
 
 (defdescribe
@@ -78,5 +80,7 @@
                                    (.getBytes ^String request StandardCharsets/UTF_8))})
                 body (wire/parse-json (:body response))]
             (expect (= 409 (:status response)))
-            (expect (= "unknown-artifact" (get-in body ["error" "reason"])))
+            (expect (= {"type" "error" "reason" "unknown-artifact" "is_public" true
+                        "message" "Select an available precision for the decision model."}
+                       (get body "error")))
             (expect (document/valid-json? "gateway" "error_response" body)))))))

@@ -24,6 +24,29 @@
 (def ^:private input-limit-code
   (get-in (contract/schema-document "gateway") ["$defs" "decision_input_limit_code" "const"]))
 
+(defn- decision-error-response
+  [status type ^clojure.lang.ExceptionInfo e]
+  ;; Do not send request values, local model paths or backend diagnostics.
+  (let [message (case type
+                  :decisions/unsafe-path "Use relative paths inside the decision archive."
+                  :decisions/invalid-archive "Check the decision archive format and contents."
+                  :decisions/archive-checksum "The decision archive checksum does not match."
+                  :decisions/invalid-alias "Use a valid decision model alias."
+                  :decisions/invalid-request "Check the decision request fields and limits."
+                  :decisions/model-required "Specify a decision model."
+                  :decisions/model-not-installed "Install the decision model or select another model."
+                  :decisions/unknown-model "Select a registered decision model."
+                  :decisions/unknown-artifact "Select an available precision for the decision model."
+                  :decisions/provider-unavailable "OpenAI decision models need an OpenAI API key."
+                  :decisions/alias-conflict "Read the current decision alias before changing it."
+                  :decisions/invalid-bundle "Check that the bundle supports the decision model."
+                  :decisions/training-unavailable "Decision training is unavailable on this gateway."
+                  :decisions/capacity-exceeded "Decision capacity is exhausted. Try again later."
+                  nil)]
+    (if message
+      (http/public-error-response status :decisions/error message :reason (name type))
+      (http/error-response status :decisions/error (ex-message e) :reason (name type)))))
+
 (defn- decision-mutation-error
   [^clojure.lang.ExceptionInfo e]
   (let [type
@@ -73,7 +96,7 @@
           nil)]
 
     (if status
-      (http/error-response status :decisions/error (.getMessage e) :reason (name type))
+      (decision-error-response status type e)
       (throw e))))
 
 (defn- decision-import-handler
@@ -92,15 +115,15 @@
         (long decision-assets/max-inference-upload-bytes)]
 
     (cond (not (and (string? sha) (re-matches #"[0-9a-f]{64}" sha)))
-          (http/error-response 400 :invalid-request "A SHA-256 upload digest is required")
+          (http/public-error-response 400 :invalid-request "A SHA-256 upload digest is required")
           (and length-header (or (nil? declared) (neg? (long declared))))
-          (http/error-response 400 :invalid-request "Invalid upload length")
-          (and declared (> (long declared) limit)) (http/error-response
+          (http/public-error-response 400 :invalid-request "Invalid upload length")
+          (and declared (> (long declared) limit)) (http/public-error-response
                                                      413
                                                      :decisions/upload-too-large
                                                      "Decision archive exceeds the upload limit")
           (not (.tryAcquire ^Semaphore decision-upload-slots))
-          (http/error-response 503
+          (http/public-error-response 503
                                :decisions/capacity-exceeded
                                "Another decision upload is in progress")
           :else (try
@@ -151,7 +174,7 @@
                       (finally (.delete archive))))
                   (catch clojure.lang.ExceptionInfo e
                     (if (= :decisions/upload-too-large (:type (ex-data e)))
-                      (http/error-response 413 :decisions/upload-too-large (.getMessage e))
+                      (http/public-error-response 413 :decisions/upload-too-large "Decision archive exceeds the upload limit")
                       (decision-mutation-error e)))
                   (finally (.release ^Semaphore decision-upload-slots))))))
 
@@ -161,7 +184,7 @@
   (let [ref (get-in request [:path-params :model-ref])]
     (if-let [entry (some #(when (= ref (get % "model_ref")) %) (decisions/models-status))]
       (http/json-response entry)
-      (http/error-response 404 :decisions/unknown-model "Decision model is not registered"))))
+      (http/public-error-response 404 :decisions/unknown-model "Decision model is not registered"))))
 
 (defn- decision-alias-handler
   "Read or explicitly compare-and-swap an alias to a validated imported version."
@@ -170,12 +193,12 @@
     (if (= :get (:request-method request))
       (if-let [entry (decision-registry/get-alias name)]
         (http/json-response entry)
-        (http/error-response 404 :decisions/unknown-model "Decision alias does not exist"))
+        (http/public-error-response 404 :decisions/unknown-model "Decision alias does not exist"))
       (let [^InputStream stream (:body request)
             bytes (when stream (.readNBytes stream 8193))]
 
         (if (or (nil? bytes) (> (alength ^bytes bytes) 8192))
-          (http/error-response 413 :invalid-request "Decision alias request exceeds 8 KiB")
+          (http/public-error-response 413 :invalid-request "Decision alias request exceeds 8 KiB")
           (try (let [body (decisions/parse-body (String. ^bytes bytes StandardCharsets/UTF_8))]
                  (when-not (and (every? #{"model_ref" "expected_current"} (keys body))
                                 (string? (get body "model_ref")))
@@ -196,9 +219,9 @@
         (when stream (.readNBytes stream 8193))]
 
     (cond (nil? bytes)
-          (http/error-response 400 :invalid-request "A decision training request is required")
+          (http/public-error-response 400 :invalid-request "A decision training request is required")
           (> (alength ^bytes bytes) 8192)
-          (http/error-response 413 :invalid-request "Decision training request exceeds 8 KiB")
+          (http/public-error-response 413 :invalid-request "Decision training request exceeds 8 KiB")
           :else (try (http/json-response 202
                                          (decision-jobs/create!
                                            (into {}
@@ -219,7 +242,7 @@
 
     (if result
       (http/json-response (if (= "cancelling" (get result "status")) 202 200) result)
-      (http/error-response 404 :decisions/unknown-job "Decision training job does not exist"))))
+      (http/public-error-response 404 :decisions/unknown-job "Decision training job does not exist"))))
 
 (defn- decisions-handler
   "POST /v1/systemone — an installed model or an `openai/<id>` model; one typed contract."
@@ -227,7 +250,7 @@
   (let [bytes (when-let [^InputStream body (:body request)]
                 (.readNBytes body 131073))]
     (if (or (nil? bytes) (> (alength ^bytes bytes) 131072))
-      (http/error-response 413
+      (http/public-error-response 413
                            :invalid-request "Decision request exceeds 128 KiB"
                            :reason "request-too-large")
       (try
@@ -267,14 +290,13 @@
 
             (cond (= :decisions/input-too-long type)
                   (let [{:keys [input-tokens max-input-tokens]} (ex-data e)]
-                    (http/error-response 400
+                    (http/public-error-response 400
                                          input-limit-code
                                          (decisions/input-limit-message input-tokens max-input-tokens)
-                                         :is_public true
                                          :input-tokens input-tokens
                                          :max-input-tokens max-input-tokens))
                   status
-                  (http/error-response status :decisions/error (.getMessage e) :reason (name type))
+                  (decision-error-response status type e)
                   :else (throw e))))))))
 
 (def handlers

@@ -10167,7 +10167,7 @@
                                                                :type :extension/unknown})))]
           (let [response (handler (request {"extensions" ["-spell"]}))]
             (expect (= 400 (:status response)))
-            (expect (= {"type" "unknown" "message" "Unknown extension: spell."}
+            (expect (= {"type" "unknown" "message" "Select a known extension." "is_public" true}
                        (get (wire/parse-json (:body response)) "error"))))))
     (it "pins the given provider and model and refuses an unknown provider or half a pair"
         (let [pinned
@@ -10245,7 +10245,8 @@
                    (let [response (handler (request {"root" root}))]
                      (expect (= 400 (:status response)) root)
                      (expect (= {"type" "not-a-directory"
-                                 "message" (str "root must be an existing directory: " root)}
+                                 "message" "root must be an existing directory"
+                                 "is_public" true}
                                 (get (wire/parse-json (:body response)) "error")))))
                  (expect (zero? @writes)))
                (finally (.delete file)))))))

@@ -71,7 +71,8 @@ def _gateway_error(
     """Decode the error envelope without exposing private text or credentials."""
     code = "http_error"
     counts = {}
-    public_message = None
+    public_message = manifest_field = None
+    allow_legacy_guidance = True
     try:
         body = json.loads(content)
         error = body.get("error")
@@ -79,6 +80,15 @@ def _gateway_error(
             code = error["type"]
             if token and token in code:
                 code = "http_error"
+            allow_legacy_guidance = "is_public" not in error
+            if (
+                allow_legacy_guidance
+                and code == "invalid_client_extension"
+                and status == 400
+            ):
+                field = error.get("manifest_field")
+                if isinstance(field, str) and not (token and token in field):
+                    manifest_field = field
             if code == _DECISION_INPUT_LIMIT_CODE:
                 validate("gateway", "decision_input_limit_error", error)
                 counts = {
@@ -102,7 +112,14 @@ def _gateway_error(
                     code = reason
     except (ValueError, AttributeError):
         pass
-    return GatewayError(status, code, public_message=public_message, **counts)
+    return GatewayError(
+        status,
+        code,
+        public_message=public_message,
+        manifest_field=manifest_field,
+        allow_legacy_guidance=allow_legacy_guidance,
+        **counts,
+    )
 
 
 def _duration(value: float) -> float:

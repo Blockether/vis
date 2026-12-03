@@ -48,21 +48,34 @@
   [status type message & {:as extra}]
   (json-response status (gateway-contract/error-body type message extra)))
 
+(defn public-error-response
+  "Build an error whose message is safe for clients to display."
+  [status type message & {:as extra}]
+  (error-response status type (util/redact-secret-text message) (assoc extra :is_public true)))
+
 (defn client-extension-error-response
   "Show the failed declaration field, not the contents of the declaration."
   [status code message field extra]
-  (if (and (= code :invalid_client_extension) field)
-    (error-response status code (str "Invalid client extension field: " field ".")
-                    (assoc extra :is_public true :manifest_field field))
+  (case code
+    :invalid_client_extension
+    (if field
+      (public-error-response status code (str "Invalid client extension field: " field ".")
+                             (assoc extra :manifest_field field))
+      (public-error-response status code "Check the client extension declaration." extra))
+
+    (:client_gate_too_broad :invalid_client_gate :client_extension_conflict
+     :client_extension_owner :client_extension_busy)
+    (public-error-response status code message extra)
+
     (error-response status code message extra)))
 
 (defn session-404
   [sid-str]
-  (error-response 404 :session-not-found "unknown session" :session_id (str sid-str)))
+  (public-error-response 404 :session-not-found "unknown session" :session_id (str sid-str)))
 
 (defn group-404
   [gid-str]
-  (error-response 404 :group-not-found "unknown session group" :group_id (str gid-str)))
+  (public-error-response 404 :group-not-found "unknown session group" :group_id (str gid-str)))
 
 (def json-body-max-chars
   "The most characters of a JSON request body (64 Mi), the same bound as an inflated
@@ -144,7 +157,7 @@
 (defn archived-400
   "The answer to an `archived` parameter naming a view that does not exist."
   []
-  (error-response 400 :invalid-archived "archived must be exclude, include or only"))
+  (public-error-response 400 :invalid-archived "archived must be exclude, include or only"))
 
 (defn session-archived-409
   "The answer to a WRITE aimed at an archived session. The archive is READ-ONLY and
@@ -152,19 +165,19 @@
    human never learns it from a refusal, but a stale screen or an SDK caller reaches
    these routes anyway."
   [sid]
-  (error-response 409
-                  :session-archived
-                  "this session is archived and read-only - unarchive it to keep working"
-                  :session_id (str sid)))
+  (public-error-response 409
+                         :session-archived
+                         "this session is archived and read-only - unarchive it to keep working"
+                         :session_id (str sid)))
 
 (defn session-busy-409
   "The answer to an archive aimed at work in flight: a running turn, a turn queued
    behind it, or an input prompt parked on the operator. `sid` names the session that
    is busy, which for a GROUP is the member holding the whole shelf up."
   [sid]
-  (error-response 409
-                  :session-busy "this session is still working - archive it once its turn is done"
-                  :session_id (str sid)))
+  (public-error-response 409
+                         :session-busy "this session is still working - archive it once its turn is done"
+                         :session_id (str sid)))
 
 (defn weak-etag
   "WEAK conditional-GET validator over `parts`: SHA-256 of their canonical JSON.

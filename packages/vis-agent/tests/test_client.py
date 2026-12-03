@@ -432,6 +432,37 @@ def test_gateway_error_only_displays_public_text(marker, message, shown):
     assert (message in str(error)) == shown
 
 
+@pytest.mark.parametrize(
+    "code, fields, guidance",
+    [
+        (
+            "input-too-long",
+            {"input_tokens": 9, "max_input_tokens": 8},
+            "9 tokens; the per-question limit is 8. Shorten",
+        ),
+        (
+            "invalid_client_extension",
+            {"manifest_field": "env"},
+            "Invalid client extension field: env.",
+        ),
+        ("bash-cwd-not-found", {}, "Bash cwd does not exist."),
+    ],
+)
+def test_legacy_gateway_keeps_safe_guidance_but_never_displays_unmarked_text(
+    code, fields, guidance
+):
+    from blockether.vis._backend._transport import _gateway_error
+
+    error = {"type": code, "message": "private gateway details", **fields}
+    legacy = _gateway_error(400, json.dumps({"error": error}).encode())
+    assert guidance in str(legacy)
+    assert "private gateway details" not in str(legacy)
+    private = _gateway_error(
+        400, json.dumps({"error": dict(error, is_public=False)}).encode()
+    )
+    assert str(private) == f"Gateway HTTP 400 ({code})"
+
+
 def test_a_compressed_error_answer_keeps_its_type():
     error = {"error": {"type": "session-not-found", "message": "x" * 4000}}
 

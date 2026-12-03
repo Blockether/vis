@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
+            [com.blockether.vis.contract.view :as view-spec]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.bus :as bus]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -35,13 +36,25 @@
         {:owner owner :identity [:client id] :store-owner (str "sdk:" owner)}))))
 
 (defn refuse!
-  [status code]
-  (throw (ex-info "SDK request refused" {::status status ::code code})))
+  ([status code] (refuse! status code nil))
+  ([status code message]
+   (throw (ex-info (or message "SDK request refused")
+                   {::status status ::code code ::public-message message}))))
 
 (defn- shell-argument-message [code]
   (when code
     (get-in (document/schema-document "gateway")
             ["$defs" "error_response" "x-vis-bash-argument-errors" (name code)])))
+
+(defn- request-error
+  [schema body]
+  (when-let [problems (and schema (document/explain "gateway" schema body))]
+    (or (when (and (= schema "sdk_view_update") (vector? (get body "ops")))
+          ;; The outer union cannot pick an op shape. Use the same path report
+          ;; that the view host gives for an invalid patch.
+          (view-spec/live-patch-error {"view_id" "view" "seq" 0 "ops" (get body "ops")}))
+        (document/explain-text problems body)
+        "The request body must be valid JSON.")))
 
 (defn with-caller
   "Run a new SDK route only with a known caller. Validate its JSON body when specified."
@@ -51,18 +64,32 @@
     (if-let [caller (principal request)]
       (try
         (let [body (when schema (read-body request))]
-          (when (and schema (not (document/valid? "gateway" schema body)))
-            (refuse! 400 :invalid-request))
+          (when-let [message (request-error schema body)]
+            (refuse! 400 :invalid-request message))
           (f request caller body))
         (catch clojure.lang.ExceptionInfo e
-          (let [{::keys [status code]} (ex-data e)
-                message (shell-argument-message code)]
-            (http/error-response (or status 400) (or code :invalid-request)
-                                 (or message "SDK request refused")
-                                 (when message {:is_public true}))))
+          (let [{::keys [status code public-message] :keys [type reason]} (ex-data e)
+                view-error? (contains? #{:vis/view-invalid-patch :vis/view-invalid-live-view} type)
+                message (or public-message
+                            (when view-error? reason)
+                            (shell-argument-message code)
+                            (case code
+                              :invalid-request "Check the SDK request arguments."
+                              :permission-denied "The SDK caller does not have permission for this operation."
+                              :session-not-found "No such session."
+                              :view-not-found "No such view for this caller."
+                              :subscription-not-found "No such subscription for this caller."
+                              :bash-not-found "No such Bash process for this caller."
+                              :bash-start-failed "Bash could not start. Check the command and working directory."
+                              nil))
+                status (or status 400)
+                code (or code :invalid-request)]
+            (if message
+              (http/public-error-response status code message)
+              (http/error-response status code "SDK request refused"))))
         (catch IllegalArgumentException _
           (http/error-response 400 :invalid-request "SDK request refused")))
-      (http/error-response 403 :permission-denied "A live named SDK client lease is required")))))
+      (http/public-error-response 403 :permission-denied "A live named SDK client lease is required")))))
 
 (defn session
   "Resolve the live session named by an SDK route or body."

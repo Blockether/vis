@@ -2364,7 +2364,7 @@ describe('GatewayClient speakText', () => {
       vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
-            error: { type: 'engine-unavailable', message: 'no speech engine is registered' },
+            error: { type: 'engine-unavailable', message: 'no speech engine is registered', is_public: true },
           }),
           {
             status: 501,
@@ -2419,7 +2419,8 @@ describe('GatewayClient speech engines', () => {
           JSON.stringify({
             error: {
               type: 'engine-unavailable',
-              message: 'no speech transcription engine is registered - ' + reasons[0],
+              message: 'no speech transcription engine is registered',
+              is_public: true,
               reasons,
             },
           }),
@@ -2431,7 +2432,7 @@ describe('GatewayClient speech engines', () => {
 
     await expect(new mod.GatewayClient(conn).voiceModel()).rejects.toMatchObject({
       status: 501,
-      message: 'no speech transcription engine is registered - ' + reasons[0],
+      message: 'no speech transcription engine is registered',
       body: { error: { reasons } },
     });
   });
@@ -2503,6 +2504,7 @@ describe('a gateway that stops serving this build', () => {
       type: 'incompatible_protocol',
       title: 'Update this client',
       message: 'The gateway speaks protocol 3 and no longer serves clients below protocol 3.',
+      is_public: true,
       remedy: ['Update Vis on this device to the version running the gateway.'],
     },
   };
@@ -2536,7 +2538,7 @@ describe('a gateway that stops serving this build', () => {
         .fn()
         .mockResolvedValue(
           new Response(
-            JSON.stringify({ error: { type: 'session-not-found', message: 'no such session' } }),
+            JSON.stringify({ error: { type: 'session-not-found', message: 'no such session', is_public: true } }),
             { status: 404 },
           ),
         ),
@@ -2702,7 +2704,7 @@ it('reads the HTML page, the Markdown file and the snapshot of a session as file
 });
 
 it('gives the reason of a refused session export, and names a network failure', async () => {
-  const refusal = { error: { type: 'session/snapshot-too-large', message: 'The session snapshot exceeds the size limit' } };
+  const refusal = { error: { type: 'session/snapshot-too-large', message: 'The session snapshot exceeds the size limit', is_public: true } };
   const fetches = vi
     .fn()
     .mockResolvedValueOnce(new Response(JSON.stringify(refusal), { status: 413 }))
@@ -2744,7 +2746,7 @@ it('reads and validates a durable Activity page and exports with header authenti
   expect(new Headers(fetches.mock.calls[1][1].headers).get('Authorization')).toBe(
     'Bearer fixture-token',
   );
-  const conflict = { error: { code: 'activity_changed', message: 'Activity changed; reload the history and retry' } };
+  const conflict = { error: { type: 'activity_changed', message: 'Activity changed; reload the history and retry', is_public: true } };
   fetches.mockResolvedValueOnce(new Response(JSON.stringify(conflict), { status: 409 }));
   await expect(client.activityExport('session/one', page.history!.id, undefined, page.history!.revision)).rejects.toMatchObject({
     status: 409,

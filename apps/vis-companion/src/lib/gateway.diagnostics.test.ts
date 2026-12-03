@@ -164,6 +164,14 @@ describe('gateway request diagnostics', () => {
     expect(JSON.stringify(finishRequestDiagnostic.mock.calls)).not.toContain('unavailable');
   });
 
+  it.each([undefined, false, 1])('does not display unmarked gateway text (%s)', async (is_public) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ error: { type: 'unavailable', message: 'private details', is_public } }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    )));
+    await expect(new GatewayClient(conn).status()).rejects.toMatchObject({ message: 'HTTP 503' });
+  });
+
   it('does not repeat credentials from a malformed gateway address', async () => {
     vi.stubGlobal(
       'fetch',

@@ -126,10 +126,10 @@
   "A 400 answer when `pid` is not in the picker fleet of this gateway, else nil."
   [pid]
   (when (and pid (not (contains? (into #{} (map (comp name :id)) (providers/picker-fleet)) pid)))
-    (http/error-response 400
-                         :unknown-provider
-                         (str "provider " pid " is not configured on this gateway")
-                         :provider_id pid)))
+    (http/public-error-response 400
+                                :unknown-provider
+                                "Select a provider configured on this gateway."
+                                :provider_id pid)))
 
 (defn- list-runtimes-handler
   [_request]
@@ -224,33 +224,33 @@
         #(or (nil? %) (and (sequential? %) (every? string? %)))]
 
     (cond (and (map? body) (contains? body "is_child") (not (boolean? is-child)))
-          (http/error-response 400 :invalid-request "is_child must be a boolean")
+          (http/public-error-response 400 :invalid-request "is_child must be a boolean")
           (and (true? is-child) (nil? parent-session-id))
-          (http/error-response 400 :invalid-request "is_child needs the bound session of an extension")
+          (http/public-error-response 400 :invalid-request "is_child needs the bound session of an extension")
           (and (not (str/blank? (str raw))) (nil? gid))
-          (http/error-response 400 :invalid-request "group_id must be a session group id")
+          (http/public-error-response 400 :invalid-request "group_id must be a session group id")
           (and gid (nil? (state/get-session-group gid))) (http/group-404 (str raw))
           (not (string-list? sources))
-          (http/error-response 400 :invalid-request "sources must be a list of global and project")
+          (http/public-error-response 400 :invalid-request "sources must be a list of global and project")
           (not (string-list? extensions))
-          (http/error-response 400 :invalid-request "extensions must be a list of extension names")
+          (http/public-error-response 400 :invalid-request "extensions must be a list of extension names")
           (not (string-list? tools))
-          (http/error-response 400 :invalid-request "tools must be a list of tool names")
+          (http/public-error-response 400 :invalid-request "tools must be a list of tool names")
           (not (model-text? raw-provider raw-model))
-          (http/error-response 400 :invalid-request "provider and model must be text")
+          (http/public-error-response 400 :invalid-request "provider and model must be text")
           ;; Blank text is not an absent field: a lone blank pin is an incomplete pair.
           (not (or (and (nil? raw-provider) (nil? raw-model)) (and pid model)))
-          (http/error-response 400 :invalid-request "provider and model must be given together")
+          (http/public-error-response 400 :invalid-request "provider and model must be given together")
           provider-error provider-error
           (not (or (nil? idempotency-key)
                    (and (string? idempotency-key) (<= 1 (count idempotency-key) 200))))
-          (http/error-response 400
+          (http/public-error-response 400
                                :invalid-request
                                "idempotency_key must be a string of 1 to 200 characters")
           (and client-registration (some? idempotency-key))
-          (http/error-response 400 :invalid-request "client_extensions cannot use idempotency_key")
+          (http/public-error-response 400 :invalid-request "client_extensions cannot use idempotency_key")
           (and client-registration (not ((:live? client-registration))))
-          (http/error-response 403 :client_extension_owner "A live client lease is required")
+          (http/public-error-response 403 :client_extension_owner "A live client lease is required")
           :else (try (let [created (state/create-session!
                                      (cond-> {:channel (some-> (get body "channel")
                                                                keyword)
@@ -275,12 +275,20 @@
                        (when pid (state/set-session-model! (get created "id") pid model))
                        (http/json-response 201 created))
                      (catch clojure.lang.ExceptionInfo e
-                       (let [{:keys [status type code runtime-id manifest-field] :as data} (ex-data e)]
-                         (if status
-                           (http/client-extension-error-response
-                             status (or code type :invalid-request) (ex-message e) manifest-field
-                             (when (contains? data :runtime-id) {:runtime_id runtime-id}))
-                           (throw e))))))))
+                       (let [{:keys [status type code runtime-id manifest-field is-public] :as data} (ex-data e)
+                             code (or code type :invalid-request)
+                             extra (when (contains? data :runtime-id) {:runtime_id runtime-id})]
+                         (cond
+                           (not status) (throw e)
+                           is-public (http/public-error-response status code (ex-message e) extra)
+                           (= code :unknown-runtime)
+                           (http/public-error-response status code "Select a known session runtime." extra)
+                           (= code :runtime-unavailable)
+                           (http/public-error-response status code "Select an available session runtime." extra)
+                           (= code :extension/unknown)
+                           (http/public-error-response status code "Select a known extension." extra)
+                           :else (http/client-extension-error-response status code (ex-message e)
+                                                                       manifest-field extra))))))))
 
 (defn- sessions-etag
   "Conditional-GET validator for a session-list ANSWER: SHA-256 over the rows
@@ -809,7 +817,7 @@
 
     (cond (not sid) (http/session-404 (get-in request [:path-params :sid]))
           (contains? body "runtime_id")
-          (http/error-response 400 :immutable-runtime "A session's runtime cannot change")
+          (http/public-error-response 400 :immutable-runtime "A session's runtime cannot change")
           ;; The star is a STATE the human sets, not an event: the request carries
           ;; the intent (`is_favorite`) and the soul that comes back carries the
           ;; `favorite_rank` the gateway allocated for it. Backend-owned, so the
@@ -844,7 +852,7 @@
           (let [tools (get body "tools")]
             (cond (state/session-archived? sid) (http/session-archived-409 sid)
                   (not (and (sequential? tools) (every? string? tools)))
-                  (http/error-response 400 :invalid-request "tools must be a list of tool names")
+                  (http/public-error-response 400 :invalid-request "tools must be a list of tool names")
                   :else (try (if-let [soul (state/set-tools! sid tools)]
                                (http/json-response soul)
                                (http/session-404 (get-in request [:path-params :sid])))
@@ -855,7 +863,7 @@
                                                       (ex-message e))
                                  (throw e))))))
           (str/blank? (str (get body "title")))
-          (http/error-response 400 :invalid-request "title must be a non-blank string")
+          (http/public-error-response 400 :invalid-request "title must be a non-blank string")
           :else (if-let [soul (state/set-title! sid (get body "title"))]
                   (http/json-response soul)
                   (http/session-404 (get-in request [:path-params :sid]))))))
@@ -1071,23 +1079,23 @@
   [^clojure.lang.ExceptionInfo e]
   (case (:type (ex-data e))
     :session/invalid-atif
-    (http/error-response 400 :session/invalid-atif (ex-message e))
+    (http/public-error-response 400 :session/invalid-atif (ex-message e))
 
     :session/invalid-snapshot
-    (http/error-response 400 :session/invalid-snapshot (ex-message e))
+    (http/public-error-response 400 :session/invalid-snapshot (ex-message e))
 
     :session/unsupported-version
-    (http/error-response 400 :session/unsupported-version (ex-message e))
+    (http/public-error-response 400 :session/unsupported-version (ex-message e))
 
     (:unknown-runtime :runtime-unavailable)
-    (http/error-response 400 (:type (ex-data e)) (ex-message e)
+    (http/public-error-response 400 (:type (ex-data e)) "Select an available session runtime."
                          :runtime_id (:runtime-id (ex-data e)))
 
     :session/snapshot-too-large
-    (http/error-response 413 :session/snapshot-too-large (ex-message e))
+    (http/public-error-response 413 :session/snapshot-too-large (ex-message e))
 
     :session/snapshot-incomplete
-    (http/error-response 409 :session/snapshot-incomplete (ex-message e))
+    (http/public-error-response 409 :session/snapshot-incomplete (ex-message e))
 
     (throw e)))
 
@@ -1139,9 +1147,9 @@
                                                      :group-id (http/query-str request "group_id")
                                                      :key (http/query-str request "key")}))
          (catch clojure.lang.ExceptionInfo e (snapshot-error e)))
-    (http/error-response 413
-                         :session/snapshot-too-large
-                         "The session snapshot exceeds the size limit")))
+    (http/public-error-response 413
+                                :session/snapshot-too-large
+                                "The session snapshot exceeds the size limit")))
 
 (def handlers
   "Handlers for this namespace's routes, keyed by the gateway contract's `[method path]`."

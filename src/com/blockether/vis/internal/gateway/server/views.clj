@@ -40,7 +40,7 @@
           #(boolean (instance/live-client? owner))]
 
       (cond (not (live?))
-            (http/error-response 403 :client_extension_owner "A live client lease is required")
+            (http/public-error-response 403 :client_extension_owner "A live client lease is required")
             (not (and sid (state/soul sid))) (http/session-404 (get-in request [:path-params :sid]))
             :else (try
                     (http/json-response
@@ -76,7 +76,7 @@
 
 (defn- view-404
   [view-id]
-  (http/error-response 404 :view-not-found "no such open View" :view_id (str view-id)))
+  (http/public-error-response 404 :view-not-found "no such open View" :view_id (str view-id)))
 
 (defn- list-input-views-handler
   "GET /v1/sessions/:sid/views/input — the typed input requests this session is
@@ -107,11 +107,11 @@
                                   :reason "unsupported"
                                   :view-id view-id
                                   :action action})
-             (http/error-response 400
-                                  (or type :vis/view-action-refused)
-                                  (ex-message e)
-                                  :view_id view-id
-                                  :action (some-> action name)))))))
+             (let [respond (if (= :vis/view-invalid-action type)
+                             http/public-error-response
+                             http/error-response)]
+               (respond 400 (or type :vis/view-action-refused) (ex-message e)
+                        :view_id view-id :action (some-> action name))))))))
 
 (defn- view-action-handler
   "POST /v1/sessions/:sid/views/:view-id/actions — apply one closed operator
@@ -141,18 +141,24 @@
   "Answer one app door call of an SDK program. A nil `sid` is the global door."
   [sid body]
   (if-not (and (map? body) (map? (get body "envelope")))
-    (http/error-response 400
-                         :invalid-request
-                         "the body must be {\"owner\": name, \"envelope\": {...}}")
+    (http/public-error-response 400
+                                :invalid-request
+                                "the body must be {\"owner\": name, \"envelope\": {...}}")
     (try {:status 200
           :headers {"Content-Type" "application/json"}
           :body
           (live-view/owner-app-json! sid (get body "owner") (wire/json-str (get body "envelope")))}
          (catch clojure.lang.ExceptionInfo e
-           (let [{:keys [status type]} (ex-data e)]
-             (http/error-response (or status 400)
-                                  (or type :vis/view-invalid-live-view)
-                                  (ex-message e)))))))
+           (let [{:keys [status type reason]} (ex-data e)]
+             (cond
+               (= 403 status)
+               (http/public-error-response status type "The caller does not own this app.")
+               (and reason (contains? #{:vis/view-app-door-refused :vis/view-invalid-live-view
+                                        :vis/view-invalid-patch} type))
+               (http/public-error-response (or status 400) type reason)
+               :else (http/error-response (or status 400)
+                                          (or type :vis/view-invalid-live-view)
+                                          (ex-message e))))))))
 
 (defn- app-door-handler
   "POST /v1/sessions/:sid/apps — the app door of an SDK program.
@@ -252,7 +258,7 @@
   (let [body (http/body-json request)]
     (if (contains? body "envelope")
       (if (:vis.host/exchange request)
-        (http/error-response 403 :permission-denied "The host uses a live producer request")
+        (http/public-error-response 403 :permission-denied "The host uses a live producer request")
         (app-door-response nil body))
       (global-producer (assoc request :body (java.io.ByteArrayInputStream.
                                              (.getBytes ^String (wire/json-str body) StandardCharsets/UTF_8)))))))
@@ -283,14 +289,14 @@
         (get-in request [:query-params "summary"])]
 
     (cond (not (or (nil? placement) (contains? view-spec/placements placement)))
-          (http/error-response 400
+          (http/public-error-response 400
                                :invalid-request
                                (str "placement must be one of "
                                     (str/join ", " (sort (keys view-spec/placements)))))
           (not (contains? #{nil "true" "false"} archived))
-          (http/error-response 400 :invalid-request "archived must be true or false")
+          (http/public-error-response 400 :invalid-request "archived must be true or false")
           (not (contains? #{nil "true" "false"} summary))
-          (http/error-response 400 :invalid-request "summary must be true or false")
+          (http/public-error-response 400 :invalid-request "summary must be true or false")
           (http/path-sid request) (http/json-response {:views (gw-view/live-views
                                                                 (http/path-sid request)
                                                                 placement
@@ -306,7 +312,7 @@
   (let [since (get-in request [:query-params "since"])]
     (cond (nil? since) (http/json-response {:view view})
           (not (re-matches #"\d{1,18}" since))
-          (http/error-response 400 :invalid-request "since must be a whole number from 0")
+          (http/public-error-response 400 :invalid-request "since must be a whole number from 0")
           :else (if-let [deltas (gw-view/deltas-since view (parse-long since))]
                   (http/json-response {:patches deltas})
                   (http/json-response {:view view})))))
@@ -341,9 +347,9 @@
         (get-in request [:query-params "summary"])]
 
     (cond (not (contains? #{nil "true" "false"} archived))
-          (http/error-response 400 :invalid-request "archived must be true or false")
+          (http/public-error-response 400 :invalid-request "archived must be true or false")
           (not (contains? #{nil "true" "false"} summary))
-          (http/error-response 400 :invalid-request "summary must be true or false")
+          (http/public-error-response 400 :invalid-request "summary must be true or false")
           :else (http/json-response {:views (gw-view/global-apps (= "true" archived)
                                                                  (= "true" summary))}))))
 
@@ -385,7 +391,7 @@
     (cond (nil? sid) (http/session-404 (get-in request [:path-params :sid]))
           (nil? view-id) (view-404 (get-in request [:path-params :view-id]))
           (str/blank? node-id)
-          (http/error-response 400 :invalid-request "node must name a log node")
+          (http/public-error-response 400 :invalid-request "node must name a log node")
           :else (http/json-response (gw-view/live-log-range sid
                                                             view-id
                                                             node-id

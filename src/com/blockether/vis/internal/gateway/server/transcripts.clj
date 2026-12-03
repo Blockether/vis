@@ -116,8 +116,9 @@
            (http/session-404 (get-in request [:path-params :sid])))
          (catch clojure.lang.ExceptionInfo error
            (if (= :transcript-export/no-template (:type (ex-data error)))
-             (http/error-response 503 "web_app_missing"
-                                  "HTML export needs the Vis web app. Export Markdown or a snapshot.")
+             (http/public-error-response
+               503 "web_app_missing"
+               "HTML export needs the Vis web app. Export Markdown or a snapshot.")
              (throw error))))
     (http/session-404 (get-in request [:path-params :sid]))))
 
@@ -165,10 +166,10 @@
   [error]
   (case (:type (ex-data error))
     :activity/invalid-page
-    (http/error-response 400 "invalid_activity_page" (ex-message error))
+    (http/public-error-response 400 "invalid_activity_page" (ex-message error))
 
     :activity/revision-conflict
-    (http/error-response 409 "activity_changed" (ex-message error))
+    (http/public-error-response 409 "activity_changed" (ex-message error))
 
     :activity/invalid-projection
     (http/error-response 500 "invalid_activity_projection" (ex-message error))

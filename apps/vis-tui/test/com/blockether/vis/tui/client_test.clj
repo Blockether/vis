@@ -631,7 +631,7 @@
                  {:status 503
                   :body
                   (.getBytes
-                    "{\"error\":{\"code\":\"web_app_missing\",\"message\":\"No web bundle.\"}}"
+                    "{\"error\":{\"type\":\"web_app_missing\",\"message\":\"No web bundle.\",\"is_public\":true}}"
                     "UTF-8")})
                (expect (= "No web bundle."
                           (try (client/session-export "s1" :html)
@@ -677,7 +677,7 @@
              (reset! answer
                {:status 400
                 :body
-                "{\"error\":{\"code\":\"session/invalid-snapshot\",\"message\":\"Not a snapshot.\"}}"})
+                "{\"error\":{\"type\":\"invalid-snapshot\",\"message\":\"Not a snapshot.\",\"is_public\":true}}"})
              (expect (= "Not a snapshot."
                         (try (client/import-session! file {:root "/code"})
                              (catch clojure.lang.ExceptionInfo e (ex-message e)))))))
@@ -957,13 +957,15 @@
                            (catch clojure.lang.ExceptionInfo e e))]
           (expect (= "no transcription engine is registered" (ex-message failure)))
           (expect (= 501 (:http-status (ex-data failure))))))
-      ;; a refusal without the canonical message still names its HTTP status
-      (with-redefs [client/request! (fn [& _]
-                                      {:status 502 :body "{\"error\":\"legacy\"}"})]
-        (expect (= "gateway HTTP 502"
-                   (try (client/prepare-speech-model! :synthesize {:engine-id "pocket"})
-                        nil
-                        (catch clojure.lang.ExceptionInfo e (ex-message e))))))))
+      (doseq [body [{"error" "legacy"}
+                    {"error" {"message" "private details"}}
+                    {"error" {"message" "private details" "is_public" 1}}
+                    {"message" "private details"}]]
+        (with-redefs [client/request! (fn [& _] {:status 502 :body (wire/json-str body)})]
+          (expect (= "gateway HTTP 502"
+                     (try (client/prepare-speech-model! :synthesize {:engine-id "pocket"})
+                          nil
+                          (catch clojure.lang.ExceptionInfo e (ex-message e)))))))))
 
 (defdescribe submit-turn-sync-reads-a-rejected-body-under-json-names
              (it "submit turn sync reads a rejected body under json names"

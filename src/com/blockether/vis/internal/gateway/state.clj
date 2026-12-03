@@ -8460,8 +8460,8 @@
   (when (some? root)
     (let [canon (workspace/normalize-root root)]
       (when-not (and canon (.isDirectory (java.io.File. ^String canon)))
-        (throw (ex-info (str "root must be an existing directory: " root)
-                        {:status 400 :type :not-a-directory :root root})))))
+        (throw (ex-info "root must be an existing directory"
+                        {:status 400 :type :not-a-directory :root root :is-public true})))))
   (let [channel
         (or channel :api)
 

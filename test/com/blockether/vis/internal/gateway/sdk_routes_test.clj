@@ -386,6 +386,63 @@
                 (finally
                   (call! app :delete route "a" nil)))))))))
 
+(defdescribe sdk-client-extension-errors
+  (it "displays the known manifest field without the private declaration value"
+      (with-gateway
+        (fn [app base _]
+          (with-redefs [lp/register-client-extensions!
+                        (fn [sid owner body live?] (client/register! sid owner body live? nil))]
+            (let [response (app (request :put (str base "/client-extensions") "a"
+                                         {"extensions" [{"env" "private declaration value"}]} nil))
+                  body (wire/parse-json (:body response))]
+              (expect (= 400 (:status response)))
+              (expect (document/valid-json? "gateway" "error_response" body))
+              (expect (= {"type" "invalid_client_extension"
+                          "manifest_field" "env"
+                          "message" "Invalid client extension field: env."
+                          "is_public" true}
+                         (get body "error")))))))))
+
+(defdescribe sdk-producer-errors
+  (it "reports field paths at view open and in public patch refusals"
+      (with-gateway
+        (fn [app base _]
+          (let [root (str base "/views/live")
+                bad [[{"id" "bad" "type" "canvas" "flow" "back" "cards" []} "/flow"]
+                     [{"id" "bad" "type" "table" "columns" [{"id" "a"}] "rows" []} "/columns/0"]
+                     [{"id" "bad" "type" "timeline"
+                       "lanes" [{"id" "a" "label" "A" "start" 9 "end" 3}]} "/lanes/0"]]]
+            ;; Like the SDK's outside host, the engine opens with an error card.
+            (doseq [[node path] bad]
+              (let [[status opened] (call! app :post root "a" {"title" "Cards" "nodes" [node]})
+                    route (str root "/" (get opened "view_id"))]
+                (try
+                  (expect (= 200 status))
+                  (let [card (get-in opened ["view" "nodes" 0])]
+                    (expect (= "status" (get card "type")))
+                    (expect (str/includes? (get card "text") path)))
+                  (finally (call! app :delete route "a" nil)))))
+            (let [[status opened] (call! app :post root "a"
+                                         {"title" "Patches" "nodes" [{"id" "board" "type" "canvas" "cards" []}]})
+                  route (str root "/" (get opened "view_id"))]
+              (try
+                (expect (= 200 status))
+                (doseq [[node path] bad]
+                  (let [[status {error "error"}] (call! app :patch route "a"
+                                                        {"ops" [{"op" "add-node" "node_spec" node}]})]
+                    (expect (= 400 status))
+                    (expect (true? (get error "is_public")))
+                    (expect (str/includes? (get error "message") path))))
+                (let [response (app (request :patch route "a" {"ops" [{"op" "set" "node_id" "board" "flow" "back"}]} nil))
+                      {error "error" :as body} (wire/parse-json (:body response))]
+                  (expect (= 400 (:status response)))
+                  (expect (document/valid-json? "gateway" "error_response" body))
+                  (expect (true? (get error "is_public")))
+                  (expect (str/includes? (get error "message") "/ops/0/flow")))
+                (expect (= "board" (get-in (call! app :get (str route "/state") "a" nil)
+                                           [1 "view" "nodes" 0 "id"])))
+                (finally (call! app :delete route "a" nil)))))))))
+
 (defdescribe sdk-producer-watch
   (it "returns the first transition and lets only the view owner cancel a watch"
       (with-gateway

@@ -6,6 +6,7 @@ import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
 import {
   GatewayClient,
   GatewayError,
+  publicGatewayErrorText,
   GatewayOAuthError,
   INCOMPATIBLE_STATUS,
   onSettingsChanged,
@@ -1783,11 +1784,9 @@ export function McpServersPanel({
   );
 }
 
-/** The gateway's canonical `error.message`, which it writes to be shown; none for a transport failure. */
+/** The public gateway message, or none for a transport failure. */
 function gatewayErrorMessage(error: unknown): string | null {
-  if (!(error instanceof GatewayError)) return null;
-  const message = (error.body as { error?: { message?: unknown } } | undefined)?.error?.message;
-  return typeof message === 'string' && message ? message : null;
+  return error instanceof GatewayError ? publicGatewayErrorText(error.body) : null;
 }
 
 /** Whether `server` sends its own `Authorization` header, so OAuth does not apply. */

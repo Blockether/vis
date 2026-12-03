@@ -1702,6 +1702,7 @@
             (let [{:keys [title summary remedy]} (protocol/explain v)]
               (http/json-response 426
                                   {:error {:type "incompatible_protocol"
+                                           :is_public true
                                            :message (str title " — " summary)
                                            :title title
                                            :remedy remedy}

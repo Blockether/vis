@@ -44,7 +44,7 @@
         (http/error-response 400
                              :unknown-engine (str "unknown " noun " engine: " (name id))
                              :engines (mapv speech/public-engine (speech/engines direction)))
-        (http/error-response 501 :engine-unavailable (str "no " noun " engine is available"))))))
+        (http/public-error-response 501 :engine-unavailable (str "no " noun " engine is available"))))))
 
 (defn- unknown-speech-session?
   "Machine speech routes need no conversation. Session routes still reject unknown or malformed ids."
