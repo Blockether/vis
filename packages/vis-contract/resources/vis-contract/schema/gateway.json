@@ -6273,11 +6273,38 @@
           "response_schema": "turn",
           "tag": "observation",
           "summary": "Read a session turn",
-          "description": "Read a live or stored turn in the session. An unknown turn returns 404.",
+          "description": "Read a live or stored turn. When the gateway advertises owner_turn_wait, the client that owns the session extensions can wait for the turn to settle or for pending calls. An unknown turn returns 404.",
           "section": "Turns",
+          "parameters": [
+            {
+              "name": "owner_wait_ms",
+              "in": "query",
+              "schema": {
+                "$ref": "#/$defs/owner_turn_wait_ms"
+              },
+              "description": "Wait at most this long. The request must carry the live client lease that owns the session extensions. Omit for an ordinary read."
+            }
+          ],
           "statuses": {
             "200": {
-              "description": "The turn record."
+              "description": "The turn record. With owner_wait_ms, the turn has settled."
+            },
+            "202": {
+              "description": "The turn has not settled and the client has pending calls. Reading does not consume them.",
+              "schema": "client_calls",
+              "when_query": "owner_wait_ms"
+            },
+            "204": {
+              "description": "The wait ended without a settled turn or pending calls.",
+              "when_query": "owner_wait_ms"
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The wait time is invalid."
+            },
+            "403": {
+              "schema": "error_response",
+              "description": "The request does not carry the live client lease that owns the session extensions."
             }
           }
         },
@@ -12360,6 +12387,11 @@
         }
       ]
     },
+    "owner_turn_wait_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 30000
+    },
     "client_call_result": {
       "description": "The complete callback result. The byte limit applies to the UTF-8 request body after decompression, before JSON decoding.",
       "x-vis-max-bytes": 1048576,
@@ -16509,6 +16541,10 @@
         },
         "compatibility": {
           "$ref": "#/$defs/protocol_compatibility"
+        },
+        "owner_turn_wait": {
+          "type": "boolean",
+          "description": "True when the turn read route accepts the optional owner_wait_ms parameter."
         },
         "session_create_client_extensions": {
           "type": "boolean",

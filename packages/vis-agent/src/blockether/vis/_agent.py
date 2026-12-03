@@ -24,6 +24,7 @@ from blockether.vis._backend._streams import (
 from blockether.vis._backend._transport import (
     _TURN_SETTLED_STATUSES,
     Event,
+    Response,
     _duration,
     _field,
 )
@@ -80,7 +81,7 @@ def _result_too_large(error: errors.GatewayError) -> bool:
 _CALL_RESULT = "/v1/sessions/:sid/client-calls/:call_id/result"
 
 
-def _pump(client: Client, sid: str) -> None:
+def _pump(client: Client, sid: str, pending: Response | None = None) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
         return
@@ -88,7 +89,12 @@ def _pump(client: Client, sid: str) -> None:
     try:
         with client.bind(session=sid):
             binding = _binding.get("sync")
-            for call in _calls(client.routes.get_session_client_calls(sid)):
+            wire = (
+                pending.json()
+                if pending is not None
+                else client.routes.get_session_client_calls(sid)
+            )
+            for call in _calls(wire):
                 with _callback(binding, extensions, call):
                     receipt = extensions.dispatch(call)
                 path = {"sid": sid, "call_id": call["id"]}
@@ -112,7 +118,9 @@ def _pump(client: Client, sid: str) -> None:
         extensions._draining = False
 
 
-async def _apump(client: AsyncClient, sid: str) -> None:
+async def _apump(
+    client: AsyncClient, sid: str, pending: Response | None = None
+) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
         return
@@ -120,7 +128,12 @@ async def _apump(client: AsyncClient, sid: str) -> None:
     try:
         async with client.bind(session=sid):
             binding = _binding.get("async")
-            for call in _calls(await client.routes.get_session_client_calls(sid)):
+            wire = (
+                pending.json()
+                if pending is not None
+                else await client.routes.get_session_client_calls(sid)
+            )
+            for call in _calls(wire):
                 with _callback(binding, extensions, call):
                     receipt = await extensions.adispatch(call)
                 path = {"sid": sid, "call_id": call["id"]}

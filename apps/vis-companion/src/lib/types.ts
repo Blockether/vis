@@ -1214,6 +1214,8 @@ export interface GatewayCapabilities {
    * without re-scanning a pairing QR. Absent on older gateways.
    */
   addresses?: string[];
+  /** The turn read route accepts the optional SDK owner wait. */
+  owner_turn_wait?: boolean;
   /** Session event emitted after the gateway stores new attachment metadata. */
   attachment_update_event?: 'turn.attachment_updated';
   /** The gateway's own verdict on the caller that asked. */

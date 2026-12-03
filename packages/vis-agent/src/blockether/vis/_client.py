@@ -514,10 +514,10 @@ class Client(_Client):
         self._context: AbstractContextManager[Self] | None = None
         backend._pump = self._pump
 
-    def _pump(self, session: str) -> None:
+    def _pump(self, session: str, pending: Response | None = None) -> None:
         from blockether.vis._agent import _pump
 
-        _pump(self, session)
+        _pump(self, session, pending)
 
     def proxy(self) -> _proxy.GatewayProxy | None:
         """Read the forward proxy settings, or return None when it is off."""
@@ -586,10 +586,10 @@ class AsyncClient(_Client):
         self._context: AbstractAsyncContextManager[Self] | None = None
         backend._apump = self._apump
 
-    async def _apump(self, session: str) -> None:
+    async def _apump(self, session: str, pending: Response | None = None) -> None:
         from blockether.vis._agent import _apump
 
-        await _apump(self, session)
+        await _apump(self, session, pending)
 
     async def proxy(self) -> _proxy.GatewayProxy | None:
         """Read the forward proxy settings, or return None when it is off."""

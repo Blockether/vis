@@ -39,6 +39,7 @@
   (locking registrations
     (when-let [registration (get @registrations (str sid))]
       (swap! registrations dissoc (str sid))
+      (doseq [wake (:waiters registration)] (deliver wake true))
       (doseq [[_ {:keys [signal]}] (:calls registration)
               :when signal]
         (deliver signal ::detached))))
@@ -96,7 +97,8 @@
           (refuse! 410 :client_call_gone "Application registration has been detached"))
         (when (>= (count (remove (comp :finished val) (:calls registration))) 64)
           (refuse! 429 :client_call_limit "Too many pending application calls"))
-        (swap! registrations assoc-in [(str sid) :calls id] call)))
+        (swap! registrations assoc-in [(str sid) :calls id] call)
+        (doseq [wake (:waiters registration)] (deliver wake true))))
     (try (loop []
 
            (when (Thread/interrupted) (throw (InterruptedException. "Application call cancelled")))
@@ -349,7 +351,8 @@
            :live? live?
            :specs specs
            :extensions declarations
-           :calls (or (:calls before) {})})
+           :calls (or (:calls before) {})
+           :waiters (:waiters before #{})})
         declarations))))
 
 (defn pending
@@ -357,6 +360,20 @@
   [sid owner]
   (locking registrations
     {:calls (mapv :wire (remove :response (vals (:calls (owned sid owner)))))}))
+
+(defn with-waiter
+  "Wake the caller when a new invocation arrives or the registration is lost."
+  [sid owner wake f]
+  (let [sid (str sid)
+        generation (locking registrations
+                     (let [registration (owned sid owner)]
+                       (swap! registrations update-in [sid :waiters] conj wake)
+                       (:generation registration)))]
+    (try (f)
+         (finally
+           (locking registrations
+             (when (= generation (get-in @registrations [sid :generation]))
+               (swap! registrations update-in [sid :waiters] disj wake)))))))
 
 (defn- check-result-size!
   [^bytes bytes]

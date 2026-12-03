@@ -40,10 +40,10 @@
         response (app (request method uri client body query))
         status (:status response)
         response-schema (or (get-in statuses [(str status) "schema"]) response-schema)
-        body-out (wire/parse-json (:body response))]
+        body-out (some-> (:body response) wire/parse-json)]
     (when (and body request-schema (keyword? request-schema))
       (expect (document/valid? "gateway" (name request-schema) body) (pr-str [method uri :request])))
-    (when (and (< status 300) response-schema)
+    (when (and (< status 300) (not= status 204) response-schema)
       (expect (document/valid? "gateway" (name response-schema) body-out) (pr-str [method uri body-out])))
     (when (>= status 400)
       (expect (document/valid? "gateway" "error_response" body-out) (pr-str [method uri body-out])))
@@ -561,6 +561,17 @@
                 (expect (= 404 (first (call! app :get retained "a" nil)))))
               (finally (call! app :delete route "a" nil))))))))
 
+(def ^:private lookup-declaration
+  (let [tool {"name" "lookup" "tag" "observation" "hidden" false "doc" "Return a file."
+          "params" [] "varargs" true
+          "contract" {"version" 1 "name" "lookup" "tag" "observation"
+                      "description" "Return a file." "signature" "(*args, **kwargs)"
+                      "parameters" [] "returns" {"kind" "any" "name" "Any"}}
+          "activity" {"presenter" "observation" "label" "Read file" "show_start" false}}]
+    {"extensions" [{"name" "application" "description" "Application tools"
+                                 "alias" "app" "version" "1" "kind" "python"
+                                 "prompt" "Use application data." "symbols" [tool]}]}))
+
 (defdescribe sdk-client-call-attachments
   (it "publishes the call's staged attachment once and rejects uploads from another session"
       (with-gateway
@@ -576,16 +587,7 @@
                                                  (assoc :body (ByteArrayInputStream. bytes))))]
                            (expect (= 201 (:status response)))
                            (get (wire/parse-json (:body response)) "upload_id")))
-                tool {"name" "lookup" "tag" "observation" "hidden" false "doc" "Return a file."
-                      "params" [] "varargs" true
-                      "contract" {"version" 1 "name" "lookup" "tag" "observation"
-                                  "description" "Return a file." "signature" "(*args, **kwargs)"
-                                  "parameters" [] "returns" {"kind" "any" "name" "Any"}}
-                      "activity" {"presenter" "observation" "label" "Read file" "show_start" false}}
-                declaration {"extensions" [{"name" "application" "description" "Application tools"
-                                             "alias" "app" "version" "1" "kind" "python"
-                                             "prompt" "Use application data." "symbols" [tool]}]}
-                entries (client/register! sid "a" declaration (constantly true) {:extensions (atom [])})
+                entries (client/register! sid "a" lookup-declaration (constantly true) {:extensions (atom [])})
                 invoke (:ext.symbol/fn (first (extension/ext-symbols (first entries))))
                 artifacts (atom [])]
             (with-redefs [state/soul (constantly {})]
@@ -642,3 +644,53 @@
             (let [[status body] (deref read 5000 nil)]
               (expect (= 404 status) (pr-str body))
               (expect (= "bash-not-found" (get-in body ["error" "type"])))))))))
+
+(defdescribe sdk-owner-turn-wait
+  (it "wakes on a pending call and settlement and requires the live owner"
+      (with-gateway
+        (fn [app base _]
+          (let [sid (parse-uuid (last (str/split base #"/")))
+                route (str base "/turns/one")
+                calls (str base "/client-calls")
+                query "owner_wait_ms=2000"
+                row {"turn_id" "one" "session_id" (str sid) "status" "running"
+                     "request_kind" "message" "created_at" 0}
+                turn (atom row)
+                sink (atom nil)
+                listening (atom (promise))
+                entries (client/register! sid "a" lookup-declaration (constantly true)
+                                          {:extensions (atom [])})
+                invoke (:ext.symbol/fn (first (extension/ext-symbols (first entries))))]
+            (with-redefs [state/soul (constantly {})
+                          state/get-turn (fn [_ _] @turn)
+                          state/current-seq (constantly 6)
+                          state/subscribe! (fn [_ _ notify _ _ _]
+                                             (reset! sink notify)
+                                             (deliver @listening true))
+                          state/unsubscribe! (fn [_ _] (reset! sink nil))]
+              (try
+                (expect (= 403 (first (call! app :get route "missing" nil query))))
+                (expect (= 403 (first (call! app :get route "b" nil query))))
+                (expect (= 400 (first (call! app :get route "a" nil "owner_wait_ms=-1"))))
+                (expect (= [204 nil] (call! app :get route "a" nil "owner_wait_ms=5")))
+                (expect (nil? @sink))
+                (reset! listening (promise))
+                (let [pending (future (call! app :get route "a" nil query))
+                      _ (expect (true? (deref @listening 1000 false)))
+                      work (future (invoke))
+                      [status result] (deref pending 1000 nil)
+                      id (get-in result ["calls" 0 "id"])]
+                  (expect (= [202 nil] [status (get result "error")]))
+                  (expect (= "lookup" (get-in result ["calls" 0 "name"])))
+                  (expect (= [202 result] (call! app :get route "a" nil query)))
+                  (expect (= [200 {}] (call! app :post (str calls "/" id "/result") "a"
+                                             {"status" "success" "result" "ready"})))
+                  (expect (= "ready" (:result (deref work 1000 nil)))))
+                (reset! listening (promise))
+                (let [settled (future (call! app :get route "a" nil query))]
+                  (expect (true? (deref @listening 1000 false)))
+                  (swap! turn assoc "status" "completed")
+                  (@sink {"type" "turn.completed" "turn_id" "one" "seq" 7})
+                  (expect (= [200 @turn] (deref settled 1000 nil)))
+                  (expect (nil? @sink)))
+                (finally (client/detach! sid)))))))))

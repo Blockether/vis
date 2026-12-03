@@ -837,7 +837,11 @@ def test_sdk_route_answers_follow_the_wire_contract():
             continue
         annotation = inspect.signature(method).return_annotation
         expected = "_types." + responses[key]
-        variants = declaration.get("statuses", {})
+        variants = {
+            status: variant
+            for status, variant in declaration.get("statuses", {}).items()
+            if "when_query" not in variant
+        }
         if any("media" in variant for variant in variants.values()):
             expected = "_client.Response | " + expected
         primary = declaration["response_schema"]

@@ -3,14 +3,17 @@
    traces, and upload or fetch attachments."
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.app :as app]
+            [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.attachment.audio-compact :as audio-compact]
             [com.blockether.vis.internal.attachment.audio-transcribe :as audio-transcribe]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
+            [com.blockether.vis.internal.extension.client :as client-extensions]
             [com.blockether.vis.internal.foundation.mcp.apps :as mcp-apps]
             [com.blockether.vis.internal.gateway.server.fs :as fs-api]
             [com.blockether.vis.internal.gateway.server.http :as http]
+            [com.blockether.vis.internal.gateway.server.instance :as instance]
             [com.blockether.vis.internal.gateway.state :as state]
             [com.blockether.vis.internal.gateway.view :as gw-view]
             [com.blockether.vis.internal.loop :as lp]
@@ -274,17 +277,66 @@
         (http/canonical-json-response {"turns" (state/list-turns sid)}))
       (http/session-404 (get-in request [:path-params :sid])))))
 
+(defn- read-turn [sid tid]
+  (when sid (or (state/get-turn sid tid) (state/stored-turn sid tid))))
+
+(defn- turn-not-found [tid]
+  (http/error-response 404 :turn-not-found "unknown turn" :turn_id tid))
+
+(defn- owner-turn-result
+  [sid tid owner]
+  (let [{:keys [calls] :as pending} (client-extensions/pending sid owner)]
+    (if-let [turn (read-turn sid tid)]
+      (cond (contains? gateway-contract/turn-settled-statuses (get turn "status"))
+            (http/json-response turn)
+            (seq calls) (http/json-response 202 pending))
+      (turn-not-found tid))))
+
+(defn- wait-owner-turn
+  [sid tid owner wait-ms]
+  (let [wake (promise)
+        sub-id (str "gateway-owner-wait-" (random-uuid))
+        cursor (state/current-seq sid)
+        sink (fn [{:strs [type turn_id seq]}]
+               (when (and (> (long seq) (long cursor))
+                          (or (= "session-deleted" (gateway-contract/turn-wait-event-reasons type))
+                              (and (= tid turn_id)
+                                   (or (gateway-contract/turn-terminal-event-types type)
+                                       (gateway-contract/turn-wait-event-reasons type)))))
+                 (deliver wake true)))]
+    (client-extensions/with-waiter
+      sid owner wake
+      (fn []
+        (or (owner-turn-result sid tid owner)
+            (if (zero? wait-ms)
+              {:status 204 :headers {} :body nil}
+              ;; Read again after subscribing to close the race. Do not fetch a replay.
+              (try (state/subscribe! sid sub-id sink cursor :settled (constantly nil))
+                   (or (owner-turn-result sid tid owner)
+                       (do (deref wake wait-ms nil)
+                           (or (owner-turn-result sid tid owner)
+                               {:status 204 :headers {} :body nil})))
+                   (finally (state/unsubscribe! sid sub-id)))))))))
+
 (defn- get-turn-handler
   [request]
-  (let [sid
-        (http/path-sid request)
-
-        tid
-        (path-tid request)]
-
-    (if-let [turn (and sid (or (state/get-turn sid tid) (state/stored-turn sid tid)))]
-      (http/json-response turn)
-      (http/error-response 404 :turn-not-found "unknown turn" :turn_id tid))))
+  (let [sid (http/path-sid request)
+        tid (path-tid request)]
+    (if (contains? (:query-params request) "owner_wait_ms")
+      (let [owner (get-in request [:headers "x-vis-client-id"])
+            wait-ms (http/query-long request "owner_wait_ms")]
+        (cond (not (instance/live-client? owner))
+              (http/error-response 403 :client_extension_owner "A live client lease is required")
+              (not (and sid (state/soul sid))) (http/session-404 (get-in request [:path-params :sid]))
+              (not (and wait-ms (<= 0 wait-ms gateway-contract/owner-turn-wait-max-ms)))
+              (http/error-response 400 :invalid-request "Invalid owner wait time")
+              :else (try (wait-owner-turn sid tid owner wait-ms)
+                         (catch clojure.lang.ExceptionInfo e
+                           (let [{:keys [status code]} (ex-data e)]
+                             (if status (http/error-response status code (ex-message e)) (throw e)))))))
+      (if-let [turn (read-turn sid tid)]
+        (http/json-response turn)
+        (turn-not-found tid)))))
 
 (defn- update-queued-turn-handler
   "PATCH /sessions/:sid/turns/:tid — change a queued turn's text (`request`), its

@@ -118,6 +118,7 @@
         "behind": null,
         "client_min_gateway": null
       },
+      "owner_turn_wait": true,
       "features": {
         "chat": {
           "enabled": true

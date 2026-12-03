@@ -38,6 +38,7 @@ from blockether.vis._backend._transport import (
     _field,
 )
 from blockether.vis._binding import Binding
+from blockether.vis._contracts import definition
 from blockether.vis._ops import table
 from blockether.vis._wire import to_wire
 
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 
 
 _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
+_OWNER_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
 class RouteRequest(NamedTuple):
@@ -678,7 +680,11 @@ def _run_turn(
             if remaining <= 0:
                 raise errors.VisTimeout("turn wait timed out; turn was not cancelled")
             turn = yield read, remaining
-            if _response_field("Session.run", turn, "status") in _TURN_SETTLED_STATUSES:
+            if (
+                turn is not None
+                and _response_field("Session.run", turn, "status")
+                in _TURN_SETTLED_STATUSES
+            ):
                 break
         if contract is None:
             return turn
@@ -1109,10 +1115,10 @@ class RouteBackend:
             if (sid is None or sid == owner) and entry._thread == thread
         )
 
-    def _pump(self, session: str) -> None:
+    def _pump(self, session: str, pending: Response | None = None) -> None:
         """Deliver pending synchronous callbacks."""
 
-    async def _apump(self, session: str) -> None:
+    async def _apump(self, session: str, pending: Response | None = None) -> None:
         """Deliver pending asynchronous callbacks."""
 
     @staticmethod
@@ -1229,29 +1235,47 @@ class RouteBackend:
 
         return _turn_handle(self, session_id, result, cursor, binding)
 
+    def _owner_turn_query(
+        self, request: RouteRequest, timeout: float
+    ) -> RouteRequest | None:
+        if request.method != "GET" or "owner_turn_wait" not in (
+            self._protocol_features or ()
+        ):
+            return None
+        sid = request.path_params["sid"]
+        extensions = getattr(self, "_client_extensions", {}).get(sid)
+        if extensions is None or extensions._draining:
+            return None
+        extensions._check_thread()
+        return request._replace(
+            query={"owner_wait_ms": min(_OWNER_WAIT_MAX_MS, int(timeout * 1000))}
+        )
+
     def _turn_run(self, route: RouteRequest, args: Args) -> Any:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
-                raw = self._request(*request, timeout)
+                wait = self._owner_turn_query(request, timeout)
+                if wait is None and request.method == "GET":
+                    time.sleep(min(0.1, timeout))
+                raw = self._request(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
                 except StopIteration as done:
                     return done.value
-                if request.method == "GET":
-                    time.sleep(min(0.1, timeout))
 
     async def _aturn_run(self, route: RouteRequest, args: Args) -> Any:
         with closing(_run_turn(route, args)) as plan:
             request, timeout = next(plan)
             while True:
-                raw = await self._arequest(*request, timeout)
+                wait = self._owner_turn_query(request, timeout)
+                if wait is None and request.method == "GET":
+                    await asyncio.sleep(min(0.1, timeout))
+                raw = await self._arequest(*(wait or request), timeout)
                 try:
                     request, timeout = plan.send(raw)
                 except StopIteration as done:
                     return done.value
-                if request.method == "GET":
-                    await asyncio.sleep(min(0.1, timeout))
 
     def _speech(self, op: str, route: RouteRequest, args: Args) -> Any:
         from blockether.vis._backend._transport import _audio_bytes, _duration

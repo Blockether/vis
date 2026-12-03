@@ -434,12 +434,11 @@ class _StdioProcess:
         *,
         compact: bool = False,
     ) -> dict[str, object]:
-        encoded = compact and isinstance(body, bytes)
         request = _request_frame(
             method,
             route,
             query=query,
-            body=json.loads(body) if encoded else body,
+            body=json.loads(body) if compact and isinstance(body, bytes) else body,
             content=content,
             headers=None if self._lease is None else {"x-vis-client-id": self._lease},
         )

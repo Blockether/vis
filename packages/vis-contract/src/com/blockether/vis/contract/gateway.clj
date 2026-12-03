@@ -46,6 +46,10 @@
   "Maximum encoded size of one SSE frame, including framing."
   (get @source "x-vis-sse-frame-max-bytes"))
 
+(def owner-turn-wait-max-ms
+  "Maximum time one turn read can wait for the SDK owner."
+  (get-in @source ["$defs" "owner_turn_wait_ms" "maximum"]))
+
 (def client-lease
   "Remote lease lifetime and keepalive policy."
   (wire/->engine (get @source "x-vis-client-lease")))

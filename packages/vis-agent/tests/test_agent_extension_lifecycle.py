@@ -19,8 +19,13 @@ def declaration(fn, name="application"):
 
 
 @pytest.fixture
-def gateway():
+def gateway(request):
     state = {
+        "owner_wait": getattr(request, "param", False),
+        "turn_reads": 0,
+        "hold_reads": 0,
+        "owner_timeouts": 0,
+        "callback_on_submit": False,
         "sessions": [],
         "manifests": {},
         "pending": {},
@@ -58,6 +63,8 @@ def gateway():
 
     def respond(method, path, body):
         if result := compatible(method, path, body):
+            if path == "/v1/capabilities" and state["owner_wait"]:
+                result[1]["owner_turn_wait"] = True
             return result
         parts = [unquote(part) for part in urlsplit(path).path.split("/")]
         if parts[2] == "state":
@@ -126,15 +133,48 @@ def gateway():
         if suffix == ["seq"]:
             return 200, {"seq": 0}
         if suffix == ["turns"]:
+            if state["callback_on_submit"]:
+                queue(state, sid)
             return 202, {"turn_id": "turn-one", "status": "queued"}
         if suffix == ["turns", "turn-one"]:
-            status = "running" if state["pending"].get(sid) else "completed"
+            pending = state["pending"].get(sid, [])
+            query = urlsplit(path).query
+            if query.startswith("owner_wait_ms="):
+                assert state["owner_wait"]
+                contracts.validate(
+                    "gateway", int(query.split("=")[1]), definition="owner_turn_wait_ms"
+                )
+                if state["owner_timeouts"]:
+                    state["owner_timeouts"] -= 1
+                    return 204, b""
+                if pending:
+                    batch = {"calls": pending}
+                    contracts.validate("gateway", batch, definition="client_calls")
+                    return 202, batch
+                status = "completed"
+            else:
+                state["turn_reads"] += 1
+                status = (
+                    "running"
+                    if pending or state["turn_reads"] <= state["hold_reads"]
+                    else "completed"
+                )
             return 200, {"turn_id": "turn-one", "status": status, "content": []}
         if not suffix:
             return 200, {"id": sid, "title": "Application"}
         return 404, {"error": {"type": "not_found", "message": path}}
 
-    with endpoint(respond) as (url, calls), Client.gateway(url) as client:
+    state["response_bytes"] = []
+
+    def measure(*args):
+        status, value = respond(*args)
+        state["response_bytes"].append(
+            len(value) if isinstance(value, bytes) else len(json.dumps(value).encode())
+        )
+        return status, value
+
+    with endpoint(measure) as (url, calls), Client.gateway(url) as client:
+        state["url"] = url
         yield client, state, calls
 
 
@@ -142,6 +182,77 @@ def queue(state, sid, name="remember", value="Ada"):
     state["pending"][sid] = [
         {"id": "call /one", "name": name, "args": [value], "kwargs": {}}
     ]
+
+
+@pytest.mark.parametrize(
+    "gateway, requests, answer_bytes",
+    [(False, 106, 3884), (True, 8, 381)],
+    indirect=["gateway"],
+)
+def test_owner_wait_request_and_body_counts(
+    gateway, requests, answer_bytes, monkeypatch
+):
+    # Keep the fixture's 50 legacy reads without a five-second test delay.
+    from types import SimpleNamespace
+
+    from blockether.vis._backend import _routes
+
+    monkeypatch.setattr(
+        _routes,
+        "time",
+        SimpleNamespace(sleep=lambda _: None, monotonic=_routes.time.monotonic),
+    )
+    client, state, calls = gateway
+    state["hold_reads"] = 49
+    state["callback_on_submit"] = True
+    owner = threading.get_ident()
+    seen = []
+
+    def remember(value: str) -> str:
+        """Record the callback thread."""
+        seen.append((value, threading.get_ident()))
+        return value.upper()
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        assert agent.run("Remember Ada")["status"] == "completed"
+        assert seen == [("Ada", owner)]
+        assert state["turn_reads"] == (0 if state["owner_wait"] else 50)
+        assert len(calls) == requests
+        assert sum(state["response_bytes"]) == answer_bytes
+
+
+@pytest.mark.parametrize("gateway", [True], indirect=True)
+def test_async_owner_wait_services_callbacks_after_a_timeout(gateway):
+    import asyncio
+
+    from blockether.vis import aio
+
+    _, state, calls = gateway
+    state["owner_timeouts"] = 1
+    state["callback_on_submit"] = True
+    owner = threading.get_ident()
+    seen = []
+
+    async def remember(value: str) -> str:
+        """Record the callback thread."""
+        seen.append((value, threading.get_ident()))
+        return value.upper()
+
+    async def run():
+        before = len(calls)
+        async with aio.Client.gateway(state["url"]) as client:
+            async with aio.Agent(
+                "/work", client=client, extensions=[declaration(remember)]
+            ) as agent:
+                assert (await agent.run("Remember Ada"))["status"] == "completed"
+                assert seen == [("Ada", owner)]
+                assert sum("owner_wait_ms=" in path for _, path, *_ in calls) == 3
+                assert (
+                    sum(path == "/v1/capabilities" for _, path, *_ in calls[before:])
+                    == 1
+                )
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("pump", ["wait", "read"])

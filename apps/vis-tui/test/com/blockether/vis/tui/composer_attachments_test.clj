@@ -47,6 +47,9 @@
                                :max-video-bytes 2048
                                :max-audio-bytes 3072}
                               (composer-attachments/attachment-contract reply)))
+                   (expect (= (composer-attachments/attachment-contract reply)
+                              (composer-attachments/attachment-contract
+                                (assoc reply "owner_turn_wait" true))))
                    (expect (= {:media-types #{"image/png"}
                                :max-files 2
                                :max-file-bytes 73

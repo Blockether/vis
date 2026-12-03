@@ -40,7 +40,10 @@
   "Throw when the JSON answer `response` of the contract operation `[method path]`
    does not match its response schema. Record the operation when it matches."
   [[method path] response]
-  (let [{:keys [response-schema] :as operation} (gateway-contract/operation method path)]
+  (let [{:keys [response-schema] :strs [statuses] :as operation}
+        (gateway-contract/operation method path)
+        response-schema (or (get-in statuses [(str (:status response)) "schema"])
+                            response-schema)]
     (if
       (and response-schema (= :json (:response operation)) (map? response) (json-answer? response))
       (let [[response text]

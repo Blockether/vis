@@ -167,7 +167,9 @@ def protocol(caps: Any) -> frozenset[str]:
     ):
         raise errors.ProtocolError("incompatible gateway protocol")
     return frozenset(
-        name for name in ("session_create_client_extensions",) if caps.get(name) is True
+        name
+        for name in ("session_create_client_extensions", "owner_turn_wait")
+        if caps.get(name) is True
     )
 
 
@@ -486,19 +488,21 @@ class GatewayBackend(RouteBackend):
     ) -> Any:
         operation = _OPERATIONS[(method, path)]
         raw = operation["request"] == "binary"
-        return _decode_route(
-            path,
-            self.request(
-                method,
-                path,
-                path=path_params,
-                query=query,
-                body=None if raw else body,
-                content=body if raw else None,
-                timeout=timeout,
-            ),
-            operation,
-        )
+        options = {
+            "path": path_params,
+            "query": query,
+            "body": None if raw else body,
+            "content": body if raw else None,
+            "timeout": timeout,
+        }
+        if "owner_wait_ms" in query:
+            reply = self._exchange(method, path, **options)
+            if reply.status == 202:
+                self._pump(path_params["sid"], reply)
+                return None
+        else:
+            reply = self.request(method, path, **options)
+        return _decode_route(path, reply, operation)
 
     async def _arequest(
         self,
@@ -511,19 +515,21 @@ class GatewayBackend(RouteBackend):
     ) -> Any:
         operation = _OPERATIONS[(method, path)]
         raw = operation["request"] == "binary"
-        return _decode_route(
-            path,
-            await self.arequest(
-                method,
-                path,
-                path=path_params,
-                query=query,
-                body=None if raw else body,
-                content=body if raw else None,
-                timeout=timeout,
-            ),
-            operation,
-        )
+        options = {
+            "path": path_params,
+            "query": query,
+            "body": None if raw else body,
+            "content": body if raw else None,
+            "timeout": timeout,
+        }
+        if "owner_wait_ms" in query:
+            reply = await self._aexchange(method, path, **options)
+            if reply.status == 202:
+                await self._apump(path_params["sid"], reply)
+                return None
+        else:
+            reply = await self.arequest(method, path, **options)
+        return _decode_route(path, reply, operation)
 
     def _stream(
         self,
