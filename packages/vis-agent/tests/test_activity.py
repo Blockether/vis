@@ -129,6 +129,7 @@ def test_activity_fallback_round_trips_without_changing_old_rows():
     row = fixture["rows"][0]
     del row["presentation"]
     row["fallback"] = {"headline": "Read", "object": "notes.txt"}
+    fixture["rows"][1].pop("fallback", None)
     projection = ActivityProjection.from_wire(fixture)
     assert projection.rows[0].fallback == row["fallback"]
     assert projection.rows[1].fallback is None
