@@ -1499,7 +1499,7 @@
           [(first prefix) {:role "user" :content "different"}]
 
           render
-          pr-str]
+          util/canonical-json]
 
       (doseq [[messages context expected-renders]
               [[prefix test-prompt-cache-context 0] [appended test-prompt-cache-context 1]
@@ -1510,9 +1510,9 @@
               calls (atom 0)]
 
           (sample-prompt-cache! history :fixture "model" prefix 100 0 0)
-          (with-redefs [clojure.core/pr-str (fn [& values]
+          (with-redefs [util/canonical-json (fn [value]
                                               (swap! calls inc)
-                                              (apply render values))]
+                                              (render value))]
             (#'transcript/note-prompt-cache-request!
              history
              :fixture
