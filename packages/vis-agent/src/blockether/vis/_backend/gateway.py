@@ -115,14 +115,13 @@ def resolve(
     return request + ("?" + urlencode(query) if query else ""), operation
 
 
-def _preflight(method: str, route: str, options: Mapping[str, Any]) -> None:
-    resolve(
+def _resolve_options(
+    method: str, route: str, options: Mapping[str, Any]
+) -> tuple[str, Mapping[str, Any]]:
+    return resolve(
         method,
         route,
-        options.get("path"),
-        options.get("query"),
-        options.get("body"),
-        options.get("content"),
+        *(options.get(key) for key in ("path", "query", "body", "content")),
     )
 
 
@@ -334,11 +333,10 @@ class GatewayBackend(RouteBackend):
         if body is not None:
             if content is not None:
                 raise ValueError("body and content are mutually exclusive")
-            content = (
-                compact_json_bytes(body)
-                if compact
-                else json.dumps(to_wire(body), allow_nan=False).encode()
-            )
+            if compact:
+                content = body if isinstance(body, bytes) else compact_json_bytes(body)
+            else:
+                content = json.dumps(to_wire(body), allow_nan=False).encode()
             headers["Content-Type"] = "application/json"
             if self._is_remote and self._inflates and len(content) >= _GZIP_MIN_BYTES:
                 content = gzip.compress(content, 6, mtime=0)
@@ -393,20 +391,21 @@ class GatewayBackend(RouteBackend):
         upload = _aupload_chunks if is_async else _upload_chunks
         return upload(content, length)
 
-    def _exchange(
+    def _prepare_exchange(
         self,
         method: str,
         route: str,
+        resolved: tuple[str, Mapping[str, Any]],
         *,
-        path: Mapping[str, Any] | None = None,
-        query: Mapping[str, Any] | None = None,
         body: Any = None,
         content: bytes | BinaryIO | None = None,
         timeout: float | None = None,
         upload_sha256: str | None = None,
         upload_length: int | None = None,
-    ) -> Response:
-        target, operation = resolve(method, route, path, query, body, content)
+        path: Mapping[str, Any] | None = None,
+        query: Mapping[str, Any] | None = None,
+    ) -> tuple[str, str | None, dict[str, Any]]:
+        target, operation = resolved
         lease, options = self._options(
             body,
             content if isinstance(content, bytes) else None,
@@ -422,66 +421,59 @@ class GatewayBackend(RouteBackend):
                 options["headers"],
                 upload_sha256,
                 upload_length,
-                is_async=False,
+                is_async=self._is_async,
             )
+        return target, lease, options
+
+    def _send(
+        self, method: str, target: str, lease: str | None, options: dict[str, Any]
+    ) -> Response:
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.Client)
             response = pool.request(method, self._url + target, **options)
         return self._reply(lease, response)
 
-    async def _aexchange(
-        self,
-        method: str,
-        route: str,
-        *,
-        path: Mapping[str, Any] | None = None,
-        query: Mapping[str, Any] | None = None,
-        body: Any = None,
-        content: bytes | BinaryIO | None = None,
-        timeout: float | None = None,
-        upload_sha256: str | None = None,
-        upload_length: int | None = None,
+    async def _asend(
+        self, method: str, target: str, lease: str | None, options: dict[str, Any]
     ) -> Response:
-        target, operation = resolve(method, route, path, query, body, content)
-        lease, options = self._options(
-            body,
-            content if isinstance(content, bytes) else None,
-            timeout,
-            False,
-            compact=operation.get("request_schema") == "client_call_result",
-        )
-        if content is not None:
-            options["content"] = self._upload_options(
-                method,
-                route,
-                content,
-                options["headers"],
-                upload_sha256,
-                upload_length,
-                is_async=True,
-            )
         with exchange_errors():
             pool = self._pool
             assert isinstance(pool, httpx.AsyncClient)
             response = await pool.request(method, self._url + target, **options)
         return self._reply(lease, response)
 
+    def _exchange(self, method: str, route: str, **options: Any) -> Response:
+        resolved = _resolve_options(method, route, options)
+        return self._send(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
+
+    async def _aexchange(self, method: str, route: str, **options: Any) -> Response:
+        resolved = _resolve_options(method, route, options)
+        return await self._asend(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
+
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from Routes."""
-        _preflight(method, route, options)
+        resolved = _resolve_options(method, route, options)
         self.connect()
         for sid in self._callback_sessions(route, options.get("path") or {}):
             self._pump(sid)
-        return self._exchange(method, route, **options)
+        return self._send(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request from AsyncRoutes."""
-        _preflight(method, route, options)
+        resolved = _resolve_options(method, route, options)
         await self.aconnect()
         for sid in self._callback_sessions(route, options.get("path") or {}):
             await self._apump(sid)
-        return await self._aexchange(method, route, **options)
+        return await self._asend(
+            method, *self._prepare_exchange(method, route, resolved, **options)
+        )
 
     def _request(
         self,

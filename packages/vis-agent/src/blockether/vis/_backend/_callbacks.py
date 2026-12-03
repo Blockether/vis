@@ -161,9 +161,7 @@ class ClientExtensions:
         if threading.get_ident() != self._thread:
             raise RuntimeError("client extensions must run on their SDK calling thread")
 
-    def _prepare(
-        self, call: ClientCallsCallsItem
-    ) -> tuple[bytes, dict[str, JSONValue] | None]:
+    def _prepare(self, call: ClientCallsCallsItem) -> tuple[bytes, bytes | None]:
         self._check_thread()
         if (
             not isinstance(call, dict)
@@ -188,8 +186,12 @@ class ClientExtensions:
             len(self._completed) >= _MAX_CALLS
             or self._receipt_bytes >= _MAX_RECEIPT_BYTES
         ):
-            return fingerprint, _failure(
-                RuntimeError("Agent client callback limit reached; create a new Agent")
+            return fingerprint, compact_json_bytes(
+                _failure(
+                    RuntimeError(
+                        "Agent client callback limit reached; create a new Agent"
+                    )
+                )
             )
         return fingerprint, None
 
@@ -198,42 +200,41 @@ class ClientExtensions:
         call: ClientCallsCallsItem,
         fingerprint: bytes,
         result: dict[str, JSONValue],
-    ) -> dict[str, JSONValue]:
-        # Retain the receipt before delivery. Never remove an executed ID.
+    ) -> bytes:
+        # Retain the exact receipt bytes before delivery. Never remove an executed ID.
         binding = _binding.current.get()
         if binding is not None and isinstance(binding.call, dict):
             attachments = binding.call.get("_attachments")
             if attachments:
                 result["attachments"] = list(attachments)
         try:
-            size = len(compact_json_bytes(result))
-            if size > _MAX_BYTES:
+            receipt = compact_json_bytes(result)
+            if len(receipt) > _MAX_BYTES:
                 raise ValueError(f"Callback result exceeds {_MAX_BYTES} bytes")
         except (TypeError, ValueError) as error:
-            result = _failure(error)
-            size = len(compact_json_bytes(result))
-        self._completed[call["id"]] = (fingerprint, result)
-        self._receipt_bytes += size
-        return result
+            receipt = compact_json_bytes(_failure(error))
+        self._completed[call["id"]] = (fingerprint, receipt)
+        self._receipt_bytes += len(receipt)
+        return receipt
 
-    def _replace_oversized_receipt(self, ident: str) -> dict[str, JSONValue]:
+    def _replace_oversized_receipt(self, ident: str) -> bytes:
         """Settle a call when an older gateway refuses its result size."""
-        receipt: dict[str, JSONValue] = {
-            "status": "failure",
-            "error": {
-                "type": "client_call_result_limit",
-                "message": "The gateway refused the callback result size.",
-            },
-        }
+        receipt = compact_json_bytes(
+            {
+                "status": "failure",
+                "error": {
+                    "type": "client_call_result_limit",
+                    "message": "The gateway refused the callback result size.",
+                },
+            }
+        )
         if ident in self._completed:
             fingerprint, previous = self._completed[ident]
             self._completed[ident] = (fingerprint, receipt)
-            self._receipt_bytes += len(compact_json_bytes(receipt)) - len(
-                compact_json_bytes(previous)
-            )
+            self._receipt_bytes += len(receipt) - len(previous)
         return receipt
 
-    async def adispatch(self, call: ClientCallsCallsItem) -> dict[str, JSONValue]:
+    async def adispatch(self, call: ClientCallsCallsItem) -> bytes:
         """Invoke a callback in the current async binding, at most once."""
         fingerprint, receipt = self._prepare(call)
         if receipt is not None:
@@ -260,7 +261,7 @@ class ClientExtensions:
     def dispatch(
         self,
         call: ClientCallsCallsItem,
-    ) -> dict[str, JSONValue]:
+    ) -> bytes:
         """Invoke a callback in the current sync binding, at most once."""
         fingerprint, receipt = self._prepare(call)
         if receipt is not None:

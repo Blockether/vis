@@ -186,6 +186,42 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
     )
 
 
+def test_callback_receipt_encodes_once_and_requests_resolve_once(gateway, monkeypatch):
+    from blockether.vis._backend import _callbacks
+    from blockether.vis._backend import gateway as transport
+
+    client, state, calls = gateway
+    counts = {"encodes": 0, "resolves": 0}
+    encode = _callbacks.compact_json_bytes
+    resolve = transport.resolve
+
+    def count_encode(value):
+        if isinstance(value, dict) and value.get("status") == "success":
+            counts["encodes"] += 1
+        return encode(value)
+
+    def count_resolve(*args, **kwargs):
+        counts["resolves"] += 1
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(transport, "compact_json_bytes", count_encode)
+    monkeypatch.setattr(_callbacks, "compact_json_bytes", count_encode)
+    monkeypatch.setattr(transport, "resolve", count_resolve)
+
+    def remember(value: str) -> str:
+        """Return the input unchanged."""
+        return value
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        sid = agent.session.id
+        queue(state, sid)
+        before, resolved = len(calls), counts["resolves"]
+        agent.session.read()
+        assert len(calls) - before == counts["resolves"] - resolved == 3
+        assert counts["encodes"] == 1
+        assert state["result_bytes"][sid] == [b'{"result":"Ada","status":"success"}']
+
+
 def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
     client, state, _ = gateway
     text = "é" * 200_000
@@ -248,7 +284,7 @@ def test_callback_result_posts_the_same_bytes_checked_at_the_limit(
                 "POST",
                 "/v1/sessions/:sid/client-calls/:call_id/result",
                 path={"sid": sid, "call_id": "id"},
-                body=json.loads(actual),
+                body=actual,
             )
             assert frames[0]["body_json"] == actual.decode("utf-8")
 
@@ -286,7 +322,9 @@ def test_callback_result_limit_does_not_apply_to_manifests_or_arguments(monkeypa
 
     client = _callbacks.ClientExtensions([declaration(remember)])
     call = {"id": "call", "name": "remember", "args": ["x" * 1024], "kwargs": {}}
-    assert client.dispatch(call) == {"status": "success", "result": "x"}
+    first = client.dispatch(call)
+    assert json.loads(first) == {"status": "success", "result": "x"}
+    assert client.dispatch(call) is first
 
 
 @pytest.mark.parametrize("inside_context", [False, True])

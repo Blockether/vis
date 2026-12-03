@@ -434,11 +434,12 @@ class _StdioProcess:
         *,
         compact: bool = False,
     ) -> dict[str, object]:
+        encoded = compact and isinstance(body, bytes)
         request = _request_frame(
             method,
             route,
             query=query,
-            body=body,
+            body=json.loads(body) if encoded else body,
             content=content,
             headers=None if self._lease is None else {"x-vis-client-id": self._lease},
         )
@@ -446,7 +447,8 @@ class _StdioProcess:
             request["body_json"] = json.dumps(request.pop("body"), allow_nan=False)
         elif compact and "body" in request:
             # Older engines use the parsed body. New engines count the request text.
-            request["body_json"] = compact_json_bytes(body).decode("utf-8")
+            data = body if isinstance(body, bytes) else compact_json_bytes(body)
+            request["body_json"] = data.decode("utf-8")
         return request
 
     def _exchange_frame(self, data: bytes, deadline: float) -> _Reply:

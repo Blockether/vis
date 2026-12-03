@@ -77,6 +77,9 @@ def _result_too_large(error: errors.GatewayError) -> bool:
     return error.status == 413 and error.code == "client_call_result_limit"
 
 
+_CALL_RESULT = "/v1/sessions/:sid/client-calls/:call_id/result"
+
+
 def _pump(client: Client, sid: str) -> None:
     extensions = client._backend._client_extensions.get(sid)
     if extensions is None or extensions._draining:
@@ -88,16 +91,17 @@ def _pump(client: Client, sid: str) -> None:
             for call in _calls(client.routes.get_session_client_calls(sid)):
                 with _callback(binding, extensions, call):
                     receipt = extensions.dispatch(call)
+                path = {"sid": sid, "call_id": call["id"]}
                 try:
-                    client.routes.post_session_client_call_result(
-                        sid, call["id"], body=receipt
+                    client._backend.request(
+                        "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
                     if _result_too_large(error):
                         bounded = extensions._replace_oversized_receipt(call["id"])
                         try:
-                            client.routes.post_session_client_call_result(
-                                sid, call["id"], body=bounded
+                            client._backend.request(
+                                "POST", _CALL_RESULT, path=path, body=bounded
                             )
                         except errors.GatewayError as retry:
                             if not _gone(retry):
@@ -119,16 +123,17 @@ async def _apump(client: AsyncClient, sid: str) -> None:
             for call in _calls(await client.routes.get_session_client_calls(sid)):
                 with _callback(binding, extensions, call):
                     receipt = await extensions.adispatch(call)
+                path = {"sid": sid, "call_id": call["id"]}
                 try:
-                    await client.routes.post_session_client_call_result(
-                        sid, call["id"], body=receipt
+                    await client._backend.arequest(
+                        "POST", _CALL_RESULT, path=path, body=receipt
                     )
                 except errors.GatewayError as error:
                     if _result_too_large(error):
                         bounded = extensions._replace_oversized_receipt(call["id"])
                         try:
-                            await client.routes.post_session_client_call_result(
-                                sid, call["id"], body=bounded
+                            await client._backend.arequest(
+                                "POST", _CALL_RESULT, path=path, body=bounded
                             )
                         except errors.GatewayError as retry:
                             if not _gone(retry):
@@ -543,7 +548,9 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                         self.client.routes
                     )  # Async methods are generated from Routes.
                     if self._extensions.manifest:
-                        features = (await self.client.connect())._backend._protocol_features
+                        features = (
+                            await self.client.connect()
+                        )._backend._protocol_features
                         flag = "session_create_client_extensions"
                         self._require_client_extensions(
                             (await routes.get_capabilities()).get(flag) is True
