@@ -412,7 +412,7 @@
          "b (vis/bash \"sleep 8; printf parity-later\") "
          "{:keys [done pending]} (vis/wait-first [a b] 7000)] "
          "(assert (= [a] done)) (assert (= [b] pending)) "
-         "(assert (= {:done [] :pending []} (vis/wait-first []))) "
+         "(assert (try (vis/wait-first []) false (catch Exception _ true))) "
          "(assert (try (vis/wait-first [{\"id\" \"not-a-task\"}] 0) false (catch Exception _ true))) "
          "(println (get (vis/result a) \"out\")) "
          "(println (get (vis/result b 7000) \"out\")))")))

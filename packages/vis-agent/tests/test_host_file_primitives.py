@@ -1,6 +1,7 @@
 """Check that Python sends raw arguments and never opens a file for a tool."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,8 @@ if not SHIM.is_file():
 
 def load_shim(monkeypatch, call):
     monkeypatch.syspath_prepend(str(SHIM.parent))
+    # The shim folder is a tracked resource: write no bytecode cache into it.
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
     scope = {
         "__vis_file_call__": call,
         "__vis_as_result__": lambda reply: reply["__vis_page__"]["text"],

@@ -560,7 +560,8 @@
                        (extension/sandbox-shims)]
 
                    (expect (seq shims))
-                   (doseq [nm (mapcat #(concat (:shim/imports %) (:shim/globals %)) shims)]
+                   (doseq [nm (mapcat #(concat (:shim/imports %) (:shim/globals %)) shims)
+                           :when (not (str/starts-with? nm "__"))]
                      (expect (str/includes? text (str "`" nm "`"))
                              (str nm " is installed but the prompt never names it")))
                    (doseq [[_ entry] guest-docs/shim-verbs

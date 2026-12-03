@@ -83,6 +83,8 @@
         shim-globals
         (->> shims
              (mapcat :shim/globals)
+             ;; A `__name__` global is host state: protected, not offered to the model.
+             (remove #(str/starts-with? % "__"))
              distinct
              sort)
 

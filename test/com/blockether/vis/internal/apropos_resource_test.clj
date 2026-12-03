@@ -42,11 +42,16 @@
                     (assoc entry :shims (vec shims)))))
           (manifest/entries))))
 
+(defn- public-globals
+  "The shim globals a person can look up. A `__name__` global is host state."
+  [shims]
+  (remove #(str/starts-with? % "__") (filter string? (mapcat :shim/globals shims))))
+
 (defn- shim-names
   "Every module and global one pack's shims lend, in declaration order."
   [shims]
   (vec (distinct (concat (filter string? (mapcat :shim/imports shims))
-                         (filter string? (mapcat :shim/globals shims))))))
+                         (public-globals shims)))))
 
 (defn- registered-shims [] (mapcat :shims (shim-entries)))
 
@@ -164,7 +169,7 @@ def __vis_harvest__(modules, names):
         (vec (distinct (filter string? (mapcat :shim/imports shims))))
 
         globals
-        (vec (distinct (filter string? (mapcat :shim/globals shims))))
+        (vec (distinct (public-globals shims)))
 
         ctx
         (:python-context (tpc/new-context {}))
