@@ -136,52 +136,15 @@ interface MediaCandidate {
   blob: () => Promise<Blob>;
 }
 
-interface PreparedAttachment {
-  filename: string;
-  mediaType: string;
-  dataUrl: string;
-  size: number;
+function mediaByteLimit(limits: AttachmentLimits, mediaType: string): number | undefined {
+  return isAudioMediaType(mediaType) ? limits.maxAudioBytes
+    : isVideoMediaType(mediaType) ? limits.maxVideoBytes : limits.maxFileBytes;
 }
 
-/**
- * Blob -> the exact envelope the gateway is given.
- *
- * NO OPTIMIZATION, here or anywhere: vis sends, stores and replays exactly the
- * bytes the user picked. A payload the gateway would refuse in one request is
- * REJECTED with a reason the user can act on, rather than silently resampled
- * behind their back — image optimization is a real problem with real tradeoffs
- * and vis does not pretend to solve it by shrinking things in the dark. The
- * same holds for a clip: transcoding for the provider is the ENGINE's job, on
- * a copy, and never costs the user the original.
- */
-async function prepareAttachment(
-  blob: Blob,
-  name: string,
-  mimeType: string,
-  maxBytes: number,
-): Promise<PreparedAttachment> {
-  if (blob.size > maxBytes) {
-    throw new Error(`larger than ${Math.round(maxBytes / 1024 / 1024)} MB`);
-  }
-  return {
-    filename: name,
-    mediaType: mimeType,
-    dataUrl: await blobAsDataUrl(blob),
-    size: blob.size,
-  };
-}
-
-// The single admission gate: what the gateway accepts, and how many bytes of it.
-// A clip and a still have different ceilings, so the limit is per candidate.
-function attachmentGate({ maxFileBytes, maxVideoBytes, maxAudioBytes, mediaTypes }: AttachmentLimits) {
-  return {
-    accepts: (mimeType: string) => mediaTypes.includes(mimeType),
-    limitFor: (mimeType: string) => {
-      if (isAudioMediaType(mimeType)) return maxAudioBytes;
-      if (isVideoMediaType(mimeType)) return maxVideoBytes;
-      return maxFileBytes;
-    },
-  };
+async function attachmentBytes(file: Blob, maxBytes: number) {
+  if (file.size > maxBytes) throw new Error(`larger than ${Math.round(maxBytes / 1024 / 1024)} MB`);
+  const base64 = await blobAsDataUrl(file);
+  return { base64, previewUrl: base64, size: file.size };
 }
 
 // WHY a candidate was refused, in the reader's words. "Unsupported media
@@ -197,55 +160,36 @@ async function collectAttachments(
   candidates: MediaCandidate[],
   limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
-  const { maxFiles } = limits;
-  const gate = attachmentGate(limits);
+  const { maxFiles, mediaTypes } = limits;
+  const acceptedTypes = new Set(mediaTypes);
   const rejected: string[] = [];
-  const accepted = candidates.filter((candidate) => {
-    if (gate.accepts(candidate.mimeType)) return true;
-    rejected.push(`${candidate.name}: ${unsupportedReason(candidate.mimeType)}`);
+  const accepted = candidates.filter(({ name, mimeType }) => {
+    if (acceptedTypes.has(mimeType)) return true;
+    rejected.push(`${name}: ${unsupportedReason(mimeType)}`);
     return false;
   });
-  // Native path reads and data-URL encodes are independent. Starting all of them
-  // together avoids paying one complete file-copy latency per attachment.
-  const prepared = await Promise.all(
-    accepted.map(async (candidate) => {
-      try {
-        const maxBytes = gate.limitFor(candidate.mimeType);
-        if (maxBytes === undefined) throw new Error('the gateway did not advertise a size limit for this format');
-        return {
-          candidate,
-          value: await prepareAttachment(
-            await candidate.blob(),
-            candidate.name,
-            candidate.mimeType,
-            maxBytes,
-          ),
-        };
-      } catch (cause) {
-        return { candidate, error: (cause as Error).message };
-      }
-    }),
-  );
   const attachments: PendingAttachment[] = [];
-  for (const result of prepared) {
-    const { candidate } = result;
-    if ('error' in result) {
-      rejected.push(`${candidate.name}: ${result.error}`);
-      continue;
+  let offset = 0;
+  // Read in parallel, but never start more files than can still fit.
+  while (offset < accepted.length && attachments.length < maxFiles) {
+    const batch = accepted.slice(offset, offset + maxFiles - attachments.length);
+    offset += batch.length;
+    const results = await Promise.all(batch.map(async ({ name, mimeType, blob }) => {
+      try {
+        const maxBytes = mediaByteLimit(limits, mimeType);
+        if (maxBytes === undefined) throw new Error('the gateway did not advertise a size limit for this format');
+        const bytes = await attachmentBytes(await blob(), maxBytes);
+        return { id: randomUuid(), filename: name, media_type: mimeType, ...bytes };
+      } catch (cause) {
+        return `${name}: ${(cause as Error).message}`;
+      }
+    }));
+    for (const result of results) {
+      if (typeof result === 'string') rejected.push(result);
+      else attachments.push(result);
     }
-    if (attachments.length >= maxFiles) {
-      rejected.push(`${candidate.name}: limit of ${maxFiles} attachments reached`);
-      continue;
-    }
-    attachments.push({
-      id: randomUuid(),
-      filename: result.value.filename,
-      media_type: result.value.mediaType,
-      base64: result.value.dataUrl,
-      previewUrl: result.value.dataUrl,
-      size: result.value.size,
-    });
   }
+  for (const { name } of accepted.slice(offset)) rejected.push(`${name}: limit of ${maxFiles} attachments reached`);
   return { attachments, rejected };
 }
 
@@ -519,22 +463,13 @@ export async function editedAttachment(
   limits: AttachmentLimits,
 ): Promise<PendingAttachment> {
   const mediaType = edited.type || 'image/png';
-  const gate = attachmentGate(limits);
-  if (!gate.accepts(mediaType)) throw new Error(`${mediaType} is not accepted here`);
-  const maxBytes = gate.limitFor(mediaType);
+  if (!limits.mediaTypes.includes(mediaType)) throw new Error(`${mediaType} is not accepted here`);
+  const maxBytes = mediaByteLimit(limits, mediaType);
   if (maxBytes === undefined) throw new Error('The gateway did not advertise a size limit for this format');
-  const prepared = await prepareAttachment(
-    edited,
-    pngFilename(previous.filename),
-    mediaType,
-    maxBytes,
-  );
   return {
     ...previous,
-    filename: prepared.filename,
-    media_type: prepared.mediaType,
-    base64: prepared.dataUrl,
-    previewUrl: prepared.dataUrl,
-    size: prepared.size,
+    filename: pngFilename(previous.filename),
+    media_type: mediaType,
+    ...await attachmentBytes(edited, maxBytes),
   };
 }

@@ -74,6 +74,23 @@ it('accepts stills without audio and video limits and does not read recordings',
   ]);
 });
 
+it('reads only enough native files to fill the gateway slots, even after a failed read', async () => {
+  const fetchFile = vi.fn(async (path: string) => path === 'native:/bad.png'
+    ? new Response(null, { status: 404 }) : new Response('pixels'));
+  vi.stubGlobal('fetch', fetchFile);
+  try {
+    filePicker.pickFiles.mockResolvedValue({ files: ['bad', 'good', 'extra'].map((name) => ({
+      name: `${name}.png`, mimeType: 'image/png', path: `/${name}.png`,
+    })) });
+    const result = await pickDocumentAttachments({ maxFiles: 1 });
+    expect(result.attachments.map(({ filename }) => filename)).toEqual(['good.png']);
+    expect(result.rejected).toEqual(['bad.png: Could not read bad.png', 'extra.png: limit of 1 attachments reached']);
+    expect(fetchFile.mock.calls.flat()).toEqual(['native:/bad.png', 'native:/good.png']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /** One picked file, exactly as the plugin hands it over. */
 function picked(name: string, mimeType: string, bytes = 64) {
   return {
