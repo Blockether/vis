@@ -186,7 +186,6 @@ def test_setting_uses_the_same_contract_and_reads_from_the_bound_backend():
             "default": True,
             "type": "boolean",
             "scopes": ["global"],
-            "is_persist": True,
         }
     ]
     with pytest.raises(errors.NotBound):

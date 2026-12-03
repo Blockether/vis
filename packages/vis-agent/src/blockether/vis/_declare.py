@@ -22,6 +22,7 @@ from typing import (
     TypedDict,
     TypeVar,
     Unpack,
+    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -246,6 +247,20 @@ def _resolve_env(names: Sequence[str], resolver: Callable[[str], str]) -> None:
 _SettingValue = TypeVar("_SettingValue", bool, str)
 
 
+def _validate_setting_default(kind: object, default: object, choices: object) -> None:
+    """Check setting defaults when there is no engine."""
+    if kind == "boolean" and type(default) is not bool:
+        raise ValueError("A boolean setting requires a boolean default")
+    if kind == "enum" and (
+        not isinstance(default, str)
+        or not isinstance(choices, (list, tuple))
+        or default not in choices
+    ):
+        raise ValueError("A choice setting requires a default from its string choices")
+    if kind == "string" and not isinstance(default, str):
+        raise ValueError("A text setting requires a string default")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _SettingDeclaration(Generic[_SettingValue]):
     """Data shared by old and new setting declarations."""
@@ -266,9 +281,7 @@ class _SettingDeclaration(Generic[_SettingValue]):
     def __post_init__(self) -> None:
         pass  # The old API validates at construction.
 
-    def _validate(
-        self, validate: Callable[[dict[str, object]], Mapping[str, Any]]
-    ) -> None:
+    def _prepare(self) -> None:
         for name, value in (("scopes", self.scopes), ("choices", self.choices)):
             if name == "scopes" and value is None:
                 continue
@@ -283,23 +296,12 @@ class _SettingDeclaration(Generic[_SettingValue]):
             raise TypeError("Setting read and write must be callable")
         if inspect.iscoroutinefunction(self.read):
             raise TypeError("Setting read must not be async: value() calls it")
-        declaration = self._spec()
-        for callback in ("on_change", "read", "write"):
-            declaration.pop(callback, None)
-        spec = validate(declaration)
-        object.__setattr__(self, "scopes", tuple(spec["scopes"]))
-        if self.type == "boolean" and type(self.default) is not bool:
-            raise ValueError("A boolean setting requires a boolean default")
-        if self.type == "enum" and (
-            not isinstance(self.default, str)
-            or self.default not in self.choices
-            or not all(isinstance(choice, str) for choice in self.choices)
+        if self.type == "enum" and not all(
+            isinstance(choice, str) for choice in self.choices
         ):
             raise ValueError(
                 "A choice setting requires a default from its string choices"
             )
-        if self.type == "string" and not isinstance(self.default, str):
-            raise ValueError("A text setting requires a string default")
 
     def _spec(self) -> dict[str, object]:
         spec = {
@@ -307,7 +309,6 @@ class _SettingDeclaration(Generic[_SettingValue]):
             "label": self.label,
             "default": self.default,
             "type": self.type,
-            "is_persist": True,
         }
         if self.scopes is not None:
             spec["scopes"] = list(self.scopes)
@@ -906,12 +907,19 @@ def _validate_setting(setting: Any) -> Any:
         return setting
     from blockether.vis import _contracts
 
-    def validate(spec: dict[str, object]) -> dict[str, Any]:
-        binding = _binding.current.get()
-        if binding is not None:
-            host_validate = getattr(binding.backend, "setting_declaration", None)
-            if host_validate is not None:
-                return host_validate(spec)
+    # Copy before setting default scopes so repeated compilation has no side effects.
+    declaration = replace(setting)
+    declaration._prepare()
+    spec = declaration._spec()
+    for callback in ("on_change", "read", "write"):
+        spec.pop(callback, None)
+    binding = _binding.current.get()
+    host_validate = (
+        getattr(binding.backend, "setting_declaration", None) if binding else None
+    )
+    if host_validate is not None:
+        spec = host_validate(spec)
+    else:
         spec.setdefault(
             "scopes",
             _contracts.rule(
@@ -926,12 +934,10 @@ def _validate_setting(setting: Any) -> Any:
                 else "Invalid setting"
             )
             raise ValueError(f"{label}: {' '.join(problems)}")
-        return spec
-
-    # Copy before setting default scopes so repeated compilation has no side effects.
-    declaration = replace(setting)
-    declaration._validate(validate)
-    return declaration
+        _validate_setting_default(
+            declaration.type, declaration.default, declaration.choices
+        )
+    return replace(declaration, scopes=tuple(cast(Sequence[str], spec["scopes"])))
 
 
 _Loaded = WeakKeyDictionary[ModuleType, Extension]

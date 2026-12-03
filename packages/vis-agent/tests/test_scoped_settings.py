@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from blockether.vis import Agent, Extension, testing
+from test_agent_extension_lifecycle import gateway as gateway
 
 
 def declaration(**fields):
@@ -153,11 +154,16 @@ def test_description_limit_and_actionable_error():
         mode("")
 
 
-def test_application_bridge_rejects_host_only_settings_before_connecting():
+def test_application_bridge_rejects_host_only_settings_at_the_gateway(gateway):
     ext = Extension("settings-test", description="Settings test")
     ext.setting("test_feature", label="Test feature", default=True)
-    with pytest.raises(ValueError, match="host-only fields: settings"):
-        Agent(extensions=[ext])
+    from blockether.vis.errors import GatewayError
+
+    client, state, _ = gateway
+    with pytest.raises(GatewayError, match="invalid_client_extension"):
+        with Agent("/work", client=client, extensions=[ext]):
+            pytest.fail("The gateway accepted the declaration")
+    assert state["manifests"] == {}
 
 
 @pytest.mark.parametrize(
@@ -177,6 +183,32 @@ def test_external_setting_needs_both_callbacks(options):
             scopes=["project"],
             **options,
         )
+
+
+def test_setting_declaration_keeps_the_host_error():
+    from types import SimpleNamespace
+
+    from blockether.vis import _binding
+    from blockether.vis._backend.host import HostBackend
+
+    def reject(spec):
+        assert spec["default"] == "on"
+        assert "is_persist" not in spec
+        raise ValueError("Invalid setting: default must be true or false")
+
+    door = SimpleNamespace(setting_declaration=reject)
+    with _binding.bind(_binding.Binding(HostBackend(door), "host")):
+        with pytest.raises(ValueError, match="default must be true or false"):
+            declaration(id="external_test", label="Invalid", default="on")
+
+
+def test_engine_free_host_still_rejects_an_invalid_default():
+    from blockether.vis import _binding, _outside
+    from blockether.vis._backend.host import HostBackend
+
+    with _binding.bind(_binding.Binding(HostBackend(_outside.host), "host")):
+        with pytest.raises(ValueError, match="boolean default"):
+            declaration(id="external_test", label="Invalid", default="on")
 
 
 def test_external_setting_rejects_an_async_read():

@@ -199,6 +199,22 @@
              (finally (client/detach! sid))))))
 
 (defdescribe
+  invalid-manifest-names-the-schema-fault
+  (it "names unsupported fields and missing Activity without changing the registration"
+      (with-registration
+        (fn [sid env original]
+          (doseq [[body field]
+                  [[(assoc-in (payload "lookup") ["extensions" 0 "env"] true) "env"]
+                   [(update-in (payload "lookup") ["extensions" 0 "symbols" 0] dissoc "activity")
+                    "activity"]]]
+            (expect (not (contract/valid-json? "gateway" "client_extensions" body)))
+            (let [error (try (client/register! sid "owner" body (constantly true) env)
+                             (catch clojure.lang.ExceptionInfo e e))]
+              (expect (= :invalid_client_extension (:code (ex-data error))))
+              (expect (re-find (re-pattern field) (ex-message error)))
+              (expect (= original (client/extensions-for sid)))))))))
+
+(defdescribe
   disconnect-lease-loss-and-deadline-unblock-callers
   (it "disconnect lease loss and deadline unblock callers"
       (doseq [mode [:detach :lease :timeout]]

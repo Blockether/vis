@@ -69,7 +69,30 @@ def gateway():
                     return 409, {
                         "error": {"type": "collision", "message": "Rejected append"}
                     }
-                state["manifests"][sid] = json.loads(body)["extensions"]
+                manifest = json.loads(body)
+                try:
+                    contracts.validate(
+                        "gateway", manifest, definition="client_extensions"
+                    )
+                except ValueError as error:
+                    return 400, {
+                        "error": {
+                            "type": "invalid_client_extension",
+                            "message": str(error),
+                        }
+                    }
+                specs = manifest["extensions"]
+                if any(
+                    len({item[key] for item in specs}) != len(specs)
+                    for key in ("name", "alias")
+                ):
+                    return 409, {
+                        "error": {
+                            "type": "client_extension_conflict",
+                            "message": "Extension or symbol name already exists",
+                        }
+                    }
+                state["manifests"][sid] = specs
                 return 200, {"is_registered": True}
             state["manifests"].pop(sid, None)
             return 200, {"is_removed": True}

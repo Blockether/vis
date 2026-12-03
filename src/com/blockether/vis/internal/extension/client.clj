@@ -250,7 +250,10 @@
       (refuse! 400
                :client_gate_too_broad
                "A client gate must name an operation or a narrow pattern, such as linear.*"))
-    (validate! "client_extensions" payload)
+    (when-let [problems (contract/explain-json "gateway" "client_extensions" payload)]
+      (refuse! 400
+               :invalid_client_extension
+               (contract/joined-lines (contract/explain-lines problems payload))))
     (let [tools (for [spec specs
                       symbol (get spec "symbols")]
 

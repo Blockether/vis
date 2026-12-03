@@ -183,7 +183,8 @@ def python_runtime() -> dict[str, JSONValue]:
 
 def setting_declaration(spec: Mapping[str, JSONValue]) -> dict[str, JSONValue]:
     """Use the package's own JSON Schemas for outside-host declarations."""
-    from ._contracts import definition, problems, validate
+    from ._contracts import definition, problems
+    from ._declare import _validate_setting_default
 
     spec = dict(spec)
     spec.setdefault(
@@ -197,7 +198,10 @@ def setting_declaration(spec: Mapping[str, JSONValue]) -> dict[str, JSONValue]:
             f"Invalid setting {name}" if isinstance(name, str) else "Invalid setting"
         )
         raise ValueError(f"{label}: {' '.join(found)}")
-    return validate("toggle", "contribution", spec)
+    _validate_setting_default(
+        spec.get("type", "boolean"), spec["default"], spec.get("choices", ())
+    )
+    return spec
 
 
 def setting(id: str, default: _T) -> _T:

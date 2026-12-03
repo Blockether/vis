@@ -493,7 +493,7 @@ def test_each_view_event_of_the_gateway_has_a_view_definition():
         assert f"{event.split('.')[1]}_event" in view
 
 
-def test_an_agent_takes_the_count_of_extensions_of_the_schema(monkeypatch):
+def test_the_gateway_checks_the_count_of_client_extensions(monkeypatch, gateway):
     def read() -> list:
         """Read the state."""
         return []
@@ -508,10 +508,18 @@ def test_an_agent_takes_the_count_of_extensions_of_the_schema(monkeypatch):
         ext.tool(read, name=name, activity=vis.Activity(label="Read"))
         two.append(ext)
 
-    client = Client.gateway("http://127.0.0.1:1")
-    Agent("/work", client=client, extensions=two[:1]).close()
-    with pytest.raises(ValueError, match="limited to 1 extensions"):
-        Agent("/work", client=client, extensions=two)
+    client, server, calls = gateway
+    with Agent("/work", client=client, extensions=two[:1]):
+        assert len(server["manifests"]) == 1
+    with pytest.raises(sdk.errors.GatewayError, match="invalid_client_extension"):
+        with Agent("/work", client=client, extensions=two):
+            pytest.fail("The gateway accepted too many extensions")
+    registered = [
+        json.loads(body)["extensions"]
+        for method, path, _, body in calls
+        if method == "PUT" and path.endswith("/client-extensions")
+    ]
+    assert [len(manifest) for manifest in registered] == [1, 2]
 
 
 def test_an_extension_takes_the_prompt_audiences_of_the_schema(monkeypatch, gateway):

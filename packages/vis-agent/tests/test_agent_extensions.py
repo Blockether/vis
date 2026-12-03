@@ -1,5 +1,6 @@
 """Application-owned extensions keep their callables and state in the SDK process."""
 
+import json
 import os
 import threading
 from contextlib import contextmanager
@@ -201,26 +202,40 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
         {"prompt": lambda: "dynamic"},
     ],
 )
-def test_host_only_fields_fail_before_connection(options):
-    with pytest.raises(ValueError, match="client extensions"):
-        Agent(
-            extensions=[
-                Extension("bad", description="Unsupported callback.", **options)
-            ]
-        )
+def test_host_only_fields_reach_the_gateway(options, gateway):
+    def read():
+        """Read no application data."""
+
+    client, state, calls = gateway
+    with pytest.raises(errors.GatewayError, match="invalid_client_extension"):
+        with Agent("/work", client=client, extensions=[extension(read, **options)]):
+            pytest.fail("The gateway accepted the declaration")
+    assert any(
+        method == "PUT" and path.endswith("/client-extensions")
+        for method, path, *_ in calls
+    )
+    assert state["manifests"] == {}
 
 
-def test_every_export_requires_activity_and_names_cannot_collide():
+def test_gateway_requires_activity_and_unique_names(gateway):
     def read():
         """Read no application data."""
         return None
 
     missing = Extension("bad", description="Missing Activity.")
     missing.tool(read)
-    with pytest.raises(ValueError, match="Activity"):
-        Agent(extensions=[missing])
-    with pytest.raises(ValueError, match="duplicate|collision"):
-        Agent(extensions=[extension(read), extension(read)])
+    attached = Extension("attached", description="No detached calls.")
+    attached.tool(read, activity=ui_activity.Activity(label="Read"), detachable=False)
+    client, state, _ = gateway
+    for declarations, code in (
+        ([missing], "invalid_client_extension"),
+        ([attached], "invalid_client_extension"),
+        ([extension(read), extension(read)], "client_extension_conflict"),
+    ):
+        with pytest.raises(errors.GatewayError, match=code):
+            with Agent("/work", client=client, extensions=declarations):
+                pytest.fail("The gateway accepted the declaration")
+        assert state["manifests"] == {}
 
 
 def test_result_records_preserve_null_fields_and_unsupported_results_fail(gateway):
@@ -386,8 +401,12 @@ def test_op_hook_becomes_a_deny_only_gate_that_the_model_cannot_call(gateway):
         }
     after = extension(lookup)
     after.hook(when="after", op="app/lookup")(guard)
-    with pytest.raises(ValueError, match="phase 'after'"):
-        Agent(extensions=[after])
+    client, _, calls = gateway
+    with pytest.raises(errors.GatewayError, match="invalid_client_extension"):
+        with Agent("/work", client=client, extensions=[after]):
+            pytest.fail("The gateway accepted an after hook")
+    body = json.loads([row[3] for row in calls if row[0] == "PUT"][-1])
+    assert body["extensions"][0]["op_hooks"] is True
 
 
 GATE_CODE = """

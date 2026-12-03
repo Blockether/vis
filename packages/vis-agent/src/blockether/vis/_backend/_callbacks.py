@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import fields
 from typing import TYPE_CHECKING, cast
 
 from blockether.vis import _binding, _contracts, _records
@@ -77,58 +78,31 @@ class ClientExtensions:
         self._receipt_bytes = 0
         self._thread = threading.get_ident()
         self._draining = False
-        names, aliases = set(), set()
-        symbol_fields = _contracts.rule(
-            "gateway",
-            "client_extensions",
-            "properties",
-            "extensions",
-            "items",
-            "properties",
-            "symbols",
-            "items",
-            "properties",
-        )
         for extension in self.declarations:
             if not isinstance(extension, _CompiledExtension):
                 raise TypeError("Agent extensions must be Extension declarations")
-            unsupported = [
-                name
-                for name in (
-                    "activation",
-                    "ctx",
-                    "env",
-                    "providers",
-                    "network_filters",
-                    "slash_commands",
-                    "keybindings",
-                    "session_app",
-                    "global_app",
-                    "automations",
-                    "settings",
-                    "grants",
-                )
-                if getattr(extension, name)
-            ]
-            if callable(extension.prompt):
-                unsupported.append("prompt")
-            if any(hook.is_async for hook in extension.op_hooks):
-                unsupported.append("async op_hooks")
-            if any(hook.phase != "before" for hook in extension.op_hooks):
-                unsupported.append("op_hooks with phase 'after'")
-            if unsupported:
-                raise ValueError(
-                    "client extensions do not support host-only fields: "
-                    + ", ".join(unsupported)
-                )
-            if not extension.symbols:
-                raise ValueError(
-                    "client extensions require at least one exported symbol"
-                )
-            if extension.name in names or extension.alias in aliases:
-                raise ValueError("duplicate client extension name or alias")
-            names.add(extension.name)
-            aliases.add(extension.alias)
+            # Send the field names so the gateway can refuse the declaration.
+            # Never send host-only callbacks, secrets, or local configuration.
+            wire_fields = {
+                "name",
+                "description",
+                "alias",
+                "symbols",
+                "op_hooks",
+                "prompt",
+                "prompt_audience",
+                "version",
+                "kind",
+            }
+            host_fields = {
+                field.name: True
+                for field in fields(extension)
+                if field.name not in wire_fields and getattr(extension, field.name)
+            }
+            if any(
+                hook.is_async or hook.phase != "before" for hook in extension.op_hooks
+            ):
+                host_fields["op_hooks"] = True
             symbols = []
             for declaration in extension.symbols:
                 spec = declaration._spec()
@@ -141,59 +115,46 @@ class ClientExtensions:
                     entries = [spec]
                 for item in entries:
                     name = item["name"]
-                    if any(
-                        name == other
-                        or name.startswith(other + ".")
-                        or other.startswith(name + ".")
-                        for other in self._functions
-                    ):
-                        raise ValueError(f"client symbol collision: {name}")
-                    if not item.get("activity"):
-                        raise ValueError(
-                            f"client symbol {name} requires an explicit Activity"
-                        )
-                    self._functions[name] = item["fn"]
-                    self._owners[name] = extension.name
-                    symbols.append(
-                        {
-                            key: value
-                            for key, value in item.items()
-                            if key in symbol_fields
-                        }
-                    )
+                    # Keep each wire declaration. A rejected manifest never installs
+                    # its staged callbacks. Do not overwrite a staged callable.
+                    self._functions.setdefault(name, item["fn"])
+                    self._owners.setdefault(name, extension.name)
+                    tool = {
+                        key: value
+                        for key, value in item.items()
+                        if key not in {"marker", "fn"}
+                    }
+                    # Omit the default. The gateway must refuse an unsupported override.
+                    if tool.get("detachable") is True:
+                        del tool["detachable"]
+                    symbols.append(tool)
             gates = []
             for number, hook in enumerate(extension.op_hooks):
                 # A gate callable is not a tool: the model never sees its name.
                 name = f"vis_gate_{len(self.manifest)}_{number}"
-                if name in self._functions:
-                    raise ValueError(f"client symbol collision: {name}")
-                self._functions[name] = _gate(hook.fn)
-                self._owners[name] = extension.name
+                self._functions.setdefault(name, _gate(hook.fn))
+                self._owners.setdefault(name, extension.name)
                 gates.extend({"op": op, "symbol": name} for op in hook.ops)
             manifest = {
                 "name": extension.name,
                 "description": extension.description,
                 "alias": extension.alias,
                 "symbols": symbols,
+                **host_fields,
             }
             if gates:
                 manifest["gates"] = gates
             for key in ("prompt", "version", "kind"):
                 value = getattr(extension, key)
                 if value is not None:
-                    manifest[key] = value
+                    manifest[key] = True if callable(value) else value
             # Not tied to the prompt: a later prompt update must not change the declaration.
             if extension.prompt_audience != "all":
                 manifest["prompt_audience"] = extension.prompt_audience
             self.manifest.append(manifest)
-        # The gateway schema owns the count of extensions in one manifest.
-        most = _contracts.rule(
-            "gateway", "client_extensions", "properties", "extensions", "maxItems"
-        )
-        if len(self._functions) > 256 or len(self.manifest) > most:
-            raise ValueError(
-                f"client extensions are limited to {most} extensions and 256 symbols"
-            )
+        # This cap bounds local callback storage, not the gateway manifest.
+        if len(self._functions) > 256:
+            raise ValueError("client extensions can hold at most 256 callbacks")
         compact_json_bytes({"extensions": self.manifest})
 
     def _check_thread(self) -> None:
@@ -340,5 +301,6 @@ class ClientExtensions:
         self.declarations = ()
         self.manifest.clear()
         self._functions.clear()
+        self._owners.clear()
         self._completed.clear()
         self._receipt_bytes = 0

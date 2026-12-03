@@ -2,6 +2,7 @@
 
 import pytest
 from blockether.vis import Agent, Extension, _contracts
+from test_agent_extension_lifecycle import gateway as gateway
 
 EVERY_HOUR = {"kind": "every", "seconds": 3600}
 
@@ -116,9 +117,14 @@ def test_extension_refuses_a_value_that_is_no_automation():
         ).to_declaration()
 
 
-def test_client_extensions_refuse_automations():
+def test_client_extensions_refuse_automations(gateway):
     extension = Extension("iceberg", description="Archive.")
     extension.tool(sync)
     declare(extension, "sync")
-    with pytest.raises(ValueError, match="host-only fields: automations"):
-        Agent(extensions=[extension])
+    from blockether.vis.errors import GatewayError
+
+    client, state, _ = gateway
+    with pytest.raises(GatewayError, match="invalid_client_extension"):
+        with Agent("/work", client=client, extensions=[extension]):
+            pytest.fail("The gateway accepted the declaration")
+    assert state["manifests"] == {}
