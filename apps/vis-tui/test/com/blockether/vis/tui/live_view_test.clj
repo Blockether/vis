@@ -2166,6 +2166,19 @@
                        (= page (:page (lv/log-search-typed loaded (KeyStroke. KeyType/ArrowLeft)))))
                      (expect (nil? (:page (type-search loaded "!"))))))))
 
+(defdescribe inline-log-search-keeps-the-page-on-error
+             (it "keeps the last page and its controls when the next read fails"
+                 (let [page {"matched" 3 "total" 3 "from" 1 "page_offsets" [0 2]
+                             "lines" ["second"] "line_numbers" [2]}
+                       search (assoc (lv/log-search-opened "output") :page page)
+                       failed (-> search
+                                  (lv/log-search-requested :next)
+                                  (lv/log-search-loaded :next {:error true}))
+                       plan (lv/log-search-plan failed 80)]
+                   (expect (= 0 (lv/log-search-page-from failed -1)))
+                   (expect (= [-1 1] (mapv :direction (filter #(= :log-search-page (:kind %)) plan))))
+                   (expect (some #(= "2: second" (:text %)) plan)))))
+
 (defdescribe inline-log-search-pages-and-wraps-literal-results
              (it "inline log search pages and wraps literal results"
                  (let [search

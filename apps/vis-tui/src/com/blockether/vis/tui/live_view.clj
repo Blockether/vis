@@ -2820,8 +2820,8 @@
 
 (defn log-search-page-from
   "The adjacent page's match offset, or nil when that page does not exist."
-  [{:keys [page]} direction]
-  (when page
+  [{:keys [page loading?]} direction]
+  (when (and page (not loading?))
     (if-let [offsets (get page "page_offsets")]
       (nth offsets (if (neg? direction) 0 1))
       (let [from (+ (long (get page "from" 0)) (* (long direction) (long log-search-page-size)))]
@@ -2831,7 +2831,7 @@
   "Start a bounded read. Its identity fences out cancelled or superseded results."
   [search request-id]
   (-> search
-      (dissoc :page :error :anchor)
+      (dissoc :error :anchor)
       (assoc :request-id request-id
              :loading? true
              :offset 0
@@ -2849,17 +2849,20 @@
   "Wrapped, numbered matches in the viewer's own scroll surface, never a dialog."
   [{:keys [node-id page loading? error] :as search} text-w]
   (cond loading? [{:kind :note :text "Searching…"}]
-        error [{:kind :note :text "Could not read log. Enter to retry."}]
-        (nil? page) [{:kind :note :text "Enter to search · Case-insensitive · entire retained log"}]
-        (empty? (get page "lines")) [{:kind :empty :text "No matching lines"}]
+        (not (or page error))
+        [{:kind :note :text "Enter to search · Case-insensitive · entire retained log"}]
+
         :else (into []
                     (concat
+                      (when error [{:kind :note :text "Could not read log. Enter to retry."}])
                       (for [[direction label]
                             [[-1 "Previous matches"] [1 "Next matches"]]
 
                             :when (some? (log-search-page-from search direction))]
 
                         {:kind :log-search-page :direction direction :text label})
+                      (when (and page (empty? (get page "lines")))
+                        [{:kind :empty :text "No matching lines"}])
                       (mapcat (fn [number text]
                                 (map-indexed
                                   (fn [idx line]

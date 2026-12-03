@@ -88,6 +88,25 @@ describe('log search', () => {
     expect(load).toHaveBeenLastCalledWith('log', 1, 200, 'text');
   });
 
+  it('keeps the last page and its previous offset when the next read fails', async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce({ ...page(['first'], 0, 3), page_offsets: [null, 1] })
+      .mockResolvedValueOnce({ ...page(['second'], 1, 3), page_offsets: [0, 2] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...page(['first again'], 0, 3), page_offsets: [null, 1] });
+    render(<LiveViewPanel view={view(['latest'])} load={load} />);
+    search('text');
+    fireEvent.click(await screen.findByRole('button', { name: 'Next matches' }));
+    await waitFor(() => expect(output()).toContain('second'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next matches' }));
+    await screen.findByRole('alert');
+    expect(output()).toContain('second');
+    fireEvent.click(screen.getByRole('button', { name: 'Previous matches' }));
+    await waitFor(() => expect(output()).toContain('first again'));
+    expect(load).toHaveBeenLastCalledWith('log', 0, 200, 'text');
+    expect(load).toHaveBeenCalledTimes(4);
+  });
+
   it('ignores an older response after a new query and after clearing', async () => {
     let resolveOld!: (value: LiveLogPage) => void;
     const load = vi

@@ -885,7 +885,7 @@ function LogRows({
     }
     const request = ++searchRequest.current;
     setSearch(query);
-    setResult(null);
+    if (query !== search) setResult(null);
     setSearchError(false);
     setIsSearching(true);
     try {
@@ -1039,10 +1039,10 @@ function LogRows({
             </Button>
             {(previous !== null || next !== null) && (
               <>
-                <Button variant="secondary" disabled={previous === null} onClick={() => void find(search, previous ?? 0)}>
+                <Button variant="secondary" disabled={isSearching || previous === null} onClick={() => void find(search, previous ?? 0)}>
                   Previous matches
                 </Button>
-                <Button variant="secondary" disabled={next === null} onClick={() => void find(search, next ?? 0)}>
+                <Button variant="secondary" disabled={isSearching || next === null} onClick={() => void find(search, next ?? 0)}>
                   Next matches
                 </Button>
               </>
