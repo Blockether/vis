@@ -1,6 +1,5 @@
 (ns worker
   (:require [cheshire.core :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [vis])
@@ -126,17 +125,68 @@
            (report)
            (catch Throwable t (assoc (report) "error" {"message" (or (ex-message t) (str t))}))))))
 
-(defn- opaque
-  [value]
-  (try (let [text (binding [*print-level* 64
-                            *print-length* 100000
-                            *print-meta* true]
+(defn- tagged [tag payload] {"type" tag "value" payload})
 
-                    (pr-str value))]
-         (when (and (<= (alength (.getBytes text "UTF-8")) (* 16 1024 1024))
-                    (= value (edn/read-string text)))
-           text))
-       (catch Throwable _ nil)))
+(defn- encode-value
+  [value depth remaining]
+  (when (or (> depth 64) (neg? (vswap! remaining dec)))
+    (throw (ex-info "Checkpoint value exceeds its limits." {})))
+  (let [encode #(encode-value % (inc depth) remaining)]
+    (if-some [m (meta value)]
+      (tagged "metadata" [(encode (with-meta value nil)) (encode m)])
+      (cond (or (nil? value) (boolean? value) (string? value)) value
+            (instance? clojure.lang.BigInt value) (tagged "bigint" (str value))
+            (and (integer? value) (<= -9007199254740991 value 9007199254740991)) value
+            (integer? value) (tagged "integer" (str value))
+            (ratio? value) (tagged "ratio" [(str (numerator value)) (str (denominator value))])
+            (decimal? value) (tagged "decimal" (str value))
+            (and (float? value) (Double/isFinite (double value))) (tagged "float" (str value))
+            (keyword? value) (tagged "keyword" (subs (str value) 1))
+            (symbol? value) (tagged "symbol" (str value))
+            (char? value) (tagged "character" (str value))
+            (uuid? value) (tagged "uuid" (str value))
+            (inst? value) (tagged "instant" (str (inst-ms value)))
+            (record? value) (throw (ex-info "Checkpoint records are not supported." {}))
+            (map? value) (tagged "map" (mapv (fn [[k v]] [(encode k) (encode v)]) value))
+            (vector? value) (mapv encode value)
+            (list? value) (tagged "list" (mapv encode value))
+            (set? value) (tagged "set" (mapv encode value))
+            :else (throw (ex-info "Checkpoint value is not supported." {}))))))
+
+(defn- decode-tagged
+  [tag payload decode]
+  (case tag
+    "bigint" (bigint payload)
+    "integer" (Long/parseLong payload)
+    "ratio" (let [[n d] payload] (/ (bigint n) (bigint d)))
+    "decimal" (bigdec payload)
+    "float" (Double/parseDouble payload)
+    "keyword" (keyword payload)
+    "symbol" (symbol payload)
+    "character" (first payload)
+    "uuid" (parse-uuid payload)
+    "instant" (java.util.Date. (Long/parseLong payload))
+    "map" (into {} (map (fn [[k v]] [(decode k) (decode v)])) payload)
+    "list" (apply list (map decode payload))
+    "set" (into #{} (map decode) payload)
+    "metadata" (let [[value m] payload] (with-meta (decode value) (decode m)))
+    (throw (ex-info "Unknown checkpoint value type." {:type tag}))))
+
+(defn- decode-value
+  [data depth remaining]
+  (when (or (> depth 64) (neg? (vswap! remaining dec)))
+    (throw (ex-info "Checkpoint value exceeds its limits." {})))
+  (let [decode #(decode-value % (inc depth) remaining)]
+    (cond (vector? data) (mapv decode data)
+          (map? data) (decode-tagged (get data "type") (get data "value") decode)
+          :else data)))
+
+(defn- captured-value
+  [var]
+  (try (let [data (encode-value @var 0 (volatile! 100000))]
+         (when (<= (alength (.getBytes (json/generate-string data) "UTF-8")) (* 16 1024 1024))
+           [data]))
+       (catch Exception _ nil)))
 
 (defn- definitions
   []
@@ -180,8 +230,8 @@
                        (if (contains? helper-names nm)
                          (assoc-in state ["inventory" id] "helper")
                          (let [state (assoc-in state ["inventory" id] "value")]
-                           (if-let [blob (opaque @var)]
-                             (assoc-in state ["values" id] blob)
+                           (if-let [[data] (captured-value var)]
+                             (assoc-in state ["values" id] data)
                              (assoc-in state ["omissions" id] "not_serializable"))))))
                    {"inventory" {} "values" {} "omissions" {}}
                    owned)]
@@ -207,7 +257,7 @@
 (defn- restore!
   [{:strs [source values]}]
   (doseq [[nm raw] values]
-    (intern guest (symbol nm) (edn/read-string raw)))
+    (intern guest (symbol nm) (decode-value raw 0 (volatile! 100000))))
   (read-block source eval-form)
   nil)
 
@@ -227,7 +277,7 @@
   [op code]
   (case op
     "install_runtime"
-    {"protocol" 2 "version" (System/getProperty "babashka.version") "tool_metadata" true "sdk" 2}
+    {"protocol" 2 "version" (System/getProperty "babashka.version") "tool_metadata" true "sdk" 2 "capture_codec" "json"}
 
     "install_sdk"
     (install-sdk! code)
@@ -338,7 +388,7 @@
 
              (let [message (.take inbox)]
                (when-not (identical? message eof)
-                 (let [{:strs [id op code call stream_stdout]} message
+                 (let [{:strs [id op code call stream_stdout context]} message
                        active? (atom true)
                        invoke! (partial host-call! pending outbox seq-id active? session call)
                        reply (try (if (= "run_block" op)
@@ -347,10 +397,10 @@
                                                    "Install the guest SDK before running a block."
                                                    {})))
                                         (binding [vis/*invoke* invoke!]
-                                          (let [{snapshot "session" roots "roots" limits "limits"}
-                                                (vis/call "guest.context")]
+                                          (let [{snapshot "session" roots "roots" typed-handles "typed_handles"}
+                                                (or context (vis/call "guest.context"))]
                                             (binding [vis/*definitions* helper-inventory
-                                                      vis/*limits* limits
+                                                      vis/*typed-handles* (true? typed-handles)
                                                       vis/session snapshot
                                                       vis/roots (update-keys roots keyword)]
 

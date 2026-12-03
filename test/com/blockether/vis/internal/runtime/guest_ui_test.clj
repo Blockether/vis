@@ -115,10 +115,6 @@
                  'call
                  (fn [_ rule request]
                    (ui/media-reply rule request)))
-         (intern kernel
-                 'source-bytes
-                 (fn [data _]
-                   data))
          (load-string (rename-vis (str (ui/clojure-source) "\n" checks)))
          (finally (doseq [one
                           (all-ns)
@@ -175,6 +171,17 @@
                    (ui/media-reply "picture" {"data" data})))
         (expect (= {"media_type" "image/png"}
                    (ui/media-reply "picture" {"data" data "type_only" true})))))
+  (it "passes paths to the host reader for full reads and probes"
+      (let [data (.decode (Base64/getDecoder) ^String png)
+            calls (atom [])
+            read-path! (fn [path limit probe?]
+                         (swap! calls conj [path limit probe?])
+                         data)]
+        (expect (= "image/png" (get (ui/media-reply "picture" {"path" "p.png"} read-path!) "media_type")))
+        (expect (= {"media_type" "image/png"}
+                   (ui/media-reply "picture" {"path" "p.png" "type_only" true} read-path!)))
+        (expect (= [["p.png" false] ["p.png" true]] (mapv (juxt first last) @calls)))
+        (expect (> (second (first @calls)) (second (second @calls))))))
   (it "uses the canvas picture schema for alt text and fit"
       (let [data (.decode (Base64/getDecoder) ^String png)]
         (expect (= "contain"

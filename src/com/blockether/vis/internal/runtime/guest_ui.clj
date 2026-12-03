@@ -165,12 +165,12 @@
         (if (some? kind) [kind] (distinct (map kind-of types)))))
 
 (defn- resolve-source
-  [rule {:strs [data url kind media_type]}]
+  [rule {:strs [url kind media_type]} read-data]
   (let [types (media-types rule)
         fault-fields {"rule" (get (source-rule rule) "error_name") "types" (str/join ", " types)}]
     (run-source-plan
       (source-plan rule) {"requested" media_type "kind" kind}
-      {"read" #(source-bytes! rule data)
+      {"read" #(read-data false)
        "url" #(source-url rule url)
        "valid_type" #(or (nil? %) (some #{%} types))
        "kind" kind-of
@@ -185,26 +185,36 @@
        "picture" picture-fields})))
 
 (defn- picture-reply
-  [{:strs [data type_only picture] :as request}]
+  [{:strs [type_only picture] :as request} read-data]
   (cond (some? picture) (picture-fields picture)
-        type_only (when-let [found (picture-type (source-bytes! "picture" data))]
+        type_only (when-let [found (picture-type (read-data true))]
                     {"media_type" found})
-        :else (resolve-source "picture" request)))
+        :else (resolve-source "picture" request read-data)))
 
 (defn media-reply
-  "Read node fields from a picture or media request. The caller reads files."
-  [rule request]
-  (case rule
-    "picture"
-    (let [picture (picture-reply request)]
-      (if-some [canvas (get request "canvas")]
-        (checked-canvas-picture picture canvas)
-        picture))
-
-    "media"
-    (resolve-source "media" request)
-
-    (fail! "Give the picture or media rule.")))
+  "Read node fields. read-path! must authorize the path and read at most the given limit.
+   For a probe it reads only a prefix, regardless of the total file size."
+  ([rule request] (media-reply rule request nil))
+  ([rule {:strs [data path] :as request} read-path!]
+   (when-not (contains? #{"picture" "media"} rule)
+     (fail! "Give the picture or media rule."))
+   (let [read-data (fn [probe?]
+                     (let [limit (if probe? (get (source-rule rule) "probe_bytes") (byte-limit rule))
+                           data (if (contains? request "path")
+                                  (if (and (string? path) read-path!)
+                                    (read-path! path limit probe?)
+                                    (throw (ex-info (get (source-rule rule) "input_type") {:media-error "TypeError"})))
+                                  data)
+                           data (source-bytes! rule data)]
+                       (if (and probe? (> (alength ^bytes data) limit))
+                         (java.util.Arrays/copyOf ^bytes data (int limit))
+                         data)))]
+     (case rule
+       "picture" (let [picture (picture-reply request read-data)]
+                   (if-some [canvas (get request "canvas")]
+                     (checked-canvas-picture picture canvas)
+                     picture))
+       "media" (resolve-source "media" request read-data)))))
 
 (defn- bounds
   []
@@ -309,6 +319,8 @@
      "Build any node from its contract type, id and options."
      ([type id] (node type id {}))
      ([type id opts] (assoc opts :type (name type) :id (str id))))
+    (defn- media-source [source]
+      (if (string? source) {"path" source} {"data" source}))
     (defn-
      media-fields
      [rule source kind media-type]
@@ -317,7 +329,7 @@
        (if
         (and (string? source) (some-> (get-in source-rules [rule "url_pattern"]) re-pattern (re-find source)))
         {"url" source}
-        {"data" (vis/source-bytes source (get media-limits rule))})]
+        (media-source source))]
       (update-keys
        (vis/call
         "guest.media"
@@ -453,7 +465,7 @@
        [opts (update-keys opts @#'vis.ui/field-key) canvas
         (cond-> {"alt" alt} (some? (:fit opts)) (assoc "fit" (:fit opts))) request
         (cond->
-         {"canvas" canvas "data" (vis/source-bytes source (get @#'vis.ui/media-limits "picture"))}
+         (assoc (@#'vis.ui/media-source source) "canvas" canvas)
          (some? (:media-type opts))
          (assoc "media_type" (:media-type opts)))]
        (update-keys (vis/call "guest.media" "picture" request) @#'vis.ui/field-key)))]
@@ -470,7 +482,7 @@
          :else
          data)]
        (get
-        (vis/call "guest.media" "picture" {"data" (vis/source-bytes bytes limit) "type_only" true})
+        (vis/call "guest.media" "picture" (assoc (@#'vis.ui/media-source bytes) "type_only" true))
         "media_type")))]
     "item-edges"
     [([id title] (card id title {}))
@@ -607,10 +619,7 @@
                    (list 'def (with-meta 'declaration-errors {:private true})
                          (let [errors (get (document/schema-document "view") "x-vis-declaration-errors")]
                            {"live_view" (select-keys (get errors "live_view") ["header"])
-                            "canvas_card" (get errors "canvas_card")}))
-                   (list 'def
-                         (with-meta 'media-limits {:private true})
-                         (into {} (map #(vector % (byte-limit %))) ["picture" "media"]))]
+                            "canvas_card" (get errors "canvas_card")}))]
                   prelude
                   (map builder-form (sort-by builder-order (get groups "vis.ui"))))
 
