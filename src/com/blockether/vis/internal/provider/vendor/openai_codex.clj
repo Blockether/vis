@@ -261,7 +261,10 @@
     (when (str/blank? acct)
       (throw (ex-info "OpenAI Codex token is missing a ChatGPT account id"
                       {:type :vis/openai-codex-missing-account-id})))
-    {:token token :api-url CODEX_BASE_URL :llm-headers {"chatgpt-account-id" acct}}))
+    {:token token
+     :api-url CODEX_BASE_URL
+     :llm-headers {"chatgpt-account-id" acct}
+     :cache-account acct}))
 
 (def ^:private file-refresher
   "Single-flight refresh for the rotating Codex refresh_token (see

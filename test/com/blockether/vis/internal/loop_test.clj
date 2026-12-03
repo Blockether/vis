@@ -15212,6 +15212,37 @@
       (expect (= #{"T-fresh"} (set @seen))))))
 
 
+(defdescribe renewed-token-prompt-cache-identity-test
+  (it "keeps the cache identity when the OAuth token of one account renews"
+    (let [ids (atom [])
+          credential (atom {:token "T-1" :cache-account "account-1"})
+          resolve-context transcript/resolved-prompt-cache-context
+          provider-by-id registry/provider-by-id]
+      (restate-fold-context-run
+        1000000
+        (fn [_ _ turn! new-turn!]
+          (with-redefs [registry/provider-by-id
+                        (fn [id]
+                          (if (= :lmstudio id)
+                            {:provider/get-token-fn (fn [] @credential)}
+                            (provider-by-id id)))
+                        transcript/resolved-prompt-cache-context
+                        (fn [environment & more]
+                          (let [context (apply resolve-context environment more)]
+                            (swap! ids conj (:id context))
+                            context))
+                        transcript/ask-code-with-session!
+                        (fn [_ _ _] (merge {:api-usage {:input-tokens 10 :output-tokens 1} :tokens {}}
+                                           restate-fold-answer))]
+            (doseq [next-credential [{:token "T-2" :cache-account "account-1"}
+                                     {:token "T-2" :cache-account "account-2"}]]
+              (turn! (new-turn!) {})
+              (reset! credential next-credential))
+            (turn! (new-turn!) {}))))
+      ;; Turns 1 and 2 use one account with two tokens; turn 3 uses another account.
+      (expect (every? string? @ids))
+      (expect (= 2 (count (partition-by identity @ids)))))))
+
 (defdescribe prompt-cache-checkpoint-miss-log-test
   (it "names why a later turn has no checkpoint to resume"
     (let [router (svar/make-router [{:id :openai :api-key "test" :base-url "http://127.0.0.1:1/v1"

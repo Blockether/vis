@@ -154,7 +154,8 @@
                       {:response (dissoc json :access_token :refresh_token)})))
     {:access-token access-token
      :refresh-token refresh-token
-     :expires-at-ms (- (+ (util/now-ms) (* (long expires-in) 1000)) (long refresh-margin-ms))}))
+     :expires-at-ms (- (+ (util/now-ms) (* (long expires-in) 1000)) (long refresh-margin-ms))
+     :account-uuid (or (get-in json [:account :uuid]) (get-in json [:organization :uuid]))}))
 
 (defn- exchange-authorization-code!
   [code {:keys [verifier state]} returned-state]
@@ -176,6 +177,8 @@
                       {:type :vis/anthropic-token-exchange-failed :status status :body body})))
     (credentials-result json)))
 
+(declare load-auth-file)
+
 (defn- refresh-access-token!
   [refresh-token]
   (let [{:keys [status body json]} (post-token {:grant_type "refresh_token"
@@ -184,7 +187,8 @@
     (when-not (<= 200 status 299)
       (throw (ex-info (str "Anthropic token refresh failed: HTTP " status)
                       {:type :vis/anthropic-token-refresh-failed :status status :body body})))
-    (credentials-result json)))
+    ;; A refresh keeps the sign-in: its account stays when the response omits it.
+    (update (credentials-result json) :account-uuid #(or % (:account-uuid (load-auth-file))))))
 
 (defn- auth-json-key
   "JSON key -> engine keyword. What we write is snake_case (`refresh_token`);
@@ -220,6 +224,14 @@
            :source :auth-file
            :expires-at-ms (:expires-at-ms auth)}))))
 
+(defn- token-map
+  "Provider-token shape. The account of the sign-in names the prompt cache, so a
+   renewed access token keeps it."
+  [auth]
+  (cond-> {:token (:access-token auth)}
+    (util/non-blank-string? (:account-uuid auth))
+    (assoc :cache-account (:account-uuid auth))))
+
 (def ^:private file-refresher
   "Single-flight refresh for the rotating Anthropic refresh_token (see
    `internal.oauth/make-file-refresher`): serialized per credential file,
@@ -238,8 +250,7 @@
        :exchange! refresh-access-token!
        :store :anthropic-coding-plan
        :persist! save-auth-file!
-       :->token (fn [auth]
-                  {:token (:access-token auth)})
+       :->token token-map
        :no-token!
        #(throw
           (ex-info
@@ -263,7 +274,7 @@
     (if (and (:access-token auth)
              (:expires-at-ms auth)
              (> (long (:expires-at-ms auth)) (+ now (long refresh-margin-ms))))
-      {:token (:access-token auth)}
+      (token-map auth)
       ;; Locally expired (or no token): refresh under the single-flight lock
       ;; so concurrent callers don't each run a rotating exchange.
       (refresh-and-persist!))))

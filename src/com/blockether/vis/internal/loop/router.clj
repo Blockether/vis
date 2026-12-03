@@ -838,7 +838,7 @@
    (if-let [get-token-fn (some-> (registry/provider-by-id id)
                                  :provider/get-token-fn)]
      (try
-       (let [{:keys [token api-url llm-headers responses-path api-style]} (get-token-fn)
+       (let [{:keys [token api-url llm-headers responses-path api-style cache-account]} (get-token-fn)
              ;; The credential may also NAME the wire it issued
              ;; (#152): an extension that mints its own `api_url`
              ;; is the only thing that knows the dialect. Config
@@ -859,6 +859,9 @@
 
            (some? responses-path)
            (assoc :responses-path responses-path)
+
+           (some? cache-account)
+           (assoc :cache-account cache-account)
 
            (some? dialect)
            (assoc :api-style dialect)))

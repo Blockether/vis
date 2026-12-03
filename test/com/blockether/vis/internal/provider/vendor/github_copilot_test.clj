@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.provider.vendor.github-copilot-test
-  (:require [com.blockether.svar.core :as svar]
+  (:require [clojure.string :as str]
+            [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.provider.oauth :as oauth]
             [com.blockether.vis.internal.provider.vendor.github-copilot :as sut]
@@ -82,7 +83,19 @@
       (let [token (sut/get-copilot-token!)]
         (expect (= "https://api.individual.githubcopilot.com/v1" (:api-url token)))
         (expect (= "GitHubCopilotChat/0.26.7" (get-in token [:llm-headers "User-Agent"])))
-        (expect (= "vscode-chat" (get-in token [:llm-headers "Copilot-Integration-Id"]))))))
+        (expect (= "vscode-chat" (get-in token [:llm-headers "Copilot-Integration-Id"])))))
+  (it "names the prompt cache by the GitHub sign-in, not by the short-lived Copilot token"
+      (let [cached (fn [token oauth-token]
+                     (reset! @#'sut/token-cache {:token token
+                                                 :expires-at-ms (+ (System/currentTimeMillis) 600000)
+                                                 :api-url "https://api.individual.githubcopilot.com/v1"
+                                                 :oauth-token oauth-token})
+                     (:cache-account (sut/get-copilot-token!)))
+            before (cached "tid=a;exp=1" "gho_one")]
+        (expect (string? before))
+        (expect (not (str/includes? before "gho_one")))
+        (expect (= before (cached "tid=b;exp=2" "gho_one")))
+        (expect (not= before (cached "tid=b;exp=2" "gho_two"))))))
 
 (it "honors refresh_in: a token past its proactive-refresh deadline is NOT re-served (issue #16)"
     ;; refresh_in expired but hard expires_at far in the future. The old code

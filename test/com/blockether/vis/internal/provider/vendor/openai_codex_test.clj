@@ -116,7 +116,8 @@
           (fn []
             (expect (= {:token token
                         :api-url "https://chatgpt.com/backend-api"
-                        :llm-headers {"chatgpt-account-id" "acct_123"}}
+                        :llm-headers {"chatgpt-account-id" "acct_123"}
+                        :cache-account "acct_123"}
                        (codex/get-openai-codex-token!)))))))
   (it "forces refresh with the rejected access token so token cycling cannot reuse it"
       (let [seen (atom ::unset)]

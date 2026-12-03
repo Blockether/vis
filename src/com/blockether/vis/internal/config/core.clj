@@ -831,7 +831,7 @@
 
     (apply-model-metadata
       (if get-token-fn
-        (let [{:keys [token api-url llm-headers responses-path api-style]}
+        (let [{:keys [token api-url llm-headers responses-path api-style cache-account]}
               (with-boot-token-timeout pid get-token-fn)
 
               url
@@ -855,6 +855,9 @@
           (cond-> {:id pid :models models :api-key token}
             url
             (assoc :base-url url)
+
+            cache-account
+            (assoc :cache-account cache-account)
 
             resolved-api-style
             (assoc :api-style resolved-api-style)

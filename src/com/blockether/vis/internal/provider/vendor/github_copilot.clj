@@ -483,6 +483,13 @@
        :sku (or (:sku resp) (:access_type_sku resp))
        :oauth-token oauth-token})))
 
+(defn- cache-account
+  "Stable prompt-cache account of one GitHub sign-in. The short-lived Copilot token
+   renews often; the OAuth token behind it stays until the next sign-in."
+  [oauth-token]
+  (when (util/non-blank-string? oauth-token)
+    (str "github-oauth:" (util/sha256-hex oauth-token))))
+
 (defn- exchange-and-cache!
   "Exchange the OAuth token for a new Copilot API token and cache it.
    `trigger` is :expired or :rejected-token. Every exchange is logged once
@@ -511,7 +518,8 @@
       {:token (:token fresh)
        :api-url (:api-url fresh)
        :account-type (:account-type fresh)
-       :llm-headers COPILOT_HEADERS})))
+       :llm-headers COPILOT_HEADERS
+       :cache-account (cache-account oauth-token)})))
 
 (defn get-copilot-token!
   "Get a valid Copilot API token, refreshing if needed.
@@ -538,7 +546,8 @@
         :api-url (or (ensure-api-version (:api-url cached))
                      (copilot-llm-base-url (:token cached) {} nil))
         :account-type (credential-account-type)
-        :llm-headers COPILOT_HEADERS}
+        :llm-headers COPILOT_HEADERS
+        :cache-account (cache-account (:oauth-token cached))}
        (exchange-and-cache! cached opts :expired)))))
 
 ;; CLI helpers

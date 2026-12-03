@@ -205,7 +205,11 @@
            :email (:email auth)
            :expires-at-ms (:expires-at-ms auth)}))))
 
-(defn- token-map [auth] {:token (:access-token auth) :api-url (svar/provider-base-url PROVIDER_ID)})
+(defn- token-map
+  [auth]
+  (cond-> {:token (:access-token auth) :api-url (svar/provider-base-url PROVIDER_ID)}
+    (util/non-blank-string? (:email auth))
+    (assoc :cache-account (:email auth))))
 
 (def ^:private file-refresher
   "Single-flight refresh. A `delay`: native-image runs namespace init at build

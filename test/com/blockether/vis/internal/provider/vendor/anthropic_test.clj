@@ -69,6 +69,22 @@
             (expect (= "code123" (:code body)))
             (expect (= "sk-ant-oat01-access" (get-in @saved [:credentials :access-token])))
             (expect (some #(str/includes? % "Authenticated") @lines)))))))
+  (it "names the prompt cache by the sign-in account, also after a token refresh"
+      (expect (= "acct-1" (:account-uuid (@#'anthropic/credentials-result
+                                           {:access_token "a" :refresh_token "r" :expires_in 1
+                                            :account {:uuid "acct-1"}}))))
+      (with-redefs-fn {#'http/post (fn [_ _]
+                                     {:status 200
+                                      :body (json/write-json-str {:access_token "sk-ant-oat01-renewed"
+                                                                  :refresh_token "r2"
+                                                                  :expires_in 3600})})
+                       #'anthropic/load-auth-file (constantly {:access-token "sk-ant-oat01-first"
+                                                               :account-uuid "acct-1"})}
+        (fn []
+          (expect (= {:token "sk-ant-oat01-renewed" :cache-account "acct-1"}
+                     (@#'anthropic/token-map (@#'anthropic/refresh-access-token! "r1"))))))
+      (expect (= {:token "sk-ant-oat01-old"}
+                 (@#'anthropic/token-map {:access-token "sk-ant-oat01-old"}))))
   (it "login rejects state mismatch before token exchange"
       (with-redefs-fn {#'http/post (fn [& _]
                                      (throw (ex-info "should not call" {})))
