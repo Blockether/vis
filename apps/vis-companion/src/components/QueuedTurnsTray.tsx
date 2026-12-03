@@ -184,6 +184,22 @@ export function QueuedTurnsTray({
                       )}
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-2">
+                      {/* The trash leads, far from Send: a slip must not remove a message. */}
+                      <IconButton
+                        label={`Remove queued message ${index + 1}`}
+                        title="Remove from the queue"
+                        variant="remove"
+                        disabled={actionsDisabled}
+                        onClick={() => {
+                          markBusy(item.turnId, true);
+                          void client
+                            .deleteQueuedTurn(sid, item.turnId)
+                            .catch(report)
+                            .finally(() => markBusy(item.turnId, false));
+                        }}
+                      >
+                        <TrashIcon className="size-3.5" />
+                      </IconButton>
                       {/* User decision: edit in the composer, where a picture can join the text. */}
                       <IconButton
                         label={`Edit queued message ${index + 1}`}
@@ -199,8 +215,9 @@ export function QueuedTurnsTray({
                       >
                         <PencilIcon className="size-3.5" />
                       </IconButton>
-                      {/* A command row has no Send now button; the trash stays at the row end. */}
-                      {sendNow && (
+                      {/* Send sits at the row end, as in the composer, and far from the trash.
+                          A command row keeps the empty place, so the columns do not move. */}
+                      {sendNow ? (
                         <IconButton
                           label={
                             isMarked
@@ -209,6 +226,7 @@ export function QueuedTurnsTray({
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
                           variant={isMarked ? 'primary' : 'secondary'}
+                          className="-mr-1.5"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -221,23 +239,9 @@ export function QueuedTurnsTray({
                         >
                           <SendIcon className="size-3.5" />
                         </IconButton>
+                      ) : (
+                        running && <span aria-hidden="true" className="-mr-1.5 size-8 shrink-0 mouse:size-7" />
                       )}
-                      <IconButton
-                        label={`Remove queued message ${index + 1}`}
-                        title="Remove from the queue"
-                        variant="remove"
-                        className="-mr-1.5"
-                        disabled={actionsDisabled}
-                        onClick={() => {
-                          markBusy(item.turnId, true);
-                          void client
-                            .deleteQueuedTurn(sid, item.turnId)
-                            .catch(report)
-                            .finally(() => markBusy(item.turnId, false));
-                        }}
-                      >
-                        <TrashIcon className="size-3.5" />
-                      </IconButton>
                     </div>
                   </li>
                 );
