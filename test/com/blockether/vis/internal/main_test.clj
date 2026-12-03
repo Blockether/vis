@@ -13,6 +13,7 @@
             [com.blockether.vis.internal.loop.turn :as turn]
             [com.blockether.vis.internal.loop.trajectory :as trajectory]
             [com.blockether.vis.internal.main :as main]
+            [com.blockether.vis.internal.extension.install :as extension-install]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [com.blockether.vis.internal.foundation.mcp.cli :as mcp-cli]
             [com.blockether.vis.internal.speech.cli :as speech-cli]
@@ -21,6 +22,8 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
+            [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+            [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.test-temp :as test-temp]
@@ -58,6 +61,7 @@
                ["speech" "models" "status"] ["speech" "models" "download"]
                ["decisions" "models" "status"] ["decisions" "models" "download"]
                ["extension" "sync" "--dry-run"] ["extension" "sync" "--trust"]
+               ["extension" "list"] ["extension" "remove" "vis-greeter"]
                ["extension" "install" "./vis-greeter"] ["extension" "versions" "example/greeting"]
                ["extension" "update" "example/greeting"] ["extension" "rollback" "example/greeting"]
                ["python" "-c" "print(1)"] ["stdio"] ["web"]]]
@@ -68,7 +72,7 @@
             (#'main/initialize-for-dispatch! false args)
             (expect (= [:clojure] @calls) (pr-str args))))))
   (it "loads extension catalogs for commands that use registered extension surfaces"
-      (doseq [args [["extension" "list"] ["extension" "vis-greeter" "greet"] ["channels" "tui"]
+      (doseq [args [["extension" "vis-greeter" "greet"] ["channels" "tui"]
                     ["providers" "list"] ["doctor"] ["--json" "Summarize this project"]]]
         (let [calls (atom [])]
           (with-redefs [manifest/initialize! #(swap! calls conj :clojure)
@@ -270,7 +274,7 @@
              (finally (registry/deregister-channel! (:channel/id fake-channel))))))
   ;; #300: asking for package-management help must not prepare or import packages.
   (it "renders package-management help without loading Python extensions"
-      (doseq [command ["install" "sync" "versions" "update" "rollback"]]
+      (doseq [command ["install" "sync" "versions" "update" "rollback" "list" "remove"]]
         (let [calls (atom [])]
           (with-redefs [manifest/initialize! #(swap! calls conj :clojure)
                         python-extensions/load-python-extensions!
@@ -281,8 +285,8 @@
             (with-out-str
               (expect (true? (#'main/fast-help-dispatched? false ["extension" command "--help"]))))
             (expect (= [:clojure] @calls) command)))))
-  (it "still loads extension catalogs for parent, list and contributed command help"
-      (doseq [args [["extension" "--help"] ["extension" "list" "--help"]
+  (it "still loads extension catalogs for parent and contributed command help"
+      (doseq [args [["extension" "--help"]
                     ["extension" "vis-greeter" "--help"]]]
         (let [calls (atom [])]
           (with-redefs [main/initialize-all! #(swap! calls conj :all)]
@@ -383,7 +387,7 @@
 (defdescribe extension-command-surface-test
              (it "keeps listing, installation and contributed commands under `vis-agent extension`"
                  (let [names (set (map :cmd/name (registry/registered-under ["extension"])))]
-                   (expect (contains? names "list"))
+                   (expect (every? names ["list" "install" "sync" "remove" "update"]))
                    (expect (every? #(not (contains? names %)) ["scaffold" "check" "test"])))))
 
 (defdescribe
@@ -391,29 +395,31 @@
   (it
     "passes string-keyed CLI arguments to the package installer"
     ;; Native installation rejected --trust because keyword destructuring discarded parsed flags.
-    (doseq [[flags base trusted folder revision]
-            [[[] "user.home" false "" nil] [["--global"] "user.home" false "" nil]
+    (doseq [[flags scope trusted folder revision]
+            [[[] :global false nil nil] [["--global"] :global false nil nil]
              [["--trust" "--project" "--subdirectory" "plugins/greeting" "--revision"
-               (apply str (repeat 40 "a"))] "user.dir" true "plugins/greeting"
+               (apply str (repeat 40 "a"))] :project true "plugins/greeting"
               (apply str (repeat 40 "a"))]]]
       (let [calls (atom [])]
-        (with-redefs [python-extensions/install-package!
-                      (fn [source options]
-                        (swap! calls conj [source options])
+        (with-redefs [config/effective-runtime (constantly "python")
+                      extension-install/install!
+                      (fn [opts]
+                        (swap! calls conj opts)
                         {"name" "vis-greeter" "version" "1.0.0" "mode" "source" "next" "/reload"})]
           (with-out-str (commandline/dispatch!
                           (#'main/root-command)
                           (into ["vis-agent" "extension" "install" "./vis-greeter"] flags))))
-        (let [[source options] (first @calls)]
+        (let [args (first @calls)]
           (expect (= 1 (count @calls)))
-          (expect (= "./vis-greeter" source))
-          (expect (= trusted (boolean (:trust options))))
-          (expect (= folder (:subdirectory options)))
-          (expect (= revision (:revision options)))
-          (expect (= (str (System/getProperty base) "/.vis/extensions") (:directory options)))))))
+          (expect (= "./vis-greeter" (:source args)))
+          (expect (= "python" (:runtime args)))
+          (expect (= trusted (boolean (:trust args))))
+          (expect (= folder (:subdirectory args)))
+          (expect (= revision (:revision args)))
+          (expect (= scope (:scope args)))))))
   (it "rejects conflicting scopes before installing"
       (let [calls (atom [])]
-        (with-redefs [python-extensions/install-package! (fn [& args]
+        (with-redefs [extension-install/install! (fn [& args]
                                                            (swap! calls conj args))]
           (expect (throws? clojure.lang.ExceptionInfo
                            #(commandline/dispatch! (#'main/root-command)
@@ -428,19 +434,20 @@
     "passes explicit save intent and scope without changing ordinary installation"
     (doseq [scope [nil "--project" "--global"]]
       (let [calls (atom [])]
-        (with-redefs [python-extensions/install-package!
-                      (fn [source options]
-                        (swap! calls conj [source options])
+        (with-redefs [config/effective-runtime (constantly "python")
+                      extension-install/install!
+                      (fn [opts]
+                        (swap! calls conj opts)
                         {"name" "vis-greeter" "version" "1.0.0" "mode" "source" "next" "/reload"})]
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                (cond-> ["vis-agent" "extension" "install"
                                                         "./vis-greeter" "--trust" "--save"]
                                                  scope
                                                  (conj scope)))))
-        (let [[_ options] (first @calls)]
+        (let [opts (first @calls)]
           (expect (= 1 (count @calls)))
-          (expect (true? (:save options)))
-          (expect (= (= scope "--project") (boolean (:project options)))))))))
+          (expect (true? (:save opts)))
+          (expect (= (if (= scope "--project") :project :global) (:scope opts))))))))
 
 (defdescribe
   extension-version-commands-test
@@ -457,17 +464,17 @@
         (expect (= ["Installed example/extensions@1.2.0 (github). /reload"] @lines))))
   (it "passes version selection to install without losing the project scope"
       (let [calls (atom [])]
-        (with-redefs [python-extensions/install-package!
-                      (fn [source options]
-                        (swap! calls conj [source options])
+        (with-redefs [config/effective-runtime (constantly "python")
+                      extension-install/install!
+                      (fn [opts]
+                        (swap! calls conj opts)
                         {"name" "vis-greeter" "version" "1.2.0" "mode" "github" "next" "/reload"})]
           (with-out-str (commandline/dispatch! (#'main/root-command)
                                                ["vis-agent" "extension" "install" "example/greeting"
                                                 "--version" "1.2.0" "--trust" "--project"])))
-        (expect (= "example/greeting" (get-in @calls [0 0])))
-        (expect (= "1.2.0" (get-in @calls [0 1 :version])))
-        (expect (= (str (System/getProperty "user.dir") "/.vis/extensions")
-                   (get-in @calls [0 1 :directory])))))
+        (expect (= "example/greeting" (get-in @calls [0 :source])))
+        (expect (= "1.2.0" (get-in @calls [0 :version])))
+        (expect (= :project (get-in @calls [0 :scope])))))
   (it "dispatches approved version discovery with installed and update information"
       (let [lines (atom [])]
         (with-redefs [commandline/stdout! #(swap! lines conj %)
@@ -505,6 +512,51 @@
                         :subdirectory "plugins/greeting"
                         :directory (str (System/getProperty "user.dir") "/.vis/extensions")}]]
                      @calls))))))
+
+(defdescribe extension-babashka-commands-test
+  (it "routes every package command to the selected runtime without invoking Python"
+      (let [calls (atom [])
+            record! (fn [id result] (fn [& args] (swap! calls conj [id args]) result))
+            result {"name" "vis-greeter" "version" "1.0.0" "mode" "source"}
+            unexpected (fn [& _] (throw (AssertionError. "Unexpected Python package operation")))
+            run! (fn [& args] (with-out-str (commandline/dispatch! (#'main/root-command)
+                                                                   (into ["vis-agent" "extension"] args))))]
+        (with-redefs [config/effective-runtime (constantly "babashka")
+                      config/extension-package-scopes (constantly [{:scope "global" :directory ".vis/extensions"}])
+                      runtime-activation/activate-boot-catalog! (constantly nil)
+                      runtime/descriptors (constantly [{:id "babashka" :available true}])
+                      extension-install/install! (record! :install result)
+                      extension-install/installed (record! :list [result])
+                      extension-install/change-babashka! (record! :change result)
+                      extension-install/versions-babashka (record! :versions {})
+                      extension-install/remove-babashka! (record! :remove result)
+                      extension-install/sync-babashka! (record! :sync [])
+                      python-extensions/load-python-extensions! unexpected
+                      python-extensions/update-package! unexpected
+                      python-extensions/rollback-package! unexpected
+                      python-extensions/package-versions unexpected
+                      python-extensions/sync-packages! unexpected]
+          (run! "install" "./vis-greeter" "--trust" "--save" "--project")
+          (run! "list")
+          (run! "versions" "example/greeter")
+          (run! "update" "example/greeter" "--trust")
+          (run! "rollback" "example/greeter" "--trust" "--version" "1.0.0")
+          (run! "remove" "vis-greeter" "--project")
+          (run! "sync" "--dry-run"))
+        (expect (= [:install :list :versions :change :change :remove :sync] (mapv first @calls)))
+        (expect (= {:runtime "babashka" :scope :project :save true}
+                   (select-keys (first (second (first @calls))) [:runtime :scope :save])))
+        (expect (= "babashka" (first (second (nth @calls 1)))))
+        (expect (= [:update :rollback] (mapv (comp first second) (subvec @calls 3 5))))))
+  (it "rejects an unavailable runtime before any package operation"
+      (with-redefs [config/effective-runtime (constantly "babashka")
+                    runtime-activation/activate-boot-catalog! (constantly nil)
+                    runtime/descriptors (constantly [{:id "python" :available true}])
+                    extension-install/install! (fn [& _] (throw (AssertionError. "Installer must not run")))]
+        (let [failure (try (commandline/dispatch! (#'main/root-command)
+                                                    ["vis-agent" "extension" "install" "./vis-greeter" "--trust"])
+                           (catch clojure.lang.ExceptionInfo e e))]
+          (expect (str/includes? (ex-message failure) "Runtime \"babashka\" is not available"))))))
 
 (defdescribe
   extension-sync-command-test

@@ -64,6 +64,7 @@
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.error :as error]
     [com.blockether.vis.internal.extension.core :as extension]
+    [com.blockether.vis.internal.extension.install :as extension-install]
     [com.blockether.vis.contract.wire :as wire]
     [com.blockether.vis.internal.python.extensions :as python-extensions]
     [com.blockether.vis.internal.format :as fmt]
@@ -1438,21 +1439,6 @@
             ;; discrete event.
             (do (when iter (close-reasoning! iter)) (print-pretty-trace-chunk! chunk))))))))
 
-(defn- print-section-heading!
-  "Render a section heading line for a grouped table - used when
-   `vis-agent extension list` breaks the rows into per-`:ext/kind`
-   sub-tables. `width` is the total visible width of the surrounding
-   table so the rule under the label spans the same column run."
-  [label width]
-  (let [label-str
-        (str " " label " ")
-
-        rule-len
-        (max 4 (- (long width) (long (count label-str)) 2))]
-
-    (commandline/stdout! "")
-    (commandline/stdout! (str "── " label " " (apply str (repeat rule-len \─))))))
-
 ;;; ── Root one-shot run - handler + bespoke arg parser ─────────────────────
 
 (def ^:private run-boolean-flags
@@ -2242,35 +2228,26 @@
 
 ;;; ── `vis-agent extension` ───────────────────────────────────────────────────────────
 
-(def ^:private extensions-table-cols
-  [{:key :namespace :label "Extension" :width 28 :align :left}
-   {:key :group :label "Group" :width 18 :align :left}
-   {:key :author :label "Author" :width 12 :align :left}
-   {:key :owner :label "Owner" :width 16 :align :left}
-   {:key :license :label "License" :width 10 :align :left}
-   {:key :doc :label "Description" :width 36 :align :left :grow? true}
-   {:key :version :label "Version" :width 10 :align :left}])
+(defn- package-runtime!
+  []
+  (runtime-activation/activate-boot-catalog!)
+  (let [id (config/effective-runtime)]
+    (extension-install/check-runtime! id)
+    id))
 
 (defn- cli-extensions!
   [_parsed _residual]
-  (config/init-cli!)
-  (let [exts
-        (list-extensions)
-
-        cols
-        (commandline/expand-table-cols extensions-table-cols (commandline/terminal-width))
-
-        width
-        (commandline/table-width cols)]
-
-    (if (empty? exts)
-      (commandline/stdout! "No extensions registered.")
-      (do (commandline/stdout! "\n  Extensions\n")
-          (doseq [[kind rows] (sort-by key (group-by :kind exts))]
-            (print-section-heading! kind width)
-            (commandline/print-table! cols (sort-by (juxt :group :namespace) rows)))
-          (commandline/stdout! (str "\n  " (count exts) " extension(s)\n")))))
-  (shutdown-agents))
+  (let [runtime (package-runtime!)
+        rows (into []
+                   (mapcat (fn [{:keys [scope directory]}]
+                             (map #(assoc % "scope" scope)
+                                  (extension-install/installed runtime (io/file directory)))))
+                   (config/extension-package-scopes))]
+    (if (seq rows)
+      (doseq [row rows]
+        (commandline/stdout! (str (get row "scope") "  " (get row "name") "  " (get row "version"))))
+      (commandline/stdout! (str "No packages installed for " runtime ".")))
+    rows))
 
 ;;; ── `vis-agent python` — standalone CPython interpreter ────────────────────────
 ;;
@@ -2963,10 +2940,10 @@
 
 ;;; ── `vis-agent extension` subcommand (host-owned canonical) ─────────────────────────
 
-(defn- package-directory
-  [project?]
-  (str (io/file (if project? (str (System/getProperty "user.dir") "/.vis") (paths/vis-home))
-                "extensions")))
+(defn- package-directory [project?]
+  (extension-install/directory (if project? :project :global)))
+
+
 
 (defn- print-package-result
   [action result]
@@ -2980,7 +2957,7 @@
 (registry/register-cmd! {:cmd/name "list"
                          :cmd/parent ["extension"]
                          :cmd/internal? true
-                         :cmd/doc "List every registered extension with metadata."
+                         :cmd/doc "List packages installed for the selected runtime."
                          :cmd/usage "vis-agent extension list"
                          :cmd/run-fn cli-extensions!})
 
@@ -2988,7 +2965,7 @@
   {:cmd/name "install"
    :cmd/parent ["extension"]
    :cmd/internal? true
-   :cmd/doc "Install an approved GitHub release, an explicit commit or a local Python project."
+   :cmd/doc "Install an approved release, a reviewed commit or a local extension for the selected runtime."
    :cmd/usage
    "vis-agent extension install SOURCE --trust [--save] [--subdirectory PATH] [--version VERSION | --revision SHA] [--project | --global]"
    :cmd/args
@@ -2996,7 +2973,7 @@
      :kind :positional
      :type :string
      :required true
-     :doc "Catalog identifier owner/repository[/folder], HTTPS URL, pyproject.toml or directory."}
+     :doc "Catalog identifier owner/repository[/folder], HTTPS URL, vis-extension.json or directory."}
     {:name "trust"
      :kind :flag
      :type :boolean
@@ -3024,15 +3001,30 @@
                    (throw (ex-info "Choose --project or --global, not both"
                                    {:vis/user-error true})))
                  (print-package-result "Installed"
-                                       (python-extensions/install-package!
-                                         source
-                                         {:trust trust
-                                          :subdirectory (or subdirectory "")
-                                          :revision revision
-                                          :version version
-                                          :save (boolean save)
-                                          :project (boolean project)
-                                          :directory (package-directory project)})))})
+                                       (extension-install/install!
+                                         {:source source :scope (if project :project :global)
+                                          :runtime (package-runtime!) :trust trust
+                                          :subdirectory subdirectory :revision revision :version version
+                                          :save (boolean save)})))})
+
+(registry/register-cmd!
+  {:cmd/name "remove"
+   :cmd/parent ["extension"]
+   :cmd/internal? true
+   :cmd/doc "Remove the active package link for the selected runtime. Keep its source and declaration."
+   :cmd/usage "vis-agent extension remove NAME [--project | --global]"
+   :cmd/args [{:name "name" :kind :positional :type :string :required true
+               :doc "Installed extension name."}
+              {:name "project" :kind :flag :type :boolean :doc "Remove only the project installation."}
+              {:name "global" :kind :flag :type :boolean :doc "Remove only the global installation (default)."}]
+   :cmd/run-fn (fn [{:strs [name project global]} _]
+                 (when (and project global)
+                   (throw (ex-info "Choose --project or --global, not both" {:vis/user-error true})))
+                 (case (package-runtime!)
+                   "babashka" (print-package-result "Removed"
+                                (extension-install/remove-babashka! name (package-directory project)))
+                   "python" (throw (ex-info "Python package removal is not available in this build."
+                                            {:vis/user-error true}))))})
 
 (registry/register-cmd!
   {:cmd/name "sync"
@@ -3057,7 +3049,7 @@
      :kind :flag
      :type :boolean
      :doc
-     "Unlink sync-owned packages absent from configuration and remove old snapshots that no live process uses; keep local source."}
+     "Unlink packages that sync owns when they are not in configuration. Keep the local source."}
     {:name "dry-run"
      :kind :flag
      :type :boolean
@@ -3068,12 +3060,10 @@
            (System/nanoTime)
 
            results
-           (python-extensions/sync-packages! {:trust trust
-                                              :project project
-                                              :global global
-                                              :refresh refresh
-                                              :prune prune
-                                              :dry-run dry-run})
+           ((case (package-runtime!)
+              "python" python-extensions/sync-packages!
+              "babashka" extension-install/sync-babashka!)
+            {:trust trust :project project :global global :refresh refresh :prune prune :dry-run dry-run})
 
            failed
            (count (filter #(= "failed" (get % "status")) results))]
@@ -3118,9 +3108,10 @@
               {:name "project" :kind :flag :type :boolean :doc "Check the project installation."}]
    :cmd/run-fn
    (fn [{:strs [source subdirectory project]} _]
-     (let [result (python-extensions/package-versions source
-                                                      {:subdirectory subdirectory
-                                                       :directory (package-directory project)})]
+     (let [directory (package-directory project)
+           result (case (package-runtime!)
+                    "python" (python-extensions/package-versions source {:subdirectory subdirectory :directory (str directory)})
+                    "babashka" (extension-install/versions-babashka source {:subdirectory subdirectory :directory directory}))]
        (when-let [installed (get result "installed")]
          (commandline/stdout! (str "Installed: " installed
                                    ". " (if (get result "update_available")
@@ -3142,7 +3133,7 @@
      :cmd/internal? true
      :cmd/doc (if (= command "update")
                 "Explicitly select a newer approved extension release. Never updates automatically."
-                "Restore the previous pinned source or choose an older approved release.")
+                "Select an older approved release. Python can also restore its previous release without --version.")
      :cmd/usage (str "vis-agent extension "
                      command
                      " SOURCE --trust [--subdirectory PATH] [--version VERSION] [--project]")
@@ -3163,12 +3154,16 @@
       {:name "version" :kind :flag :type :string :doc "Select an approved release explicitly."}
       {:name "project" :kind :flag :type :boolean :doc "Change the project installation only."}]
      :cmd/run-fn (fn [{:strs [source trust subdirectory version project]} _]
-                   (print-package-result action
-                                         (operation source
-                                                    {:trust trust
-                                                     :subdirectory subdirectory
-                                                     :version version
-                                                     :directory (package-directory project)})))}))
+                   (let [runtime (package-runtime!)
+                         directory (package-directory project)
+                         opts {:trust trust :subdirectory subdirectory :version version}]
+                     (print-package-result action
+                                           (case runtime
+                                             "python" (operation source (assoc opts :directory (str directory)))
+                                             "babashka" (extension-install/change-babashka!
+                                                          (keyword command) source
+                                                          (assoc opts :directory directory
+                                                                      :scope (if project :project :global)))))))}))
 
 ;; Dispatcher entry point (-main)
 
@@ -3265,7 +3260,7 @@
                      "automations"}
                    command)
         (and (= "extension" command)
-             (contains? #{"install" "sync" "versions" "update" "rollback"} subcommand)))))
+             (contains? #{"install" "list" "remove" "sync" "versions" "update" "rollback"} subcommand)))))
 
 (defn- built-in-provider-dispatch?
   "True for `providers status|limits <id>` when the closed manifest registers `<id>`.

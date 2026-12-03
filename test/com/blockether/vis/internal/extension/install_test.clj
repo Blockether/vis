@@ -3,13 +3,14 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.extension.implementation :as implementation]
             [com.blockether.vis.internal.extension.install :as install]
             [com.blockether.vis.internal.python.extensions :as python]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io File]
-           [java.nio.file Files]
+           [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]))
 
 (set! *warn-on-reflection* true)
@@ -85,34 +86,155 @@
                 prepare (atom [])
                 real-run @#'install/run-command!]
             ;; The fixture child checks its own PATH, the config argument, and the command.
-            (spit executable (str "#!/bin/sh\n"
-                                  "if command -v python >/dev/null || command -v python3 >/dev/null; then exit 90; fi\n"
-                                  "[ \"$1\" = --config ] && [ -f \"$2\" ] && [ \"$3\" = prepare ]\n"))
+            (let [script (str "#!/bin/sh\n"
+                              "if command -v python >/dev/null || command -v python3 >/dev/null; then exit 90; fi\n"
+                              "[ \"$1\" = --config ] && [ -f \"$2\" ] || exit 91\n"
+                              "case \"$3\" in\n"
+                              "  prepare) exit 0;;\n"
+                              "  -e) printf '\"%s/src\"' \"$PWD\" > \"$VIS_PACKAGE_CLASSPATH_JSON\";;\n"
+                              "  *) exit 92;;\n"
+                              "esac\n")]
+              (spit executable script))
             (.setExecutable executable true)
             (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
                              #'python/install-package! (fn [& _] (throw (AssertionError. "Python is not available")))
                              #'install/babashka-executable! (constantly executable)
                              #'install/run-command!
                              (fn [args & more]
-                               (swap! prepare conj (when (Files/isSymbolicLink pointer)
-                                                     (str (Files/readSymbolicLink pointer))))
+                               (when (= "prepare" (last args))
+                                 (swap! prepare conj (when (Files/isSymbolicLink pointer)
+                                                       (str (Files/readSymbolicLink pointer)))))
                                (apply real-run args more))}
               (fn []
                 (with-bindings {#'install/*child-path* (.getPath no-path)}
-                  (let [first-install (install/install! (request source target))]
+                  (let [script (slurp executable)
+                        first-install (install/install! (request source target))]
                     (expect (= "1.0.0" (get first-install "version")))
                     (expect (Files/isSymbolicLink pointer))
                     (expect (.isFile (io/file scope "current/babashka/src/vis_greeter/core.clj")))
-                    (expect (not (.exists (io/file scope "current/extension.py")))))
+                    (expect (not (.exists (io/file scope "current/extension.py"))))
+                    (expect (= [(.getCanonicalPath (io/file scope "current/babashka/src"))]
+                               (json/read-json (slurp (io/file scope "current/classpath.json")))))
                   (edit-contract! source #(assoc % "version" "1.1.0"))
                   (spit executable "#!/bin/sh\nexit 1\n")
                   (expect (str/includes? (message #(install/install! (request source target))) "could not prepare"))
                   (expect (= "1.0.0" (str (Files/readSymbolicLink pointer))))
                   (expect (not (.exists (io/file scope "1.1.0"))))
-                  (spit executable "#!/bin/sh\nexit 0\n")
+                  (spit executable script)
                   (expect (= "1.1.0" (get (install/install! (request source target)) "version")))
                   (expect (= [nil "1.0.0" "1.0.0"] @prepare))
-                  (expect (= "1.1.0" (str (Files/readSymbolicLink pointer)))))))))))
+                  (expect (= "1.1.0" (str (Files/readSymbolicLink pointer))))))))))))
+  (it "copies cache dependencies and keeps only absolute package paths in the classpath"
+      (with-test-directory
+        (fn [directory]
+          (let [root (.getCanonicalFile ^File directory)
+                snapshot (doto (io/file root "snapshot") .mkdir)
+                sources (doto (io/file snapshot "src") .mkdir)
+                cache (doto (io/file root "cache") .mkdir)
+                git-src (doto (io/file cache "git-src") .mkdir)
+                jar (io/file cache "test.jar")
+                outside (io/file root "outside.jar")]
+            (spit jar "jar bytes")
+            (spit outside "not a dependency")
+            (spit (io/file git-src "source.clj") "(ns source)")
+            (with-redefs-fn {#'install/cache-roots (constantly [(.toPath cache)])}
+              (fn []
+                (let [[src copied-jar copied-git]
+                      (#'install/vendor-classpath! (.toPath snapshot)
+                        (str/join File/pathSeparator (map str [sources jar git-src jar])))]
+                  (expect (= (str sources) src))
+                  (expect (= "jar bytes" (slurp copied-jar)))
+                  (expect (= "(ns source)" (slurp (io/file copied-git "source.clj"))))
+                  (expect (every? #(.startsWith (.toPath (io/file %)) (.toPath snapshot))
+                                  [src copied-jar copied-git]))
+                  (expect (str/includes? (message #(#'install/vendor-classpath! (.toPath snapshot) (str outside)))
+                                         "outside the package")))))))))
+  (it "saves one runtime-independent declaration and changes only the Babashka link on sync or removal"
+      (with-test-directory
+        (fn [directory]
+          (let [root (.getCanonicalFile ^File directory)
+                source (copy-greeter! (io/file root "source"))
+                target (io/file root "extensions")
+                python-package (io/file target "vis-greeter")
+                python-snapshot (doto (io/file python-package "9.0.0") .mkdirs)
+                python-current (.toPath (io/file python-package "current"))
+                bb-package (io/file target ".runtimes/babashka/vis-greeter")
+                declaration (atom nil)
+                specs (atom {})
+                save! (atom (fn [_ name spec]
+                              (reset! declaration [name spec])
+                              (swap! specs assoc name spec)
+                              "vis.yml"))
+                prepare (atom [])
+                opts (request source target)]
+            (spit (io/file python-snapshot "extension.py") "")
+            (Files/createSymbolicLink python-current (.getFileName (.toPath python-snapshot)) attributes)
+            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
+                             #'config/prepare-extension-save identity
+                             #'config/save-extension-declaration! (fn [& args] (apply @save! args))
+                             #'config/extension-package-scopes (fn [] [{:scope "project" :directory target :packages @specs}])
+                             #'install/prepare-babashka! (fn [^Path snapshot _]
+                                                          (swap! prepare conj (str (.getFileName snapshot)))
+                                                          (spit (.toFile (.resolve snapshot "classpath.json")) "[]"))}
+              (fn []
+                (let [result (install/install! (assoc opts :save true))]
+                  (expect (= "vis.yml" (get result "saved_config")))
+                  (expect (= ["vis-greeter" {"source" (.getPath source)}] @declaration)))
+                (expect (= ["1.0.0"] (mapv #(get % "version") (install/installed "babashka" target))))
+                (expect (= ["9.0.0"] (mapv #(get % "version") (install/installed "python" target))))
+                (expect (= ["current"] (mapv #(get % "status") (install/sync-babashka! {:trust true}))))
+                (edit-contract! source #(assoc % "version" "1.1.0"))
+                (let [previous @save!]
+                  (reset! save! (fn [& _] (implementation/refuse! "YAML changed." {})))
+                  (expect (= "YAML changed." (message #(install/install! (assoc opts :save true)))))
+                  (expect (= "1.0.0" (get (first (install/installed "babashka" target)) "version")))
+                  (reset! save! previous))
+                (expect (= "1.0.0" (get (install/remove-babashka! "vis-greeter" target) "version")))
+                (expect (empty? (install/installed "babashka" target)))
+                (expect (.isDirectory (io/file bb-package "1.0.0")))
+                (expect (= ["would-install"] (mapv #(get % "status") (install/sync-babashka! {:dry-run true}))))
+                (expect (= ["1.0.0" "1.1.0"] @prepare))
+                (expect (= ["installed"] (mapv #(get % "status") (install/sync-babashka! {:trust true}))))
+                (reset! specs {})
+                (expect (= ["would-prune"] (mapv #(get % "status") (install/sync-babashka! {:dry-run true :prune true}))))
+                (expect (= ["pruned"] (mapv #(get % "status") (install/sync-babashka! {:trust true :prune true}))))
+                (expect (= "9.0.0" (str (Files/readSymbolicLink python-current))))
+                (expect (empty? (install/installed "babashka" target)))))))))
+  (it "updates and rolls back only the active Babashka release"
+      (with-test-directory
+        (fn [directory]
+          (let [root (.getCanonicalFile ^File directory)
+                target (io/file root "extensions")
+                repository "https://github.com/example/greeter"
+                next-sha (apply str (repeat 40 "b"))
+                release (fn [version revision]
+                          {"repository_url" repository "subdirectory" "" "revision" revision
+                           "version" version "name" "vis-greeter" "prerelease" false})
+                requests (atom [])
+                options {:directory target :scope :global :trust true}]
+            (with-redefs-fn {#'runtime/descriptors (runtimes "babashka")
+                             #'install/catalog-releases! (fn [_ _] [(release "1.1.0" next-sha) (release "1.0.0" sha)])
+                             #'install/checkout! (fn [_ revision path]
+                                                   (let [fixture (io/file path "fixture")]
+                                                     (copy-greeter! fixture)
+                                                     (doseq [^File file (.listFiles fixture)]
+                                                       (Files/move (.toPath file) (.toPath (io/file path (.getName file)))
+                                                                   (make-array java.nio.file.CopyOption 0))))
+                                                   (swap! requests conj revision)
+                                                   (when (= revision next-sha)
+                                                     (edit-contract! path #(assoc % "version" "1.1.0"))))
+                             #'install/prepare-babashka! (fn [^Path snapshot _]
+                                                          (spit (.toFile (.resolve snapshot "classpath.json")) "[]"))}
+              (fn []
+                (install/install! (assoc options :source repository :runtime "babashka" :revision sha))
+                (expect (true? (get (install/versions-babashka repository options) "update_available")))
+                (expect (= "1.1.0" (get (install/change-babashka! :update repository options) "version")))
+                (expect (false? (get (install/versions-babashka repository options) "update_available")))
+                (expect (str/includes? (message #(install/change-babashka! :update repository (assoc options :version "1.0.0")))
+                                       "Use extension rollback"))
+                (expect (= "1.0.0" (get (install/change-babashka! :rollback repository (assoc options :version "1.0.0")) "version")))
+                (expect (= [sha next-sha sha] @requests))
+                (expect (empty? (install/installed "python" target)))))))))
   (it "verifies an approved release before the Python installer receives its commit"
       (with-test-directory
         (fn [directory]
