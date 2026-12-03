@@ -1119,6 +1119,7 @@ export const STORY_PROVIDERS: RouterProvider[] = [
     id: 'anthropic',
     is_managed: false,
     label: 'Anthropic',
+    auth_kind: 'oauth',
     models: ['claude-opus-5', 'claude-sonnet-4-5'],
     is_default: true,
     default_model: 'claude-opus-5',

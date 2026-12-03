@@ -349,6 +349,11 @@ export function TrimIcon({ className }: { className?: string }) {
   return <Mark icon={Crop} className={className} />;
 }
 
+/** Authorize access to an account. */
+export function AccountKeyIcon({ className }: { className?: string }) {
+  return <Mark icon={KeyRound} className={className} />;
+}
+
 /** Delete. The row swipe's own mark, and the only way "delete" is ever drawn. */
 export function TrashIcon({ className }: { className?: string }) {
   return <Mark icon={Trash2} className={className} />;

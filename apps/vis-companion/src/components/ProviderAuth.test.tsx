@@ -329,22 +329,22 @@ describe('ProviderRows', () => {
   });
 
   it.each([null, 'auth:complete'])(
-    'can sign in again to a connected OAuth account unless busy (%s)',
+    'can reconnect an OAuth account unless busy (%s)',
     (pending) => {
       const row = signedIn({ auth_kind: 'oauth' });
       const signIn = vi.fn(async () => {});
       render(<ProviderRows auth={state({ providers: [row], pending, signIn })} />);
-      fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
       if (pending) expect(signIn).not.toHaveBeenCalled();
       else expect(signIn).toHaveBeenCalledExactlyOnceWith(row);
     },
   );
 
   it.each(['api-key', 'none', 'command'] as const)(
-    'does not offer OAuth sign-in again for %s credentials',
+    'does not offer OAuth reconnection for %s credentials',
     (auth_kind) => {
       render(<ProviderRows auth={state({ providers: [signedIn({ auth_kind })] })} />);
-      expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
     },
   );
 
@@ -438,9 +438,9 @@ describe('ProviderRows', () => {
     [
       'another provider',
       false,
-      ['Make default', 'Refresh', 'Make fallback', 'Default thinking', 'Sign out'],
+      ['Make default', 'Refresh', 'Make fallback', 'Default thinking', 'Remove'],
     ],
-    ['the default provider', true, ['Make default', 'Refresh', 'Default thinking', 'Sign out']],
+    ['the default provider', true, ['Make default', 'Refresh', 'Default thinking', 'Remove']],
   ] as const)('puts Make default first in the row menu for %s', async (_, is_default, verbs) => {
     render(<ProviderRows auth={state({ providers: [signedIn({ is_default })] })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for GITHUB-COPILOT' }));
@@ -457,7 +457,7 @@ describe('ProviderRows', () => {
         status: { is_authenticated: auth_state !== 'rejected', auth_state },
       };
       render(<ProviderRows auth={state({ providers: [row] })} />);
-      expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Make default' })).toBeVisible();
     },
   );
@@ -465,11 +465,11 @@ describe('ProviderRows', () => {
   it('drops an open removal confirmation when the provider becomes extension-managed', () => {
     const row = { ...provider('anthropic'), is_managed: false };
     const view = render(<ProviderRows auth={state({ providers: [row] })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    expect(screen.getByRole('group', { name: 'Sign out of ANTHROPIC?' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByRole('group', { name: 'Remove ANTHROPIC?' })).toBeVisible();
     view.rerender(<ProviderRows auth={state({ providers: [{ ...row, is_managed: true }] })} />);
-    expect(screen.queryByRole('group', { name: 'Sign out of ANTHROPIC?' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Remove ANTHROPIC?' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 
   it('keeps removal as the row’s last verb, and asks inside the row before it destroys', () => {
@@ -485,10 +485,10 @@ describe('ProviderRows', () => {
         })}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    expect(screen.getByRole('group', { name: 'Sign out of ANTHROPIC?' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByRole('group', { name: 'Remove ANTHROPIC?' })).toBeVisible();
     expect(removed).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, sign out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }));
     expect(removed).toEqual([row]);
   });
 });

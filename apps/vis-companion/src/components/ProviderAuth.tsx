@@ -33,6 +33,7 @@ import {
   Text,
 } from './ui';
 import {
+  AccountKeyIcon,
   ChevronIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -1568,9 +1569,9 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
             // sign-out too, for every device on that machine.
             <ConfirmRow
               key={provider.id}
-              question={`Sign out of ${provider.label}?`}
-              cost={`Signs out of ${provider.label} on the gateway machine and deletes its entry there. Every device paired with that machine loses it.`}
-              confirmLabel="Yes, sign out"
+              question={`Remove ${provider.label}?`}
+              cost="This removes the provider from the gateway for all paired devices."
+              confirmLabel="Yes, remove"
               isBusy={pending === `remove:${provider.id}`}
               onKeep={() => setRemoving(null)}
               onConfirm={() => {
@@ -1608,8 +1609,8 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         if (authed && provider.auth_kind === 'oauth')
           actions.push({
             key: 'sign-in-again',
-            label: 'Sign in again',
-            icon: <RefreshIcon className="size-4" />,
+            label: 'Reconnect',
+            icon: <AccountKeyIcon className="size-4" />,
             onSelect: () => {
               if (!pending) void auth.signIn(provider);
             },
@@ -1635,7 +1636,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         if (!provider.is_managed)
           actions.push({
             key: 'remove',
-            label: 'Sign out',
+            label: 'Remove',
             icon: <TrashIcon className="size-4" />,
             tone: 'danger',
             onSelect: () => setRemoving(provider.id),
