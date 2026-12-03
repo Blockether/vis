@@ -38,7 +38,6 @@
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.tui.client :as lp]
             [com.blockether.vis.tui.app-surfaces :as app-surfaces]
-            [com.blockether.vis.tui.limits-format :as lfmt]
             [com.blockether.vis.tui.components :as components]
             [com.blockether.vis.tui.keymap :as keymap]
             [com.blockether.vis.tui.live-view :as lv]
@@ -420,42 +419,31 @@
           (str/replace " @ " "@")))
 
 (defn- limit-reset-text
-  [now-ms row]
-  (some->> (get-in row [:window :resets-at-ms])
+  [now-ms {:keys [resets-at-ms]}]
+  (some->> resets-at-ms
            (format-reset now-ms)
            compact-reset-text))
 
-(def ^:private max-grouped-limit-cells
-  "Window cells shown when they share a plan name: the whole family fits
-   because the name is printed once (5h + 7d + 30d)."
-  3)
-
-(def ^:private max-standalone-limit-cells
-  "Cells shown when each carries its own label — two is all a footer line
-   affords."
-  2)
+(defn- shared-quota-label
+  [cells]
+  (when (next cells)
+    (let [label (:group-label (first cells))]
+      (when (and label (every? #(= label (:group-label %)) cells)) label))))
 
 (defn- format-generic-limit-rows
-  "Footer text for a provider's limit rows: the shared plan name once, a
-   `<window> <usage>` cell per window, and ONE reset stamp, on the first cell
-   that has one.
-
-   A plan name and a reset stamp per cell is what made a three-window plan
-   (OpenCode Go 5h / 7d / 30d) unreadable — and pushed the segment past the
-   footer width, where it is dropped whole."
+  "Fit the gateway's compact cells and one reset stamp in the footer."
   [now-ms rows]
   (let [grouped
-        (lfmt/compact-limit-cells (take max-grouped-limit-cells rows))
+        (take 3 rows)
 
-        {:keys [prefix cells]}
-        (if (:prefix grouped)
-          grouped
-          (lfmt/compact-limit-cells (take max-standalone-limit-cells rows)))
+        cells
+        (if (shared-quota-label grouped) grouped (take 2 rows))
+
+        group-label
+        (shared-quota-label cells)
 
         resets
-        (mapv (fn [{:keys [row]}]
-                (limit-reset-text now-ms row))
-              cells)
+        (mapv #(limit-reset-text now-ms %) cells)
 
         stamp-index
         (first (keep-indexed (fn [index reset]
@@ -463,26 +451,12 @@
                              resets))
 
         texts
-        (map-indexed (fn [index {:keys [text]}]
-                       (if (= index stamp-index) (str text " " (nth resets index)) text))
+        (map-indexed (fn [index cell]
+                       (str (get cell (if group-label :grouped-text :text))
+                            (when (= index stamp-index) (str " " (nth resets index)))))
                      cells)]
 
-    (str (when prefix (str prefix " ")) (str/join " / " texts))))
-
-(defn- generic-limit-sort-key
-  "Premium interactions first, then the rolling plan windows shortest-first
-   (5h before 7d for EVERY provider, derived from the window itself), then
-   rows with signal, then pressure."
-  [row]
-  [(case (:id row)
-     :premium_interactions
-     0
-
-     :premium-interactions
-     0
-
-     1) (or (lfmt/limit-window-ms row) Long/MAX_VALUE) (if (lfmt/generic-limit-has-signal? row) 0 1)
-   (lfmt/limit-row-pressure row) (or (:label row) (name (:id row)))])
+    (str (when group-label (str group-label " ")) (str/join " / " texts))))
 
 (defn- generic-limits-footer-text
   "Footer-left text for the limits row. Returns either:
@@ -495,15 +469,8 @@
   (let [report
         (report-for-current-provider db provider)
 
-        raw-rows
-        (get-in report [:dynamic :limits])
-
         rows
-        (->> (or (seq (filter #(or (lfmt/generic-limit-has-signal? %)
-                                   (lfmt/account-plan-window-row? %))
-                              raw-rows))
-                 raw-rows)
-             (sort-by generic-limit-sort-key))]
+        (get-in report [:dynamic :footer-cells])]
 
     (if (seq rows) (format-generic-limit-rows now-ms rows) (limits-status-text db provider))))
 
@@ -575,9 +542,13 @@
         (git-footer-spans git-status)]
 
     (cond-> (into (vec (when-let [{n :count} (state/background-task-dock db now-ms)]
-                    ;; Background work: the chip opens the list, as on Companion.
-                    [{:text (str "■ " n " background (" (keymap/label-for :background-tasks) ")")
-                      :fg t/footer-fg-strong :bold? true :region :right :priority 2}]))
+                         ;; Background work: the chip opens the list, as on Companion.
+                         [{:text
+                           (str "■ " n " background (" (keymap/label-for :background-tasks) ")")
+                           :fg t/footer-fg-strong
+                           :bold? true
+                           :region :right
+                           :priority 2}]))
                   git-spans)
       ;; Response controls read reasoning → verbosity → thinking → speed, matching
       ;; Companion.
@@ -615,7 +586,10 @@
 
       codex-speed
       (conj {:text (str "speed: " (name codex-speed))
-             :fg t/footer-fg-strong :bold? true :region :left :priority 2})
+             :fg t/footer-fg-strong
+             :bold? true
+             :region :left
+             :priority 2})
 
       codex-speed
       (conj {:text (str "(" (keymap/label-for :cycle-codex-speed) ")")

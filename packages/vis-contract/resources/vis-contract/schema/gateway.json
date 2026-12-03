@@ -3819,7 +3819,7 @@
           "response_schema": "provider_limits",
           "tag": "observation",
           "summary": "Read provider limits",
-          "description": "Returns the quota and rate-limit report of one provider, read from the daemon that owns its credential. The report carries the windows that the provider publishes and when they reset.",
+          "description": "Returns the quota and rate-limit report of one provider, read from the daemon that owns its credential. The report carries quota windows, their reset times, and display values set by the gateway.",
           "section": "Providers",
           "statuses": {
             "200": {

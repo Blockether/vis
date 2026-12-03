@@ -19,6 +19,7 @@ import {
   AddProviderPicker,
   isProviderAuthed,
   ProviderNotice,
+  ProviderLimitMeters,
   ProviderRows,
   providerLimitsLine,
   providerThinkingChoices,
@@ -494,8 +495,7 @@ describe('ProviderRows', () => {
 });
 
 describe('providerLimitsLine', () => {
-  // GitHub Copilot sends `chat` and `completions` (unlimited) before the one
-  // bucket that rejects requests. The summary showed only the two unlimited ones.
+  // The gateway puts the metered quota before the unlimited quotas.
   const row = { scope: 'account', kind: 'requests', precision: 'exact', source: 'provider-api' };
   const copilot = (): RouterProvider => ({
     ...provider('github-copilot'),
@@ -503,25 +503,39 @@ describe('providerLimitsLine', () => {
     limits: {
       status: 'ok',
       dynamic: {
+        quota_mark: '20%',
         limits: [
-          { ...row, id: 'chat', label: 'Chat', is_unlimited: true },
-          { ...row, id: 'completions', label: 'Completions', is_unlimited: true },
           {
             ...row,
             id: 'premium_interactions',
             label: 'Premium interactions',
             is_unlimited: false,
-            used: 1200,
+            used: 150,
             limit: 1500,
-            remaining: 300,
+            remaining: 1350,
+            presentation: {
+              rank: 0, label: 'Premium interactions', value: '20% left',
+              summary_text: 'Premium interactions 80% used', percent_left: 20, is_exhausted: false,
+            },
           },
+          { ...row, id: 'chat', label: 'Chat', is_unlimited: true,
+            presentation: { rank: 1, label: 'Chat', value: 'unlimited',
+              summary_text: 'Chat unlimited', is_exhausted: false } },
+          { ...row, id: 'completions', label: 'Completions', is_unlimited: true },
         ],
       },
     } as ProviderLimits,
   });
 
-  it('leads with the metered window when unlimited windows come first', () => {
+  it('prints the first two gateway cells without deriving text from raw counts', () => {
     expect(providerLimitsLine(copilot())).toBe('Premium interactions 80% used · Chat unlimited');
+  });
+
+  it('uses the gateway value for the meter even when the raw counts differ', () => {
+    render(<ProviderLimitMeters provider={copilot()} now={0} />);
+    expect(screen.getByText('20% left')).toBeVisible();
+    expect(screen.getByRole('meter', { name: 'Premium interactions left' }))
+      .toHaveAttribute('aria-valuenow', '20');
   });
 
   it('marks the collapsed row with what is left of a count quota', () => {

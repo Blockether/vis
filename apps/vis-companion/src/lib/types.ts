@@ -748,7 +748,7 @@ export interface ProviderStatus {
 
 /**
  * One quota window out of the daemon's limits REPORT — the provider's own
- * payload, passed through verbatim (`used`/`limit` are absolute, not percent).
+ * payload and the optional display values set by the gateway.
  */
 export interface ProviderLimitRow {
   id?: string;
@@ -764,6 +764,15 @@ export interface ProviderLimitRow {
     resets_at_ms?: number;
   };
   note?: string;
+  presentation?: {
+    rank: number;
+    label: string;
+    value: string;
+    summary_text: string;
+    is_exhausted: boolean;
+    percent_left?: number;
+    footer?: { rank: number; text: string; group_label?: string; grouped_text?: string };
+  };
 }
 
 /** Reset allowance belongs to the authenticated ChatGPT account, not a device. */
@@ -782,7 +791,12 @@ export interface ProviderLimits {
   status?: 'ok' | 'loading' | 'error' | string;
   fetched_at_ms?: number;
   static?: Record<string, unknown>;
-  dynamic?: { limits?: ProviderLimitRow[]; note?: string; reset_credits?: ProviderResetCredits };
+  dynamic?: {
+    limits?: ProviderLimitRow[];
+    note?: string;
+    reset_credits?: ProviderResetCredits;
+    quota_mark?: string;
+  };
   error?: { message?: string };
 }
 

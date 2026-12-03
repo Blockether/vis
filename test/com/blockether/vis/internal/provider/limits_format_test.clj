@@ -128,6 +128,18 @@
                  (lf/limit-label-parts {:id :codex-7d})))
       (expect (= {:label "Premium"} (lf/limit-label-parts {:id :premium_interactions})))))
 
+(defdescribe compact-plan-summary-test
+             (it "shows both plan windows even when one has no number"
+                 (expect (= "Codex 5h · 7d 81%"
+                            (lf/dynamic-summary {:dynamic {:limits [{:id :codex-5h}
+                                                                    {:id :codex-7d
+                                                                     :remaining 81}]}}))))
+             (it "shortens the Z.ai plan name and shows it once"
+                 (expect (= "Z.ai 5h 47% · 7d 80%"
+                            (lf/dynamic-summary
+                              {:dynamic {:limits [{:id :zai-coding-plan-5h :remaining 47}
+                                                  {:id :zai-coding-plan-7d :remaining 80}]}})))))
+
 (defdescribe dynamic-summary-test
              (it "summarises the rows with signal, pressure first, joined by a middot"
                  (expect (= "Premium 3/5 (2) · Chat unlimited"

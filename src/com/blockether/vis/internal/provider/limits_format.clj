@@ -1,11 +1,8 @@
 (ns com.blockether.vis.internal.provider.limits-format
   "Channel-neutral `{:dynamic {:limits [...]}}` row formatters.
 
-   Hoisted from the TUI extension (`channel_tui/limits_fmt.clj`) so
-   every channel — TUI footer, TUI provider cards — renders the SAME
-   compact account-quota summary from a provider's normalized limits
-   report. The TUI namespace now aliases these vars; other channels
-   consume them through `vis.core`.
+   The gateway adds the presentation to each provider limits report.
+   Clients use it to display account quotas.
 
    The interesting account-level rows (`:zai-coding-plan-5h`,
    `:codex-7d`, `:premium_interactions`, ...) live under
@@ -355,3 +352,135 @@
          (str/join " · " (keep :text cells))]
 
      (when (seq body) (if prefix (str prefix " " body) body)))))
+
+(defn- percent-left
+  [{:keys [is-unlimited remaining limit used] :as row}]
+  (when-not is-unlimited
+    (when-let [left (cond (percentage-limit-row? row) (double remaining)
+                          (and (number? limit) (pos? (double limit)) (number? remaining))
+                          (* 100.0 (/ (double remaining) (double limit)))
+                          (and (= :rate (->kw (:kind row)))
+                               (number? limit)
+                               (== 100.0 (double limit))
+                               (number? used))
+                          (- 100.0 (double used)))]
+      (Math/round (max 0.0 (min 100.0 (double left)))))))
+
+(defn- quota-note
+  [row]
+  (when-let [note (some-> (:note row)
+                          str/trim
+                          not-empty)]
+    (when (<= (count note) 24) note)))
+
+(defn- quota-presentation
+  [provider-label row]
+  (let [label
+        (generic-limit-label row)
+
+        [head & tail]
+        (str/split label #"\s+")
+
+        owned?
+        (and (seq tail)
+             (some #{(str/lower-case head)} (str/split (str/lower-case provider-label) #"\s+")))
+
+        left
+        (percent-left row)
+
+        used
+        (when (and (number? (:used row)) (number? (:limit row)) (pos? (double (:limit row))))
+          (str (Math/round (* 100.0 (/ (double (:used row)) (double (:limit row))))) "% used"))
+
+        note
+        (quota-note row)
+
+        left-text
+        (when (some? left) (str left "% left"))
+
+        usage
+        (if (:is-unlimited row)
+          "unlimited"
+          (if (or (percentage-limit-row? row) (not used)) (or left-text used note) used))]
+
+    (cond-> {:label (if owned? (str/join " " tail) label)
+             :value (if (:is-unlimited row) usage (or left-text used note "not reported"))
+             :summary-text (if usage (str label " " usage) label)
+             :is-exhausted (limit-row-exhausted? row)}
+      (some? left)
+      (assoc :percent-left left))))
+
+(defn- quota-sort-key
+  [{:keys [presentation] :as row}]
+  (let [[category pressure]
+        (limit-row-pressure row)
+
+        left
+        (:percent-left presentation)
+
+        has-counts?
+        (and (number? (:remaining row)) (number? (:limit row)) (pos? (double (:limit row))))]
+
+    (cond (or (:is-unlimited row) (zero? (long category)) has-counts?) [category pressure]
+          (some? left) [category (/ (double left) 100.0)]
+          (or (generic-limit-has-signal? row) (quota-note row)) [category pressure]
+          :else [3 0.0])))
+
+(defn- footer-sort-key
+  [row]
+  [(if (#{:premium_interactions :premium-interactions} (->kw (:id row))) 0 1)
+   (or (limit-window-ms row) Long/MAX_VALUE) (if (generic-limit-has-signal? row) 0 1)
+   (limit-row-pressure row) (or (:label row) (name (:id row)))])
+
+(defn- footer-presentation
+  [rank row]
+  (let [{:keys [label prefix window]}
+        (limit-label-parts row)
+
+        suffix
+        (when-let [usage (compact-limit-usage row)]
+          (str " " usage))]
+
+    (cond-> {:rank rank :text (str label suffix)}
+      prefix
+      (assoc :group-label
+        prefix :grouped-text
+        (str window suffix)))))
+
+(defn present-report
+  "Add quota labels, values, and order to the gateway report. Keep the provider data."
+  [provider-label report]
+  (when report
+    (let [rows
+          (get-in report [:dynamic :limits])
+
+          footer
+          (or (seq (filter (fn [[_ row]]
+                             (or (generic-limit-has-signal? row) (account-plan-window-row? row)))
+                           (map-indexed vector rows)))
+              (map-indexed vector rows))
+
+          footer
+          (into {}
+                (map-indexed (fn [rank [index row]]
+                               [index (footer-presentation rank row)]))
+                (sort-by (comp footer-sort-key second) footer))
+
+          ranked
+          (->> rows
+               (map-indexed (fn [index row]
+                              (assoc row
+                                :presentation (cond-> (quota-presentation provider-label row)
+                                                (contains? footer index)
+                                                (assoc :footer (get footer index))))))
+               (sort-by quota-sort-key)
+               (mapv (fn [rank row]
+                       (assoc-in row [:presentation :rank] rank))
+                     (range)))
+
+          percents
+          (keep #(get-in % [:presentation :percent-left]) ranked)]
+
+      (cond-> (assoc-in report [:dynamic :limits] ranked)
+        (seq percents)
+        (assoc-in [:dynamic :quota-mark] (str (apply min percents) "%"))))))

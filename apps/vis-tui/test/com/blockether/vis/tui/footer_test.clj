@@ -114,15 +114,14 @@
           1000000000000
 
           report
-          {:dynamic {:limits [{:id :codex-5h
-                               :label "Codex 5h quota (%)"
-                               :remaining 76.0
-                               :window {:resets-at-ms (+ now-ms (* 115 60 1000))}}
-                              {:id :codex-7d
-                               :label "Codex 7d quota (%)"
-                               :remaining 85.0
-                               :window {:resets-at-ms (+ now-ms
-                                                         (* (+ (* 3 24) 18) 60 60 1000))}}]}}]
+          {:dynamic {:footer-cells [{:text "Codex 5h 76%"
+                                     :group-label "Codex"
+                                     :grouped-text "5h 76%"
+                                     :resets-at-ms (+ now-ms (* 115 60 1000))}
+                                    {:text "Codex 7d 85%"
+                                     :group-label "Codex"
+                                     :grouped-text "7d 85%"
+                                     :resets-at-ms (+ now-ms (* (+ (* 3 24) 18) 60 60 1000))}]}}]
 
       (with-redefs-fn {#'footer/chosen-model-info (fn []
                                                     {:name "gpt-5.5" :provider :openai-codex})}
@@ -142,117 +141,99 @@
             ;; the absolute half keeps its "EEE h:mm a" shape
             (expect (re-find #"⟳1h55m@[A-Z][a-z]{2} [0-9]{1,2}:[0-9]{2} [AP]M" text))
             (expect (not (re-find #"[0-9]:[0-5][0-9][ap]" text))))))))
-  (it
-    "keeps a visible Codex 5h window even when the provider omits its data"
-    (let [build-limits-segments
-          @#'footer/build-limits-segments
+  (it "keeps a visible Codex 5h window even when the provider omits its data"
+      (let [build-limits-segments
+            @#'footer/build-limits-segments
 
-          now-ms
-          1000000000000
+            now-ms
+            1000000000000
 
-          ;; Codex omitted the 5h window: a placeholder row with no usage
-          ;; signal (no :remaining / :resets-at-ms). It must still render
-          ;; beside the data-bearing 7d row, not be filtered away.
-          report
-          {:dynamic {:limits [{:id :codex-5h
-                               :label "Codex 5h quota (%)"
-                               :precision :unknown
-                               :window {:kind :rolling :unit :hour :size 5}}
-                              {:id :codex-7d
-                               :label "Codex 7d quota (%)"
-                               :remaining 81.0
-                               :limit 100.0
-                               :window {:resets-at-ms (+ now-ms
-                                                         (* (+ (* 3 24) 18) 60 60 1000))}}]}}]
+            ;; Codex omitted the 5h window: a placeholder row with no usage
+            ;; signal (no :remaining / :resets-at-ms). It must still render
+            ;; beside the data-bearing 7d row, not be filtered away.
+            report
+            {:dynamic {:footer-cells [{:text "Codex 5h" :group-label "Codex" :grouped-text "5h"}
+                                      {:text "Codex 7d 81%"
+                                       :group-label "Codex"
+                                       :grouped-text "7d 81%"
+                                       :resets-at-ms (+ now-ms (* (+ (* 3 24) 18) 60 60 1000))}]}}]
 
-      (with-redefs-fn {#'footer/chosen-model-info (fn []
-                                                    {:name "gpt-5.5" :provider :openai-codex})}
-        (fn []
-          (let [text (->> (build-limits-segments {:messages []
-                                                  :settings {}
-                                                  :provider-limits {:provider-id :openai-codex
-                                                                    :report report}}
-                                                 now-ms)
-                          first
-                          :text)]
-            (expect (re-find #"Codex 5h / 7d 81%" text)))))))
+        (with-redefs-fn {#'footer/chosen-model-info (fn []
+                                                      {:name "gpt-5.5" :provider :openai-codex})}
+          (fn []
+            (let [text (->> (build-limits-segments {:messages []
+                                                    :settings {}
+                                                    :provider-limits {:provider-id :openai-codex
+                                                                      :report report}}
+                                                   now-ms)
+                            first
+                            :text)]
+              (expect (re-find #"Codex 5h / 7d 81%" text)))))))
   ;; Regression, reported by a user against Claude: the footer sorted limit rows
   ;; by pressure alone, so a nearly-spent 7d window jumped in front of a fresh 5h
   ;; one and the line read "Claude 7d 12% … / 5h 90%". The short window leads.
-  (it
-    "keeps the Claude 5h window first even when the 7d window is tighter"
-    (let [build-limits-segments
-          @#'footer/build-limits-segments
+  (it "keeps the Claude 5h window first even when the 7d window is tighter"
+      (let [build-limits-segments
+            @#'footer/build-limits-segments
 
-          now-ms
-          1000000000000
+            now-ms
+            1000000000000
 
-          report
-          {:provider-id :anthropic-coding-plan
-           :dynamic {:limits [{:id :claude-7d
-                               :label "Claude 7d"
-                               :kind :rate
-                               :limit 100.0
-                               :remaining 12.0
-                               :window {:resets-at-ms (+ now-ms (* 6 24 60 60 1000))}}
-                              {:id :claude-5h
-                               :label "Claude 5h"
-                               :kind :rate
-                               :limit 100.0
-                               :remaining 90.0
-                               :window {:resets-at-ms (+ now-ms (* 5 60 60 1000))}}]}}]
+            report
+            {:provider-id :anthropic-coding-plan
+             :dynamic {:footer-cells [{:text "Claude 5h 90%"
+                                       :group-label "Claude"
+                                       :grouped-text "5h 90%"
+                                       :resets-at-ms (+ now-ms (* 5 60 60 1000))}
+                                      {:text "Claude 7d 12%"
+                                       :group-label "Claude"
+                                       :grouped-text "7d 12%"
+                                       :resets-at-ms (+ now-ms (* 6 24 60 60 1000))}]}}]
 
-      (with-redefs-fn {#'footer/chosen-model-info (fn []
-                                                    {:name "claude-opus-4-6"
-                                                     :provider :anthropic-coding-plan})}
-        (fn []
-          (let [text (->> (build-limits-segments
-                            {:messages []
-                             :settings {}
-                             :provider-limits {:provider-id :anthropic-coding-plan :report report}}
-                            now-ms)
-                          first
-                          :text)]
-            (expect (re-find #"Claude 5h 90% .* / 7d 12%" text)))))))
-  (it
-    "shows GitHub Copilot premium interaction utilization in the limits row"
-    (let [build-limits-segments
-          @#'footer/build-limits-segments
+        (with-redefs-fn {#'footer/chosen-model-info (fn []
+                                                      {:name "claude-opus-4-6"
+                                                       :provider :anthropic-coding-plan})}
+          (fn []
+            (let [text (->> (build-limits-segments {:messages []
+                                                    :settings {}
+                                                    :provider-limits {:provider-id
+                                                                      :anthropic-coding-plan
+                                                                      :report report}}
+                                                   now-ms)
+                            first
+                            :text)]
+              (expect (re-find #"Claude 5h 90% .* / 7d 12%" text)))))))
+  (it "shows GitHub Copilot premium interaction utilization in the limits row"
+      (let [build-limits-segments
+            @#'footer/build-limits-segments
 
-          now-ms
-          1000000000000
+            now-ms
+            1000000000000
 
-          report
-          {:provider-id :github-copilot
-           :dynamic
-           {:limits
-            [{:id :chat :label "Chat" :used 0.0 :limit 0.0 :remaining 0.0 :is-unlimited false}
-             {:id :completions
-              :label "Completions"
-              :used 0.0
-              :limit 0.0
-              :remaining 0.0
-              :is-unlimited false}
-             {:id :premium_interactions
-              :label "Premium interactions"
-              :used 60.0
-              :limit 300.0
-              :remaining 240.0
-              :is-unlimited false
-              :window {:resets-at-ms (+ now-ms (* 2 24 60 60 1000))}}]}}]
+            report
+            {:provider-id :github-copilot
+             :dynamic {:footer-cells [{:text "Premium 60/300 (240)"
+                                       :resets-at-ms (+ now-ms (* 2 24 60 60 1000))}]}}]
 
-      (with-redefs-fn {#'footer/chosen-model-info (fn []
-                                                    {:name "claude-opus-4-6"
-                                                     :provider :github-copilot})}
-        (fn []
-          (let [text (->> (build-limits-segments {:messages []
-                                                  :settings {}
-                                                  :provider-limits {:provider-id :github-copilot
-                                                                    :report report}}
-                                                 now-ms)
-                          first
-                          :text)]
-            (expect (re-find #"Premium 60/300 \(240\) ⟳2d0h" text)))))))
+        (with-redefs-fn {#'footer/chosen-model-info (fn []
+                                                      {:name "claude-opus-4-6"
+                                                       :provider :github-copilot})}
+          (fn []
+            (let [text (->> (build-limits-segments {:messages []
+                                                    :settings {}
+                                                    :provider-limits {:provider-id :github-copilot
+                                                                      :report report}}
+                                                   now-ms)
+                            first
+                            :text)]
+              (expect (re-find #"Premium 60/300 \(240\) ⟳2d0h" text)))))))
+  (it "groups two compatible quota cells when the third cannot join the group"
+      (expect (= "Codex 5h / 7d"
+                 (#'footer/format-generic-limit-rows
+                  0
+                  [{:text "Codex 5h" :group-label "Codex" :grouped-text "5h"}
+                   {:text "Codex 7d" :group-label "Codex" :grouped-text "7d"}
+                   {:text "Premium 0"}]))))
   (it "renders the gateway :git fact even when the top-level root was lost"
       ;; A stale tab snapshot can null the denormalized `:workspace/root`, but the
       ;; git fact still rides on the session's `:workspace` record — the footer

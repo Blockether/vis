@@ -9,15 +9,7 @@ import type {
   RouterProvider,
 } from '../lib/types';
 import { ProviderLimitReset } from './ProviderLimitReset';
-import {
-  humanMs,
-  percentLeft,
-  limitRowRank,
-  limitRowText,
-  providerQuotaMark,
-  limitLabel,
-  limitValue,
-} from './provider-limits';
+import { humanMs, providerQuotaMark } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
@@ -164,22 +156,16 @@ export function providerStatusLine(provider: RouterProvider): string {
   return parts.length ? parts.join(' · ') : 'Signed in';
 }
 
-/**
- * The daemon's limits REPORT condensed to one line — `Claude 5h 16% · Claude
- * 7d 66%`. The report is the raw provider payload (`dynamic.limits`), so a
- * provider that reports nothing yields null rather than an empty shell.
- *
- * Windows that actually carry a number are shown FIRST, unlimited windows next
- * and unreported windows last: GitHub Copilot sends two unlimited windows ahead
- * of its premium request quota, and the summary must not spend itself on them.
- */
+/** The first two quota cells in gateway order. */
 export function providerLimitsLine(provider: RouterProvider): string | null {
   const report = provider.limits;
   if (report?.error?.message) return report.error.message;
   const rows = report?.dynamic?.limits;
   if (!rows?.length) return null;
-  const ranked = [...rows].sort((a, b) => limitRowRank(a) - limitRowRank(b));
-  const text = ranked.slice(0, 2).map(limitRowText).filter(Boolean).join(' · ');
+  const text = rows.slice(0, 2)
+    .map((row) => row.presentation?.summary_text ?? row.label)
+    .filter(Boolean)
+    .join(' · ');
   return text || null;
 }
 
@@ -204,17 +190,16 @@ export function ProviderLimitMeters({
   now: number;
   className?: string;
 }) {
-  const rows = [...(provider.limits?.dynamic?.limits ?? [])].sort(
-    (a, b) => limitRowRank(a) - limitRowRank(b),
-  );
+  const rows = provider.limits?.dynamic?.limits ?? [];
+  // An older gateway can still name the window. Do not infer a meter from its raw quota.
   const shown = rows
-    .map((row) => ({ row, label: limitLabel(row, provider.label) }))
-    .filter((item): item is { row: ProviderLimitRow; label: string } => item.label !== null);
+    .map((row) => ({ row, label: row.presentation?.label ?? row.label }))
+    .filter((item): item is { row: ProviderLimitRow; label: string } => !!item.label);
   if (!shown.length) return null;
   return (
     <ul aria-label={`${provider.label} limits`} className={`space-y-2.5 ${className}`}>
       {shown.map(({ row, label }, index) => {
-        const left = percentLeft(row);
+        const left = row.presentation?.percent_left;
         const resetAt = row.window?.resets_at_ms;
         const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
         return (
@@ -224,11 +209,11 @@ export function ProviderLimitMeters({
                 {label}
               </Text>
               <Text variant="meta" className="shrink-0 tabular-nums">
-                {limitValue(row)}
+                {row.presentation?.value}
                 {reset && ` · resets in ${reset}`}
               </Text>
             </span>
-            {left !== null && (
+            {left !== undefined && (
               <span
                 role="meter"
                 aria-label={`${label} left`}
@@ -239,7 +224,7 @@ export function ProviderLimitMeters({
               >
                 <span
                   className={`block h-full ${meterFill(left)}`}
-                  style={{ width: `${Math.max(0, Math.min(100, left))}%` }}
+                  style={{ width: `${left}%` }}
                 />
               </span>
             )}
@@ -1559,7 +1544,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         const isOpen = authed && expanded.has(provider.id);
         const panelId = `provider-limits-${provider.id}`;
         const hasLimits = (provider.limits?.dynamic?.limits ?? []).some(
-          (row) => limitLabel(row, provider.label) !== null,
+          (row) => !!(row.presentation?.label ?? row.label),
         );
 
         if (removing === provider.id && !provider.is_managed)

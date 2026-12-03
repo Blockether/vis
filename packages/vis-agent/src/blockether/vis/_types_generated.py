@@ -2402,6 +2402,27 @@ class ProviderWindow(TypedDict):
     resets_at_ms: NotRequired[int]
 
 
+class ProviderLimitFooterCell(TypedDict):
+    """A cell for the compact footer. Display cells in rank order."""
+
+    rank: int
+    text: str
+    group_label: NotRequired[str]
+    grouped_text: NotRequired[str]
+
+
+class ProviderLimitPresentation(TypedDict):
+    """Quota display values set by the gateway. Display rows in rank order."""
+
+    rank: int
+    label: str
+    value: str
+    summary_text: str
+    is_exhausted: bool
+    percent_left: NotRequired[int]
+    footer: NotRequired[ProviderLimitFooterCell]
+
+
 class ProviderLimitRow(TypedDict):
     id: CommonNonBlankString
     label: CommonNonBlankString
@@ -2416,6 +2437,7 @@ class ProviderLimitRow(TypedDict):
     is_unlimited: bool
     note: NotRequired[str]
     window: NotRequired[ProviderWindow]
+    presentation: NotRequired[ProviderLimitPresentation]
 
 
 class ProviderResetCredits(TypedDict):
@@ -2431,6 +2453,7 @@ class ProviderResetCredits(TypedDict):
 
 class ProviderReportDynamic(TypedDict):
     limits: list[ProviderLimitRow]
+    quota_mark: NotRequired[str]
     reset_credits: NotRequired[ProviderResetCredits]
     note: NotRequired[str]
 

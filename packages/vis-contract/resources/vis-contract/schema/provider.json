@@ -38,6 +38,37 @@
         "kind"
       ]
     },
+    "limit_footer_cell": {
+      "type": "object",
+      "description": "A cell for the compact footer. Display cells in rank order.",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {"type": "integer", "minimum": 0},
+        "text": {"type": "string"},
+        "group_label": {"type": "string"},
+        "grouped_text": {"type": "string"}
+      },
+      "required": ["rank", "text"],
+      "dependentRequired": {
+        "group_label": ["grouped_text"],
+        "grouped_text": ["group_label"]
+      }
+    },
+    "limit_presentation": {
+      "type": "object",
+      "description": "Quota display values set by the gateway. Display rows in rank order.",
+      "additionalProperties": false,
+      "properties": {
+        "rank": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "value": {"type": "string"},
+        "summary_text": {"type": "string"},
+        "is_exhausted": {"type": "boolean"},
+        "percent_left": {"type": "integer", "minimum": 0, "maximum": 100},
+        "footer": {"$ref": "#/$defs/limit_footer_cell"}
+      },
+      "required": ["rank", "label", "value", "summary_text", "is_exhausted"]
+    },
     "limit_row": {
       "type": "object",
       "additionalProperties": true,
@@ -102,6 +133,9 @@
         },
         "window": {
           "$ref": "#/$defs/window"
+        },
+        "presentation": {
+          "$ref": "#/$defs/limit_presentation"
         }
       },
       "required": [
@@ -203,6 +237,10 @@
               "items": {
                 "$ref": "#/$defs/limit_row"
               }
+            },
+            "quota_mark": {
+              "type": "string",
+              "description": "The lowest known quota percent left, formatted for display."
             },
             "reset_credits": {
               "$ref": "#/$defs/reset_credits"

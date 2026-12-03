@@ -11,6 +11,7 @@
             [com.blockether.vis.internal.provider.auth :as provider-auth]
             [com.blockether.vis.internal.provider.catalog :as catalog]
             [com.blockether.vis.internal.provider.limits :as provider-limits]
+            [com.blockether.vis.internal.provider.limits-format :as limits-format]
             [com.blockether.vis.internal.provider.service :as providers]))
 
 (defn- normalized-models
@@ -137,7 +138,9 @@
     (vec (mapcat (fn [provider limits status]
                    (let [opts {:is-available (true? (:is-authenticated @status))
                                :primary primary
-                               :limits @limits}]
+                               :limits (limits-format/present-report (config/display-label
+                                                                       (:id provider))
+                                                                     @limits)}]
                      (mapv #(model-object provider % opts) (normalized-models provider))))
                  fleet
                  limits
@@ -173,7 +176,9 @@
   [request]
   (let [provider-id (some-> (get-in request [:path-params :provider-id])
                             keyword)]
-    (http/json-response {:report (provider-limits/provider-limits provider-id)})))
+    (http/json-response {:report (limits-format/present-report (config/display-label provider-id)
+                                                               (provider-limits/provider-limits
+                                                                 provider-id))})))
 
 (defn- provider-consume-reset-credit-handler
   "POST /v1/providers/:provider-id/reset-credits/consume.
@@ -397,9 +402,10 @@
      :status (cond shared {:is-authenticated false :auth-state :unverified :detail shared}
                    probe? (providers/provider-status provider)
                    :else (providers/provider-status-cached provider))
-     :limits (if probe?
-               (providers/provider-limits-safe provider)
-               (provider-limits/limits-without-fetching id))}))
+     :limits (limits-format/present-report (config/display-label id)
+                                           (if probe?
+                                             (providers/provider-limits-safe provider)
+                                             (provider-limits/limits-without-fetching id)))}))
 
 (defn- router-selection-json
   "Both router tags as one payload, `null` where a role is untagged. Answered by

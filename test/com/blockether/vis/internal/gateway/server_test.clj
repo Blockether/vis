@@ -3646,6 +3646,59 @@
           (expect (= 0 (get body "hidden_count"))))))))
 
 (defdescribe
+  provider-limits-presentation-test
+  (it
+    "reports quota display values and both orders without treating an unreported window as empty"
+    (let [row
+          {:scope :account :kind :rate :precision :exact :source :provider-api :is-unlimited false}
+
+          report
+          {:provider-id :openai-codex
+           :status :ok
+           :fetched-at-ms 1
+           :static {}
+           :dynamic {:limits [(assoc row
+                                :id :chat
+                                :label "Chat"
+                                :is-unlimited true)
+                              (assoc row
+                                :id :codex-5h
+                                :label "Codex 5h quota (%)"
+                                :precision :unknown)
+                              (assoc row
+                                :id :codex-7d
+                                :label "Codex 7d quota (%)"
+                                :limit 100
+                                :remaining 0)
+                              (assoc row
+                                :id :count
+                                :label "Requests"
+                                :kind :requests
+                                :limit 20
+                                :remaining 5)]}}]
+
+      (with-redefs [provider-limits/provider-limits (constantly report)]
+        (let [response (#'providers-api/provider-limits-handler
+                        {:path-params {:provider-id "openai-codex"}})
+              report (get (wire/parse-json (:body response)) "report")
+              rows (get-in report ["dynamic" "limits"])
+              display (mapv #(get % "presentation") rows)]
+
+          (expect (= 200 (:status response)))
+          (expect (provider-contract/report-valid? report))
+          (expect (= "0%" (get-in report ["dynamic" "quota_mark"])))
+          (expect (= ["codex-7d" "count" "chat" "codex-5h"] (mapv #(get % "id") rows)))
+          (expect (= [0 1 2 3] (mapv #(get % "rank") display)))
+          (expect (= [0 25 nil nil] (mapv #(get % "percent_left") display)))
+          (expect (= [true false false false] (mapv #(get % "is_exhausted") display)))
+          (expect (= ["0% left" "25% left" "unlimited" "not reported"]
+                     (mapv #(get % "value") display)))
+          (expect (= "Codex 7d 0% left" (get-in display [0 "summary_text"])))
+          (expect (= {"rank" 0 "text" "Codex 5h" "group_label" "Codex" "grouped_text" "5h"}
+                     (get-in display [3 "footer"])))
+          (expect (= 1 (get-in display [0 "footer" "rank"]))))))))
+
+(defdescribe
   models-handler-lists-the-catalog-with-price-and-limits
   (it
     "GET /v1/models lists each picker model with the rates of the cost estimate and its provider limits"
@@ -3914,7 +3967,10 @@
        (constantly {:is-authenticated true :auth-state :verified :source :auth-file})
        #'providers/provider-limits-safe
        (constantly
-         {:provider-id :anthropic-coding-plan :status :ok :static {} :dynamic {:limits []}})}
+         {:provider-id :anthropic-coding-plan :status :ok :fetched-at-ms 1 :static {}
+          :dynamic {:limits [{:id :claude-5h :label "Claude 5h quota (%)" :scope :account
+                             :kind :rate :precision :exact :source :provider-api
+                             :limit 100 :remaining 45 :is-unlimited false}]}})}
       (fn []
         (let [resp
               (#'providers-api/router-handler {})
@@ -3947,7 +4003,11 @@
           (expect (= "auth-file" (get-in p0 ["status" "source"])))
           (expect (every? string? (keys (get p0 "status"))))
           ;; limits ride embedded, string-keyed too
-          (expect (= "ok" (get-in p0 ["limits" "status"]))))))))
+          (expect (= "ok" (get-in p0 ["limits" "status"])))
+          (expect (provider-contract/report-valid? (get p0 "limits")))
+          (expect (= "45%" (get-in p0 ["limits" "dynamic" "quota_mark"])))
+          (expect (= "Claude 5h 45% left"
+                     (get-in p0 ["limits" "dynamic" "limits" 0 "presentation" "summary_text"]))))))))
 
 (defdescribe
   router-handler-preserves-model-wire-capabilities

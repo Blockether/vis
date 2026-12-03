@@ -1166,13 +1166,28 @@ export const STORY_PROVIDERS: RouterProvider[] = [
 ];
 
 const HOUR = 3_600_000;
-const pct = (id: string, label: string, remaining: number, resetsInMs: number) => ({
+const pct = (
+  id: string,
+  label: string,
+  remaining: number,
+  resetsInMs: number,
+  rank: number,
+  meterLabel = label,
+) => ({
   id,
   label,
   used: 100 - remaining,
   limit: 100,
   remaining,
   window: { kind: 'rolling', resets_at_ms: Date.now() + resetsInMs },
+  presentation: {
+    rank,
+    label: meterLabel,
+    value: `${remaining}% left`,
+    summary_text: `${label} ${remaining}% left`,
+    percent_left: remaining,
+    is_exhausted: false,
+  },
 });
 
 /**
@@ -1195,9 +1210,10 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     limits: {
       status: 'ok',
       dynamic: {
+        quota_mark: '48%',
         limits: [
-          pct('claude-5h', 'Claude 5h', 72, 2.2 * HOUR),
-          pct('claude-7d', 'Claude 7d', 48, 76 * HOUR),
+          pct('claude-7d', 'Claude 7d', 48, 76 * HOUR, 0),
+          pct('claude-5h', 'Claude 5h', 72, 2.2 * HOUR, 1),
         ],
       },
     },
@@ -1216,9 +1232,10 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     limits: {
       status: 'ok',
       dynamic: {
+        quota_mark: '14%',
         limits: [
-          pct('codex-5h', 'Codex 5h quota (%)', 14, 1.9 * HOUR),
-          pct('codex-7d', 'Codex 7d quota (%)', 46, 96 * HOUR),
+          pct('codex-5h', 'Codex 5h', 14, 1.9 * HOUR, 0, '5h'),
+          pct('codex-7d', 'Codex 7d', 46, 96 * HOUR, 1, '7d'),
         ],
       },
     },
@@ -1262,7 +1279,18 @@ export const STORY_FLEET_PROVIDERS: RouterProvider[] = [
     status: { is_authenticated: true, auth_state: 'verified', source: 'env-var' },
     limits: {
       status: 'ok',
-      dynamic: { limits: [{ id: 'credits', label: 'Credits', is_unlimited: true }] },
+      dynamic: {
+        limits: [{
+          id: 'credits', label: 'Credits', is_unlimited: true,
+          presentation: {
+            rank: 0,
+            label: 'Credits',
+            value: 'unlimited',
+            summary_text: 'Credits unlimited',
+            is_exhausted: false,
+          },
+        }],
+      },
     },
   },
   {

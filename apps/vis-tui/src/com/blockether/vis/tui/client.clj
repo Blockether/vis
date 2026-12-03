@@ -1800,6 +1800,19 @@
         {:outcome outcome}
         (throw (ex-info "Could not confirm the reset. Retry the same attempt." {}))))))
 
+(defn- provider-footer-cells<-wire
+  [limits]
+  (->> limits
+       (keep (fn [row]
+               (when-let [cell (get-in row ["presentation" "footer"])]
+                 {:rank (get cell "rank")
+                  :text (get cell "text")
+                  :group-label (get cell "group_label")
+                  :grouped-text (get cell "grouped_text")
+                  :resets-at-ms (get-in row ["window" "resets_at_ms"])})))
+       (sort-by :rank)
+       vec))
+
 (defn- provider-limits<-wire
   "Restore the gateway provider-limits report to the engine/TUI shape using the
   explicit provider-limits schema only. Do not generic-walk gateway data here:
@@ -1828,7 +1841,8 @@
 
                          (some? (get static "tpm"))
                          (assoc :tpm (get static "tpm")))
-               :dynamic (cond-> {:limits (mapv provider-limit-row<-wire (or limits []))}
+               :dynamic (cond-> {:limits (mapv provider-limit-row<-wire (or limits []))
+                                 :footer-cells (provider-footer-cells<-wire limits)}
                           (some? (get dynamic "reset_credits"))
                           (assoc :reset-credits
                             (provider-reset-credits<-wire (get dynamic "reset_credits")))

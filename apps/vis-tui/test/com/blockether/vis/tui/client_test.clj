@@ -372,6 +372,21 @@
                                    (.delete ^java.io.File f)))))))
 
 (defdescribe
+  provider-quota-wire-test
+  (it "reads each footer cell in gateway rank order with its own reset time"
+      (let [decode
+            @#'client/provider-limits<-wire
+
+            report
+            (decode {"dynamic" {"limits" [{"presentation" {"footer" {"rank" 1 "text" "7d 0%"}}
+                                           "window" {"resets_at_ms" 72}}
+                                          {"presentation" {"footer" {"rank" 0 "text" "5h"}}}
+                                          {"label" "Not in the footer"}]}})]
+
+        (expect (= [["5h" nil] ["7d 0%" 72]]
+                   (mapv (juxt :text :resets-at-ms) (get-in report [:dynamic :footer-cells])))))))
+
+(defdescribe
   provider-requests-carry-the-open-session
   ;; #410: the gateway resolves a provider that several projects register through this session.
   (it
