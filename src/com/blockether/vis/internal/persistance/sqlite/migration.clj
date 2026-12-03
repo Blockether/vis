@@ -40,7 +40,11 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
             [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
-            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy])
+            [com.blockether.vis.internal.persistance.core :as persistence]
+            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy]
+            [com.blockether.vis.internal.util :as util]
+            [next.jdbc :as jdbc]
+            [next.jdbc.result-set :as rs])
   (:import [javax.sql DataSource]
            [java.io File]
            [java.nio.charset StandardCharsets]
@@ -934,6 +938,47 @@
              (.setString st 2 old)
              (.executeUpdate st))
            (catch Throwable _ nil)))))
+
+(defn- legacy-council-workspace-id
+  [owner-id root]
+  (binding [*print-length* nil *print-level* nil *print-readably* true *print-dup* false]
+    ;; Hash the exact bytes that the old store used. Do not write this form to the store.
+    (str "workspace:" (util/sha256-hex #_{:clj-kondo/ignore [:discouraged-var]}
+                                      (pr-str [owner-id root])))))
+
+(defn- rewrite-council-workspace!
+  [conn old-id new-id]
+  ;; Both tables use the group in their read filters. Keep the entry and ping IDs.
+  (jdbc/execute! conn [(str "UPDATE council_ping SET group_id = ? WHERE group_id = ? AND entry_id IN "
+                            "(SELECT id FROM council_entry WHERE group_id = ?)") new-id old-id old-id])
+  (jdbc/execute! conn ["UPDATE council_entry SET group_id = ? WHERE group_id = ?" new-id old-id]))
+
+(def ^:private unqualified-rows {:builder-fn rs/as-unqualified-lower-maps})
+
+(defn- council-owners [conn]
+  (mapv :id (jdbc/execute! conn ["SELECT id FROM owner"] unqualified-rows)))
+
+(defn recover-council-workspace!
+  "Link the old group when a workspace root that was not in the store opens."
+  [conn root]
+  (doseq [owner (council-owners conn)
+          :let [old-id (legacy-council-workspace-id owner root)]
+          :when (jdbc/execute-one! conn ["SELECT 1 FROM council_entry WHERE group_id = ? LIMIT 1" old-id])]
+    (rewrite-council-workspace! conn old-id (persistence/council-workspace-id owner root))))
+
+(defn migrate-council-workspaces!
+  "Move all known workspace groups to JSON-based IDs in the caller's transaction."
+  [conn]
+  (let [groups (into #{} (map :group_id)
+                     (jdbc/execute! conn [(str "SELECT DISTINCT group_id FROM council_entry "
+                                               "WHERE group_id GLOB 'workspace:*'")] unqualified-rows))]
+    (when (seq groups)
+      (let [owners (council-owners conn)]
+        (doseq [{:keys [root]} (jdbc/execute! conn ["SELECT DISTINCT root FROM workspace"] unqualified-rows)
+                owner owners
+                :let [old-id (legacy-council-workspace-id owner root)]
+                :when (contains? groups old-id)]
+          (rewrite-council-workspace! conn old-id (persistence/council-workspace-id owner root)))))))
 
 (defn shared-store?
   "Refuse a shared store that still uses the retired formats. A new database in a claimed

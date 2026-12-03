@@ -985,6 +985,12 @@
                    ["UPDATE session_attachment SET kind = ? WHERE id = ?"
                     (attachments/stored-kind media_type) id])))
 
+(declare sqlite-write-tx!)
+
+(defn- store-council-workspaces! [ds]
+  (sqlite-write-tx! {:datasource ds}
+                    #(migration/migrate-council-workspaces! (:conn %))))
+
 (def ^:private store-rewrites
   "One-time data rewrites of older stores, in order. `PRAGMA user_version` counts the
    rewrites that a store has already done. Append new rewrites; never reorder them."
@@ -992,7 +998,7 @@
    drop-council-machine-table! store-agent-teams! store-team-clocks! queue-attachment-compaction!
    move-attachment-bytes-last! requeue-unpacked-attachments! store-attachment-lengths!
    drop-activity-search-text! store-request-roots-once! drop-code-form-sources!
-   queue-unmeasured-recordings! store-upload-kinds!])
+   queue-unmeasured-recordings! store-upload-kinds! store-council-workspaces!])
 
 (defn- rewrites-done
   "The count of the store rewrites that this store has already done."
@@ -1024,6 +1030,9 @@
    ;; so the open stores them again itself: no reader gets a clock that counts the queue.
    (when (<= (rewrites-done ds) (.indexOf ^java.util.List store-rewrites store-team-clocks!))
      (store-team-clocks! ds))
+   ;; Council readers must see the new group IDs before the janitor runs.
+   (when (<= (rewrites-done ds) (.indexOf ^java.util.List store-rewrites store-council-workspaces!))
+     (store-council-workspaces! ds))
    ;; Projects show their name, never their path: rename the path-named ones once.
    (jdbc/execute! ds [project-folder-name-sql])))
 
@@ -1820,6 +1829,7 @@
                                                     "SELECT 1 FROM pragma_table_info('workspace')"
                                                     " WHERE name = 'repo_root'")]))
                                 (assoc :repo_root root))]})
+          (migration/recover-council-workspace! (:conn tx-info) root)
           (row->workspace (query-one! tx-info
                                       {:select [:*] :from :workspace :where [:= :id ws-id]})))))))
 

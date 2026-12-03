@@ -22,6 +22,7 @@
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.storage :as attachment-storage]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [honey.sql :as sql]
             [lazytest.core :refer [defdescribe it expect]]
@@ -7119,3 +7120,30 @@
           (expect (= 300 (:last-request-tokens (usage fork t4))))
           (tokens! t4 700)
           (expect (= {:last-request-tokens 700 :last-request-turn-id t4} (usage fork "none")))))))
+
+(defdescribe council-workspace-id-migration-test
+  (it "keeps Council entries and pings when a stored or returning workspace gets its JSON group"
+      (let [store (h/store)
+            known "/tmp/workspace with spaces/known"
+            returning "/tmp/workspace with spaces/returning"
+            legacy (fn [root] (str "workspace:" (util/sha256-hex (pr-str ["local" root]))))
+            add-workspace! (fn [root]
+                             (persistance/db-workspace-insert! store {:root root :repo-id "repo"}))]
+        (add-workspace! known)
+        (doseq [[entry root] [[1 known] [2 returning]]]
+          (let [old-id (legacy root)]
+            (raw-query store {:insert-into :council_entry
+                              :values [{:id entry :group_id old-id :author_sid "sender"
+                                        :activation_id "run" :title "Task" :content "Check"
+                                        :created_at 1 :idempotency_key (str entry) :fingerprint "old"}]})
+            (raw-query store {:insert-into :council_ping
+                              :values [{:entry_id entry :group_id old-id :recipient_sid "recipient"
+                                        :activation_id "run"}]})))
+        (let [entries #(raw-query store {:select [:group_id] :from :council_entry :order-by [:id]})
+              pings #(raw-query store {:select [:group_id] :from :council_ping :order-by [:entry_id]})
+              current #(persistance/council-workspace-id "local" %)]
+          ((private-core-fn "store-council-workspaces!") (:datasource store))
+          (expect (= [{:group_id (current known)} {:group_id (legacy returning)}] (entries) (pings)))
+          (add-workspace! returning)
+          ((private-core-fn "store-council-workspaces!") (:datasource store))
+          (expect (= [{:group_id (current known)} {:group_id (current returning)}] (entries) (pings)))))))

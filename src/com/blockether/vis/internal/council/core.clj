@@ -95,8 +95,7 @@
           (or (some-> (ps/db-get-project-by-root db owner-id origin)
                       :id
                       str)
-              (str "workspace:"
-                   (util/sha256-hex (util/canonical-json [(or owner-id "local") origin]))))))))
+              (ps/council-workspace-id owner-id origin))))))
 
 (defn default-group
   "The persisted project or repository group."

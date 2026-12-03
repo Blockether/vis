@@ -12,7 +12,13 @@
    Frontends still call `db-error->user-message` here; the backend owns the
    actual translation. Same for the store-staleness check the process-wide
    shared connection uses."
-  (:require [clojure.walk :as walk]))
+  (:require [clojure.walk :as walk]
+            [com.blockether.vis.internal.util :as util]))
+
+(defn council-workspace-id
+  "Stable Council group for an owner and workspace without a project or a group."
+  [owner-id root]
+  (str "workspace:" (util/sha256-hex (util/canonical-json [(or owner-id "local") root]))))
 
 ;; Full-text search query DSL
 
