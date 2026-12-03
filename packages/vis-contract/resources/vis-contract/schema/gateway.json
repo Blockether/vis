@@ -6291,12 +6291,11 @@
             },
             "202": {
               "description": "The turn has not settled and the client has pending calls. Reading does not consume them.",
-              "schema": "client_calls",
-              "when_query": "owner_wait_ms"
+              "schema": "client_calls"
             },
             "204": {
               "description": "The wait ended without a settled turn or pending calls.",
-              "when_query": "owner_wait_ms"
+              "schema": "owner_turn_wait_timeout"
             },
             "400": {
               "schema": "error_response",
@@ -12386,6 +12385,10 @@
           "$ref": "#/$defs/hook_env"
         }
       ]
+    },
+    "owner_turn_wait_timeout": {
+      "type": "null",
+      "description": "A 204 response has no body. The SDK represents it as None."
     },
     "owner_turn_wait_ms": {
       "type": "integer",

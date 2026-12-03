@@ -222,6 +222,24 @@ def test_owner_wait_request_and_body_counts(
 
 
 @pytest.mark.parametrize("gateway", [True], indirect=True)
+def test_public_turn_route_decodes_owner_wait_responses(gateway):
+    client, state, _ = gateway
+    sid = "session 1"
+    query = {"owner_wait_ms": 0}
+    state["owner_timeouts"] = 1
+    assert client.routes.get_session_turn(sid, "turn-one", query=query) is None
+    queue(state, sid)
+    batch = client.routes.get_session_turn(sid, "turn-one", query=query)
+    contracts.validate("gateway", batch, definition="client_calls")
+    assert batch == {"calls": state["pending"][sid]}
+    state["pending"][sid] = []
+    assert (
+        client.routes.get_session_turn(sid, "turn-one", query=query)["status"]
+        == "completed"
+    )
+
+
+@pytest.mark.parametrize("gateway", [True], indirect=True)
 def test_async_owner_wait_services_callbacks_after_a_timeout(gateway):
     import asyncio
 

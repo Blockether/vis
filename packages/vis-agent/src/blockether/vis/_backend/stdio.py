@@ -18,11 +18,10 @@ from blockether.vis._backend._streams import _AsyncStream
 from blockether.vis._backend._transport import (
     Response,
     SessionOptions,
-    _decode_route,
     _duration,
     _field,
 )
-from blockether.vis._backend.gateway import _OPERATIONS, check_status, resolve
+from blockether.vis._backend.gateway import resolve
 from blockether.vis._binding import Binding
 from blockether.vis._wire import to_wire
 
@@ -118,7 +117,7 @@ class StdioBackend(RouteBackend):
 
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request over the pipe."""
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(route, options):
             self._pump(sid)
         return self._exchange_request(method, route, **options)
 
@@ -146,7 +145,7 @@ class StdioBackend(RouteBackend):
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Exchange a request without making the caller wait on a pipe read."""
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(route, options):
             await self._apump(sid)
         await self.aconnect()
         if self._pipe is None:
@@ -187,52 +186,6 @@ class StdioBackend(RouteBackend):
             raise
         with reply:
             return Response(reply.status, reply.read(), dict(reply.headers))
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        response = self.request(
-            method,
-            path,
-            path=path_params,
-            query=query,
-            body=None if raw else body,
-            content=body if raw else None,
-            timeout=timeout,
-        )
-        check_status(response.status, response.content)
-        return _decode_route(path, response, operation)
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        response = await self.arequest(
-            method,
-            path,
-            path=path_params,
-            query=query,
-            body=None if raw else body,
-            content=body if raw else None,
-            timeout=timeout,
-        )
-        check_status(response.status, response.content)
-        return _decode_route(path, response, operation)
 
     @property
     def is_local(self) -> bool:

@@ -32,9 +32,11 @@ from blockether.vis import _binding, _records, errors
 from blockether.vis._backend import Args
 from blockether.vis._backend._streams import _Replay
 from blockether.vis._backend._transport import (
+    _OPERATIONS,
     JobEvent,
     Response,
     SessionOptions,
+    _decode_route,
     _field,
 )
 from blockether.vis._binding import Binding
@@ -1091,9 +1093,11 @@ class RouteBackend:
         return self._view_opened(route, raw, args, binding)
 
     def _callback_sessions(
-        self, route: str, path: Mapping[str, Any]
+        self, route: str, options: Mapping[str, Any]
     ) -> tuple[str, ...]:
         """Find callback owners for this request on the SDK calling thread."""
+        if "owner_wait_ms" in (options.get("query") or {}):
+            return ()
         if _task_reader.get() or route.startswith(
             (
                 "/v1/sessions/:sid/client-calls",
@@ -1101,7 +1105,7 @@ class RouteBackend:
             )
         ):
             return ()
-        sid = path.get("sid")
+        sid = (options.get("path") or {}).get("sid")
         binding = _binding.current.get()
         if sid is None and binding is not None and binding.backend is self:
             sid = binding.session_id
@@ -1925,7 +1929,15 @@ class RouteBackend:
         body: Any,
         timeout: float | None,
     ) -> Any:
-        raise NotImplementedError
+        operation = _OPERATIONS[(method, path)]
+        wire = {"content" if operation["request"] == "binary" else "body": body}
+        reply = self.request(
+            method, path, path=path_params, query=query, timeout=timeout, **wire
+        )
+        if "owner_wait_ms" in query and reply.status == 202:
+            self._pump(path_params["sid"], reply)
+            return None
+        return _decode_route(path, reply, operation)
 
     async def _arequest(
         self,
@@ -1936,7 +1948,15 @@ class RouteBackend:
         body: Any,
         timeout: float | None,
     ) -> Any:
-        raise NotImplementedError
+        operation = _OPERATIONS[(method, path)]
+        wire = {"content" if operation["request"] == "binary" else "body": body}
+        reply = await self.arequest(
+            method, path, path=path_params, query=query, timeout=timeout, **wire
+        )
+        if "owner_wait_ms" in query and reply.status == 202:
+            await self._apump(path_params["sid"], reply)
+            return None
+        return _decode_route(path, reply, operation)
 
     def _stream(
         self,

@@ -3600,6 +3600,9 @@ class TurnList(TypedDict):
     queue_paused: NotRequired[None | QueuePausedMarker]
 
 
+OwnerTurnWaitTimeout: TypeAlias = None
+
+
 class TurnAttachments(TypedDict):
     attachments: list[dict[str, JSONValue]]
 

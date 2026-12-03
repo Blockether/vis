@@ -21,6 +21,12 @@ _DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")[
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 _MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
 _ROUTES = schema("gateway")["x-vis-routes"]
+_OPERATIONS = {
+    (method.upper(), entry["path"]): spec
+    for entry in _ROUTES
+    if entry["audience"] == "sdk"
+    for method, spec in entry["operations"].items()
+}
 _LEASE_POLICY = schema("gateway")["x-vis-client-lease"]
 
 _TURN_SETTLED_STATUSES = frozenset(

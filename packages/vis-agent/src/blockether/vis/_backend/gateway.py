@@ -38,10 +38,9 @@ from blockether.vis._backend._streams import (
 from blockether.vis._backend._transport import (
     _LEASE_POLICY,
     _MIN_GATEWAY,
+    _OPERATIONS,
     _PROTOCOL,
-    _ROUTES,
     Response,
-    _decode_route,
     _duration,
     _field,
     _gateway_error,
@@ -58,12 +57,6 @@ if TYPE_CHECKING:
 else:
     httpx = _LazyModule("httpx")
 
-_OPERATIONS = {
-    (method.upper(), entry["path"]): spec
-    for entry in _ROUTES
-    if entry["audience"] == "sdk"
-    for method, spec in entry["operations"].items()
-}
 _LEASE_TIMEOUT = _LEASE_POLICY["keepalive_timeout_ms"] / 1000
 _MAX_FRAME = schema("gateway")["x-vis-sse-frame-max-bytes"]
 _GZIP_MIN_BYTES = 1024
@@ -461,7 +454,7 @@ class GatewayBackend(RouteBackend):
         """Send one low-level request from Routes."""
         resolved = _resolve_options(method, route, options)
         self.connect()
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(route, options):
             self._pump(sid)
         return self._send(
             method, *self._prepare_exchange(method, route, resolved, **options)
@@ -471,65 +464,11 @@ class GatewayBackend(RouteBackend):
         """Send one low-level request from AsyncRoutes."""
         resolved = _resolve_options(method, route, options)
         await self.aconnect()
-        for sid in self._callback_sessions(route, options.get("path") or {}):
+        for sid in self._callback_sessions(route, options):
             await self._apump(sid)
         return await self._asend(
             method, *self._prepare_exchange(method, route, resolved, **options)
         )
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        options = {
-            "path": path_params,
-            "query": query,
-            "body": None if raw else body,
-            "content": body if raw else None,
-            "timeout": timeout,
-        }
-        if "owner_wait_ms" in query:
-            reply = self._exchange(method, path, **options)
-            if reply.status == 202:
-                self._pump(path_params["sid"], reply)
-                return None
-        else:
-            reply = self.request(method, path, **options)
-        return _decode_route(path, reply, operation)
-
-    async def _arequest(
-        self,
-        method: str,
-        path: str,
-        path_params: dict[str, Any],
-        query: dict[str, Any],
-        body: Any,
-        timeout: float | None,
-    ) -> Any:
-        operation = _OPERATIONS[(method, path)]
-        raw = operation["request"] == "binary"
-        options = {
-            "path": path_params,
-            "query": query,
-            "body": None if raw else body,
-            "content": body if raw else None,
-            "timeout": timeout,
-        }
-        if "owner_wait_ms" in query:
-            reply = await self._aexchange(method, path, **options)
-            if reply.status == 202:
-                await self._apump(path_params["sid"], reply)
-                return None
-        else:
-            reply = await self.arequest(method, path, **options)
-        return _decode_route(path, reply, operation)
 
     def _stream(
         self,

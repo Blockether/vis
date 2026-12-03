@@ -407,7 +407,7 @@ class Routes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.TurnRecord: ...
+    ) -> _types.TurnRecord | _types.ClientCalls | _types.OwnerTurnWaitTimeout: ...
     def get_session_turn_attachment(
         self,
         session_id: str,
@@ -1755,7 +1755,7 @@ class AsyncRoutes:
         *,
         query: Query = ...,
         timeout: float | None = ...,
-    ) -> _types.TurnRecord: ...
+    ) -> _types.TurnRecord | _types.ClientCalls | _types.OwnerTurnWaitTimeout: ...
     async def get_session_turn_attachment(
         self,
         session_id: str,

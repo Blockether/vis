@@ -2093,7 +2093,9 @@ class Routes:
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
-    ) -> _Exchange[_types.TurnRecord]:
+    ) -> _Exchange[
+        _types.TurnRecord | _types.ClientCalls | _types.OwnerTurnWaitTimeout
+    ]:
         """GET /v1/sessions/:sid/turns/:tid — json response."""
         response = yield _request(
             "GET",
@@ -2102,7 +2104,7 @@ class Routes:
             query=query,
             timeout=timeout,
         )
-        return response.json()
+        return response.json() if response.content else None
 
     @_sync_route
     def patch_session_turn(
