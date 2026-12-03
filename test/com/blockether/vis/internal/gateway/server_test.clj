@@ -3336,8 +3336,7 @@
 (defdescribe subscription-ready-metadata-audit
   (it "gives the metadata audit interval with the session cursor"
       (let [sid (str (random-uuid))]
-        (with-redefs [state/agent-rows (constantly nil)
-                      state/team-clocks (constantly nil)
+        (with-redefs [state/subscription-team (constantly {})
                       state/current-turn-id (constantly nil)]
           (let [frame ((rv 'ready-event) sid 9 [] {})]
             (expect (document/valid-json? "gateway" "subscription_ready" frame))
