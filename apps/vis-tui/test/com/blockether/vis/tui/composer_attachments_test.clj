@@ -47,8 +47,15 @@
                                :max-video-bytes 2048
                                :max-audio-bytes 3072}
                               (composer-attachments/attachment-contract reply)))
+                   (expect (= {:media-types #{"image/png"}
+                               :max-files 2
+                               :max-file-bytes 73
+                               :max-video-bytes 2048
+                               :max-audio-bytes nil}
+                              (composer-attachments/attachment-contract
+                                (dissoc feature "max_audio_bytes"))))
                    (expect (nil? (composer-attachments/attachment-contract
-                                   (dissoc feature "max_audio_bytes")))))))
+                                   (dissoc feature "max_file_bytes")))))))
 
 (defdescribe
   gateway-attachment-audience
@@ -118,6 +125,23 @@
             (composer-attachments/admit-files disabled [] [file])]
 
         (expect (= [] (:added result)))))
+  (it "refuses only the media types with no byte limit"
+      (let [files
+            [(temporary-file ".png" one-pixel-png)
+             (temporary-file ".mp4" (.getBytes "0000ftypisom" "US-ASCII"))
+             (temporary-file ".wav" (.getBytes "RIFF0000WAVE" "US-ASCII"))]
+
+            feature
+            (get-in (capabilities {:media-types ["image/png" "video/mp4" "audio/wav"]})
+                    ["features" "attachments"])]
+
+        (doseq [[missing admitted] [[["max_audio_bytes"] ["image/png" "video/mp4"]]
+                                    [["max_video_bytes"] ["image/png" "audio/wav"]]
+                                    [["max_audio_bytes" "max_video_bytes"] ["image/png"]]]]
+          (let [{:keys [added rejected]}
+                (composer-attachments/admit-files (apply dissoc feature missing) [] files)]
+            (expect (= admitted (mapv :media-type added)))
+            (expect (= (- (count files) (count admitted)) (count rejected)))))))
   (it "admits every advertised media family by sniffed bytes, not extension"
       (let [fixtures
             [[one-pixel-png "image/png"] [(.getBytes "0000ftypisom" "US-ASCII") "video/mp4"]

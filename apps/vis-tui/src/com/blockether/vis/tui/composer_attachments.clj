@@ -31,10 +31,16 @@
           (contains? m kebab-key) (get m kebab-key)
           :else nil)))
 
+(defn- byte-limit
+  [{:keys [max-file-bytes max-video-bytes max-audio-bytes]} media-type]
+  (cond (attachments/audio-media-type? media-type) max-audio-bytes
+        (attachments/video-media-type? media-type) max-video-bytes
+        :else max-file-bytes))
+
 (defn attachment-contract
   "Normalize the gateway capabilities response (or its attachment feature map).
-   Returns nil when attachment intake is disabled or the gateway omitted any
-   admission fact the composer requires."
+   Returns nil when the gateway disables attachments or omits a required limit
+   or the media types. Audio and video each need their own byte limit."
   [capabilities]
   (let [features
         (or (wire-value capabilities "features") capabilities)
@@ -59,18 +65,12 @@
 
     (when (and (not= false (wire-value raw "enabled"))
                (seq media-types)
-               (every? pos-int? [max-files max-file-bytes max-video-bytes max-audio-bytes]))
-      {:media-types (set media-types)
-       :max-files (long max-files)
-       :max-file-bytes (long max-file-bytes)
-       :max-video-bytes (long max-video-bytes)
-       :max-audio-bytes (long max-audio-bytes)})))
-
-(defn- byte-limit
-  [{:keys [max-file-bytes max-video-bytes max-audio-bytes]} media-type]
-  (cond (attachments/audio-media-type? media-type) max-audio-bytes
-        (attachments/video-media-type? media-type) max-video-bytes
-        :else max-file-bytes))
+               (every? pos-int? [max-files max-file-bytes]))
+      (let [contract {:max-files (long max-files)
+                      :max-file-bytes (long max-file-bytes)
+                      :max-video-bytes (when (pos-int? max-video-bytes) (long max-video-bytes))
+                      :max-audio-bytes (when (pos-int? max-audio-bytes) (long max-audio-bytes))}]
+        (assoc contract :media-types (into #{} (filter #(byte-limit contract %)) media-types))))))
 
 (defn- content-id
   [^File file]
