@@ -76,9 +76,10 @@
 (defdescribe
   pty-bridge-test
   (it "socket-path encodes session + id and find-socket matches by id suffix"
-      (let [p (pb/socket-path "sess-abc" "dev-server")]
-        (expect (str/ends-with? (str (.getFileName p)) "__dev-server.sock"))
-        (expect (str/includes? (str (.getFileName p)) "sess-abc"))))
+      (with-redefs [pb/bridge-dir (constantly (.toPath (File. "/tmp")))]
+        (let [p (pb/socket-path "sess-abc" "dev-server")]
+          (expect (str/ends-with? (str (.getFileName p)) "__dev-server.sock"))
+          (expect (str/includes? (str (.getFileName p)) "sess-abc")))))
   (it "replays buffered output, tees a real terminal's live output, and types into it"
       (let [pty
             (real-pty)

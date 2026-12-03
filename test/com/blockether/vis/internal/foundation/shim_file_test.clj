@@ -222,7 +222,7 @@
     "        observed = {'error_type': type(error).__name__,\n"
     "                    'message': str(error).replace(str(root), '<root>')}\n" "    else:\n"
     "        assert len(calls) == 1, calls\n" "        if tool == 'show':\n"
-    "            assert isinstance(result, __VisGrep__)\n"
+    "            assert isinstance(result, __VisTextPage__)\n"
     "            saved = pickle.loads(pickle.dumps(result))\n"
     "            assert type(saved) is str and saved == result\n"
     "            following = next(result, None)\n"
@@ -276,6 +276,7 @@
                                           "fixture = json.loads(base64.b64decode(" (pr-str payload) "))\n"
                                           "print(json.dumps([run_case(project_root_path, fixture['path'], case)\n"
                                           "                  for case in fixture['cases'] if case['file'].get('state') != 'fifo']))"))
+                            _ (expect (nil? (:error result)) (pr-str (:error result)))
                             fifo? #(= "fifo" (get-in % ["file" "state"]))
                             fifo-result (fixture-file/with-fifo!
                                           (io/file root path)

@@ -23,7 +23,9 @@
             [com.blockether.vis.internal.workspace.core :as workspace]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.test-python-context :as tpc]
-            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
+            [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 ;; Direct shell calls need the op registration normally supplied by the manifest.
 (set-ns-context! [(around-each [f]
@@ -2093,6 +2095,12 @@
 
 (defdescribe
   macos-jailed-pty-e2e-test
+  (around-each [f]
+    ;; A test VIS_HOME can exceed the macOS Unix socket path limit on its own.
+    (let [dir (Files/createTempDirectory (.toPath (io/file "/tmp"))
+                                         "vis-pty-" (make-array FileAttribute 0))]
+      (try (with-redefs [pty-bridge/bridge-dir (constantly dir)] (f))
+           (finally (Files/deleteIfExists dir)))))
   (it "keeps PTY/send/attach while nested shells inherit the filesystem denial"
       {:skip (or (not (str/starts-with? (System/getProperty "os.name" "") "Mac"))
                  (not (process-jail/supported?))
