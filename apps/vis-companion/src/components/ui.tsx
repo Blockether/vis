@@ -2412,8 +2412,9 @@ export function CloseButton({
   /** This close action fills the band's final cell, including wrapped titles. */
   isBand?: boolean;
   /**
-   * This band close is the FIRST cell, ruled off from the title after it. A leading way
-   * out goes back to the screen under it, so it draws the back chevron, not the ✕.
+   * This band close is the FIRST cell, before the title. A leading way out goes back to
+   * the screen under it, so it draws the back chevron, not the ✕. The chevron stands on
+   * the list edge (12px), as `ParentMark` does in the session header; it has no rule.
    */
   isLeading?: boolean;
   /** This close action ends a compact row rather than a title band. */
@@ -2433,7 +2434,7 @@ export function CloseButton({
       className={`${iconControlClass} grid shrink-0 items-center bg-transparent text-current transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none ${
         isBand
           ? isLeading
-            ? 'w-12 justify-items-center self-stretch border-r border-current/20 mouse:w-9'
+            ? 'w-12 justify-items-start self-stretch pl-3 mouse:w-9'
             : 'w-12 justify-items-end self-stretch pr-3 sm:pr-4 mouse:w-9'
           : 'size-8 justify-items-center self-center after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none'
       } ${className}`}
@@ -2447,7 +2448,7 @@ export function CloseButton({
 /**
  * A VERB IN A BAND, and there is only one of it.
  *
- * Text actions fill the band and keep their dividing rule. Supplying `label`
+ * Text actions fill the band, with no dividing rule between cells. Supplying `label`
  * makes the action a bare icon in a full-height, borderless touch target.
  * Keyboard focus underlines it; primary intent never adds a circle.
  *
@@ -2455,23 +2456,18 @@ export function CloseButton({
  * only while the commit is live; a disabled cell drops it instead of dimming a false
  * promise.
  *
- * The accent fills the cell inside its rule, and only the label takes the accent ink.
- * With the ink on the whole cell, the rule was ink at 20% on amber and the dark cell
- * before ran into the amber with no line between them.
+ * The accent fills the cell, and only the label takes the accent ink.
  */
 /** The band cell where an app shows its header nodes (`header` in view.json). */
 export const BandSlotContext = createContext<Element | null>(null);
 
 export function BandButton({
   className = '',
-  isFirst = false,
   isPrimary = false,
   label,
   children,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  /** This cell starts an open action run instead of continuing a ruled one. */
-  isFirst?: boolean;
   /** This cell COMMITS something, and wears the accent while it has something to commit. */
   isPrimary?: boolean;
   /** The accessible name of an icon-only action. */
@@ -2485,7 +2481,7 @@ export function BandButton({
       className={`grid shrink-0 place-items-center self-stretch whitespace-nowrap font-mono text-meta font-bold focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-ui mouse:text-meta ${
         isIconOnly
           ? `${iconControlClass} group w-12 bg-transparent px-0 text-current mouse:w-9`
-          : `${isFirst ? '' : 'border-l border-current/20'} px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-4 mouse:px-3 ${
+          : `px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-4 mouse:px-3 ${
               isLive
                 ? 'bg-accent bg-clip-padding text-current focus-visible:bg-accent-2'
                 : 'text-current focus-visible:bg-current/10'
@@ -3893,8 +3889,7 @@ export function DialogHeader({
    * cells, and nothing else. A dialog's own verbs used to be a docked footer under
    * the body — the model picker's `Refresh` and `Manage providers` sat a screenful
    * of empty panel below the last row they act on. In the band they are cells of
-   * the same run the ✕ ends, so all three are the band's height and one hairline
-   * apart.
+   * the same run the ✕ ends, so all three are the band's height.
    */
   actions?: ReactNode;
   /** The way out. Both halves travel together — see the union below. */
@@ -3978,8 +3973,8 @@ export function DialogHeader({
           </Text>
         )}
       </div>
-      {/* What the band OFFERS, before the way out and in cells of the band's own:
-          welded by the same hairline, standing the band's full height. */}
+      {/* What the band OFFERS, before the way out and in cells of the band's own,
+          standing the band's full height. */}
       {actions}
       {/* The two travel together by type; the second test is what TypeScript needs
           to see it, because a destructured union does not narrow on its own. */}
@@ -4017,8 +4012,7 @@ export function DialogFrame({
    * cells, and nothing else. A dialog's own verbs used to be a docked footer under
    * the body — the model picker's `Refresh` and `Manage providers` sat a screenful
    * of empty panel below the last row they act on. In the band they are cells of
-   * the same run the ✕ ends, so all three are the band's height and one hairline
-   * apart.
+   * the same run the ✕ ends, so all three are the band's height.
    */
   actions?: ReactNode;
   leading?: ReactNode;
