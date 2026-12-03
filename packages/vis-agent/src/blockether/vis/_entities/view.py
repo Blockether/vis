@@ -580,10 +580,11 @@ class View(Entity):
     def _enqueue(self, op: dict[str, Any]) -> bool:
         if not self._is_open:
             self._refuse_closed()
-        self._coalesce(op)
+        self._buffer.append(op)
         return self._batch_depth == 0 and (
             op["op"] in ("add-node", "remove-node")
-            or self._is_full()
+            or len(self._buffer) >= _MAX_BATCH
+            or _batch_size(op) >= _MAX_BATCH
             or self._since_ms(self._last_flush) >= self._flush_ms
         )
 
@@ -1029,37 +1030,6 @@ class View(Entity):
             return float("inf")
         return (time.monotonic() - stamp) * 1000.0
 
-    def _is_full(self) -> bool:
-        return len(self._buffer) >= _MAX_BATCH or any(
-            _batch_size(op) >= _MAX_BATCH for op in self._buffer
-        )
-
-    def _coalesce(self, op: dict[str, Any]) -> None:
-        """Fold this op into the last one addressing the same node, if it folds.
-
-        Only the LAST op for that node is a candidate, so nothing reorders past
-        a `clear` or a `remove` that stands between them. An `add-node` or a
-        `remove-node` ends the search: it can drop the node with its group and
-        add it again.
-        """
-        for earlier in reversed(self._buffer):
-            if earlier["op"] in ("add-node", "remove-node"):
-                break
-            if earlier.get("node_id") != op.get("node_id"):
-                continue
-            if (
-                earlier["op"] == op["op"]
-                and op["op"] in ("set", "set-value")
-                and earlier.get("is_selectable") is not False
-                and op.get("is_selectable") is not False
-            ):
-                earlier.update(op)
-                return
-            if earlier["op"] == op["op"] == "append" and _merge_append(earlier, op):
-                return
-            break
-        self._buffer.append(op)
-
     def node(self, node_id: object) -> Any:
         """Return the node handle for this id (for example, `Status` or `Table`); use `isinstance` to check its type."""
         name = str(node_id)
@@ -1477,38 +1447,6 @@ class View(Entity):
         answer = yield from self._app_call("archive")
         self._is_open = False
         return answer
-
-
-def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
-    """Fold `op`'s items into `earlier`, or answer False when they do not fold."""
-    if earlier.get("tone") != op.get("tone"):
-        return False
-    keys = [k for k in earlier if k not in ("op", "node_id", "tone")]
-    other = [k for k in op if k not in ("op", "node_id", "tone")]
-    if set(keys) | set(other) <= {"objects", "meshes"}:
-        # A scene applies meshes before objects, so one append carries both. An
-        # object change merges onto the change before it, like the engine merge.
-        for key in ("meshes", "objects"):
-            merged = {}
-            for item in list(earlier.get(key) or []) + list(op.get(key) or []):
-                old = merged.get(item.get("id"), {}) if key == "objects" else {}
-                merged[item.get("id")] = {**old, **item}
-            if merged:
-                earlier[key] = list(merged.values())
-        return True
-    if len(keys) != 1 or keys != other:
-        return False
-    key = keys[0]
-    if key == "lines":
-        earlier[key] = list(earlier[key]) + list(op[key])
-        return True
-    merged = {}
-    for item in list(earlier[key]) + list(op[key]):
-        # A repeated id keeps its POSITION and takes the newest values, which is
-        # exactly what the engine's upsert does.
-        merged[item.get("id")] = item
-    earlier[key] = list(merged.values())
-    return True
 
 
 def _batch_size(op: Mapping[str, object]) -> int:

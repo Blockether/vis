@@ -273,6 +273,28 @@ def test_scene_changes_merge_onto_their_objects(monkeypatch, host_kind):
             view.flush()
 
 
+def test_batch_sends_each_change_in_order(backend, monkeypatch):
+    seen = []
+    call = backend.call
+
+    def record(op, args, binding):
+        if op == "View.flush":
+            seen.append(args["ops"])
+        return call(op, args, binding)
+
+    monkeypatch.setattr(backend, "call", record)
+    with vis.View.open("Status", vis.ui.heading("h", "Original")) as view:
+        with view.batch():
+            view["h"].set("First")
+            view["h"].set("Second")
+    assert seen == [
+        [
+            {"op": "set", "node_id": "h", "text": "First"},
+            {"op": "set", "node_id": "h", "text": "Second"},
+        ]
+    ]
+
+
 def _canvas_fixture():
     path = Path(__file__).parents[2] / (
         "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
