@@ -129,9 +129,11 @@
             db (.getPath (io/file dir "sessions.db"))
             contexts (atom [])
             sid (atom nil)
+            store (io/file dir "store")
             policy jail/runtime-worker-policy]
 
-        (binding [runtime/*adapters* (atom {"python" python/adapter})]
+        (binding [activation/*boot-view* (atom nil)
+                  runtime/*adapters* (atom {"python" python/adapter})]
           (try
             (spit denied "blocked test text")
             (spit allowed "open test text")
@@ -140,7 +142,7 @@
                   (str "babashka "
                        (util/sha256-hex (Files/readAllBytes (.toPath ^java.io.File archive)))
                        "\n"))
-            (activation/activate! dir {"babashka" babashka/adapter})
+            (activation/activate! dir {"babashka" babashka/adapter} store)
             (expect (document/valid-json? "gateway"
                                           "runtime_list"
                                           (wire/->wire {:runtimes (runtime/descriptors)})))
@@ -237,6 +239,8 @@
                        (environment/dispose-environment! env))
                      (when @sid (checkpoint/delete-tree! (checkpoint/snapshot-dir @sid)))
                      (when @fork (checkpoint/delete-tree! (checkpoint/snapshot-dir @fork)))
+                     (when-let [ref (get-in @activation/*boot-view* [:active "babashka"])]
+                       (artifact/release! store ref))
                      (checkpoint/delete-tree! dir))))))))
 
 (defn- catalog!
