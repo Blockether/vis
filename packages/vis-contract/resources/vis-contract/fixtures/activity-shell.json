@@ -14,7 +14,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"git status --short | head -12\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \" M packages/vis-agent/src/blockether/vis/ui.py\\n M packages/vis-contract/resources/vis-contract/schema/runtime.json\\n M packages/vis-contract/resources/vis-contract/schema/view.json\\n M packages/vis-contract/src/com/blockether/vis/contract/view.clj\\n M packages/vis-inference/deps.edn\\n M packages/vis-inference/src/java/com/blockether/vis/inference/Tensors.java\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"git status --short | head -12\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\" M packages\\/vis-agent\\/src\\/blockether\\/vis\\/ui.py\\n M packages\\/vis-contract\\/resources\\/vis-contract\\/schema\\/runtime.json\\n M packages\\/vis-contract\\/resources\\/vis-contract\\/schema\\/view.json\\n M packages\\/vis-contract\\/src\\/com\\/blockether\\/vis\\/contract\\/view.clj\\n M packages\\/vis-inference\\/deps.edn\\n M packages\\/vis-inference\\/src\\/java\\/com\\/blockether\\/vis\\/inference\\/Tensors.java\\n\",\"exit\":0}",
           "argument_key": "591239c6ff9f76993425b30ce339ceacced8f040b918ccb251c7c966d18126dc",
           "handle_id": "job-1",
           "id": "shell-git-status",
@@ -99,7 +99,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"git log --oneline -5\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"6ae71ab66 (HEAD -> main, tag: v0.8.14, origin/main, origin/HEAD) chore(release): v0.8.14\\nf3c0e98b3 test(gateway): check the idle journal drain by structure (#544)\\n9f7464bad fix(team): show a cancelled leader turn as cancelled\\na4fe7da84 (tag: v0.8.13) chore(release): v0.8.13\\n2a6297f0d test(native): read the worker hang report as hang.json\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"git log --oneline -5\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"6ae71ab66 (HEAD -> main, tag: v0.8.14, origin\\/main, origin\\/HEAD) chore(release): v0.8.14\\nf3c0e98b3 test(gateway): check the idle journal drain by structure (#544)\\n9f7464bad fix(team): show a cancelled leader turn as cancelled\\na4fe7da84 (tag: v0.8.13) chore(release): v0.8.13\\n2a6297f0d test(native): read the worker hang report as hang.json\\n\",\"exit\":0}",
           "argument_key": "7b6dc976ca6c52a2481939ff2fb9b036c0a748cf67846c61195d92007a519e8a",
           "handle_id": "job-1",
           "id": "shell-git-log",
@@ -180,7 +180,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"cd apps/vis-companion && npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\\nbad.ts(2,14): error TS7006: Parameter 'r' implicitly has an 'any' type.\\nEXIT=1\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"cd apps\\/vis-companion && npx tsc --noEmit --ignoreConfig --strict bad.ts 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\\nbad.ts(2,14): error TS7006: Parameter 'r' implicitly has an 'any' type.\\nEXIT=1\\n\",\"exit\":0}",
           "argument_key": "9ab05f249fe73128f18fad2cabbace17bcceb85286b05f0da8e083e48d91da57",
           "handle_id": "job-1",
           "id": "shell-type-check-that-echoes-its-exit-code",
@@ -255,7 +255,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"lsof -nP -iTCP:7999 -sTCP:LISTEN\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"\", \"exit\" 1}",
+          "result_summary": "{\"command\":\"lsof -nP -iTCP:7999 -sTCP:LISTEN\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"\",\"exit\":1}",
           "argument_key": "dc5fc48efb6067dc4dee05382152d76bc62397df9299931e65b76f26d66f648a",
           "handle_id": "job-1",
           "id": "shell-port-with-no-listener",
@@ -317,7 +317,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"GH_PAGER=cat gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.conclusion,.name]|@tsv'\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"46999075593\\tskipped\\tPublish Python SDK\\n46993209801\\tskipped\\tBeta Native\\n46993209777\\tskipped\\tInstaller assets\\n46990490860\\tskipped\\tInstaller assets\\n46990490842\\tskipped\\tBeta Native\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"GH_PAGER=cat gh run list --limit 5 --json databaseId,conclusion,name --jq '.[]|[.databaseId,.conclusion,.name]|@tsv'\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"46999075593\\tskipped\\tPublish Python SDK\\n46993209801\\tskipped\\tBeta Native\\n46993209777\\tskipped\\tInstaller assets\\n46990490860\\tskipped\\tInstaller assets\\n46990490842\\tskipped\\tBeta Native\\n\",\"exit\":0}",
           "argument_key": "f639bde6e2d224e3697ffa99045789d7964d33c77e0220e1fc0a83f4c42eeacb",
           "handle_id": "job-1",
           "id": "shell-github-runs",
@@ -398,7 +398,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"wc -l src/com/blockether/vis/internal/activity/*.clj\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"     241 src/com/blockether/vis/internal/activity/block.clj\\n     514 src/com/blockether/vis/internal/activity/core.clj\\n     911 src/com/blockether/vis/internal/activity/event.clj\\n     879 src/com/blockether/vis/internal/activity/presenter.clj\\n    2545 total\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"wc -l src\\/com\\/blockether\\/vis\\/internal\\/activity\\/*.clj\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"     241 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/block.clj\\n     514 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/core.clj\\n     911 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/event.clj\\n     879 src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj\\n    2545 total\\n\",\"exit\":0}",
           "argument_key": "3509189c018d140fd26cbfff5ff0ea04f81b5c0f3f3bc4b57c70ce67fc917e75",
           "handle_id": "job-1",
           "id": "shell-line-count",
@@ -479,7 +479,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"grep -rn 'shell-presentation' src | head -5\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"src/com/blockether/vis/internal/activity/presenter.clj:267:(defn- shell-presentation\\nsrc/com/blockether/vis/internal/activity/presenter.clj:466:        (cond-> (shell-presentation value)\\nsrc/com/blockether/vis/internal/activity/presenter.clj:865:            (or (= op \\\"bash\\\") (str/starts-with? op \\\"_bash-\\\")) (shell-presentation (or (get-in value [\\\"__vis_shell_task__\\\" \\\"snapshot\\\"]) value))\\n\", \"exit\" 0}",
+          "result_summary": "{\"command\":\"grep -rn 'shell-presentation' src | head -5\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"src\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj:267:(defn- shell-presentation\\nsrc\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj:466:        (cond-> (shell-presentation value)\\nsrc\\/com\\/blockether\\/vis\\/internal\\/activity\\/presenter.clj:865:            (or (= op \\\"bash\\\") (str\\/starts-with? op \\\"_bash-\\\")) (shell-presentation (or (get-in value [\\\"__vis_shell_task__\\\" \\\"snapshot\\\"]) value))\\n\",\"exit\":0}",
           "argument_key": "49c266baaaa70981ea188fa714d5c40cf13830d786a861c9943ae0d26a7f3fe9",
           "handle_id": "job-1",
           "id": "shell-search",
@@ -552,7 +552,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"git push --dry-run origin refs/heads/no-such-branch-xyz\", \"id\" \"job-1\", \"cwd\" \"/home/dev/vis\", \"status\" \"exited\", \"out\" \"error: src refspec refs/heads/no-such-branch-xyz does not match any\\nerror: failed to push some refs to 'github.com:Blockether/vis.git'\\n\", \"exit\" 1}",
+          "result_summary": "{\"command\":\"git push --dry-run origin refs\\/heads\\/no-such-branch-xyz\",\"id\":\"job-1\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"exited\",\"out\":\"error: src refspec refs\\/heads\\/no-such-branch-xyz does not match any\\nerror: failed to push some refs to 'github.com:Blockether\\/vis.git'\\n\",\"exit\":1}",
           "argument_key": "82d8bcd0a9d0464fd1fd96aeb60a557dce69dfacc41fd114669880bbcd945833",
           "handle_id": "job-1",
           "id": "shell-failed-push",
@@ -622,7 +622,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"python3 -m http.server 8123 --bind 127.0.0.1\", \"id\" \"job-9\", \"cwd\" \"/home/dev/vis\", \"status\" \"running\", \"out\" \"\", \"exit\" nil}",
+          "result_summary": "{\"command\":\"python3 -m http.server 8123 --bind 127.0.0.1\",\"id\":\"job-9\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"running\",\"out\":\"\",\"exit\":null}",
           "argument_key": "6c4ca569286132c9988fc40c63c4b56d2654330cb898aabb91ee41cb303d99bb",
           "handle_id": "job-9",
           "id": "shell-server-left-running",
@@ -683,7 +683,7 @@
       "state": "succeeded",
       "rows": [
         {
-          "result_summary": "{\"command\" \"cd apps/vis-companion && npx vite --port 5199 --strictPort\", \"id\" \"job-11\", \"cwd\" \"/home/dev/vis\", \"status\" \"running\", \"out\" \"\u2819[vis] auto-connecting 1 local gateway\\n11:37:40 AM [vite] (client) Re-optimizing dependencies because lockfile has changed\\n\\n  VITE v8.3.8  ready in 355 ms\\n\\n  \u279c  Local:   http://127.0.0.1:5199/\\n11:37:41 AM [vite] (client) [optimizer] scanning dependencies...\\n\", \"exit\" nil}",
+          "result_summary": "{\"command\":\"cd apps\\/vis-companion && npx vite --port 5199 --strictPort\",\"id\":\"job-11\",\"cwd\":\"\\/home\\/dev\\/vis\",\"status\":\"running\",\"out\":\"\\u2819[vis] auto-connecting 1 local gateway\\n11:37:40 AM [vite] (client) Re-optimizing dependencies because lockfile has changed\\n\\n  VITE v8.3.8  ready in 355 ms\\n\\n  \\u279c  Local:   http:\\/\\/127.0.0.1:5199\\/\\n11:37:41 AM [vite] (client) [optimizer] scanning dependencies...\\n\",\"exit\":null}",
           "argument_key": "1d28e9a55aaab40dfefbd77f7645ca1f954ea0fa4a77d477f348fc43aba42baa",
           "handle_id": "job-11",
           "id": "shell-log-read-in-a-later-block",

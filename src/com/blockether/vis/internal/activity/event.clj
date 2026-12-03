@@ -238,6 +238,48 @@
 
     (update bounded :is-truncated #(or % is-truncated))))
 
+(defn- result-json
+  [value]
+  (try (wire/json-str value)
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (= :wire/key-collision (:type (ex-data e))) (throw e))
+         nil)))
+
+(defn- quoted-json-preview
+  [json limit]
+  (loop [low
+         3
+
+         high
+         (- (long limit) 2)
+
+         best
+         (wire/json-str "…")]
+
+    (if (> low high)
+      best
+      (let [room
+            (quot (+ low high) 2)
+
+            preview
+            (wire/json-str (bounded-text json room))]
+
+        (if (<= (utf8-bytes preview) (long limit))
+          (recur (inc room) high preview)
+          (recur low (dec room) best))))))
+
+(defn- bounded-result-summary
+  [result limit]
+  (let [{:keys [value is-truncated]} (bounded-redact-result result)]
+    (if (string? value)
+      (update (bounded-rendered value limit) :is-truncated #(or % is-truncated))
+      (if-let [json (result-json value)]
+        (if (<= (utf8-bytes json) (long limit))
+          {:text json :is-truncated is-truncated}
+          ;; Keep the preview valid JSON even when the value does not fit.
+          {:text (quoted-json-preview json limit) :is-truncated true})
+        {:text (wire/json-str "…") :is-truncated true}))))
+
 (defn- argument-key
   "A block-scoped opaque identity for complete, bounded portable arguments.
    Map order is irrelevant; sequence order and value types are not. Never use a
@@ -847,7 +889,7 @@
           (when-not (get-in details [:activity :summary-only])
             (some-> (displayable-result (or (get-in result ["__vis_shell_task__" "snapshot"])
                                             result))
-                    (bounded-summary max-detail-bytes)))
+                    (bounded-result-summary max-detail-bytes)))
           (bounded-rendered (paths/compact-path-text (:workspace-root details)
                                                      (util/redact-secret-text (or (some->
                                                                                     error*

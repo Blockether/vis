@@ -173,7 +173,7 @@
                                               :result {:records [1 2 3]}})]
 
                    (expect (nil? (:presentation terminal)))
-                   (expect (some? (:result-summary terminal))))))
+                   (expect (= {"records" [1 2 3]} (wire/parse-json (:result-summary terminal)))))))
 
 (defdescribe
   result-presentation-test
@@ -747,7 +747,7 @@
                                    :outcome :succeeded
                                    :result result})]
 
-        (expect (= (pr-str result) (:result-summary terminal))))))
+        (expect (= result (:result-summary terminal))))))
 
 (defdescribe
   activity-event-contract-test
@@ -956,9 +956,31 @@
                                    :result {:transcript beyond-budget}})]
 
         (expect (true? (:succeeded terminal)))
-        (expect (re-find #"…" (:result-summary terminal)))
+        (expect (some #{"…"} (get (wire/parse-json (:result-summary terminal)) "transcript")))
         (expect (true? (:result-truncated terminal)))
         (expect (<= (event/utf8-bytes (:result-summary terminal)) event/max-detail-bytes))))
+  (it "keeps an oversized structured summary readable as JSON within the byte limit"
+      (let [ctx
+            (event/context)
+
+            result
+            {:records (vec (repeat 4 (apply str (repeat event/max-detail-bytes "\n"))))}
+
+            terminal
+            (event/terminal-event ctx
+                                  (event/invocation ctx nil)
+                                  {:operation :custom.lookup
+                                   :started-at-ms (System/currentTimeMillis)
+                                   :outcome :succeeded
+                                   :result result})
+
+            summary
+            (:result-summary terminal)]
+
+        (expect (true? (:result-truncated terminal)))
+        (expect (string? (wire/parse-json summary)))
+        (expect (some? (re-find #"…" (wire/parse-json summary))))
+        (expect (<= (event/utf8-bytes summary) event/max-detail-bytes))))
   (it "records actual parentage and independent wrapper order"
       (let [ctx
             (event/context)

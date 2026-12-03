@@ -25,7 +25,7 @@
       "resources": []
     },
     {
-      "result_summary": "\"patched presenter.clj\"",
+      "result_summary": "patched presenter.clj",
       "id": "result-1",
       "summary": "src/com/blockether/vis/internal/activity/presenter.clj",
       "signal": "mutation",
@@ -92,7 +92,7 @@
       "resources": []
     },
     {
-      "result_summary": "\"# Activity\\n\\nOpen an operation to read its **retained result**.\\n\\n- Read opens the file.\\n- Patch shows the applied changes.\"",
+      "result_summary": "# Activity\n\nOpen an operation to read its **retained result**.\n\n- Read opens the file.\n- Patch shows the applied changes.",
       "id": "result-3",
       "summary": "activity",
       "signal": "observation",
@@ -120,7 +120,7 @@
       "resources": []
     },
     {
-      "result_summary": "{:title \"Activity review\", :entry_id 42, :thread_id 42, :ping [\"reviewer\"], :content \"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
+      "result_summary": "{\"title\":\"Activity review\",\"entry_id\":42,\"thread_id\":42,\"ping\":[\"reviewer\"],\"content\":\"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
       "id": "result-4",
       "summary": "Activity review",
       "signal": "observation",
@@ -148,7 +148,7 @@
       "resources": []
     },
     {
-      "result_summary": "{:title \"Activity review\", :entry_id 42, :thread_id 42, :ping [\"reviewer\"], :content \"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
+      "result_summary": "{\"title\":\"Activity review\",\"entry_id\":42,\"thread_id\":42,\"ping\":[\"reviewer\"],\"content\":\"Read links to the file; Patch shows its **changes** after one disclosure.\"}",
       "id": "result-5",
       "summary": "Activity review",
       "signal": "observation",

@@ -39,6 +39,23 @@
                                            "declaration"
                                            {"presenter" "tests" "state" "succeeded"}))))))
 
+(defdescribe result-summary-fixture-test
+             (it "validates retained result summaries as Activity text"
+                 (let [read-fixture
+                       (fn [name]
+                         (json/read-str (slurp (io/resource (str "vis-contract/fixtures/" name)))))
+
+                       results
+                       (read-fixture "activity-results.json")
+
+                       read-session
+                       (read-fixture "activity-read-session.json")]
+
+                   (doseq [projection [results read-session]]
+                     (expect (document/valid-json? "activity" "projection" projection)))
+                   (expect (string? (json/read-str (get-in read-session
+                                                           ["rows" 0 "result_summary"])))))))
+
 (defdescribe persistent-handle-id-contract-test
              (it "persistent handle id contract"
                  (let [fixture

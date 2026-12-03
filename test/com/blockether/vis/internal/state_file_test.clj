@@ -126,19 +126,69 @@
             (expect (not (.exists boot))))))))
 
 (defdescribe migration-failure-test
-             (it "does not remove the old value when the new file is not valid"
+             (it "does not remove an invalid old value when the destination is invalid"
                  (let [old
                        (io/file *store* "relay.edn")
 
-                       value
-                       (pr-str {:url "https://relay.example.test"})]
+                       file
+                       (io/file *store* "relay.json")]
 
-                   (spit old value)
-                   (spit (io/file *store* "relay.json") "null")
+                   (spit old "{:url 42}")
+                   (spit file "null")
                    (expect (= :vis/state-migration-failed
                               (try (migrate-test-store!)
                                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-                   (expect (= value (slurp old))))))
+                   (expect (= "{:url 42}" (slurp old)))
+                   (expect (= "null" (slurp file)))))
+             (it "replaces a JSON object that does not satisfy the credential schema"
+                 (let [dir
+                       (io/file *store* "mcp-tokens")
+
+                       old
+                       (io/file dir "example.edn")
+
+                       file
+                       (io/file dir "example.json")]
+
+                   (.mkdirs dir)
+                   (spit old (pr-str {:token "test-old"}))
+                   (spit file "{}")
+                   (migrate-test-store!)
+                   (expect (= {"token" "test-old"} (checked-json "mcp_tokens" file)))
+                   (expect (= "rw-------" (mode file)))
+                   (expect (not (.exists old)))))
+             (it "replaces malformed JSON with a valid legacy value"
+                 (let [old
+                       (io/file *store* "relay.edn")
+
+                       file
+                       (io/file *store* "relay.json")]
+
+                   (doseq [malformed ["{" "{\"url\": \"https://new.example.test\"} {}"]]
+                     (spit old (pr-str {:url "https://example.test/relay"}))
+                     (spit file malformed)
+                     (migrate-test-store!)
+                     (expect (= {"url" "https://example.test/relay"} (checked-json "relay" file)))
+                     (expect (not (.exists old))))))
+             (it "keeps valid JSON credentials and makes the file owner-only before deleting EDN"
+                 (let [dir
+                       (io/file *store* "mcp-tokens")
+
+                       old
+                       (io/file dir "example.client-secret.edn")
+
+                       file
+                       (io/file dir "example.client-secret.json")]
+
+                   (.mkdirs dir)
+                   (spit old (pr-str {:client-secret "test-old"}))
+                   (spit file "{\"client_secret\":\"test-new\"}")
+                   (Files/setPosixFilePermissions (.toPath file)
+                                                  (PosixFilePermissions/fromString "rw-r--r--"))
+                   (migrate-test-store!)
+                   (expect (= {"client_secret" "test-new"} (checked-json "mcp_client_secret" file)))
+                   (expect (= "rw-------" (mode file)))
+                   (expect (not (.exists old))))))
 
 (defdescribe
   oauth-files-test
