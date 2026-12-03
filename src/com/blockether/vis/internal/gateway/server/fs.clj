@@ -110,18 +110,17 @@
         (str/trim (str name))]
 
     (cond (str/blank? folder)
-          (http/error-response 400 :invalid-request "name must be a non-blank string")
+          (http/public-error-response 400 :invalid-request "name must be a non-blank string")
           (or (re-find #"[/\\]" folder) (contains? #{"." ".."} folder))
-          (http/error-response 400 :invalid-request "name must be a single folder name")
-          (not (.isDirectory parent)) (http/error-response 404
-                                                           :not-a-directory "no such directory"
-                                                           :path (.getAbsolutePath parent))
+          (http/public-error-response 400 :invalid-request "name must be a single folder name")
+          (not (.isDirectory parent))
+          (http/public-error-response 404 :not-a-directory "no such directory"
+                                      :path (.getAbsolutePath parent))
           :else (let [^java.io.File made (io/file parent folder)]
                   (if (or (.isDirectory made) (.mkdir made))
                     (http/json-response 201 (fs-entry made))
-                    (http/error-response 400
-                                         :mkdir-failed "could not create that folder"
-                                         :path (.getAbsolutePath made)))))))
+                    (http/public-error-response 400 :mkdir-failed "could not create that folder"
+                                                :path (.getAbsolutePath made)))))))
 
 (defn session-readable-file
   "Resolve a file using the session's live filesystem roots and read gates. The same

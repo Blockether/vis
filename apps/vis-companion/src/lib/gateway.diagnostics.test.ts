@@ -146,16 +146,14 @@ describe('gateway request diagnostics', () => {
       'fetch',
       vi.fn(
         async () =>
-          new Response('{"error":{"type":"unavailable","message":"The gateway is unavailable.","is_public":true}}', {
+          new Response('{"error":{"type":"unavailable","message":"the gateway is unavailable"}}', {
             status: 503,
             headers: { 'Content-Type': 'application/json' },
           }),
       ),
     );
 
-    await expect(new GatewayClient(conn).status()).rejects.toMatchObject({
-      message: 'The gateway is unavailable.',
-    } satisfies Partial<GatewayError>);
+    await expect(new GatewayClient(conn).status()).rejects.toBeInstanceOf(GatewayError);
     expect(finishRequestDiagnostic).toHaveBeenCalledWith('error', {
       status: 503,
       outcome: 'http_error',
@@ -164,12 +162,12 @@ describe('gateway request diagnostics', () => {
     expect(JSON.stringify(finishRequestDiagnostic.mock.calls)).not.toContain('unavailable');
   });
 
-  it.each([undefined, false, 1])('does not display unmarked gateway text (%s)', async (is_public) => {
+  it('shows a folder refusal from a gateway without public error markers', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ error: { type: 'unavailable', message: 'private details', is_public } }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } },
+      JSON.stringify({ error: { type: 'not-a-directory', message: 'no such directory' } }),
+      { status: 404, headers: { 'Content-Type': 'application/json' } },
     )));
-    await expect(new GatewayClient(conn).status()).rejects.toMatchObject({ message: 'HTTP 503' });
+    await expect(new GatewayClient(conn).createDirectory('/gone', 'new')).rejects.toThrow('no such directory');
   });
 
   it('does not repeat credentials from a malformed gateway address', async () => {

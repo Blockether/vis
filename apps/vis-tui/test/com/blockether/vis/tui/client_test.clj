@@ -631,7 +631,7 @@
                  {:status 503
                   :body
                   (.getBytes
-                    "{\"error\":{\"type\":\"web_app_missing\",\"message\":\"No web bundle.\",\"is_public\":true}}"
+                    "{\"error\":{\"code\":\"web_app_missing\",\"message\":\"No web bundle.\"}}"
                     "UTF-8")})
                (expect (= "No web bundle."
                           (try (client/session-export "s1" :html)
@@ -677,7 +677,7 @@
              (reset! answer
                {:status 400
                 :body
-                "{\"error\":{\"type\":\"invalid-snapshot\",\"message\":\"Not a snapshot.\",\"is_public\":true}}"})
+                "{\"error\":{\"code\":\"session/invalid-snapshot\",\"message\":\"Not a snapshot.\"}}"})
              (expect (= "Not a snapshot."
                         (try (client/import-session! file {:root "/code"})
                              (catch clojure.lang.ExceptionInfo e (ex-message e)))))))
@@ -939,6 +939,20 @@
                                  ["DELETE" "/v1/projects/a?is_recursive=true"]]
                                 @requests))))))
 
+(defdescribe project-folder-refusal-from-an-older-gateway
+  (it "shows the folder error without a public marker"
+      (with-redefs-fn {#'client/target! (constantly {})
+                       #'client/ensure-client! (constantly nil)
+                       #'client/gw-send! (fn [_ method path _]
+                                           (expect (= ["POST" "/v1/fs/actions/mkdir"] [method path]))
+                                           {:status 404
+                                            :body (wire/json-str
+                                                    {"error" {"type" "not-a-directory"
+                                                              "message" "no such directory"}})})}
+        #(expect (= "no such directory"
+                    (try (client/create-directory! "/gone" "new")
+                         (catch clojure.lang.ExceptionInfo e (ex-message e))))))))
+
 ;; Regression: speech and voice refusals answered a bare `{"error": "..."}` body that only
 ;; the speech readers understood; they now carry the gateway's canonical error envelope.
 (defdescribe
@@ -947,25 +961,21 @@
       (with-redefs [client/request!
                     (fn [method path _opts]
                       (expect (= [:post "/v1/voice/model?engine=parakeet"] [method path]))
-                      (let [body {"error" {"type" "engine-unavailable"
-                                           "message" "no transcription engine is registered"
-                                           "is_public" true}}]
-                        (expect (document/valid-json? "gateway" "error_response" body))
-                        {:status 501 :body (wire/json-str body)}))]
+                      {:status 501
+                       :body (str "{\"error\":{\"type\":\"engine-unavailable\","
+                                  "\"message\":\"no transcription engine is registered\"}}")})]
         (let [failure (try (client/prepare-speech-model! :transcribe {:engine-id "parakeet"})
                            nil
                            (catch clojure.lang.ExceptionInfo e e))]
           (expect (= "no transcription engine is registered" (ex-message failure)))
           (expect (= 501 (:http-status (ex-data failure))))))
-      (doseq [body [{"error" "legacy"}
-                    {"error" {"message" "private details"}}
-                    {"error" {"message" "private details" "is_public" 1}}
-                    {"message" "private details"}]]
-        (with-redefs [client/request! (fn [& _] {:status 502 :body (wire/json-str body)})]
-          (expect (= "gateway HTTP 502"
-                     (try (client/prepare-speech-model! :synthesize {:engine-id "pocket"})
-                          nil
-                          (catch clojure.lang.ExceptionInfo e (ex-message e)))))))))
+      ;; a refusal without the canonical message still names its HTTP status
+      (with-redefs [client/request! (fn [& _]
+                                      {:status 502 :body "{\"error\":\"legacy\"}"})]
+        (expect (= "gateway HTTP 502"
+                   (try (client/prepare-speech-model! :synthesize {:engine-id "pocket"})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e (ex-message e))))))))
 
 (defdescribe submit-turn-sync-reads-a-rejected-body-under-json-names
              (it "submit turn sync reads a rejected body under json names"

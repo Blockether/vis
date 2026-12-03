@@ -259,16 +259,6 @@
                              :else (str body)))
       {}))
 
-(defn- public-error-text
-  [parsed]
-  (let [error (get parsed "error")
-        message (get error "message")]
-    (when (and (true? (get error "is_public"))
-               (string? message)
-               (not (str/blank? message))
-               (not (re-find #"[\p{C}\p{Zl}\p{Zp}]" message)))
-      message)))
-
 (defn- checked-json
   "The parsed JSON body of `response`. Throws with `:http-status` on a 4xx or 5xx."
   [response]
@@ -276,10 +266,13 @@
         (long (:status response))
 
         parsed
-        (parse-json-body (:body response))]
+        (parse-json-body (:body response))
+
+        reason
+        (or (get parsed "message") (get-in parsed ["error" "message"]))]
 
     (when (>= status 400)
-      (throw (ex-info (or (public-error-text parsed) (str "gateway HTTP " status))
+      (throw (ex-info (or reason (str "gateway HTTP " status))
                       (assoc parsed
                         :http-status status
                         :vis/user-error true))))
@@ -2137,7 +2130,7 @@
   [response]
   (let [body (wire/parse-json (response-text (:body response)))]
     (when-not (< (long (:status response)) 400)
-      (throw (ex-info (or (public-error-text body)
+      (throw (ex-info (or (get-in body ["error" "message"])
                           (str "gateway HTTP " (:status response)))
                       {:http-status (:status response) :body body})))
     body))

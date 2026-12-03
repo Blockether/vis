@@ -830,18 +830,10 @@ function bytesAsBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Show only text the gateway marked public. */
-export function publicGatewayErrorText(parsed: unknown): string | null {
-  const error = (parsed as { error?: { is_public?: unknown; message?: unknown } } | undefined)?.error;
-  const message = error?.message;
-  return error?.is_public === true &&
-    typeof message === 'string' && message.trim() && !/[\p{C}\p{Zl}\p{Zp}]/u.test(message)
-    ? message
-    : null;
-}
-
+/** The gateway's canonical `error.message`, or the bare status when it sent none. */
 function errorText(parsed: unknown, status: number): string {
-  return publicGatewayErrorText(parsed) ?? `HTTP ${status}`;
+  const message = (parsed as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return typeof message === 'string' && message ? message : `HTTP ${status}`;
 }
 
 /** Add the engine selector every voice/speech endpoint shares. */

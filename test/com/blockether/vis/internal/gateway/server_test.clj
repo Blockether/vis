@@ -6116,13 +6116,22 @@
           (expect (= 400 (:status response)) (str "refuses " (pr-str name)))
           (expect (= "invalid-request"
                      (get-in (wire/parse-json (:body response)) ["error" "type"])))))
-      ;; a parent that does not exist is a 404, not a silent mkdir -p
-      (let [response (#'fs-api/create-directory-handler
-                      (json-body {:path (.getAbsolutePath (fs-child root "nowhere"))
-                                  :name "delta"}))]
-        (expect (= 404 (:status response)))
-        (expect (= "not-a-directory"
-                   (get-in (wire/parse-json (:body response)) ["error" "type"])))))))
+      (let [file (fs-child root "already-a-file")]
+        (try
+          (spit file "not a folder")
+          (doseq [[parent name status code message]
+                  [[(fs-child root "nowhere") "delta" 404 "not-a-directory" "no such directory"]
+                   [root "already-a-file" 400 "mkdir-failed" "could not create that folder"]
+                   [root " " 400 "invalid-request" "name must be a non-blank string"]
+                   [root "a/b" 400 "invalid-request" "name must be a single folder name"]]]
+            (let [response (#'fs-api/create-directory-handler
+                            (json-body {:path (.getAbsolutePath ^java.io.File parent) :name name}))
+                  body (wire/parse-json (:body response))]
+              (expect (= status (:status response)))
+              (expect (document/valid-json? "gateway" "error_response" body))
+              (expect (= {"type" code "message" message "is_public" true}
+                         (select-keys (get body "error") ["type" "message" "is_public"])))))
+          (finally (.delete file)))))))
 
 ;; Regression, user report ("the project should have paging, and it should be
 ;; supported by the backend"): a client could only page the WHOLE fleet, so a
