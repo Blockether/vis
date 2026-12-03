@@ -193,3 +193,16 @@
                        (lf/prioritize-limit-rows
                          [{:id :chat :is-unlimited true}
                           {:id :premium_interactions :used 5 :limit 5 :remaining 0}]))))))
+
+(defdescribe quota-presentation-test
+  (it "marks a rate with zero inferred percent left as exhausted"
+      (let [row {:id :rate :kind :rate :limit 100 :used 100}
+            report (lf/present-report "Test" {:dynamic {:limits [row]}})
+            display (get-in report [:dynamic :limits 0 :presentation])]
+        (expect (= 0 (:percent-left display)))
+        (expect (true? (:is-exhausted display)))))
+  (it "ranks an unreported window with a reset after unlimited quotas"
+      (let [rows [{:id :reset-only :window {:resets-at-ms 4000}}
+                  {:id :unlimited :is-unlimited true}]
+            report (lf/present-report "Test" {:dynamic {:limits rows}})]
+        (expect (= [:unlimited :reset-only] (mapv :id (get-in report [:dynamic :limits])))))))

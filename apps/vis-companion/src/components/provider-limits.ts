@@ -1,4 +1,4 @@
-import type { RouterProvider } from '../lib/types';
+import type { ProviderLimitRow, RouterProvider } from '../lib/types';
 
 /** `12m`, `3h`, `6d` — coarse on purpose: this is a hint, not a countdown. */
 export function humanMs(ms: number): string {
@@ -9,7 +9,25 @@ export function humanMs(ms: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-/** The quota window closest to running out, for the collapsed row. */
+/** Read the reported number from a compatible gateway without presentation. */
+export function legacyQuotaValue(row: ProviderLimitRow): string | null {
+  if (row.is_unlimited) return 'unlimited';
+  if (typeof row.remaining === 'number' && row.kind === 'rate' && row.limit === 100) {
+    return `${row.remaining}% left`;
+  }
+  const limit = typeof row.limit === 'number' ? `/${row.limit}` : '';
+  if (typeof row.remaining === 'number') return `${row.remaining}${limit} left`;
+  if (typeof row.used === 'number') return `${row.used}${limit} used`;
+  return null;
+}
+
+/** The gateway's quota mark, or the first reported number from a legacy gateway. */
 export function providerQuotaMark(provider: RouterProvider): string | null {
-  return provider.limits?.dynamic?.quota_mark ?? null;
+  const dynamic = provider.limits?.dynamic;
+  if (dynamic?.quota_mark != null) return dynamic.quota_mark;
+  const rows = dynamic?.limits;
+  if (!rows || rows.some((row) => row.presentation)) return null;
+  const row = rows.find((row) => !row.is_unlimited &&
+    (typeof row.remaining === 'number' || typeof row.used === 'number'));
+  return row ? legacyQuotaValue(row) : null;
 }

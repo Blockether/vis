@@ -9,7 +9,7 @@ import type {
   RouterProvider,
 } from '../lib/types';
 import { ProviderLimitReset } from './ProviderLimitReset';
-import { humanMs, providerQuotaMark } from './provider-limits';
+import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
 import { useClock } from '../lib/clock';
@@ -163,7 +163,8 @@ export function providerLimitsLine(provider: RouterProvider): string | null {
   const rows = report?.dynamic?.limits;
   if (!rows?.length) return null;
   const text = rows.slice(0, 2)
-    .map((row) => row.presentation?.summary_text ?? row.label)
+    .map((row) => row.presentation?.summary_text ??
+      (row.label ? [row.label, legacyQuotaValue(row)].filter(Boolean).join(' ') : null))
     .filter(Boolean)
     .join(' · ');
   return text || null;
@@ -191,7 +192,7 @@ export function ProviderLimitMeters({
   className?: string;
 }) {
   const rows = provider.limits?.dynamic?.limits ?? [];
-  // An older gateway can still name the window. Do not infer a meter from its raw quota.
+  // An older gateway can also report a raw value, but only presentation gives a meter.
   const shown = rows
     .map((row) => ({ row, label: row.presentation?.label ?? row.label }))
     .filter((item): item is { row: ProviderLimitRow; label: string } => !!item.label);
@@ -209,7 +210,7 @@ export function ProviderLimitMeters({
                 {label}
               </Text>
               <Text variant="meta" className="shrink-0 tabular-nums">
-                {row.presentation?.value}
+                {row.presentation?.value ?? legacyQuotaValue(row)}
                 {reset && ` · resets in ${reset}`}
               </Text>
             </span>

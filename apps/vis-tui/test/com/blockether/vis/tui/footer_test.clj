@@ -105,6 +105,16 @@
 
 (defdescribe
   build-segments-test
+  (it "shows the raw quota number from a compatible gateway without presentation"
+      (let [decode @#'vis/provider-limits<-wire
+            report (decode {"status" "ok"
+                            "dynamic" {"limits" [{"id" "chat" "label" "Chat" "is_unlimited" true}
+                                                  {"id" "completions" "label" "Completions" "is_unlimited" true}
+                                                  {"id" "codex-5h" "label" "Codex 5h quota (%)"
+                                                   "kind" "rate" "limit" 100 "remaining" 45}]}})
+            db {:provider-limits {:provider-id :openai-codex :report report}}]
+        (expect (= "Codex 5h quota (%) 45% left"
+                   (#'footer/generic-limits-footer-text db :openai-codex 0)))))
   (it
     "shows Codex dynamic quota windows in the limits row"
     (let [build-limits-segments

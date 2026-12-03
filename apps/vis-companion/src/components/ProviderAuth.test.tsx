@@ -527,6 +527,22 @@ describe('providerLimitsLine', () => {
     } as ProviderLimits,
   });
 
+  it('shows the reported quota number even without gateway presentation', () => {
+    const legacy = {
+      ...copilot(),
+      limits: { dynamic: { limits: [
+        { id: 'codex-5h', label: 'Codex 5h quota (%)', kind: 'rate', limit: 100, remaining: 45 },
+      ] } },
+    };
+    expect(providerLimitsLine(legacy)).toBe('Codex 5h quota (%) 45% left');
+    const meters = render(<ProviderLimitMeters provider={legacy} now={0} />);
+    expect(screen.getByText('45% left')).toBeVisible();
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+    meters.unmount();
+    render(<ProviderRows auth={state({ providers: [legacy] })} />);
+    expect(screen.getByText('45% left')).toBeVisible();
+  });
+
   it('prints the first two gateway cells without deriving text from raw counts', () => {
     expect(providerLimitsLine(copilot())).toBe('Premium interactions 80% used · Chat unlimited');
   });

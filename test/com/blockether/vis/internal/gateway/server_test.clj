@@ -3708,7 +3708,15 @@
 
           report
           (fn [id]
-            {:provider-id id :status :ok :fetched-at-ms 1 :static {} :dynamic {:limits []}})]
+            {:provider-id id
+             :status :ok
+             :fetched-at-ms 1
+             :static {}
+             :dynamic {:limits (if (= id :alpha)
+                                 [{:id :requests :label "Requests" :scope :account :kind :requests
+                                   :precision :exact :source :provider-api :is-unlimited false
+                                   :limit 20 :remaining 9}]
+                                 [])}})]
 
       (with-redefs-fn
         {#'providers/picker-fleet (constantly [{:id :alpha
@@ -3754,6 +3762,9 @@
             (expect (= [true false] (mapv #(get % "is_available") models)))
             (expect (= ["metered" "local"] (mapv #(get % "billing") models)))
             (expect (= ["alpha" "beta"] (mapv #(get-in % ["limits" "provider_id"]) models)))
+            (expect (= "45%" (get-in alpha ["limits" "dynamic" "quota_mark"])))
+            (expect (= "45% left"
+                       (get-in alpha ["limits" "dynamic" "limits" 0 "presentation" "value"])))
             (expect (= {"input" 3.0
                         "output" 15.0
                         "cache_read" 0.3

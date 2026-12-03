@@ -406,24 +406,26 @@
     (cond-> {:label (if owned? (str/join " " tail) label)
              :value (if (:is-unlimited row) usage (or left-text used note "not reported"))
              :summary-text (if usage (str label " " usage) label)
-             :is-exhausted (limit-row-exhausted? row)}
+             :is-exhausted (or (limit-row-exhausted? row)
+                               (and (nil? (:remaining row)) (= 0 left)))}
       (some? left)
       (assoc :percent-left left))))
 
 (defn- quota-sort-key
-  [{:keys [presentation] :as row}]
+  [{:keys [presentation remaining limit used] :as row}]
   (let [[category pressure]
         (limit-row-pressure row)
 
         left
         (:percent-left presentation)
 
-        has-counts?
-        (and (number? (:remaining row)) (number? (:limit row)) (pos? (double (:limit row))))]
+        positive-limit?
+        (and (number? limit) (pos? (double limit)))]
 
-    (cond (or (:is-unlimited row) (zero? (long category)) has-counts?) [category pressure]
+    (cond (:is-exhausted presentation) [0 0.0]
+          (or (:is-unlimited row) (and positive-limit? (number? remaining))) [category pressure]
           (some? left) [category (/ (double left) 100.0)]
-          (or (generic-limit-has-signal? row) (quota-note row)) [category pressure]
+          (or (and positive-limit? (number? used)) (quota-note row)) [category pressure]
           :else [3 0.0])))
 
 (defn- footer-sort-key

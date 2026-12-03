@@ -753,6 +753,7 @@ export interface ProviderStatus {
 export interface ProviderLimitRow {
   id?: string;
   label?: string;
+  kind?: string;
   used?: number;
   limit?: number;
   remaining?: number;

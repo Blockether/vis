@@ -1800,18 +1800,38 @@
         {:outcome outcome}
         (throw (ex-info "Could not confirm the reset. Retry the same attempt." {}))))))
 
+(defn- legacy-footer-cell
+  "Show the reported number from a compatible gateway without presentation."
+  [row]
+  (let [{:strs [label kind limit remaining used is_unlimited]}
+        row
+
+        suffix
+        (when (number? limit) (str "/" limit))
+
+        value
+        (cond is_unlimited nil
+              (and (number? remaining) (= "rate" kind) (number? limit) (== 100.0 (double limit)))
+              (str remaining "% left")
+              (number? remaining) (str remaining suffix " left")
+              (number? used) (str used suffix " used"))]
+    (when (and label value)
+      {:text (str label " " value) :resets-at-ms (get-in row ["window" "resets_at_ms"])})))
+
 (defn- provider-footer-cells<-wire
   [limits]
-  (->> limits
-       (keep (fn [row]
-               (when-let [cell (get-in row ["presentation" "footer"])]
-                 {:rank (get cell "rank")
-                  :text (get cell "text")
-                  :group-label (get cell "group_label")
-                  :grouped-text (get cell "grouped_text")
-                  :resets-at-ms (get-in row ["window" "resets_at_ms"])})))
-       (sort-by :rank)
-       vec))
+  (if (some #(get % "presentation") limits)
+    (->> limits
+         (keep (fn [row]
+                 (when-let [cell (get-in row ["presentation" "footer"])]
+                   {:rank (get cell "rank")
+                    :text (get cell "text")
+                    :group-label (get cell "group_label")
+                    :grouped-text (get cell "grouped_text")
+                    :resets-at-ms (get-in row ["window" "resets_at_ms"])})))
+         (sort-by :rank)
+         vec)
+    (into [] (keep legacy-footer-cell) limits)))
 
 (defn- provider-limits<-wire
   "Restore the gateway provider-limits report to the engine/TUI shape using the
