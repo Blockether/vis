@@ -387,6 +387,7 @@
              :next-cursor (:next-cursor page)
              :has-more (:has-more page)}
       (seq grouped) (assoc :grouped (:grouped page))
+      (:grouped-rest page) (assoc :grouped-rest (:grouped-rest page))
       (nil? after) (assoc :overview (state/projects-overview :all dirty (:facts page)))
       ;; The live wall of EVERY project rides the fleet head: one read instead of
       ;; one `/v1/session-groups` read for each project on the screen.
@@ -465,6 +466,10 @@
    it, so the two reads agree by construction instead of by timing. Clients send
    them only while archived groups are on screen: live groups are never paged.
    Without them every filed session comes back, as before.
+
+   `shelf_limit` is the number of rows ONE shelf paints. Each shelf then holds its
+   first `shelf_limit` rows, and `grouped_rest` counts the rows that each longer
+   shelf left out (`state/list-sessions-page`). Without it every shelf is whole.
 
    `group_id` cuts the same list to ONE group's sessions: with `archived=only` it
    answers the rows a human archived INSIDE a group that is still active, which is
@@ -549,6 +554,12 @@
         group-offset
         (http/query-long request "group_offset")
 
+        ;; The rows ONE shelf paints before its reader asks for more. The rest of each
+        ;; shelf comes back as counts under `grouped_rest`, so a project poll does not
+        ;; decorate and send every filed session for a band that paints sixty.
+        shelf-limit
+        (http/query-long request "shelf_limit")
+
         ;; A read that named neither a window nor a cut asked for every session in the
         ;; store. The head window is what it gets, and `next_cursor` carries anyone who
         ;; wants the rest.
@@ -584,21 +595,25 @@
               (http/error-response
                 400
                 :invalid-window
-                "limit must be an integer and after must be a <band>:<key>:<id> cursor"))]
+                "limit must be an integer and after must be a <band>:<key>:<id> cursor")
+              (and (given? "shelf_limit") (not (and shelf-limit (<= 0 (long shelf-limit)))))
+              (http/error-response 400 :invalid-window "shelf_limit must be a non-negative integer"))]
 
     (if refusal
       refusal
-      (let [opts {:limit window-limit
-                  :after after
-                  :root root
-                  :project-id project-id
-                  :id-prefix id-prefix
-                  :group-id group-id
-                  :ids ids
-                  :dirty dirty
-                  :grouped grouped
-                  :archived archived
-                  :include-empty (= "true" include-empty)}
+      (let [opts (cond-> {:limit window-limit
+                          :after after
+                          :root root
+                          :project-id project-id
+                          :id-prefix id-prefix
+                          :group-id group-id
+                          :ids ids
+                          :dirty dirty
+                          :grouped grouped
+                          :archived archived
+                          :include-empty (= "true" include-empty)}
+                   shelf-limit
+                   (assoc :shelf-limit shelf-limit))
             request-key [opts group-limit group-offset]]
         (revalidate-session-list request request-key
                                  #(session-list-payload opts group-limit group-offset))))))

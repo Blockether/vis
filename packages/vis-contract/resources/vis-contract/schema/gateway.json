@@ -4192,6 +4192,15 @@
               "description": "The number of session groups to skip with `grouped=aside`."
             },
             {
+              "name": "shelf_limit",
+              "in": "query",
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "The maximum number of sessions of one group in `grouped`. The other sessions of the group are counted in `grouped_rest`."
+            },
+            {
               "name": "include_empty",
               "in": "query",
               "schema": {
@@ -11998,6 +12007,48 @@
         "pink"
       ]
     },
+    "session_shelf_rest": {
+      "description": "The sessions of one group that a session list with `shelf_limit` does not send. An archived session counts only in `sessions`.",
+      "type": "object",
+      "properties": {
+        "group_id": {
+          "type": "string"
+        },
+        "sessions": {
+          "description": "The number of sessions that are not sent.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "live": {
+          "description": "The sessions with a running turn that do not wait for input.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "awaiting": {
+          "description": "The sessions that wait for input.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "unread": {
+          "description": "The sessions with an unread answer whose newest turn did not stop.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "stopped": {
+          "description": "The sessions with an unread answer whose newest turn stopped or failed.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "group_id",
+        "sessions",
+        "live",
+        "awaiting",
+        "unread",
+        "stopped"
+      ]
+    },
     "session_list": {
       "type": "object",
       "properties": {
@@ -12017,6 +12068,23 @@
         "session_group_page": {
           "description": "Head of a grouped=aside list cut to one project: its page of groups in the same archive view and group window.",
           "$ref": "#/$defs/session_group_page"
+        },
+        "grouped": {
+          "description": "The sessions filed in a group, outside the page, on the head of a grouped=aside list. It is null on a later page. With `shelf_limit`, each group has its first `shelf_limit` sessions here.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/session"
+          }
+        },
+        "grouped_rest": {
+          "description": "Head of a grouped=aside list with `shelf_limit` only: for each group with more sessions than `shelf_limit`, the counts of the sessions that are not in `grouped`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session_shelf_rest"
+          }
         },
         "total": {
           "type": "integer"

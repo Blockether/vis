@@ -184,8 +184,11 @@ describe('gateway-backed project pages', () => {
       expect(first).toHaveLength(3);
       // The shelves ride along with the window: a project's filed sessions are answered
       // complete beside it, so a group is never cut by the pager (BLO-167). Live groups are
-      // never paged either: the read names no band window, so every live shelf comes back.
-      expect(first[0]).toBe('/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside');
+      // never paged either: the read names no band window, so every live shelf comes back,
+      // each one as deep as a band paints it.
+      expect(first[0]).toBe(
+        '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=60',
+      );
       expect(first.slice(1).every((read) => read.includes('&after='))).toBe(true);
       expect(first.every((read) => read.includes('limit=15'))).toBe(true);
       expect(shown(view)[0]).toBe('alpha 00');
@@ -220,7 +223,7 @@ describe('gateway-backed project pages', () => {
       expect(view.getByText('Page 3 of 3')).toHaveAttribute('aria-live', 'polite');
       expect(view.getByLabelText('Next page')).toBeDisabled();
       // Later pages refresh the grouped sidecar with one loose row, never the whole machine.
-      const sidecar = '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=1&grouped=aside';
+      const sidecar = '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=1&grouped=aside&shelf_limit=60';
       expect(pageReads(view).filter((read) => !read.includes('limit=15'))).toEqual([sidecar]);
     } finally {
       view.unmount();

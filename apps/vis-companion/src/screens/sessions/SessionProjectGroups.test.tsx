@@ -14,6 +14,7 @@ import {
   releaseLift,
 } from '../../lib/session-drag';
 import type { ArchiveView, BandWindow, Session, SessionGroup, SettingsTarget } from '../../lib/types';
+import { SHELF_ROWS } from './agent-nesting';
 import { ProjectGroup, type ProjectActions, type ProjectCreation } from './SessionProjectGroups';
 
 const conn = STORY_FLEET_CONNS[0];
@@ -1497,6 +1498,34 @@ describe('ProjectGroup groups', () => {
   // Regression, user report (paraphrased: "groups gather sessions, so every live group must
   // always show; only archived groups, which pile up, may be paged, the same in the app and
   // the TUI"). The live wall is one list with no steps over it, read whole from the gateway.
+  // Regression, live gateway log: each poll of a project carried all 615 sessions of one
+  // band (about 560 KB) while the band painted at most 60 of them. The gateway now sends a
+  // shelf only as deep as the band paints, and counts the rest.
+  it('counts the shelf rows that the gateway kept back', async () => {
+    const page = {
+      rows: [LOOSE],
+      total: 1,
+      awaiting: [],
+      grouped: [ROWS[0], ROWS[1]],
+      groupedRest: [{ group_id: WALLET, sessions: 40, live: 2, awaiting: 1, unread: 3, stopped: 1 }],
+      nextCursor: '',
+    };
+    const client = machine({ heldProjectPage: () => page, listProjectPage: vi.fn(async () => page) });
+    mount(client);
+
+    const shelf = await band('Wallet work');
+    expect(
+      await within(shelf).findByRole('button', { name: 'Show 40 more sessions in Wallet work' }),
+    ).toHaveTextContent('40 hidden');
+    expect(screen.getByRole('button', { name: 'Collapse Wallet work' })).toHaveAccessibleDescription(
+      '1 session needs input. 2 live sessions. 1 stopped session. 3 sessions with new answers.',
+    );
+    // The read names the depth a band paints, so the gateway can keep the rest back.
+    expect(client.listProjectPage).toHaveBeenCalledWith(
+      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', undefined, true, SHELF_ROWS,
+    );
+  });
+
   it('shows every live band with no steps over them', async () => {
     const client = shelves();
     mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
@@ -1514,7 +1543,7 @@ describe('ProjectGroup groups', () => {
       undefined,
     );
     expect(client.listProjectPage).toHaveBeenLastCalledWith(
-      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', undefined, true,
+      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', undefined, true, SHELF_ROWS,
     );
     // One page of sessions is one page: that set has nothing to step through.
     const sessions = screen.getByText('Sessions').parentElement as HTMLElement;
@@ -1560,10 +1589,10 @@ describe('ProjectGroup groups', () => {
     );
     // The loose sessions stay live; the shelves under the archived bands come from the archive.
     expect(client.listProjectPage).toHaveBeenCalledWith(
-      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', turned, true,
+      ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', turned, true, SHELF_ROWS,
     );
     expect(client.listProjectPage).toHaveBeenCalledWith(
-      ROOT, 1, '', expect.any(Map), expect.any(AbortSignal), false, 'only', turned, true,
+      ROOT, 1, '', expect.any(Map), expect.any(AbortSignal), false, 'only', turned, true, SHELF_ROWS,
     );
   });
 
@@ -1638,7 +1667,7 @@ describe('ProjectGroup groups', () => {
           turned,
         );
         expect(client.listProjectPage).toHaveBeenCalledWith(
-          ROOT, 1, '', expect.any(Map), expect.any(AbortSignal), false, 'only', turned, true,
+          ROOT, 1, '', expect.any(Map), expect.any(AbortSignal), false, 'only', turned, true, SHELF_ROWS,
         );
       });
       const nextName = names[ARCHIVED_GROUPS_PAGE].name;

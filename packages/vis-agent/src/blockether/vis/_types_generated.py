@@ -2651,10 +2651,25 @@ class RouterSelection(TypedDict):
 RouterPatch: TypeAlias = RouterSelection | RouterFleet
 
 
+class SessionShelfRest(TypedDict):
+    """The sessions of one group that a session list with `shelf_limit` does not send.
+    An archived session counts only in `sessions`.
+    """
+
+    group_id: str
+    sessions: int
+    live: int
+    awaiting: int
+    unread: int
+    stopped: int
+
+
 class SessionList(TypedDict):
     sessions: list[SessionRecord]
     session_groups: NotRequired[list[SessionGroupRecord]]
     session_group_page: NotRequired[SessionGroupPage]
+    grouped: NotRequired[list[SessionRecord] | None]
+    grouped_rest: NotRequired[list[SessionShelfRest]]
     total: NotRequired[int]
     limit: NotRequired[int | None]
     has_more: NotRequired[bool]

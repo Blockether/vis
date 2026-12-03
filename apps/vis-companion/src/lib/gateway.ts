@@ -1491,8 +1491,25 @@ export interface ProjectPage {
    * (`listProjectPage`).
    */
   grouped: Session[];
+  /**
+   * The counts of the shelf rows a read with a shelf limit did NOT carry, one entry
+   * for each band that holds more than the limit (`?shelf_limit=`). A band paints its
+   * held rows and adds these counts to its status and to its `hidden` count. Empty
+   * on a read without a shelf limit, and absent from pins written by older clients.
+   */
+  groupedRest?: ShelfRest[];
   /** The matching wall on a head read; absent from pins written by older clients. */
   groupPage?: SessionGroupPage | null;
+}
+
+/** The facts of the shelf rows one band did not receive (`grouped_rest`). */
+export interface ShelfRest {
+  group_id: string;
+  sessions: number;
+  live: number;
+  awaiting: number;
+  unread: number;
+  stopped: number;
 }
 /**
  * The project windows ONE reader is holding, and the validator each was issued
@@ -4782,6 +4799,11 @@ export class GatewayClient {
    *
    * `warmTranscripts` prepares recent answers for a visible page. Reads ahead and
    * administrative walks leave it off, so they cannot evict the visible transcript cache.
+   *
+   * `shelfLimit` is the number of rows ONE band paints. The gateway then sends the
+   * first `shelfLimit` rows of each shelf and only the counts of the rest
+   * (`groupedRest`). Without it each shelf is whole: one band of 615 sessions made
+   * each poll of its project about 560 KB, for a band that paints 60 rows.
    */
   async listProjectPage(
     root: string,
@@ -4793,21 +4815,23 @@ export class GatewayClient {
     archived: ArchiveView = 'exclude',
     bands?: BandWindow,
     warmTranscripts = false,
+    shelfLimit?: number,
   ): Promise<ProjectPage> {
     // The overlay rides down here too: a session holding words typed on THIS device
     // is in this device's list and in nobody else's, so a page cut without it is a
     // page short (see `dirtySessionIds`).
     await hydrateDraftMessages();
     const overlay = dirtySessionIds(this.base).join(',');
-    const key = this.projectWindowKey(root, limit, after, archived, bands);
+    const key = this.projectWindowKey(root, limit, after, archived, bands, shelfLimit);
     // Only the window this reader already shows can hold its next answer back.
     const seen = pins.get(key);
-    const pin = this.heldProjectWindow(root, limit, after, pins, archived, bands);
+    const pin = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit);
     const res = await this.requestFull<{
       sessions?: Session[];
       awaiting?: Session[];
       grouped?: Session[];
       session_group_page?: SessionGroupPage;
+      grouped_rest?: ShelfRest[];
       total?: number;
       next_cursor?: string | null;
     }>(
@@ -4816,7 +4840,9 @@ export class GatewayClient {
         after ? `&after=${encodeURIComponent(after)}` : ''
       }${overlay ? `&dirty=${encodeURIComponent(overlay)}` : ''}${
         archived === 'exclude' ? '' : `&archived=${archived}`
-      }&grouped=aside${bands ? `&group_limit=${bands.limit}&group_offset=${bands.offset}` : ''}`,
+      }&grouped=aside${bands ? `&group_limit=${bands.limit}&group_offset=${bands.offset}` : ''}${
+        shelfLimit === undefined ? '' : `&shelf_limit=${shelfLimit}`
+      }`,
       undefined,
       signal,
       pin?.etag ? { 'If-None-Match': pin.etag } : undefined,
@@ -4866,6 +4892,8 @@ export class GatewayClient {
       nextCursor: res.data?.next_cursor ?? '',
       awaiting,
       grouped,
+      // Like the shelves, the counts ride with the HEAD window alone.
+      groupedRest: shelved ? (res.data?.grouped_rest ?? []) : (pin?.page.groupedRest ?? []),
       groupPage: !after ? (res.data?.session_group_page ?? null) : null,
     };
     return remember({ etag: res.etag ?? '', page });
@@ -4886,8 +4914,9 @@ export class GatewayClient {
     pins: ProjectWindows,
     archived: ArchiveView = 'exclude',
     bands?: BandWindow,
+    shelfLimit?: number,
   ): ProjectPage | null {
-    const held = this.heldProjectWindow(root, limit, after, pins, archived, bands)?.page;
+    const held = this.heldProjectWindow(root, limit, after, pins, archived, bands, shelfLimit)?.page;
     return held ? this.withoutDeletedProjectSessions(held) : null;
   }
 
@@ -4898,8 +4927,9 @@ export class GatewayClient {
     pins: ProjectWindows,
     archived: ArchiveView = 'exclude',
     bands?: BandWindow,
+    shelfLimit?: number,
   ): { etag: string; page: ProjectPage } | null {
-    const key = this.projectWindowKey(root, limit, after, archived, bands);
+    const key = this.projectWindowKey(root, limit, after, archived, bands, shelfLimit);
     const pin = pins.get(key);
     if (pin) return pin;
     if (after) return null;
@@ -4932,6 +4962,7 @@ export class GatewayClient {
     after: string,
     archived: ArchiveView,
     bands?: BandWindow,
+    shelfLimit?: number,
   ): string {
     return [
       this.base,
@@ -4941,6 +4972,8 @@ export class GatewayClient {
       archived,
       bands ? `${bands.limit}:${bands.offset}` : '',
       dirtySessionIds(this.base).join(','),
+      // A page held for whole shelves answers no shelf limit, and the other way round.
+      ...(shelfLimit === undefined ? [] : [`shelf:${shelfLimit}`]),
     ].join('\u0000');
   }
   /**

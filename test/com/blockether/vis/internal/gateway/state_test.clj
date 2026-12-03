@@ -5003,6 +5003,60 @@
         (expect (= 2 (:total tail)))
         (expect (not (:has-more tail))))))
 
+;; Regression, live gateway log: a project poll with `grouped=aside` decorated and sent
+;; all 615 sessions of one group (about 560KB) while the app painted at most 60 of them,
+;; and each poll took about 400ms when turns ran.
+(defdescribe
+  gateway-cuts-each-shelf-to-the-shelf-limit-test
+  (it "decorates only the rows each shelf paints and counts the rest"
+      (let [decorated
+            (atom #{})
+
+            seeded
+            (atom nil)
+
+            got
+            (with-redefs-fn
+              {#'lp/db-info (constantly ::db)
+               #'lp/projects (constantly [])
+               #'persistance/db-listed-session-turn-stats
+               (constantly {"f5" {:answer-count 1 :latest-turn-failed? true}
+                            "f6" {:answer-count 2}
+                            "f7" {:answer-count 3}})
+               #'lp/session-read-marks (constantly {"f5" 0 "f6" 0})
+               #'lp/seed-session-read-marks! (fn [_ fresh] (reset! seeded fresh))
+               #'lp/by-channel (constantly
+                                 [{:id "loose" :title "Loose" :created-at 400}
+                                  {:id "f1" :title "1" :created-at 300 :group-id "g1"}
+                                  {:id "f2" :title "2" :created-at 250 :group-id "g1"}
+                                  {:id "f3" :title "3" :created-at 200 :group-id "g1"}
+                                  {:id "f4" :title "4" :created-at 150 :group-id "g1"}
+                                  {:id "f5" :title "5" :created-at 120 :group-id "g1"}
+                                  {:id "f6" :title "6" :created-at 110 :group-id "g1"}
+                                  {:id "f7" :title "7" :created-at 100 :group-id "g2"}])
+               #'journal/live-turns (constantly {"f3" "turn-3"})
+               #'journal/waiting-requests (constantly {"f4" [{:id "request"}]})
+               #'state/soul (fn [sid]
+                              (swap! decorated conj (str sid))
+                              {"id" (str sid)})}
+              #(state/list-sessions-page :all
+                                         {:limit 5 :grouped "aside" :order :recent :shelf-limit 2}))]
+
+        (expect (= ["f1" "f2" "f7"] (mapv #(get % "id") (:grouped got))))
+        (expect (= [{:group-id "g1" :sessions 4 :live 1 :awaiting 1 :unread 1 :stopped 1}]
+                   (:grouped-rest got)))
+        ;; The loose window, the parked row beside it and the shelf rows. Never f3,
+        ;; f5 or f6.
+        (expect (= #{"loose" "f4" "f1" "f2" "f7"} @decorated))
+        ;; A row behind the limit is met all the same, so its NEXT answer reads as NEW.
+        (expect (= 3 (get @seeded "f7")))
+        (expect (= 0 (get @seeded "f3")))
+        (expect (not (contains? @seeded "f5")))))
+  (it "keeps every shelf whole without a shelf limit"
+      (let [got (grouped-fleet-window {:limit 1 :grouped "aside"})]
+        (expect (= ["filed1" "filed2"] (mapv #(get % "id") (:grouped got))))
+        (expect (not (contains? got :grouped-rest))))))
+
 ;; Regression: a SINGLE-session payload (`GET`/`PATCH /v1/sessions/:sid`, `PUT
 ;; /v1/sessions/:sid/group`) carried `project_id`/`project_name` and no path at all,
 ;; because only the LIST path attached the lean `workspace`. A client keys a row to

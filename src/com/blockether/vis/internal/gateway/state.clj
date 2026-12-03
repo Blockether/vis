@@ -10302,6 +10302,14 @@
    `:group-ids` selects their union before the count, window and cursor. An empty
    collection selects nothing; nil leaves every group in scope.
 
+   `:shelf-limit` is the number of rows ONE shelf paints before its reader asks for
+   more. Each shelf then holds its first `:shelf-limit` rows in the list order, and
+   `:grouped-rest` gives, for each shelf that is longer, the facts of the rows it
+   does not hold: `{:group-id :sessions :live :awaiting :unread :stopped}`, read from
+   the cheap facts of the ranking and never decorated. A shelf of 615 sessions made
+   each poll of a project decorate and send all 615 rows (about 560KB) while the app
+   painted at most 60 of them. `nil` keeps the whole shelf, as before.
+
    Every row carries `is_unread`/`unread_answers` for the asking `:reader`
    (`default-reader-id` when a caller names none). The gateway owns NEW the way it
    owns the star: it stamps a first-sight watermark on every row it answers, so a
@@ -10363,7 +10371,7 @@
   ([opts] (list-sessions-page :all opts))
   ([channel
     {:keys [limit after root project-id group-id group-ids id-prefix ids dirty grouped reader
-            archived order include-empty]}]
+            archived order include-empty shelf-limit]}]
    (let [db
          (try (lp/db-info) (catch Throwable _ nil))
 
@@ -10455,6 +10463,24 @@
            (filterv (fn [row]
                       (contains? shown-groups (str (:group-id row))))))
 
+         ;; Each shelf keeps its first `shelf-limit` rows in the list order; the rest of
+         ;; it is counted below and never decorated.
+         [shelved unshelved]
+         (if (and (some? shelf-limit) (seq filed))
+           (let [cap (max 0 (long shelf-limit))]
+             (loop [rows (ranked-window filed nil)
+                    seen {}
+                    kept (transient [])
+                    left (transient [])]
+               (if-let [row (first rows)]
+                 (let [gid (:group-id row)
+                       n (long (get seen gid 0))]
+                   (if (< n cap)
+                     (recur (next rows) (assoc seen gid (inc n)) (conj! kept row) left)
+                     (recur (next rows) seen kept (conj! left row))))
+                 [(persistent! kept) (persistent! left)])))
+           [filed []])
+
          pageable
          (if aside-groups? (filterv (complement :group-id) ranked) ranked)
 
@@ -10485,7 +10511,7 @@
                     nil
                     #(persistance/db-session-page-facts db
                                                         (concat (map :id window)
-                                                                (when-not cursor (map :id filed))
+                                                                (when-not cursor (map :id shelved))
                                                                 (keys (session-list-waiting))))))
 
          page-soul
@@ -10528,14 +10554,62 @@
          ;; the loose pages after painting the shelves the head gave it.
          grouped-rows
          (when-not cursor
-           (-> (into [] (comp (map :id) (keep page-soul)) filed)
+           (-> (into [] (comp (map :id) (keep page-soul)) shelved)
                (session-summary-extras stats marks)
-               (order-by-ranking (ranked-window filed nil))))]
+               (order-by-ranking (ranked-window shelved nil))))
+
+         ;; The rows each shelf did not ship, as the counts a band prints over them.
+         ;; The same rules as a row: parked before live, and STOPPED is the part of
+         ;; NEW whose newest turn ended without a reply. An archived row counts as a
+         ;; session only, as the client counts it.
+         grouped-rest
+         (when (and (not cursor) (seq unshelved))
+           (let [waiting (session-list-waiting)
+                 answers (fn [sid]
+                           (long (or (:answer-count (get stats (str sid))) 0)))
+                 unread? (fn [sid]
+                           (when-let [seen (get marks (str sid))]
+                             (> (answers sid) (long seen))))
+                 tally (fn [acc row]
+                         (let [sid (:id row)
+                               st (get stats (str sid))
+                               active? (not (archived-row? row))
+                               parked? (and active? (seq (get waiting (str sid))))
+                               new? (and active? (unread? sid))]
+                           (-> acc
+                               (update :sessions inc)
+                               (cond-> parked? (update :awaiting inc)
+                                       (and active? (not parked?) (contains? live sid)) (update :live inc)
+                                       (and new?
+                                            (or (:latest-turn-interrupted? st) (:latest-turn-failed? st)))
+                                       (update :stopped inc)
+                                       (and new?
+                                            (not (or (:latest-turn-interrupted? st)
+                                                     (:latest-turn-failed? st))))
+                                       (update :unread inc)))))
+                 empty-tally {:sessions 0 :live 0 :awaiting 0 :unread 0 :stopped 0}
+                 by-group (reduce (fn [acc row]
+                                    (update acc (:group-id row) #(tally (or % empty-tally) row)))
+                                  {}
+                                  unshelved)]
+             (into []
+                   (comp (map :group-id)
+                         (distinct)
+                         (map (fn [gid]
+                                (assoc (get by-group gid) :group-id (str gid)))))
+                   unshelved)))]
 
      ;; Every row this answer SHOWS is a row this reader has now met, so the NEXT
      ;; answer any of them produces reads as NEW - including the shelved ones the
-     ;; window never held.
-     (seed-first-sights! reader-id marks (into (into rows awaiting) grouped-rows))
+     ;; window never held, and the shelf rows that stay behind a shelf limit.
+     (seed-first-sights! reader-id
+                         marks
+                         (-> (into (into rows awaiting) grouped-rows)
+                             (into (map (fn [row]
+                                          {"id" (str (:id row))
+                                           "answer_count" (long (or (:answer-count (get stats (str (:id row))))
+                                                                    0))}))
+                                   unshelved)))
      (cond-> {:sessions rows
               :awaiting awaiting
               :total total
@@ -10560,7 +10634,10 @@
        ;; head answer, and a reader that cannot tell "not shipped here" from "this
        ;; project has no bands" wipes the shelves it already painted on page two.
        grouped-rows
-       (assoc :grouped grouped-rows)))))
+       (assoc :grouped grouped-rows)
+
+       grouped-rest
+       (assoc :grouped-rest grouped-rest)))))
 
 (defn session-ids
   "Every persisted session id of `channel` as STRINGS, unfiltered and undecorated.

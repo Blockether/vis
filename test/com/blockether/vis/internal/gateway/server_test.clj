@@ -6531,7 +6531,7 @@
                                                (reset! seen [channel opts])
                                                {:sessions [(fixture/session-row {"id" "loose"})]
                                                 :awaiting []
-                                                :grouped [{"id" "filed"}]
+                                                :grouped [(fixture/session-row {"id" "filed"})]
                                                 :total 1
                                                 :limit 20
                                                 :next-cursor nil
@@ -6571,6 +6571,40 @@
         (#'sessions-api/list-sessions-handler
          {:query-params {"limit" "20" "grouped" "aside" "root" "/repo"}})
         (expect (nil? (:group-ids (second @seen))))))))
+
+;; Regression, live gateway log: a project poll sent all 615 sessions of one group
+;; (about 560KB) while the app painted at most 60 of them.
+(defdescribe
+  sessions-window-cuts-group-shelves
+  (it
+    "passes the shelf limit to the store and sends the counts of the rest"
+    (let [seen (atom nil)]
+      (with-redefs [state/list-sessions-page
+                    (fn [_ opts]
+                      (reset! seen opts)
+                      {:sessions [(fixture/session-row {"id" "loose"})]
+                       :awaiting []
+                       :grouped [(fixture/session-row {"id" "filed"})]
+                       :grouped-rest [{:group-id "g1" :sessions 4 :live 1 :awaiting 0 :unread 2
+                                       :stopped 0}]
+                       :total 1
+                       :limit 20
+                       :next-cursor nil
+                       :has-more false})]
+        (let [body (wire/parse-json (:body (#'sessions-api/list-sessions-handler
+                                            {:query-params
+                                             {"limit" "20" "grouped" "aside" "shelf_limit" "60"}})))]
+          (expect (= 60 (:shelf-limit @seen)))
+          (expect (= [{"group_id" "g1" "sessions" 4 "live" 1 "awaiting" 0 "unread" 2 "stopped" 0}]
+                     (get body "grouped_rest"))))
+        (#'sessions-api/list-sessions-handler {:query-params {"limit" "20" "grouped" "aside"}})
+        (expect (nil? (:shelf-limit @seen))))))
+  (it
+    "refuses a shelf limit that is not a non-negative integer"
+    (doseq [bad ["-1" "many"]]
+      (let [response (#'sessions-api/list-sessions-handler
+                      {:query-params {"grouped" "aside" "shelf_limit" bad}})]
+        (expect (= 400 (:status response)))))))
 
 (defdescribe
   session-list-fast-revalidation

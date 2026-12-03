@@ -74,6 +74,7 @@ import {
   GatewayError,
   type GatewayClient,
   type ProjectWindows,
+  type ShelfRest,
 } from '../../lib/gateway';
 import { GROUP_COLORS, groupColor, groupSwatch } from '../../lib/group-colors';
 import { isIosAppOnMac } from '../../lib/host';
@@ -697,6 +698,7 @@ const NO_ROOTS: readonly string[] = [];
 // A page whose read has not answered yet paints nothing rather than rows from
 // another place in the project (`ProjectGroup`).
 const NO_ROWS: Session[] = [];
+const NO_REST: ShelfRest[] = [];
 const NO_GROUPS: SessionGroup[] = [];
 
 /** Two project pages are read ahead after the visible page answers. */
@@ -823,6 +825,12 @@ export const ProjectGroup = memo(function ProjectGroup({
   // The question the last read asked, so a page TURN paints what is already held and a
   // poll that only moved the list under an unchanged page repaints nothing.
   const asked = useRef('');
+  // How many rows each shelf paints; more only when the reader asks (`SHELF_ROWS`).
+  const [shelfLimits, setShelfLimits] = useState<Record<string, number>>({});
+  // THE GATEWAY SENDS A SHELF AS DEEP AS IT IS PAINTED. One read serves every band, so it
+  // asks for the deepest shelf the reader opened; the rest of each band arrives as counts
+  // (`groupedRest`). A band of 615 sessions made each poll of its project about 560 KB.
+  const shelfLimit = Math.max(SHELF_ROWS, ...Object.values(shelfLimits));
   // The page LAST ANSWERED, whichever it is: its place, rows, and the project's own
   // count travel together. A slow answer must never put one page's number over another's rows.
   const [paged, setPaged] = useState<{
@@ -831,13 +839,16 @@ export const ProjectGroup = memo(function ProjectGroup({
     total: number;
     awaiting: Session[];
     grouped: Session[];
+    groupedRest: ShelfRest[];
     bandOffset: number;
     view: ArchiveView;
     read: number;
   } | null>(() => {
     // Only the active session page is available in the held window.
     if (readProjectFold(projectRevealKey(machineKey(conn), root, 'sessions'))) return null;
-    const held = getClient(conn).heldProjectPage(root, pageSize, '', new Map(), 'exclude', bandWindow);
+    const held = getClient(conn).heldProjectPage(
+      root, pageSize, '', new Map(), 'exclude', bandWindow, shelfLimit,
+    );
     return held
       ? {
           start: 0,
@@ -845,6 +856,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           total: held.total,
           awaiting: held.awaiting,
           grouped: held.grouped ?? NO_ROWS,
+          groupedRest: held.groupedRest ?? NO_REST,
           bandOffset,
           view: 'exclude',
           read: 0,
@@ -888,6 +900,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     offset: number;
     groups: SessionGroup[];
     rows: Session[];
+    rest: ShelfRest[];
   } | null>(() =>
     heldWall
       ? {
@@ -898,6 +911,10 @@ export const ProjectGroup = memo(function ProjectGroup({
             paged?.view === groupArchived && paged.bandOffset === bandOffset
               ? paged.grouped
               : NO_ROWS,
+          rest:
+            paged?.view === groupArchived && paged.bandOffset === bandOffset
+              ? paged.groupedRest
+              : NO_REST,
         }
       : null,
   );
@@ -992,10 +1009,10 @@ export const ProjectGroup = memo(function ProjectGroup({
     // page must not repaint it from a validator that is about to be revalidated anyway.
     // The window over the BANDS is part of that question: the shelves are the other half
     // of this answer, so turning their page repaints from the page held for it.
-    const question = `${limit}\u0000${after}\u0000${bandWindow ? bandOffset : ''}`;
+    const question = `${limit}\u0000${after}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
     if (question !== asked.current) {
       asked.current = question;
-      const held = api.heldProjectPage(root, limit, after, pins.current, archived, bandWindow);
+      const held = api.heldProjectPage(root, limit, after, pins.current, archived, bandWindow, shelfLimit);
       if (held)
         setPaged({
           start,
@@ -1003,6 +1020,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           total: held.total,
           awaiting: held.awaiting,
           grouped: held.grouped ?? NO_ROWS,
+          groupedRest: held.groupedRest ?? NO_REST,
           bandOffset,
           view: archived,
           read: groupsRead,
@@ -1019,6 +1037,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       for (let ahead = 0; isVisible && ahead < PAGES_AHEAD && cursor; ahead += 1) {
         const next = await api.listProjectPage(
           root, pageSize, cursor, pins.current, control.signal, false, archived, bandWindow,
+          false, shelfLimit,
         );
         if (!live) return;
         if (next.rows.length === 0) break;
@@ -1039,6 +1058,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           archived,
           bandWindow,
           isVisible,
+          shelfLimit,
         );
         if (!live) return;
         pageRevision.current = revision;
@@ -1055,6 +1075,10 @@ export const ProjectGroup = memo(function ProjectGroup({
             after === '' || held?.view !== archived || held?.bandOffset !== bandOffset
               ? keepUnchanged(held?.grouped ?? NO_ROWS, answer.grouped)
               : held.grouped,
+          groupedRest:
+            after === '' || held?.view !== archived || held?.bandOffset !== bandOffset
+              ? (answer.groupedRest ?? NO_REST)
+              : held.groupedRest,
           bandOffset,
           view: archived,
           read: groupsRead,
@@ -1075,6 +1099,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   }, [
     conn, root, start, pageSize, isVisible, isShowing, searching, archived, bandWindow,
     bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, readGroupsAside, answerWall,
+    shelfLimit,
   ]);
   // Tail pages omit grouped rows. Read them separately there and when archive views differ.
   // The limit applies to loose rows; grouped rows cover the complete band window.
@@ -1082,6 +1107,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     view: ArchiveView;
     offset: number;
     rows: Session[];
+    rest: ShelfRest[];
     read: number;
   } | null>(null);
   // The same rule as the page above: a hidden list reads only for an unanswered move.
@@ -1092,7 +1118,9 @@ export const ProjectGroup = memo(function ProjectGroup({
     const control = new AbortController();
     let live = true;
     void getClient(conn)
-      .listProjectPage(root, 1, '', pins.current, control.signal, false, groupArchived, bandWindow, isVisible)
+      .listProjectPage(
+        root, 1, '', pins.current, control.signal, false, groupArchived, bandWindow, isVisible, shelfLimit,
+      )
       .then((answer) => {
         if (!live) return;
         asideRevision.current = revision;
@@ -1100,6 +1128,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           view: groupArchived,
           offset: bandOffset,
           rows: keepUnchanged(held?.rows ?? NO_ROWS, answer.grouped),
+          rest: answer.groupedRest ?? NO_REST,
           read: groupsRead,
         }));
         answerWall(answer.groupPage ?? null, groupArchived, bandOffset, groupsRead);
@@ -1114,7 +1143,7 @@ export const ProjectGroup = memo(function ProjectGroup({
     };
   }, [
     conn, root, isVisible, isShowing, searching, groupArchived, readGroupsAside, bandWindow,
-    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall,
+    bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall, shelfLimit,
   ]);
   // The count under the header and the pages beside it are ONE number — the
   // project's own total, as the gateway counted it. Under a query the complete
@@ -1229,6 +1258,13 @@ export const ProjectGroup = memo(function ProjectGroup({
           groupedPage.read === groupsRead
         ? groupedPage.rows
         : null;
+  // The counts of the shelf rows the same answer did not carry.
+  const matchedRest =
+    matchedRows === null
+      ? NO_REST
+      : !readGroupsAside
+        ? (paged?.groupedRest ?? NO_REST)
+        : (groupedPage?.rest ?? NO_REST);
   // A BAND IS NEVER CUT BY THE SESSION PAGE. The gateway answers the FILED sessions of
   // the bands on this page complete and beside the window (`?grouped=aside`), because a
   // group is a shelf a reader reads whole: bands cut from the current page printed a name
@@ -1391,11 +1427,12 @@ export const ProjectGroup = memo(function ProjectGroup({
       current?.view === groupArchived &&
       current.offset === bandOffset &&
       current.groups === groups &&
-      current.rows === matchedRows
+      current.rows === matchedRows &&
+      current.rest === matchedRest
         ? current
-        : { view: groupArchived, offset: bandOffset, groups, rows: matchedRows },
+        : { view: groupArchived, offset: bandOffset, groups, rows: matchedRows, rest: matchedRest },
     );
-  }, [groupsReady, groupsRead, groupArchived, bandOffset, groups, matchedRows]);
+  }, [groupsReady, groupsRead, groupArchived, bandOffset, groups, matchedRows, matchedRest]);
   // A band for every group on this page of the wall. A group only a ROW names is not
   // painted under a stand-in name while this device reads it: the row waits for the
   // band that names it (`askedForGroup` below).
@@ -1470,8 +1507,22 @@ export const ProjectGroup = memo(function ProjectGroup({
       // A run parked on the reader is never held back: it is said among the loose ones.
       if (gid === '' || sessionNeedsInput(session)) loose.push(session);
     }
-    return { byGroup, statuses, loose, unread };
-  }, [painted, bands, groupById, conn, openRow, readFloors]);
+    // The rows a shelf limit kept on the gateway count with the rows this band holds.
+    const rest = new Map<string, ShelfRest>();
+    if (!searching && presentedGroups?.view === groupArchived) {
+      for (const part of presentedGroups.rest) {
+        if (!banded.has(part.group_id)) continue;
+        rest.set(part.group_id, part);
+        if (groupById.get(part.group_id)?.archived_at != null) continue;
+        const counts = statuses.get(part.group_id)!;
+        counts.awaiting += part.awaiting;
+        counts.live += part.live;
+        counts.stopped += part.stopped;
+        counts.unread += part.unread;
+      }
+    }
+    return { byGroup, statuses, loose, unread, rest };
+  }, [painted, bands, groupById, conn, openRow, readFloors, searching, presentedGroups, groupArchived]);
   // A ROW CAN NAME A GROUP THIS DEVICE HAS NOT READ: it was made on another client after
   // this page of the wall was read. Ask for the groups again ONCE per such id, and only
   // after the reads under way have answered: asking while they were still out cancelled
@@ -1497,8 +1548,6 @@ export const ProjectGroup = memo(function ProjectGroup({
   // this reader shut stays shut on the next screen. A group nobody shut is open: a
   // name and a count with nothing under them say less than the rows do.
   const [groupFolds, setGroupFolds] = useState<Record<string, boolean>>({});
-  // How many rows each shelf paints; more only when the reader asks (`SHELF_ROWS`).
-  const [shelfLimits, setShelfLimits] = useState<Record<string, number>>({});
   // A GROUP STARTS FOLDED. Opening a project shows its group names, not every filed row:
   // the reader opens the group they came for. A fold the reader chose is kept per device.
   const isGroupOpen = (gid: string) =>
@@ -2458,11 +2507,13 @@ export const ProjectGroup = memo(function ProjectGroup({
                       />
                       <Fold isOpen={isBandOpen}>{() => {
                         const shelf = shelfRows(nestAgentSessions(held), shelfLimits[band.id] ?? SHELF_ROWS);
+                        // The rows the gateway kept back are hidden as well.
+                        const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
                         return (<>
                       {shelf.shown.map(nestedRow)}
-                      {shelf.hidden > 0 && (
+                      {hidden > 0 && (
                         <LoadMore
-                          label={`Show ${Math.min(shelf.hidden, SHELF_ROWS)} more sessions in ${band.name}`}
+                          label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
                           onClick={() =>
                             setShelfLimits((limits) => ({
                               ...limits,
@@ -2470,7 +2521,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                             }))
                           }
                         >
-                          Show {Math.min(shelf.hidden, SHELF_ROWS)} more · {shelf.hidden} hidden
+                          Show {Math.min(hidden, SHELF_ROWS)} more · {hidden} hidden
                         </LoadMore>
                       )}
                         </>);

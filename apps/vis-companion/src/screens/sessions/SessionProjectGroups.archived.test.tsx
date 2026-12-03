@@ -7,6 +7,7 @@ import type { SessionRowCommands } from '../../components/SessionList';
 import { STORY_FLEET_CONNS, STORY_NEWER_PROJECT } from '../../dev/story-data';
 import { GatewayError, type GatewayClient } from '../../lib/gateway';
 import type { ArchiveView, BandWindow, GatewayConn, Session, SessionGroup } from '../../lib/types';
+import { SHELF_ROWS } from './agent-nesting';
 import { ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
 
 const conn = STORY_FLEET_CONNS[0];
@@ -330,6 +331,7 @@ describe('a project shows the sessions it archived', () => {
       'exclude',
       ARCHIVED_BANDS,
       true,
+      SHELF_ROWS,
     );
     expect(again.client.listProjectPage).toHaveBeenCalledWith(
       ROOT,
@@ -341,6 +343,7 @@ describe('a project shows the sessions it archived', () => {
       'only',
       ARCHIVED_BANDS,
       true,
+      SHELF_ROWS,
     );
   });
 
@@ -381,6 +384,7 @@ describe('a project shows the sessions it archived', () => {
       'exclude',
       undefined,
       true,
+      SHELF_ROWS,
     );
   });
 
@@ -404,6 +408,7 @@ describe('a project shows the sessions it archived', () => {
       'only',
       ARCHIVED_BANDS,
       true,
+      SHELF_ROWS,
     );
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
       ROOT,
@@ -544,6 +549,7 @@ describe('a project shows the sessions it archived', () => {
       'only',
       ARCHIVED_BANDS,
       true,
+      SHELF_ROWS,
     );
   });
 });
