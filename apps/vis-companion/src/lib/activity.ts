@@ -500,6 +500,7 @@ export interface ActivityRow {
   evidence: ActivityEvidence[];
   children?: ActivityRow[];
   is_truncated?: boolean;
+  fallback?: { headline: string; object?: string };
   presentation?: ActivityPresentation;
 }
 
@@ -683,52 +684,31 @@ export function activityCopyText(activity: ActivityProjection): string {
   return blocks.join('\n\n');
 }
 
-/** Copy complete retained histories without changing their bounded display windows. */
+/** Join gateway exports in form order. Only complete inline or offline receipts render here. */
 export async function activityHistoryCopyText(
   activities: readonly ActivityProjection[],
-  load: (
-    id: string,
-    after: number,
-    query: string,
-    signal: AbortSignal,
-  ) => Promise<ActivityProjection>,
+  exportText: ((id: string, revision: number, signal: AbortSignal) => Promise<string>) | undefined,
   signal: AbortSignal,
 ): Promise<string> {
-  signal.throwIfAborted();
-  const complete: ActivityProjection[] = [];
-  for (const activity of activities) {
+  const sections = ['ACTIVITY'];
+  const append = async (activity: ActivityProjection) => {
+    signal.throwIfAborted();
     const history = activity.history;
-    if (!history || (history.after === 0 && history.next_after === null)) {
-      complete.push(activity);
-      continue;
+    if (history && !exportText && (history.after > 0 || history.next_after !== null)) {
+      throw new Error('Reconnect to copy the complete activity history.');
     }
-    const rows: ActivityRow[] = [];
-    let after = 0;
-    for (;;) {
-      signal.throwIfAborted();
-      const page = await load(history.id, after, '', signal);
-      signal.throwIfAborted();
-      const next = page.history;
-      if (
-        !next ||
-        next.id !== history.id ||
-        next.revision !== history.revision ||
-        next.total !== history.total ||
-        next.after !== after ||
-        (history.total > 0 && page.rows.length === 0) ||
-        (next.next_after !== null &&
-          (!Number.isInteger(next.next_after) || next.next_after <= after))
-      ) {
-        throw new Error('Activity changed. Copy again to use its latest history.');
-      }
-      rows.push(...page.rows);
-      if (next.next_after === null) break;
-      after = next.next_after;
-    }
-    complete.push({ ...activity, rows });
-  }
+    const text = history && exportText
+      ? await exportText(history.id, history.revision, signal)
+      : activityCopyText(activity);
+    // Each export includes its own header. Keep one header for the whole band.
+    sections.push(text.slice('ACTIVITY'.length));
+  };
+  // Read one export at a time. Stop on failure without starting later transfers.
+  let pending = Promise.resolve();
+  for (const activity of activities) pending = pending.then(() => append(activity));
+  await pending;
   signal.throwIfAborted();
-  return activityCopyText(mergeActivity(complete));
+  return sections.join('');
 }
 
 function activityEnum<T extends string>(value: unknown, values: readonly T[]): T | null {
@@ -878,6 +858,9 @@ function activityRowFromWire(value: unknown, depth = 0): ActivityRow | null {
         ? raw.children
         : null;
   const children = childrenRaw?.map((child) => activityRowFromWire(child, depth + 1));
+  const fallback = record(raw.fallback);
+  const fallbackHeadline = optionalText(fallback?.headline);
+  const fallbackObject = optionalText(fallback?.object);
   const presentation =
     raw.presentation === undefined ? undefined : activityPresentationFromWire(raw.presentation);
   if (
@@ -902,6 +885,10 @@ function activityRowFromWire(value: unknown, depth = 0): ActivityRow | null {
     (raw.error_summary !== undefined && errorSummary === undefined) ||
     (raw.summary_format !== undefined && !summaryFormat) ||
     (raw.result_format !== undefined && !resultFormat) ||
+    (raw.fallback !== undefined &&
+      (!fallbackHeadline ||
+        (fallback?.object !== undefined && !fallbackObject) ||
+        Object.keys(fallback ?? {}).some((key) => key !== 'headline' && key !== 'object'))) ||
     presentation === null ||
     childrenRaw === null ||
     children?.some((child) => child === null) ||
@@ -929,6 +916,9 @@ function activityRowFromWire(value: unknown, depth = 0): ActivityRow | null {
     ...(summaryFormat ? { summary_format: summaryFormat } : {}),
     ...(resultFormat ? { result_format: resultFormat } : {}),
     ...(children ? { children: children as ActivityRow[] } : {}),
+    ...(fallbackHeadline
+      ? { fallback: { headline: fallbackHeadline, ...(fallbackObject ? { object: fallbackObject } : {}) } }
+      : {}),
     ...(presentation ? { presentation } : {}),
     ...(raw.is_truncated === true ? { is_truncated: true } : {}),
   };

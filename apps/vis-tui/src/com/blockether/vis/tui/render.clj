@@ -6571,23 +6571,10 @@
       (activity-inline-text summary summary-format))))
 
 (defn- activity-step-object
-  "WHAT THE CALL WAS ABOUT, with the operation's own name never repeated back.
-
-   The web says this in `activityStepObject`, and the two surfaces must read the same:
-   a summary that only echoes the operation is noise beside the verb, and a legacy
-   Bash spawn summary is the command itself, not a live-tense status."
-  [{:keys [operation presenter summary summary-format]}]
-  (let [op
-        (str/trim (str operation))
-
-        text
-        (str/trim (str summary))]
-
-    (cond (and (or (= "bash" (str/lower-case (str presenter))) (= "bash" (str/lower-case op)))
-               (str/starts-with? text "running: "))
-          (activity-inline-text (subs text (count "running: ")) summary-format)
-          (or (str/blank? text) (= (str/lower-case text) (str/lower-case op))) nil
-          :else (activity-inline-text text summary-format))))
+  [{:keys [fallback operation summary summary-format]}]
+  (let [object (if fallback (:object fallback) (when (not= operation summary) summary))]
+    (when-not (str/blank? object)
+      (activity-inline-text object summary-format))))
 
 (defn- activity-row-state
   [{:keys [state]}]
@@ -6635,53 +6622,6 @@
    that has not begun is hollow, because there is nothing there yet to colour."
   [row]
   (if (contains? #{:running :failed :succeeded} (activity-row-state row)) "●" "○"))
-
-(def ^:private activity-verbs
-  "THE VERB A STEP WEARS, one for each state a reader can tell apart.
-
-   The same table the web reads in `ACTIVITY_VERBS`, because a chronology that says
-   `PATCH` in one window and `Patch refused` in the other is two products. The
-   operation id is the machine's name for the call; the reader is owed the act.
-
-   A settled verb over a step that FAILED is a lie printed in bold, so an operation
-   carries three words - what it is doing, what it did, and what it failed to do. A
-   cancelled step keeps the first: the act was under way and never landed."
-  {"grep" ["Searching" "Searched" "Search failed"]
-   "ls" ["Listing" "Listed" "List failed"]
-   "cat" ["Reading" "Read" "Read failed"]
-   "patch" ["Patching" "Patched" "Patch refused"]
-   "bash" ["Running" "Ran" "Command failed"]
-   ;; What a code block did to the tree with its own hands. The change is already past
-   ;; when it is reported, and its head says how much of the tree moved at once.
-   "change" ["Changing" "Changed" "Change failed"]
-   "mkdir" ["Creating" "Created" "Create failed"]
-   "write" ["Writing" "Wrote" "Write failed"]
-   "copy" ["Copying" "Copied" "Copy failed"]
-   "move" ["Moving" "Moved" "Move failed"]
-   "link" ["Linking" "Linked" "Link failed"]
-   "delete" ["Deleting" "Deleted" "Delete failed"]})
-
-(defn- activity-step-lead
-  "The step's own sentence opener: a verb the reader knows, or the operation's bare id
-   when the engine grew a call this table has not been taught yet."
-  ^String [row]
-  (let [operation
-        (str/trim (str (:operation row)))
-
-        verb
-        (get activity-verbs (str/lower-case operation))]
-
-    (if verb
-      (nth verb
-           (case (activity-row-state row)
-             :failed
-             2
-
-             :succeeded
-             1
-
-             0))
-      operation)))
 
 (defn- activity-row-tail
   "Keep repetition counts visible at the right edge; otherwise show duration or live state."
@@ -8006,7 +7946,8 @@
 
                                                        headline
                                                        (or (:headline presentation)
-                                                           (activity-step-lead row))
+                                                           (get-in row [:fallback :headline])
+                                                           (:operation row))
 
                                                        body
                                                        (activity-content-without-error

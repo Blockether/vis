@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActivityHistoryContext, ActivityPanel } from './ActivityPanel';
+import { activityProjectionFromWire } from '../lib/activity';
 import {
   activityHistoryPage as page,
   groupedActivityHistoryPage as groupPage,
@@ -15,12 +16,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('renders gateway fallback text and reads an old row by its operation name', () => {
+  const activity = groupPage(ids[0]);
+  activity.rows[0].fallback = { headline: 'Read by the gateway', object: 'canonical.clj' };
+  const projection = activityProjectionFromWire(activity)!;
+  render(<ActivityPanel activity={projection} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(screen.getByRole('button', { name: /Read ×2/ }));
+  expect(screen.getByText('Read by the gateway')).toBeVisible();
+  expect(screen.getByText('canonical.clj')).toBeVisible();
+  expect(screen.getByText('cat')).toBeVisible();
+});
+
 it('copies all retained operations while collapsed, then opens the whole history', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const load = vi.fn(async (_id: string, after: number) => page(after));
+  const text = 'ACTIVITY\n\nCanonical gateway text';
+  const exportText = vi.fn().mockResolvedValue(text);
   render(
-    <ActivityHistoryContext.Provider value={{ load }}>
+    <ActivityHistoryContext.Provider value={{ load, exportText }}>
       <ActivityPanel activity={page()} />
     </ActivityHistoryContext.Provider>,
   );
@@ -30,8 +45,9 @@ it('copies all retained operations while collapsed, then opens the whole history
   fireEvent.click(copy);
   await screen.findByRole('button', { name: 'Copied' });
   expect(writeText).toHaveBeenCalledTimes(1);
-  expect(writeText.mock.calls[0][0]).toContain('retained-1\n');
-  expect(writeText.mock.calls[0][0]).toContain('retained-160\n');
+  expect(writeText).toHaveBeenCalledWith(text);
+  expect(exportText).toHaveBeenCalledExactlyOnceWith(page().history!.id, 1, expect.any(AbortSignal));
+  expect(load).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Expand Activity' })).toHaveAttribute(
     'aria-expanded',
     'false',
@@ -54,28 +70,29 @@ it('keeps offline Copy available and explains how to retry incomplete history', 
 });
 
 it('cancels a pending copy when a new history revision arrives', async () => {
-  let finish!: (activity: ReturnType<typeof page>) => void;
-  const load = vi.fn(
-    (_id: string, _after: number, _query: string, _signal: AbortSignal) =>
-      new Promise<ReturnType<typeof page>>((resolve) => {
+  let finish!: (text: string) => void;
+  const load = vi.fn();
+  const exportText = vi.fn(
+    (_id: string, _revision: number, _signal: AbortSignal) =>
+      new Promise<string>((resolve) => {
         finish = resolve;
       }),
   );
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const paint = (activity: ReturnType<typeof page>) => (
-    <ActivityHistoryContext.Provider value={{ load }}>
+    <ActivityHistoryContext.Provider value={{ load, exportText }}>
       <ActivityPanel activity={activity} />
     </ActivityHistoryContext.Provider>
   );
   const view = render(paint(page()));
   fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(exportText).toHaveBeenCalledTimes(1));
   const latest = page();
   latest.history!.revision++;
   view.rerender(paint(latest));
-  expect(load.mock.calls[0][3].aborted).toBe(true);
-  finish(page());
+  expect(exportText.mock.calls[0][2].aborted).toBe(true);
+  finish('ACTIVITY\n\nOld history');
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Copying…' })).toBeNull());
   expect(screen.getByRole('button', { name: 'Copy activity' })).toBeEnabled();
   expect(writeText).not.toHaveBeenCalled();

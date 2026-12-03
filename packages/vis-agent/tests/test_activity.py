@@ -122,6 +122,19 @@ def test_generic_handle_receipt_round_trips_and_groups_by_first_call():
     assert projection.argument_groups[0].id == "call-0"
 
 
+def test_activity_fallback_round_trips_without_changing_old_rows():
+    from blockether.vis.activity import ActivityProjection
+
+    fixture = _history_projection(2, paged=False)
+    row = fixture["rows"][0]
+    del row["presentation"]
+    row["fallback"] = {"headline": "Read", "object": "notes.txt"}
+    projection = ActivityProjection.from_wire(fixture)
+    assert projection.rows[0].fallback == row["fallback"]
+    assert projection.rows[1].fallback is None
+    assert projection.to_wire() == fixture
+
+
 def test_activity_receipt_rejects_invalid_handle_bounds_in_rows_and_presentations():
     from blockether.vis.activity import ActivityProjection
 

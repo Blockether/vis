@@ -5673,14 +5673,15 @@ export class GatewayClient {
   }
 
   /** Explicit whole-file export; unlike normal navigation this allocates a Blob. */
-  async activityExport(sid: string, id: string, signal?: AbortSignal): Promise<Blob> {
+  async activityExport(
+    sid: string,
+    id: string,
+    signal?: AbortSignal,
+    revision?: number,
+  ): Promise<Blob> {
     const path = `/v1/sessions/${encodeURIComponent(sid)}/activity/${encodeURIComponent(id)}/export`;
-    const response = await fetch(`${this.base}${path}`, {
-      headers: this.headers(),
-      signal,
-    });
-    if (!response.ok)
-      throw new GatewayError(response.status, `Activity export failed: HTTP ${response.status}`);
+    const query = revision === undefined ? '' : `?revision=${encodeURIComponent(revision)}`;
+    const response = await this.sessionFile(path + query, { signal });
     const blob = await response.blob();
     const incomplete = '\n\nINCOMPLETE EXPORT: Activity changed. Reload and retry.\n';
     // The server can mark a failed stream after HTTP 200 has already been sent.

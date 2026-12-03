@@ -2735,13 +2735,20 @@ it('reads and validates a durable Activity page and exports with header authenti
   expect(url).toContain('/v1/sessions/session%2Fone/activity/');
   expect(new URL(url).searchParams.get('q')).toBe('operation');
   expect(new Headers(init.headers).get('Authorization')).toBe('Bearer fixture-token');
-  expect(await (await client.activityExport('session/one', page.history!.id)).text()).toBe(
+  expect(await (await client.activityExport('session/one', page.history!.id, undefined, page.history!.revision)).text()).toBe(
     'all activity',
   );
-  expect(fetches.mock.calls[1][0]).toContain('/export');
+  expect(new URL(fetches.mock.calls[1][0]).pathname).toContain('/export');
+  expect(new URL(fetches.mock.calls[1][0]).searchParams.get('revision')).toBe('1');
   expect(new Headers(fetches.mock.calls[1][1].headers).get('Authorization')).toBe(
     'Bearer fixture-token',
   );
+  const conflict = { error: { code: 'activity_changed', message: 'Activity changed; reload the history and retry' } };
+  fetches.mockResolvedValueOnce(new Response(JSON.stringify(conflict), { status: 409 }));
+  await expect(client.activityExport('session/one', page.history!.id, undefined, page.history!.revision)).rejects.toMatchObject({
+    status: 409,
+    message: conflict.error.message,
+  });
   expect(client.cachedTranscript('session/one')).toBeNull();
   fetches.mockResolvedValueOnce(
     new Response(JSON.stringify({ ...page, history: { ...page.history, after: 0 } })),

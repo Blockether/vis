@@ -1086,6 +1086,8 @@ export function SessionScreen({
     () => ({
       load: (id: string, after: number, query: string, signal: AbortSignal) =>
         client.activityPage(sid, id, after, query, signal),
+      exportText: async (id: string, revision: number, signal: AbortSignal) =>
+        (await client.activityExport(sid, id, signal, revision)).text(),
     }),
     [client, sid],
   );

@@ -135,6 +135,7 @@ class ActivityRow:
     is_truncated: bool | None = None
     children: tuple[ActivityRow, ...] | None = None
     presentation: Mapping[str, Any] | None = None
+    fallback: Mapping[str, str] | None = None
 
     @classmethod
     def _from_validated(cls, value: Mapping[str, Any]) -> Self:

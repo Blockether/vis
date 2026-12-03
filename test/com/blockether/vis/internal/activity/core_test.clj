@@ -50,6 +50,70 @@
   (mapv (juxt #(get % "text") #(get % "stream")) (get-in row [:presentation "content" 0 "lines"])))
 
 (defdescribe
+  fallback-row-test
+  (it "writes the verb and object for each lifecycle state"
+      (let [ctx
+            (event/context)
+
+            pair
+            (event-pair ctx :patch :failed "No match" {:label "src/main.clj"})
+
+            read-row
+            (fn [events]
+              (-> (activity/replay events)
+                  activity/presentation
+                  :rows
+                  first))
+
+            start
+            (read-row (take 1 pair))
+
+            failure
+            (read-row pair)
+
+            done
+            (read-row (event-pair ctx :write :succeeded "OK" {:label "notes.txt"}))
+
+            stopped
+            (read-row (event-pair ctx :copy :cancelled "Stopped"))]
+
+        (expect (= {:headline "Patching" :object "src/main.clj"} (:fallback start)))
+        (expect (= {:headline "Patch refused" :object (:summary failure)} (:fallback failure)))
+        (expect (= {:headline "Wrote" :object "notes.txt"} (:fallback done)))
+        (expect (= "Copying" (get-in stopped [:fallback :headline])))))
+  (it "uses the raw name for an extension and does not repeat it as the object"
+      (let [ctx
+            (event/context)
+
+            events
+            (event-pair ctx :compare :succeeded :ok {:label "Compare"})
+
+            projection
+            (activity/presentation (activity/replay events))]
+
+        (expect (= {:headline "compare"} (get-in projection [:rows 0 :fallback])))
+        (expect (contract/valid-projection? projection))))
+  (it "keeps an authored presentation without fallback text"
+      (let [ctx
+            (event/context)
+
+            events
+            (event-pair ctx
+                        :compare :succeeded
+                        :ok {:activity {:render
+                                        (fn [_ _]
+                                          {"headline" "Compared" "summary" "Done" "content" []})}})
+
+            row
+            (-> (activity/replay events)
+                activity/presentation
+                :rows
+                first)]
+
+        (expect (= "Compared" (get-in row [:presentation "headline"])))
+        (expect (not (contains? row :fallback))))))
+
+(defdescribe
   generic-handle-receipts-test
   (it
     "shows one current comparison but retains earlier findings and all invocations"

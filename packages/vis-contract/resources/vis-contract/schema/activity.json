@@ -187,6 +187,22 @@
         }
       ]
     },
+    "fallback": {
+      "description": "The headline and object when a row has no presentation. Old rows can omit this value.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "headline": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "object": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": ["headline"]
+    },
     "row": {
       "type": "object",
       "additionalProperties": false,
@@ -276,6 +292,9 @@
           "items": {
             "$ref": "#/$defs/row1"
           }
+        },
+        "fallback": {
+          "$ref": "#/$defs/fallback"
         },
         "presentation": {
           "$ref": "#/$defs/presentation"
@@ -379,6 +398,9 @@
             "$ref": "#/$defs/row2"
           }
         },
+        "fallback": {
+          "$ref": "#/$defs/fallback"
+        },
         "presentation": {
           "$ref": "#/$defs/presentation"
         },
@@ -473,6 +495,9 @@
         },
         "is_truncated": {
           "const": true
+        },
+        "fallback": {
+          "$ref": "#/$defs/fallback"
         },
         "presentation": {
           "$ref": "#/$defs/presentation"

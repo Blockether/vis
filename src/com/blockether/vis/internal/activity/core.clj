@@ -476,8 +476,12 @@
     handle-id
     (assoc :handle-id handle-id)
 
-    (some? (:presentation row))
+    (:presentation row)
     (assoc :presentation (current-presentation row))
+
+    (nil? (:presentation row))
+    (assoc :fallback
+      (presenter/fallback (enum-name operation) (enum-name presenter) (enum-name state) summary))
 
     argument-key
     (assoc :argument-key argument-key)

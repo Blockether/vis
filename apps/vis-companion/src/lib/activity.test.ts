@@ -4,7 +4,6 @@ import {
   activityContentWithoutError,
   activityCopyText,
   activityHistoryCopyText,
-  mergeActivity,
   settleActivity,
   type ActivityProjection,
   type ActivityRow,
@@ -449,107 +448,41 @@ describe('complete Activity presentation content', () => {
 });
 
 describe('complete retained Activity copy', () => {
-  it('copies every page from the beginning without mutating the visible snapshot', async () => {
-    const snapshot = activityHistoryPage(96);
-    const original = structuredClone(snapshot);
-    const signal = new AbortController().signal;
-    const load = vi.fn(async (_id: string, after: number) => activityHistoryPage(after));
-    const text = await activityHistoryCopyText([snapshot], load, signal);
-    expect(load.mock.calls.map(([, after]) => after)).toEqual([0, 32, 64, 96, 128]);
-    expect(text.match(/^operation \d+ \[/gm)).toHaveLength(160);
-    expect(text).toContain('retained-1\n');
-    expect(text).toContain('retained-160\n');
-    expect(text).toContain('operation 159 [failed]');
-    expect(text).toContain('operation 160 [cancelled]');
-    expect(text).not.toContain(snapshot.history!.id);
-    expect(text).not.toContain('op-160');
-    expect(snapshot).toEqual(original);
-  });
-
-  it('preserves mixed source order and repeated calls without reloading complete histories', async () => {
+  it('joins complete and partial exports and inline text in form order', async () => {
     const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
-    const inline = structuredClone(complete);
+    const inline = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[1]);
     delete inline.history;
     const tail = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[2], 2);
-    const load = vi.fn(async (id: string, after: number) => groupedActivityHistoryPage(id, after));
-    const full = groupedActivityHistoryPage(tail.history!.id);
-    full.rows.push(...tail.rows);
-    const text = await activityHistoryCopyText(
-      [complete, inline, tail],
-      load,
-      new AbortController().signal,
+    const exportText = vi.fn()
+      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
+      .mockResolvedValueOnce('ACTIVITY\n\nLast export');
+    const signal = new AbortController().signal;
+    expect(await activityHistoryCopyText([complete, inline, tail], exportText, signal)).toBe(
+      'ACTIVITY\n\nFirst export' + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
     );
-    expect(load.mock.calls).toEqual([
-      [tail.history!.id, 0, '', expect.any(AbortSignal)],
-      [tail.history!.id, 2, '', expect.any(AbortSignal)],
+    expect(exportText.mock.calls).toEqual([
+      [complete.history!.id, complete.history!.revision, signal],
+      [tail.history!.id, tail.history!.revision, signal],
     ]);
-    expect(text).toBe(activityCopyText(mergeActivity([complete, inline, full])));
-    expect(text.match(/Read result 1-1/g)).toHaveLength(2);
   });
 
-  it('copies nested invocation content in complete snapshots without a loader call', async () => {
-    const snapshot = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
-    snapshot.rows = [{ ...snapshot.rows[0], children: snapshot.rows }];
-    const load = vi.fn();
-    expect(await activityHistoryCopyText([snapshot], load, new AbortController().signal)).toBe(
-      activityCopyText(snapshot),
-    );
-    expect(load).not.toHaveBeenCalled();
+  it('keeps complete offline receipts and refuses incomplete ones', async () => {
+    const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
+    const signal = new AbortController().signal;
+    expect(await activityHistoryCopyText([complete], undefined, signal)).toBe(activityCopyText(complete));
+    await expect(activityHistoryCopyText([activityHistoryPage()], undefined, signal)).rejects.toThrow('Reconnect');
   });
 
-  it.each(['id', 'after', 'revision', 'total', 'cursor', 'missing', 'empty', 'empty tail'])(
-    'rejects a changed or invalid %s rather than returning a partial copy',
-    async (field) => {
-      const load = vi.fn(async (_id: string, after: number) => {
-        const result = activityHistoryPage(after);
-        if (after === 32) {
-          if (field === 'id') result.history!.id = GROUPED_ACTIVITY_HISTORY_IDS[0];
-          if (field === 'after') result.history!.after = 0;
-          if (field === 'revision') result.history!.revision++;
-          if (field === 'total') result.history!.total++;
-          if (field === 'cursor') result.history!.next_after = after;
-          if (field === 'missing') delete result.history;
-          if (field === 'empty') result.rows = [];
-          if (field === 'empty tail') {
-            result.rows = [];
-            result.history!.next_after = null;
-          }
-        }
-        return result;
-      });
-      await expect(
-        activityHistoryCopyText([activityHistoryPage()], load, new AbortController().signal),
-      ).rejects.toThrow(/Activity changed/);
-      expect(load).toHaveBeenCalledTimes(2);
-    },
-  );
-
-  it('propagates retrieval failures without returning the pages already loaded', async () => {
-    const load = vi.fn(async (_id: string, after: number) => {
-      if (after) throw new Error('Reconnect to copy activity.');
-      return activityHistoryPage();
-    });
-    await expect(
-      activityHistoryCopyText([activityHistoryPage()], load, new AbortController().signal),
-    ).rejects.toThrow('Reconnect to copy activity.');
+  it('rejects if a later export fails', async () => {
+    const exportText = vi.fn()
+      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
+      .mockRejectedValueOnce(new Error('Activity changed.'));
+    await expect(activityHistoryCopyText(
+      GROUPED_ACTIVITY_HISTORY_IDS.slice(0, 2).map((id) => groupedActivityHistoryPage(id)),
+      exportText,
+      new AbortController().signal,
+    )).rejects.toThrow('Activity changed.');
   });
-
-  it.each([false, true])(
-    'honors cancellation before or during retrieval (during: %s)',
-    async (during) => {
-      const controller = new AbortController();
-      const reason = new Error('Copy cancelled');
-      const load = vi.fn(async () => {
-        controller.abort(reason);
-        return activityHistoryPage();
-      });
-      if (!during) controller.abort(reason);
-      await expect(
-        activityHistoryCopyText([activityHistoryPage()], load, controller.signal),
-      ).rejects.toBe(reason);
-      expect(load).toHaveBeenCalledTimes(during ? 1 : 0);
-    },
-  );
 });
 
 describe('Activity verdicts', () => {

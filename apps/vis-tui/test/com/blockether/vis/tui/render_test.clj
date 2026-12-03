@@ -4664,11 +4664,12 @@
           expanded
           (render-text {:vis.channel-tui/expand-all-details? true})]
 
-      (expect (not (str/includes? collapsed "Searched source")))
+      (expect (not (str/includes? collapsed "grep source")))
       (expect (not (str/includes? collapsed "answer = search()")))
       (expect (not (str/includes? collapsed "PYTHON")))
       (expect (not (str/includes? collapsed "one match")))
-      (expect (str/includes? expanded "Searched source"))
+      (expect (str/includes? expanded "grep source"))
+      (expect (not (str/includes? expanded "Searched source")))
       (expect (str/includes? expanded "answer = search()"))
       (expect (not (str/includes? expanded "PYTHON")))
       (expect (str/includes? expanded "RESULT")))))
@@ -5780,12 +5781,14 @@ h = 8"
                    :sequence 1
                    :operation "bash"
                    :summary "running: npm test"
+                   :fallback {:headline "Ran" :object "npm test"}
                    :state "succeeded"
                    :duration-ms 120}
                   {:id "bash-2"
                    :sequence 2
                    :operation "bash"
                    :summary long-command
+                   :fallback {:headline "Ran" :object long-command}
                    :state "succeeded"
                    :duration-ms 230}
                   {:id "tests"
@@ -5929,12 +5932,14 @@ h = 8"
                    :sequence 1
                    :operation "change"
                    :summary "2 files"
+                   :fallback {:headline "Changed" :object "2 files"}
                    :state "succeeded"
                    :duration-ms 31
                    :children [{:id "child-1"
                                :sequence 2
                                :operation "write"
                                :summary "`story-data.ts`"
+                               :fallback {:headline "Wrote" :object "`story-data.ts`"}
                                :summary-format "inline"
                                :state "succeeded"
                                :duration-ms 12
@@ -5947,6 +5952,7 @@ h = 8"
                                :sequence 4
                                :operation "delete"
                                :summary "probe_1.json and **/*.tsx"
+                               :fallback {:headline "Deleted" :object "probe_1.json and **/*.tsx"}
                                :state "succeeded"
                                :duration-ms 4}]}]}
 
@@ -6015,6 +6021,7 @@ h = 8"
                  :sequence 1
                  :operation "patch"
                  :summary "5 files"
+                 :fallback {:headline "Patched" :object "5 files"}
                  :state "succeeded"
                  :duration-ms 42
                  :resources
@@ -6187,9 +6194,11 @@ h = 8"
          :sequence 1
          :operation "bash"
          :summary "git push origin main"
+         :fallback {:headline "Ran" :object "git push origin main"}
          :state "succeeded"
          :duration-ms 2400
-         :children [(child "sh-2" "bash" "git push origin main" "succeeded")
+         :children [(assoc (child "sh-2" "bash" "git push origin main" "succeeded")
+                           :fallback {:headline "Ran" :object "git push origin main"})
                     (child "wait-1" "_bash-wait" "waiting up to 120s for the bash" "succeeded")
                     (child "logs-1" "_bash-logs" "reading the log of the bash" "succeeded")]}
 
@@ -6198,6 +6207,7 @@ h = 8"
          :sequence 5
          :operation "grep"
          :summary "grep"
+         :fallback {:headline "Searched"}
          :state "succeeded"
          :duration-ms 3}
 
@@ -6206,6 +6216,7 @@ h = 8"
          :sequence 6
          :operation "grep"
          :summary "needle"
+         :fallback {:headline "Search failed" :object "needle"}
          :state "failed"
          :error-summary "no matches in 3 paths"
          :duration-ms 12}
@@ -6281,7 +6292,9 @@ h = 8"
     ;; alone, and its tone carries the state until the reader presses it.
     (it "starts a running step and a failed step shut, with the reason one press away"
         (let [running
-              (assoc group :state "running")
+              (-> group
+                  (assoc :state "running")
+                  (assoc-in [:fallback :headline] "Running"))
 
               closed
               (lines [running failed] {})]

@@ -38,25 +38,6 @@ function moreCount(n: number, noun: string) {
  * verb/object/duration once, and leave produced paths, patches or errors below.
  */
 
-/** Select the verb from running, settled, failed or cancelled state. */
-const ACTIVITY_VERBS: Record<string, readonly [running: string, settled: string, failed: string]> =
-  {
-    grep: ['Searching', 'Searched', 'Search failed'],
-    ls: ['Listing', 'Listed', 'List failed'],
-    cat: ['Reading', 'Read', 'Read failed'],
-    patch: ['Patching', 'Patched', 'Patch refused'],
-    bash: ['Running', 'Ran', 'Command failed'],
-    // What a code block did to the tree with its own hands. The change is already past
-    // when it is reported, and its head says how much of the tree moved at once.
-    change: ['Changing', 'Changed', 'Change failed'],
-    mkdir: ['Creating', 'Created', 'Create failed'],
-    write: ['Writing', 'Wrote', 'Write failed'],
-    copy: ['Copying', 'Copied', 'Copy failed'],
-    move: ['Moving', 'Moved', 'Move failed'],
-    link: ['Linking', 'Linked', 'Link failed'],
-    delete: ['Deleting', 'Deleted', 'Delete failed'],
-  };
-
 // Historical and current team operations must not expose child records here.
 const TEAM_CALLS: ReadonlySet<string> = new Set(['council.run', 'council.wait', 'council.resume']);
 
@@ -69,29 +50,14 @@ function formatActivityDuration(value?: number): string | null {
   return `${minutes}m ${Math.floor((milliseconds % 60_000) / 1_000)}s`;
 }
 
-/** What the call was ABOUT, with the operation's own name never repeated back. */
 function activityStepObject(row: ActivityRow): string {
-  const summary = row.summary.trim();
-  if (
-    (row.presenter === 'bash' || row.operation.toLowerCase() === 'bash') &&
-    summary.startsWith('running: ')
-  ) {
-    return summary.slice('running: '.length);
-  }
-  return summary.toLowerCase() === row.operation.trim().toLowerCase() ? '' : summary;
+  if (row.fallback) return row.fallback.object ?? '';
+  return row.summary === row.operation ? '' : row.summary;
 }
 
-/** The step's own sentence: a verb the reader knows, then what it was applied to. */
-function activityStepLead(row: ActivityRow): string {
-  const verb = ACTIVITY_VERBS[row.operation.trim().toLowerCase()];
-  if (!verb) return row.operation.trim();
-  return verb[row.state === 'failed' ? 2 : row.state === 'succeeded' ? 1 : 0];
-}
-
-/** What one step reads as end to end: the verb, then the thing it was applied to. */
 function activityStepHeadline(row: ActivityRow): string {
   if (row.presentation) return row.presentation.headline;
-  return [activityStepLead(row), activityStepObject(row)].filter(Boolean).join(' · ');
+  return [row.fallback?.headline ?? row.operation, activityStepObject(row)].filter(Boolean).join(' · ');
 }
 
 /** One counter in the margin: the words, and the tone that repeats them. */
@@ -920,7 +886,7 @@ function ActivityStep({
   // head line alone: the mark and the tone say how it went, and a press shows the rest.
   const [open, setOpen] = useState(false);
   const presentation = row.presentation;
-  const lead = presentation?.headline ?? activityStepLead(row);
+  const lead = presentation?.headline ?? row.fallback?.headline ?? row.operation;
   const error = row.evidence.find((item): item is ActivityTextEvidence => item.kind === 'error');
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.
@@ -1438,6 +1404,7 @@ export interface ActivityHistorySource {
     query: string,
     signal: AbortSignal,
   ) => Promise<ActivityProjection>;
+  exportText?: (id: string, revision: number, signal: AbortSignal) => Promise<string>;
 }
 
 /** SessionScreen owns authenticated retrieval; stories replace only this boundary. */
@@ -1613,17 +1580,8 @@ export function ActivityPanel({
         <CopyChip
           key={historyKey}
           value={
-            partial
-              ? (signal) =>
-                  activityHistoryCopyText(
-                    activities,
-                    async (id, after, query, signal) => {
-                      if (!source)
-                        throw new Error('Reconnect to copy the complete activity history.');
-                      return source.load(id, after, query, signal);
-                    },
-                    signal,
-                  )
+            hasHistory
+              ? (signal) => activityHistoryCopyText(activities, source?.exportText, signal)
               : activityCopyText(activity)
           }
           label="Copy activity"

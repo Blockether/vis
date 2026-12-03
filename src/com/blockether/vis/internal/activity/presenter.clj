@@ -18,6 +18,51 @@
   [event]
   (or (:classification event) :generic))
 
+(def ^:private fallback-verbs
+  {"grep" ["Searching" "Searched" "Search failed"]
+   "ls" ["Listing" "Listed" "List failed"]
+   "cat" ["Reading" "Read" "Read failed"]
+   "patch" ["Patching" "Patched" "Patch refused"]
+   "bash" ["Running" "Ran" "Command failed"]
+   "change" ["Changing" "Changed" "Change failed"]
+   "mkdir" ["Creating" "Created" "Create failed"]
+   "write" ["Writing" "Wrote" "Write failed"]
+   "copy" ["Copying" "Copied" "Copy failed"]
+   "move" ["Moving" "Moved" "Move failed"]
+   "link" ["Linking" "Linked" "Link failed"]
+   "delete" ["Deleting" "Deleted" "Delete failed"]})
+
+(defn fallback
+  "Write the headline and object when a row has no presentation."
+  [operation presenter state summary]
+  (let [op
+        (str/lower-case operation)
+
+        verbs
+        (get fallback-verbs op)
+
+        text
+        (str/trim (str summary))
+
+        object
+        (if (and (or (= "bash" op) (= "bash" presenter)) (str/starts-with? text "running: "))
+          (subs text (count "running: "))
+          text)]
+
+    (cond-> {:headline (if verbs
+                         (nth verbs
+                              (case state
+                                "failed"
+                                2
+
+                                "succeeded"
+                                1
+
+                                0))
+                         operation)}
+      (and (not (str/blank? object)) (not= op (str/lower-case object)))
+      (assoc :object object))))
+
 (defn row-summary
   "Bounded already-redacted summary selected from semantic event fields. Use the
    declared headline instead of the live ticker phrase. Shell phrases describe
