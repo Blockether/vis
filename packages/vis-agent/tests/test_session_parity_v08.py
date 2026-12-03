@@ -63,10 +63,14 @@ def _respond(method, path, body):
     if method == "POST" and target.path == _SESSION_PATH:
         options = json.loads(body)
         validate(options, _SCHEMA["session_create_request"])
-        if options == {"is_child": True}:
+        if options in ({"is_child": True}, {"model": "large"}):
             return 400, {"error": {"type": "invalid-request"}}
         assert options == _CREATE_OPTIONS
         return 201, {"id": "one"}
+    if method == "PATCH" and target.path == f"{_SESSION_PATH}/one/model":
+        options = json.loads(body)
+        assert options == {"provider": "local", "model": 7}
+        return 400, {"error": {"type": "invalid-request"}}
     if method == "GET" and target.path == _SESSION_PATH:
         rows = [{"id": "empty"}] if query.get("include_empty") == ["true"] else []
         return 200, {"sessions": rows}
@@ -102,7 +106,11 @@ def _exercise(client):
     with client:
         with pytest.raises(errors.GatewayError, match="invalid-request"):
             Session.create(is_child=True)
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            Session.create(model="large")
         session = Session.create(**_CREATE_OPTIONS)
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            session.select_model("local", 7)
         page = Session.list(include_empty=True)
         assert [row.id for row in page["sessions"]] == ["empty"]
         assert Session.list()["sessions"] == []
@@ -116,7 +124,11 @@ async def _aexercise(client):
     async with client:
         with pytest.raises(errors.GatewayError, match="invalid-request"):
             await aio.Session.create(is_child=True)
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            await aio.Session.create(model="large")
         session = await aio.Session.create(**_CREATE_OPTIONS)
+        with pytest.raises(errors.GatewayError, match="invalid-request"):
+            await session.select_model("local", 7)
         page = await aio.Session.list(include_empty=True)
         assert [row.id for row in page["sessions"]] == ["empty"]
         assert (await aio.Session.list())["sessions"] == []

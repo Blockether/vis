@@ -949,6 +949,8 @@
       (cond
         ;; READ-ONLY: pinning a model is a write, and an archived session takes none.
         (state/session-archived? sid) (http/session-archived-409 sid)
+        (not-every? #(or (nil? %) (string? %)) [provider model])
+        (http/error-response 400 :invalid-request "provider and model must be text")
         provider-error provider-error
         :else (do (state/set-session-model! sid pid model)
                   (http/json-response {:model (state/session-model sid)

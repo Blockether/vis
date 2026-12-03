@@ -210,14 +210,6 @@ class RouteDispatch:
                 raise TypeError("use iteration_budget, not token_budget")
             budget_flag = f"--budget {budget} " if budget is not None else ""
             values["request"] = f"/goal {budget_flag}-- {objective}"
-        if op_id == "Session.select_model" and not all(
-            isinstance(values[key], str) for key in ("provider", "model")
-        ):
-            raise TypeError("provider and model must be text")
-        if op_id == "Session.create" and (values["provider"] is None) != (
-            values["model"] is None
-        ):
-            raise ValueError("give provider and model together")
         if op_id in {"Session.assign_group", "Session.create"}:
             group = values.get("group")
             if group is not None and not isinstance(group, str):

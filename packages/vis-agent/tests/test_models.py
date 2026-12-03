@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from blockether.vis import Client, Model, Session
+from blockether.vis import Client, Model, Session, errors
 from pydantic import BaseModel
 from test_client import compatible, endpoint
 
@@ -118,8 +118,15 @@ def session_respond(method, path, raw):
     body = json.loads(raw) if raw else {}
     route = path.split("?")[0]
     if route == "/v1/sessions" and method == "POST":
+        if bool(body.get("provider")) != bool(body.get("model")):
+            return 400, {"error": {"type": "invalid-request"}}
         return 201, {"id": "s1"}
     if route == "/v1/sessions/s1/model":
+        if any(
+            value is not None and not isinstance(value, str)
+            for value in (body.get("provider"), body.get("model"))
+        ):
+            return 400, {"error": {"type": "invalid-request"}}
         pin = (
             {"provider": body["provider"], "model": body["model"]}
             if method == "PATCH" and body.get("model")
@@ -156,9 +163,10 @@ def test_session_model_pin_and_fork():
             assert session.fork().id == "s2"
             session.fork("t1")
             assert json.loads(calls[-1][3]) == {"through_turn_id": "t1"}
-            with pytest.raises(TypeError):
-                session.select_model("beta", None)
-            with pytest.raises(ValueError):
+            assert not session.select_model("beta", None).is_pinned
+            with pytest.raises(errors.GatewayError, match="invalid-request"):
+                session.select_model("beta", 3)
+            with pytest.raises(errors.GatewayError, match="invalid-request"):
                 Session.create(model="small")
 
 

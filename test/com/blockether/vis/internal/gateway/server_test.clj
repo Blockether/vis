@@ -3909,6 +3909,13 @@
             (expect (= 400 (:status resp)))
             (expect (= "unknown-provider" (get-in (wire/parse-json (:body resp)) ["error" "type"])))
             (expect (= :untouched @wrote)))
+          (doseq [choice [{:provider 7 :model "glm-5.3"}
+                          {:provider "zai-coding-plan" :model ["glm-5.3"]}]]
+            (let [response (#'sessions-api/set-session-model-handler (body choice))]
+              (expect (= 400 (:status response)))
+              (expect (= "provider and model must be text"
+                         (get-in (wire/parse-json (:body response)) ["error" "message"])))
+              (expect (= :untouched @wrote))))
           ;; blank/omitted provider still clears or pins by model alone
           (reset! wrote nil)
           (expect (= 200

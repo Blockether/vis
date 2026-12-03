@@ -45,6 +45,14 @@ def gateway():
                 values[key] = json.loads(body)["value"]
             return 200, {"found": key in values, "value": values.get(key)}
         if path == "/v1/sessions" and method == "POST":
+            options = json.loads(body)
+            if ("provider" in options) != ("model" in options):
+                return 400, {
+                    "error": {
+                        "type": "invalid-request",
+                        "message": "provider and model must be given together",
+                    }
+                }
             sid = f"session {len(state['sessions']) + 1}"
             state["sessions"].append(sid)
             return 201, {"id": sid}
@@ -340,8 +348,11 @@ def test_agent_model_pins_the_conversation(gateway):
         _ = agent.session
     body = next(json.loads(c[3]) for c in calls if c[:2] == ("POST", "/v1/sessions"))
     assert (body["provider"], body["model"]) == ("local", "m1")
-    with pytest.raises(ValueError, match="together"):
-        Agent("/work", client=client, model="m1")
+    with pytest.raises(errors.GatewayError, match="invalid-request"):
+        with Agent("/work", client=client, model="m1"):
+            pytest.fail("The gateway accepted half a model selection")
+    body = json.loads([c[3] for c in calls if c[:2] == ("POST", "/v1/sessions")][-1])
+    assert body["model"] == "m1" and "provider" not in body
 
 
 def test_shared_layer_agents_isolate_callbacks_and_close_releases_references(gateway):

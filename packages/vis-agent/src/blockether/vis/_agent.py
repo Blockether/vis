@@ -328,8 +328,6 @@ class _Agent(Generic[_Client, _Session]):
         provider: str | None,
         model: str | None,
     ) -> None:
-        if (provider is None) != (model is None):
-            raise ValueError("provider and model must be given together")
         if client is not None and not isinstance(client, self._client_class):
             raise TypeError(f"client must be a {self._client_class.__name__}")
         self._extensions = ClientExtensions(extensions)
@@ -351,7 +349,9 @@ class _Agent(Generic[_Client, _Session]):
         if tools is not None:
             self._options["tools"] = list(tools)
         if provider is not None:
-            self._options.update(provider=provider, model=model)
+            self._options["provider"] = provider
+        if model is not None:
+            self._options["model"] = model
         self._closed = False
         self._session = None
 
