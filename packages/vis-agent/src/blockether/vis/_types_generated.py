@@ -3561,6 +3561,7 @@ ViewLog = TypedDict(
         "total": "int",
         "lines": "list[str]",
         "line_numbers": "list[int]",
+        "line_tones": "NotRequired[list[ViewTone | None]]",
     },
 )
 

@@ -10853,7 +10853,14 @@
           "type": "string"
         },
         "method": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "tools/call",
+            "tools/list",
+            "resources/read",
+            "resources/list",
+            "resources/templates/list"
+          ]
         },
         "params": {}
       },
@@ -17160,6 +17167,20 @@
             "minimum": 1
           },
           "description": "One-based source line numbers for the returned lines."
+        },
+        "line_tones": {
+          "description": "Optional tones for the returned lines. Null means plain text.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "view.json#/$defs/tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         }
       },
       "required": [
@@ -17169,7 +17190,8 @@
         "total",
         "lines",
         "line_numbers"
-      ]
+      ],
+      "additionalProperties": false
     },
     "voice_model": {
       "type": "object",

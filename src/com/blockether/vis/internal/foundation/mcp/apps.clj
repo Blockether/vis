@@ -8,7 +8,8 @@
    This namespace holds only data rules: the capability that the client declares,
    the visibility of a tool, the validation of a view resource, the Content Security
    Policy and the frame permissions, and the envelope. It does no I/O."
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [com.blockether.vis.contract.document :as document])
   (:import (java.nio.charset StandardCharsets)
            (java.util Base64)))
 
@@ -179,11 +180,13 @@
              "permissions" granted
              "allow" (allow-attribute granted)
              "prefers_border" (boolean (get view "prefers_border"))}
-      (get view "domain") (assoc "domain" (get view "domain")))))
+      (get view "domain")
+      (assoc "domain" (get view "domain")))))
 
 (def ^:private app-methods
   "The MCP requests that a view may send to its own server through the host."
-  #{"tools/call" "tools/list" "resources/read" "resources/list" "resources/templates/list"})
+  (set (get-in (document/schema-document "gateway")
+               ["$defs" "mcp_app_rpc" "properties" "method" "enum"])))
 
 (defn app-method?
   "True for an MCP request that a view may send to its server through the host."

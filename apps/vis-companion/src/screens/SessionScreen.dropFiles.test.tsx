@@ -5,6 +5,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as attachments from '../lib/attachments';
 import { attachmentCapabilities, attachmentFeature } from '../lib/attachment-fixtures';
+import { claimPendingShare, dropPendingShare, peekPendingShare, receiveSharedText } from '../lib/share-intake';
 import { renderSessionScreen } from './session-screen-harness';
 
 const table = () => new File(['name,total\ncafé,2\n'], 'rows.csv', { type: 'text/csv' });
@@ -51,6 +52,20 @@ it('does not read dropped files without advertised limits', async () => {
   fireEvent.drop(editor(), { dataTransfer: carrying([table()]) });
   expect(await screen.findByText(attachments.ATTACHMENTS_UNAVAILABLE)).toBeInTheDocument();
   expect(fromFiles).not.toHaveBeenCalled();
+});
+
+it('explains why a claimed file share is still pending', async () => {
+  renderSessionScreen({
+    client: { cachedCapabilities: () => null, capabilities: async () => null },
+  });
+  receiveSharedText({ files: [{ name: 'rows.csv', path: '/shared/rows.csv', type: 'text/csv' }] });
+  claimPendingShare();
+  try {
+    expect(await screen.findByText(attachments.ATTACHMENTS_UNAVAILABLE)).toBeInTheDocument();
+    expect(peekPendingShare()?.files).toHaveLength(1);
+  } finally {
+    dropPendingShare();
+  }
 });
 
 it('uses the size limit advertised by the gateway for dropped files', async () => {

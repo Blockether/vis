@@ -174,6 +174,17 @@
                        (expect (false? (:success? refused)))
                        (expect (empty? @calls)))))))
 
+(defdescribe
+  mcp-app-request-schema
+  (it "uses the request schema to admit only supported methods"
+      (doseq [method ["tools/list" "resources/templates/list" "prompts/get"]]
+        (expect
+          (= (apps/app-method? method)
+             (document/valid-json? "gateway" "mcp_app_rpc" {"server" "acme" "method" method}))))
+      (expect (not (document/valid-json? "gateway"
+                                         "mcp_app_rpc"
+                                         {"server" "acme" "method" "prompts/get"})))))
+
 (defdescribe app-request-test
   (it "sends a view's call of an app tool to its server"
       (let [calls (atom [])]

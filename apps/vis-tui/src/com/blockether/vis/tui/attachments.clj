@@ -34,6 +34,7 @@
    the same row is simply dropped and the session keeps working."
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.tui.format :as fmt]
             [com.blockether.vis.tui.image-convert :as image-convert]
             [com.blockether.vis.tui.paths :as paths]
@@ -985,7 +986,7 @@
      * `\"model\"` sends it to the model and paints nothing for the human.
 
    One word, three routes; there is no fourth and no second copy of this table."
-  #{"both" "user" "model"})
+  (set (get-in (contract/schema-document "gateway") ["$defs" "attachment_audience" "enum"])))
 
 (defn human-only-media-type?
   "True when `media-type` names a file from [[human-only-media-types]]. Media-type
@@ -1009,12 +1010,12 @@
   (or (human-only-media-type? media-type) (audio-media-type? media-type)))
 
 (defn normalize-audience
-  "Coerce whatever the shim bridge, a wire payload or a DB row carries into a
-   member of [[audiences]], defaulting to `\"both\"`. An unknown word falls back
-   to the PERMISSIVE default: a typo must not silently hide someone's figure."
-  [v]
-  (let [s (str/lower-case (str/trim (str v)))]
-    (if (contains? audiences s) s "both")))
+  "Use the gateway audience as sent. Only a missing value gets the schema default."
+  [value]
+  (cond (nil? value) (get-in (contract/schema-document "gateway")
+                             ["$defs" "attachment_audience" "default"])
+        (contains? audiences value) value
+        :else (throw (ex-info "Unknown attachment audience." {:audience value}))))
 
 (defn attachment-audience
   "This attachment's audience word, normalized — `\"both\"` when unstamped.
@@ -1023,9 +1024,8 @@
    than at each call site: documents, gzip files and recordings are never image
    blocks, and every gate that asks this question inherits the refusal here."
   [attachment]
-  (if (model-blind-media-type? (:media-type attachment))
-    "user"
-    (normalize-audience (:audience attachment))))
+  (let [audience (normalize-audience (:audience attachment))]
+    (if (model-blind-media-type? (:media-type attachment)) "user" audience)))
 
 (defn hidden-from-model?
   "True when this attachment is for the HUMAN only (`audience=\"user\"`): shown in

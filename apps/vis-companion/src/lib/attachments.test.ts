@@ -9,6 +9,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
 
 const filePicker = vi.hoisted(() => ({
   pickFiles: vi.fn(),
@@ -41,14 +42,37 @@ function pickDocumentAttachments(overrides?: Partial<AttachmentLimits>) {
   return pickDocuments(testAttachmentLimits(overrides));
 }
 
+it('uses a gateway fixture with all required attachment capability fields', () => {
+  expect(Object.keys(attachmentFeature)).toEqual(expect.arrayContaining(
+    gatewaySchema.$defs.attachment_capabilities.required,
+  ));
+});
+
 it('takes every intake limit from the gateway and refuses absent or disabled features', () => {
   const feature = { ...attachmentFeature, max_files: 2, max_file_bytes: 90, max_video_bytes: 100, max_audio_bytes: 110, media_types: ['image/png'] };
   expect(attachmentLimits(feature)).toEqual({ maxFiles: 2, maxFileBytes: 90, maxVideoBytes: 100, maxAudioBytes: 110, mediaTypes: ['image/png'] });
   expect(attachmentLimits()).toBeNull();
   expect(attachmentLimits({ ...feature, enabled: false })).toBeNull();
-  expect(attachmentLimits({ ...feature, max_audio_bytes: undefined })).toBeNull();
+  expect(attachmentLimits({ ...feature, max_file_bytes: 0 })).toBeNull();
 });
 
+
+it('accepts stills without audio and video limits and does not read recordings', async () => {
+  const { max_audio_bytes: _audio, max_video_bytes: _video, ...olderGateway } = attachmentFeature;
+  const limits = attachmentLimits(olderGateway);
+  expect(limits).not.toBeNull();
+  if (!limits) throw new Error('Missing still attachment limits');
+  const result = await collectFiles([
+    new File(['pixels'], 'still.png', { type: 'image/png' }),
+    new File(['audio'], 'voice.wav', { type: 'audio/wav' }),
+    new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+  ], limits);
+  expect(result.attachments.map(({ filename }) => filename)).toEqual(['still.png']);
+  expect(result.rejected).toEqual([
+    'voice.wav: the gateway did not advertise a size limit for this format',
+    'clip.mp4: the gateway did not advertise a size limit for this format',
+  ]);
+});
 
 /** One picked file, exactly as the plugin hands it over. */
 function picked(name: string, mimeType: string, bytes = 64) {

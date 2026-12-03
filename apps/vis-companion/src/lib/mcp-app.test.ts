@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
 import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/mcp-app.json';
 import {
   McpAppBridge,
@@ -104,6 +105,14 @@ describe('MCP App bridge', () => {
       { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: 'ok' }] } },
       { jsonrpc: '2.0', id: 8, error: { code: 403, message: 'keeps the tool for the model' } },
     ]);
+  });
+
+  it('forwards every method allowed by the gateway schema', async () => {
+    const { bridge, host } = bridgeWith();
+    const methods = gatewaySchema.$defs.mcp_app_rpc.properties.method.enum;
+    for (const [id, method] of methods.entries()) await bridge.handle(request(id, method));
+    await bridge.handle(request(methods.length, 'prompts/get'));
+    expect(vi.mocked(host.rpc).mock.calls).toEqual(methods.map((method) => [method, {}]));
   });
 
   it('answers ping, refuses an unknown request and ignores an unknown notification', async () => {

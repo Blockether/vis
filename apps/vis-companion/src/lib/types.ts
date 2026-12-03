@@ -4,6 +4,7 @@
 
 // Type-only, so it is erased at compile time and the `activity` -> `types`
 // import stays the one real edge between these two modules.
+import type gatewayAnswers from '../../../../packages/vis-contract/resources/vis-contract/fixtures/gateway-answers.json';
 import type { ActivityProjection } from './activity';
 import type { LiveViewOwner } from './live-view';
 
@@ -1199,6 +1200,11 @@ export interface GatewayOverview {
   server_time_ms?: number;
 }
 
+type AttachmentCapabilityFixture = typeof gatewayAnswers.answers['GET /v1/capabilities']['features']['attachments'];
+type AttachmentMediaSubsets = 'video_media_types' | 'audio_media_types';
+type AttachmentCapabilities = Omit<AttachmentCapabilityFixture, AttachmentMediaSubsets> &
+  Partial<Pick<AttachmentCapabilityFixture, AttachmentMediaSubsets>>;
+
 export interface GatewayCapabilities {
   version: number;
   protocol?: GatewayProtocol;
@@ -1227,21 +1233,7 @@ export interface GatewayCapabilities {
       inline_max_chars: number;
       collapsed_by_default: boolean;
     };
-    attachments: {
-      enabled: boolean;
-      transport: 'inline-base64';
-      media_types: string[];
-      /** The subset of `media_types` that is a clip, not a still. */
-      video_media_types?: string[];
-      /** The subset of `media_types` that is a recording: audible, never pixels. */
-      audio_media_types?: string[];
-      max_files: number;
-      max_file_bytes: number;
-      /** Clips carry their own, much larger ceiling. */
-      max_video_bytes?: number;
-      /** A recording answers to the clip's ceiling, not the still's. */
-      max_audio_bytes?: number;
-    };
+    attachments: AttachmentCapabilities;
     voice: {
       enabled: boolean;
       transport: 'audio/wav';

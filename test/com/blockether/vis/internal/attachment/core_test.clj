@@ -1392,9 +1392,9 @@
         (expect (= (get-in (contract/schema-document "gateway")
                            ["$defs" "attachment_audience" "default"])
                    (get options "audience")))
-        (expect (= "user" (attachments/attachment-audience (assoc attachment :audience " USER "))))
+        (expect (= "user" (attachments/attachment-audience (assoc attachment :audience "user"))))
         (doseq [media-type ["image/png" "application/pdf"]]
           (expect (= ::attachments/invalid-audience
                      (try (attachments/attachment-audience {:media-type media-type
-                                                            :audience "unknown"})
+                                                            :audience " MODEL "})
                           (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))

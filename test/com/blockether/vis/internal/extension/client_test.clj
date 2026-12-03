@@ -256,6 +256,9 @@
                 (= :client_call_result_limit
                    (failure-code
                      #(client/complete! sid "owner" id (assoc answer "result" (str text "é"))))))
+              (expect (= :client_call_result_limit
+                         (with-redefs-fn {#'client/result-max-bytes (dec limit)}
+                           #(failure-code (fn [] (client/complete! sid "owner" id answer))))))
               (client/complete! sid "owner" id answer)
               (expect (= text (:result (deref f 2000 ::timeout))))))))))
 

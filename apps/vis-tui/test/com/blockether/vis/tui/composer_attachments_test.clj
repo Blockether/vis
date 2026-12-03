@@ -1,6 +1,7 @@
 (ns com.blockether.vis.tui.composer-attachments-test
   (:require [clojure.java.io :as io]
             [com.blockether.vis.contract.document :as contract]
+            [com.blockether.vis.tui.attachments :as attachments]
             [com.blockether.vis.tui.composer-attachments :as composer-attachments]
             [com.blockether.vis.tui.state :as state]
             [com.blockether.vis.tui.input :as input]
@@ -48,6 +49,18 @@
                               (composer-attachments/attachment-contract reply)))
                    (expect (nil? (composer-attachments/attachment-contract
                                    (dissoc feature "max_audio_bytes")))))))
+
+(defdescribe
+  gateway-attachment-audience
+  (it "uses the schema default and rejects unknown gateway audiences"
+      (let [audience (attachments/normalize-audience nil)]
+        (expect (contract/valid-json? "gateway" "attachment_options" {"audience" audience}))
+        (expect (= (get-in (contract/schema-document "gateway")
+                           ["$defs" "attachment_audience" "default"])
+                   audience))
+        (expect (= " MODEL "
+                   (try (attachments/normalize-audience " MODEL ")
+                        (catch clojure.lang.ExceptionInfo e (:audience (ex-data e)))))))))
 
 ;; Regression: uncompressed app diagnostics were refused by every intake adapter.
 (defdescribe

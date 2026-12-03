@@ -41,32 +41,34 @@ export function isAudioMediaType(media: string | null | undefined): boolean {
 export interface AttachmentLimits {
   maxFiles: number;
   maxFileBytes: number;
-  maxVideoBytes: number;
-  maxAudioBytes: number;
+  maxVideoBytes?: number;
+  maxAudioBytes?: number;
   mediaTypes: string[];
 }
 
 export const ATTACHMENTS_UNAVAILABLE = 'Attachment capabilities are unavailable from the gateway.';
 
-/** A gateway must advertise every intake limit before the composer can accept files. */
-type AttachmentFeature = Omit<GatewayCapabilities['features']['attachments'], 'transport'>;
+type AttachmentCapability = GatewayCapabilities['features']['attachments'];
+type LegacyLimits = 'max_video_bytes' | 'max_audio_bytes';
+type AttachmentFeature = Omit<AttachmentCapability, 'transport' | LegacyLimits> &
+  Partial<Pick<AttachmentCapability, LegacyLimits>>;
 
+function advertisedLimit(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+/** A missing media limit disables only that media class. */
 export function attachmentLimits(feature?: AttachmentFeature): AttachmentLimits | null {
   if (!feature?.enabled) return null;
-  const { max_files, max_file_bytes, max_video_bytes, max_audio_bytes, media_types } = feature;
-  if (
-    max_video_bytes == null || max_audio_bytes == null ||
-    ![max_files, max_file_bytes, max_video_bytes, max_audio_bytes].every(
-      (limit) => Number.isSafeInteger(limit) && limit > 0,
-    ) ||
-    !media_types?.length
-  ) return null;
+  const maxFiles = advertisedLimit(feature.max_files);
+  const maxFileBytes = advertisedLimit(feature.max_file_bytes);
+  if (maxFiles === undefined || maxFileBytes === undefined || !feature.media_types?.length) return null;
   return {
-    maxFiles: max_files,
-    maxFileBytes: max_file_bytes,
-    maxVideoBytes: max_video_bytes,
-    maxAudioBytes: max_audio_bytes,
-    mediaTypes: media_types,
+    maxFiles,
+    maxFileBytes,
+    maxVideoBytes: advertisedLimit(feature.max_video_bytes),
+    maxAudioBytes: advertisedLimit(feature.max_audio_bytes),
+    mediaTypes: feature.media_types,
   };
 }
 
@@ -208,13 +210,15 @@ async function collectAttachments(
   const prepared = await Promise.all(
     accepted.map(async (candidate) => {
       try {
+        const maxBytes = gate.limitFor(candidate.mimeType);
+        if (maxBytes === undefined) throw new Error('the gateway did not advertise a size limit for this format');
         return {
           candidate,
           value: await prepareAttachment(
             await candidate.blob(),
             candidate.name,
             candidate.mimeType,
-            gate.limitFor(candidate.mimeType),
+            maxBytes,
           ),
         };
       } catch (cause) {
@@ -517,11 +521,13 @@ export async function editedAttachment(
   const mediaType = edited.type || 'image/png';
   const gate = attachmentGate(limits);
   if (!gate.accepts(mediaType)) throw new Error(`${mediaType} is not accepted here`);
+  const maxBytes = gate.limitFor(mediaType);
+  if (maxBytes === undefined) throw new Error('The gateway did not advertise a size limit for this format');
   const prepared = await prepareAttachment(
     edited,
     pngFilename(previous.filename),
     mediaType,
-    gate.limitFor(mediaType),
+    maxBytes,
   );
   return {
     ...previous,

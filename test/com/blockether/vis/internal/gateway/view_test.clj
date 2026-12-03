@@ -1099,7 +1099,9 @@
           (try
             (hi/patch-live!
               view-id
-              [{:op "append" :node-id "tail" :lines (mapv #(str "line " %) (range 1 21))}])
+              [{:op "append" :node-id "tail" :lines (mapv #(str "line " %) (range 1 10))}
+               {:op "append" :node-id "tail" :lines ["line 10"] :tone "warn"}
+               {:op "append" :node-id "tail" :lines (mapv #(str "line " %) (range 11 21))}])
             ;; a phone that starts cold reads the CURRENT picture, not a stream it missed
             (let [response
                   (#'views-api/list-live-views-handler {:path-params {:sid sid}})
@@ -1130,6 +1132,10 @@
               (expect (= 11 (get body "matched")))
               (expect (= 20 (get body "total")))
               (expect (= [10 11] (get body "line_numbers")))
+              (expect (= ["warn" nil] (get body "line_tones")))
+              (expect (not (document/valid-json? "gateway"
+                                                 "view_log"
+                                                 (assoc body "line_tones" ["unknown" nil]))))
               (expect (= ["line 10" "line 11"] (get body "lines"))))
             ;; a view id belonging to another session is not stoppable from here
             (expect (= 404

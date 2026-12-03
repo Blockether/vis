@@ -1348,9 +1348,7 @@
 (defn normalize-audience
   "Normalize an attachment audience. Use the default only when no value is set."
   [value]
-  (let [audience (if (nil? value)
-                   (get-in gateway-defs ["attachment_audience" "default"])
-                   (str/lower-case (str/trim (str value))))]
+  (let [audience (if (nil? value) (get-in gateway-defs ["attachment_audience" "default"]) value)]
     (if (contains? audiences audience)
       audience
       (throw (ex-info (str "attach: unknown audience "

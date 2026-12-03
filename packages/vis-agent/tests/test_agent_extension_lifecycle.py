@@ -136,6 +136,35 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
     )
 
 
+def test_callback_result_limit_counts_utf8_bytes_not_escaped_text(gateway):
+    client, state, _ = gateway
+    text = "é" * 200_000
+
+    def remember(value: str) -> str:
+        """Return a result with multibyte text."""
+        return text
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        sid = agent.session.id
+        queue(state, sid)
+        agent.send("Remember Ada").wait(timeout=1)
+        assert state["results"][sid] == [{"status": "success", "result": text}]
+
+
+def test_callback_result_limit_does_not_apply_to_manifests_or_arguments(monkeypatch):
+    from blockether.vis._backend import _callbacks
+
+    monkeypatch.setattr(_callbacks, "_MAX_BYTES", 128)
+
+    def remember(value: str) -> str:
+        """Accept a large input and return a small result."""
+        return value[0]
+
+    client = _callbacks.ClientExtensions([declaration(remember)])
+    call = {"id": "call", "name": "remember", "args": ["x" * 1024], "kwargs": {}}
+    assert client.dispatch(call) == {"status": "success", "result": "x"}
+
+
 @pytest.mark.parametrize("inside_context", [False, True])
 def test_register_extensions_at_construction_and_update_the_live_manifest(
     gateway, inside_context

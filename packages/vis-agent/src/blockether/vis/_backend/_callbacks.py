@@ -23,13 +23,14 @@ _MAX_CALLS = 4096
 _MAX_RECEIPT_BYTES = 16 * 1024 * 1024
 
 
-def _json_text(value: object) -> str:
-    text = json.dumps(
-        value, allow_nan=False, ensure_ascii=True, separators=(",", ":"), sort_keys=True
-    )
-    if len(text.encode("utf-8")) > _MAX_BYTES:
-        raise ValueError("callback payload exceeds 1 MiB")
-    return text
+def _json_bytes(value: object) -> bytes:
+    return json.dumps(
+        value,
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
 
 
 def _failure(error: BaseException) -> dict[str, JSONValue]:
@@ -204,7 +205,7 @@ class ClientExtensions:
             raise ValueError(
                 f"client extensions are limited to {most} extensions and 256 symbols"
             )
-        _json_text({"extensions": self.manifest})
+        _json_bytes({"extensions": self.manifest})
 
     def _check_thread(self) -> None:
         if threading.get_ident() != self._thread:
@@ -225,7 +226,7 @@ class ClientExtensions:
             or not all(isinstance(key, str) for key in call["kwargs"])
         ):
             raise ProtocolError("invalid client extension call")
-        fingerprint = hashlib.sha256(_json_text(call).encode("utf-8")).digest()
+        fingerprint = hashlib.sha256(_json_bytes(call)).digest()
         previous = self._completed.get(call["id"])
         if previous is not None:
             if previous[0] != fingerprint:
@@ -247,15 +248,23 @@ class ClientExtensions:
         call: ClientCallsCallsItem,
         fingerprint: bytes,
         result: dict[str, JSONValue],
-    ) -> None:
+    ) -> dict[str, JSONValue]:
         # Retain the receipt before delivery. Never remove an executed ID.
         binding = _binding.current.get()
         if binding is not None and isinstance(binding.call, dict):
             attachments = binding.call.get("_attachments")
             if attachments:
                 result["attachments"] = list(attachments)
+        try:
+            size = len(_json_bytes(result))
+            if size > _MAX_BYTES:
+                raise ValueError(f"Callback result exceeds {_MAX_BYTES} bytes")
+        except (TypeError, ValueError) as error:
+            result = _failure(error)
+            size = len(_json_bytes(result))
         self._completed[call["id"]] = (fingerprint, result)
-        self._receipt_bytes += len(_json_text(result))
+        self._receipt_bytes += size
+        return result
 
     async def adispatch(self, call: ClientCallsCallsItem) -> dict[str, JSONValue]:
         """Invoke a callback in the current async binding, at most once."""
@@ -274,14 +283,12 @@ class ClientExtensions:
                 "status": "success",
                 "result": _records.encode_plain(value),
             }
-            _json_text(result)
         except Exception as error:
             result = _failure(error)
         except BaseException as error:
             self._store(call, fingerprint, _failure(error))
             raise
-        self._store(call, fingerprint, result)
-        return result
+        return self._store(call, fingerprint, result)
 
     def dispatch(
         self,
@@ -315,15 +322,13 @@ class ClientExtensions:
                 "status": "success",
                 "result": _records.encode_plain(value),
             }
-            _json_text(result)
         except Exception as error:
             result = _failure(error)
         except BaseException as error:
             result = _failure(error)
             self._store(call, fingerprint, result)
             raise
-        self._store(call, fingerprint, result)
-        return result
+        return self._store(call, fingerprint, result)
 
     def clear(self) -> None:
         self.declarations = ()

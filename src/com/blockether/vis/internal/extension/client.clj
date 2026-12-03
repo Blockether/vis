@@ -348,7 +348,9 @@
    (when (> (alength (.getBytes ^String (wire/json-str payload)
                                 java.nio.charset.StandardCharsets/UTF_8))
             (long result-max-bytes))
-     (refuse! 413 :client_call_result_limit "Application result exceeds 1 MiB"))
+     (refuse! 413
+              :client_call_result_limit
+              (str "Application result exceeds " result-max-bytes " bytes")))
    (locking registrations
      (let [call (get-in (owned sid owner) [:calls id])]
        (when-not call (refuse! 410 :client_call_gone "Application call is no longer pending"))

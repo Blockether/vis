@@ -35,6 +35,21 @@
                                              "error_response"
                                              (update body "error" dissoc "input_tokens"))))))))
 
+(defdescribe
+  decision-code-ownership
+  (it "uses the configured wire code at the HTTP boundary"
+      (with-redefs-fn {#'api/input-limit-code "schema-test-code"
+                       #'decisions/infer! (fn [_]
+                                            (throw (ex-info "Limit"
+                                                            {:type :decisions/input-too-long
+                                                             :input-tokens 2
+                                                             :max-input-tokens 1})))}
+        #(let [response
+               ((get api/handlers [:post "/v1/systemone"])
+                 {:body (ByteArrayInputStream. (.getBytes "{}" StandardCharsets/UTF_8))})]
+           (expect (= "schema-test-code"
+                      (get-in (wire/parse-json (:body response)) ["error" "type"])))))))
+
 (defdescribe openai-provider-unavailable-response
              (it "returns HTTP 409 when an OpenAI decision model has no usable API key"
                  (with-redefs [decisions/infer!
