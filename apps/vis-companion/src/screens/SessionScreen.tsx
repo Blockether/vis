@@ -1058,7 +1058,7 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
   let requested = 0;
   let repaired = 0;
   let attempt: AbortController | null = null;
-  let startedAt = 0;
+  let lastDisagreementAt = -Infinity;
   let live = false;
   let stopped = false;
   let timer: number;
@@ -1073,7 +1073,6 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
     window.clearTimeout(timer);
     attempt?.abort();
     const current = (attempt = new AbortController());
-    startedAt = Date.now();
     const revision = requested;
     const ok = await read(revision > repaired, current.signal).catch(() => false);
     if (attempt !== current) return;
@@ -1085,7 +1084,17 @@ function sessionAudit(read: (repair: boolean, signal: AbortSignal) => Promise<bo
   }
   arm();
   return {
-    disagree: () => void tick(Date.now() - startedAt >= cadence.disconnected_ms),
+    disagree: () => {
+      const now = Date.now();
+      // A routine audit may already have sampled stale state. Replace it now;
+      // if the stream repeats the disagreement, leave a repair pending instead.
+      if (attempt && now - lastDisagreementAt < cadence.disconnected_ms) {
+        requested += 1;
+        return;
+      }
+      lastDisagreementAt = now;
+      void tick(true);
+    },
     repair: () => { requested += 1; void tick(); },
     wake: () => void tick(true),
     connection: (connected: boolean) => {

@@ -78,7 +78,7 @@ describe('session metadata audit lease', () => {
     const events = subscriptionHub();
     const resync = vi.fn();
     renderSessionScreen({
-      client: { session, noteSessionGoal: () => null },
+      client: { session, noteSessionGoal: () => null, turnTrace: async () => [] },
       subscriptions: {
         ...events, resync,
         subscribeConnection: (listener: (connected: boolean) => void) => {
@@ -130,6 +130,43 @@ describe('session metadata audit lease', () => {
     expect(session).toHaveBeenCalledTimes(2);
     await advance(3_600_000 - 15_000);
     expect(session).toHaveBeenCalledTimes(16);
+  });
+
+  it('adopts a remote turn when ready disagrees during a fresh idle audit', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    const running = { ...idle, live: true, current_turn_id: 'remote', running_request: 'Remote request' };
+    let release!: () => void;
+    const pending = new Promise<typeof idle>((resolve) => { release = () => resolve(idle); });
+    const read = vi.fn(async (_sid?: string, _signal?: AbortSignal): Promise<typeof idle> => running)
+      .mockResolvedValueOnce(idle)
+      .mockImplementationOnce(() => pending);
+    const { session, events } = open(true, read);
+    await advance(0);
+    act(() => events.emit(ready));
+    await advance(auditMs);
+    expect(session).toHaveBeenCalledTimes(2);
+    act(() => events.emit({ ...ready, cursor: 10, is_live: true, current_turn_id: 'remote' }));
+    await act(async () => { release(); });
+    await advance(0);
+    expect(session).toHaveBeenCalledTimes(3);
+    expect(read.mock.calls[1][1]?.aborted).toBe(true);
+    expect(screen.getByText('Remote request')).toBeVisible();
+  });
+
+  it('keeps a second disagreement pending while its repair read is fresh', async () => {
+    const idle = sessionFixture({ live: false, current_turn_id: null });
+    let release!: () => void;
+    const pending = new Promise<typeof idle>((resolve) => { release = () => resolve(idle); });
+    const read = vi.fn(async () => idle).mockResolvedValueOnce(idle).mockImplementationOnce(() => pending);
+    const { session, events } = open(true, read);
+    await advance(0);
+    const disagree = { ...ready, is_live: true, current_turn_id: 'changed' };
+    act(() => events.emit(disagree));
+    act(() => events.emit({ ...disagree, cursor: 10 }));
+    expect(session).toHaveBeenCalledTimes(2);
+    await act(async () => { release(); });
+    await advance(gatewaySchema['x-vis-session-metadata-audit'].repair_retry_ms);
+    expect(session).toHaveBeenCalledTimes(3);
   });
 
   it('supersedes a pending metadata read on a newer ready disagreement', async () => {
