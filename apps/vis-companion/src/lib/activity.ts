@@ -19,12 +19,8 @@ import type { LiveBadge, LiveStep } from './live-view';
 import { isViewTone, tallySum, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail } from './view-detail';
 import activitySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/activity.json';
 
-const PAGE_ROW_LIMIT = activitySchema.$defs.projection.properties.history['x-vis-max-page-rows'];
-const PAGE_BYTE_TARGET = activitySchema.$defs.projection.properties.history['x-vis-page-target-bytes'];
 const RESOURCE_LIMIT = activitySchema.$defs.row.properties.resources.maxItems;
-const SUMMARY_BYTE_LIMIT = activitySchema.$defs.section.properties.summary['x-vis-max-bytes'];
 const HANDLE_LIMIT = activitySchema.$defs.handle_id;
-const ASIDE_LIMIT = activitySchema.$defs.presentation.properties.aside;
 const CONTENT_SHAPES = activitySchema.$defs.content.items.oneOf;
 const activitySteps = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'steps')?.properties.steps;
 const activityBadges = CONTENT_SHAPES.find((shape) => shape.properties.type.const === 'badge')?.properties.badges;
@@ -402,79 +398,28 @@ function validHandleId(value: unknown): value is string {
   );
 }
 
-/** One display line within the section summary byte limit. */
-function validOutcome(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    new TextEncoder().encode(value).length <= SUMMARY_BYTE_LIMIT &&
-    !/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)
-  );
-}
+const singleLine = (value: unknown): value is string =>
+  typeof value === 'string' && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(value);
 
-function validAside(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value !== '' &&
-    Array.from(value).length <= ASIDE_LIMIT.maxLength &&
-    new TextEncoder().encode(value).length <= SUMMARY_BYTE_LIMIT &&
-    !/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)
-  );
-}
 function activityPresentationFromWire(value: unknown): ActivityPresentation | null {
   const raw = record(value);
   if (
     !raw ||
-    !hasExactKeys(raw, ['headline', 'summary', 'content'], [
-      'sections',
-      'trail',
-      'summary_format',
-      'handle_id',
-      'verdict',
-      'outcome',
-      'aside',
-    ]) ||
     (raw.handle_id !== undefined && !validHandleId(raw.handle_id)) ||
     (raw.verdict !== undefined && !activityEnum(raw.verdict, ACTIVITY_VERDICTS)) ||
-    (raw.outcome !== undefined && !validOutcome(raw.outcome)) ||
-    (raw.aside !== undefined && !validAside(raw.aside))
-  )
-    return null;
+    (raw.outcome !== undefined && !singleLine(raw.outcome)) ||
+    (raw.aside !== undefined && (!singleLine(raw.aside) || !raw.aside))
+  ) return null;
   const sections = raw.sections === undefined ? [] : raw.sections;
   if (!Array.isArray(sections)) return null;
-  const bytes = (s: string) => new TextEncoder().encode(s).length;
-  for (const [index, candidate] of [raw, ...sections].entries()) {
+  for (const candidate of [raw, ...sections]) {
     const section = record(candidate);
-    if (
-      !section ||
-      !hasExactKeys(
-        section,
-        ['headline', 'summary', 'content'],
-        index === 0
-          ? ['sections', 'trail', 'summary_format', 'handle_id', 'verdict', 'outcome', 'aside']
-          : ['trail', 'summary_format'],
-      )
-    )
-      return null;
-    const trail = section.trail;
-    const trailSchema = activitySchema.$defs.section.properties.trail;
-    if (trail !== undefined && (!Array.isArray(trail) || trail.length > trailSchema.maxItems ||
-      !trail.every((name) => typeof name === 'string' && name.length > 0 &&
-        [...name].length <= trailSchema.items.maxLength && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(name)))) return null;
-    for (const key of ['headline', 'summary']) {
-      const line = section[key];
-      if (
-        typeof line !== 'string' ||
-        bytes(line) > SUMMARY_BYTE_LIMIT ||
-        /[\u0000-\u001f\u007f\u2028\u2029]/.test(line)
-      )
-        return null;
-    }
-    if (
-      section.summary_format !== undefined &&
-      !ACTIVITY_TEXT_FORMATS.includes(section.summary_format as ActivityTextFormat)
-    )
-      return null;
-    if (!section.headline || !activityContentFromWire(section.content)) return null;
+    if (!section || !singleLine(section.headline) || !section.headline || !singleLine(section.summary) ||
+        (section.trail !== undefined && (!Array.isArray(section.trail) ||
+          !section.trail.every((name) => singleLine(name) && name.length > 0))) ||
+        (section.summary_format !== undefined &&
+          !ACTIVITY_TEXT_FORMATS.includes(section.summary_format as ActivityTextFormat)) ||
+        !activityContentFromWire(section.content)) return null;
   }
   return value as ActivityPresentation;
 }
@@ -936,13 +881,6 @@ function activityRowIds(rows: readonly ActivityRow[]): string[] {
   return rows.flatMap((row) => [row.id, ...(row.children ? activityRowIds(row.children) : [])]);
 }
 
-function activityLeafCount(rows: readonly ActivityRow[]): number {
-  return rows.reduce(
-    (count, row) => count + (row.children?.length ? activityLeafCount(row.children) : 1),
-    0,
-  );
-}
-
 export function activityProjectionFromWire(value: unknown): ActivityProjection | null {
   const raw = record(value);
   if (!raw || !hasExactKeys(raw, ['state', 'counts', 'rows'], ['history'])) return null;
@@ -983,11 +921,7 @@ export function activityProjectionFromWire(value: unknown): ActivityProjection |
   if (
     Object.values(counts).some((amount) => amount === null) ||
     parsedRows.some((row) => row === null) ||
-    new Set(ids).size !== ids.length ||
-    (history !== undefined &&
-      (activityLeafCount(rows) > PAGE_ROW_LIMIT ||
-        (activityLeafCount(rows) > 1 &&
-          new TextEncoder().encode(JSON.stringify(raw)).length > PAGE_BYTE_TARGET)))
+    new Set(ids).size !== ids.length
   ) {
     return null;
   }

@@ -1,5 +1,3 @@
-// MCP Apps host (extension `io.modelcontextprotocol/ui`, revision 2026-01-26).
-//
 // A tool call that names a `ui://` view gives its turn an attachment of media
 // type `MCP_APP_MEDIA`: the view HTML, the tool call and its result, and the
 // policy that the engine derived from the view's metadata. The app hosts it in
@@ -12,7 +10,7 @@ import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contr
 import { VIEW_AGENT_NOTE_MAX } from './view';
 
 export const MCP_APP_MEDIA = 'application/vnd.vis.mcp-app+json';
-export const MCP_APP_PROTOCOL = '2026-01-26';
+export const MCP_APP_PROTOCOL = gatewaySchema.$defs.mcp_app_envelope.properties.protocol_version.const;
 
 /** The display modes that this host can give a view. */
 export const MCP_APP_DISPLAY_MODES = ['inline', 'fullscreen'] as const;

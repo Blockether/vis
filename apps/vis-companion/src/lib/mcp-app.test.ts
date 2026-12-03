@@ -3,7 +3,6 @@ import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contr
 import fixture from '../../../../packages/vis-contract/resources/vis-contract/fixtures/mcp-app.json';
 import {
   McpAppBridge,
-  MCP_APP_PROTOCOL,
   MCP_APP_VIEW_SANDBOX,
   parseMcpAppEnvelope,
   withContentSecurityPolicy,
@@ -72,7 +71,7 @@ describe('MCP App bridge', () => {
     expect(posted).toHaveLength(1);
     const answer = posted[0] as { id: number; result: Record<string, any> };
     expect(answer.id).toBe(1);
-    expect(answer.result.protocolVersion).toBe(MCP_APP_PROTOCOL);
+    expect(answer.result.protocolVersion).toBe(gatewaySchema.$defs.mcp_app_envelope.properties.protocol_version.const);
     expect(Object.keys(answer.result.hostCapabilities)).toEqual(
       expect.arrayContaining(['openLinks', 'serverTools', 'serverResources', 'logging', 'sandbox']),
     );

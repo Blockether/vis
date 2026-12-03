@@ -93,10 +93,15 @@ describe('canonical Activity admission across SDK, engine and surfaces', () => {
     expect(ACTIVITY_STATES).toEqual(contract.$defs.state.enum);
     expect(ACTIVITY_TEXT_FORMATS).toEqual(contract.$defs.text_format.enum);
   });
+  // These cases test gateway policy, not the shape needed to display the receipt.
+  const gatewayOnly = new Set([
+    'headline-utf8-byte-bound', 'presentation-rejects-lifecycle',
+    'sections-reject-nesting', 'sections-reject-verdict',
+  ]);
   for (const sample of cases) {
     it(sample.name, () => {
       expect(activityProjectionFromWire(sample.projection)).toEqual(
-        sample.valid ? sample.projection : null,
+        sample.valid || gatewayOnly.has(sample.name) ? sample.projection : null,
       );
     });
   }
@@ -312,20 +317,12 @@ it('admits a durable history window beyond the former receipt size', () => {
   ]) {
     expect(activityProjectionFromWire({ ...page, rows, history: invalid })).toBeNull();
   }
-  expect(
-    activityProjectionFromWire({
-      ...page,
-      history,
-      rows: Array.from({ length: 33 }, (_, i) => ({ ...row, id: `over-${i}`, sequence: i + 1 })),
-    }),
-  ).toBeNull();
-  // Inline history has no total row cap; only history-bearing transport windows do.
-  expect(
-    activityProjectionFromWire({
-      ...page,
-      rows: Array.from({ length: 160 }, (_, i) => ({ ...row, id: `inline-${i}`, sequence: i + 1 })),
-    })?.rows,
-  ).toHaveLength(160);
+  // The gateway chooses the page size; the device only checks the envelope.
+  expect(activityProjectionFromWire({
+    ...page,
+    history,
+    rows: Array.from({ length: 33 }, (_, i) => ({ ...row, id: `page-${i}`, sequence: i + 1 })),
+  })?.rows).toHaveLength(33);
   const children = Array.from({ length: 32 }, (_, i) => ({
     ...row,
     id: `nested-${i}`,
@@ -398,23 +395,14 @@ describe('complete Activity presentation content', () => {
     ).toEqual(presentation);
   });
 
-  it('still requires multiple invocations to fit the history page byte budget', () => {
-    expect(
-      activityProjectionFromWire({
-        ...page,
-        rows: [row, { ...row, id: 'call-2', sequence: 2 }],
-        history: { ...history, next_after: null },
-      }),
-    ).toBeNull();
-    expect(
-      activityProjectionFromWire({
-        ...page,
-        rows: [
-          { ...page.rows[0], id: 'group', children: [row, { ...row, id: 'call-2', sequence: 2 }] },
-        ],
-        history: { ...history, next_after: null },
-      }),
-    ).toBeNull();
+  it('does not reapply gateway byte budgets to a history page or its presentation', () => {
+    const expanded = { ...row, presentation: { ...presentation, summary: body, future_field: true } };
+    const parsed = activityProjectionFromWire({
+      ...page,
+      rows: [row, { ...expanded, id: 'call-2', sequence: 2 }],
+      history: { ...history, next_after: null },
+    });
+    expect(parsed?.rows[1].presentation?.summary).toBe(body);
   });
 
   it('still rejects malformed content rather than treating it as complete evidence', () => {
