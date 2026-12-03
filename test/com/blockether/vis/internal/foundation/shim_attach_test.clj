@@ -6,12 +6,15 @@
    loop persists as `:attachments`), with the media-type sniffed from magic bytes
    / extension / a utf-8 probe. No stdout fence, no parsing."
   (:require [charred.api :as charred]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.python.env :as ep]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
+            [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.test-python-context :as tpc]
+            [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -138,14 +141,18 @@
       [pctx
        (ctx-with-root (temp-root))
 
-       ;; a real 1x1 PNG so the host image decode yields dimensions
+       home
+       (str (test-temp/temp-dir "vis-attach-home"))
+
+       ;; A real 1x1 PNG so the host reads the dimensions.
        out
-       (block
-         pctx
-         (str
-           "import base64\n"
-           "png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')\n"
-           "attach(png, 'dot.png')\n"))
+       (with-redefs [paths/vis-home (constantly home)]
+         (block
+           pctx
+           (str
+             "import base64\n"
+             "png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')\n"
+             "attach(png, 'dot.png')\n")))
 
        so
        (str (:stdout out))]
@@ -154,10 +161,8 @@
       ;; the fence a graphical TUI/web reads to paint the image inline
       (expect (re-find #"vis-image" so))
       (expect (re-find #"1x1" so))
-      ;; the header carries a readable HOST path under the DURABLE display cache
-      ;; (`~/.vis/cache/display`), not an OS temp dir the system sweeps — that is
-      ;; what lets a resumed TUI history repaint the picture
-      (expect (re-find #"\.vis/cache/display/att-" so))
+      ;; Use the display cache under the configured Vis home so history can show the image again.
+      (expect (str/includes? so (str (io/file home "cache" "display" "att-"))))
       ;; and the bytes are still captured for the vision-replay path
       (expect (= "image/png" (:media-type (first (:attachments out)))))))
   (it "records a non-decodable image (svg) with NO display fence"

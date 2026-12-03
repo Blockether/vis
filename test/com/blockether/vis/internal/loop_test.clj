@@ -985,7 +985,7 @@
         (expect (str/includes? (second requests) "fold-delta-probe"))
         (expect (str/includes? turn-2 "session[\"council\"][\"probe\"] = \"fold-delta-probe\""))
         ;; Only the change from the frozen block, not the whole state again.
-        (expect (not (str/includes? turn-2 "session[\"workspace\"] =")))))
+        (expect (not (str/includes? turn-2 "session[\"workspace\"] ="))))))
 
 (defn- fold-durability-scenario
   "Resume an acknowledged fold after a terminal path that never saves the live context."
@@ -3020,11 +3020,11 @@
                           linked (.getCanonicalPath (clojure.java.io/file project "linked"))
                           health (prompt/request-health environment [] [])
                           project-roots (filterv #(str/starts-with? (:path %)
-                                                                    (.getCanonicalPath dir))
+                                                                    (paths/abbreviate-home (.getCanonicalPath dir)))
                                           (:roots health))]
 
                       (expect (= (if name {"linked_path" linked} {}) (:project-paths policy)))
-                      (expect (= (if name [linked] []) (mapv :path project-roots)))
+                      (expect (= (if name [(paths/abbreviate-home linked)] []) (mapv :path project-roots)))
                       (when name
                         (expect (= "available" (get-in project-roots [0 :guidance :status]))))
                       (doseq [text [(prompt/stable-prompt-text
@@ -3135,7 +3135,7 @@
 
             vis-home-root
             ;; Engine-level implicit grant: Vis's own session folder.
-            (.getCanonicalPath (java.io.File. (System/getProperty "user.home") ".vis"))
+            (.getCanonicalPath (java.io.File. (paths/vis-home)))
 
             snapshot
             ;; The synthetic snapshot must not become the fallback for later
@@ -4230,14 +4230,15 @@
             code
             (str "try:\n"
                  "    rows = ls(" (pr-str outside)
-                 ")\n" "    print('listed', isinstance(rows, str) and len(rows) > 0)\n"
+                 ")\n" "    print('listed', 'marker.txt' in str(rows))\n"
                  "except Exception as e:\n" "    print('refused', e)\n")
 
             env-with
             (fn [roots]
               {:workspace/root (System/getProperty "user.dir")
                :workspace {:root (System/getProperty "user.dir")}
-               :security-policy {:jail-enabled true}
+               :security-policy {:jail-enabled true
+                                 :process-jail {:allow-read roots}}
                :security/filesystem-roots roots
                :security/no-search-roots []})
 
@@ -4250,7 +4251,7 @@
           ;; The path is genuinely outside what confinement grants by itself...
           (expect (str/starts-with? (listing []) "refused"))
           ;; ...and the moment the session binds it, the block's own `ls` reaches it.
-          (expect (str/starts-with? (listing [outside]) "listed True"))
+          (expect (= "listed True" (str/trim (listing [outside]))))
           (finally (try (doseq [^java.io.File f (reverse (file-seq (java.io.File. ^String
                                                                                   outside)))]
                           (.delete f))
@@ -14078,12 +14079,12 @@
                      (java.io.File. home ".vis")
 
                      old-home
-                     (System/getProperty "user.home")]
+                     (System/getProperty "vis.home")]
 
                  (try (.mkdirs store-dir)
                       (spit (java.io.File. store-dir "state.yml")
                             "toggles:\n  introspection: true\ndefault_provider: keep-me\n")
-                      (System/setProperty "user.home" (.getPath home))
+                      (System/setProperty "vis.home" (.getPath store-dir))
                       (config/invalidate-config-cache!)
                       (with-redefs-fn {#'loop-router/rebuild-router! (fn [_]
                                                                        :router)
@@ -14097,7 +14098,9 @@
                         (expect (= {"introspection" true} (get store "toggles")))
                         (expect (= "keep-me" (get store "default_provider")))
                         (expect (= ["probe"] (mapv #(get % "id") (get store "providers")))))
-                      (finally (System/setProperty "user.home" old-home)
+                      (finally (if old-home
+                                  (System/setProperty "vis.home" old-home)
+                                  (System/clearProperty "vis.home"))
                                (config/invalidate-config-cache!))))))
 
 (defdescribe create-environment-failure-disposes-sandbox-test
@@ -14950,4 +14953,4 @@
           (expect (= :svar.llm/refusal (:type error)))
           (expect (= details (:stop-details error)))
           (expect (= "claude-fable-5-2" (:model error)))
-          (expect (= :anthropic (:provider-id error)))))))))
+          (expect (= :anthropic (:provider-id error))))))))

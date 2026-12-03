@@ -50,7 +50,7 @@
 
 (defn- text-bytes
   [display {:strs [path state data] :as file}]
-  (if (or (= "large" state) (and (bytes? data) (> (alength ^bytes data) max-text-bytes)))
+  (if (or (= "large" state) (and (bytes? data) (> (alength ^bytes data) (long max-text-bytes))))
     (fail! (str display ": file is larger than " max-text-bytes " bytes."))
     (case state
       "error" (let [{:strs [kind message]} (get file "error")] (fail! kind message))
@@ -91,7 +91,7 @@
 
 (defn- show-lines
   "Count all lines. Copy only the lines in the requested window."
-  [^String text ^long start ^long stop ^StringBuilder out]
+  ^long [^String text ^long start ^long stop ^StringBuilder out]
   (let [m (re-matcher line-break text)
         size (.length text)]
     (loop [n 1
@@ -119,7 +119,7 @@
                     :else (min bound (+ start (at-most limit bound) -1)))
          out (StringBuilder.)
          total (show-lines text start stop out)
-         stop (min total stop)
+         stop (min total (long stop))
          region (if (<= start stop) (str start "-" stop) "0 lines")
          next-offset (when (and (not end) (< stop total)) (inc stop))]
      {:text (str display "  " region " of " total out)

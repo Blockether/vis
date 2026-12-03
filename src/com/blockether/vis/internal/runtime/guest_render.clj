@@ -4,7 +4,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor])
   (:import (java.io StringWriter)
-           (java.math BigDecimal RoundingMode)
+           (java.math BigDecimal BigInteger RoundingMode)
            (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.util Arrays)))
@@ -29,7 +29,7 @@
 (defn page-count
   "Return nil for no limit, or a positive page count."
   [value]
-  (when-not (or (nil? value) (and (integer? value) (pos? value)))
+  (when-not (or (nil? value) (and (integer? value) (pos? (.signum ^BigInteger (biginteger value)))))
     (throw (ex-info "The page count must be positive." {:file/error-type "ValueError"})))
   value)
 
@@ -353,7 +353,7 @@
          texts []]
     (let [{:strs [text next next_offset]} (get page "__vis_page__")
           texts (conj texts text)]
-      (if (and next (or (nil? pages) (< n pages)))
+      (if (and next (or (nil? pages) (neg? (compare n pages))))
         (let [{:strs [args kwargs]} (get next "replay")]
           (recur (read-page args kwargs) (inc n) texts))
         {:texts texts :cursor (when next next_offset)}))))

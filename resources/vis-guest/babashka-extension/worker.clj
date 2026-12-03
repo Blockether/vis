@@ -1,3 +1,6 @@
+(in-ns 'vis.extension.worker)
+(clojure.core/refer 'clojure.core)
+
 (require '[babashka.classpath :as cp]
          '[cheshire.core :as json]
          '[clojure.edn :as edn]

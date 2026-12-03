@@ -53,6 +53,7 @@
     [com.blockether.vis.internal.persistance.sqlite.core :as sqlite]
     [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
     [com.blockether.vis.internal.session.cancellation :as cancellation]
+    [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.provider.auth :as provider-auth]
     [com.blockether.vis.internal.provider.catalog :as catalog]
     [com.blockether.vis.internal.provider.limits :as provider-limits]
@@ -10089,7 +10090,7 @@
       (let [handler (get sessions-api/handlers [:post "/v1/sessions"])
             request {:body (java.io.ByteArrayInputStream. (.getBytes "{}" "UTF-8"))}]
         (with-redefs-fn {#'config/effective-runtime (constantly "babashka")
-                         #'com.blockether.vis.internal.session.runtime/require-available! (constantly nil)
+                         #'session-runtime/require-available! (constantly nil)
                          #'lp/create! (fn [channel opts]
                                         {:id (random-uuid) :channel channel :runtime-id (:runtime-id opts)})
                          #'state/put-session! (fn [_ _] nil)
