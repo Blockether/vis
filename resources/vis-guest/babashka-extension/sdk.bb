@@ -1,3 +1,5 @@
+;; The worker copies this resource as sdk.clj. The .bb suffix keeps it out of JVM AOT.
+#_{:clj-kondo/ignore [:namespace-name-mismatch]}
 (ns vis.extension
   "Host services for trusted Babashka extension tools."
   (:require [clojure.string :as str])
