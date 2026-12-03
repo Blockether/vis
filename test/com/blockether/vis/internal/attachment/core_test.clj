@@ -4,6 +4,7 @@
   (:require [clojure.java.io :as io]
             [com.blockether.vis.test-temp :as test-temp]
             [com.blockether.imaging :as imaging]
+            [com.blockether.vis.contract.document :as contract]
             [clojure.string :as str]
             [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.attachment.fixtures :as fixtures]
@@ -1376,3 +1377,24 @@
         (expect (= 1 (count skipped)))
         (expect (= "/tmp/report.pdf" (:path entry)))
         (expect (:readable-blind? entry)))))
+
+(defdescribe
+  attachment-audience-contract
+  (it "uses the schema default and rejects unknown audiences instead of sharing the attachment"
+      (let [attachment
+            {:media-type "image/png"}
+
+            options
+            {"audience" (attachments/attachment-audience attachment)
+             "filename" attachments/default-filename}]
+
+        (expect (contract/valid-json? "gateway" "attachment_options" options))
+        (expect (= (get-in (contract/schema-document "gateway")
+                           ["$defs" "attachment_audience" "default"])
+                   (get options "audience")))
+        (expect (= "user" (attachments/attachment-audience (assoc attachment :audience " USER "))))
+        (doseq [media-type ["image/png" "application/pdf"]]
+          (expect (= ::attachments/invalid-audience
+                     (try (attachments/attachment-audience {:media-type media-type
+                                                            :audience "unknown"})
+                          (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))

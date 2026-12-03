@@ -11,6 +11,7 @@
     [taoensso.telemere :as tel]
     [com.blockether.vis.internal.channel.events :as channel-events]
     [com.blockether.vis.contract.activity :as activity-contract]
+    [com.blockether.vis.contract.document :as document]
     [com.blockether.vis.internal.activity.core :as activity]
     [com.blockether.vis.internal.activity.event :as activity-event]
     [com.blockether.vis.internal.bus :as bus]
@@ -4219,6 +4220,29 @@ ext.hook(when='before', op=['patch'])(_guard)
                        (expect (= :ran ((:fn hook) env :patch ["a.clj" "fine"] ran)))
                        ;; Without a preview in the env the hook sees none, so it allows the call.
                        (expect (= :ran ((:fn hook) {} :patch ["a.clj" "BROKEN"] ran))))))))
+
+(defdescribe
+  hook-decision-contract-test
+  (it
+    "returns schema decisions from Python extension code"
+    (with-loaded
+      {"decisions.py"
+       "from blockether import vis
+
+def decisions():
+    \"Return the three hook decisions.\"
+    return [vis.hooks.block('Refuse this call.', hint='Read the instructions.'),
+            vis.hooks.repair('print(42)', notes=['Close the call.']),
+            vis.hooks.env({'HOOK_VAR': 'on', 'UNSET': None})]
+
+ext = vis.Extension(name='decisions', description='Hook decisions.')
+ext.tool(decisions)
+"}
+      (fn [_ _]
+        (let [result ((symbol-fn (registered "decisions") 'decisions))]
+          (expect (= 3 (count (:result result))))
+          (doseq [decision (:result result)]
+            (expect (document/valid-json? "gateway" "hook_decision" decision))))))))
 
 (def ^:private repair-hook-py
   "from blockether import vis

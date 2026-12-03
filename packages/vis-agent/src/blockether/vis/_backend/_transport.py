@@ -15,7 +15,11 @@ from blockether.vis._backend._transport_types import ViewJournalEvent
 from blockether.vis._contracts import definition, schema, validate
 from blockether.vis._wire import JSONValue
 from blockether.vis.activity import ActivityProjection
-from blockether.vis.errors import GatewayError, ProtocolError
+from blockether.vis.errors import (
+    _DECISION_INPUT_LIMIT_CODE,
+    GatewayError,
+    ProtocolError,
+)
 
 _PROTOCOL = definition("gateway", "handshake")["properties"]["protocol"]["const"]
 _MIN_GATEWAY = definition("gateway", "handshake")["properties"]["min_gateway"]["const"]
@@ -77,8 +81,8 @@ def _gateway_error(
             code = error["type"]
             if token and token in code:
                 code = "http_error"
-            if code == "input-too-long":
-                validate("gateway", "error_response", {"error": error})
+            if code == _DECISION_INPUT_LIMIT_CODE:
+                validate("gateway", "decision_input_limit_error", error)
                 counts = {
                     key: int(error[key])
                     for key in ("input_tokens", "max_input_tokens")

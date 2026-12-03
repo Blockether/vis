@@ -29,7 +29,11 @@
                                "input_tokens" 780
                                "max_input_tokens" 512}}
                      body))
-          (expect (document/valid-json? "gateway" "error_response" body))))))
+          (expect (document/valid-json? "gateway" "error_response" body))
+          (expect (document/valid-json? "gateway" "decision_input_limit_error" (get body "error")))
+          (expect (not (document/valid-json? "gateway"
+                                             "error_response"
+                                             (update body "error" dissoc "input_tokens"))))))))
 
 (defdescribe openai-provider-unavailable-response
              (it "returns HTTP 409 when an OpenAI decision model has no usable API key"

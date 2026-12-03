@@ -12192,7 +12192,97 @@
         "maxLength": 128
       }
     },
+    "hook_block": {
+      "type": "object",
+      "properties": {
+        "marker": {
+          "const": "block"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "marker",
+        "reason"
+      ]
+    },
+    "hook_repair": {
+      "type": "object",
+      "properties": {
+        "marker": {
+          "const": "repair"
+        },
+        "source": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "marker",
+        "source",
+        "notes"
+      ]
+    },
+    "hook_env": {
+      "type": "object",
+      "properties": {
+        "marker": {
+          "const": "env"
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "allOf": [
+              {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              {
+                "pattern": "^[^=]+$"
+              }
+            ]
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "marker",
+        "env"
+      ]
+    },
+    "hook_decision": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hook_block"
+        },
+        {
+          "$ref": "#/$defs/hook_repair"
+        },
+        {
+          "$ref": "#/$defs/hook_env"
+        }
+      ]
+    },
     "client_call_result": {
+      "description": "The complete callback result. The byte limit applies to the UTF-8 JSON text.",
+      "x-vis-max-bytes": 1048576,
       "oneOf": [
         {
           "type": "object",
@@ -12751,6 +12841,36 @@
         }
       ]
     },
+    "decision_input_limit_code": {
+      "const": "input-too-long"
+    },
+    "decision_input_limit_error": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/decision_input_limit_code"
+        },
+        "message": {
+          "type": "string"
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Token count of the rejected per-question decision sequence, including state and question structure."
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Configured encoder token limit for one decision question."
+        }
+      },
+      "required": [
+        "type",
+        "message",
+        "input_tokens",
+        "max_input_tokens"
+      ]
+    },
     "error_response": {
       "x-vis-bash-argument-errors": {
         "bash-cwd-outside-roots": "Bash cwd is outside the allowed filesystem roots.",
@@ -12786,16 +12906,6 @@
               "type": "string",
               "description": "Authorization server URL that the failed step called."
             },
-            "input_tokens": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Token count of the rejected per-question decision sequence, including state and question structure."
-            },
-            "max_input_tokens": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Configured encoder token limit for one decision question."
-            },
             "upload_ids": {
               "type": "array",
               "items": {
@@ -12807,6 +12917,20 @@
           "required": [
             "type",
             "message"
+          ],
+          "oneOf": [
+            {
+              "$ref": "#/$defs/decision_input_limit_error"
+            },
+            {
+              "not": {
+                "properties": {
+                  "type": {
+                    "$ref": "#/$defs/decision_input_limit_code"
+                  }
+                }
+              }
+            }
           ]
         }
       },
@@ -14128,6 +14252,33 @@
         "payload_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "attachment_audience": {
+      "type": "string",
+      "description": "The people or models that get an attachment.",
+      "enum": [
+        "both",
+        "user",
+        "model"
+      ],
+      "default": "both"
+    },
+    "attachment_filename": {
+      "type": "string",
+      "description": "The attachment name. The default applies when the source has no name.",
+      "minLength": 1,
+      "default": "artifact"
+    },
+    "attachment_options": {
+      "type": "object",
+      "properties": {
+        "audience": {
+          "$ref": "#/$defs/attachment_audience"
+        },
+        "filename": {
+          "$ref": "#/$defs/attachment_filename"
         }
       }
     },
@@ -16224,13 +16375,81 @@
           "description": "The session event this gateway sends after it stores attachment measures, words, or a terminal transcription status."
         },
         "features": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "attachments": {
+              "$ref": "#/$defs/attachment_capabilities"
+            }
+          },
+          "required": [
+            "attachments"
+          ]
         }
       },
       "required": [
         "version",
         "protocol",
         "features"
+      ]
+    },
+    "attachment_capabilities": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "transport": {
+          "const": "inline-base64"
+        },
+        "media_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "video_media_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "audio_media_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 8
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 26214400
+        },
+        "max_video_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 33554432
+        },
+        "max_audio_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 67108864
+        }
+      },
+      "required": [
+        "enabled",
+        "transport",
+        "media_types",
+        "max_files",
+        "max_file_bytes",
+        "max_video_bytes",
+        "max_audio_bytes"
       ]
     },
     "gateway_status": {
@@ -16907,8 +17126,50 @@
       ]
     },
     "view_log": {
+      "description": "One bounded page of a log node.",
       "type": "object",
-      "description": "One bounded page of a log node."
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based offset into the matches."
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of retained lines that match the query."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of all retained lines."
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "line_numbers": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "One-based source line numbers for the returned lines."
+        }
+      },
+      "required": [
+        "node_id",
+        "from",
+        "matched",
+        "total",
+        "lines",
+        "line_numbers"
+      ]
     },
     "voice_model": {
       "type": "object",

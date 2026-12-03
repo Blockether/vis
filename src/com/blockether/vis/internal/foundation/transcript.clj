@@ -54,6 +54,7 @@
    vars, per-block forensic previews, and final answer text. Large
    fields are bounded so reports stay safe to open."
   (:require [clojure.string :as str]
+            [com.blockether.vis.internal.attachment.core :as attachments]
             [com.blockether.vis.internal.channel.render :as render]
             [com.blockether.vis.internal.persistance.core :as persistance]
             [com.blockether.vis.internal.content :as content]
@@ -662,7 +663,7 @@
          (apply str
            (map (fn [{:keys [filename media-type kind size stored id]}]
                   (str "- "
-                       (or (not-empty (str filename)) "artifact")
+                       (or (not-empty (str filename)) attachments/default-filename)
                        " ("
                        (or media-type "?")
                        (when kind (str ", " kind))

@@ -2664,6 +2664,7 @@ it('encodes literal log search and retains bounded match offsets', async () => {
     matched: 201,
     line_numbers: [998],
   };
+  expect(Object.keys(page).sort()).toEqual([...gatewaySchema.$defs.view_log.required].sort());
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(page)));
   vi.stubGlobal('fetch', fetchMock);
   const { GatewayClient } = await import('./gateway');

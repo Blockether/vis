@@ -1823,6 +1823,22 @@ class ProtocolCompatibility(TypedDict):
     upgrade: str | None
 
 
+class AttachmentCapabilities(TypedDict):
+    enabled: bool
+    transport: Literal["inline-base64"]
+    media_types: list[str]
+    video_media_types: NotRequired[list[str]]
+    audio_media_types: NotRequired[list[str]]
+    max_files: int
+    max_file_bytes: int
+    max_video_bytes: int
+    max_audio_bytes: int
+
+
+class CapabilitiesFeatures(TypedDict):
+    attachments: AttachmentCapabilities
+
+
 class Capabilities(TypedDict):
     version: int
     protocol: ProtocolInfo
@@ -1830,7 +1846,7 @@ class Capabilities(TypedDict):
     compatibility: NotRequired[ProtocolCompatibility]
     session_runtime_selection: NotRequired[bool]
     attachment_update_event: NotRequired[Literal["turn.attachment_updated"]]
-    features: dict[str, JSONValue]
+    features: CapabilitiesFeatures
 
 
 RuntimeRuntimeId: TypeAlias = str
@@ -3536,7 +3552,17 @@ class SdkInputCreated(TypedDict):
     request_id: str
 
 
-ViewLog: TypeAlias = dict[str, JSONValue]
+ViewLog = TypedDict(
+    "ViewLog",
+    {
+        "node_id": "str",
+        "from": "int",
+        "matched": "int",
+        "total": "int",
+        "lines": "list[str]",
+        "line_numbers": "list[int]",
+    },
+)
 
 
 McpAppRpcAnswer: TypeAlias = JSONValue

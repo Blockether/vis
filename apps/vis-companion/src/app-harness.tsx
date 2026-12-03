@@ -156,6 +156,8 @@ export function renderApp({
             media_types: ['image/png'],
             max_files: 4,
             max_file_bytes: 1_000_000,
+            max_video_bytes: 1_000_000,
+            max_audio_bytes: 1_000_000,
           },
           voice: {
             enabled: false,

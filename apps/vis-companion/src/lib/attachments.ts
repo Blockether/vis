@@ -1,7 +1,7 @@
 import { FilePicker, type PickedFile } from '@capawesome/capacitor-file-picker';
 import { Capacitor } from '@capacitor/core';
 import { blobAsDataUrl } from './image-file';
-import type { GatewayAttachment, TranscriptAttachment } from './types';
+import type { GatewayAttachment, GatewayCapabilities, TranscriptAttachment } from './types';
 import { randomUuid } from './uuid';
 
 export interface PendingAttachment extends GatewayAttachment {
@@ -28,75 +28,6 @@ export function rejectionNotice(rejected: readonly string[]): string | null {
   return rejected.map((reason) => `- ${reason}`).join('\n');
 }
 
-const DEFAULT_IMAGE_MEDIA_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-  'image/bmp',
-  'image/heic',
-  'image/heif',
-  'image/avif',
-];
-
-// A clip attaches everywhere a picture does. The engine is what makes that
-// honest: `image-convert/video->wire-gif` samples the video into an animated
-// GIF for the provider, so the model sees MOTION rather than a filename, while
-// the session DB keeps the original bytes for replay. The app therefore only
-// has to admit the type, size it, and play it back.
-const DEFAULT_VIDEO_MEDIA_TYPES = ['video/mp4', 'video/quicktime'];
-
-// A recording attaches the same way, and the engine is honest about it in the
-// other direction: no multimodal wire has a block for audio, so the gateway
-// stores the bytes for the HUMAN and NAMES the file to the model. The app owes
-// it the same three things — admit the type, size it, play it back.
-const DEFAULT_AUDIO_MEDIA_TYPES = [
-  'audio/mpeg',
-  'audio/aac',
-  'audio/mp4',
-  'audio/wav',
-  'audio/aiff',
-  'audio/x-caf',
-  'audio/amr',
-  'audio/ogg',
-  'audio/flac',
-];
-
-// A document is stored for the human and named to the model. The Files door must
-// advertise these even though the gallery door has nothing to do with them.
-const DEFAULT_DOCUMENT_MEDIA_TYPES = [
-  'application/pdf',
-  'application/xhtml+xml',
-  'text/html',
-  'text/markdown',
-  'text/x-markdown',
-  'text/csv',
-  'text/tab-separated-values',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/zip',
-];
-
-const DEFAULT_MEDIA_TYPES = [
-  ...DEFAULT_IMAGE_MEDIA_TYPES,
-  ...DEFAULT_DOCUMENT_MEDIA_TYPES,
-  ...DEFAULT_VIDEO_MEDIA_TYPES,
-  ...DEFAULT_AUDIO_MEDIA_TYPES,
-  'application/gzip',
-  'application/x-gzip',
-  'application/x-ndjson',
-];
-
-// Intake ceiling, not the provider's: the gateway shrinks an oversize still on
-// the way out, so a phone photo is worth uploading. `max_file_bytes` from the
-// handshake wins; this only backstops an older gateway.
-const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
-// A clip is megabytes where a screenshot is kilobytes; the gateway advertises
-// its own ceiling (`max_video_bytes`) and this only backstops an older one.
-const DEFAULT_MAX_VIDEO_BYTES = 32 * 1024 * 1024;
-// A recording has its own ceiling, above the clip's: an hour of speech is tens of
-// megabytes, and it never ships verbatim. `max_audio_bytes` from the handshake wins.
-const DEFAULT_MAX_AUDIO_BYTES = 64 * 1024 * 1024;
-
 /** Playable-not-still: the ONE test both the size limit and the preview key off. */
 export function isVideoMediaType(media: string | null | undefined): boolean {
   return !!media && media.startsWith('video/');
@@ -108,11 +39,35 @@ export function isAudioMediaType(media: string | null | undefined): boolean {
 }
 
 export interface AttachmentLimits {
-  maxFiles?: number;
-  maxFileBytes?: number;
-  maxVideoBytes?: number;
-  maxAudioBytes?: number;
-  mediaTypes?: string[];
+  maxFiles: number;
+  maxFileBytes: number;
+  maxVideoBytes: number;
+  maxAudioBytes: number;
+  mediaTypes: string[];
+}
+
+export const ATTACHMENTS_UNAVAILABLE = 'Attachment capabilities are unavailable from the gateway.';
+
+/** A gateway must advertise every intake limit before the composer can accept files. */
+type AttachmentFeature = Omit<GatewayCapabilities['features']['attachments'], 'transport'>;
+
+export function attachmentLimits(feature?: AttachmentFeature): AttachmentLimits | null {
+  if (!feature?.enabled) return null;
+  const { max_files, max_file_bytes, max_video_bytes, max_audio_bytes, media_types } = feature;
+  if (
+    max_video_bytes == null || max_audio_bytes == null ||
+    ![max_files, max_file_bytes, max_video_bytes, max_audio_bytes].every(
+      (limit) => Number.isSafeInteger(limit) && limit > 0,
+    ) ||
+    !media_types?.length
+  ) return null;
+  return {
+    maxFiles: max_files,
+    maxFileBytes: max_file_bytes,
+    maxVideoBytes: max_video_bytes,
+    maxAudioBytes: max_audio_bytes,
+    mediaTypes: media_types,
+  };
 }
 
 /** Whether a transcript row carries the bytes of its attachment. */
@@ -216,12 +171,7 @@ async function prepareAttachment(
 
 // The single admission gate: what the gateway accepts, and how many bytes of it.
 // A clip and a still have different ceilings, so the limit is per candidate.
-function attachmentGate({
-  maxFileBytes = DEFAULT_MAX_FILE_BYTES,
-  maxVideoBytes = DEFAULT_MAX_VIDEO_BYTES,
-  maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
-  mediaTypes = DEFAULT_MEDIA_TYPES,
-}: AttachmentLimits) {
+function attachmentGate({ maxFileBytes, maxVideoBytes, maxAudioBytes, mediaTypes }: AttachmentLimits) {
   return {
     accepts: (mimeType: string) => mediaTypes.includes(mimeType),
     limitFor: (mimeType: string) => {
@@ -245,7 +195,7 @@ async function collectAttachments(
   candidates: MediaCandidate[],
   limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
-  const { maxFiles = 8 } = limits;
+  const { maxFiles } = limits;
   const gate = attachmentGate(limits);
   const rejected: string[] = [];
   const accepted = candidates.filter((candidate) => {
@@ -428,9 +378,9 @@ function pickedCandidates(files: PickedFile[]): MediaCandidate[] {
 }
 
 export async function pickMediaAttachments(
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
-  const mediaTypes = limits.mediaTypes ?? DEFAULT_MEDIA_TYPES;
+  const mediaTypes = limits.mediaTypes;
   // Native gets the OS gallery sheet: `pickMedia` when the gateway takes clips,
   // `pickImages` when it does not, so a video the server would refuse is never
   // even offered. Web falls back to the typed file dialog.
@@ -458,16 +408,16 @@ export async function pickMediaAttachments(
  * chooser more, no second idea of what is acceptable.
  */
 export async function pickDocumentAttachments(
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
-  const types = limits.mediaTypes ?? DEFAULT_MEDIA_TYPES;
+  const types = limits.mediaTypes;
   const result = await FilePicker.pickFiles({ types, readData: false });
   return collectAttachments(pickedCandidates(result.files), limits);
 }
 
 /** Capture one new photo with the native camera, then apply the normal attachment gate. */
 export async function capturePhotoAttachment(
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
   const { Camera, CameraResultType, CameraSource } = await import('@capacitor/camera');
   const permission = await Camera.requestPermissions({
@@ -523,7 +473,7 @@ export function dragCarriesFiles(transfer: DataTransfer | null | undefined): boo
 // and data-URL encoding as the native picker above.
 export async function attachmentsFromFiles(
   files: File[],
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
   return collectAttachments(
     files.map((file) => {
@@ -562,7 +512,7 @@ function pngFilename(name: string): string {
 export async function editedAttachment(
   previous: PendingAttachment,
   edited: Blob,
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PendingAttachment> {
   const mediaType = edited.type || 'image/png';
   const gate = attachmentGate(limits);

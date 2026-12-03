@@ -34,6 +34,7 @@
    the same row is simply dropped and the session keeps working."
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.internal.format :as fmt]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
             [com.blockether.vis.internal.paths :as paths]
@@ -44,6 +45,14 @@
            [java.nio.file Files]
            [java.util Arrays Base64]
            [java.util.zip ZipFile ZipInputStream]))
+
+(def ^:private gateway-defs (get (contract/schema-document "gateway") "$defs"))
+
+(defn- intake-default
+  [field]
+  (long (get-in gateway-defs ["attachment_capabilities" "properties" field "default"])))
+
+(def default-filename (get-in gateway-defs ["attachment_filename" "default"]))
 
 ;; Limits
 
@@ -63,7 +72,7 @@
    a small animated GIF ([[wire-verdict]]) -- so this bounds the ORIGINAL the
    session keeps and the memory one drop can cost, not any provider limit. A
    32MB ceiling covers a normal screen recording or a phone clip."
-  (* 32 1024 1024))
+  (intake-default "max_video_bytes"))
 
 (def max-audio-bytes
   "Per-recording byte cap. A recording never reaches a provider at all --
@@ -72,30 +81,23 @@
    keeps and the memory one drop can cost, nothing on any wire. A 64MB ceiling,
    the same as [[max-stored-attachment-bytes]], covers a recording of more than an
    hour, such as an M4A shared from a phone."
-  (* 64 1024 1024))
+  (intake-default "max_audio_bytes"))
 
 (def max-image-count
   "Attachment count cap per user message. Guards against a pathological
    message (e.g. a pasted directory listing) ballooning the request."
-  8)
+  (intake-default "max_files"))
 
 (def ^:const oversize-rescue-factor
   "How far past `max-image-bytes` a file may sit and still be worth reading for
    a shrink attempt. Bounds the memory one pathological drop can cost."
   4)
 
-(def ^:const upload-rescue-factor
-  "How far past `max-image-bytes` a STILL may sit and still be accepted for
-   storage. A phone photo or a retina screenshot is routinely tens of megabytes
-   while the provider ceiling is 5MB, and [[wire-image]] shrinks whatever it is
-   given on the way OUT — so refusing the upload only loses the picture."
-  5)
-
 (def max-upload-image-bytes
   "Per-still INTAKE cap (25MB): the largest image the gateway accepts and the
    session stores. Distinct from [[max-image-bytes]], which is the PROVIDER cap
    applied to the bytes that actually go on the wire."
-  (* (long upload-rescue-factor) (long max-image-bytes)))
+  (intake-default "max_file_bytes"))
 
 (def max-stored-attachment-bytes
   "Last-resort cap on ONE STORED artifact, in DECODED bytes (64MB).
@@ -974,8 +976,7 @@
 
 (defn- storable-limit
   "Byte ceiling for STORING one attachment of `media-type`. A still is allowed
-   `upload-rescue-factor` x the per-image cap ([[max-upload-image-bytes]] by
-   default): the per-image cap is a PROVIDER limit, and an oversize still is
+   up to [[max-upload-image-bytes]] at the default provider limit. An oversize still is
    squeezed under it at SEND time rather than refused at intake. A container
    that is rasterized on the way OUT (BMP, HEIC, HEIF, AVIF, SVG) is allowed
    `oversize-rescue-factor` x that cap, because rendering it routinely lands far
@@ -987,7 +988,8 @@
    payload the cap then judges. A RECORDING answers to [[max-audio-bytes]],
    because nothing of it is ever put on a wire at all."
   ^long [media-type ^long max-bytes]
-  (cond (provider-image-media-type? media-type) (* (long upload-rescue-factor) max-bytes)
+  (cond (provider-image-media-type? media-type) (quot (* (long max-upload-image-bytes) max-bytes)
+                                                      (long max-image-bytes))
         (video-media-type? media-type) max-video-bytes
         (audio-media-type? media-type) max-audio-bytes
         :else (* (long oversize-rescue-factor) max-bytes)))
@@ -1320,7 +1322,7 @@
      * `\"model\"` sends it to the model and paints nothing for the human.
 
    One word, three routes; there is no fourth and no second copy of this table."
-  #{"both" "user" "model"})
+  (set (get-in gateway-defs ["attachment_audience" "enum"])))
 
 (defn human-only-media-type?
   "True when `media-type` names a file from [[human-only-media-types]]. Media-type
@@ -1344,23 +1346,25 @@
   (or (human-only-media-type? media-type) (audio-media-type? media-type)))
 
 (defn normalize-audience
-  "Coerce whatever the shim bridge, a wire payload or a DB row carries into a
-   member of [[audiences]], defaulting to `\"both\"`. An unknown word falls back
-   to the PERMISSIVE default: a typo must not silently hide someone's figure."
-  [v]
-  (let [s (str/lower-case (str/trim (str v)))]
-    (if (contains? audiences s) s "both")))
+  "Normalize an attachment audience. Use the default only when no value is set."
+  [value]
+  (let [audience (if (nil? value)
+                   (get-in gateway-defs ["attachment_audience" "default"])
+                   (str/lower-case (str/trim (str value))))]
+    (if (contains? audiences audience)
+      audience
+      (throw (ex-info (str "attach: unknown audience "
+                           (pr-str value)
+                           ". Use "
+                           (str/join ", " (get-in gateway-defs ["attachment_audience" "enum"]))
+                           ".")
+                      {:type ::invalid-audience :audience value})))))
 
 (defn attachment-audience
-  "This attachment's audience word, normalized — `\"both\"` when unstamped.
-
-   A [[model-blind-media-type?]] artifact is CLAMPED to `\"user\"` here rather
-   than at each call site: documents, gzip files and recordings are never image
-   blocks, and every gate that asks this question inherits the refusal here."
+  "The requested audience, or `user` for artifacts that the model cannot receive."
   [attachment]
-  (if (model-blind-media-type? (:media-type attachment))
-    "user"
-    (normalize-audience (:audience attachment))))
+  (let [audience (normalize-audience (:audience attachment))]
+    (if (model-blind-media-type? (:media-type attachment)) "user" audience)))
 
 (defn hidden-from-model?
   "True when this attachment is for the HUMAN only (`audience=\"user\"`): shown in

@@ -14,6 +14,9 @@
 
 (def ^:dynamic *call-timeout-ms* 300000)
 
+(def ^:private result-max-bytes
+  (get-in (contract/schema-document "gateway") ["$defs" "client_call_result" "x-vis-max-bytes"]))
+
 (defn- refuse! [status code message] (throw (ex-info message {:status status :code code})))
 
 (defn- validate!
@@ -344,7 +347,7 @@
    (validate! "client_call_result" payload)
    (when (> (alength (.getBytes ^String (wire/json-str payload)
                                 java.nio.charset.StandardCharsets/UTF_8))
-            1048576)
+            (long result-max-bytes))
      (refuse! 413 :client_call_result_limit "Application result exceeds 1 MiB"))
    (locking registrations
      (let [call (get-in (owned sid owner) [:calls id])]

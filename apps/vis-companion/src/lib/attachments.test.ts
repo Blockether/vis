@@ -22,13 +22,33 @@ vi.mock('@capacitor/core', () => ({
 }));
 
 import {
-  attachmentsFromFiles,
+  attachmentLimits,
+  attachmentsFromFiles as collectFiles,
   candidateMediaType,
   dragCarriesFiles,
   pendingFromGateway,
-  pickDocumentAttachments,
+  pickDocumentAttachments as pickDocuments,
   rejectionNotice,
+  type AttachmentLimits,
 } from './attachments';
+import { attachmentFeature, testAttachmentLimits } from './attachment-fixtures';
+
+function attachmentsFromFiles(files: File[], overrides?: Partial<AttachmentLimits>) {
+  return collectFiles(files, testAttachmentLimits(overrides));
+}
+
+function pickDocumentAttachments(overrides?: Partial<AttachmentLimits>) {
+  return pickDocuments(testAttachmentLimits(overrides));
+}
+
+it('takes every intake limit from the gateway and refuses absent or disabled features', () => {
+  const feature = { ...attachmentFeature, max_files: 2, max_file_bytes: 90, max_video_bytes: 100, max_audio_bytes: 110, media_types: ['image/png'] };
+  expect(attachmentLimits(feature)).toEqual({ maxFiles: 2, maxFileBytes: 90, maxVideoBytes: 100, maxAudioBytes: 110, mediaTypes: ['image/png'] });
+  expect(attachmentLimits()).toBeNull();
+  expect(attachmentLimits({ ...feature, enabled: false })).toBeNull();
+  expect(attachmentLimits({ ...feature, max_audio_bytes: undefined })).toBeNull();
+});
+
 
 /** One picked file, exactly as the plugin hands it over. */
 function picked(name: string, mimeType: string, bytes = 64) {

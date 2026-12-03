@@ -767,6 +767,16 @@ def test_each_json_route_has_a_response_type():
     names.update(
         node.target.id for node in module.body if isinstance(node, ast.AnnAssign)
     )
+    names.update(
+        target.id
+        for node in module.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "TypedDict"
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    )
     responses = _generated_response_types()
     for route in _contracts.schema("gateway")["x-vis-routes"]:
         for method, operation in route["operations"].items():

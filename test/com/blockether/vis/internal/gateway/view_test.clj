@@ -1116,6 +1116,7 @@
             (let [body (json-body (#'views-api/live-view-log-handler
                                    {:path-params {:sid sid :view-id view-id}
                                     :query-params {"node" "tail" "from" "5" "limit" "3"}}))]
+              (expect (document/valid-json? "gateway" "view_log" body))
               (expect (= "tail" (get body "node_id")))
               (expect (= 5 (get body "from")))
               (expect (= 20 (get body "total")))
@@ -1125,6 +1126,7 @@
                                    {:path-params {:sid sid :view-id view-id}
                                     :query-params
                                     {"node" "tail" "query" "LINE 1" "from" "1" "limit" "2"}}))]
+              (expect (document/valid-json? "gateway" "view_log" body))
               (expect (= 11 (get body "matched")))
               (expect (= 20 (get body "total")))
               (expect (= [10 11] (get body "line_numbers")))

@@ -2,6 +2,7 @@
   "Decision-model routes: the model catalog, imports, aliases, training jobs and
    inference."
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.internal.decisions.assets :as decision-assets]
             [com.blockether.vis.internal.decisions.core :as decisions]
             [com.blockether.vis.internal.decisions.jobs :as decision-jobs]
@@ -19,6 +20,9 @@
   (http/json-response {"models" (decisions/models-status)}))
 
 (def ^:private decision-upload-slots (Semaphore. 1))
+
+(def ^:private input-limit-code
+  (get-in (contract/schema-document "gateway") ["$defs" "decision_input_limit_code" "const"]))
 
 (defn- decision-mutation-error
   [^clojure.lang.ExceptionInfo e]
@@ -263,7 +267,7 @@
 
             (cond (= :decisions/input-too-long type)
                   (http/error-response 400
-                                       type
+                                       input-limit-code
                                        (.getMessage e)
                                        :input-tokens (:input-tokens (ex-data e))
                                        :max-input-tokens (:max-input-tokens (ex-data e)))

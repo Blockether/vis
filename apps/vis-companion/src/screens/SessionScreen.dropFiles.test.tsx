@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // Regression #261: on the desktop the only way into the composer was the
 // paperclip, and a file that did not fit came back as one glued-together line.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as attachments from '../lib/attachments';
+import { attachmentCapabilities, attachmentFeature } from '../lib/attachment-fixtures';
 import { renderSessionScreen } from './session-screen-harness';
 
 const table = () => new File(['name,total\ncafé,2\n'], 'rows.csv', { type: 'text/csv' });
@@ -13,6 +14,8 @@ const carrying = (files: File[]) => ({ types: ['Files'], files });
 const editor = () => screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
 
 let fromFiles: ReturnType<typeof vi.spyOn>;
+
+afterEach(cleanup);
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -39,6 +42,31 @@ it('attaches a spreadsheet dropped onto the composer', async () => {
     expect(screen.getByRole('button', { name: 'Remove rows.csv' })).toBeInTheDocument(),
   );
   expect(fromFiles).toHaveBeenCalledWith([dropped], expect.anything());
+});
+
+it('does not read dropped files without advertised limits', async () => {
+  renderSessionScreen({
+    client: { cachedCapabilities: () => null, capabilities: async () => null },
+  });
+  fireEvent.drop(editor(), { dataTransfer: carrying([table()]) });
+  expect(await screen.findByText(attachments.ATTACHMENTS_UNAVAILABLE)).toBeInTheDocument();
+  expect(fromFiles).not.toHaveBeenCalled();
+});
+
+it('uses the size limit advertised by the gateway for dropped files', async () => {
+  const feature = { ...attachmentFeature, max_file_bytes: 8 };
+  const capabilities = {
+    ...attachmentCapabilities,
+    features: { ...attachmentCapabilities.features, attachments: feature },
+  };
+  renderSessionScreen({
+    client: { cachedCapabilities: () => capabilities, capabilities: async () => capabilities },
+  });
+  const dropped = table();
+  fireEvent.drop(editor(), { dataTransfer: carrying([dropped]) });
+  await waitFor(() => expect(fromFiles).toHaveBeenCalledWith([dropped], expect.objectContaining({
+    maxFileBytes: 8,
+  })));
 });
 
 it('claims a drag carrying files so the browser never opens the file instead', () => {

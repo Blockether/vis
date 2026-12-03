@@ -78,7 +78,7 @@ export async function readSharedFiles(files: SharedFile[]): Promise<File[]> {
  */
 export async function attachmentsFromSharedFiles(
   files: SharedFile[],
-  limits: AttachmentLimits = {},
+  limits: AttachmentLimits,
 ): Promise<PickAttachmentResult> {
   const read = await readSharedFiles(files);
   const result = await attachmentsFromFiles(read, limits);

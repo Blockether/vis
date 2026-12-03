@@ -9,6 +9,7 @@
 import { render } from '@testing-library/react';
 
 import { SessionScreen } from './SessionScreen';
+import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import type { Session, SseEvent } from '../lib/types';
 
 /** The parts of the gateway client and hub this screen touches. */
@@ -62,6 +63,7 @@ export function renderSessionScreen({
     base: 'http://gateway.example.com',
     // Everything the screen reads from its cache on the first render.
     cachedSession: () => session,
+    cachedCapabilities: () => attachmentCapabilities,
     cachedQueuedTurns: () => [],
     cachedQueuePaused: () => null,
     cachedSentAttachments: () => [],
@@ -70,7 +72,7 @@ export function renderSessionScreen({
     transcript: () => Promise.resolve([]),
     transcriptWindow: () => Promise.resolve([]),
     transcriptIfMoved: () => Promise.resolve(null),
-    capabilities: () => Promise.resolve(null),
+    capabilities: () => Promise.resolve(attachmentCapabilities),
     voiceModel: () => Promise.resolve(null),
     queuedTurns: () => Promise.resolve({ turns: [], paused: null }),
     turnTrace: () => Promise.resolve(null),

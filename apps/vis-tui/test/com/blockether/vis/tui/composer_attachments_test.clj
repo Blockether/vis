@@ -1,5 +1,6 @@
 (ns com.blockether.vis.tui.composer-attachments-test
   (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.tui.composer-attachments :as composer-attachments]
             [com.blockether.vis.tui.state :as state]
             [com.blockether.vis.tui.input :as input]
@@ -27,6 +28,26 @@
                               "max_file_bytes" max-file-bytes
                               "max_video_bytes" 2048
                               "max_audio_bytes" 3072}}})
+
+(defdescribe gateway-attachment-contract
+             (it "uses the gateway limits without filling in a missing limit"
+                 (let [reply
+                       (capabilities {:max-files 2 :max-file-bytes 73})
+
+                       feature
+                       (get-in reply ["features" "attachments"])]
+
+                   (expect (contract/valid-json? "gateway"
+                                                 "attachment_capabilities"
+                                                 (assoc feature "transport" "inline-base64")))
+                   (expect (= {:media-types #{"image/png"}
+                               :max-files 2
+                               :max-file-bytes 73
+                               :max-video-bytes 2048
+                               :max-audio-bytes 3072}
+                              (composer-attachments/attachment-contract reply)))
+                   (expect (nil? (composer-attachments/attachment-contract
+                                   (dissoc feature "max_audio_bytes")))))))
 
 ;; Regression: uncompressed app diagnostics were refused by every intake adapter.
 (defdescribe

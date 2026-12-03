@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.extension.client-test
   (:require [lazytest.core :refer [defdescribe expect it]]
             [com.blockether.vis.contract.document :as contract]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.client :as client]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.python.host :as python-host])
@@ -237,15 +238,26 @@
             (expect (= :invalid_client_activity
                        (failure-code
                          #(client/activity! sid "owner" id {"headline" "Bad" "status" "success"}))))
-            (expect (= :client_call_result_limit
-                       (failure-code #(client/complete! sid
-                                                        "owner"
-                                                        id
-                                                        {"status" "success"
-                                                         "result" (apply str
-                                                                    (repeat 1048577 "x"))}))))
-            (client/complete! sid "owner" id {"status" "success" "result" []})
-            (expect (= [] (:result (deref f 2000 ::timeout)))))))))
+            (let [limit
+                  (get-in (contract/schema-document "gateway")
+                          ["$defs" "client_call_result" "x-vis-max-bytes"])
+
+                  empty-result
+                  {"status" "success" "result" ""}
+
+                  text
+                  (apply str (repeat (- limit (count (wire/json-str empty-result))) "x"))
+
+                  answer
+                  (assoc empty-result "result" text)]
+
+              (expect (contract/valid-json? "gateway" "client_call_result" answer))
+              (expect
+                (= :client_call_result_limit
+                   (failure-code
+                     #(client/complete! sid "owner" id (assoc answer "result" (str text "é"))))))
+              (client/complete! sid "owner" id answer)
+              (expect (= text (:result (deref f 2000 ::timeout))))))))))
 
 (defdescribe
   idle-owner-replaces-only-the-static-prompt

@@ -177,7 +177,6 @@
    "app_door_answer|0" "Ordinary app door answers vary with the live operation in the envelope."
    "app_list.views[]" "An extension declares the view fields."
    "app_view|0.view" "An extension declares the view fields."
-   "capabilities.features" "Each feature has its own shape, and extensions add features."
    "client_calls.calls[].kwargs"
    "The arguments of a client extension call. The client extension declares them."
    "decision_answer.answers" "The keys are the question names that the caller sends."
@@ -223,7 +222,6 @@
    "The content blocks have one shape for each block type. They are not mapped yet."
    "turn_attachments.attachments[]" "Each attachment kind adds its own fields."
    "turn_trace.iterations[]" "The trace row comes from the store. It is not mapped yet."
-   "view_log" "The log page shape comes from the view sink. It is not mapped yet."
    "view_requests.requests[]" "An extension declares the request fields."})
 
 (def ^:private shape-keys

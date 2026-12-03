@@ -6,6 +6,8 @@ from typing import Any
 
 from blockether.vis._contracts import definition
 
+_DECISION_INPUT_LIMIT_CODE = definition("gateway", "decision_input_limit_code")["const"]
+
 __all__ = [
     "VisError",
     "NotBound",
@@ -120,7 +122,7 @@ class GatewayError(VisError, RuntimeError):
         self.input_tokens = input_tokens
         self.max_input_tokens = max_input_tokens
         message = f"Gateway HTTP {status} ({code})"
-        if code == "input-too-long":
+        if code == _DECISION_INPUT_LIMIT_CODE:
             if input_tokens is not None and max_input_tokens is not None:
                 message += (
                     f": Decision input has {input_tokens} tokens; "

@@ -1643,6 +1643,13 @@
               body
               (wire/parse-json (:body response))]
 
+          (expect (document/valid-json? "gateway" "capabilities" body))
+          (let [feature (get-in body ["features" "attachments"])]
+            (expect (document/valid-json? "gateway" "attachment_capabilities" feature))
+            (doseq [key ["max_files" "max_file_bytes" "max_video_bytes" "max_audio_bytes"]]
+              (expect (= (get-in (document/schema-document "gateway")
+                                 ["$defs" "attachment_capabilities" "properties" key "default"])
+                         (get feature key)))))
           (expect (= 200 (:status response)))
           (expect (= 1 (get body "version")))
           (expect (true? (get-in body ["features" "attachments" "enabled"])))

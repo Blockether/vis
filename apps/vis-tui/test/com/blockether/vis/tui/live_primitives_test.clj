@@ -752,11 +752,15 @@
   (it "log search client encodes literal query"
       ;; A Jenkins job is `folder/job`: the node id rides the query string, where an
       ;; encoded `/` is ordinary text instead of a path separator the gateway refuses.
-      (let [called (atom nil)]
-        (with-redefs-fn {#'client/send-json! (fn [& args]
-                                               (reset! called args)
-                                               {"matched" 0})}
-          #(client/live-view-log "sid" "view" "jobs/glms#6064 · console" 200 200 "[disk]&Ł"))
+      (let [called (atom nil)
+            page {"node_id" "jobs/glms#6064 · console" "from" 200 "total" 500
+                  "matched" 201 "lines" ["[disk]&Ł"] "line_numbers" [480]}
+            answer (with-redefs-fn {#'client/send-json! (fn [& args]
+                                                          (reset! called args)
+                                                          page)}
+                     #(client/live-view-log "sid" "view" "jobs/glms#6064 · console" 200 200 "[disk]&Ł"))]
+        (expect (document/valid-json? "gateway" "view_log" page))
+        (expect (= page answer))
         (expect (= ["GET"
                     (str "/v1/sessions/sid/views/live/view/log"
                          "?node=jobs%2Fglms%236064+%C2%B7+console"

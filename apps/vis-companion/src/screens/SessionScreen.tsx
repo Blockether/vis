@@ -2,6 +2,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -99,6 +100,8 @@ import { speechOutput } from '../lib/speech';
 import { splitScreen } from '../lib/split-screen';
 import { ProviderRouterDialog } from './RouterScreen';
 import {
+  ATTACHMENTS_UNAVAILABLE,
+  attachmentLimits,
   attachmentsFromFiles,
   capturePhotoAttachment,
   dragCarriesFiles,
@@ -171,6 +174,7 @@ import {
   appendSharedText,
   hydratePendingShare,
   onSharedText,
+  peekPendingShare,
   takePendingShare,
 } from '../lib/share-intake';
 import { attachmentsFromSharedFiles } from '../lib/share-files';
@@ -4319,13 +4323,20 @@ export function SessionScreen({
   // composer's own notice — so only the picker itself varies. Keeping that shape
   // in one place is what lets a third door (Files) exist without a third idea of
   // what is acceptable or a third way of reporting a refusal.
+  const advertisedAttachmentLimits = attachmentLimits(capabilities?.features?.attachments);
+  const canAttach = advertisedAttachmentLimits !== null;
+
   async function chooseAttachments(
     pick: (limits: AttachmentLimits) => Promise<PickAttachmentResult>,
     dismissedNotice: string,
   ) {
     const generation = intakeGenerationRef.current;
-    const limits = capabilities?.features.attachments;
-    const maximum = limits?.max_files ?? 8;
+    const limits = advertisedAttachmentLimits;
+    if (!limits) {
+      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+      return;
+    }
+    const maximum = limits.maxFiles;
     const remaining = maximum - attachments.length;
     if (remaining <= 0) {
       setComposerNotice(`You can attach up to ${maximum} files`);
@@ -4336,13 +4347,7 @@ export function SessionScreen({
     // across a native sheet, so on cancel nothing puts the keyboard back, and on
     // delivery iOS raises it again itself. Blur first, refocus once it settles.
     const restoreKeyboard = holdKeyboardAcrossSheet(composerRef.current);
-    const options = {
-      maxFiles: remaining,
-      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-      maxVideoBytes: limits?.max_video_bytes,
-      maxAudioBytes: limits?.max_audio_bytes,
-      mediaTypes: limits?.media_types,
-    };
+    const options = { ...limits, maxFiles: remaining };
     await pick(options)
       .then((result) => {
         if (generation !== intakeGenerationRef.current) return;
@@ -4356,26 +4361,26 @@ export function SessionScreen({
     restoreKeyboard();
   }
 
-  // Consume shared input after draft hydration, append it to existing text, and persist
-  // the one-time handoff.
+  const drainShare = useEffectEvent(() => {
+    if (!canAttach && peekPendingShare()?.files?.length) return;
+    const share = takePendingShare();
+    if (!share) return;
+    setPrompt((current) => appendSharedText(current, share));
+    const files = share.files ?? [];
+    if (files.length) {
+      void chooseAttachments(
+        (limits) => attachmentsFromSharedFiles(files, limits),
+        'Nothing was shared.',
+      );
+    }
+  });
+
+  // Wait for the composer before taking the one-time handoff.
   useEffect(() => {
     if (!draftMessageReady) return;
     let cancelled = false;
     const drain = () => {
-      if (cancelled) return;
-      const share = takePendingShare();
-      if (!share) return;
-      setPrompt((current) => appendSharedText(current, share));
-      // A shared memo, picture or document is an ATTACHMENT, not a line of
-      // prose. It goes through the composer's ONE gate, so a share is refused
-      // for the same reasons and in the same words a picked file is.
-      const files = share.files ?? [];
-      if (files.length) {
-        void chooseAttachments(
-          (limits) => attachmentsFromSharedFiles(files, limits),
-          'Nothing was shared.',
-        );
-      }
+      if (!cancelled) drainShare();
     };
     // Warm: already parked, or dropped while this screen is open.
     drain();
@@ -4386,7 +4391,7 @@ export function SessionScreen({
       cancelled = true;
       stop();
     };
-  }, [draftMessageReady, draftMessageId]);
+  }, [draftMessageReady, draftMessageId, canAttach]);
 
   async function pickNativeAttachments(source: ComposerAttachmentSource) {
     const [pick, dismissedNotice]: [
@@ -4403,21 +4408,19 @@ export function SessionScreen({
 
   async function addBrowserFiles(files: File[]) {
     const generation = intakeGenerationRef.current;
-    const limits = capabilities?.features.attachments;
-    const maximum = limits?.max_files ?? 8;
+    const limits = advertisedAttachmentLimits;
+    if (!limits) {
+      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+      return;
+    }
+    const maximum = limits.maxFiles;
     const remaining = maximum - attachments.length;
     if (remaining <= 0) {
       setComposerNotice(`You can attach up to ${maximum} files`);
       return;
     }
 
-    const intake = {
-      maxFiles: remaining,
-      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-      maxVideoBytes: limits?.max_video_bytes,
-      maxAudioBytes: limits?.max_audio_bytes,
-      mediaTypes: limits?.media_types,
-    };
+    const intake = { ...limits, maxFiles: remaining };
     try {
       const result = await attachmentsFromFiles(files, intake);
       if (generation !== intakeGenerationRef.current) return;
@@ -4549,32 +4552,6 @@ export function SessionScreen({
     closePasteEditor();
   }
 
-  async function addPastedMedia(files: File[]) {
-    const generation = intakeGenerationRef.current;
-    const limits = capabilities?.features.attachments;
-    const maximum = limits?.max_files ?? 8;
-    const remaining = maximum - attachments.length;
-    if (remaining <= 0) {
-      setComposerNotice(`You can attach up to ${maximum} files`);
-      return;
-    }
-    const intake = {
-      maxFiles: remaining,
-      maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-      maxVideoBytes: limits?.max_video_bytes,
-      maxAudioBytes: limits?.max_audio_bytes,
-      mediaTypes: limits?.media_types,
-    };
-    try {
-      const result = await attachmentsFromFiles(files, intake);
-      if (generation !== intakeGenerationRef.current) return;
-      stageAttachments(result.attachments, maximum);
-      setComposerNotice(rejectionNotice(result.rejected));
-    } catch (cause) {
-      setComposerNotice((cause as Error).message);
-    }
-  }
-
   // A page of a DOCUMENT arrives here as fresh PNG bytes named after the page it
   // came from (`report-p3.png`). It becomes a NEW pending attachment rather than
   // replacing anything: `attach` keeps the PDF or the HTML page itself off
@@ -4585,18 +4562,13 @@ export function SessionScreen({
   const attachCapturedImage = useCallback(
     async (image: Blob, filename: string) => {
       const generation = intakeGenerationRef.current;
-      const limits = capabilities?.features.attachments;
-      const maximum = limits?.max_files ?? 8;
+      const limits = attachmentLimits(capabilities?.features?.attachments);
+      if (!limits) throw new Error(ATTACHMENTS_UNAVAILABLE);
+      const maximum = limits.maxFiles;
       if (attachments.length >= maximum) throw new Error(`You can attach up to ${maximum} files`);
       const result = await attachmentsFromFiles(
         [new File([image], filename, { type: image.type || 'image/png' })],
-        {
-          maxFiles: 1,
-          maxFileBytes: limits?.max_file_bytes ?? 25 * 1024 * 1024,
-          maxVideoBytes: limits?.max_video_bytes,
-          maxAudioBytes: limits?.max_audio_bytes,
-          mediaTypes: limits?.media_types,
-        },
+        { ...limits, maxFiles: 1 },
       );
       if (generation !== intakeGenerationRef.current)
         throw new Error('The original message is no longer open');
@@ -4615,13 +4587,11 @@ export function SessionScreen({
   async function applyAttachmentEdit(id: string, edited: Blob) {
     const target = attachments.find((entry) => entry.id === id);
     if (!target) return;
-    const limits = capabilities?.features.attachments;
-    const intake = {
-      maxFileBytes: limits?.max_file_bytes,
-      maxVideoBytes: limits?.max_video_bytes,
-      maxAudioBytes: limits?.max_audio_bytes,
-      mediaTypes: limits?.media_types,
-    };
+    const intake = advertisedAttachmentLimits;
+    if (!intake) {
+      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+      return;
+    }
     try {
       const next = await editedAttachment(target, edited, intake);
       setAttachments((current) => current.map((entry) => (entry.id === id ? next : entry)));
@@ -4664,7 +4634,7 @@ export function SessionScreen({
     );
     if (mediaFiles.length) {
       event.preventDefault();
-      void addPastedMedia(mediaFiles);
+      void addBrowserFiles(mediaFiles);
       return;
     }
 
@@ -6934,12 +6904,8 @@ export function SessionScreen({
                   sit close together and no two targets overlap. */}
                 <div className="flex items-end gap-1 p-1.5 mouse:gap-2 mouse:p-1">
                   <ComposerAttachmentPicker
-                    accept={(
-                      capabilities?.features.attachments.media_types ?? ['image/*', 'video/*']
-                    ).join(',')}
-                    disabled={
-                      attachments.length >= (capabilities?.features.attachments.max_files ?? 8)
-                    }
+                    accept={advertisedAttachmentLimits?.mediaTypes.join(',') ?? ''}
+                    disabled={!advertisedAttachmentLimits || attachments.length >= advertisedAttachmentLimits.maxFiles}
                     commands={attachmentCommands}
                   />
 

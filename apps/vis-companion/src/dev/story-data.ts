@@ -19,6 +19,7 @@
  * because a fixture may paint a backdrop the app itself never would.
  */
 
+import { attachmentCapabilities } from '../lib/attachment-fixtures';
 import type { Automation, AutomationRun } from '../lib/automations';
 import type { AutomationsClient } from '../screens/AutomationsScreen';
 import { activityProjectionFromWire, type ActivityProjection } from '../lib/activity';
@@ -1796,11 +1797,12 @@ const composerStoryAnswers: Record<string, unknown> = {
   cachedTranscript: () => composerStoryTurns,
   cachedQueuedTurns: () => [],
   cachedSentAttachments: () => [],
+  cachedCapabilities: () => attachmentCapabilities,
   session: async () => STORY_COMPOSER_SESSION,
   transcript: async () => composerStoryTurns,
   transcriptWindow: async () => composerStoryTurns,
   transcriptIfMoved: async () => null,
-  capabilities: async () => null,
+  capabilities: async () => attachmentCapabilities,
   voiceModel: async () => null,
   queuedTurns: async () => ({ turns: [], paused: null }),
   turnTrace: async () => null,

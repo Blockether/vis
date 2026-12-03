@@ -17,7 +17,7 @@ vi.mock('@capacitor/filesystem', () => ({
   },
 }));
 
-const { attachmentsFromSharedFiles, discardSharedFiles, readSharedFiles } = await import(
+const { attachmentsFromSharedFiles: collectSharedFiles, discardSharedFiles, readSharedFiles } = await import(
   './share-files'
 );
 
@@ -36,6 +36,13 @@ beforeEach(() => {
   readFile.mockResolvedValue({ data: base64 });
   deleteFile.mockResolvedValue(undefined);
 });
+
+import { testAttachmentLimits } from './attachment-fixtures';
+import type { AttachmentLimits } from './attachments';
+
+function attachmentsFromSharedFiles(files: Parameters<typeof collectSharedFiles>[0], overrides?: Partial<AttachmentLimits>) {
+  return collectSharedFiles(files, testAttachmentLimits(overrides));
+}
 
 describe('readSharedFiles', () => {
   it('reads every staged copy in share order', async () => {
