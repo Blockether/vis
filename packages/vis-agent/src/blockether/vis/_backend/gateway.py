@@ -454,7 +454,7 @@ class GatewayBackend(RouteBackend):
         """Send one low-level request from Routes."""
         resolved = _resolve_options(method, route, options)
         self.connect()
-        for sid in self._callback_sessions(route, options):
+        for sid in self._callback_sessions(method, route, options):
             self._pump(sid)
         return self._send(
             method, *self._prepare_exchange(method, route, resolved, **options)
@@ -464,7 +464,7 @@ class GatewayBackend(RouteBackend):
         """Send one low-level request from AsyncRoutes."""
         resolved = _resolve_options(method, route, options)
         await self.aconnect()
-        for sid in self._callback_sessions(route, options):
+        for sid in self._callback_sessions(method, route, options):
             await self._apump(sid)
         return await self._asend(
             method, *self._prepare_exchange(method, route, resolved, **options)

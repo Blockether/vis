@@ -55,6 +55,14 @@ _task_reader: ContextVar[bool] = ContextVar("vis_task_reader", default=False)
 _OWNER_WAIT_MAX_MS = definition("gateway", "owner_turn_wait_ms")["maximum"]
 
 
+def _is_owner_turn_wait(method: str, route: str, query: Mapping[str, Any]) -> bool:
+    return (
+        method == "GET"
+        and route == "/v1/sessions/:sid/turns/:tid"
+        and "owner_wait_ms" in query
+    )
+
+
 class RouteRequest(NamedTuple):
     method: str
     path: str
@@ -1093,10 +1101,10 @@ class RouteBackend:
         return self._view_opened(route, raw, args, binding)
 
     def _callback_sessions(
-        self, route: str, options: Mapping[str, Any]
+        self, method: str, route: str, options: Mapping[str, Any]
     ) -> tuple[str, ...]:
         """Find callback owners for this request on the SDK calling thread."""
-        if "owner_wait_ms" in (options.get("query") or {}):
+        if _is_owner_turn_wait(method, route, options.get("query") or {}):
             return ()
         if _task_reader.get() or route.startswith(
             (
@@ -1934,7 +1942,7 @@ class RouteBackend:
         reply = self.request(
             method, path, path=path_params, query=query, timeout=timeout, **wire
         )
-        if "owner_wait_ms" in query and reply.status == 202:
+        if reply.status == 202 and _is_owner_turn_wait(method, path, query):
             self._pump(path_params["sid"], reply)
             return None
         return _decode_route(path, reply, operation)
@@ -1953,7 +1961,7 @@ class RouteBackend:
         reply = await self.arequest(
             method, path, path=path_params, query=query, timeout=timeout, **wire
         )
-        if "owner_wait_ms" in query and reply.status == 202:
+        if reply.status == 202 and _is_owner_turn_wait(method, path, query):
             await self._apump(path_params["sid"], reply)
             return None
         return _decode_route(path, reply, operation)

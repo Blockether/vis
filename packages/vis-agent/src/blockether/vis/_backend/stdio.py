@@ -117,7 +117,7 @@ class StdioBackend(RouteBackend):
 
     def request(self, method: str, route: str, **options: Any) -> Response:
         """Send one low-level request over the pipe."""
-        for sid in self._callback_sessions(route, options):
+        for sid in self._callback_sessions(method, route, options):
             self._pump(sid)
         return self._exchange_request(method, route, **options)
 
@@ -145,7 +145,7 @@ class StdioBackend(RouteBackend):
 
     async def arequest(self, method: str, route: str, **options: Any) -> Response:
         """Exchange a request without making the caller wait on a pipe read."""
-        for sid in self._callback_sessions(route, options):
+        for sid in self._callback_sessions(method, route, options):
             await self._apump(sid)
         await self.aconnect()
         if self._pipe is None:

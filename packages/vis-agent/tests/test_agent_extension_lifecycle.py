@@ -222,6 +222,23 @@ def test_owner_wait_request_and_body_counts(
 
 
 @pytest.mark.parametrize("gateway", [True], indirect=True)
+def test_session_read_still_services_callbacks_with_an_unrelated_wait_query(gateway):
+    client, state, _ = gateway
+    seen = []
+
+    def remember(value: str) -> str:
+        """Record the callback value."""
+        seen.append(value)
+        return value
+
+    with Agent("/work", client=client, extensions=[declaration(remember)]) as agent:
+        sid = agent.session.id
+        queue(state, sid)
+        assert client.routes.get_session(sid, query={"owner_wait_ms": 0})["id"] == sid
+        assert seen == ["Ada"]
+
+
+@pytest.mark.parametrize("gateway", [True], indirect=True)
 def test_public_turn_route_decodes_owner_wait_responses(gateway):
     client, state, _ = gateway
     sid = "session 1"
