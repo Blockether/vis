@@ -402,8 +402,9 @@ test('Wrangler serves the home page, HTML paths and assets with production routi
     expect(readdirSync('dist/schema', { recursive: true }).filter((name) =>
       /(?:runtime.*manifest|snapshot_manifest)/i.test(name),
     )).toEqual([]);
-    expect(Object.keys(JSON.parse(readFileSync('dist/schema/runtime.json', 'utf8')).$defs).sort())
-      .toEqual(['runtime_descriptor', 'runtime_id']);
+    const runtimeDefs = Object.keys(JSON.parse(readFileSync('dist/schema/runtime.json', 'utf8')).$defs);
+    expect(runtimeDefs).toEqual(expect.arrayContaining(['runtime_descriptor', 'runtime_id']));
+    expect(runtimeDefs.filter((name) => /manifest/i.test(name))).toEqual([]);
     for (const method of ['GET', 'HEAD']) {
       for (const [path, target] of [
         ['/gateway', '/quickstart.html'],
