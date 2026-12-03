@@ -23,8 +23,8 @@
 (defmethod print-method Page [page out] (.write ^java.io.Writer out ^String (:text page)))
 
 (defn- page
-  [text offset resume window]
-  (with-meta (->Page text offset (some? resume)) {::resume resume ::window window}))
+  [text offset resume window walk]
+  (with-meta (->Page text offset (some? resume)) {::resume resume ::window window ::walk walk}))
 
 (defn- encode
   [value]
@@ -67,9 +67,12 @@
               (when next (fn [] (send-request (page-request next))))
 
               window
-              (when all (fn [count-arg] (send-request (page-request (merge all count-arg)))))]
+              (when all (fn [count-arg] (send-request (page-request (merge all count-arg)))))
 
-          (into (page text next_offset resume window) (update-vals (or data {}) decode)))
+              walk
+              (when all (fn [n] (send-request (page-request (assoc all "door" "page.pages" "max_pages" (encode n))))))]
+
+          (into (page text next_offset resume window walk) (update-vals (or data {}) decode)))
         (contains? value "__vis_print__") (do (when-some [text (get value "__vis_print__")]
                                                 (println text))
                                               (decode (get value "value")))
@@ -172,10 +175,12 @@
     (resume)))
 
 (defn pages
-  ([first-page] (take-while some? (iterate next-page first-page)))
+  ([first-page] (pages first-page nil))
   ([first-page max-pages]
-   (when-not (pos-int? max-pages) (throw (ex-info "The page count must be positive." {})))
-   (take max-pages (pages first-page))))
+   (let [walk (or (::walk (meta first-page))
+                  (throw (ex-info "The host did not supply a walk for this page." {})))
+         rest-pages (walk max-pages)]
+     (if (= 0 max-pages) [] (into [first-page] rest-pages)))))
 
 (defn- page-window [page count-arg]
   (if-let [window (::window (meta page))]

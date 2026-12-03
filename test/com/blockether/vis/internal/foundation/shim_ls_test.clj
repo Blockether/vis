@@ -674,7 +674,7 @@
       (expect
         (=
           (str
-            "None [] [10, 1, 12]\n"
+            "None [] [10, 0, 12]\n"
             "True … stopped after 2 pages — more entries remain: ls(…, offset=2), a higher max_pages, or limit=None.\n"
             "True True __VisResultStr__\n")
           (fixture-out ctx code (mapv #(sample-file (format "%02d" %) 1) (range 12))))))))

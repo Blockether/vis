@@ -513,7 +513,7 @@
                     (ui/media-reply rule (options request) (partial read-media-path! environment))))
    (verb "__vis_page_call__"
          :observation {:pos ["request"]}
-         "Read a page or a window."
+         "Read the next page, a list of pages, or one text window."
          :internal true
          :handler (file-reply #'page-call))
    (verb "tools"
@@ -847,12 +847,9 @@
                 (when handler [id handler])))
         verbs))
 
-(defn- page-call
-  [ctx {:strs [door replay max_pages] :as request}]
-  (let [{:strs [tool args kwargs]} (if-let [store (:page-store ctx)]
-                                    (pages/replay! store (:session ctx) request)
-                                    replay)
-        {invoke :guest/handler default :guest/window-default}
+(defn- replay-page
+  [ctx {:strs [door max_pages] :as request} {:strs [tool args kwargs]}]
+  (let [{invoke :guest/handler default :guest/window-default}
         (some #(when (and (= tool (:guest/id %)) (contains? % :guest/window-default)) %) verbs)]
     (when-not (and invoke (vector? args) (or (nil? kwargs) (map? kwargs))
                    (not (contains? kwargs "max_pages")))
@@ -862,6 +859,12 @@
       "page.all" (let [count (render/page-count (if (contains? request "max_pages") max_pages default))]
                    (apply invoke ctx (conj args (assoc kwargs "max_pages" count))))
       (fail! "Unknown page operation."))))
+
+(defn- page-call
+  [{:keys [page-store session] :as ctx} {:strs [door replay] :as request}]
+  (if (= "page.pages" door)
+    (pages/walk! page-store session request (partial replay-page ctx {"door" "page.next"}))
+    (replay-page ctx request (if page-store (pages/replay! page-store session request) replay))))
 
 (defn handler
   "Return an admitted RPC handler. Read and write byte envelopes at this boundary."

@@ -155,7 +155,7 @@
       ;; Use the staged executable with the guest sources in this checkout.
       (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
         (io/copy (io/file "packages/vis-runtime-babashka" source) (io/file installed source)))
-      (spit sample-file "first\nsecond\n")
+      (spit sample-file "first\nsecond\nthird\n")
       (with-redefs [guest/handler (fn [ctx tool]
                                   (if (= "fixture_error" tool)
                                     (fn [] (throw (ex-info "Tool failed." {:retry-count 2})))
@@ -175,7 +175,10 @@
                            adapter env
                            (str "(println label (answer))"
                                 "(let [page (vis/show \"example.txt\" {:limit 1})] "
-                                "  (println (vis/next-page page)) (println (vis/all page)))"
+                                "  (println (vis/next-page page)) (println (vis/all page))"
+                                "  (println :walk (mapv :next-offset (vis/pages page 3)))"
+                                "  (println :zero (count (vis/pages page 0)))"
+                                "  (try (vis/pages page -1) (catch Exception e (println :invalid (ex-message e)))))"
                                 "(vis/edit \"example.txt\" \"first\" \"revised\")"
                                 "(try (vis/call \"fixture_error\") "
                                 "(catch Exception e (println \"Retry count:\" (get (ex-data e) \"retry_count\"))))"
@@ -184,9 +187,12 @@
               (expect (str/includes? (:stdout result) "data 42"))
               (expect (str/includes? (:stdout result) "second"))
               (expect (str/includes? (:stdout result) "Retry count: 2"))
-               (expect (str/includes? (:stdout result) "example.txt  1-2 of 2\n1│ first\n2│ second"))
+              (expect (str/includes? (:stdout result) "example.txt  1-3 of 3\n1│ first\n2│ second"))
+              (expect (str/includes? (:stdout result) ":walk [2 3 nil]"))
+              (expect (str/includes? (:stdout result) ":zero 0"))
+              (expect (str/includes? (:stdout result) ":invalid The page count must be a non-negative integer."))
               (expect (= "test block error" (get-in result [:error :message])))
-              (expect (= "revised\nsecond\n" (slurp sample-file))))
+              (expect (= "revised\nsecond\nthird\n" (slurp sample-file))))
             (expect (= "value" (get (:inventory (runtime/capture adapter context)) "n")))
             (finally (runtime/cancel! adapter context false)))))
       (finally
@@ -217,16 +223,26 @@
             (expect (= (set (keys reply-definitions)) (set (vals ops))))
             (expect (= (set (keys ops)) (into #{} (map #(get % "id")) replies)))
             (let [tools (frequencies (keep #(get % "tool") @inbound))
-                  [next-call all-call]
+                  [next-call all-call pages-call zero-call invalid-call]
                   (for [frame @inbound :when (= "__vis_page_call__" (get frame "tool"))]
                     (first (get (json/read-json (get frame "payload")) "args")))
                   page (some (fn [frame]
                                (when (and (not (contains? frame "op")) (string? (get frame "value")))
                                  (get-in (json/read-json (get frame "value")) ["value" "__vis_page__"])))
                              @outbound)]
-              (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 2 "fixture_error" 1} tools))
+              (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 5 "fixture_error" 1} tools))
               (expect (= (get page "next") next-call))
-              (expect (= (get page "all") all-call)))
+              (expect (= (get page "all") all-call))
+              (let [batch (assoc (get page "all") "door" "page.pages")]
+                (expect (= (assoc batch "max_pages" 3) pages-call))
+                (expect (= (assoc batch "max_pages" 0) zero-call))
+                (expect (= (assoc batch "max_pages" -1) invalid-call)))
+              (let [calls (filter #(= "__vis_page_call__" (get % "tool")) @inbound)
+                    responses (into {} (map (fn [frame] [(get frame "id") (get frame "value")]))
+                                    (remove #(contains? % "op") @outbound))
+                    result (fn [frame] (get (json/read-json (get responses (get frame "id"))) "value"))]
+                (matches! "page_pages_result" (result (nth calls 2)))
+                (matches! "page_pages_result" (result (nth calls 3)))))
             (expect (some #(= "block_stdout" (get % "event")) @inbound))
             (doseq [frame @outbound]
               (if (contains? frame "op")
@@ -244,7 +260,10 @@
                         (matches! "file_request" replay))
                       (when (= "__vis_page_call__" tool)
                         (let [request (first args)]
-                          (matches! (if (= "page.all" (get request "door")) "page_all_request" "page_next") request))))
+                          (case (get request "door")
+                            "page.pages" (when-not (neg? (get request "max_pages")) (matches! "page_pages_request" request))
+                            "page.all" (matches! "page_all_request" request)
+                            "page.next" (matches! "page_next" request)))))
                     (contains? frame "event")
                     (matches! "guest_to_host_event" frame)
                     :else

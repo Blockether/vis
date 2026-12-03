@@ -778,6 +778,22 @@
       },
       "required": ["door", "token"]
     },
+    "page_pages_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read up to max_pages pages in one call, including the first page. Omit max_pages or use null for up to ten pages. Use zero for no pages.",
+      "properties": {
+        "door": {"const": "page.pages"},
+        "token": {"$ref": "#/$defs/page_token"},
+        "max_pages": {"type": ["integer", "null"], "minimum": 0}
+      },
+      "required": ["door", "token"]
+    },
+    "page_pages_result": {
+      "type": "array",
+      "description": "Return the pages after the first page. The caller has the first page. Add it to the result unless max_pages is zero.",
+      "items": {"$ref": "#/$defs/page_envelope"}
+    },
     "page_envelope": {
       "type": "object",
       "additionalProperties": false,
