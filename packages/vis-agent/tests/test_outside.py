@@ -26,6 +26,12 @@ from blockether.vis._declare import discover
 from jsonschema import Draft202012Validator
 
 
+def test_missing_attachment_quotes_its_name_as_json():
+    with pytest.raises(RuntimeError) as error:
+        _outside.get_attachment('café/\x00\n".txt', None)
+    assert r'"caf\u00e9\/\u0000\n\".txt"' in str(error.value)
+
+
 @pytest.fixture(autouse=True)
 def outside_home(tmp_path, monkeypatch):
     monkeypatch.setenv("VIS_OUTSIDE_HOME", str(tmp_path))

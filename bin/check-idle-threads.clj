@@ -1,5 +1,6 @@
 (require '[clojure.java.shell :as sh]
          '[clojure.string :as str]
+         '[com.blockether.vis.contract.wire :as wire]
          '[com.blockether.vis.internal.gateway.client :as gateway])
 
 (import '[java.net InetAddress ServerSocket])
@@ -18,7 +19,7 @@
         (when (> threads budget)
           (let [names (frequencies (map #(str/replace (second %) #"\d+" "N")
                                         (re-seq #"(?m)^\"([^\"]*)\"" out)))]
-            (throw (ex-info (str "Gateway exceeds the idle thread budget. Threads: " (pr-str (into (sorted-map) names)))
+            (throw (ex-info (str "Gateway exceeds the idle thread budget. Threads: " (wire/json-str names))
                             {:threads threads :budget budget}))))))
     (finally
       (try (gateway/stop-daemon!) (finally (shutdown-agents))))))

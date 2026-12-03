@@ -23,6 +23,7 @@
    args plus `os.name` and the current working directory. `open!`
    shells out and never throws; errors land in the returned result map."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.workspace :as workspace])
   (:import (java.io File)
            (java.nio.file Path Paths)
@@ -369,14 +370,14 @@
        :command nil
        :scheme nil
        :target nil
-       :error (str "Rejected scheme for: " (pr-str s))}
+       :error (str "Rejected scheme for: " (wire/json-str s))}
       (if-let [{:keys [target] :as resolved} (safe-target s)]
         (launch! (:scheme resolved) target (open-commands target))
         {:status :path-escape
          :command nil
          :scheme scheme
          :target nil
-         :error (str "Path escapes the working directory: " (pr-str s))}))))
+         :error (str "Path escapes the working directory: " (wire/json-str s))}))))
 
 (defn open-local!
   "Open the LOCAL file at `path` with the generic OS opener (Preview /
@@ -394,7 +395,7 @@
        :command nil
        :scheme nil
        :target nil
-       :error (str "Not a local file: " (pr-str path))})))
+       :error (str "Not a local file: " (wire/json-str path))})))
 
 (defn reveal-local!
   "Show the LOCAL file at `path` in the host file manager: Finder on macOS, the
@@ -410,7 +411,7 @@
        :command nil
        :scheme nil
        :target nil
-       :error (str "Not a local file: " (pr-str path))})))
+       :error (str "Not a local file: " (wire/json-str path))})))
 
 (defn open-file-in-editor!
   "Open local file target `s` in a GUI editor when possible, preserving

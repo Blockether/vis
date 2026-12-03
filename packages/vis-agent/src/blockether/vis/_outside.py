@@ -510,22 +510,8 @@ def list_attachments() -> str:
         return json.dumps(_ARTIFACTS)
 
 
-# The engine quotes a name as Clojure `pr-str` does: each other character stays.
-_QUOTED = str.maketrans(
-    {
-        '"': '\\"',
-        "\\": "\\\\",
-        "\n": "\\n",
-        "\t": "\\t",
-        "\r": "\\r",
-        "\f": "\\f",
-        "\b": "\\b",
-    }
-)
-
-
-def _quoted(text: object) -> str:
-    return '"' + str(text).translate(_QUOTED) + '"'
+def _quoted(text: str) -> str:
+    return json.dumps(text).replace("/", r"\/")
 
 
 def _artifact(caller: str, target: str, version: int | None) -> _Artifact:

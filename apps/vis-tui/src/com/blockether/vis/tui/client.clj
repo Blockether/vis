@@ -134,7 +134,7 @@
         (str/replace (str (when uri (.getRawPath uri))) #"/+$" "")]
 
     (when-not (and host (contains? #{"http" "https"} scheme))
-      (throw (ex-info (str "not a gateway address: " (pr-str (str url)))
+      (throw (ex-info (str "not a gateway address: " (wire/json-str (str url)))
                       {:type :gateway/invalid-url :url (str url) :vis/user-error true})))
     (let [port (if (pos? declared-port) declared-port (remote-scheme-port scheme))]
       {:base-url (str scheme "://" host ":" port prefix)

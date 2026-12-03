@@ -1,6 +1,7 @@
 (ns com.blockether.vis.tui.components
   "Reusable terminal components that own their drawing and click regions."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.interactions :as interactions]
             [com.blockether.vis.tui.dialogs :as dialogs]
@@ -956,7 +957,7 @@
             (when (seq (:depends_on t))
               (wrapped-rows [["  ↳ needs " t/footer-fg-muted false]]
                             4
-                            (str/join ", " (map pr-str (:depends_on t)))
+                            (str/join ", " (map wire/json-str (:depends_on t)))
                             sub-w
                             t/footer-fg-muted
                             false))
@@ -1087,10 +1088,10 @@
           (conj files-label)
 
           (seq (:depends_on f))
-          (conj (str "↳ depends " (str/join ", " (map pr-str (:depends_on f)))))
+          (conj (str "↳ depends " (str/join ", " (map wire/json-str (:depends_on f)))))
 
           (seq (:contradicts f))
-          (conj (str "△ contradicts " (str/join ", " (map pr-str (sort (:contradicts f)))))))
+          (conj (str "△ contradicts " (str/join ", " (map wire/json-str (sort (:contradicts f)))))))
 
         meta-rows
         (when (seq meta-parts)

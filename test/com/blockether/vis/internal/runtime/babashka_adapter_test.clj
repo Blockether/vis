@@ -102,6 +102,9 @@
                       "(def nothing nil) (def sample (with-meta {:k (list 'ns/x 1/3 4N "
                       "9007199254740992 1.25M -0.0 \\c) :s #{true false}} {:m :kept})) "
                       "(def unsupported (Object.)) (defn printer [] (prn nothing sample (meta sample))) "
+                      "(do (require '[clojure.string :as s]) "
+                      "(defmacro upper [x] `(s/upper-case ~x)) "
+                      "(defn ^{:private true} matched [] (upper (re-find #\"[a-z]+\" \"abc1\")))) "
                       "(println (vis/show \"missing.txt\" {:limit 4})) "
                       "(println (vis/edit \"missing.txt\" \"a\" \"b\")) "
                       "(println (vis/attach \"missing.png\")) "
@@ -117,10 +120,16 @@
               (let [before (run! "(printer)")
                     state (capture!)]
 
+                (expect (seq (get (json/read-json (get state "source")) "forms")))
+
                 (expect (= {"unsupported" "not_serializable"} (get state "omissions")))
                 (expect (contains? (get state "values") "nothing"))
                 (expect (nil? (get-in state ["values" "nothing"])))
                 (expect (= "metadata" (get-in state ["values" "sample" "type"])))
-                (run! "(doseq [n '[nothing sample unsupported printer]] (ns-unmap *ns* n))")
+                (run! "(doseq [n '[nothing sample unsupported printer upper matched]] (ns-unmap *ns* n))")
                 (request! {"op" "restore" "code" state})
-                (expect (= before (run! "(printer)")))))))))))
+                (expect (= before (run! "(printer)")))
+                (expect (= {"stdout" "ABC\ntrue\n"}
+                           (run! "(println (matched)) (println (:private (meta #'matched)))")))
+                (request! {"op" "restore" "code" {"source" "(defn legacy [] 17)"}})
+                (expect (= {"stdout" "17\n"} (run! "(println (legacy))")))))))))))

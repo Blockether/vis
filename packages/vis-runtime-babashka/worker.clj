@@ -9,7 +9,8 @@
            [java.net UnixDomainSocketAddress]
            [java.nio.channels Channels SocketChannel]
            [java.util Arrays Base64]
-           [java.util.concurrent LinkedBlockingQueue]))
+           [java.util.concurrent LinkedBlockingQueue]
+           [java.util.regex Pattern]))
 
 (def ^:private guest (create-ns 'vis.session))
 
@@ -129,10 +130,10 @@
 (defn- tagged [tag payload] {"type" tag "value" payload})
 
 (defn- encode-value
-  [value depth remaining]
+  [value depth remaining form?]
   (when (or (> depth 64) (neg? (vswap! remaining dec)))
     (throw (ex-info "Checkpoint value exceeds its limits." {})))
-  (let [encode #(encode-value % (inc depth) remaining)]
+  (let [encode #(encode-value % (inc depth) remaining form?)]
     (if-some [m (meta value)]
       (tagged "metadata" [(encode (with-meta value nil)) (encode m)])
       (cond (or (nil? value) (boolean? value) (string? value)) value
@@ -141,7 +142,7 @@
             (integer? value) (tagged "integer" (str value))
             (ratio? value) (tagged "ratio" [(str (numerator value)) (str (denominator value))])
             (decimal? value) (tagged "decimal" (str value))
-            (and (float? value) (Double/isFinite (double value))) (tagged "float" (str value))
+            (and (float? value) (or form? (Double/isFinite (double value)))) (tagged "float" (str value))
             (keyword? value) (tagged "keyword" (subs (str value) 1))
             (symbol? value) (tagged "symbol" (str value))
             (char? value) (tagged "character" (str value))
@@ -150,7 +151,8 @@
             (record? value) (throw (ex-info "Checkpoint records are not supported." {}))
             (map? value) (tagged "map" (mapv (fn [[k v]] [(encode k) (encode v)]) value))
             (vector? value) (mapv encode value)
-            (list? value) (tagged "list" (mapv encode value))
+            (or (list? value) (and form? (seq? value))) (tagged "list" (mapv encode value))
+            (and form? (instance? Pattern value)) (tagged "pattern" [(.pattern ^Pattern value) (.flags ^Pattern value)])
             (set? value) (tagged "set" (mapv encode value))
             :else (throw (ex-info "Checkpoint value is not supported." {}))))))
 
@@ -169,6 +171,7 @@
     "instant" (java.util.Date. (Long/parseLong payload))
     "map" (into {} (map (fn [[k v]] [(decode k) (decode v)])) payload)
     "list" (apply list (map decode payload))
+    "pattern" (let [[pattern flags] payload] (Pattern/compile pattern (int flags)))
     "set" (into #{} (map decode) payload)
     "metadata" (let [[value m] payload] (with-meta (decode value) (decode m)))
     (throw (ex-info "Unknown checkpoint value type." {:type tag}))))
@@ -184,7 +187,7 @@
 
 (defn- captured-value
   [value]
-  (try (let [data (encode-value value 0 (volatile! 100000))]
+  (try (let [data (encode-value value 0 (volatile! 100000) false)]
          (when (<= (alength (.getBytes (json/generate-string data) "UTF-8")) (* 16 1024 1024))
            [data]))
        (catch Exception _ nil)))
@@ -214,6 +217,7 @@
       (let [sym (symbol (str target))]
         (when (contains? owned sym)
           (if-let [form (get forms sym)]
+            ;; Show guest source to the model that writes this language.
             (pr-str form)
             (row sym)))))))
 
@@ -237,9 +241,11 @@
                    {"inventory" {} "values" {} "omissions" {}}
                    owned)]
 
+    ;; The host stores this payload without interpreting guest forms.
     (assoc state
-      "source" (binding [*print-meta* true]
-                 (str/join "\n" (map pr-str (concat @dependencies (map second helpers))))))))
+      "source" (json/generate-string
+                 {"forms" (mapv #(encode-value % 0 (volatile! 100000) true)
+                                (concat @dependencies (map second helpers)))}))))
 
 (defn- bind-tools!
   [{:strs [tools remove]}]
@@ -259,7 +265,12 @@
   [{:strs [source values]}]
   (doseq [[nm raw] values]
     (intern guest (symbol nm) (decode-value raw 0 (volatile! 100000))))
-  (read-block source eval-form)
+  (if (str/starts-with? source "{\"forms\":")
+    (binding [*ns* guest]
+      (doseq [form (get (json/parse-string source) "forms")]
+        (eval-form (decode-value form 0 (volatile! 100000)))))
+    ;; Old checkpoints keep the helper definitions as guest source text.
+    (read-block source eval-form))
   nil)
 
 (defn- migrate-value

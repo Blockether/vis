@@ -205,9 +205,9 @@
                 (expect (str/includes? transcript "handle-ok"))
                 (expect (str/includes? transcript ":council-ready"))
                 (expect (= {"say" "helper" "who" "value"} (get manifest "inventory")))
-                (expect (str/includes? (slurp (io/file (checkpoint/revision-dir @sid rev)
-                                                       "helpers.clj"))
-                                       "defn say"))
+                (expect (seq (get (wire/parse-json (slurp (io/file (checkpoint/revision-dir @sid rev)
+                                                                  "helpers.clj")))
+                                  "forms")))
                 (runtime/close! (runtime/adapter env) env)
                 (expect (not (runtime/enterable? env)))
                 (let [reopened (open! {:session @sid})]

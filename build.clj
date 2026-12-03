@@ -60,7 +60,7 @@
     (cond (str/blank? track) (get release-tracks "dev")
           (contains? release-tracks track) track
           :else (throw (ex-info
-                         (str "VIS_RELEASE_TRACK=" (pr-str track) " is not a distribution track")
+                         (str "VIS_RELEASE_TRACK=" (json/write-json-str track) " is not a distribution track")
                          {:track track :tracks (sort release-tracks)})))))
 
 (def build-stamp
@@ -673,21 +673,17 @@
    process, never a new system property; the child is marked so a still-wrong
    JVM fails hard instead of forking forever. Never returns: the child's exit
    code becomes ours."
-  [home task opts]
+  [home task]
   (println (str "· " home))
   (println (str "· re-running :" (name task) " under the pinned GraalVM CE"))
-  (let [args
-        (into ["clojure" "-T:build" (name task)]
-              (mapcat (fn [[k v]]
-                        [(str k) (pr-str v)]))
-              (dissoc opts :auto-install-graalvm))
-
-        trust
+  ;; Both native tasks only use :auto-install-graalvm, which has already
+  ;; been handled. The child does not need any task options.
+  (let [trust
         (truststore-properties home)
 
         {:keys [exit]}
         (b/process
-          {:command-args args
+          {:command-args ["clojure" "-T:build" (name task)]
            :env (cond-> {"JAVA_HOME" home
                          "GRAALVM_HOME" home
                          ;; The clojure CLI prefers JAVA_CMD over JAVA_HOME, and
@@ -741,7 +737,7 @@
                          (resolve-pinned-graalvm true)))]
 
           (if home
-            (rerun-under-graalvm! home task opts)
+            (rerun-under-graalvm! home task)
             (throw
               (ex-info
                 (str

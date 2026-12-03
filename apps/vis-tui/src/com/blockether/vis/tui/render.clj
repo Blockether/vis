@@ -4273,7 +4273,7 @@
                                               error
                                               [:message "message" :type "type" :trace "trace" :data
                                                "data" :cause-data "cause-data" "cause_data"]))))]
-        (str "error: " (pr-str detail)))
+        (str "error: " (wire/json-str detail)))
       (when (and error (not (map? error))) (not-empty (str error)))
       "error: the engine produced no message (please report — this is a bug)"))
 
