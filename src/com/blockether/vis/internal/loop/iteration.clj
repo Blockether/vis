@@ -2447,9 +2447,11 @@
         standing-ctx-atom
         (:standing-ctx-atom environment)
 
-        ;; A block rendered now is current: no earlier delta can be missing from it.
+        ;; A block rendered now is current: no earlier delta can be missing from it. A
+        ;; block saved before `:block-map` existed cannot tell which keys the model holds,
+        ;; so it is rendered again once.
         fresh-block?
-        (boolean (and standing-ctx-atom (nil? @standing-ctx-atom)))
+        (boolean (and standing-ctx-atom (not (contains? @standing-ctx-atom :block-map))))
 
         _
         (when fresh-block?
@@ -2611,6 +2613,10 @@
         old-context-keys
         (keys @last-context-atom)
 
+        ;; The state that the last request showed, before this boundary changes it.
+        held-context
+        @last-context-atom
+
         turn-boundary
         (ctx-loop/render-block! environment #(ctx-renderer/turn-boundary % @last-context-atom))
 
@@ -2694,12 +2700,19 @@
 
         ;; A miss replays earlier turns from the store, without their step deltas, so the
         ;; boundary restates the whole state that they carried.
+        ;; A carried prefix holds the deltas of the earlier requests, but the stored steps
+        ;; of a parked turn come back without theirs: the boundary states each change
+        ;; since the last request.
         restated-boundary
-        (when (and turn-boundary (nil? resumed-message-base) (not fresh-block?))
+        (when (and turn-boundary
+                   (or (nil? resumed-message-base) resume)
+                   (not (and fresh-block? (nil? resumed-message-base))))
           (ctx-loop/render-block! environment
                                   #(ctx-renderer/restated-turn-boundary %
-                                                                        (:block-map
-                                                                         @standing-ctx-atom)
+                                                                        (if resumed-message-base
+                                                                          held-context
+                                                                          (:block-map
+                                                                           @standing-ctx-atom))
                                                                         old-context-keys)))
 
         current-turn-messages
@@ -2710,6 +2723,18 @@
               (turn-messages (:text restated-boundary)))
           current-turn-messages)
 
+        ;; The carried request ends with this turn's messages: give it the new boundary.
+        resumed-message-base
+        (if (and resumed-message-base restated-boundary)
+          (update resumed-message-base
+                  :messages
+                  (fn [messages]
+                    (into (subvec (vec messages)
+                                  0
+                                  (- (count messages) (count (turn-messages turn-context))))
+                          current-turn-messages)))
+          resumed-message-base)
+
         message-base-atom
         (atom
           (or resumed-message-base
@@ -2718,6 +2743,15 @@
         ;; Transport folds survive subsequent iterations without changing the semantic ledger.
         emergency-summaries-atom
         (atom [])
+
+        ;; Transport projections: folds and canonical rebuilds. Each one can drop the
+        ;; steps that carried session deltas.
+        transport-projections-atom
+        (atom 0)
+
+        ;; The transport projections whose removed deltas a step result already restated.
+        restated-transport-folds-atom
+        (atom 0)
 
         compact-trailer
         (fn [entries]
@@ -2785,6 +2819,8 @@
      :current-turn-messages current-turn-messages
      :trusted-task-id trusted-task-id
      :emergency-summaries-atom emergency-summaries-atom
+     :restated-transport-folds-atom restated-transport-folds-atom
+     :transport-projections-atom transport-projections-atom
      :emit-hook! emit-hook!
      :environment environment
      :extra-body extra-body
@@ -3124,10 +3160,11 @@
    trailer, the council input and the provider messages, with the context-recovery
    state the provider call shares."
   [{:keys [canonical-messages effective-fold-budget emergency-summaries-atom environment iteration
-           iteration-extra-body loop-state message-base-atom pre-resolved-model
+           restated-transport-folds-atom transport-projections-atom
+           iteration-extra-body last-context-atom loop-state message-base-atom pre-resolved-model
            preferred-reasoning-effort raw-reasoning-level reasoning-effort reasoning-level
-           replay-target routing session-turn-id take-user-input trailer-iters turn-position
-           trusted-task-id user-request]
+           replay-target routing session-turn-id standing-ctx-atom take-user-input trailer-iters
+           turn-position trusted-task-id user-request]
     :as state}]
   (let [summaries
         (perf/timed :context/summaries (transcript/current-session-summaries environment))
@@ -3258,19 +3295,37 @@
             (:provider-error-feedback loop-state)
             (conj {:role "user" :content (:provider-error-feedback loop-state)})))
 
+        ;; A transport projection drops the steps that carried the last session deltas.
+        ;; Until a step result states the values again, each request states them.
+        with-pending-restate
+        (fn [messages]
+          (let [restated (when (< (long @restated-transport-folds-atom)
+                                  (long @transport-projections-atom))
+                           (some->> @last-context-atom
+                                    (ctx-renderer/restate-ctx
+                                      (distinct (concat (keys @last-context-atom)
+                                                        (keys (:block-map (some-> standing-ctx-atom
+                                                                                  deref))))))))]
+            (cond-> (vec messages)
+              restated (conj {:role "user" :content restated}))))
+
         provider-messages
-        (append-live-input provider-base false)
+        (append-live-input (with-pending-restate provider-base) false)
 
         effective-messages-atom
         (atom provider-messages)
 
+        ;; A transport fold removes the steps that carried the last session deltas, so
+        ;; the projection states again each value that the model held.
         install-projection!
         (fn [projection]
           (when-let [base (:canonical-base-messages projection)]
             (reset! message-base-atom {:messages base :summaries summaries :resumed? false}))
           (when-let [summary (:summary projection)]
             (swap! emergency-summaries-atom conj summary))
-          (reset! effective-messages-atom (append-live-input (:messages projection) true)))
+          (swap! transport-projections-atom inc)
+          (reset! effective-messages-atom
+            (append-live-input (with-pending-restate (:messages projection)) true)))
 
         context-estimator
         (perf/timed :context/estimator
@@ -3651,7 +3706,8 @@
   "Applies the iteration result. Answers the turn's final result, or
    `{::next-state loop-state}` to run the next iteration from `loop-state`."
   [{:keys [accounting-atom cancel-atom canonical-messages compact-trailer council-input
-           council-trailer effective-messages emit-hook! environment goal-at-turn-start iteration
+           council-trailer effective-messages emit-hook! environment
+           goal-at-turn-start iteration restated-transport-folds-atom transport-projections-atom
            iteration-result last-context-atom loop-state max-context-tokens message-base-atom
            messages note-prompt-cache-status! on-chunk pre-resolved-model prompt-cache-status-atom
            provider-stream reasoning-effort request-budget-atom resolved-model session-turn-id
@@ -4175,8 +4231,14 @@
                                                           deref)))
                         ;; A new fold rewrites the next request without the deltas of the
                         ;; folded steps and of prior turns, so restate the whole state.
-                        folded? (not= (transcript/current-session-summaries environment)
-                                      (:summaries @message-base-atom))
+                        transport-folds @transport-projections-atom
+
+                        folded? (or (not= (transcript/current-session-summaries environment)
+                                          (:summaries @message-base-atom))
+                                    (< (long @restated-transport-folds-atom)
+                                       (long transport-folds)))
+
+                        _ (reset! restated-transport-folds-atom transport-folds)
 
                         old-keys (distinct (concat (keys prev)
                                                    (keys (:block-map (some-> standing-ctx-atom

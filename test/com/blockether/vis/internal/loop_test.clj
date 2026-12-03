@@ -31,6 +31,8 @@
     [com.blockether.vis.internal.loop.errors :as loop-errors]
     [com.blockether.vis.internal.loop.iteration :as iteration]
     [com.blockether.vis.internal.loop.python-exec :as python-exec]
+    [com.blockether.vis.internal.context.renderer :as ctx-renderer]
+    [com.blockether.vis.internal.runtime.execution :as runtime-execution]
     [com.blockether.vis.internal.loop.router :as loop-router]
     [com.blockether.vis.internal.loop.transcript :as transcript]
     [com.blockether.vis.internal.loop.turn :as turn]
@@ -11599,8 +11601,9 @@
              (expect (= 3 (count @requests)))
              (expect (not= (system-prefix first-request) (system-prefix fold-request)))
              (expect (some #(str/includes? % block) (texts (system-prefix fold-request))))
-             ;; The new block replaces the full same-turn delta.
-             (expect (= (delta-count first-request) (delta-count fold-request)))
+             ;; Kept steps after the new block can hold older values, so the delta after
+             ;; them states the current ones (fold-context-restate-test).
+             (expect (< (delta-count first-request) (delta-count fold-request)))
              (expect (= (system-prefix fold-request) (system-prefix next-turn))))
            (finally (loop-env/dispose-environment! environment))))))
 
@@ -14954,3 +14957,230 @@
           (expect (= details (:stop-details error)))
           (expect (= "claude-fable-5-2" (:model error)))
           (expect (= :anthropic (:provider-id error))))))))
+
+(defn- restate-fold-text [messages]
+  (str/join "\n" (filter string? (tree-seq coll? seq messages))))
+
+(defn- restate-fold-tool-reply [code id & [text]]
+  (let [call {:id (str "restate-" id) :name "py3" :input {:code code}}]
+    (cond-> {:stop-reason :tool-calls :tool-calls [call]}
+      text (assoc :assistant-message
+                  {:role "assistant"
+                   :content [{:type "text" :text text} (assoc call :type "tool_use")]}))))
+
+(def ^:private restate-fold-answer {:stop-reason :end :tool-calls [] :content "done"})
+
+(defn- restate-fold-context-run
+  "Run a scenario against one in-memory environment. Capture the logical provider messages."
+  [input-limit scenario]
+  (let [router (svar/make-router [{:id :lmstudio :api-key "test"
+                                  :base-url "http://127.0.0.1:1234/v1"
+                                  :models [{:name "model" :input-limit input-limit}]}])
+        environment (loop-env/create-environment router {:db :memory})
+        requests (atom [])
+        turn! (fn [id opts]
+                (iteration/iteration-loop environment "request" (assoc opts :session-turn-id id)))
+        new-turn! (fn []
+                    (persistance/db-store-session-turn! (:db-info environment)
+                      {:parent-session-id (:session-id environment) :user-request "request"}))]
+    (try
+      ;; Only the guest is fake. Tool-call bookkeeping, the DB and request assembly are real.
+      (with-redefs [svar/session-capability (constantly nil)
+                    com.blockether.vis.internal.python.env/python-context (constantly nil)
+                    python-exec/literal-code-block-error (constantly nil)
+                    runtime-execution/run-block!
+                    (fn [_ source _] {:stdout source :duration-ms 0})]
+        (scenario environment requests turn! new-turn!))
+      @requests
+      (finally (loop-env/dispose-environment! environment)))))
+
+(defn- restate-transport-fold-context [reactive?]
+  (restate-fold-context-run
+    50000
+    (fn [environment requests turn! new-turn!]
+      (let [successes (atom 0)
+            estimate @#'iteration/request-context-estimator
+            large (str "A11 SETTLED PAYLOAD " (apply str (repeat 80000 "old work ")))]
+        (with-redefs-fn
+          {#'iteration/request-context-estimator (if reactive? (fn [& _] (constantly 0)) estimate)
+           #'transcript/ask-code-with-session!
+           (fn [_ _ opts]
+             (let [messages (:messages opts)
+                   n (svar/count-messages "model" messages)]
+               (swap! requests conj messages)
+               (when (> n 50000)
+                 (throw (ex-info "Context overflow" {:type :svar.core/context-overflow
+                                                     :source :preflight
+                                                     :input-tokens n :max-input-tokens 50000})))
+               (merge {:api-usage {:input-tokens n :output-tokens 1} :tokens {}}
+                      (case (swap! successes inc)
+                        1 (do (swap! (:ctx-atom environment) assoc
+                                     "session_council" {"probe" "restate-transport-value"})
+                              (restate-fold-tool-reply "print('settled work')" 1 large))
+                        2 (restate-fold-tool-reply "print('live result')" 2)
+                        restate-fold-answer))))}
+          #(turn! (new-turn!) {}))))))
+
+(defdescribe fold-context-restate-test
+  (it "keeps the changed session value in the overflow retry and the next request"
+    (let [requests (mapv restate-fold-text (restate-transport-fold-context true))]
+      (expect (= 4 (count requests)))
+      (expect (str/includes? (nth requests 1) "A11 SETTLED PAYLOAD"))
+      (expect (every? #(str/includes? % "Emergency transport fold") (drop 2 requests)))
+      (expect (= [false true true true]
+                 (mapv #(str/includes? % "restate-transport-value") requests)))))
+  (it "keeps the changed session value across a proactive transport fold"
+    (let [requests (mapv restate-fold-text (restate-transport-fold-context false))]
+      (expect (= 3 (count requests)))
+      (expect (every? #(str/includes? % "Proactive transport fold") (rest requests)))
+      (expect (= [false true true]
+                 (mapv #(str/includes? % "restate-transport-value") requests)))))
+  (it "sends the parked step's latest session value when the preceding turn's prefix is carried"
+    (let [prefix (atom nil)
+          resume-base transcript/resumable-prompt-message-base
+          cache-policy svar/provider-prompt-cache
+          [_ _ resumed]
+          (restate-fold-context-run
+            1000000
+            (fn [environment requests turn! new-turn!]
+              (swap! (:ctx-atom environment) assoc "session_council" {"probe" "restate-before-park"})
+              (with-redefs [svar/provider-prompt-cache (fn [id] (assoc (cache-policy id) :ttl-ms 60000))
+                            transcript/resolved-prompt-cache-context
+                            (constantly {:id "pcctx-v1-a11" :fixed-prefix-weight 0})
+                            transcript/resumable-prompt-message-base
+                            (fn [_ provider model context position summaries stable current]
+                              (when (= 2 position)
+                                (let [messages (conj (vec stable) {:role "user" :content "restate-carried"})
+                                      provider (or provider :lmstudio)
+                                      model (or model "model")]
+                                  (reset! prefix messages)
+                                  (resume-base {:route [provider (str model)]
+                                                :entry {:messages messages
+                                                        :at-ms (System/currentTimeMillis)
+                                                        :prompt-cache-context context
+                                                        :completed-turn
+                                                        {:turn-position 1 :summaries summaries
+                                                         :stable-message-count (count stable)
+                                                         :assistant-message {:role "assistant" :content "done"}}}}
+                                               provider model context position summaries stable current))))
+                            transcript/ask-code-with-session!
+                            (fn [_ _ opts]
+                              (let [n (count (swap! requests conj (:messages opts)))]
+                                (merge {:api-usage {:input-tokens 1000 :output-tokens 1} :tokens {}}
+                                       (if (= n 2)
+                                         (do (swap! (:ctx-atom environment) assoc
+                                                    "session_council" {"probe" "restate-after-park"})
+                                             (restate-fold-tool-reply "print('a11 parked step')" n))
+                                         restate-fold-answer))))]
+                (let [id (new-turn!)]
+                  (turn! id {})
+                  (persistance/db-update-session-turn! (:db-info environment) id {:status :done}))
+                (let [checkpoint @(:standing-ctx-atom environment)
+                      id (new-turn!)
+                      result (turn! id {:hooks {:park-requested? #(<= 2 (count @requests))}})]
+                  (expect (= :parked (:status result)))
+                  ;; The replacement process loads the completed-turn standing checkpoint.
+                  (reset! (:standing-ctx-atom environment) checkpoint)
+                  (turn! id {:resume {:turn-id id :clean? true}})))))
+          text (restate-fold-text resumed)]
+      (expect (= @prefix (vec (take (count @prefix) resumed))))
+      (expect (str/includes? text "a11 parked step"))
+      (expect (str/includes? text "continued this turn in a new process"))
+      (expect (str/includes? text "restate-after-park"))))
+  (it "renders a pre-upgrade block again, so a key that is gone leaves the request"
+    (let [[request]
+          (restate-fold-context-run
+            1000000
+            (fn [environment requests turn! new-turn!]
+              (reset! (:standing-ctx-atom environment)
+                {:block (ctx-renderer/render-ctx-map
+                          {"workspace" {} "apps" {"probe" "restate-stale-app"}})
+                 :baseline {"workspace" {}}})
+              (with-redefs [transcript/resumable-prompt-message-base (constantly nil)
+                            transcript/ask-code-with-session!
+                            (fn [_ _ opts]
+                              (swap! requests conj (:messages opts))
+                              restate-fold-answer)]
+                (turn! (new-turn!) {}))))
+          text (restate-fold-text request)]
+      ;; The block is rendered again, so the old value is gone.
+      (expect (not (str/includes? text "restate-stale-app")))))
+  (it "makes the rebased value win over an older delta in a kept step"
+    (let [[_ second-request rebased]
+          (restate-fold-context-run
+            1000000
+            (fn [environment requests turn! new-turn!]
+              (swap! (:ctx-atom environment) assoc "session_council" {"probe" "restate-rebase-initial"})
+              (with-redefs [transcript/ask-code-with-session!
+                            (fn [_ _ opts]
+                              (let [n (count (swap! requests conj (:messages opts)))]
+                                (merge {:api-usage {:input-tokens 1000 :output-tokens 1} :tokens {}}
+                                       (case n
+                                         1 (do (swap! (:ctx-atom environment) assoc
+                                                      "session_council" {"probe" "restate-rebase-A"})
+                                               (restate-fold-tool-reply "print('a11 kept step')" n))
+                                         2 (do (swap! (:ctx-atom environment) assoc
+                                                      "session_council" {"probe" "restate-rebase-B"})
+                                               (swap! (:session-rebase-atom environment) assoc :pending? true)
+                                               (restate-fold-tool-reply "print('a11 rebase step')" n))
+                                         restate-fold-answer))))]
+                (turn! (new-turn!) {}))))
+          text (restate-fold-text rebased)
+          markers (re-seq #"restate-rebase-[AB]" text)]
+      (expect (str/includes? (restate-fold-text second-request) "restate-rebase-A"))
+      (expect (str/includes? text "a11 kept step"))
+      (expect (= "restate-rebase-B" (last markers))))))
+
+(defn- carried-context-run [large? & [first-reply]]
+  (let [prefix (atom nil)
+        captured (atom nil)
+        answers
+        (restate-fold-context-run (if large? 50000 1000000)
+          (fn [environment requests turn! new-turn!]
+            (let [prior-id (new-turn!)]
+              (with-redefs [transcript/ask-code-with-session!
+                            (fn [_ _ opts] (reset! captured (:messages opts)) restate-fold-answer)]
+                (turn! prior-id {}))
+              (persistance/db-update-session-turn! (:db-info environment) prior-id {:status :done}))
+            (swap! (:ctx-atom environment) assoc "session_council" {"probe" "carried-held"})
+            (swap! (:standing-ctx-atom environment) assoc-in [:baseline "council" "probe"] "carried-held")
+            (with-redefs [transcript/resumable-prompt-message-base
+                          (fn [_ _ _ _ _ summaries stable current]
+                            (let [carried (conj (vec stable)
+                                               {:role "user" :content "first request"}
+                                               {:role "assistant"
+                                                :content (if large? (apply str (repeat 80000 "old work ")) "ok")}
+                                               {:role "user" :content "session[\"council\"][\"probe\"] = \"carried-held\""})]
+                              (reset! prefix carried)
+                              {:messages (into (conj carried {:role "assistant" :content "done"}) current)
+                               :summaries summaries :resumed? true}))
+                          transcript/ask-code-with-session!
+                          (fn [_ _ opts]
+                            (let [n (count (swap! requests conj (:messages opts)))]
+                              (merge {:api-usage {:input-tokens 1000 :output-tokens 1} :tokens {}}
+                                     (if (and large? (= n 1))
+                                       (or first-reply
+                                           (restate-fold-tool-reply "print('rebuild live step')" n))
+                                       restate-fold-answer))))]
+              (turn! (new-turn!) {}))))]
+    {:prefix @prefix :requests answers}))
+
+(defdescribe carried-context-restate-test
+  (it "preserves the ordinary carried prefix without repeating its state"
+    (let [{:keys [prefix requests]} (carried-context-run false)
+          request (first requests)]
+      (expect (true? (= prefix (vec (take (count prefix) request)))))
+      (expect (= 1 (count (re-seq #"carried-held" (restate-fold-text request)))))))
+  (it "keeps the carried session value beyond a canonical-only transport rebuild"
+    (let [{:keys [requests]} (carried-context-run true)
+          text (mapv restate-fold-text requests)]
+      (expect (= 2 (count requests)))
+      (expect (str/includes? (last text) "rebuild live step"))
+      (expect (= [true true] (mapv #(str/includes? % "carried-held") text)))))
+  (it "keeps the carried session value when the reply after a canonical rebuild is empty"
+    (let [{:keys [requests]} (carried-context-run true {:stop-reason :tool-calls :tool-calls []
+                                                        :thinking "reasoning with no tool call"})
+          text (mapv restate-fold-text requests)]
+      (expect (= 2 (count requests)))
+      (expect (not-any? #(str/includes? % "old work old work old work") text))
+      (expect (= [true true] (mapv #(str/includes? % "carried-held") text))))))
