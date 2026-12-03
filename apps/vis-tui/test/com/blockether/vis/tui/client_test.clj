@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.gateway]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as client]
             [com.blockether.vis.tui.paths :as paths]

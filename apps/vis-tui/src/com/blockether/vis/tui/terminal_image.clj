@@ -778,7 +778,7 @@
         (locking attachment-cache-lock
           (let [dir (.getParentFile f)]
             (with-open [lock-file (RandomAccessFile. (File. ^File dir ^String attachment-cache-lock-name) "rw")
-                        lock (.lock (.getChannel lock-file))]
+                        _lock (.lock (.getChannel lock-file))]
               (cond
                 (.isFile f) f
                 (make-cache-room! dir (alength bytes))

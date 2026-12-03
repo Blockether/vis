@@ -23,7 +23,8 @@
         (expect (= 503 (:status response)))
         (expect (document/valid-json? "gateway" "error_response" body))
         (expect (= {"type" "web_app_missing"
-                    "message" "HTML export needs the Vis web app. Export Markdown or a snapshot."}
+                    "message" "HTML export needs the Vis web app. Export Markdown or a snapshot."
+                    "is_public" true}
                    (get body "error")))))))
 
 (def ^:private template
