@@ -510,8 +510,22 @@
                        {:trust true
                         :version "1.2.0"
                         :subdirectory "plugins/greeting"
+                        :no-pin-write true
                         :directory (str (System/getProperty "user.dir") "/.vis/extensions")}]]
                      @calls))))))
+
+(defdescribe extension-python-remove-command-test
+  (it "removes the selected Python pointer without calling Babashka"
+      (let [calls (atom [])]
+        (with-redefs [config/effective-runtime (constantly "python")
+                      extension-install/remove-babashka! (fn [& _] (throw (AssertionError. "Wrong runtime")))
+                      python-extensions/remove-package!
+                      (fn [name opts]
+                        (swap! calls conj [name (str (:directory opts))])
+                        {"name" name "version" "1.0.0" "mode" "source"})]
+          (with-out-str (commandline/dispatch! (#'main/root-command)
+                                               ["vis-agent" "extension" "remove" "vis-greeter" "--project"])))
+        (expect (= [["vis-greeter" (str (System/getProperty "user.dir") "/.vis/extensions")]] @calls)))))
 
 (defdescribe extension-babashka-commands-test
   (it "routes every package command to the selected runtime without invoking Python"
@@ -532,6 +546,7 @@
                       extension-install/remove-babashka! (record! :remove result)
                       extension-install/sync-babashka! (record! :sync [])
                       python-extensions/load-python-extensions! unexpected
+                      python-extensions/remove-package! unexpected
                       python-extensions/update-package! unexpected
                       python-extensions/rollback-package! unexpected
                       python-extensions/package-versions unexpected

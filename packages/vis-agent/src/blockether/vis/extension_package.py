@@ -1322,6 +1322,44 @@ def install(
     return _admit(source, directory, subdirectory, revision, vis_version, release)
 
 
+def remove(name: str, directory: str | PathLike[str]) -> _InstallResult:
+    """Unlink an active Python package. Keep its source, snapshots, and declaration."""
+    name = _name(name)
+    directory = Path(directory).expanduser().resolve()
+    if not directory.is_dir():
+        raise ValueError("No active Python installation matches this extension")
+    sync_lock = directory / ".sync-lock"
+    sync_fd = _acquire(sync_lock)
+    try:
+        lock = directory / ("." + name + ".install-lock")
+        fd = _acquire(lock)
+        try:
+            current = _destination(directory, name)
+            if not current.is_symlink():
+                raise ValueError("No active Python installation matches this extension")
+            target = os.readlink(current)
+            if Path(target).name != target:
+                raise ValueError("The active Python link is not managed by Vis")
+            version = _version(target)
+            snapshot = current.parent / version
+            receipt = None
+            if not snapshot.is_symlink():
+                if not snapshot.is_dir() or not (snapshot / "receipt.json").is_file():
+                    raise ValueError("The active Python link is not managed by Vis")
+                receipt = _receipt(snapshot, name)
+            current.unlink()
+            return {
+                "name": name,
+                "version": version,
+                "mode": "github" if receipt else "source",
+                "next": "The active link was removed. Its source is unchanged.",
+            }
+        finally:
+            _release(lock, fd)
+    finally:
+        _release(sync_lock, sync_fd)
+
+
 def _replace_managed(
     directory: Path,
     active: Path,

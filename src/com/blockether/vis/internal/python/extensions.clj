@@ -4105,29 +4105,34 @@
                 ", so the next extension sync restores it. Change that pin to keep this release.")
         result))))
 
+(defn remove-package!
+  "Remove one active Python link. Do not remove its source or declaration."
+  [name {:keys [directory]}]
+  (package-operation "remove" {:name name :directory (str directory)}))
+
 (defn update-package!
-  "Explicitly activate a newer approved source snapshot; dependencies prepare on reload."
-  [source {:keys [trust subdirectory version directory]}]
-  (follow-declared-pin! directory
-                        (package-operation "update"
-                                           {:source source
-                                            :subdirectory subdirectory
-                                            :directory directory
-                                            :trust (boolean trust)
-                                            :version version
-                                            :vis_version (package-version)})))
+  "Activate a newer approved source. Set :no-pin-write to keep the shared declaration unchanged."
+  [source {:keys [trust subdirectory version directory no-pin-write]}]
+  (let [result (package-operation "update"
+                                  {:source source
+                                   :subdirectory subdirectory
+                                   :directory directory
+                                   :trust (boolean trust)
+                                   :version version
+                                   :vis_version (package-version)})]
+    (if no-pin-write result (follow-declared-pin! directory result))))
 
 (defn rollback-package!
-  "Restore a previous pinned source or an explicitly selected older approved release."
-  [source {:keys [trust subdirectory version directory]}]
-  (follow-declared-pin! directory
-                        (package-operation "rollback"
-                                           {:source source
-                                            :subdirectory subdirectory
-                                            :directory directory
-                                            :trust (boolean trust)
-                                            :version version
-                                            :vis_version (package-version)})))
+  "Restore an older source. Set :no-pin-write to keep the shared declaration unchanged."
+  [source {:keys [trust subdirectory version directory no-pin-write]}]
+  (let [result (package-operation "rollback"
+                                  {:source source
+                                   :subdirectory subdirectory
+                                   :directory directory
+                                   :trust (boolean trust)
+                                   :version version
+                                   :vis_version (package-version)})]
+    (if no-pin-write result (follow-declared-pin! directory result))))
 
 (def ^:private ^:dynamic *background-load?*
   "True while this thread prepares a project that no session waits for."

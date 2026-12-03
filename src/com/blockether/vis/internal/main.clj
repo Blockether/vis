@@ -3023,8 +3023,8 @@
                  (case (package-runtime!)
                    "babashka" (print-package-result "Removed"
                                 (extension-install/remove-babashka! name (package-directory project)))
-                   "python" (throw (ex-info "Python package removal is not available in this build."
-                                            {:vis/user-error true}))))})
+                   "python" (print-package-result "Removed"
+                               (python-extensions/remove-package! name {:directory (package-directory project)}))))})
 
 (registry/register-cmd!
   {:cmd/name "sync"
@@ -3159,7 +3159,7 @@
                          opts {:trust trust :subdirectory subdirectory :version version}]
                      (print-package-result action
                                            (case runtime
-                                             "python" (operation source (assoc opts :directory (str directory)))
+                                             "python" (operation source (assoc opts :directory (str directory) :no-pin-write true))
                                              "babashka" (extension-install/change-babashka!
                                                           (keyword command) source
                                                           (assoc opts :directory directory

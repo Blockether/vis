@@ -374,6 +374,30 @@
             (expect (str/includes? (slurp (io/file global "config.yml")) "version: 0.1.0")
                     "A hand-written pin stays as the person wrote it")))))))
 
+(defdescribe runtime-local-python-package-operations
+  (it "can change the Python pointer without editing a shared declaration"
+      (let [operations (atom [])
+            selected {"name" "vis-greeter" "version" "1.1.0"}]
+        (with-redefs-fn {#'pyx/package-operation (fn [op options] (swap! operations conj [op options]) selected)
+                         #'pyx/follow-declared-pin! (fn [& _] (throw (AssertionError. "Shared pin must not change")))}
+          (fn []
+            (doseq [operation [pyx/update-package! pyx/rollback-package!]]
+              (expect (= selected (operation "example/greeter" {:directory "extensions" :no-pin-write true}))))
+            (expect (= ["update" "rollback"] (mapv first @operations)))
+            (expect (not-any? #(contains? (second %) :no-pin-write) @operations))))))
+  (it "removes a Python installation through the real SDK bridge"
+      (#'fixtures/with-shared-packages
+       (fn [_]
+         (let [directory (.toFile (Files/createTempDirectory "vis-python-remove" (make-array FileAttribute 0)))
+               source (io/file "apps/vis-docs/examples/vis-greeter")
+               options {:directory (str directory) :trust true}
+               result (pyx/install-package! (.getCanonicalPath source) options)
+               current (.toPath (io/file directory "vis-greeter" "current"))]
+           (expect (Files/isSymbolicLink current))
+           (expect (= (get result "version") (get (pyx/remove-package! "vis-greeter" options) "version")))
+           (expect (not (Files/isSymbolicLink current)))
+           (expect (.isFile (io/file (get result "path") "extension.py"))))))))
+
 (defdescribe
   install-save-project-and-sync-roundtrip
   (it

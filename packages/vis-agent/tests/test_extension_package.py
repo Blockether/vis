@@ -68,6 +68,45 @@ def test_python_installs_a_dual_package_without_a_babashka_entry(tmp_path):
     assert not (target / ".runtimes").exists()
 
 
+def test_remove_unlinks_only_python_and_keeps_saved_source(tmp_path):
+    source = project(tmp_path / "source")
+    target = tmp_path / "extensions"
+    result = package.install(source, target, trust=True, save=True)
+    python = target / "vis-greeter"
+    babashka = target / ".runtimes/babashka/vis-greeter"
+    babashka_version = babashka / "2.0.0"
+    babashka_version.mkdir(parents=True)
+    (babashka / "current").symlink_to(babashka_version.name)
+    sync_record = (target / ".sync.json").read_bytes()
+
+    removed = package.remove("vis-greeter", target)
+
+    assert removed["version"] == result["version"]
+    assert removed["mode"] == "source"
+    assert not (python / "current").is_symlink()
+    assert (python / result["version"]).resolve() == source
+    assert (babashka / "current").resolve() == babashka_version
+    assert (target / ".sync.json").read_bytes() == sync_record
+    with pytest.raises(ValueError, match="No active Python installation"):
+        package.remove("vis-greeter", target)
+    synced = sync_greeter(source, target)
+    assert synced[0]["status"] != "failed"
+    assert (python / "current/extension.py").is_file()
+
+
+def test_remove_rejects_an_unmanaged_current_link(tmp_path):
+    outside = project(tmp_path / "source")
+    target = tmp_path / "extensions"
+    container = target / "vis-greeter"
+    container.mkdir(parents=True)
+    (container / "current").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="not managed by Vis"):
+        package.remove("vis-greeter", target)
+
+    assert (container / "current").resolve() == outside
+
+
 def sync_greeter(source, target):
     return package.sync({"vis-greeter": {"source": str(source)}}, target, trust=True)
 
