@@ -188,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          for suite in ../vis-board ../vis-review ../../.vis/extensions/test_*.py; do
+          for suite in ../vis-review ../../.vis/extensions/test_*.py; do
             echo "::group::$suite"
             with=()
             if [ -f "$suite/pyproject.toml" ]; then
