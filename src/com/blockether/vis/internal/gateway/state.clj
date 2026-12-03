@@ -1037,6 +1037,16 @@
 
     false))
 
+(defn- replay-descriptor
+  [store? event]
+  (cond (or store? (materialized-transient? event))
+        (event-store/write-event! event)
+
+        ;; A client can bind a queue before it opens the stream. Keep the queue
+        ;; edits in the replay ring, but not the bytes used to restore a live draft.
+        (str/starts-with? (get event "type") "turn.queued")
+        (event-store/write-event! (dissoc event "attachments"))))
+
 (defn- retain-event
   "Plan the replay fields and retired descriptors under the session's event lock."
   [entry descriptor]
@@ -1341,9 +1351,9 @@
                                                            (wire/->wire type)))
 
                    descriptor
-                   (when (or store? (materialized-transient? event))
-                     (when (= type "voice.admission") (persist-voice-receipt! sid canonical-payload))
-                     (event-store/write-event! event))
+                   (do (when (and store? (= type "voice.admission"))
+                       (persist-voice-receipt! sid canonical-payload))
+                     (replay-descriptor store? event))
 
                    [replay retired]
                    (retain-event before descriptor)]
@@ -1418,8 +1428,7 @@
               n (journal/next-seq! sid (:next-seq before 0))
               ev (with-activity-fallbacks (assoc event "seq" n))
               terminal? (contains? #{"turn.completed" "turn.failed" "turn.cancelled"} type)
-              descriptor (when (or store? (materialized-transient? ev))
-                           (event-store/write-event! ev))
+              descriptor (replay-descriptor store? ev)
               [replay retired] (retain-event (cond-> before (= type "turn.started") (assoc :current-turn tid))
                                              descriptor)]
 
@@ -2185,18 +2194,19 @@
     (publish-settings-changed! {:id "machine_name"})
     machine-name))
 
+(defn- workspace-info
+  [ws agent-name]
+  (when ws
+    (try (wire/canonical {:id (:id ws) :root (:root ws) :agent-name agent-name
+                          :label (:label ws) :git (git/workspace-status (:root ws))})
+         (catch Throwable _ nil))))
+
 (defn session-workspace-info
-  "Canonical wire workspace metadata for channel footers and directory pickers:
-   `{id root agent_name label git}`. Resolves the latest session workspace; nil
-   only when it cannot be resolved."
+  "Read the workspace metadata for a session, or nil if it is not available."
   [sid]
   (try (when-let [db (lp/db-info)]
          (when-let [ws (resolve-workspace db sid)]
-           (wire/canonical {:id (:id ws)
-                            :root (:root ws)
-                            :agent-name (config/agent-name (:root ws))
-                            :label (:label ws)
-                            :git (git/workspace-status (:root ws))})))
+           (workspace-info ws (config/agent-name (:root ws)))))
        (catch Throwable _ nil)))
 
 (defn- request-health-metrics
@@ -3185,23 +3195,18 @@
                           :aggregate-key tid}))))
     (catch Throwable t (tel/log! :warn ["gateway: stored turn read failed" (ex-message t)]) nil)))
 
-(defn list-queued-turns
-  "ONLY the still-queued rows for `sid`, oldest-first — the exact slice a tray
-   polls for, and nothing else.
+(defn- queued-turns-for-entry
+  [{:keys [turns turn-order]}]
+  (into []
+        (keep (fn [id]
+                (let [turn (get turns id)]
+                  (when (= "queued" (:status turn)) (wire-turn turn)))))
+        turn-order))
 
-   A queued turn lives solely in the in-memory registry overlay: persistence
-   never holds one (a row reaches the DB after it RUNS). So this reads the
-   overlay and skips [[list-turns]]'s whole-history DB hydration. That matters
-   on the wire, not just in the server: a companion polling the backlog every
-   5s was pulling the session's ENTIRE turn history — 600KB of completed
-   `:content` for a long session — just to learn the queue is empty."
+(defn list-queued-turns
+  "Read only the queued turns, in queue order. Queued turns are not in the transcript."
   [sid]
-  (let [{:keys [turns turn-order]} (session-entry sid)]
-    (->> (or turn-order [])
-         (keep #(some-> (get turns %)
-                        wire-turn))
-         (filterv #(= "queued" (:status %)))
-         wire/canonical)))
+  (wire/canonical (queued-turns-for-entry (session-entry sid))))
 
 (defn- with-display-form
   [{:keys [error timeout?] :as row}]
@@ -8624,7 +8629,7 @@
   [sid]
   (some? (lp/by-id sid)))
 
-(defn soul
+(defn- session-soul
   "Canonical (string-keyed) wire soul for one session: persisted record + live
    gateway status. Running sessions include their request, start timestamp, and
    the gateway clock sampled in the same response so remote channels can derive
@@ -8636,12 +8641,11 @@
    tell that a session moved: its transcript stamp is constant, so a cached
    transcript never revalidates and an unread mark can only count the page it
    happens to hold."
-  [sid]
+  [sid entry resume?]
   (when-let [session (if-let [fact (page-fact sid)]
                        (lp/session-record (:session fact))
                        (lp/by-id sid))]
-    (let [entry (session-entry sid)
-          ;; Liveness is a fact about the MACHINE, not about this process. A turn
+    (let [;; Liveness is a fact about the MACHINE, not about this process. A turn
           ;; running in a SIBLING vis process is mirrored into this registry only
           ;; once somebody subscribes to that session, so a registry-only answer lit
           ;; up exactly the sessions the asking client had already watched — the
@@ -8692,6 +8696,7 @@
                           #(some-> (lp/db-info)
                                    (resolve-workspace sid))))
           lean-ws (lean-workspace ws)
+          agent-name (root-agent-name (:root ws))
           ;; The session's MODEL PIN, from the same `session_soul` row `by-id` just
           ;; read — no extra query, so every list row carries it and a client never
           ;; has to follow up with `GET /v1/sessions/:sid/model` to name the model it
@@ -8709,7 +8714,7 @@
                  :runtime_id (or (:runtime-id session) session-runtime/python-id)
                  :channel (some-> (:channel session)
                                   name)
-                 :agent-name (root-agent-name (:root ws))
+                 :agent-name agent-name
                  :title (:title session)
                  :goal (:goal session)
                  :model (:model session) ; the state's ROOT model, NOT the pin below
@@ -8788,6 +8793,12 @@
 
           (:latest-turn-at stats)
           (assoc :modified_at (:latest-turn-at stats))
+          resume?
+          (assoc :resume {:cursor (:next-seq entry 0)
+                          :workspace (workspace-info ws agent-name)
+                          :queued_turns (queued-turns-for-entry entry)
+                          :running_client_id (:idempotency_key local-turn)
+                          :queue_paused (:queue-paused entry)})
 
           (and current-turn-id (:request current-turn))
           (assoc :running_request
@@ -8805,6 +8816,12 @@
 
           (nat-int? (:created_at current-turn))
           (assoc :running_created_at (:created_at current-turn)))))))
+
+(defn soul
+  "Read the session metadata. The resume option also returns a queue and cursor
+   from the same registry entry as the running turn."
+  ([sid] (soul sid nil))
+  ([sid resume?] (session-soul sid (session-entry sid) resume?)))
 
 (def ^:private fork-answer-chars
   "The longest answer excerpt that a fork point carries, in characters."

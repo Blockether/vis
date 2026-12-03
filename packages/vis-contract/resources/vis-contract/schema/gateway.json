@@ -4242,6 +4242,14 @@
           "tag": "mutation",
           "body_required": false,
           "summary": "Create a session",
+          "parameters": [
+            {
+              "name": "include",
+              "in": "query",
+              "schema": {"type": "string", "const": "resume"},
+              "description": "Set to `resume` to include the workspace and the event cursor. A compatible older gateway can omit `resume`."
+            }
+          ],
           "description": "Create a session in the specified workspace and optional group. Supply both `provider` and `model` to pin the model for the session. Reuse an `idempotency_key` of 1 to 200 characters to get the same session on retry. The optional `runtime_id` defaults to `python`. A new session emits `session.created`.",
           "section": "Sessions"
         }
@@ -4276,14 +4284,14 @@
               "in": "query",
               "schema": {
                 "type": "string",
-                "const": "queued"
+                "enum": ["queued", "resume"]
               },
-              "description": "Set to `queued` to include pending turns and queue pause state."
+              "description": "Set to `queued` for the queue or `resume` for the resume projection."
             }
           ],
           "tag": "observation",
           "summary": "Read a session",
-          "description": "Read a session’s current metadata. Set `include=queued` to include its pending turns and queue pause state.",
+          "description": "Read a session’s current metadata. Set `include=queued` to include its pending turns and queue pause state. Set `include=resume` to include the queue, the workspace and the event cursor. A compatible older gateway can omit `resume`.",
           "section": "Sessions",
           "statuses": {
             "200": {
@@ -11570,6 +11578,45 @@
             "is_in_request",
             "is_in_reply",
             "is_in_thinking"
+          ]
+        },
+        "resume": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "workspace": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/session_workspace/properties/workspace"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "queued_turns": {
+              "$ref": "#/$defs/session/properties/queued_turns"
+            },
+            "queue_paused": {
+              "$ref": "#/$defs/session/properties/queue_paused"
+            },
+            "running_client_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cursor",
+            "workspace",
+            "queued_turns",
+            "queue_paused",
+            "running_client_id"
           ]
         }
       },
@@ -21036,6 +21083,30 @@
         },
         "origin": {
           "$ref": "#/$defs/session_origin"
+        },
+        "resume": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "workspace": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/session_workspace/properties/workspace"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "cursor",
+            "workspace"
+          ]
         }
       },
       "required": [

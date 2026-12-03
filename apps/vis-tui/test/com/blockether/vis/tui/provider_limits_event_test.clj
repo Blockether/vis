@@ -22,7 +22,7 @@
                                     #'state/tab-id-for-session (fn [& _]
                                                                  "tab")
                                     #'state/app-db db
-                                    #'chat/subscribe-session-events! (fn [_ f]
+                                    #'chat/subscribe-session-events! (fn [_ f & _]
                                                                        (reset! sink f)
                                                                        (fn []))}
                      #(let [cleanup (#'screen/subscribe-session-live! "session") chunk

@@ -184,34 +184,19 @@
           created-at
           1789115400000]
 
-      (try (doseq [source [:soul :turn]]
-             (with-redefs [client/gateway-soul (constantly (cond-> {"id" sid
-                                                                    "status" "running"
-                                                                    "current_turn_id" "turn-42"
-                                                                    "running_request" "Check"
-                                                                    "running_started_at"
-                                                                    (+ created-at 10000)}
-                                                             (= source :soul)
-                                                             (assoc "running_position"
-                                                               42 "running_created_at"
-                                                               created-at)))
-                           client/gateway-list-turns (constantly (if (= source :turn)
-                                                                   [{"turn_id" "turn-42"
-                                                                     "status" "running"
-                                                                     "position" 42
-                                                                     "created_at" created-at}]
-                                                                   []))
-                           chat/history-page (fn [& _]
-                                               {:messages []})
-                           client/worker-future (fn [& _])
-                           client/cancellation-set-future! (fn [& _])]
-
-               (let [resumed (chat/resume-session sid)]
-                 (reset! state/app-db {:session resumed :active-tab-id sid :render-version 0})
-                 (state/dispatch [:attach-running-turn nil resumed])
-                 (expect (= [42 42] (mapv :turn-position (:messages @state/app-db))))
-                 (expect (= [(java.util.Date. created-at) (java.util.Date. created-at)]
-                            (mapv :timestamp (:messages @state/app-db)))))))
+      (try (with-redefs [client/gateway-soul (fn [_ _]
+                                                 {"id" sid "status" "running" "current_turn_id" "turn-42"
+                                                  "running_request" "Check" "running_started_at" (+ created-at 10000)
+                                                  "running_position" 42 "running_created_at" created-at})
+                         chat/history-page (constantly {:messages []})
+                         client/worker-future (fn [& _])
+                         client/cancellation-set-future! (fn [& _])]
+             (let [resumed (chat/resume-session sid)]
+               (reset! state/app-db {:session resumed :active-tab-id sid :render-version 0})
+               (state/dispatch [:attach-running-turn nil resumed])
+               (expect (= [42 42] (mapv :turn-position (:messages @state/app-db))))
+               (expect (= [(java.util.Date. created-at) (java.util.Date. created-at)]
+                          (mapv :timestamp (:messages @state/app-db))))))
            (finally (reset! state/app-db before))))))
 
 (defdescribe narrow-header-keeps-the-date-and-shortens-the-fork-label
@@ -310,7 +295,7 @@
                    #'screen/disable-terminal-state! #'screen/install-ssh-passphrase-prompt!
                    #'screen/start-provider-limits-thread! #'screen/start-workspace-refresh-thread!
                    #'screen/ensure-launch-project-id! #'screen/latest-project-session-id
-                   #'screen/session-db-title #'screen/persist-tabs!
+                   #'screen/persist-tabs!
                    #'screen/release-workspace-sessions! #'screen/start-deferred-gateway-slash-load!
                    #'client/gateway-reconcile-running-turns! #'client/reload-config!
                    #'client/toggles-hydrate-from-config! #'client/save-toggles!

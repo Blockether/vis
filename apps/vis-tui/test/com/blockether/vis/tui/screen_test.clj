@@ -61,8 +61,8 @@
                       vis/add-title-pending-listener! (constantly nil)
                       vis/remove-title-listener! (constantly nil)
                       vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f] (reset! sink f) (fn []))
-                      vis/worker-future (fn [_ f] (swap! workers conj f))
+                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
+                      vis/worker-future (fn [_ f & _] (swap! workers conj f))
                       vis/refresh-session-model! (constantly nil)
                       vis/gateway-input-views (constantly [])
                       vis/gateway-live-views (constantly [])
@@ -97,7 +97,7 @@
                       vis/add-title-pending-listener! (constantly nil)
                       vis/remove-title-listener! (constantly nil)
                       vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f] (reset! sink f) #(swap! events conj :closed))
+                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) #(swap! events conj :closed))
                       vis/worker-future (fn [name work] (swap! workers assoc name work))
                       vis/session-events-snapshot (constantly {"type" "subscription.ready" "is_live" false})
                       chat/history-page (constantly {:messages [{:session-turn-id "t1"}]})
@@ -123,7 +123,7 @@
                       vis/add-title-pending-listener! (constantly nil)
                       vis/remove-title-listener! (constantly nil)
                       vis/remove-title-pending-listener! (constantly nil)
-                      chat/subscribe-session-events! (fn [_ f] (reset! sink f) (fn []))
+                      chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
                       vis/worker-future (fn [name work] (swap! workers assoc name work))
                       vis/session-events-snapshot (constantly {"type" "subscription.ready" "is_live" false})
                       chat/history-page (constantly {:messages []})
@@ -163,7 +163,7 @@
                         vis/add-title-pending-listener! (constantly nil)
                         vis/remove-title-listener! (constantly nil)
                         vis/remove-title-pending-listener! (constantly nil)
-                        chat/subscribe-session-events! (fn [_ f] (reset! sink f) (fn []))
+                        chat/subscribe-session-events! (fn [_ f & _] (reset! sink f) (fn []))
                         vis/worker-future (fn [name work] (swap! workers assoc name work))
                         vis/session-events-snapshot (fn [_]
                                                       (@sink {:phase :task-sync :seq 6 :event-type "task.ended"
@@ -880,7 +880,7 @@
                                                   (some #(when (= :atif (:id %)) %) items))
                            #'vis/gateway-soul (constantly {"title" "Shop" "turn_count" 1})
                            #'artifact-inspector/saved-artifacts-dir (constantly dir)
-                           #'vis/worker-future (fn [_ f]
+                           #'vis/worker-future (fn [_ f & _]
                                                  (f))
                            #'vis/session-export (fn [_ fmt]
                                                   (when (= :atif fmt)
@@ -900,7 +900,7 @@
                                                          (f))
                              #'dlg/text-input-dialog! (fn [& _]
                                                         typed)
-                             #'vis/worker-future (fn [_ f]
+                             #'vis/worker-future (fn [_ f & _]
                                                    (f))
                              #'vis/import-session! (fn [file opts]
                                                      (swap! calls conj
@@ -1194,9 +1194,7 @@
                                                 nil)
            #'screen/session-workspace (fn [_]
                                         {"root" "/tmp"})
-           #'screen/session-db-title (fn [_]
-                                       nil)
-           #'screen/subscribe-session-live! (fn [_]
+           #'screen/subscribe-session-live! (fn [& _]
                                               (fn []
                                                 nil))
            #'screen/persist-tabs! (fn []

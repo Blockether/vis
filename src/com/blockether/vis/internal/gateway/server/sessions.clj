@@ -273,7 +273,13 @@
                                        parent-session-id
                                        (assoc :parent-session-id parent-session-id)))]
                        (when pid (state/set-session-model! (get created "id") pid model))
-                       (http/json-response 201 created))
+                       (http/json-response 201
+                                           (if (= "resume" (get-in request [:query-params "include"]))
+                                             (let [sid (get created "id")]
+                                               (assoc created :resume
+                                                      {:workspace (state/session-workspace-info sid)
+                                                       :cursor (state/current-seq sid)}))
+                                             created)))
                      (catch clojure.lang.ExceptionInfo e
                        (let [{:keys [status type code runtime-id manifest-field is-public] :as data} (ex-data e)
                              code (or code type :invalid-request)
@@ -789,19 +795,14 @@
 
 (defn- soul-handler
   [request]
-  (let [sid
-        (http/path-sid request)
-
-        include-queued?
-        (= "queued" (get-in request [:query-params "include"]))]
-
-    (if-let [soul (some-> sid
-                          state/soul)]
-      (http/json-response (cond-> soul
-                            include-queued?
-                            (assoc :queued_turns
-                              (state/list-queued-turns sid) :queue-paused
-                              (state/queue-paused-info sid))))
+  (let [sid (http/path-sid request)
+        include (get-in request [:query-params "include"])]
+    (if-let [soul (when sid
+                    (if (= "resume" include) (state/soul sid true) (state/soul sid)))]
+      (http/json-response (if (= "queued" include)
+                            (assoc soul :queued_turns (state/list-queued-turns sid)
+                                        :queue_paused (state/queue-paused-info sid))
+                            soul))
       (http/session-404 (get-in request [:path-params :sid])))))
 
 (defn- patch-session-handler

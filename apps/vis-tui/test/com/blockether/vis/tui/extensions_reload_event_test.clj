@@ -25,7 +25,7 @@
                                     #'screen/last-extensions-reload (atom nil)
                                     #'screen/start-deferred-gateway-slash-load! #(swap! loads conj
                                                                                    %)
-                                    #'chat/subscribe-session-events! (fn [_ f]
+                                    #'chat/subscribe-session-events! (fn [_ f & _]
                                                                        (reset! sink f)
                                                                        (fn []))}
                      #(let [cleanup (#'screen/subscribe-session-live! "session") chunk

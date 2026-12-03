@@ -69,7 +69,7 @@
                    #'screen/disable-terminal-state! #'screen/install-ssh-passphrase-prompt!
                    #'screen/start-provider-limits-thread! #'screen/start-workspace-refresh-thread!
                    #'screen/ensure-launch-project-id! #'screen/latest-project-session-id
-                   #'screen/session-db-title #'screen/persist-tabs!
+                   #'screen/persist-tabs!
                    #'screen/release-workspace-sessions! #'screen/start-deferred-gateway-slash-load!
                    #'client/gateway-reconcile-running-turns! #'client/reload-config!
                    #'client/toggles-hydrate-from-config! #'client/save-toggles!

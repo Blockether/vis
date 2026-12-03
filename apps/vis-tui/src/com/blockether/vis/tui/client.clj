@@ -330,61 +330,51 @@
                            :level :warn
                            :ttl-ms newer-gateway-notice-ttl-ms)))
 
-(defn await-store!
-  "Report progress while the gateway updates its store. Do not start a gateway."
-  [report!]
-  (let [entry (or @target* (configure! {}))]
-    (loop [previous nil]
-      (let [health (try (-> (gw-send! entry "GET" "/healthz" {:timeout-ms health-probe-timeout-ms})
-                            :body
-                            parse-json-body)
-                        (catch Exception _ nil))]
-        (when (= "migrating" (get health "status"))
-          (let [migration (get health "migration")]
-            (when (or (nil? previous) (not= migration previous))
-              (report! (if-let [total (get migration "rows_total")]
-                         (str "Updating the gateway store: "
-                              (get migration "rows_done")
-                              "/"
-                              total
-                              " rows.")
-                         "Preparing the gateway store update.")))
-            (Thread/sleep 1000)
-            (recur (or migration {}))))))))
+(defn- health-probe
+  [entry]
+  (let [response (gw-send! entry "GET" "/healthz" {:timeout-ms health-probe-timeout-ms})]
+    [(:status response) (parse-json-body (:body response))]))
 
 (defn- check-target!
-  [entry]
-  (when-not @target-checked?
-    (locking target-checked?
-      (when-not @target-checked?
-        (let [response
-              (gw-send! entry "GET" "/healthz" {:timeout-ms health-probe-timeout-ms})
+  ([entry] (check-target! entry nil))
+  ([entry probe]
+   (when-not @target-checked?
+     (locking target-checked?
+       (when-not @target-checked?
+         (let [[status body] (or probe (health-probe entry))
+               handshake (gateway-contract/wire->handshake (get body "protocol"))
+               verdict (gateway-contract/verdict {:gateway-protocol (:protocol handshake)
+                                                  :gateway-min-client (:min-client handshake)
+                                                  :gateway-version (:version handshake)
+                                                  :client-protocol gateway-contract/protocol-version
+                                                  :client-min-gateway gateway-contract/minimum-gateway-protocol
+                                                  :client-version (release-version)
+                                                  :client-name client-label})]
+           (when-not (and (= 200 status) (contains? #{"ok" "migrating"} (get body "status")))
+             (throw (ex-info "gateway is unavailable"
+                             {:type :gateway/unavailable :http-status status})))
+           (when-not (:is-compatible verdict)
+             (throw (ex-info "gateway protocol is incompatible"
+                             {:type :gateway/incompatible :verdict verdict})))
+           (report-newer-gateway! verdict)
+           (reset! target-checked? true)))))))
 
-              body
-              (parse-json-body (:body response))
-
-              handshake
-              (gateway-contract/wire->handshake (get body "protocol"))
-
-              verdict
-              (gateway-contract/verdict {:gateway-protocol (:protocol handshake)
-                                         :gateway-min-client (:min-client handshake)
-                                         :gateway-version (:version handshake)
-                                         :client-protocol gateway-contract/protocol-version
-                                         :client-min-gateway
-                                         gateway-contract/minimum-gateway-protocol
-                                         :client-version (release-version)
-                                         :client-name client-label})]
-
-          (when-not (and (= 200 (:status response))
-                         (contains? #{"ok" "migrating"} (get body "status")))
-            (throw (ex-info "gateway is unavailable"
-                            {:type :gateway/unavailable :http-status (:status response)})))
-          (when-not (:is-compatible verdict)
-            (throw (ex-info "gateway protocol is incompatible"
-                            {:type :gateway/incompatible :verdict verdict})))
-          (report-newer-gateway! verdict)
-          (reset! target-checked? true))))))
+(defn await-store!
+  "Report progress while the gateway updates its store. Reuse a healthy, compatible
+   response for the handshake. Leave connection errors to the first real request."
+  [report!]
+  (let [entry (or @target* (configure! {}))]
+    (loop [previous ::initial]
+      (when-let [[status body :as probe] (try (health-probe entry) (catch Exception _ nil))]
+        (if (and (= 200 status) (= "migrating" (get body "status")))
+          (let [migration (get body "migration")]
+            (when (not= migration previous)
+              (report! (if-let [total (get migration "rows_total")]
+                         (str "Updating the gateway store: " (get migration "rows_done") "/" total " rows.")
+                         "Preparing the gateway store update.")))
+            (Thread/sleep 1000)
+            (recur migration))
+          (try (check-target! entry probe) (catch clojure.lang.ExceptionInfo _ nil)))))))
 
 (defn- target!
   []
@@ -672,8 +662,8 @@
     (ensure-client! entry)
     (try (send-json-with-entry! entry
                                 "POST"
-                                "/v1/sessions"
-                                (assoc opts :idempotency-key idempotency-key)
+                                (cond-> "/v1/sessions" (:include-resume? opts) (str "?include=resume"))
+                                (assoc (dissoc opts :include-resume?) :idempotency-key idempotency-key)
                                 {:timeout-ms cold-load-timeout-ms})
          (catch Throwable t (swap! unanswered-creates assoc opts idempotency-key) (throw t)))))
 
@@ -713,10 +703,17 @@
                                (assoc :group group)))))
 
 (defn soul
-  [sid]
-  (try (send-json! "GET" (str "/v1/sessions/" (enc sid)))
-       (catch clojure.lang.ExceptionInfo e
-         (when-not (= 404 (:http-status (ex-data e))) (throw e)))))
+  ([sid] (soul sid nil))
+  ([sid include]
+   (try (let [path (str "/v1/sessions/" (enc sid))
+              row (send-json! "GET" (cond-> path include (str "?include=" (name include))))]
+          ;; Compatible older gateways ignore include=resume. Their queued
+          ;; projection is still bounded and never reads the full turn list.
+          (if (and (= include :resume) (not (contains? row "resume")))
+            (send-json! "GET" (str path "?include=queued"))
+            row))
+        (catch clojure.lang.ExceptionInfo e
+          (when-not (= 404 (:http-status (ex-data e))) (throw e))))))
 
 (defn- session-window-path
   "The path of ONE window of the session list.

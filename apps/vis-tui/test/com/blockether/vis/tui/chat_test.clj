@@ -953,14 +953,34 @@
                (catch clojure.lang.ExceptionInfo e (expect (identical? disconnect e))))))))
 
 (defdescribe resume-queue-order-test
-  (it "preserves the gateway order when opening a session"
-      (with-redefs [chat/resolve-resume-id (constantly "s1")
-                    chat/apply-open-tools! (constantly nil)
-                    vis/gateway-soul (constantly {"status" "idle"})
-                    vis/gateway-list-turns (constantly [{"turn_id" "q2" "status" "queued" "queued_at" 2}
-                                                       {"turn_id" "q1" "status" "queued" "queued_at" 1}])
-                    chat/history-page (constantly {:messages []})]
-        (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns (chat/resume-session "s1"))))))))
+  (it "reads one resume projection and one bounded transcript before it subscribes"
+      (let [sid (str (random-uuid))
+            base (str "/v1/sessions/" sid)
+            calls (atom [])]
+        (with-redefs-fn
+          {#'vis/send-json! (fn [method path]
+                             (swap! calls conj [method path])
+                             (cond (= path (str base "?include=resume"))
+                                   {"id" sid "title" "Saved" "status" "idle"
+                                    "resume" {"cursor" 15 "workspace" {"root" "/test"}
+                                              "queued_turns" [{"turn_id" "q2" "queued_at" 2}
+                                                              {"turn_id" "q1" "queued_at" 1}]}}
+                                   (= path (str base "/transcript?limit=10"))
+                                   {"turns" [] "total" 247 "offset" 237 "has_more" true}
+                                   :else (throw (ex-info "Unexpected exchange" {:path path}))))
+           #'vis/gateway-mux-subscribe! (fn [session _ cursor]
+                                         (swap! calls conj [:subscribe session cursor])
+                                         (fn []))}
+          (fn []
+            (let [session (chat/resume-session sid)]
+              ((chat/subscribe-session-events! sid identity (:event-cursor session)))
+              (expect (= [["GET" (str base "?include=resume")]
+                          ["GET" (str base "/transcript?limit=10")]
+                          [:subscribe sid 15]] @calls))
+              (expect (= "Saved" (:title session)))
+              (expect (= {"root" "/test"} (:workspace session)))
+              (expect (= {:total 247 :offset 237 :has-more true} (:history-cursor session)))
+              (expect (= ["q2" "q1"] (mapv :turn-id (:queued-turns session))))))))))
 
 (defdescribe
   queue-sync-event-chunk-test

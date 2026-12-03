@@ -153,8 +153,14 @@ export interface SessionTeam {
   total: number;
 }
 
+interface SessionResumeLocation {
+  cursor: number;
+  workspace: { id: string; root: string; agent_name?: string; label?: string | null; git?: object } | null;
+}
+
 /** The creation receipt. Read the session route for liveness and other state. */
 export interface SessionCreated {
+  resume?: SessionResumeLocation;
   id: string;
   runtime_id?: string;
   channel: string;
@@ -167,6 +173,11 @@ export interface SessionCreated {
 }
 
 export interface Session {
+  resume?: SessionResumeLocation & {
+    queued_turns: SubmittedTurn[];
+    queue_paused: QueuePausedInfo | null;
+    running_client_id: string | null;
+  };
   id: string;
   runtime_id?: string;
   title?: string;

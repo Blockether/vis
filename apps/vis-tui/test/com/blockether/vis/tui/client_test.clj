@@ -30,7 +30,20 @@
                          {:status 200 :body (wire/json-str (first (first (swap-vals! raw rest))))})}
         #(client/await-store! (fn [line]
                                 (swap! reports conj line))))
-      (expect (= ["Updating the gateway store: 3/12 rows."] @reports)))))
+      (expect (= ["Updating the gateway store: 3/12 rows."] @reports))))
+  (it "validates a healthy response once for both the store and the handshake"
+      (let [checks (atom 0)
+            target {:base-url "http://127.0.0.1:7890"}]
+        (with-redefs-fn {#'client/target* (atom target)
+                         #'client/target-checked? (atom false)
+                         #'client/gw-send! (fn [& _]
+                                             (swap! checks inc)
+                                             {:status 200 :body (wire/json-str {:status "ok"})})
+                         #'com.blockether.vis.contract.gateway/verdict (constantly {:is-compatible true})}
+          (fn []
+            (client/await-store! identity)
+            (expect (= target (#'client/target!)))
+            (expect (= 1 @checks)))))))
 
 (defdescribe session-runtime-catalog-test
   (it "reads the gateway catalog and keeps only runtimes that can start"

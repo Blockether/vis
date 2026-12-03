@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [com.blockether.vis.contract.activity :as activity-contract]
             [com.blockether.vis.contract.gateway :as gateway-contract]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.tui.client :as vis]
             [com.blockether.vis.tui.content :as content]
             [com.blockether.vis.tui.composer-attachment-rail :as attachment-rail]
@@ -1864,12 +1865,12 @@
    `on-chunk` (`:queue-sync`, `:turn-start`, …). The caller filters phases
    and dispatches; the TUI handlers are idempotent, so overlap with an
    active attach subscription is harmless. Returns a zero-arg cleanup fn."
-  [session-id on-chunk]
+  [session-id on-chunk & [event-cursor]]
   (let [sid
         (str session-id)
 
         cursor
-        (try (vis/gateway-current-seq sid) (catch Throwable _ 0))
+        (or event-cursor (try (vis/gateway-current-seq sid) (catch Throwable _ 0)))
 
         ;; ONE process-wide multiplexed SSE connection carries every open tab's
         ;; session (demuxed by :session_id), so N tabs = 1 socket + 1 server
@@ -1915,7 +1916,7 @@
             (when-not workspace-id (vis/workspace-normalize-root (System/getProperty "user.dir"))))
 
         resp
-        (vis/gateway-create-session! (cond-> (merge {:channel :tui} @launch-session-options*)
+        (vis/gateway-create-session! (cond-> (merge {:channel :tui :include-resume? true} @launch-session-options*)
                                        workspace-id
                                        (assoc :workspace-id workspace-id)
 
@@ -1931,9 +1932,13 @@
                                        group-id
                                        (assoc :group-id group-id)))]
 
-    {:id (java.util.UUID/fromString (get resp "id"))
-     :runtime-id (get resp "runtime_id")
-     :history []}))
+    (cond-> {:id (java.util.UUID/fromString (get resp "id"))
+             :runtime-id (get resp "runtime_id")
+             :title (not-empty (get resp "title"))
+             :history []}
+      (get resp "resume")
+      (assoc :workspace (get-in resp ["resume" "workspace"])
+             :event-cursor (get-in resp ["resume" "cursor"])))))
 
 (defn make-session
   "Create a fresh `:tui` session at this client's invocation root. The gateway
@@ -1948,135 +1953,57 @@
   ([provider-config opts]
    {:building (vis/worker-future "tui-session-build" #(create-session* provider-config opts))}))
 
-(defn- resolve-resume-id
-  "Resolve a resume id to a full `java.util.UUID`, or nil. Accepts a
-   full UUID or an unambiguous prefix, which the GATEWAY resolves through an
-   `id_prefix` window instead of this channel scanning the fleet for it."
-  [session-id]
-  (let [cid (some-> session-id
-                    str
-                    str/trim)]
-    (when (seq cid)
-      (or (when-let [session (vis/gateway-soul cid)]
-            (java.util.UUID/fromString (get session "id")))
-          (let [matches (->> (vis/gateway-list-sessions {:id-prefix cid :limit 2})
-                             (mapv #(str (get % "id"))))]
-            (when (= 1 (count matches)) (java.util.UUID/fromString (first matches))))))))
-
 (defn resume-session
-  "Resume an existing gateway-managed session by id — ANY channel, so a
-   conversation started in the CLI or elsewhere resumes here too.
-   Accepts full UUID or unambiguous short UUID prefix.
-   Returns `{:id UUID :history [...]}` with persisted messages. When a turn is
-   IN FLIGHT (started here, in the web, or a sibling process) the map ALSO
-   carries `:status`, `:current-turn-id`, the running turn's
-   `:running-request` text and its canonical gateway `:running-started-at`
-   (epoch ms — the ONE clock every attaching channel shares, so two TUIs
-   show the SAME elapsed time), so the caller can ATTACH and stream it live (see
-   state/:attach-running-turn) instead of showing frozen history. Any queued
-   backlog rides along as `:queued-turns`
-   `[{:turn-id .. :client-id .. :text .. :queued-at-ms ..}]` in queue order so the
-   tab mirrors the gateway's server-side queue on open; `:client-id` is the
-   submitter's own correlation id, so a channel recognises which rows it submitted
-   by id instead of by request text. `:running-client-id` is the
-   same correlation id for the RUNNING turn.
-
-   The first resume after a launch with `--tools` and a resume flag also replaces
-   the saved tool list of that session."
+  "Bind one saved session and its bounded history tail. Older turns load on scroll."
   [session-id]
-  (when-let [resolved-id (resolve-resume-id session-id)]
-    (apply-open-tools! resolved-id)
-    (when-let [soul0 (vis/gateway-soul resolved-id)]
-      (let
-        ;; READ ORDER MATTERS: queued backlog FIRST, running-turn soul SECOND.
-        ;; A drain that crosses this pair then always lands on the safe side —
-        ;; the turn either already reads `running` in `turns` (so it never
-        ;; enters the backlog), or it still reads `queued` there while the
-        ;; fresher soul already names it `current_turn_id`, and
-        ;; `:attach-running-turn` paints it live AND strips the mirrored row.
-        ;; The old order (soul first) produced the inverse: a turn drained
-        ;; after the soul read stayed a ghost "Queued" row next to its own
-        ;; streaming answer, because `turn.queued.drained` is `{:store? false}`
-        ;; (gateway state.clj) — no replay, no poll, nothing ever repeats it.
-        [turns (try (vis/gateway-list-turns resolved-id) (catch Throwable _ nil))
-         soul (or (vis/gateway-soul resolved-id) soul0)
-         tid (get soul "current_turn_id")
-         running-turn (when tid
-                        (some (fn [t]
-                                (when (and (= "running" (str (get t "status")))
-                                           (= (str tid) (str (get t "turn_id"))))
-                                  t))
-                              turns))
-         running-request (or (get soul "running_request") (get running-turn "request"))
-         running-started-at (or (get soul "running_started_at") (get running-turn "started_at"))
-         server-time-ms (get soul "server_time_ms")
-         local-running-started-at (when (nat-int? running-started-at)
-                                    (if (nat-int? server-time-ms)
-                                      (- (System/currentTimeMillis)
-                                         (max 0
-                                              (- (long server-time-ms) (long running-started-at))))
-                                      running-started-at))
-         queued-turns (->> turns
-                           (filter (fn [t]
-                                     (= "queued" (str (get t "status")))))
-                           (mapv (fn [t]
-                                   {:turn-id (get t "turn_id")
-                                    :text (get t "request")
-                                    ;; What the row PAINTS: the gateway's path-free preview
-                                    ;; (image paths → chips) when it has one. `:text` stays
-                                    ;; raw so pulling the row back into the editor re-attaches.
-                                    :preview-text (or (get t "request_preview") (get t "request"))
-                                    :client-id (get t "idempotency_key")
-                                    :queued-at-ms (get t "queued_at")
-                                    ;; `next_iteration` = marked to send at the next step.
-                                    :deliver (get t "deliver")})))
-         ;; Open on the NEWEST turns only. Hydrating the whole session before
-         ;; the first paint cost seconds of gateway work and megabytes of JSON
-         ;; for content the user never sees (the view lands at the bottom);
-         ;; older turns stream in as they scroll UP (`chat/older-history`).
-         page (history-page resolved-id {:limit resume-tail-turns})]
-
-        (cond-> {:id resolved-id
-                 :runtime-id (get soul "runtime_id")
-                 :history (:messages page)
-                 :archived-at (get soul "archived_at")
-                 :group-id (get soul "group_id")
-                 :goal (gateway-contract/newer-session-goal nil (get soul "goal"))
-                 :agent (when-let [agent (get soul "agent")]
-                          {:role (get agent "role")
-                           :parent-id (get agent "parent_id")
-                           :leader-id (get agent "leader_id")})
-                 ;; Cursor for the lazy scroll-up loader. It rides INSIDE the
-                 ;; session map, so it is tab-scoped for free (`:session` is
-                 ;; already per-tab state).
-                 :history-cursor (select-keys page [:offset :total :has-more])
-                 ;; The child counts of a leader. A team of 0 needs no team read on open.
-                 :team (get soul "team")
-                 :status (get soul "status")}
-          tid
-          (assoc :current-turn-id tid)
-
-          (some? (get running-turn "idempotency_key"))
-          (assoc :running-client-id (get running-turn "idempotency_key"))
-
-          (some? running-request)
-          (assoc :running-request
-            running-request :running-request-kind
-            (some-> (or (get soul "running_request_kind") (get running-turn "request_kind"))
-                    keyword)
-            :running-council
-            (or (get soul "running_council") (get running-turn "council")))
-
-          tid
-          (assoc :running-position
-            (or (get soul "running_position") (get running-turn "position")) :running-created-at
-            (or (get soul "running_created_at") (get running-turn "created_at")))
-
-          (nat-int? local-running-started-at)
-          (assoc :running-started-at local-running-started-at)
-
-          (seq queued-turns)
-          (assoc :queued-turns queued-turns))))))
+  (let [id (str/trim (str session-id))
+        sid (if (= 36 (count id))
+              id
+              (when (seq id)
+                (let [rows (vis/gateway-list-sessions {:id-prefix id :limit 2})]
+                  (when (= 1 (count rows)) (get (first rows) "id")))))]
+    (when-let [soul (and sid (vis/gateway-soul sid :resume))]
+      (let [id (java.util.UUID/fromString (get soul "id"))
+            _ (apply-open-tools! id)
+            resume (get soul "resume")
+            agent (get soul "agent")
+            started (get soul "running_started_at")
+            now (get soul "server_time_ms")
+            page (history-page id {:limit resume-tail-turns})]
+        (merge {:id id
+                :runtime-id (get soul "runtime_id")
+                :history (:messages page)
+                :history-cursor (select-keys page [:offset :total :has-more])
+                :archived-at (get soul "archived_at")
+                :group-id (get soul "group_id")
+                :goal (gateway-contract/newer-session-goal nil (get soul "goal"))
+                :agent (when agent (select-keys (wire/->engine agent) [:role :parent-id :leader-id]))
+                :team (get soul "team")
+                :status (get soul "status")
+                :title (not-empty (get soul "title"))
+                :current-turn-id (get soul "current_turn_id")
+                :running-client-id (get resume "running_client_id")
+                :running-request (get soul "running_request")
+                :running-request-kind (some-> (get soul "running_request_kind") keyword)
+                :running-council (get soul "running_council")
+                :running-position (get soul "running_position")
+                :running-created-at (get soul "running_created_at")
+                :running-started-at (when (nat-int? started)
+                                      (if (nat-int? now)
+                                        (- (System/currentTimeMillis) (max 0 (- (long now) (long started))))
+                                        started))
+                :queue-paused (some-> (or (get resume "queue_paused") (get soul "queue_paused"))
+                                      wire/->engine)
+                :queued-turns (mapv (fn [t]
+                                      {:turn-id (get t "turn_id")
+                                       :text (get t "request")
+                                       :preview-text (get t "request_preview")
+                                       :client-id (get t "idempotency_key")
+                                       :queued-at-ms (get t "queued_at")
+                                       :deliver (get t "deliver")})
+                                    (or (get resume "queued_turns") (get soul "queued_turns")))}
+               (when resume {:event-cursor (get resume "cursor")
+                             :workspace (get resume "workspace")}))))))
 
 (defn turn!
   "Submit a user request through the canonical in-process gateway. Blocking."

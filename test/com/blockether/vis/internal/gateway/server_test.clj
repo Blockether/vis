@@ -1033,6 +1033,42 @@
                (expect (= 404 (:status response))))
              (expect (empty? @calls)))))))
 
+(defdescribe session-resume-projection-test
+  (it "reads queue, running turn and cursor from one registry entry as the queue drains"
+      (let [db (sqlite/db-open! :memory)
+            sid (h/store-session! db {:channel :api})
+            tid (str (random-uuid))
+            turn {:turn_id tid :session_id (str sid) :status "queued"
+                  :request "One" :queued_at 100 :idempotency_key "client-1"}
+            entry {:turn-order [tid] :turns {tid turn} :next-seq 15}
+            registry (atom {(str sid) entry})
+            read! (fn []
+                    (let [response (#'sessions-api/soul-handler
+                                    {:path-params {:sid (str sid)} :query-params {"include" "resume"}})
+                          body (wire/parse-json (:body response))]
+                      (expect (= 200 (:status response)))
+                      (expect (document/valid-json? "gateway" "session" body))
+                      body))]
+        (try (with-redefs-fn
+               {#'lp/db-info (constantly db)
+                #'state/registry registry
+                #'journal/live-turn-id (fn [_]
+                                         (swap! registry assoc (str sid)
+                                                (-> entry
+                                                    (assoc :current-turn tid :next-seq 17)
+                                                    (assoc-in [:turns tid :status] "running")))
+                                         nil)}
+               (fn []
+                 (let [before (read!) after (read!)]
+                   (expect (= [tid] (mapv #(get % "turn_id") (get-in before ["resume" "queued_turns"]))))
+                   (expect (nil? (get before "current_turn_id")))
+                   (expect (= 15 (get-in before ["resume" "cursor"])))
+                   (expect (= tid (get after "current_turn_id")))
+                   (expect (= "client-1" (get-in after ["resume" "running_client_id"])))
+                   (expect (= [] (get-in after ["resume" "queued_turns"])))
+                   (expect (= 17 (get-in after ["resume" "cursor"]))))))
+             (finally (sqlite/db-close! db))))))
+
 (defdescribe foreground-daemon-does-not-refcount-stop
              (it "a manually-run `vis-agent gateway start` is user-owned, not client-refcounted"
                  (let [stops (atom 0)]

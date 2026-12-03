@@ -7168,6 +7168,13 @@
               (recur)))
           (when-not (compare-and-set! pending token nil) (recur)))))))
 
+(defn- attach-session!
+  "Seed the tab before the event stream can dispatch newer state."
+  [{:keys [id queue-paused] :as session}]
+  (let [tab-id (state/tab-id-for-session @state/app-db id)]
+    (state/dispatch [:sync-queue-paused tab-id {:queue-paused queue-paused}])
+    (state/dispatch [:attach-running-turn tab-id session])))
+
 (defn- subscribe-session-live!
   "Per-OPEN-session live subscription bundle. Returns a zero-arg cleanup fn.
 
@@ -7182,7 +7189,7 @@
       blocking attach loop), so sibling TUIs/web stay in lockstep — a
       queued/edited/deleted message mirrors instantly, and a turn started
       elsewhere attaches this tab instead of leaving it frozen-idle."
-  [session-id]
+  [session-id & [cursor]]
   (let [session-id
         (str session-id)
 
@@ -7374,7 +7381,8 @@
                          (state/dispatch [:sync-agent-name tab-id chunk])
                          (state/dispatch [:sync-gateway-ready tab-id chunk])))
 
-                  nil))))
+                  nil)))
+            cursor)
           (catch Throwable _
             (fn [])))
 
@@ -7460,12 +7468,6 @@
             latest-modified-first
             vec)
        (catch Throwable _ [])))
-
-(defn- session-db-title
-  [session-id]
-  (when-let [session (try (vis/gateway-soul session-id) (catch Throwable _ nil))]
-    (let [title (get session "title")]
-      (when-not (str/blank? (str title)) (str title)))))
 
 (defn- refresh-session-metadata!
   "Refresh the owning tab's archive state and title from one gateway record."
@@ -11841,29 +11843,11 @@
                        (try (let [{:keys [id] :as startup-session}
                                   (make-startup-session opts resolve-requested-session config)
                                   _ (mark-startup! :session)
-                                  ;; Keep completion on the input thread memory-only.
-                                  workspace
-                                  (try (session-workspace id)
-                                       (catch Throwable e
-                                         (tel/log! {:level :warn
-                                                    :id ::startup-workspace-failed
-                                                    :data {:session-id id}
-                                                    :error e}
-                                                   "Startup could not read the session workspace.")
-                                         nil))
-                                  _ (mark-startup! :workspace)
-                                  title (try (session-db-title id)
-                                             (catch Throwable e
-                                               (tel/log!
-                                                 {:level :warn
-                                                  :id ::startup-title-failed
-                                                  :data {:session-id id}
-                                                  :error e}
-                                                 "Startup could not read the session title.")
-                                               nil))]
-
-                              (mark-startup! :title)
-                              {:session startup-session :workspace workspace :title title})
+                                  workspace (if (contains? startup-session :workspace)
+                                              (:workspace startup-session)
+                                              (session-workspace id))]
+                              (mark-startup! :workspace)
+                              {:session startup-session :workspace workspace})
                             (catch Throwable e {:error e}))))))))
 
            gateway-slash-load
@@ -12076,28 +12060,22 @@
                  ;; session keeps its own title listener (so background
                  ;; auto-titles land live); prewarm re-binds to the front tab.
                  ensure-session-live!
-                 (fn [id]
+                 (fn [id & [cursor]]
                    (let [sid (str id)]
                      (when-not (get @session-live-listeners sid)
-                       (vswap! session-live-listeners assoc sid (subscribe-session-live! id)))))
+                       (vswap! session-live-listeners assoc sid (subscribe-session-live! id cursor)))))
                  open-session-tab!
                  (fn [{:keys [id history] :as session-result} _ & [background?]]
-                   (when (and id session-result)
+                   (when id
                      (state/dispatch [:open-session-tab
                                       (select-keys session-result tab-session-keys) history
-                                      (session-workspace id) background?])
-                     ;; `:open-session-tab` already reset `:title nil`. Only
-                     ;; push a title when the DB actually has one — mirror
-                     ;; refresh-active-tab! and NEVER overwrite with "" (a
-                     ;; race where the background auto-title future hasn't
-                     ;; persisted yet would otherwise blank the tab).
-                     (when-let [title (session-db-title id)]
+                                      (if (contains? session-result :workspace)
+                                        (:workspace session-result)
+                                        (session-workspace id)) background?])
+                     (when-let [title (:title session-result)]
                        (state/dispatch [:set-title title id]))
-                     (ensure-session-live! id)
-                     ;; Attach + stream a turn already IN FLIGHT for this session so its
-                     ;; tab shows live progress instead of frozen history.
-                     (state/dispatch [:attach-running-turn
-                                      (state/tab-id-for-session @state/app-db id) session-result])
+                     (attach-session! session-result)
+                     (ensure-session-live! id (:event-cursor session-result))
                      (warm-session-render! session-result)
                      (persist-tabs!)))
                  ;; PENDING (name-only, pre-allocated — see restore-project-tabs!)
@@ -12152,13 +12130,15 @@
                      (vis/worker-future
                        "tui-new-session-bind"
                        (fn []
-                         (try (let [{:keys [id history group-id project-id runtime-id]}
+                         (try (let [{:keys [id history group-id project-id runtime-id event-cursor] :as session}
                                     (create-tab-session! config db opts source-sid)]
-                                (ensure-session-live! id)
                                 (state/dispatch [:bind-built-session build-id
                                                  {:id id :group-id group-id :project-id project-id
                                                   :runtime-id runtime-id}
-                                                 history (session-workspace id)])
+                                                 history (if (contains? session :workspace)
+                                                           (:workspace session)
+                                                           (session-workspace id))])
+                                (ensure-session-live! id event-cursor)
                                 (persist-tabs!))
                               (catch Throwable e
                                 (vis/notify! (str "Failed to open new session: " (ex-message e))
@@ -12504,17 +12484,15 @@
                        ;; Claim this result once; the 16ms pending loop may revisit us
                        ;; while a dialog or local warm-up is settling the session.
                        (vreset! startup-task ::settling)
-                       (let [{:keys [session workspace title error]} @task]
+                       (let [{:keys [session workspace error]} @task]
                          (cond session
-                               (let [{:keys [id history] :as startup-session} session]
+                               (let [{:keys [id history title event-cursor] :as startup-session} session]
                                  (state/dispatch [:bind-built-session startup-build-id
                                                   (select-keys startup-session tab-session-keys)
                                                   history workspace])
                                  (when title (state/dispatch [:set-title title id]))
-                                 (ensure-session-live! id)
-                                 (state/dispatch [:attach-running-turn
-                                                  (state/tab-id-for-session @state/app-db id)
-                                                  startup-session])
+                                 (attach-session! startup-session)
+                                 (ensure-session-live! id event-cursor)
                                  (warm-session-render! startup-session)
                                  (mark-startup! :bound)
                                  (tel/log! {:level :info

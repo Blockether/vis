@@ -2403,6 +2403,14 @@ class SessionMatch(TypedDict):
     reply_snippet: NotRequired[str | None]
 
 
+class SessionResume(TypedDict):
+    cursor: int
+    workspace: dict[str, JSONValue] | None
+    queued_turns: list[dict[str, JSONValue]]
+    queue_paused: JSONValue
+    running_client_id: str | None
+
+
 class SessionRecord(TypedDict):
     """The wire soul of one session: its stored record and its live gateway status.
     goal is null until an explicit /goal or SDK request creates it. List rows also
@@ -2451,6 +2459,7 @@ class SessionRecord(TypedDict):
     unread_answers: NotRequired[int]
     is_unread: NotRequired[bool]
     match: NotRequired[SessionMatch]
+    resume: NotRequired[SessionResume]
 
 
 class SessionRead(TypedDict):
@@ -2677,6 +2686,11 @@ class SessionList(TypedDict):
     next_cursor: NotRequired[str | None]
 
 
+class SessionCreatedResume(TypedDict):
+    cursor: int
+    workspace: dict[str, JSONValue] | None
+
+
 class SessionCreated(TypedDict):
     """The answer of POST /v1/sessions: the new session id and the values that made it.
     Read GET /v1/sessions/:sid for the full session.
@@ -2691,6 +2705,7 @@ class SessionCreated(TypedDict):
     workspace_id: str | None
     group_id: str | None
     origin: SessionOrigin
+    resume: NotRequired[SessionCreatedResume]
 
 
 ActivityPage: TypeAlias = dict[str, JSONValue]
