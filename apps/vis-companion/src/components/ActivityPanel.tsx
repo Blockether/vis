@@ -1440,11 +1440,13 @@ function ActivityHistoryThread({
   const [attempt, setAttempt] = useState(0);
   const pages = activities.map((activity, index) => {
     const cached = loaded[index]?.receipt;
-    if (!cached || (activity.history?.after === 0 && activity.history.next_after === null)) {
-      return activity;
-    }
-    // A new page can split a cached group. Prefer the new row wherever it appears
-    // and keep only cached invocations the new page did not include.
+    const embedded = activity.history;
+    if (!cached?.history || !embedded) return activity;
+    // A page read can see a newer revision before the embedded receipt catches up.
+    if (cached.history.revision > embedded.revision) return cached;
+    if (embedded.after === 0 && embedded.next_after === null) return activity;
+    // The embedded page can split a cached group. Keep only the cached invocations
+    // that the embedded page did not include.
     const latest = new Set<string>();
     const indexRow = (row: ActivityRow) => {
       latest.add(row.id);

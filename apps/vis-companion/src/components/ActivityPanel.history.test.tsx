@@ -108,6 +108,41 @@ it('replaces a cached running headline with the latest gateway headline', async 
   expect(screen.queryByText('Reading')).toBeNull();
 });
 
+it('keeps a newer loaded terminal row when an older receipt embeds the same row', async () => {
+  const older = groupPage(ids[2], 2);
+  older.state = 'running';
+  older.counts = { running: 1, succeeded: 2, failed: 0, cancelled: 0 };
+  older.rows[0].state = 'running';
+  older.rows[0].fallback = { headline: 'Still reading' };
+  const load = vi.fn(async (_id: string, after: number) => {
+    const newer = groupPage(ids[2], after);
+    newer.history!.revision = 2;
+    if (after === 2) newer.rows[0].fallback = { headline: 'Read complete' };
+    return newer;
+  });
+  const source = { load };
+  const paint = (activity: typeof older) => (
+    <ActivityHistoryContext.Provider value={source}>
+      <ActivityPanel activity={activity} />
+    </ActivityHistoryContext.Provider>
+  );
+  const view = render(paint(older));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Read ×3/ }));
+  expect(screen.getByText('Read complete')).toBeVisible();
+  expect(screen.queryByText('Still reading')).toBeNull();
+  expect(document.querySelectorAll('[data-activity-row="0:op-3"]')).toHaveLength(1);
+
+  const completeButOlder = {
+    ...older,
+    history: { ...older.history!, after: 0 },
+    rows: [...groupPage(ids[2]).rows, ...older.rows],
+  };
+  view.rerender(paint(completeButOlder));
+  expect(screen.getByText('Read complete')).toBeVisible();
+  expect(screen.queryByText('Still reading')).toBeNull();
+});
+
 it('keeps each invocation once when a new live page splits a cached group', async () => {
   const first = groupPage(ids[2]);
   const [read, other] = first.rows;
