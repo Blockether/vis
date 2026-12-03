@@ -97,34 +97,8 @@
     "edit" (let [{:keys [preview data]} (file/edit-result path file old new)]
              (edit-answer source preview data))))
 
-(defn- rpc-answer [root file source {:strs [tool start end limit old new]}]
-  (let [invoke (guest/handler {:environment {:workspace/root root}} tool)
-        handler (fn [& args]
-                  (let [reply (apply invoke args)]
-                    (if-let [{:strs [kind message]} (get reply "__vis_file_error__")]
-                      (throw (ex-info message {:file/error-type kind}))
-                      reply)))
-        arg {"__vis_file__" (if-let [data (get file "data")]
-                              (assoc file "data" {"__vis_bytes__" (encode-bytes data)})
-                              file)}]
-    (case tool
-      "show" (let [page (get (handler arg {"start" start "end" end "limit" limit}) "__vis_page__")
-                   next-offset (get page "next_offset")]
-               (expect (= (when next-offset {"tool" "show"
-                                             "args" [arg next-offset nil {"limit" limit}]
-                                             "kwargs" nil})
-                          (get-in page ["next" "replay"])))
-               (expect (= {"tool" "show" "args" [arg start end] "kwargs" {"limit" limit}}
-                          (get-in page ["all" "replay"])))
-               (page-answer (get page "text") next-offset (get-in page ["data" "footer"])))
-      "edit" (let [result (handler arg old new)
-                   data (get-in result ["__vis_write__" "data" "__vis_bytes__"])
-                   printed (if data (get result "value") result)]
-               (expect (contains? printed "__vis_print__"))
-               (edit-answer source (get printed "value") (some-> data decode-bytes))))))
-
 (defdescribe shared-file-verb-cases
-  (it "gives the Python shim results from the pure functions and RPC handlers"
+  (it "gives the Python shim results from the pure functions"
       (let [{:strs [path cases]} (json/read-json (slurp (io/resource "vis-contract/fixtures/file-verbs.json")
                                                      :encoding "UTF-8"))
             root (.getCanonicalPath (io/file "target/file-verb-fixture"))]
@@ -140,16 +114,15 @@
                          data (assoc "size" (alength ^bytes data) "data" data)))]
             (expect (= (dissoc expected "window")
                        (observe root source tool #(pure-answer (file/path-spelling (get row "input_path" path)) file source call)))
-                    (str case-name " (pure)"))
-            (expect (= (dissoc expected "window")
-                       (observe root source tool #(rpc-answer root file source call)))
-                    (str case-name " (RPC)")))))))
+                    case-name))))))
 
 
 (defdescribe show-window-counts
   (it "reads an unbounded or bounded window and refuses other counts"
-      (let [window #((guest/handler {} "show") {"__vis_file__" (content "a\nb\nc")} 1 nil
-                     {"limit" 1 "max_pages" %})]
+      (let [root (tmp/temp-dir "vis-host-show-window")
+            _ (spit (io/file root "rows.txt") "a\nb\nc")
+            window #((guest/handler {:environment {:workspace/root (str root)}} "show")
+                      "rows.txt" 1 nil {"limit" 1 "max_pages" %})]
         (expect (str/ends-with? (window nil) "3│ c"))
         (expect (str/ends-with? (window 1) "… more lines remain; next starts at 2."))
         (doseq [count [0 -3 0.5 "2" false]]

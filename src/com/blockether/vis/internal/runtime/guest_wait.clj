@@ -66,13 +66,13 @@
     (fail! "TypeError" "wait needs a timeout for a bash handle: wait(sh, timeout=seconds)")))
 
 (defn wait-first
-  "Return the original handles, partitioned by readiness, without reading results."
+  "Return the input indices, partitioned by readiness, without reading results."
   [ctx handles & [millis]]
   (when-not (or (nil? millis) (and (integer? millis) (<= 0 millis Long/MAX_VALUE)))
     (fail! "Give a time limit in milliseconds or nil."))
   (let [entries (if (= [] handles) [] (entries! ctx handles))]
     (require-bash-timeout! entries millis)
-    (update-vals (observe-first ctx entries millis) #(mapv handles %))))
+    (observe-first ctx entries millis)))
 
 (defn- timeout-ms
   [seconds]

@@ -41,9 +41,6 @@
     },
     "apropos": {
       "keyword_items": true
-    },
-    "wait-first": {
-      "keyword_result": true
     }
   },
   "examples": {

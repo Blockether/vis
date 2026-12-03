@@ -156,6 +156,12 @@
           (alter-meta! v assoc :doc doc :contract contract)
           (swap! registry assoc id {:qualified qualified :interned? interned?}))))))
 
+(defn wait-first
+  [handles & [millis]]
+  (let [result (rpc "wait-first" [handles millis] nil)]
+    {:done (mapv handles (get result "done"))
+     :pending (mapv handles (get result "pending"))}))
+
 (defn defs
   ([] (defs nil))
   ([target] (when *definitions* (*definitions* target))))

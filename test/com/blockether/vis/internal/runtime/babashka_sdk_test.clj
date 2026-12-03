@@ -593,7 +593,7 @@
              (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
                   (doseq [row cases :when (not-any? #(get row %) ["python_only" "path_conversion_fails" "changes_conversion_fails"])]
                     (let [expected (get row "expect")
-                          expected (if (and (contains? row "input_path") (nil? (get row "input_path")))
+                          expected (if (str/starts-with? (get expected "message" "") "argument should be a str or an os.PathLike")
                                      (assoc expected "message" "Give a file path string.")
                                      expected)]
                       (expect (= expected (run-file-case! env dir path row)) (get row "name"))))

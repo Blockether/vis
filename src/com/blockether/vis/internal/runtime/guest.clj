@@ -592,6 +592,7 @@
    (verb "wait-first"
          :observation {:pos ["handles"] :opt-pos ["millis"]}
          "Wait for any Task to finish. Do not stop pending Tasks."
+         :local true
          :handler guest-wait/wait-first
          :result "The done and pending handles.")
    (documented-verb "attach" (artifact-tag "__vis_attach_page__") attach-source)

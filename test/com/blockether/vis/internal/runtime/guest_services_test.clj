@@ -100,7 +100,7 @@
                    (try ((:complete! ready) (constantly {:state :completed :value 7}))
                         (expect (= {"done" [1 2] "pending" [0] "finished" [nil nil]}
                                    (wait/wait-seconds {:session sid} refs 0)))
-                        (expect (= {:done [(refs 1) (refs 2)] :pending [(refs 0)]}
+                        (expect (= {:done [1 2] :pending [0]}
                                    (wait/wait-first {:session sid} refs 0)))
                         (expect (= "ValueError"
                                    (try (wait/wait-first {:session (random-uuid)} refs 0)
