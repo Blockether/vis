@@ -415,7 +415,7 @@
           (with-redefs [db/db-agent-info (fn [store session]
                                            (when (= [store session] [:fixture id])
                                              {:parent_id "parent"}))]
-            (expect (= {"session_id" id "turn" 4 "is_child" true "root" (.getPath ^File *package*)}
+            (expect (= {"session_id" id "turn" 4 "is_child" true "root" (.getCanonicalPath ^File *package*)}
                        (worker/invoke! entry env "greet" ["Ada"]))))))
     (it "uses a different writable directory in the session scratch for each call"
         (set-tool! identity
