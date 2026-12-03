@@ -52,7 +52,7 @@
                          {"type" "subscription.ready" "is_live" false "goal" goal})))))
   (it "loads a persisted goal with the session instead of inventing one"
       (doseq [current [nil goal]]
-        (with-redefs [client/gateway-soul (fn [_]
+        (with-redefs [client/gateway-soul (fn [& _]
                                             {"id" session-id "status" "idle" "goal" current})
                       client/gateway-list-turns (constantly [])
                       chat/history-page (fn [& _]
