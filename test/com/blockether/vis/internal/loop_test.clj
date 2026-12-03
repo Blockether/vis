@@ -33,6 +33,7 @@
     [com.blockether.vis.internal.loop.python-exec :as python-exec]
     [com.blockether.vis.internal.context.renderer :as ctx-renderer]
     [com.blockether.vis.internal.runtime.execution :as runtime-execution]
+    [com.blockether.vis.internal.session.runtime :as session-runtime]
     [com.blockether.vis.internal.loop.router :as loop-router]
     [com.blockether.vis.internal.loop.transcript :as transcript]
     [com.blockether.vis.internal.loop.turn :as turn]
@@ -10960,7 +10961,10 @@
 
         session
         (fn [sid root rows]
-          {:environment {:session-id sid :workspace/root root :extensions (atom rows)}})
+          {:environment {:session-id sid
+                         :runtime-id session-runtime/python-id
+                         :workspace/root root
+                         :extensions (atom rows)}})
 
         rows
         #(mapv (juxt :ext/name :ext/source-scope :version) @(get-in % [:environment :extensions]))
