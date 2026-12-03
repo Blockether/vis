@@ -295,8 +295,9 @@ def test_batch_sends_each_change_in_order(backend, monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("alternating_level", [False, True])
 def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
-    backend, monkeypatch
+    backend, monkeypatch, alternating_level
 ):
     seen = []
     call = backend.call
@@ -312,14 +313,20 @@ def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
         "Status", vis.ui.heading("h", "Original"), vis.ui.heading("other", "Other")
     ) as view:
         for i in range(400):
-            view["h"].set(f"{i:03d}")
+            if alternating_level and i % 2 == 0:
+                view["h"].set(f"{i:03d}", level=2)
+            else:
+                view["h"].set(f"{i:03d}")
         view.flush()
         view["h"].set("First")
         view["other"].set("Other")
         view["h"].set("Last")
         view.flush()
+    final = {"op": "set", "node_id": "h", "text": "399"}
+    if alternating_level:
+        final["level"] = 2
     assert seen == [
-        [{"op": "set", "node_id": "h", "text": "399"}],
+        [final],
         [
             {"op": "set", "node_id": "h", "text": "First"},
             {"op": "set", "node_id": "other", "text": "Other"},

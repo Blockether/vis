@@ -580,8 +580,8 @@ class View(Entity):
     def _enqueue(self, op: dict[str, Any]) -> bool:
         if not self._is_open:
             self._refuse_closed()
-        # Outside a batch, adjacent writes to the same fields need only the
-        # last value. Keep explicit batches and all intervening ops in order.
+        # Outside a batch, keep the last value for each field of adjacent writes.
+        # Do not fold across other nodes or past a selection change.
         previous = self._buffer[-1] if self._buffer else None
         if (
             self._batch_depth == 0
@@ -589,11 +589,9 @@ class View(Entity):
             and op["op"] in ("set", "set-value")
             and previous["op"] == op["op"]
             and previous.get("node_id") == op.get("node_id")
-            and previous.keys() == op.keys()
-            and "is_selectable" not in op
-            and "selected_ids" not in op
+            and not ({"is_selectable", "selected_ids"} & (op.keys() | previous.keys()))
         ):
-            self._buffer[-1] = op
+            op = self._buffer[-1] = {**previous, **op}
         else:
             self._buffer.append(op)
         return self._batch_depth == 0 and (
