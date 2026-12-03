@@ -27,12 +27,12 @@
    and is believed — which relay can sign for a build is a property of the
    BUILD, so the app mints its grant at the relay serving the app it is and
    posts `{grant, relay_url}` to `/v1/devices`. `VIS_PUSH_RELAY_URL`, or
-   `~/.vis/relay.edn` `{:url \"https://push.example.com\"}`, replaces the default
+   `~/.vis/relay.json` `{\"url\":\"https://push.example.com\"}`, replaces the default
    on one machine; the direct `gateway.push` / `gateway.fcm` credentials still
    work exactly as before."
   (:require [babashka.http-client :as http]
             [com.blockether.vis.internal.paths :as paths]
-            [clojure.edn :as edn]
+            [com.blockether.vis.internal.state-file :as state-file]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.wire :as wire]
@@ -44,10 +44,10 @@
 (defn- vis-home ^File [] (io/file (or (System/getProperty "vis.push.home") (paths/vis-home))))
 
 (defn- side-config
-  "Optional `~/.vis/relay.edn` — `{:url \"https://push.example.com\"}`."
+  "Optional `~/.vis/relay.json` — `{\"url\":\"https://push.example.com\"}`."
   []
-  (let [f (io/file (vis-home) "relay.edn")]
-    (when (.isFile f) (try (edn/read-string (slurp f)) (catch Throwable _ nil)))))
+  (let [f (io/file (vis-home) "relay.json")]
+    (try (some-> (state-file/read-json f) wire/->engine) (catch Exception _ nil))))
 
 (defn- loopback?
   "True when a URL cannot leave this machine, which is the one place cleartext
@@ -93,7 +93,7 @@
 (defn config
   "The relay this gateway names for every device that named none.
 
-   Configured by default; `VIS_PUSH_RELAY_URL` or `~/.vis/relay.edn` replaces
+   Configured by default; `VIS_PUSH_RELAY_URL` or `~/.vis/relay.json` replaces
    `DEFAULT-URL` on this machine, and an empty value turns relaying off. Never
    throws."
   []

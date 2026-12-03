@@ -1,5 +1,7 @@
 (ns com.blockether.vis.internal.provider.vendor.openrouter-test
-  (:require [clojure.edn]
+  (:require [charred.api :as json]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.extension.registry :as registry]
             [com.blockether.vis.internal.provider.limits :as provider-limits]
@@ -90,7 +92,7 @@
 
         (reset! @#'openrouter/catalog-cache nil)
         (binding [openrouter/*catalog-file* (java.io.File. (System/getProperty "java.io.tmpdir")
-                                                           (str (random-uuid) ".edn"))]
+                                                           (str (random-uuid) ".json"))]
           (with-redefs-fn {#'openrouter/fetch-catalog! (fn []
                                                          (swap! fetches inc)
                                                          @answer)}
@@ -114,12 +116,12 @@
   ;; on this fetch in its first router build, even for a fresh copy.
   (it "reads the catalog that an earlier process saved, without a fetch"
       (let [file
-            (java.io.File/createTempFile "openrouter-models" ".edn")
+            (java.io.File/createTempFile "openrouter-models" ".json")
 
             fetches
             (atom 0)]
 
-        (try (spit file (pr-str {"a/m" {:context 64000}}))
+        (try (spit file (wire/json-str {"a/m" {:context 64000}}))
              (reset! @#'openrouter/catalog-cache nil)
              (binding [openrouter/*catalog-file* file]
                (with-redefs-fn {#'openrouter/fetch-catalog! (fn []
@@ -133,15 +135,15 @@
   (it
     "serves an old catalog at once and saves the one that it fetches in the background"
     (let [file
-          (java.io.File/createTempFile "openrouter-models" ".edn")
+          (java.io.File/createTempFile "openrouter-models" ".json")
 
           fetched
           (promise)
 
           fresh
-          {"a/m" {:context 128000} "b/m" {:context 1} "c/m" {:context 2}}]
+          {"a/m" {:context 128000} "b/m" {:context 1 :tool-call? false :reasoning? true} "c/m" {:context 2}}]
 
-      (try (spit file (pr-str {"a/m" {:context 64000}}))
+      (try (spit file (wire/json-str {"a/m" {:context 64000}}))
            (reset! @#'openrouter/catalog-cache nil)
            (binding [openrouter/*catalog-file*
                      file
@@ -163,6 +165,9 @@
                        (Thread/sleep 10)
                        (recur (inc n))))
                    (expect (= fresh (#'openrouter/cached-catalog! (inc later))))
-                   (expect (= fresh (clojure.edn/read-string (slurp file)))
-                           "the next process reads the new catalog")))))
+                   (expect (= (wire/->wire fresh) (json/read-json (slurp file)))
+                           "the next process reads the new catalog")
+                   (expect (document/valid-json? "state" "openrouter_catalog" (json/read-json (slurp file))))
+                   (reset! @#'openrouter/catalog-cache nil)
+                   (expect (= fresh (#'openrouter/cached-catalog! (.lastModified file))))))))
            (finally (reset! @#'openrouter/catalog-cache nil) (.delete file))))))

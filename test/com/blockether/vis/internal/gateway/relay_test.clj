@@ -4,7 +4,7 @@
 
    Every test runs against a real HTTP server standing in for
    `apps/vis-companion-relay`, and against a throwaway push home, so neither
-   the real `~/.vis/devices.edn` nor a provider is ever touched."
+   the real `~/.vis/devices.json` nor a provider is ever touched."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.test-temp :as test-temp]
             [clojure.string :as str]
@@ -89,13 +89,13 @@
      :requests requests
      :stop! #(.stop server 0)}))
 
-(defn- configure-relay! [home url] (spit (io/file home "relay.edn") (pr-str {:url url})))
+(defn- configure-relay! [home url] (spit (io/file home "relay.json") (wire/json-str {:url url})))
 
 (def ^:private ALERT
   {:title "Fix the gateway" :body "Done." :data {:session_id "s-1"} :collapse-id "s-1"})
 
 (defdescribe relay-config-test
-             (it "no relay.edn and no env is the PUBLISHER's relay, never an error"
+             (it "no relay.json and no env is the PUBLISHER's relay, never an error"
                  #_{:clj-kondo/ignore [:unresolved-symbol]}
                  (with-push-home [_home]
                                  (let [cfg (relay/config)]
@@ -103,7 +103,7 @@
                                    (expect (= relay/DEFAULT-URL (:url cfg)))
                                    (expect (= "default" (:source cfg)))
                                    (expect (true? (relay/configured?))))))
-             (it "~/.vis/relay.edn configures it, and a trailing slash is not a second path"
+             (it "~/.vis/relay.json configures it, and a trailing slash is not a second path"
                  #_{:clj-kondo/ignore [:unresolved-symbol]}
                  (with-push-home [home]
                                  (configure-relay! home "https://push.example.com/")

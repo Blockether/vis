@@ -17,15 +17,15 @@
   (:require [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.paths :as paths]
             [babashka.http-client :as http]
-            [clojure.edn :as edn]
+            [com.blockether.vis.internal.state-file :as state-file]
+            [com.blockether.vis.contract.wire :as wire]
             [clojure.java.io :as io]
             [charred.api :as json]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.provider.key-store :as key-store]
             [taoensso.telemere :as tel])
-  (:import (java.io File)
-           (java.nio.file CopyOption Files StandardCopyOption)))
+  (:import (java.io File)))
 
 ;; Constants
 
@@ -211,7 +211,7 @@
 
 (defn- catalog-file
   ^File []
-  (or *catalog-file* (io/file (paths/vis-home) "cache" "openrouter" "models.edn")))
+  (or *catalog-file* (io/file (paths/vis-home) "cache" "openrouter" "models.json")))
 
 (defn- saved-catalog
   "The cache entry of the catalog that an earlier fetch saved, or nil. Never throws."
@@ -219,9 +219,16 @@
   (try
     (let [f (catalog-file)]
       (when (.isFile f)
-        (let [catalog (edn/read-string (slurp f))]
+        (let [catalog (state-file/read-json f)]
           (when (and (map? catalog) (seq catalog))
-            {:at (.lastModified f) :catalog (delay catalog)}))))
+            {:at (.lastModified f)
+             :catalog (delay (update-vals catalog
+                                          (fn [entry]
+                                            (cond-> (dissoc (wire/->engine entry) :is-tool-call :is-reasoning)
+                                              (contains? entry "is_tool_call")
+                                              (assoc :tool-call? (get entry "is_tool_call"))
+                                              (contains? entry "is_reasoning")
+                                              (assoc :reasoning? (get entry "is_reasoning"))))))}))))
     (catch Throwable e
       (tel/log!
         {:level :warn :id ::saved-catalog-unreadable :data {:path (str (catalog-file))} :error e})
@@ -231,22 +238,7 @@
   "Write a non-empty `catalog` through a temp file in the same directory. Never throws."
   [catalog]
   (when (seq catalog)
-    (try (let [f
-               (catalog-file)
-
-               dir
-               (doto (.getParentFile f) .mkdirs)
-
-               tmp
-               (File/createTempFile "models-" ".tmp" dir)]
-
-           (try (spit tmp (util/content-str catalog))
-                (Files/move (.toPath tmp)
-                            (.toPath f)
-                            (into-array CopyOption
-                                        [StandardCopyOption/ATOMIC_MOVE
-                                         StandardCopyOption/REPLACE_EXISTING]))
-                (finally (Files/deleteIfExists (.toPath tmp)))))
+    (try (state-file/write! (catalog-file) catalog)
          (catch Throwable e
            (tel/log!
              {:level :warn :id ::catalog-not-saved :data {:path (str (catalog-file))} :error e})

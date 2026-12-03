@@ -11,13 +11,13 @@
    Imported clips deliberately do NOT live under the models directory. An asset
    is something Vis can fetch again; a recording is the user's own, and clearing
    a model cache must never take somebody's voice with it."
-  (:require [clojure.edn :as edn]
+  (:require [com.blockether.vis.internal.state-file :as state-file]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.speech.assets :as assets]
-            [com.blockether.vis.internal.speech.transcode :as transcode]
-            [com.blockether.vis.internal.util :as util])
+            [com.blockether.vis.internal.speech.transcode :as transcode])
   (:import (java.io File)
            (java.nio ByteBuffer ByteOrder)
            (java.nio.charset StandardCharsets)
@@ -214,7 +214,7 @@
 
 (defn- clip-file ^File [id] (io/file (voices-dir) (str (name id) ".wav")))
 
-(defn- meta-file ^File [id] (io/file (voices-dir) (str (name id) ".edn")))
+(defn- meta-file ^File [id] (io/file (voices-dir) (str (name id) ".json")))
 
 (defn- read-meta
   "What was recorded about a clip when it was imported. A clip whose sidecar is
@@ -225,7 +225,7 @@
         (meta-file id)
 
         stored
-        (when (.isFile f) (try (edn/read-string (slurp f)) (catch Throwable _ nil)))]
+        (try (some-> (state-file/read-json f) wire/->engine) (catch Exception _ nil))]
 
     (merge {:id id :label id} (when (map? stored) stored))))
 
@@ -337,7 +337,7 @@
                     (.toPath (clip-file id))
                     ^"[Ljava.nio.file.CopyOption;"
                     (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
-        (spit (meta-file id) (util/content-str voice))
+        (state-file/write! (meta-file id) voice)
         (assoc voice
           :clip (str (clip-file id))
           :is-imported true)))))
@@ -363,7 +363,7 @@
                       (update :label #(or (not-empty %) id))
                       (assoc :updated-at (str (java.time.Instant/now))))]
 
-      (spit (meta-file id) (util/content-str updated))
+      (state-file/write! (meta-file id) updated)
       (assoc updated
         :clip (str (clip-file id))
         :is-imported true))))
@@ -381,4 +381,4 @@
         (some-> id
                 clip-file)]
 
-    (boolean (when (and clip (.isFile ^File clip)) (.delete (meta-file id)) (.delete ^File clip)))))
+    (boolean (when (and clip (.isFile ^File clip)) (state-file/delete! (meta-file id)) (.delete ^File clip)))))

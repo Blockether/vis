@@ -6,7 +6,7 @@
    gateway already running for my DB — attach; else spawn one, DETACHED (nobody's
    child), then hand back where to connect.\"
 
-   Registry: one EDN file per DB at `~/.vis/gateway/registry/<sha256(db)>.edn`
+   Registry: one JSON file per DB at `~/.vis/gateway/registry/<sha256(db)>.json`
    holding `{:pid :port :host :secret :db :created-at}`. Freshness = the recorded
    `:pid` is still alive AND a caller-supplied `probe` confirms the port+secret
    are really OUR daemon (guards OS pid reuse — see D4/Q3 in TODO-gateway-daemon).
@@ -20,9 +20,10 @@
 
    Effects (`spawn`, `probe`, pid-liveness) are injectable so the orchestration
    in [[discover-or-start!]] is unit-testable without a real process."
-  (:require [clojure.edn :as edn]
+  (:require [com.blockether.vis.internal.state-file :as state-file]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util])
   (:import (java.io RandomAccessFile)
@@ -30,7 +31,7 @@
            (java.lang.management ManagementFactory)
            (java.net InetSocketAddress Socket)
            (java.nio.channels FileChannel FileLock OverlappingFileLockException)
-           (java.nio.file AtomicMoveNotSupportedException Files StandardCopyOption)
+           (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
 ;; Paths + registry key
@@ -77,9 +78,9 @@
   (util/sha256-hex (canonical-db db)))
 
 (defn registry-file
-  "The registry EDN file for DB target `db`."
+  "The registry JSON file for DB target `db`."
   ^java.io.File [db]
-  (io/file (registry-dir) (str (registry-key db) ".edn")))
+  (io/file (registry-dir) (str (registry-key db) ".json")))
 
 ;; pid liveness
 
@@ -140,42 +141,26 @@
 
 (defn- read-registry-file
   [^java.io.File f]
-  (when (.exists f)
-    (try (let [m (edn/read-string (slurp f))]
-           (when (map? m) m))
-         (catch Throwable _ nil))))
+  (try (let [m (state-file/read-json f)]
+         (when (map? m) (wire/->engine m)))
+       (catch Exception _ nil)))
 
 (defn- delete-registry-file!
   [^java.io.File f]
-  (try (boolean (and (.exists f) (.delete f))) (catch Throwable _ false)))
+  (try (state-file/delete! f) (catch Exception _ false)))
 
 (defn read-registry
   "Read the registry entry for `db`, or nil when absent/unreadable/garbage."
   [db]
   (read-registry-file (registry-file db)))
 
-(defn- write-edn-file!
-  "Replace `file` with a complete EDN value."
-  [^java.io.File file value]
-  (let [tmp (java.io.File/createTempFile (.getName file) ".tmp" (registry-dir))]
-    (try (spit tmp (util/content-str value))
-         (try (Files/move (.toPath tmp)
-                          (.toPath file)
-                          (into-array StandardCopyOption
-                                      [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
-              (catch AtomicMoveNotSupportedException _
-                (Files/move (.toPath tmp)
-                            (.toPath file)
-                            (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))))
-         (finally (when (.exists tmp) (.delete tmp))))))
-
 (defn- boot-file
   ^java.io.File [db]
-  (io/file (registry-dir) (str (registry-key db) ".boot.edn")))
+  (io/file (registry-dir) (str (registry-key db) ".boot.json")))
 
 (defn write-registry!
   "Atomically write `entry` (a map, `:db`/`:created-at` filled in if absent) as
-   the registry for `db`. Registry readers therefore never observe a partial EDN
+   the registry for `db`. Registry readers therefore never observe a partial JSON
    file and mistake a live daemon for a missing one. Returns the written entry."
   [db entry]
   (let [f
@@ -187,7 +172,7 @@
     (with-registry-mutation-lock
       db
       (fn []
-        (write-edn-file! f entry)
+        (state-file/write! f entry true)
         (let [boot (boot-file db)]
           (when-let [pid (:pid (read-registry-file boot))]
             (when (= pid (:pid entry)) (delete-registry-file! boot))))))
@@ -578,7 +563,7 @@
     (with-registry-mutation-lock
       db
       #(when (not= pid (:pid (read-registry db)))
-         (write-edn-file! (boot-file db) boot)))))
+         (state-file/write! (boot-file db) boot)))))
 
 (defn- boot-owner
   "The live detached child recorded by a spawner, even after its wait expires."

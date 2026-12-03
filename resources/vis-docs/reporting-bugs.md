@@ -36,7 +36,7 @@ unauthenticated gateway access. Email <security@blockether.com> with the affecte
 ## What to leave out
 
 - API keys and tokens.
-- Configuration that holds credentials, such as `state.yml`, `gateway.token`, and `devices.edn`.
+- Configuration that holds credentials, such as `state.yml`, `gateway.token`, `devices.json`, and `devices.edn`.
 - Session databases such as `vis.mdb`, and the raw event journals in `~/.vis/gateway/events/`.
 - Private source code, diffs, and API details. Use a minimal public example.
 - Employer names, client names, product names, internal hostnames, and private URLs.

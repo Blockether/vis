@@ -112,7 +112,7 @@
      :url (str "http://127.0.0.1:" (.getPort (.getAddress server)) "/callback")}))
 
 (defn- start-gateway!
-  "Start the gateway image in `dir`. Its relay comes from `~/.vis/relay.edn` only."
+  "Start the gateway image in `dir`. Its relay comes from `~/.vis/relay.json` only."
   ^Process [^File dir port]
   (let [pb
         (doto (ProcessBuilder. ^"[Ljava.lang.String;"
@@ -169,7 +169,7 @@
     (try (#'binary/overlay! dir provider-port)
          (spit (io/file dir ".vis" "config.yml") "toggles:\n  automations: true\n" :append true)
          ;; An empty URL turns off the Push relay, so no case reaches the deployed relay.
-         (spit (io/file dir ".vis" "relay.edn") (pr-str {:url ""}))
+         (spit (io/file dir ".vis" "relay.json") (wire/json-str {:url ""}))
          (reset! process (start-gateway! dir port))
          ;; Pin routing to the owned listener: discovery must never reach a user's daemon.
          (with-redefs-fn {#'gateway-client/ensure-gateway!

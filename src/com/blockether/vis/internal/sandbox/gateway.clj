@@ -22,7 +22,7 @@
 
    Lazy: the proxy listener and the CA keygen happen only on first `ensure-proxy!` /
    `ensure-ca!` — a gateway that never jails a shell child opens neither."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
             [clojure.java.io :as io]
             [com.blockether.vis.internal.sandbox.egress-proxy :as egress]
             [com.blockether.vis.internal.sandbox.jail-native :as jail-native]
@@ -77,7 +77,7 @@
 ;; own port is reserved automatically at resolve time. Set by the gateway server at startup.
 (defonce ^:private extra-reserved-ports (atom #{}))
 
-;; The reserved ports of each Vis process of this user (#473): one EDN file for each
+;; The reserved ports of each Vis process of this user (#473): one JSON file for each
 ;; process, named by its jail owner. The folder does not follow VIS_HOME, so gateways with
 ;; different homes see each other, and no jail write root holds it. The proxy reads it for
 ;; each request, so a child cannot reach a gateway that starts after the child.
@@ -99,13 +99,17 @@
   "Write the reserved ports of this process for the other Vis processes. The file is
    replaced whole, so a reader never sees a part of it. Hold `live-ports-lock`."
   [ports]
-  (let [dir (live-ports-dir)
-        file (io/file dir (process-jail/claim-owner!))]
+  (let [dir
+        (live-ports-dir)
+
+        file
+        (io/file dir (process-jail/claim-owner!))]
+
     (if (empty? ports)
       (.delete file)
       (do (.mkdirs dir)
           (let [tmp (File/createTempFile ".ports" ".tmp" dir)]
-            (try (spit tmp (pr-str (vec (sort ports))))
+            (try (spit tmp (json/write-json-str (vec (sort ports))) :encoding "UTF-8")
                  (Files/move (.toPath tmp)
                              (.toPath file)
                              (into-array CopyOption
@@ -132,15 +136,24 @@
                           (if (= :ended (process-jail/owner-state (.getName file)))
                             (do (.delete file) false)
                             true)))
-                (mapcat (fn [^File file]
-                          (try (edn/read-string (slurp file))
-                               (catch Exception e
-                                 (tel/log! {:level :warn
-                                            :id ::live-ports-unreadable
-                                            :error e
-                                            :data {:file (.getName file)}}
-                                           "Vis could not read the ports of another Vis process")
-                                 nil))))
+                (mapcat
+                  (fn [^File file]
+                    (try
+                      (let [text (slurp file :encoding "UTF-8")]
+                        ;; Only the owner writes this file. Refuse loopback if an
+                        ;; older process has not stopped or the record is invalid.
+                        (when-not (re-matches #"\s*\[\s*(?:[0-9]+\s*(?:,\s*[0-9]+\s*)*)?\]\s*" text)
+                          (throw (ex-info "Invalid port record. Restart older Vis processes." {})))
+                        (json/read-json text))
+                      (catch Exception e
+                        (tel/log! {:level :warn
+                                   :id ::live-ports-unreadable
+                                   :error e
+                                   :data {:file (.getName file)}}
+                                  "Vis could not read the ports of another Vis process")
+                        (when (.exists file)
+                          (throw (ex-info "A live gateway port record is unreadable."
+                                          {:type ::live-ports-unreadable})))))))
                 (filter integer?))
           (.listFiles (live-ports-dir)))))
 
@@ -161,6 +174,14 @@
    proxy listener, and a child never reaches another gateway (#473)."
   []
   (into (locking live-ports-lock (own-reserved-ports)) (other-process-ports)))
+
+(defn- observed-loopback-ports
+  "Leave external egress unchanged if a live port record is unreadable."
+  []
+  (try (reserved-loopback-ports)
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (= ::live-ports-unreadable (:type (ex-data e))) (throw e))
+         (locking live-ports-lock (own-reserved-ports)))))
 
 (defn register-session!
   "Register `policy-fn` (0-arg → the session's compiled policy value or nil) under
@@ -198,7 +219,8 @@
   [token]
   (if-let [pf (and token (:policy-fn (get @registry token)))]
     (try (let [p (pf)
-               policy (assoc (if (map? p) p {}) :reserved-loopback-ports (reserved-loopback-ports))]
+               policy (assoc (if (map? p) p {}) :reserved-loopback-ports (observed-loopback-ports))]
+
            ;; Recheck at address validation, not only when the request reads its policy.
            (vary-meta policy assoc ::egress/reserved-loopback-ports-fn reserved-loopback-ports))
          (catch Throwable _ {:deny-all? true :reason "vis-agent: session policy error"}))
@@ -247,19 +269,16 @@
       (locking proxy-lock
         (or (:port @proxy-state)
             (let [server (egress/bind-loopback!)]
-              (try
-                (locking live-ports-lock
-                  (publish-ports! (conj (own-reserved-ports) (.getLocalPort server)))
-                  (let [srv (egress/start! {:server server
-                                            :policy-fn resolve-policy
-                                            :on-log log-egress-decision!
-                                            :mitm (fn []
-                                                    @ca-state)})]
-                    (reset! proxy-state srv)
-                    (:port srv)))
-                (catch Throwable e
-                  (.close server)
-                  (throw e))))))))
+              (try (locking live-ports-lock
+                     (publish-ports! (conj (own-reserved-ports) (.getLocalPort server)))
+                     (let [srv (egress/start! {:server server
+                                               :policy-fn resolve-policy
+                                               :on-log log-egress-decision!
+                                               :mitm (fn []
+                                                       @ca-state)})]
+                       (reset! proxy-state srv)
+                       (:port srv)))
+                   (catch Throwable e (.close server) (throw e))))))))
 
 ;; A door attributes a request by its port, and loopback has no authentication by default.
 ;; So both must know who connects: a jailed child of another Vis process must reach neither
@@ -387,7 +406,9 @@
   (when (egress/loopback-direct? network-policy)
     (ensure-proxy!)
     (ensure-front-doors!)
-    {:loopback-direct? true :loopback-deny-ports (vec (sort (reserved-loopback-ports)))}))
+    (try {:loopback-direct? true :loopback-deny-ports (vec (sort (reserved-loopback-ports)))}
+         (catch clojure.lang.ExceptionInfo e
+           (when-not (= ::live-ports-unreadable (:type (ex-data e))) (throw e))))))
 
 (defn proxy-port
   "The running shared proxy's port, or nil if it was never started."

@@ -3,7 +3,7 @@
    provider token, and the turn-finished trigger.
 
    Every test redirects the push home (`vis.push.home`) at a temp dir, so the
-   real `~/.vis/devices.edn` is never read or written."
+   real `~/.vis/devices.json` is never read or written."
   (:require [clojure.java.io :as io]
             [com.blockether.vis.test-temp :as test-temp]
             [clojure.java.shell :as sh]
@@ -77,11 +77,11 @@
                                    (expect (false? (push/configured?)))
                                    (expect (str/starts-with? (str (push/devices-file))
                                                              (.getAbsolutePath home))))))
-             (it "an AuthKey_<kid>.p8 plus apns.edn is a complete configuration"
+             (it "an AuthKey_<kid>.p8 plus apns.json is a complete configuration"
                  (with-push-home [home]
                                  (write-key! home "ABC123DEFG")
-                                 (spit (io/file home "apns" "apns.edn")
-                                       (pr-str {:team-id "TEAMID1234"
+                                 (spit (io/file home "apns" "apns.json")
+                                       (wire/json-str {:team-id "TEAMID1234"
                                                 :topic "com.example.testapp"
                                                 :environment "sandbox"}))
                                  (let [cfg (push/config)]
@@ -102,8 +102,8 @@
             (write-key! home "KID1234567")
 
             _
-            (spit (io/file home "apns" "apns.edn")
-                  (pr-str {:team-id "TEAM123456" :topic "com.example.app"}))
+            (spit (io/file home "apns" "apns.json")
+                  (wire/json-str {:team-id "TEAM123456" :topic "com.example.app"}))
 
             sign
             (ns-resolve 'com.blockether.vis.internal.gateway.push 'sign-jwt)

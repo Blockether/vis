@@ -18,7 +18,7 @@
    execute bits that no jar or zip round-trips."
   (:require [babashka.http-client :as http]
             [charred.api :as json]
-            [clojure.edn :as edn]
+            [com.blockether.vis.internal.state-file :as state-file]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis-python-runtime :as runtime]
@@ -474,21 +474,23 @@
 (defn- read-state
   "Read an optional state file. An unreadable or incomplete entry is a miss."
   [^File file]
-  (when (and file (.isFile file))
-    (try (edn/read-string (slurp file)) (catch Exception _ nil))))
+  (when file
+    (try (state-file/read-json file) (catch Exception _ nil))))
 
 (defn- write-state!
   "Publish optional state atomically. Read-only state does not prevent preparation."
   [^File file value]
   (when file
-    (try (paths/spit-private! file (pr-str value) :fsync? false)
+    (try (state-file/write! file value true)
          (catch java.io.IOException _ nil))))
 
 (defn- python-state-file
-  "A file in the runtime state, separated by use and by canonical path."
+  "A file in the runtime state, separated by use and by canonical path. Keep the
+   empty workspace lock at its old path so all processes take the same lock."
   ^File [kind ^String path]
   (when-let [store (interpreter-store)]
-    (io/file (.getParentFile store) kind (str (util/sha256-hex path) ".edn"))))
+    (io/file (.getParentFile store) kind
+             (str (util/sha256-hex path) (if (= "workspace-locks" kind) ".edn" ".json")))))
 
 (defn- executable-input
   "The path and file metadata of an executable. Include Unix change time, so an
@@ -1150,7 +1152,7 @@
 
 (def ^:private prepared-stamp
   "The file in a project's own automatic environment that records its last verified preparation."
-  ".vis-prepared.edn")
+  ".vis-prepared.json")
 
 (defn- path-sources
   "Local path sources that `lock` installs, the project included, with their build metadata.
@@ -1255,7 +1257,7 @@
   ^File [^File project]
   (let [stamp (io/file project (automatic-environment) prepared-stamp)]
     (when (.isFile stamp)
-      (try (let [{:keys [inputs packages selection]} (edn/read-string (slurp stamp))
+      (try (let [{:strs [inputs packages selection]} (state-file/read-json stamp)
                  packages (io/file (str packages))]
 
              (when (and (string? inputs)
@@ -1290,14 +1292,16 @@
                                                (make-array java.nio.file.attribute.FileAttribute
                                                            0))]
              (try (spit (.toFile staging)
-                        (pr-str {:inputs inputs :packages (.getCanonicalPath packages)
+                        (json/write-json-str {:inputs inputs :packages (.getCanonicalPath packages)
                                  :selection selection}))
                   (Files/move staging
                               (.toPath (io/file environment prepared-stamp))
                               (into-array CopyOption
                                           [StandardCopyOption/REPLACE_EXISTING
                                            StandardCopyOption/ATOMIC_MOVE]))
-                  (finally (Files/deleteIfExists staging))))
+                  (finally (Files/deleteIfExists staging)))
+             ;; This stamp is a cache. A new stamp replaces it without an EDN read.
+             (Files/deleteIfExists (.toPath (io/file environment ".vis-prepared.edn"))))
            (catch java.io.IOException _ nil))))
   packages)
 

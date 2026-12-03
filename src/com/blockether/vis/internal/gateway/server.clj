@@ -72,6 +72,7 @@
     [com.blockether.vis.internal.gateway.stdio :as stdio]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.paths :as paths]
+    [com.blockether.vis.internal.state-migration :as state-migration]
             [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
@@ -2487,6 +2488,7 @@
   ([{:keys [port host token-file require-token? db managed? advertise]}]
    (when @instance/server-state
      (throw (ex-info "gateway already running" {:type :gateway/already-running})))
+   (state-migration/migrate!)
    ;; A stop drains this process. A new start in the same process must run turns.
    (runtime-activation/activate-boot-catalog!)
    (state/end-drain!)

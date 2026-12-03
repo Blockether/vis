@@ -77,6 +77,7 @@
     [com.blockether.vis.internal.extension.manifest :as manifest]
     [com.blockether.vis.internal.persistance.core :as persistance]
     [com.blockether.vis.internal.paths :as paths]
+    [com.blockether.vis.internal.state-migration :as state-migration]
     [com.blockether.vis.internal.python.project :as pyproj]
     [com.blockether.vis.internal.extension.registry :as registry]
     [com.blockether.vis.internal.system-trust :as system-trust]
@@ -3771,6 +3772,7 @@
          (commandline/stderr! (str (ex-message e)
                                    " Vis does not start until it names a private directory."))
          (System/exit 1)))
+  (state-migration/migrate!)
   ;; uv owns every following token, including help, version and child-program flags.
   (when (= ["python" "uv"] (take 2 raw-args))
     (System/exit (python-runtime/uv-command! (drop 2 raw-args))))

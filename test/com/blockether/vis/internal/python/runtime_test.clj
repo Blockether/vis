@@ -734,7 +734,7 @@
                  (.setLastModified site (- (.lastModified site) 60000))
                  (expect (= ["sync"] (prepare!)) "a changed environment asks uv again")
                  (.delete
-                   (io/file project (#'python-runtime/automatic-environment) ".vis-prepared.edn"))
+                   (io/file project (#'python-runtime/automatic-environment) ".vis-prepared.json"))
                  (expect (= []
                             (do (#'python-runtime/stamp-synced-project!
                                  ["sync" (str "--project=" (.getPath project))])
@@ -779,7 +779,7 @@
                (fn []
                  (expect (= (.getCanonicalFile site) (python-runtime/ensure-project! project)))
                  (expect (= ["sync"] @calls) "only the offline check runs")
-                 (expect (not (.exists (io/file environment ".vis-prepared.edn"))))))
+                 (expect (not (.exists (io/file environment ".vis-prepared.json"))))))
              (finally (.setWritable environment true false)
                       (#'python-runtime/delete-tree! project)))))
   ;; #498: preparation compiled every site package under the load lock for 30 s. Only an
@@ -828,7 +828,7 @@
                  (python-runtime/ensure-project! project)
                  (expect (.isFile (io/file project
                                            (#'python-runtime/automatic-environment)
-                                           ".vis-prepared.edn")))
+                                           ".vis-prepared.json")))
                  (expect (not-any? #(str/ends-with? (.getName ^java.io.File %) ".pyc")
                                    (file-seq prefix)))
                  (#'python-runtime/compile-bytecode! project (.getCanonicalFile site))

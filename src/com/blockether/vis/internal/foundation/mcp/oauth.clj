@@ -13,7 +13,7 @@
         `provider.flow`, the SAME lifecycle used by model-provider authentication.
         The initiating client opens the browser and returns directly to its gateway;
      6. exchange code → access + refresh tokens; persist to
-        `~/.vis/mcp-tokens/<server>.edn`;
+        `~/.vis/mcp-tokens/<server>.json`;
      7. on later expiry / 401, refresh the token single-flight through
         `com.blockether.vis.internal.provider.oauth/make-file-refresher`.
 
@@ -23,9 +23,11 @@
    it throws `:mcp/oauth-required`, which callers turn into `sign in`."
   (:require [babashka.http-client :as http]
             [charred.api :as json]
+            [com.blockether.vis.contract.wire :as wire]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.foundation.mcp.http :as mcp-http]
+            [com.blockether.vis.internal.state-file :as state-file]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.provider.flow :as auth-flow]
             [com.blockether.vis.internal.provider.oauth :as oauth]
@@ -263,23 +265,24 @@
                          :upstream-status status
                          :upstream-url registration-url))))))
 
-;; Token store — one EDN file per server under ~/.vis/mcp-tokens/
+;; Token store — one JSON file per server under ~/.vis/mcp-tokens/
 
 (defn- token-file
   ^java.io.File [server-name]
-  (io/file (paths/vis-home) "mcp-tokens" (str server-name ".edn")))
+  (io/file (paths/vis-home) "mcp-tokens" (str server-name ".json")))
 
 (defn- read-tokens
   [server-name]
-  (let [f (token-file server-name)]
-    (when (.exists f)
-      (try (with-open [r (io/reader f)]
-             (read (java.io.PushbackReader. r)))
-           (catch Throwable _ nil)))))
+  (try (when-let [value (state-file/read-json (token-file server-name))]
+         (let [tokens (wire/->engine value)]
+           (if-let [jwk (get-in value ["dpop" "jwk"])]
+             (assoc-in tokens [:dpop :jwk] jwk)
+             tokens)))
+       (catch Exception _ nil)))
 
 (defn- write-tokens!
   [server-name m]
-  (paths/spit-private! (token-file server-name) (util/content-str m))
+  (state-file/write! (token-file server-name) m true)
   m)
 
 ;; Client secret store — one file per server next to the tokens, so sign-out keeps it
@@ -291,7 +294,7 @@
   (when-not (re-matches #"[a-z0-9]+(?:-[a-z0-9]+)*" (str server-name))
     (throw (ex-info (str "MCP server name is not canonical: " (pr-str server-name))
                     {:type :mcp/invalid-name :server server-name})))
-  (io/file (paths/vis-home) "mcp-tokens" (str server-name ".client-secret.edn")))
+  (io/file (paths/vis-home) "mcp-tokens" (str server-name ".client-secret.json")))
 
 (defn save-client-secret!
   "Keep `secret`, the client secret of the pre-registered client of `server-name`,
@@ -300,22 +303,18 @@
   (when-not (util/non-blank-string? secret)
     (throw (ex-info "The MCP client secret is empty"
                     {:type :mcp/invalid-secret :server server-name})))
-  (paths/spit-private! (secret-file server-name) (util/content-str {:client-secret secret}))
+  (state-file/write! (secret-file server-name) {:client-secret secret} true)
   nil)
 
 (defn delete-client-secret!
   "Delete the kept client secret of `server-name`. True when a secret was there."
   [server-name]
-  (let [f (secret-file server-name)]
-    (boolean (and (.exists f) (.delete f)))))
+  (state-file/delete! (secret-file server-name)))
 
 (defn- stored-client-secret
   [server-name]
-  (let [f (secret-file server-name)]
-    (when (.exists f)
-      (try (with-open [r (io/reader f)]
-             (:client-secret (read (java.io.PushbackReader. r))))
-           (catch Throwable _ nil)))))
+  (try (get (state-file/read-json (secret-file server-name)) "client_secret")
+       (catch Exception _ nil)))
 
 (defn- client-secret-of
   "The secret of the configured client of `auth-hint`: `auth.client_secret`, else
@@ -1002,8 +1001,7 @@
   "Drop persisted tokens for `server-name` after sign-out or a revoked refresh grant."
   [server-name]
   (auth-flow/cancel-owner! [:mcp server-name])
-  (let [f (token-file server-name)]
-    (when (.exists f) (.delete f))))
+  (state-file/delete! (token-file server-name)))
 
 (defn make-bearer-fn
   "Build a 0/1-arg fn returning the current Bearer token string for `server-name`.
@@ -1054,7 +1052,8 @@
                             (forget! server-name))
             :->token #(select-keys % [:token])
             :no-token! #(throw (required nil))
-            :lock-path (str (token-file server-name) ".lock")})
+            ;; Keep the old empty lock file so all processes take the same lock.
+            :lock-path (str/replace (str (token-file server-name)) #"\.json$" ".edn.lock")})
 
          bearer
          (fn [rejected]

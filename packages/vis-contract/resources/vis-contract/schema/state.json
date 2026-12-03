@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/state.json",
+  "title": "Vis state files",
+  "$defs": {
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "platform",
+          "environment",
+          "registered_at",
+          "last_seen"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "client": {
+            "type": "string"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "relay_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bundle_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registered_at": {
+            "type": "integer"
+          },
+          "last_seen": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "apns": {
+      "type": "object",
+      "properties": {
+        "team_id": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "key_path": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "relay": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gateway_registry": {
+      "type": "object",
+      "required": [
+        "pid",
+        "port",
+        "db",
+        "created_at"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "db": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gateway_boot": {
+      "type": "object",
+      "required": [
+        "pid",
+        "started_at"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "live_ports": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "uniqueItems": true
+    },
+    "mcp_tokens": {
+      "type": "object",
+      "required": [
+        "token"
+      ],
+      "properties": {
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refresh_token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_auth_method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authorization_server": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server_origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requested_scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expires_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "saved_at_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "dpop": {
+          "type": "object",
+          "required": [
+            "private_key",
+            "jwk"
+          ],
+          "properties": {
+            "private_key": {
+              "type": "string"
+            },
+            "jwk": {
+              "type": "object",
+              "required": [
+                "kty",
+                "crv",
+                "x",
+                "y"
+              ],
+              "properties": {
+                "kty": {
+                  "type": "string"
+                },
+                "crv": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "string"
+                },
+                "y": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "mcp_client_secret": {
+      "type": "object",
+      "required": [
+        "client_secret"
+      ],
+      "properties": {
+        "client_secret": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "voice": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "clip_text": {
+          "type": "string"
+        },
+        "imported_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "sample_rate": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "openrouter_catalog": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "integer"
+          },
+          "output_limit": {
+            "type": "integer"
+          },
+          "is_tool_call": {
+            "type": "boolean"
+          },
+          "is_reasoning": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "python_prepared": {
+      "type": "object",
+      "required": [
+        "inputs",
+        "packages",
+        "selection"
+      ],
+      "properties": {
+        "inputs": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "packages": {
+          "type": "string"
+        },
+        "selection": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "python_build_identity": {
+      "type": "array",
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "array",
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "items": false
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 5,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  ],
+                  "items": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          ],
+          "items": false
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      ],
+      "items": false
+    },
+    "python_shared_decision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

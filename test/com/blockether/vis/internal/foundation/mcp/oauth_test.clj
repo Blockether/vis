@@ -3,10 +3,16 @@
             [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.foundation.mcp.oauth :as oauth]
             [com.blockether.vis.internal.paths :as paths]
             [lazytest.core :refer [defdescribe expect it]]
             [taoensso.telemere :as tel]))
+
+(defn- delete-test-token!
+  [^java.io.File file]
+  (.delete file)
+  (.delete (io/file (str/replace (str file) #"\.json$" ".edn.lock"))))
 
 (defdescribe
   rejected-refresh-grant-test
@@ -15,11 +21,11 @@
       (doseq [[status error authorized?] [[400 "invalid_grant" false]
                                           [503 "temporarily_unavailable" true]
                                           [400 "invalid_client" true]]]
-        (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")
+        (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")
               creds
               {:token "test-access" :refresh-token "test-refresh" :expires-at-ms Long/MAX_VALUE}]
 
-          (try (spit file (pr-str creds))
+          (try (spit file (wire/json-str creds))
                (with-redefs-fn {#'oauth/token-file (constantly file)
                                 #'oauth/http-post-form (fn [& _]
                                                          {:status status :body {"error" error}})}
@@ -35,7 +41,7 @@
                      (expect (= authorized? (get (oauth/token-status "remote") "is_authorized")))
                      (expect (= authorized?
                                 (get (oauth/token-status "remote") "has_refresh_token"))))))
-               (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))))
+               (finally (delete-test-token! file)))))))
 
 (defn- with-browser-flow
   ([f] (with-browser-flow {} f))
@@ -201,7 +207,7 @@
   (it "writes no refresh record for a server that nobody signed in to"
       ;; Audit finding: every request to a public MCP server logged a warning.
       (let [file (java.io.File. (System/getProperty "java.io.tmpdir")
-                                (str "vis-mcp-oauth-none-" (System/nanoTime) ".edn"))]
+                                (str "vis-mcp-oauth-none-" (System/nanoTime) ".json"))]
         (with-redefs-fn {#'oauth/token-file (constantly file)}
           (fn []
             (let [bearer
@@ -221,8 +227,8 @@
   (it "uses a token whose server gave no expiry, until a server refuses it"
       ;; Release review 2026-11-17: a token response without `expires_in` gave a token
       ;; that Vis never sent, so each call asked for a new sign-in.
-      (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")]
-        (try (spit file (pr-str {:token "test-access" :refresh-token nil :expires-at-ms nil}))
+      (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")]
+        (try (spit file (wire/json-str {:token "test-access" :refresh-token nil :expires-at-ms nil}))
              (with-redefs-fn {#'oauth/token-file (constantly file)}
                (fn []
                  (let [bearer
@@ -231,12 +237,12 @@
                    (expect (= :mcp/oauth-required
                               (try (bearer "test-access")
                                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))
-             (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))
+             (finally (delete-test-token! file)))))
   (it "gives the token only to the origin of the sign-in"
       ;; Review 2026-11-17: the token file has only the name of the server. After the
       ;; URL of that name changed, the token of the old host went to the new host.
       (let [file
-            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")
+            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")
 
             posts
             (atom 0)
@@ -252,7 +258,7 @@
 
             save!
             #(spit file
-                   (pr-str (merge {:token "test-access"
+                   (wire/json-str (merge {:token "test-access"
                                    :refresh-token "test-refresh"
                                    :expires-at-ms Long/MAX_VALUE}
                                   %)))
@@ -285,11 +291,11 @@
                             (answer (oauth/make-bearer-fn "remote"
                                                           "https://other.example.net/mcp"
                                                           (atom nil)))))))
-             (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))
+             (finally (delete-test-token! file)))))
   (it "asks for sign-in and logs no-refresh-token when nothing can be refreshed"
       ;; Regression: a missing refresh token was logged as a failed exchange.
-      (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")]
-        (try (spit file (pr-str {:token "test-access" :expires-at-ms 0}))
+      (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")]
+        (try (spit file (wire/json-str {:token "test-access" :expires-at-ms 0}))
              (with-redefs-fn {#'oauth/token-file (constantly file)}
                (fn []
                  (let [bearer
@@ -302,7 +308,7 @@
                    (expect (= :mcp/oauth-required (:type (ex-data @error))))
                    (expect (= {:store "mcp/remote" :outcome :no-refresh-token}
                               (select-keys (:data signal) [:store :outcome]))))))
-             (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))
+             (finally (delete-test-token! file)))))
   (it
     "logs persist-failed and superseded for those MCP refresh results"
     ;; Regression: both logged as failed or rejected, which hid a lost rotation.
@@ -312,15 +318,15 @@
                                 {:status 200 :body {"access_token" "a" "refresh_token" "r2"}})]
                              [:superseded
                               (fn [^java.io.File file]
-                                (spit file (pr-str {:token "other" :refresh-token "other-refresh"}))
+                                (spit file (wire/json-str {:token "other" :refresh-token "other-refresh"}))
                                 {:status 400 :body {"error" "invalid_grant"}})]]]
       (let [dir (.toFile (java.nio.file.Files/createTempDirectory
                            "vis-mcp-oauth-test-"
                            (make-array java.nio.file.attribute.FileAttribute 0)))
-            file (java.io.File. dir "remote.edn")]
+            file (java.io.File. dir "remote.json")]
 
         (try (spit file
-                   (pr-str {:token "test-access" :refresh-token "test-refresh" :expires-at-ms 0}))
+                   (wire/json-str {:token "test-access" :refresh-token "test-refresh" :expires-at-ms 0}))
              (with-redefs-fn {#'oauth/token-file (constantly file)
                               #'oauth/http-post-form (fn [& _]
                                                        (post! file))}
@@ -396,7 +402,7 @@
           (authorization-server 403 seen)
 
           file
-          (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")
+          (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")
 
           basic
           (str "Basic "
@@ -440,7 +446,7 @@
                 (str (get flow "redirect_uri") "?code=test-code&state=" state))
               (expect (= "test-access" (bearer)))
               (expect (= "refreshed-access" (bearer "test-access"))))))
-        (finally (.delete file) (.delete (java.io.File. (str file ".lock"))))))))
+        (finally (delete-test-token! file))))))
 
 (defdescribe
   sign-in-refusal-test
@@ -462,7 +468,7 @@
             (atom [])
 
             file
-            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")]
+            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")]
 
         (try (with-redefs-fn {#'http/request (authorization-server 403 seen)
                               #'oauth/token-file (constantly file)}
@@ -603,7 +609,7 @@
       ;; SEP-2350: the server names only the scope of the refused operation. Vis asked
       ;; for that scope alone, lost the first one, and signed in again without end.
       (let [file
-            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")
+            (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")
 
             discovery
             (discovery-server {"https://mcp.example.test/.well-known/oauth-protected-resource"
@@ -642,7 +648,7 @@
                                 (get (#'oauth/query-parse
                                       (second (str/split (get step-up "url") #"\?" 2)))
                                      "scope")))))))
-             (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))
+             (finally (delete-test-token! file)))))
   (it "asks for offline_access with the scope when the authorization server lists it"
       ;; Without it, such a server issues no refresh token: a sign-in each hour.
       (let [scope (fn [resource options]
@@ -819,9 +825,9 @@
 (defn- with-token-file
   "Call `f` with the HTTP stub `handler` and a temporary token file."
   [handler f]
-  (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".edn")]
+  (let [file (java.io.File/createTempFile "vis-mcp-oauth-test-" ".json")]
     (try (with-redefs-fn {#'oauth/token-file (constantly file) #'http/request handler} f)
-         (finally (.delete file) (.delete (java.io.File. (str file ".lock")))))))
+         (finally (delete-test-token! file)))))
 
 (defdescribe
   machine-grant-test
@@ -1017,8 +1023,8 @@
             (expect (= [["pre" "kept-secret"] ["pre" "configured"] ["registered" nil]]
                        (mapv #(subvec % 0 2) @exchanges)))
             ;; Sign-out deletes the tokens, not the secret.
-            (spit (io/file home "mcp-tokens" "figma.edn")
-                  (pr-str {:token "old"
+            (spit (io/file home "mcp-tokens" "figma.json")
+                  (wire/json-str {:token "old"
                            :refresh-token "refresh"
                            :expires-at-ms 0
                            :client-id "pre"
@@ -1038,7 +1044,7 @@
                             "old"))))
             (expect (= "kept-secret" (get (first @forms) "client_secret")))
             (oauth/forget! "figma")
-            (expect (not (.exists (io/file home "mcp-tokens" "figma.edn"))))
+            (expect (not (.exists (io/file home "mcp-tokens" "figma.json"))))
             (sign-in! exchanges "figma" {:client-id "pre"})
             (expect (= "kept-secret" (second (last @exchanges))))
             (expect (true? (oauth/delete-client-secret! "figma")))

@@ -4,10 +4,11 @@
    or absent token), then one hermetic in-process wire round-trip proves a registered
    token is attributed to its session's policy while an unknown/missing token is denied
    \u2014 one shared listener, many sessions, no external network."
-  (:require [clojure.edn :as edn]
+  (:require [charred.api :as json]
+            [com.blockether.vis.contract.document :as document]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [lazytest.core :refer [defdescribe expect it]]
+            [lazytest.core :as lt :refer [defdescribe expect it]]
             [com.blockether.vis.internal.sandbox.jail-native :as runtime]
             [com.blockether.vis.internal.sandbox.egress-proxy :as ep]
             [com.blockether.vis.internal.sandbox.gateway :as gs]
@@ -17,6 +18,17 @@
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)
            (java.util Base64)))
+
+(lt/set-ns-context! [(lt/around-each [run]
+                                     (let [dir (.toFile (Files/createTempDirectory
+                                                          "vis-live-ports"
+                                                          (make-array FileAttribute 0)))]
+                                       (with-redefs-fn {#'gs/live-ports-dir (constantly dir)}
+                                         #(try (run)
+                                               (finally (gs/shutdown!)
+                                                        (run! (fn [^java.io.File file]
+                                                                (.delete file))
+                                                              (reverse (file-seq dir))))))))])
 
 (defn- run-wire-test
   [f]
@@ -359,24 +371,31 @@
 
       (with-redefs-fn {#'gs/live-ports-dir (constantly dir)}
         (fn []
-          (try
-            (gs/register-session! tok (constantly (ep/compile-policy {:allowed-domains ["*"]})))
-            (let [port
-                  (gs/ensure-proxy!)
+          (try (gs/register-session! tok (constantly (ep/compile-policy {:allowed-domains ["*"]})))
+               (let [port
+                     (gs/ensure-proxy!)
 
-                  blocked?
-                  #(:blocked (ep/safe-upstream-address "127.0.0.1" 4711 (gs/resolve-policy tok)))]
+                     blocked?
+                     #(:blocked
+                        (ep/safe-upstream-address "127.0.0.1" 4711 (gs/resolve-policy tok)))]
 
-              (expect (= [port] (edn/read-string (slurp (io/file dir (process-jail/claim-owner!)))))
-                      "this process publishes its own ports for the others")
-              (expect (not (blocked?)))
-              (spit (io/file dir owner) (pr-str [4711]))
-              (expect (blocked?) "the other process started after the policy was read")
-              (.destroyForcibly other)
-              (.waitFor other)
-              (expect (not (blocked?)) "the ports of an ended process are free again")
-              (expect (not (.exists (io/file dir owner)))))
-            (finally (.destroyForcibly other) (gs/shutdown!)))))))
+                 (let [ports (json/read-json (slurp (io/file dir (process-jail/claim-owner!))))]
+                   (expect (= [port] ports) "this process publishes its own ports for the others")
+                   (expect (document/valid-json? "state" "live_ports" ports)))
+                 (expect (not (blocked?)))
+                 (spit (io/file dir owner) "[4710,4711]")
+                 (expect (blocked?) "the other process started after the policy was read")
+                 (spit (io/file dir owner) "[4710 4711]")
+                 (let [policy (gs/resolve-policy tok)]
+                   (expect (not (:deny-all? policy))
+                           "an invalid live record does not change external egress")
+                   (expect (:blocked (ep/safe-upstream-address "127.0.0.1" 4712 policy))
+                           "an invalid live record closes loopback"))
+                 (.destroyForcibly other)
+                 (.waitFor other)
+                 (expect (not (blocked?)) "the ports of an ended process are free again")
+                 (expect (not (.exists (io/file dir owner)))))
+               (finally (.destroyForcibly other) (gs/shutdown!)))))))
   (it "a stopped process removes its published ports"
       (let [dir (.toFile (Files/createTempDirectory "vis-live-ports" (make-array FileAttribute 0)))]
         (with-redefs-fn {#'gs/live-ports-dir (constantly dir)}

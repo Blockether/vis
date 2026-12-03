@@ -12,10 +12,10 @@
       Resolved from `VIS_APNS_KEY_PATH` / `VIS_APNS_KEY_ID` / `VIS_APNS_TEAM_ID`
       / `VIS_APNS_TOPIC`, else auto-discovered from `~/.vis/apns/AuthKey_<kid>.p8`
       (the key id is read off the filename) with the team/topic still from env
-      or `~/.vis/apns/apns.edn`. No credentials = push silently OFF; the gateway
+      or `~/.vis/apns/apns.json`. No credentials = push silently OFF; the gateway
       keeps working exactly as before.
 
-   2. **A device registry** at `~/.vis/devices.edn` — device token -> platform,
+   2. **A device registry** at `~/.vis/devices.json` — device token -> platform,
       APNs environment, client label/version, timestamps. Registration is
       idempotent on the token. Tokens are SECRETS: nothing here logs more than
       a masked prefix.
@@ -30,7 +30,7 @@
    knows nothing about Ring."
   (:require [babashka.http-client :as http]
             [com.blockether.vis.internal.paths :as paths]
-            [clojure.edn :as edn]
+            [com.blockether.vis.internal.state-file :as state-file]
             [clojure.java.io :as io]
             [com.blockether.vis.internal.gateway.fcm :as fcm]
             [com.blockether.vis.internal.gateway.keychain :as keychain]
@@ -72,7 +72,7 @@
 (defn devices-file
   "Where the device registry is persisted."
   ^File []
-  (io/file (vis-home) "devices.edn"))
+  (io/file (vis-home) "devices.json"))
 
 (defn- apns-dir ^File [] (io/file (vis-home) "apns"))
 
@@ -92,11 +92,11 @@
         {:key-path (.getAbsolutePath ^File f) :key-id kid}))))
 
 (defn- side-config
-  "Optional `~/.vis/apns/apns.edn` — `{:team-id \"…\" :topic \"…\" :key-id \"…\"}`.
+  "Optional `~/.vis/apns/apns.json` — `{\"team_id\":\"…\",\"topic\":\"…\",\"key_id\":\"…\"}`.
    Env always wins over it."
   []
-  (let [f (io/file (apns-dir) "apns.edn")]
-    (when (.isFile f) (try (edn/read-string (slurp f)) (catch Throwable _ nil)))))
+  (let [f (io/file (apns-dir) "apns.json")]
+    (try (some-> (state-file/read-json f) wire/->engine) (catch Exception _ nil))))
 
 (defn config
   "Resolved APNs credentials, or a map with `:is-configured false` and the
@@ -205,14 +205,14 @@
 (defn- read-devices
   []
   (let [f (devices-file)]
-    (if (.isFile f) (try (or (edn/read-string (slurp f)) {}) (catch Throwable _ {})) {})))
+    (try (update-vals (or (state-file/read-json f) {}) wire/->engine)
+         (catch Exception _ {}))))
 
 (defn- write-devices!
   [m]
-  (try (io/make-parents (devices-file))
-       (spit (devices-file) (util/content-str m))
+  (try (state-file/write! (devices-file) m true)
        (catch Throwable t
-         (tel/log! {:level :warn :id ::devices-write-failed :data {:error (ex-message t)}}))))
+         (tel/log! {:level :warn :id ::devices-write-failed :data {:error-class (class t)}}))))
 
 (defn- ensure-loaded! [] (or @devices (reset! devices (read-devices))))
 
