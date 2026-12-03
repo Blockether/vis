@@ -39,7 +39,7 @@ def _answer(method, path, body, view):
         return {"view_id": "view", "view": view, "is_open": True, "events_cursor": 0}
     if target.path == ROOT + "/view" and method == "PATCH":
         validate("gateway", "sdk_view_update", body)
-        rows = {row["id"]: row for row in view["nodes"][0]["rows"]}
+        rows = {row["id"]: row for row in view["nodes"][0].get("rows", [])}
         for patch in body["ops"]:
             assert patch["op"] == "append" and patch["node_id"] == "jobs"
             rows.update((row["id"], row) for row in patch["rows"])
