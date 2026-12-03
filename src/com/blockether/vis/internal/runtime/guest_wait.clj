@@ -65,14 +65,18 @@
   (when (and (nil? timeout) (some #(= :bash (:kind %)) entries))
     (fail! "TypeError" "wait needs a timeout for a bash handle: wait(sh, timeout=seconds)")))
 
+(defn- wait-batch!
+  [ctx handles millis]
+  (let [entries (entries! ctx handles)]
+    (require-bash-timeout! entries millis)
+    (assoc (observe-first ctx entries millis) :entries entries)))
+
 (defn wait-first
   "Return the input indices, partitioned by readiness, without reading results."
   [ctx handles & [millis]]
   (when-not (or (nil? millis) (and (integer? millis) (<= 0 millis Long/MAX_VALUE)))
     (fail! "Give a time limit in milliseconds or nil."))
-  (let [entries (if (= [] handles) [] (entries! ctx handles))]
-    (require-bash-timeout! entries millis)
-    (observe-first ctx entries millis)))
+  (dissoc (wait-batch! ctx handles millis) :entries))
 
 (defn- timeout-ms
   [seconds]
@@ -92,12 +96,5 @@
 (defn wait-seconds
   "Return original indices and any settled shell snapshot or view readiness."
   [{:keys [session] :as ctx} handles seconds]
-  (let [millis
-        (timeout-ms seconds)
-
-        entries
-        (entries! ctx handles)]
-
-    (require-bash-timeout! entries millis)
-    (let [{:keys [done pending]} (observe-first ctx entries millis)]
-      {"done" done "pending" pending "finished" (mapv #(finished-info session (entries %)) done)})))
+  (let [{:keys [done pending entries]} (wait-batch! ctx handles (timeout-ms seconds))]
+    {"done" done "pending" pending "finished" (mapv #(finished-info session (entries %)) done)}))

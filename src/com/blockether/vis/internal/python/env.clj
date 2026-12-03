@@ -39,6 +39,7 @@
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.python.worker :as pyext]
+            [com.blockether.vis.internal.runtime.guest-access :as guest-access]
             [com.blockether.vis.internal.runtime.guest-discovery :as guest-discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-wait :as guest-wait]
@@ -155,8 +156,11 @@
 
 (defn- paged-tool
   [tool f]
-  (if (#{"grep" "_bash_logs"} tool)
-    (fn [& args] (python-host/page-result tool args (apply f args)))
+  (case tool
+    "grep" (fn [& args]
+             (binding [guest-access/*scoped-search?* true]
+               (python-host/page-result tool args (apply f args))))
+    "_bash_logs" (fn [& args] (python-host/page-result tool args (apply f args)))
     f))
 
 (defn- py-install-tool!

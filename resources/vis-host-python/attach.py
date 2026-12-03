@@ -165,7 +165,9 @@ def __vis_install_attach__():
         else:
             view = dict(source)
             flush_ms = view.pop("flush_ms", None)
-            view["nodes"], validators = _strip_validators(view["nodes"])
+            validators = {}
+            if isinstance(view.get("nodes"), (list, tuple)):
+                view["nodes"], validators = _strip_validators(view["nodes"])
             envelope = {
                 "op": "open",
                 "view": to_wire(view),

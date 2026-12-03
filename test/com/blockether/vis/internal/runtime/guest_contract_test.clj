@@ -7,6 +7,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
+            [com.blockether.vis.internal.python.env :as python]
             [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
@@ -19,7 +20,7 @@
             [com.blockether.vis.internal.task :as task]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io BufferedReader File]
-           [java.nio.file Files]
+           [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]
            [java.util UUID]))
 
@@ -182,6 +183,7 @@
                                 "  (println :zero (count (vis/pages page 0)))"
                                 "  (try (vis/pages page -1) (catch Exception e (println :invalid (ex-message e)))))"
                                 "(vis/edit \"example.txt\" \"first\" \"revised\")"
+                                "(try (vis/wait-first []) (catch Exception e (println (ex-message e))))"
                                 "(try (vis/call \"fixture_error\") "
                                 "(catch Exception e (println \"Retry count:\" (get (ex-data e) \"retry_count\"))))"
                                 "(throw (ex-info \"test block error\" {}))")
@@ -193,6 +195,7 @@
               (expect (str/includes? (:stdout result) ":walk [2 3 nil]"))
               (expect (str/includes? (:stdout result) ":zero 0"))
               (expect (str/includes? (:stdout result) ":invalid The page count must be a non-negative integer."))
+              (expect (str/includes? (:stdout result) "wait takes a host handle or a nonempty list of host handles"))
               (expect (= "test block error" (get-in result [:error :message])))
               (expect (= "revised\nsecond\nthird\n" (slurp sample-file))))
             (expect (= "value" (get (:inventory (runtime/capture adapter context)) "n")))
@@ -232,7 +235,7 @@
                                (when (and (not (contains? frame "op")) (string? (get frame "value")))
                                  (get-in (json/read-json (get frame "value")) ["value" "__vis_page__"])))
                              @outbound)]
-              (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 5 "fixture_error" 1} tools))
+              (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 5 "fixture_error" 1 "wait_first" 1} tools))
               (expect (= (get page "next") next-call))
               (expect (= (get page "all") all-call))
               (let [batch (assoc (get page "all") "door" "page_pages")]
@@ -271,3 +274,144 @@
                     :else
                     (do (matches! "guest_to_host_reply" frame)
                         (matches! (get reply-definitions (get ops (get frame "id"))) frame)))))))))
+
+(defn- with-scoped-search
+  [f]
+  (let [attrs
+        (make-array FileAttribute 0)
+
+        ^Path root
+        (.toRealPath (Files/createTempDirectory "vis-grep-root-" attrs)
+                     (make-array java.nio.file.LinkOption 0))
+
+        ^Path other
+        (.toRealPath (Files/createTempDirectory "vis-grep-other-" attrs)
+                     (make-array java.nio.file.LinkOption 0))
+
+        outside
+        (.resolve other "scope-marker.txt")
+
+        protected
+        (.resolve root "scope-marker-denied.txt")
+
+        policy
+        {:allow-read-write [(str root)] :deny-read [(str protected)] :net-enabled? false}
+
+        env
+        {:session-id (str (UUID/randomUUID))
+         :workspace/root (str root)
+         :jail-policy-fn (constantly policy)
+         :security-policy {:jail-enabled true :process-jail policy}}]
+
+    (try (spit (.toFile outside) "scope-marker outside\n")
+         (spit (.toFile protected) "scope-marker protected\n")
+         (spit (.toFile (.resolve root "scope-marker-ok.txt")) "scope-marker allowed\n")
+         (Files/createSymbolicLink (.resolve root "scope-marker-link.txt") outside attrs)
+         (binding [extension/*current-environment* env]
+           (f env
+              (select-keys (extension/builtin-sandbox-bindings (constantly env)) ['grep])
+              (str outside)))
+         (finally (checkpoint/delete-tree! (.toFile root))
+                  (checkpoint/delete-tree! (.toFile other))))))
+
+(defn- expect-scoped-search!
+  [outcome]
+  (expect (nil? (:error outcome)) (pr-str (:error outcome)))
+  (let [text (:stdout outcome)]
+    (doseq [label ["absolute" "symlink"]]
+      (expect (str/includes? text (str label ": ")))
+      (expect (re-find (re-pattern (str label ": .*escapes the allowed workspace roots")) text)))
+    (expect (str/includes? text "scope-marker allowed"))
+    (doseq [name ["scope-marker outside" "scope-marker-denied.txt" "scope-marker-link.txt"]]
+      (expect (not (str/includes? (last (str/split text #"sweep: " 2)) name))))))
+
+(defdescribe
+  scoped-python-tools
+  (it
+    "applies session access to grep roots and files in the sandbox"
+    (with-scoped-search
+      (fn [env bindings outside]
+        (let [root
+              (:workspace/root env)
+
+              {:keys [python-context]}
+              (python/create-python-context bindings
+                                            (constantly [root])
+                                            {:worker? true
+                                             :enabled? false
+                                             :jail-enabled? true
+                                             :session-id (:session-id env)
+                                             :worker-policy-fn (:jail-policy-fn env)}
+                                            nil)]
+
+          (try
+            (expect-scoped-search!
+              (python/run-python-block
+                python-context
+                (str
+                  "for label, path in [('absolute', " (pr-str outside)
+                  "), ('symlink', 'scope-marker-link.txt')]:\n" "    try:\n"
+                  "        print(label + ': ' + str(await grep(query='scope-marker', paths=[path])))\n"
+                  "    except Exception as error:\n"
+                  "        print(label + ': ' + str(error))\n"
+                  "print('sweep: ' + str(await grep(query='scope-marker')))\n")))
+            (finally (python/dispose-python-context! python-context)))))))
+  (it
+    "sends incomplete apps and empty waits to the gateway"
+    (let [{:keys [python-context]} (python/create-python-context {} nil nil nil)]
+      (try (let [calls (atom [])
+                 answer @#'host/answer
+                 result
+                 (with-redefs-fn {#'host/answer
+                                  (fn [tool f args]
+                                    (when (#{"__vis_attach_page__" "__vis_wait_first__"} tool)
+                                      (swap! calls conj tool))
+                                    (answer tool f args))}
+                   #(python/run-python-block
+                      python-context
+                      (str
+                        "try:\n    attach({'placement': 'attachment'})\n"
+                        "except Exception as error:\n    print(type(error).__name__, error)\n"
+                        "try:\n    await wait([])\n"
+                        "except Exception as error:\n    print(type(error).__name__, error)\n")))]
+
+             (expect (nil? (:error result)) (pr-str (:error result)))
+             (expect (= ["__vis_attach_page__" "__vis_wait_first__"] @calls))
+             (expect (str/includes? (:stdout result) "VisToolError Invalid live view:"))
+             (expect (str/includes? (:stdout result) "nodes"))
+             (expect (str/includes?
+                       (:stdout result)
+                       "TypeError wait takes a host handle or a nonempty list of host handles")))
+           (finally (python/dispose-python-context! python-context))))))
+
+(defdescribe
+  scoped-babashka-tools
+  (when-let [archive (worker-package)]
+    (it
+      "applies session access to grep roots and files in the sandbox"
+      (with-scoped-search
+        (fn [env bindings outside]
+          (let [adapter (runtime/new-variant babashka/adapter {})
+                installed (runtime/install! adapter {:archive archive})]
+
+            (try
+              (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
+                (io/copy (io/file "packages/vis-runtime-babashka" source)
+                         (io/file installed source)))
+              (let [context (runtime/start! adapter {:environment env :bindings bindings})]
+                (try
+                  (let
+                    [result
+                     (runtime/eval-block!
+                       adapter
+                       env
+                       (str
+                         "(doseq [[label path] [[\"absolute\" " (pr-str outside)
+                         "] [\"symlink\" \"scope-marker-link.txt\"]]]"
+                         "  (try (println (str label \": \" (vis/grep {:query \"scope-marker\" :paths [path]})))"
+                         "       (catch Exception e (println (str label \": \" (ex-message e))))))"
+                         "(println (str \"sweep: \" (vis/grep {:query \"scope-marker\"})))")
+                       {:runtime/context context})]
+                    (expect-scoped-search! result))
+                  (finally (runtime/cancel! adapter context false))))
+              (finally (checkpoint/delete-tree! installed)))))))))

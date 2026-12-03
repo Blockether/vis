@@ -84,7 +84,11 @@
   [{:keys [python-tool] :as ctx} spec & [opts]]
   (let [spec (options spec)
         opts (options opts)
-        search (if python-tool #(python-tool "grep" [%]) #(bound-call ctx "grep" [%]))]
+        search (if python-tool
+                 #(python-tool "grep" [%])
+                 #(binding [access/*scoped-search?* true]
+                    (extension/with-context {:env (:environment ctx)}
+                      (bound-call ctx "grep" [%]))))]
     (if (contains? opts "max_pages")
       (render/grep-window search spec opts)
       (render/grep-reply (search spec) spec))))

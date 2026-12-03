@@ -18,10 +18,13 @@
             [com.blockether.vis.internal.workspace.fff-index :as fff-index]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.runtime.guest-access :as guest-access]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace])
-  (:import (java.io File)))
+  (:import [java.io File]
+           [java.nio.channels Channels SeekableByteChannel]
+           [java.nio.file Path]))
 
 ;; Tools in this namespace (grep, ls) can execute
 ;; DEFERRED on a virtual thread that has entered the CPython Python session —
@@ -271,6 +274,14 @@
   (cond (.isDirectory root) :dir
         (.isFile root) :file))
 
+(defn- with-search-index
+  [^File root respect-ignore? overlay f]
+  (if guest-access/*scoped-search?*
+    ;; Native content indexing can read files before the session policy sees them.
+    (fff-index/with-index* (fff-index/lease root respect-ignore? overlay {:content-indexing? false})
+                           #(f % root nil))
+    (fff-index/with-scoped-index* root respect-ignore? overlay f)))
+
 (defn- rg-fff-root-files
   "`rg-fff-candidate-files` for ONE root: a FILE root is its own only candidate, a
    directory root leases a single fff index and realizes every needle's hits in it, and a
@@ -290,31 +301,35 @@
     {:files [root] :degraded? false}
 
     :dir
-    (fff-index/with-scoped-index*
+    (with-search-index
       root
       (not is-ignored?)
       overlay
       (fn [idx base directory]
-        (let [wide?
-              (and is-regex? (boolean (some native-regex-unsupported? needles)))
+        (if guest-access/*scoped-search?*
+          (let [{:keys [items total-matched]} (fff/search idx {:query "" :page-size rg-fff-wide-page-size})]
+            {:files (vec (rg-fff-rel-files base items))
+             :timed-out? (> (long (or total-matched 0)) (count items))})
+          (let [wide?
+                (and is-regex? (boolean (some native-regex-unsupported? needles)))
 
-              per-needle
-              (when-not wide? (mapv #(rg-fff-query-files idx base directory % is-regex?) needles))
+                per-needle
+                (when-not wide? (mapv #(rg-fff-query-files idx base directory % is-regex?) needles))
 
-              degraded?
-              (or wide? (boolean (some :degraded? per-needle)))]
+                degraded?
+                (or wide? (boolean (some :degraded? per-needle)))]
 
-          (if degraded?
-            {:files (vec (rg-fff-rel-files base
-                                           (:items (fff/search idx
-                                                               {:query ""
-                                                                :directory directory
-                                                                :page-size
-                                                                rg-fff-wide-page-size}))))
-             :degraded? true}
-            {:files (vec (mapcat :files per-needle))
-             :degraded? false
-             :timed-out? (boolean (some :timed-out? per-needle))}))))
+            (if degraded?
+              {:files (vec (rg-fff-rel-files base
+                                             (:items (fff/search idx
+                                                                 {:query ""
+                                                                  :directory directory
+                                                                  :page-size
+                                                                  rg-fff-wide-page-size}))))
+               :degraded? true}
+              {:files (vec (mapcat :files per-needle))
+               :degraded? false
+               :timed-out? (boolean (some :timed-out? per-needle))})))))
 
     {:files [] :degraded? false}))
 
@@ -394,6 +409,23 @@
                       type))
             e))))))
 
+(defn- resolve-search-path
+  ^File [requested]
+  (if guest-access/*scoped-search?*
+    (guest-access/file-errors requested
+      (fn []
+        (let [{^Path target :target}
+              (guest-access/resolve-target! extension/*current-environment* requested "file-read")]
+          (.toFile target))))
+    (safe-path requested)))
+
+(defn- admitted-search-file
+  ^File [^File f]
+  (if guest-access/*scoped-search?*
+    (try (resolve-search-path (.getPath f))
+         (catch clojure.lang.ExceptionInfo _ nil))
+    f))
+
 (defn- canonical-path
   "Canonical `java.nio.file.Path` for `x` — absolute, normalized, symlinks resolved.
    The address a listing RENDERS (`rel-path`) and the ownership question it ASKS
@@ -411,12 +443,12 @@
         (canonical-path (workspace/cwd))
 
         ^java.nio.file.Path p
-        (.toPath (.getCanonicalFile f))]
+        (if guest-access/*scoped-search?* (.toPath f) (.toPath (.getCanonicalFile f)))]
 
     (if (.startsWith p cwd-canon)
       (let [rel (paths/unixify (.relativize cwd-canon p))]
         (if (str/blank? rel) "." rel))
-      (paths/abbreviate-home (str p)))))
+      (if guest-access/*scoped-search?* (str p) (paths/abbreviate-home (str p))))))
 
 (defn- workspace-dir?
   "True when `f` lies inside the primary cwd.
@@ -442,7 +474,7 @@
   (letfn [(confined? [^File d]
             ;; safe-path is the single source of truth for confinement: it accepts
             ;; a dir under any allowed root and throws :path-escape otherwise.
-            (try (safe-path (.getPath d)) true (catch clojure.lang.ExceptionInfo _ false)))]
+            (try (resolve-search-path (.getPath d)) true (catch clojure.lang.ExceptionInfo _ false)))]
     (->> (paths/ancestor-chain f)
          (take-while confined?)
          (some (fn [^File d]
@@ -485,11 +517,14 @@
             roots (into []
                         (comp (remove (fn [r]
                                         (and (not= r primary) (contains? no-search r))))
-                              (map io/file))
+                              (keep (fn [r]
+                                      (cond (not guest-access/*scoped-search?*) (io/file r)
+                                            (= r primary) (resolve-search-path r)
+                                            :else (admitted-search-file (io/file r))))))
                         allowed)]
 
         {:roots roots :searched-paths (mapv rel-path roots)})
-      (let [files (into [] (comp (map safe-path) (distinct)) paths)
+      (let [files (into [] (comp (map resolve-search-path) (distinct)) paths)
             {found true gone false} (group-by #(.exists ^File %) files)
             roots (vec found)]
 
@@ -636,7 +671,8 @@
    be half-refused is refused whole."
   [op kind operation path-extractor]
   (fn [env f args]
-    (if-let [refusal (fs-access-refusal env kind operation (extracted-paths path-extractor args))]
+    (if-let [refusal (when-not guest-access/*scoped-search?*
+                       (fs-access-refusal env kind operation (extracted-paths path-extractor args)))]
       {:result (if (:unusable? refusal)
                  (unusable-path-failure op kind operation refusal)
                  (gate-refusal-failure op kind operation refusal))}
@@ -1257,25 +1293,19 @@
    files `:include-gitignored-paths` re-includes."
   [^File base query is_hidden
    {:keys [relative-path file-name git-status size modified frecency-score binary?]}]
-  (let [f
-        (io/file base relative-path)
-
-        rel
-        (rel-path f)
-
-        score
-        (find-relevance query rel)]
-
-    (when (and (>= (double score) (double find-min-score))
-               (or is_hidden (not (hidden-relative-path? base relative-path))))
-      {:path rel
-       :file-name (or file-name (.getName f))
-       :size size
-       :modified modified
-       :frecency-score frecency-score
-       :git-status git-status
-       :binary? (boolean binary?)
-       :score score})))
+  (when-let [f (admitted-search-file (io/file base relative-path))]
+    (let [rel (rel-path f)
+          score (find-relevance query rel)]
+      (when (and (>= (double score) (double find-min-score))
+                 (or is_hidden (not (hidden-relative-path? base relative-path))))
+        {:path rel
+         :file-name (or file-name (.getName f))
+         :size size
+         :modified modified
+         :frecency-score frecency-score
+         :git-status git-status
+         :binary? (boolean binary?)
+         :score score}))))
 
 (defn- find-scan-root
   "`find-scan` for ONE root: a FILE root contributes itself, a directory root leases one
@@ -1293,7 +1323,7 @@
       (when (>= (double score) (double find-min-score)) [(assoc item :score score)]))
 
     :dir
-    (fff-index/with-scoped-index*
+    (with-search-index
       root
       (not is-ignored?)
       overlay
@@ -1347,14 +1377,9 @@
    See `find-scan-item`: fff owns the ignore verdict."
   [^File base is_hidden
    {:keys [relative-path file-name git-status size modified frecency-score binary?]}]
-  (let [f
-        (io/file base relative-path)
-
-        rel
-        (rel-path f)]
-
-    (when (or is_hidden (not (hidden-relative-path? base relative-path)))
-      {:path rel
+  (when (or is_hidden (not (hidden-relative-path? base relative-path)))
+    (when-let [f (admitted-search-file (io/file base relative-path))]
+      {:path (rel-path f)
        :file-name (or file-name (.getName f))
        :size size
        :modified modified
@@ -1372,7 +1397,7 @@
     [(find-direct-file-item root)]
 
     :dir
-    (fff-index/with-scoped-index*
+    (with-search-index
       root
       (not is-ignored?)
       overlay
@@ -2010,7 +2035,10 @@
   "Name one missing grep scope and list one level of its nearest existing directory."
   [{:keys [path ^File nearest]}]
   (let [entries
-        (when nearest (get (list-dir nearest {:depth 1}) "entries"))
+        (when nearest
+          (cond->> (get (list-dir nearest {:depth 1}) "entries")
+            guest-access/*scoped-search?*
+            (filter #(admitted-search-file (io/file nearest (get % "name"))))))
 
         names
         (map #(cond-> (get % "name") (= "dir" (get % "type")) (str "/")) entries)
@@ -2733,6 +2761,17 @@
                            xs))]
     (+ (count (str (:text hit))) (long (sum-lens (:before hit))) (long (sum-lens (:after hit))))))
 
+(defn- with-search-reader
+  [^File f read!]
+  (if guest-access/*scoped-search?*
+    (guest-access/with-regular-file extension/*current-environment* (.getPath f) "file-read"
+      (fn [{:keys [^SeekableByteChannel channel verify!]}]
+        (with-open [r (io/reader (Channels/newInputStream channel))]
+          (let [result (read! r)]
+            (verify!)
+            result))))
+    (with-open [r (io/reader f)] (read! r))))
+
 (defn- search-file-content
   "Walk one file once, emit hits with optional context. Content-mode helper.
    Returns a vec of hit maps; an empty vec means no match. `:text` and the
@@ -2762,59 +2801,59 @@
           want-after?
           (pos? after-ctx)]
 
-      (with-open [r (io/reader f)]
-        (loop [ls (line-seq r)
-               i 0
-               ;; ring of the last `before-ctx` [line-no text] pairs
-               ring clojure.lang.PersistentQueue/EMPTY
-               ;; hits whose :after window is not full yet, oldest first — hits
-               ;; therefore still complete in line order
-               pending []
-               out (transient [])]
+      (with-search-reader f
+        (fn [r]
+          (loop [ls (line-seq r)
+                   i 0
+                   ;; ring of the last `before-ctx` [line-no text] pairs
+                   ring clojure.lang.PersistentQueue/EMPTY
+                   ;; hits whose :after window is not full yet, oldest first — hits
+                   ;; therefore still complete in line order
+                   pending []
+                   out (transient [])]
 
-          (when (zero? (rem (long i) (long search-file-poll-lines))) (check-interrupt!))
-          (if-some [line (first ls)]
-            (let [line-no (inc (long i))
-                  ;; feed the open :after windows BEFORE this line can open its own
-                  fed (mapv (fn [h]
-                              (cond-> h
-                                (< (count (:after h)) after-ctx)
-                                (update :after conj [line-no line])))
-                            pending)
-                  done (filterv (fn [h]
-                                  (>= (count (:after h)) after-ctx))
-                         fed)
-                  waiting (filterv (fn [h]
-                                     (< (count (:after h)) after-ctx))
-                            fed)
-                  out (reduce conj! out done)
-                  ;; FULL text here — the model's data. Display clipping happens
-                  ;; downstream (see rg-search).
-                  hit (when (matches? line)
-                        (cond-> {:path path :line line-no :text line}
-                          want-before?
-                          (assoc :before (vec ring))
+              (when (zero? (rem (long i) (long search-file-poll-lines))) (check-interrupt!))
+              (if-some [line (first ls)]
+                (let [line-no (inc (long i))
+                      ;; feed the open :after windows BEFORE this line can open its own
+                      fed (mapv (fn [h]
+                                  (cond-> h
+                                    (< (count (:after h)) after-ctx)
+                                    (update :after conj [line-no line])))
+                                pending)
+                      done (filterv (fn [h]
+                                      (>= (count (:after h)) after-ctx))
+                             fed)
+                      waiting (filterv (fn [h]
+                                         (< (count (:after h)) after-ctx))
+                                fed)
+                      out (reduce conj! out done)
+                      ;; FULL text here — the model's data. Display clipping happens
+                      ;; downstream (see rg-search).
+                      hit (when (matches? line)
+                            (cond-> {:path path :line line-no :text line}
+                              want-before?
+                              (assoc :before (vec ring))
 
-                          want-after?
-                          (assoc :after [])))
-                  out (if (and hit (not want-after?)) (conj! out hit) out)
-                  waiting (if (and hit want-after?) (conj waiting hit) waiting)
-                  ring (if want-before?
-                         (let [q (conj ring [line-no line])]
-                           (if (> (count q) before-ctx) (pop q) q))
-                         ring)]
+                              want-after?
+                              (assoc :after [])))
+                      out (if (and hit (not want-after?)) (conj! out hit) out)
+                      waiting (if (and hit want-after?) (conj waiting hit) waiting)
+                      ring (if want-before?
+                             (let [q (conj ring [line-no line])]
+                               (if (> (count q) before-ctx) (pop q) q))
+                             ring)]
 
-              (recur (rest ls) (inc (long i)) ring waiting out))
-            ;; EOF: hits whose :after window never filled ship short
-            (persistent! (reduce conj! out pending))))))
+                  (recur (rest ls) (inc (long i)) ring waiting out))
+                ;; EOF: hits whose :after window never filled ship short
+                (persistent! (reduce conj! out pending)))))))
     (catch Throwable _ [])))
 
 (defn- file-has-any-hit?
   "Short-circuit: true on first matching line. Used by the files-only BREADTH
    probe past the display cap, where only the yes/no matters."
   [^File f matches?]
-  (try (with-open [r (io/reader f)]
-         (boolean (some matches? (line-seq r))))
+  (try (with-search-reader f #(boolean (some matches? (line-seq %))))
        (catch Throwable _ false)))
 
 (defn- file-hit-count
@@ -2824,15 +2863,16 @@
    times\") rather than another page to fetch. Polls `check-interrupt!` like the
    content scan, so Esc lands mid-file; an unreadable file counts 0."
   [^File f matches?]
-  (try (with-open [r (io/reader f)]
-         (loop [ls (line-seq r)
-                i 0
-                n 0]
+  (try (with-search-reader f
+         (fn [r]
+           (loop [ls (line-seq r)
+                  i 0
+                  n 0]
 
-           (when (zero? (rem (long i) (long search-file-poll-lines))) (check-interrupt!))
-           (if-some [line (first ls)]
-             (recur (rest ls) (inc (long i)) (if (matches? line) (inc (long n)) n))
-             (long n))))
+             (when (zero? (rem (long i) (long search-file-poll-lines))) (check-interrupt!))
+             (if-some [line (first ls)]
+               (recur (rest ls) (inc (long i)) (if (matches? line) (inc (long n)) n))
+               (long n)))))
        (catch InterruptedException e (throw e))
        (catch Throwable _ 0)))
 
@@ -2946,6 +2986,7 @@
 
         candidates
         (->> raw-candidates
+             (keep admitted-search-file)
              (filter scan-file?)
              (remove (fn [^File f]
                        (and (not is_hidden) (rg-hidden-below-root? roots f)))))

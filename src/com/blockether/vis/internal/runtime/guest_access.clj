@@ -14,6 +14,10 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:dynamic *scoped-search?*
+  "Use session filesystem access for a guest grep, not the host-tool search policy."
+  false)
+
 (defn fail! [kind text] (throw (ex-info text {:file/error-type kind})))
 
 (defn home [env] (or (get-in env [:security-policy :home]) (System/getProperty "user.home")))
