@@ -814,8 +814,8 @@
                                  :show-project? false
                                  :show-group? false)
                                false)
-                 (expect (= "now / IDLE / First session | Group: Planning" (line 2)))
-                 (expect (= "now / IDLE / First session | Project: Workbench" (line 4)))
+                 (expect (= "now / IDLE / First session · Group: Planning" (line 2)))
+                 (expect (= "now / IDLE / First session · Project: Workbench" (line 4)))
                  (expect (= "now / IDLE / First session" (line 6))))
                (finally (.stopScreen screen)))))
     (it "highlight segments mark each query word where a word starts, ignoring case and accents"
@@ -4379,7 +4379,7 @@
                           (do (expect (not (str/includes? text "C-p")))
                               (expect (not (str/includes? text "Project:")))
                               (expect (str/includes? text "Groups: All groups  C-g"))
-                              (expect (str/includes? text "| Group: Planning"))
+                              (expect (str/includes? text "· Group: Planning"))
                               (reset! phase 1)
                               (.addInput terminal
                                          (KeyStroke. (Character/valueOf \g) true false false)))
@@ -4456,7 +4456,7 @@
                     (expect (not (str/includes? text "C-g")))
                     (expect (not (str/includes? text "Project:")))
                     (expect (not (str/includes? text "Group:")))
-                    (expect (not (str/includes? text "Only scoped |")))
+                    (expect (not (str/includes? text "Only scoped ·")))
                     (reset! phase 1)
                     (.addInput terminal (cap/key-stroke :esc)))))))]
 

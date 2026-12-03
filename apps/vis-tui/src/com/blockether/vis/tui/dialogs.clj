@@ -8522,14 +8522,14 @@
 
 (def ^:private navigator-location-separator
   "Separates the session title from its project and group on one line."
-  " | ")
+  " · ")
 
 (def ^:private navigator-min-title-cols
   "Columns the title keeps before the project and group give up theirs."
   16)
 
 (defn draw-navigator-session!
-  "Paint one session as one line: date, status and title, then ` | ` and the project
+  "Paint one session as one line: date, status and title, then ` · ` and the project
    and group. `:show-project? false` or `:show-group? false` drops that part, and the
    separator goes with the last part. The title gives up columns first, so the location
    stays readable. A selected session gets ONE background; each span keeps its ink, made

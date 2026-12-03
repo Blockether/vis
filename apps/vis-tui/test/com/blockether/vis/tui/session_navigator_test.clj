@@ -122,7 +122,7 @@
           (expect (= ["newest" "star"] (mapv (comp :id :target) visible))))))
   (describe
     "compact rows"
-    ;; User request: project and group share the title line, after a ` | ` separator.
+    ;; User request: project and group share the title line, after a ` · ` separator.
     (it "shortens a long title first, so the project and group stay on the line"
         (let [{:keys [^TerminalScreen screen]} (term/virtual-screen)]
           (try (#'dlg/draw-navigator-session!
@@ -138,7 +138,7 @@
                 false)
                (let [line (back-line screen 4)]
                  (expect (str/includes? line "09-30 11:34 / IDLE / A very long"))
-                 (expect (str/includes? line "… | Project: Workbench / Group: Planning"))
+                 (expect (str/includes? line "… · Project: Workbench / Group: Planning"))
                  (expect (<= (count (str/trimr line)) 78)))
                (finally (.stopScreen screen)))))
     ;; User request: the 70/30 split left the preview too narrow.
