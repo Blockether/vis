@@ -132,8 +132,10 @@ in assets, source control, screenshots or client configuration.
 
 ## Repository submission and moderation
 
-1. Keep `pyproject.toml` and `extension.py` together in a public GitHub repository.
-   Follow the [project contract](../../resources/vis-docs/extension-packages.md#package-manifest).
+1. Put `vis-extension.json` in the same project folder as `pyproject.toml`.
+   Use the [extension schema](https://vis.blockether.com/schema/extension.json) for the shared declarations.
+   Include `extension.py` for Python and `babashka/bb.edn` for Babashka.
+   See the [Greeter example](examples/vis-greeter). Keep the project in a public GitHub repository.
    Set a canonical version such as `1.2.0` or `2.0.0rc1`, commit it, and publish a GitHub
    Release with the matching tag `vVERSION` or `PACKAGE-NAME/vVERSION`. A tag alone
    is not a published release. No wheel, release asset or PyPI publication is required.
@@ -143,8 +145,8 @@ in assets, source control, screenshots or client configuration.
    release is selected. Register each repository/folder pair only once.
 3. Complete the anti-spam check and choose **Review repository**. The Worker verifies
    the published release, resolves its tag to a full commit SHA, requires the tag to
-   match `project.version`, and validates the manifest, unconditional `vis-agent`
-   declaration, source directories and skill directories containing `SKILL.md`.
+   match `project.version`. It validates the contract, checks both runtime entries,
+   and checks the Python manifest, source directories, and skill directories.
 4. Review the displayed release, checks, dependencies, manifest and source at that commit.
    Complete the second anti-spam check and choose **Submit for review**. The Worker
    checks that the tag still identifies that commit before saving. Retain the reference.

@@ -4,13 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prebuild": "node extension-validator.mjs",
     "dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 4178",
     "build": "node build.mjs",
     "diagrams": "node diagrams.mjs",
     "db:init": "wrangler d1 execute vis-extension-center --local --file schema.sql",
     "moderate": "node moderate.mjs",
     "test": "npm run build && vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "premoderate": "node extension-validator.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -24,6 +26,7 @@
     "wrangler": "4.147.0"
   },
   "dependencies": {
+    "ajv": "8.20.0",
     "marked": "18.0.14",
     "smol-toml": "1.9.0"
   },

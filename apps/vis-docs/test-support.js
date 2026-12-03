@@ -18,6 +18,7 @@ export async function runtimeFixture({
       tokens: new Set(),
       contents: new Map(),
       manifest: readFileSync('examples/vis-greeter/pyproject.toml', 'utf8'),
+      contract: JSON.parse(readFileSync('examples/vis-greeter/vis-extension.json', 'utf8')),
     },
     revision = 'a'.repeat(40);
   controls.releases = [
@@ -32,6 +33,7 @@ export async function runtimeFixture({
   ];
   controls.refs = new Map();
   controls.manifests = new Map();
+  controls.contracts = new Map();
   const result = await build({
     entryPoints: ['worker.js'],
     bundle: true,
@@ -174,6 +176,19 @@ export async function runtimeFixture({
                   const value = controls.contents.get(path);
                   return json(value, value === null ? 404 : 200);
                 }
+                if (path.endsWith('vis-extension.json')) {
+                  const text = JSON.stringify(
+                    controls.contracts.get(url.searchParams.get('ref')) || controls.contract,
+                  );
+                  return json({
+                    type: 'file',
+                    encoding: 'base64',
+                    size: Buffer.byteLength(text),
+                    content: Buffer.from(text).toString('base64'),
+                  });
+                }
+                if (path.endsWith('/babashka') || path === 'babashka')
+                  return json([{ name: 'bb.edn', type: 'file' }]);
                 if (path.endsWith('pyproject.toml')) {
                   const manifest =
                     controls.manifests.get(url.searchParams.get('ref')) || controls.manifest;
@@ -199,6 +214,8 @@ export async function runtimeFixture({
                     : [
                         { name: 'pyproject.toml', type: 'file' },
                         { name: 'extension.py', type: 'file' },
+                        { name: 'vis-extension.json', type: 'file' },
+                        { name: 'babashka', type: 'dir' },
                         { name: 'README.md', type: 'file' },
                       ],
                 );

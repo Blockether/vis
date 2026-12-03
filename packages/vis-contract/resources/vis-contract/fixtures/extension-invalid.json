@@ -1,0 +1,192 @@
+{
+  "missing_babashka": {
+    "contract_version": 1,
+    "name": "vis-greeter",
+    "version": "1.0.0",
+    "description": "Small greeting tools for Vis.",
+    "category": "tools",
+    "alias": "greeter",
+    "prompts": {
+      "python": "Use greeter.greet(\"Ada\") to return a greeting.",
+      "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
+    },
+    "tools": [
+      {
+        "id": "greet",
+        "doc": "Return a greeting for a name.",
+        "parameters": [
+          {
+            "name": "name",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "result": {
+          "type": "string"
+        }
+      }
+    ],
+    "implementations": {
+      "python": {
+        "entry": "extension.py"
+      }
+    }
+  },
+  "unsafe_entry": {
+    "contract_version": 1,
+    "name": "vis-greeter",
+    "version": "1.0.0",
+    "description": "Small greeting tools for Vis.",
+    "category": "tools",
+    "alias": "greeter",
+    "prompts": {
+      "python": "Use greeter.greet(\"Ada\") to return a greeting.",
+      "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
+    },
+    "tools": [
+      {
+        "id": "greet",
+        "doc": "Return a greeting for a name.",
+        "parameters": [
+          {
+            "name": "name",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "result": {
+          "type": "string"
+        }
+      }
+    ],
+    "implementations": {
+      "python": {
+        "entry": "extension.py"
+      },
+      "babashka": {
+        "entry": "../bb.edn",
+        "ns": "vis-greeter.core"
+      }
+    }
+  },
+  "bad_parameter": {
+    "contract_version": 1,
+    "name": "vis-greeter",
+    "version": "1.0.0",
+    "description": "Small greeting tools for Vis.",
+    "category": "tools",
+    "alias": "greeter",
+    "prompts": {
+      "python": "Use greeter.greet(\"Ada\") to return a greeting.",
+      "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
+    },
+    "tools": [
+      {
+        "id": "greet",
+        "doc": "Return a greeting for a name.",
+        "parameters": [
+          {
+            "name": "name",
+            "type": "string",
+            "required": true,
+            "default": "Ada"
+          }
+        ],
+        "result": {
+          "type": "string"
+        }
+      }
+    ],
+    "implementations": {
+      "python": {
+        "entry": "extension.py"
+      },
+      "babashka": {
+        "entry": "babashka/bb.edn",
+        "ns": "vis-greeter.core"
+      }
+    }
+  },
+  "bad_result_schema": {
+    "contract_version": 1,
+    "name": "vis-greeter",
+    "version": "1.0.0",
+    "description": "Small greeting tools for Vis.",
+    "category": "tools",
+    "alias": "greeter",
+    "prompts": {
+      "python": "Use greeter.greet(\"Ada\") to return a greeting.",
+      "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
+    },
+    "tools": [
+      {
+        "id": "greet",
+        "doc": "Return a greeting for a name.",
+        "parameters": [
+          {
+            "name": "name",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "result": {
+          "type": "unknown"
+        }
+      }
+    ],
+    "implementations": {
+      "python": {
+        "entry": "extension.py"
+      },
+      "babashka": {
+        "entry": "babashka/bb.edn",
+        "ns": "vis-greeter.core"
+      }
+    }
+  },
+  "runtime_setting_callback": {
+    "contract_version": 1,
+    "name": "vis-greeter",
+    "version": "1.0.0",
+    "description": "Small greeting tools for Vis.",
+    "category": "tools",
+    "alias": "greeter",
+    "prompts": {
+      "python": "Use greeter.greet(\"Ada\") to return a greeting.",
+      "babashka": "Use (greeter/greet \"Ada\") to return a greeting."
+    },
+    "tools": [
+      {
+        "id": "greet",
+        "doc": "Return a greeting for a name.",
+        "parameters": [
+          {
+            "name": "name",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "result": {
+          "type": "string"
+        }
+      }
+    ],
+    "implementations": {
+      "python": {
+        "entry": "extension.py"
+      },
+      "babashka": {
+        "entry": "babashka/bb.edn",
+        "ns": "vis-greeter.core"
+      }
+    },
+    "settings": [
+      {
+        "id": "greet",
+        "label": "Greet",
+        "default": true,
+        "on_change_fn": "greet"
+      }
+    ]
+  }
+}

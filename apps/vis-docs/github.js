@@ -1,4 +1,5 @@
 import { parse } from 'smol-toml';
+import validateExtension from './.generated/extension-validator.cjs';
 
 export class RequestError extends Error {
   constructor(message, status = 400) {
@@ -197,6 +198,30 @@ export function manifestMetadata(text) {
     skills: skillPaths,
   };
 }
+export function extensionContract(text) {
+  let contract;
+  try {
+    contract = JSON.parse(text);
+  } catch {
+    throw new RequestError('vis-extension.json is not valid JSON.');
+  }
+  let valid;
+  try {
+    valid = validateExtension(contract);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    throw new RequestError('vis-extension.json has too many nested values.');
+  }
+  if (!valid) {
+    const { instancePath, keyword, message } = validateExtension.errors[0];
+    // Do not echo publisher-supplied property names or values.
+    const field = instancePath.replace(/[^/a-z0-9_]/gi, '');
+    throw new RequestError(
+      'Invalid vis-extension.json at ' + (field || '/') + ': ' + (message || keyword) + '.',
+    );
+  }
+  return contract;
+}
 // Catalog releases use a canonical, sortable subset of PEP 440; the SDK checks runtime requirements.
 export function releaseVersion(version) {
   const match =
@@ -309,12 +334,14 @@ export async function inspectRepository(source, env, guard) {
     github(api + '/contents' + (path ? '/' + encoded(path) : '') + '?ref=' + sha);
   const entries = await contents(subdirectory);
   assert(Array.isArray(entries), 'Project folder must be a directory.');
-  const regular = (name) =>
-    entries.find((e) => e.name === name && e.type === 'file' && !e.submodule_git_url);
+  const regular = (files, name) =>
+    Array.isArray(files) &&
+    files.some((e) => e.name === name && e.type === 'file' && !e.submodule_git_url);
   assert(
-    regular('pyproject.toml') && regular('extension.py'),
+    regular(entries, 'pyproject.toml') && regular(entries, 'extension.py'),
     'pyproject.toml and extension.py must be files in the selected folder; set Project folder for a monorepo.',
   );
+  assert(regular(entries, 'vis-extension.json'), 'Add vis-extension.json to the selected folder.');
   const prefix = subdirectory ? subdirectory + '/' : '';
   async function textFile(path) {
     const file = await contents(prefix + path);
@@ -340,6 +367,23 @@ export async function inspectRepository(source, env, guard) {
     }
   }
   const metadata = manifestMetadata(await textFile('pyproject.toml'));
+  const contract = extensionContract(await textFile('vis-extension.json'));
+  for (const key of ['name', 'version', 'description', 'category'])
+    assert(contract[key] === metadata[key], `vis-extension.json ${key} must match pyproject.toml.`);
+  const babashkaEntry = contract.implementations.babashka.entry;
+  const [folder, filename] = babashkaEntry.split('/');
+  assert(
+    entries.some((entry) => entry.name === folder && entry.type === 'dir') &&
+      regular(await contents(prefix + folder), filename),
+    `Babashka needs a regular file at ${babashkaEntry}.`,
+  );
+  const skills = (contract.skills ?? []).map(skillPath);
+  assert(new Set(skills).size === skills.length, 'vis-extension.json repeats a skills directory.');
+  assert(
+    metadata.skills.every((path) => skills.includes(path)),
+    'Declare the skills from pyproject.toml in vis-extension.json.',
+  );
+  metadata.skills = skills;
   const version = releaseVersion(metadata.version);
   assert(
     ['v' + metadata.version, metadata.name + '/v' + metadata.version].includes(release.tag_name),
@@ -359,10 +403,7 @@ export async function inspectRepository(source, env, guard) {
   for (const path of metadata.skills) {
     const files = await contents(prefix + path);
     assert(
-      Array.isArray(files) &&
-        files.some(
-          (entry) => entry.name === 'SKILL.md' && entry.type === 'file' && !entry.submodule_git_url,
-        ),
+      regular(files, 'SKILL.md'),
       'Each skills directory must contain a SKILL.md file.',
     );
   }

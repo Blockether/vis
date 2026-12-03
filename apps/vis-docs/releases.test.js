@@ -28,6 +28,7 @@ beforeEach(async () => {
   });
   fixture.controls.refs.clear();
   fixture.controls.manifests.clear();
+  fixture.controls.contracts.clear();
   fixture.controls.tokens.clear();
   fixture.controls.contents.clear();
   await fixture.db.batch(
@@ -54,6 +55,7 @@ function publish(version, digit, extra = {}) {
     revision,
     manifest.replace('version = "1.0.0"', 'version = "' + version + '"'),
   );
+  fixture.controls.contracts.set(revision, { ...fixture.controls.contract, version });
   return { release_tag, revision };
 }
 async function post(path, source = {}) {

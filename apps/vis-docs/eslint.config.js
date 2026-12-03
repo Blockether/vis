@@ -1,6 +1,6 @@
 import js from '@eslint/js';
 export default [
-  { ignores: ['dist/**', 'node_modules/**', 'center-data/**', '.wrangler/**', '.venv/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'center-data/**', '.generated/**', '.wrangler/**', '.venv/**'] },
   js.configs.recommended,
   {
     files: ['**/*.js', '**/*.mjs'],

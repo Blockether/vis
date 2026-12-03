@@ -22,6 +22,7 @@ beforeEach(async () => {
   fixture.controls.tokens.clear();
   fixture.controls.contents.clear();
   fixture.controls.manifest = readFileSync('examples/vis-greeter/pyproject.toml', 'utf8');
+  fixture.controls.contract = JSON.parse(readFileSync('examples/vis-greeter/vis-extension.json', 'utf8'));
   await fixture.db.batch(
     [
       'DELETE FROM submissions',
@@ -465,6 +466,19 @@ test.each([
     [{ name: 'pyproject.toml', type: 'file' }],
     'extension.py',
   ],
+  [
+    'missing extension contract',
+    'plugins/greeting',
+    [{ name: 'pyproject.toml', type: 'file' }, { name: 'extension.py', type: 'file' }],
+    'vis-extension.json',
+  ],
+  ['missing Babashka entrypoint', 'plugins/greeting/babashka', [], 'babashka/bb.edn'],
+  [
+    'Babashka entrypoint symlink',
+    'plugins/greeting/babashka',
+    [{ name: 'bb.edn', type: 'symlink' }],
+    'babashka/bb.edn',
+  ],
   ['project is not a directory', 'plugins/greeting', { type: 'file' }, 'directory'],
   ['missing source directory', 'plugins/greeting/src', null, 'not found'],
   ['missing skill file', 'plugins/greeting/skills/greeting', [], 'SKILL.md'],
@@ -483,7 +497,10 @@ test.each([
     else {
       fixture.controls.contents.set(kind, value);
       if (kind.endsWith('/src')) fixture.controls.manifest += '\nsource_paths = ["src"]';
-      if (kind.includes('/skills/')) fixture.controls.manifest += '\nskills = ["skills/greeting"]';
+      if (kind.includes('/skills/')) {
+        fixture.controls.manifest += '\nskills = ["skills/greeting"]';
+        fixture.controls.contract.skills = ['skills/greeting'];
+      }
     }
     for (const path of ['/api/preview', '/api/submissions']) {
       const response = await post(path, { revision: fixture.revision });
@@ -493,11 +510,38 @@ test.each([
     expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
   },
 );
+test('Center rejects malformed JSON at the pinned release', async () => {
+  const text = '{"contract_version":';
+  fixture.controls.contents.set('plugins/greeting/vis-extension.json', {
+    type: 'file',
+    encoding: 'base64',
+    size: Buffer.byteLength(text),
+    content: Buffer.from(text).toString('base64'),
+  });
+  const response = await post('/api/preview', { revision: fixture.revision });
+  expect(response.status).toBe(400);
+  expect((await response.json()).error).toContain('vis-extension.json is not valid JSON');
+});
+test.each([
+  ['missing runtime declaration', (c) => delete c.implementations.babashka, 'babashka'],
+  ['wrong entry path', (c) => (c.implementations.python.entry = 'other.py'), '/implementations/python/entry'],
+  ['wrong package name', (c) => (c.name = 'other'), 'name must match'],
+])('Center rejects a contract with %s', async (_label, change, message) => {
+  change(fixture.controls.contract);
+  for (const path of ['/api/preview', '/api/submissions']) {
+    const response = await post(path, { revision: fixture.revision });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain(message);
+  }
+  expect((await fixture.db.prepare('SELECT COUNT(*) AS n FROM submissions').first()).n).toBe(0);
+});
 test('SDK source and skill directories are checked again at the reviewed commit on submission', async () => {
   fixture.controls.manifest = readFileSync(
     '../../packages/vis-agent/examples/greeter/pyproject.toml',
     'utf8',
   );
+  fixture.controls.contract.description = 'Typed greeting tools and an optional greeting procedure.';
+  fixture.controls.contract.skills = ['skills/greeting'];
   fixture.controls.contents.set('plugins/greeting/skills/greeting', [
     { name: 'SKILL.md', type: 'file' },
   ]);
@@ -507,7 +551,7 @@ test('SDK source and skill directories are checked again at the reviewed commit 
   expect(preview.skills).toEqual(['skills/greeting']);
   fixture.controls.requests = [];
   expect((await post('/api/submissions', { revision: preview.revision })).status).toBe(202);
-  for (const folder of ['src', 'skills/greeting'])
+  for (const folder of ['src', 'skills/greeting', 'vis-extension.json', 'babashka'])
     expect(fixture.controls.requests).toContain(
       'https://api.github.com/repos/example/extensions/contents/plugins/greeting/' +
         folder +

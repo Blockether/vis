@@ -1,5 +1,6 @@
 /node_modules/
 /dist/
+/.generated/
 /center-data/
 /.wrangler/
 /.dev.vars

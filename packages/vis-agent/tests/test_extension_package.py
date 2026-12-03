@@ -31,6 +31,85 @@ source_paths = ["src"]
 REPOSITORY = "https://github.com/example/extensions"
 # The conftest replaces the network report in every test; this keeps the real one.
 COUNT_DOWNLOAD = package._count_download
+ROOT = Path(__file__).resolve().parents[3]
+DUAL = ROOT / "apps/vis-docs/examples/vis-greeter"
+
+
+def test_runtime_installs_have_separate_pointers(tmp_path):
+    source = tmp_path / "source"
+    shutil.copytree(DUAL, source)
+    target = tmp_path / "installed"
+    # Babashka does not read or check Python code or Python dependencies.
+    python = source / "pyproject.toml"
+    manifest = python.read_text()
+    python.write_text("invalid TOML")
+    bb = package.install(source, target, trust=True, runtime="babashka")
+    assert bb["implementation"] == {
+        "entry": "babashka/bb.edn",
+        "ns": "vis-greeter.core",
+    }
+    bb_pointer = package.install_pointer(target, "vis-greeter", "babashka")
+    assert bb_pointer == target / ".runtimes/babashka/vis-greeter/current"
+    assert bb_pointer.resolve() == source
+    py_pointer = target / "vis-greeter/current"
+    assert not py_pointer.exists()
+    python.write_text(manifest)
+    installed_python = package.install(source, target, trust=True, runtime="python")
+    assert installed_python["implementation"] == {"entry": "extension.py"}
+    assert package.install_pointer(target, "vis-greeter", "python") == py_pointer
+    assert py_pointer.resolve() == source
+    assert bb_pointer.resolve() == source
+
+
+def test_remote_snapshots_prepare_only_the_selected_runtime(tmp_path, monkeypatch):
+    def checkout(_repository, directory, revision):
+        shutil.copytree(DUAL, directory)
+        return revision
+
+    monkeypatch.setattr(package, "_checkout", checkout)
+    results = {
+        runtime: package.install(
+            REPOSITORY, tmp_path, trust=True, revision="a" * 40, runtime=runtime
+        )
+        for runtime in ("python", "babashka")
+    }
+    for runtime, result in results.items():
+        snapshot = Path(result["path"])
+        other = "babashka" if runtime == "python" else "python"
+        assert (
+            package.install_pointer(tmp_path, "vis-greeter", runtime).resolve()
+            == snapshot
+        )
+        assert (snapshot / result["implementation"]["entry"]).is_file()
+        assert not (snapshot / results[other]["implementation"]["entry"]).exists()
+        assert (snapshot / "vis-extension.json").is_file()
+
+
+def test_legacy_package_is_python_only(tmp_path):
+    source = project(tmp_path / "source")
+    assert package.select_implementation(source, "python") == {"entry": "extension.py"}
+    with pytest.raises(ValueError, match="vis-extension.json"):
+        package.install(source, tmp_path / "installed", trust=True, runtime="babashka")
+    with pytest.raises(ValueError, match="Runtime must be python or babashka"):
+        package.install(source, tmp_path / "installed", trust=True, runtime="other")
+
+
+def test_missing_or_escaping_runtime_entry_does_not_install(tmp_path):
+    source = tmp_path / "source"
+    shutil.copytree(DUAL, source)
+    entry = source / "babashka/bb.edn"
+    entry.unlink()
+    target = tmp_path / "installed"
+    for _ in range(2):
+        with pytest.raises(ValueError, match="babashka/bb.edn"):
+            package.install(source, target, trust=True, runtime="babashka")
+        assert not package.install_pointer(target, "vis-greeter", "babashka").exists()
+        if not entry.is_symlink():
+            outside = tmp_path / "outside.edn"
+            outside.write_text("{}")
+            entry.symlink_to(outside)
+    # Python does not need the Babashka entry when it already has a valid contract.
+    assert package.select_implementation(source, "python") == {"entry": "extension.py"}
 
 
 def project(directory, manifest=MANIFEST):

@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vis.blockether.com/schema/extension.json",
+  "title": "Extension package contract",
+  "description": "The registration data in vis-extension.json. Implementation files contain code, not shared declarations.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 80,
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 240,
+      "minLength": 1
+    },
+    "category": {
+      "enum": [
+        "tools",
+        "providers",
+        "workflows"
+      ]
+    },
+    "alias": {
+      "$ref": "#/$defs/identifier"
+    },
+    "prompts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "python": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "babashka": {
+          "type": "string",
+          "maxLength": 32768
+        }
+      },
+      "required": [
+        "python",
+        "babashka"
+      ]
+    },
+    "settings": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/setting"
+      }
+    },
+    "env": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "uniqueItems": true
+    },
+    "skills": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/skill"
+      },
+      "uniqueItems": true
+    },
+    "tools": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/tool"
+      },
+      "uniqueItems": true
+    },
+    "implementations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "python": {
+          "$ref": "#/$defs/python_implementation"
+        },
+        "babashka": {
+          "$ref": "#/$defs/babashka_implementation"
+        }
+      },
+      "required": [
+        "python",
+        "babashka"
+      ]
+    }
+  },
+  "required": [
+    "contract_version",
+    "name",
+    "version",
+    "description",
+    "category",
+    "prompts",
+    "tools",
+    "implementations"
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+    },
+    "relative_path": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?:(?!\\.{1,2}(?:/|$)|(?:\\.git|\\.venv(?:-[^/]*)?|venv|__pycache__|node_modules|\\.DS_Store)(?:/|$)|\\.env)[^\\\\/:\\u0000-\\u001f\\u007f]+/)*(?!\\.{1,2}$|(?:\\.git|\\.venv(?:-[^/]*)?|venv|__pycache__|node_modules|\\.DS_Store)$|\\.env)[^\\\\/:\\u0000-\\u001f\\u007f]+$"
+    },
+    "skill": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/relative_path"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/relative_path"
+            },
+            "settings": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      ]
+    },
+    "setting": {
+      "$ref": "toggle.json#/$defs/contribution",
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "visible_fn"
+            ]
+          },
+          {
+            "required": [
+              "on_change_fn"
+            ]
+          },
+          {
+            "required": [
+              "validate_fn"
+            ]
+          },
+          {
+            "required": [
+              "preview_fn"
+            ]
+          },
+          {
+            "required": [
+              "check_fn"
+            ]
+          },
+          {
+            "required": [
+              "on_change"
+            ]
+          },
+          {
+            "required": [
+              "read"
+            ]
+          },
+          {
+            "required": [
+              "write"
+            ]
+          }
+        ]
+      }
+    },
+    "json_type": {
+      "enum": [
+        "null",
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "array",
+        "object"
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "type": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/json_type"
+            },
+            {
+              "type": "array",
+              "maxItems": 7,
+              "items": {
+                "$ref": "#/$defs/json_type"
+              },
+              "minItems": 2,
+              "uniqueItems": true
+            }
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default": {},
+        "aliases": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "uniqueItems": true
+        },
+        "doc": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "required"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "required": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "default"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier",
+          "description": "The stable tool name and the function name in each implementation."
+        },
+        "doc": {
+          "type": "string",
+          "maxLength": 8192,
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/parameter"
+          },
+          "uniqueItems": true
+        },
+        "result": {
+          "$ref": "https://json-schema.org/draft/2020-12/schema",
+          "description": "A JSON Schema for the result data. Use the full schema ID and definition pointer for a shared language result."
+        },
+        "tag": {
+          "$ref": "symbol.json#/$defs/callable/properties/tag"
+        }
+      },
+      "required": [
+        "id",
+        "doc",
+        "parameters",
+        "result"
+      ]
+    },
+    "python_implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "const": "extension.py"
+        }
+      },
+      "required": [
+        "entry"
+      ]
+    },
+    "babashka_implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "const": "babashka/bb.edn"
+        },
+        "ns": {
+          "type": "string",
+          "maxLength": 240,
+          "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$"
+        }
+      },
+      "required": [
+        "entry",
+        "ns"
+      ]
+    }
+  }
+}
