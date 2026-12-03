@@ -94,8 +94,6 @@
     (hashCode [this] (hash-ordered-coll this))
     (equals [this other] (.equiv this other)))
 
-(defmethod print-method Ring [ring ^java.io.Writer w] (print-method (or (seq ring) ()) w))
-
 (defn ring
   "`frames` as a ring that keys its frames with `key-fn`. A ring with this `key-fn`
    comes back unchanged."

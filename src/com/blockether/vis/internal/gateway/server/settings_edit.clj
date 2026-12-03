@@ -1,8 +1,7 @@
 (ns com.blockether.vis.internal.gateway.server.settings-edit
   "Versioned configuration edits shared by the Companion and terminal UI.
    A batch belongs to one owner. Validation and revision checks precede one write."
-  (:require [clojure.walk :as walk]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.scoped :as scoped]
@@ -31,14 +30,13 @@
 (defn rows-revision
   "Content revision for resolved rows. It includes ancestors and explicit values."
   [target toggles access]
-  (util/sha256-hex (util/content-str
-                     (walk/postwalk #(if (map? %) (into (sorted-map) %) %)
-                                    {:target target
-                                     :toggles (mapv digest-secrets toggles)
-                                     :access access
-                                     :agent (when (= "global" (:scope target)) (config/agent-name))
-                                     :machine (when (= "global" (:scope target))
-                                                (:saved (config/machine-name-state)))}))))
+  (util/sha256-hex (util/canonical-json
+                    {:target target
+                     :toggles (mapv digest-secrets toggles)
+                     :access access
+                     :agent (when (= "global" (:scope target)) (config/agent-name))
+                     :machine (when (= "global" (:scope target))
+                                (:saved (config/machine-name-state)))})))
 
 (defn revision
   "Resolve fresh rows to check the revision before a write."

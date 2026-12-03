@@ -19,6 +19,7 @@
    exists."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.inference.runtime :as runtime]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.speech.asr :as asr]
@@ -379,7 +380,7 @@
         (or (get @voice-tensors voice-id)
             (let [voices (get index "voices")
                   voice (or (first (filter #(= voice-id (get % "id")) voices))
-                            (throw (ex-info (str "No VibeVoice voice named " (pr-str voice-id))
+                            (throw (ex-info (str "No VibeVoice voice named " (wire/json-str voice-id))
                                             {:type :speech-tts/unknown-voice
                                              :family :vibevoice
                                              :voice-id voice-id
@@ -428,7 +429,7 @@
     (when (str/blank? spoken)
       (throw (ex-info "Nothing to speak" {:type :speech-tts/blank-text :family :vibevoice})))
     (when-not (some #(= voice (name (:id %))) (voices))
-      (throw (ex-info (str "No VibeVoice voice named " (pr-str voice-id))
+      (throw (ex-info (str "No VibeVoice voice named " (wire/json-str voice-id))
                       {:type :speech-tts/unknown-voice
                        :family :vibevoice
                        :voice-id voice-id
@@ -562,7 +563,7 @@
    file. Never downloads the model."
   [voice-id]
   (when-not (known-voice? voice-id)
-    (throw (ex-info (str "No VibeVoice voice named " (pr-str voice-id))
+    (throw (ex-info (str "No VibeVoice voice named " (wire/json-str voice-id))
                     {:type :speech-tts/unknown-voice :family :vibevoice :voice-id voice-id})))
   (or (sample-on-disk voice-id)
       (when (is-packed-voice voice-id) (assets/install! (samples-asset)) (sample-on-disk voice-id))

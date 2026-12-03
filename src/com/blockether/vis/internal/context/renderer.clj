@@ -5,6 +5,7 @@
    literal with pure JVM code. The live sandbox `session` dict is built from the
    same boundary projection, and `render-ctx-delta` emits executable updates."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.context.engine :as eng]
             [com.blockether.vis.internal.python.env :as env]))
 
@@ -133,14 +134,15 @@
   "```python\n# Your live session context (read-only — never reassign `session`).\n")
 
 (def ^:private bb-session-context-header
-  "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n")
+  "Read-only snapshot of `vis/session`:\n```json\n")
 
 (defn session-context-text?
   "True when `s` is a rendered session context block."
   [s]
   (and (string? s)
        (or (str/starts-with? s SESSION_CONTEXT_HEADER)
-           (str/starts-with? s bb-session-context-header))))
+           (str/starts-with? s bb-session-context-header)
+           (str/starts-with? s "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n"))))
 
 (defn- session-literal
   "The standing `session` literal with one line for each top-level key.
@@ -160,10 +162,7 @@
   ([m babashka?]
    (when (seq m)
      (if babashka?
-       (str bb-session-context-header
-            "{\n"
-            (str/join "\n" (map (fn [[k v]] (str " " (pr-str k) " " (pr-str v))) m))
-            "\n}\n```")
+       (str bb-session-context-header (wire/json-str m) "\n```")
        (str SESSION_CONTEXT_HEADER
             "# Changes arrive as later `session[...] = …` / `del session[...]` lines.\n"
             "session = " (session-literal m)

@@ -2,6 +2,7 @@
   "`vis-agent gateway` commands: start the daemon, report its status, pair a
    companion, stop it and run the terminal client under a gateway lease."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.internal.commandline :as commandline]
             [com.blockether.vis.internal.config.core :as config]
@@ -313,7 +314,7 @@
                          not-empty)]
     (let [port (parse-long raw)]
       (when-not (and port (<= 1 port 65535))
-        (throw (ex-info (str "--port takes a TCP port from 1 to 65535, not " (pr-str raw))
+        (throw (ex-info (str "--port takes a TCP port from 1 to 65535, not " (wire/json-str raw))
                         {:vis/user-error true})))
       port)))
 

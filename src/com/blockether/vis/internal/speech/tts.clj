@@ -16,6 +16,7 @@
    `assets.clj`'s question; this namespace only asks for them by id."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.speech.assets :as assets]
             [com.blockether.vis.internal.speech.residency :as residency]
             [com.blockether.vis.internal.speech.sherpa :as sherpa]
@@ -159,7 +160,7 @@
 
 (defn- unknown-voice!
   [family voice-id voices]
-  (throw (ex-info (str "No " (name family) " voice named " (pr-str voice-id))
+  (throw (ex-info (str "No " (name family) " voice named " (wire/json-str voice-id))
                   {:type :speech-tts/unknown-voice
                    :family family
                    :voice-id voice-id

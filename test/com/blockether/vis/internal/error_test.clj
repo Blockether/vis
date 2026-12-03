@@ -6,11 +6,11 @@
              (it "reads a Throwable's message"
                  (expect (= "boom" (err/error-message (ex-info "boom" {}))))
                  (expect (= "boom" (err/error-message (RuntimeException. "boom")))))
-             (it "prefers :message then :msg on an anomaly map, else prints it"
+             (it "prefers :message then :msg on an anomaly map, else encodes it as JSON"
                  (expect (= "nope" (err/error-message {:message "nope"})))
                  (expect (= "nope" (err/error-message {:msg "nope"})))
                  (expect (= "nope" (err/error-message {:message "nope" :msg "other"})))
-                 (expect (= "{:a 1}" (err/error-message {:a 1})))))
+                 (expect (= "{\"a\":1}" (err/error-message {:a 1})))))
 
 (defdescribe format-error-test
              (it "is idempotent, so a re-formatted error never stutters"

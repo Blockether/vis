@@ -2,6 +2,7 @@
   "Cross-platform path helpers. A LEAF namespace (no project deps) so any
    layer — core, extensions, tests — can normalize without a require cycle."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [taoensso.telemere :as tel])
   (:import [java.io File IOException]
            [java.nio ByteBuffer]
@@ -156,7 +157,7 @@
 
 (defn- refuse-runtime-dir!
   [setting reason]
-  (throw (ex-info (str "VIS_RUNTIME_DIR " (pr-str (str setting)) " " reason ".")
+  (throw (ex-info (str "VIS_RUNTIME_DIR " (wire/json-str (str setting)) " " reason ".")
                   {:type :vis/runtime-dir :runtime-dir (str setting) :reason reason})))
 
 (defn- shared-permissions

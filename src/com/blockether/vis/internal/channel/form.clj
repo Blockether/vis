@@ -12,7 +12,8 @@
    Transformed fields (`:stdout`/`:error` bounded, `:silent`/`:duration_ms`
    renamed) stay as explicit gateway overrides — they are not carried verbatim, so
    they are NOT in this set."
-  (:require [clojure.string :as str]
+  (:require [charred.api :as json]
+            [clojure.string :as str]
             [com.blockether.svar.core :as svar]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.python.format :as pyfmt]
@@ -265,7 +266,7 @@
               (str "# Recover exact stdout: r = await read_session(view=\"blocks\", turn=" turn
                    ", iteration=" iteration "); b = next(b for b in "
                    "r[\"transcript\"][\"turns\"][0][\"iterations\"][0][\"blocks\"] "
-                   "if b.get(\"svar_tool_call_id\") == " (pr-str call-id) ") # "
+                   "if b.get(\"svar_tool_call_id\") == " (json/write-json-str call-id :escape-slash false :escape-unicode false) ") # "
                    "Read again with block=b[\"position\"]+1 and limit=b[\"stdout_chars\"] for all text. "
                    "Filter it or write it to a file.")
               :else "# To see more, slice or filter the result in the sandbox and print less.")

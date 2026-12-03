@@ -160,7 +160,7 @@
    gateway's stderr log. The explicit stderr line remains visible when the
    gateway's asynchronous telemetry handler is saturated."
   [event data]
-  (let [message (str "gateway " (name event) " " (pr-str data))]
+  (let [message (str "gateway " (name event) " " (wire/json-str data))]
     (tel/log! :warn [message])
     (.println System/err (str (java.time.Instant/now) " WARN " message))))
 

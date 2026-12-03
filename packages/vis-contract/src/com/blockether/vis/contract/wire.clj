@@ -143,6 +143,23 @@
   ^String [x]
   (canonical-json-str (->wire x)))
 
+(defn ordered-json-str
+  "Encode a value for content identity. Sort object keys and set elements at
+   every level. Array order is unchanged. Uses the same values and key spellings
+   as [[json-str]]."
+  ^String [x]
+  (letfn [(ordered [v]
+            (cond (map? v) (let [result (reduce-kv (fn [m k item]
+                                                     (assoc m (wire-key k) (ordered item)))
+                                                   (sorted-map)
+                                                   v)]
+                             (when-not (= (count v) (count result)) (throw-key-collision! v wire-key))
+                             result)
+                  (set? v) (->> v (map ordered) (sort-by canonical-json-str) vec)
+                  (coll? v) (mapv ordered v)
+                  :else (->wire v)))]
+    (canonical-json-str (ordered x))))
+
 (defn parse-json
   "Parse a JSON string into the canonical wire shape: snake_case STRING map
    keys, identical to [[canonical]]. Returns nil on blank or malformed input

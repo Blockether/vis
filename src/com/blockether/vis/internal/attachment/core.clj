@@ -34,6 +34,7 @@
    the same row is simply dropped and the session keeps working."
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.document :as contract]
             [com.blockether.vis.internal.format :as fmt]
             [com.blockether.vis.internal.attachment.image-convert :as image-convert]
@@ -1352,7 +1353,7 @@
     (if (contains? audiences audience)
       audience
       (throw (ex-info (str "attach: unknown audience "
-                           (pr-str value)
+                           (wire/json-str value)
                            ". Use "
                            (str/join ", " (get-in gateway-defs ["attachment_audience" "enum"]))
                            ".")

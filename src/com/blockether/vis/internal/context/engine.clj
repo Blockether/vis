@@ -3,7 +3,9 @@
 
    The mutable session state lives outside this namespace; these functions advance
    the turn/iteration cursor and compute utilization metadata."
-  (:require [clojure.string :as str]
+  (:require [charred.api :as json]
+            [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.channel.form :as form]))
 
 (def DEFAULT_PROMPT_BUDGET_TOKENS
@@ -425,7 +427,7 @@
             (seq errors) {:error (str "fold_session: not a step key: "
                                       (str/join ", "
                                                 (map (fn [[_ token why]]
-                                                       (cond-> (pr-str token)
+                                                       (cond-> (wire/json-str token)
                                                          why
                                                          (str " (" why ")")))
                                                      errors))
@@ -937,9 +939,10 @@
 (defn fold-call
   "The model-facing call that folds a scope and prints the receipt."
   [babashka? scope]
-  (if babashka?
-    (str "(println (vis/fold_session " (pr-str scope) " gist))")
-    (str "print(fold_session(" (pr-str scope) ", gist))")))
+  (let [literal (json/write-json-str scope :escape-slash false :escape-unicode false)]
+    (if babashka?
+      (str "(println (vis/fold_session " literal " gist))")
+      (str "print(fold_session(" literal ", gist))"))))
 
 (defn over-budget-hint
   "Stateful compaction guidance for `session_utilization`.

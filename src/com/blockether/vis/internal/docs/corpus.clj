@@ -16,6 +16,7 @@
   (:refer-clojure :exclude [record?])
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.foundation.harness.discovery :as discovery]
             [com.blockether.vis.internal.extension.manifest :as manifest]
             [taoensso.telemere :as tel]))
@@ -167,7 +168,7 @@
   [resource record]
   (if (and (record? record) (page-names-a-file? record))
     record
-    (throw (ex-info (str "Invalid document record in " (pr-str resource))
+    (throw (ex-info (str "Invalid document record in " (wire/json-str resource))
                     {:type :vis.doc/invalid-record
                      :resource resource
                      :name (:name record)
@@ -535,7 +536,7 @@ Everything else — "
                (when (pos? more) (str " and " more " more"))
                ". "))]
 
-    (str (pr-str (str target))
+    (str (wire/json-str (str target))
          " is not a handle. " near
          "`doc()` lists the verbs a session starts from; "
          "`apropos(pattern)` searches every known name and page outline.")))

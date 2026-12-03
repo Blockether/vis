@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.util-test
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.util :as util]
             [lazytest.core :refer [defdescribe expect it throws?]]))
 
@@ -189,15 +190,21 @@
                  (expect (= "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
                             (util/sha256-hex "")))))
 
-(defdescribe content-str-test
+(defdescribe canonical-json-test
              ;; User request 2026-11-01: init! caps the print vars for logs, and digests and
-             ;; stored EDN printed only the first hundred elements.
+             ;; stored text included only the first hundred elements.
              (it "prints every element and level under the process print caps"
                  (let [value {:items (vec (range 150)) :deep [[[[[[[[[[[[1]]]]]]]]]]]]}]
                    (binding [*print-length* 100
                              *print-level* 10]
 
-                     (expect (= value (read-string (util/content-str value))))))))
+                     (expect (= (wire/canonical value) (wire/parse-json (util/canonical-json value)))))))
+             (it "sorts object keys and sets at every level without changing array order"
+                 (let [left (array-map :z #{"z" "a"} :a [(array-map :y 0 :x :yes) 2 1])
+                       right (array-map :a [(array-map :x :yes :y 0) 2 1] :z (sorted-set "a" "z"))]
+                   (expect (= "{\"a\":[{\"x\":\"yes\",\"y\":0},2,1],\"z\":[\"a\",\"z\"]}"
+                              (util/canonical-json left)
+                              (util/canonical-json right))))))
 
 (defdescribe secret-bytes-test
              (it "matches the RFC 4231 HMAC-SHA256 test vector"

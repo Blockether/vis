@@ -34,6 +34,7 @@
    caches stay in native memory, as in [[com.blockether.vis.internal.speech.vibevoice]]."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.speech.assets :as assets]
             [com.blockether.vis.internal.speech.tts :as tts]
@@ -371,7 +372,7 @@
     (when (str/blank? spoken)
       (throw (ex-info "Nothing to speak" {:type :speech-tts/blank-text :family :qwen})))
     (when-not (known-voice? voice)
-      (throw (ex-info (str "No Qwen3-TTS voice named " (pr-str voice-id))
+      (throw (ex-info (str "No Qwen3-TTS voice named " (wire/json-str voice-id))
                       {:type :speech-tts/unknown-voice
                        :family :qwen
                        :voice-id voice-id
@@ -432,7 +433,7 @@
    the file. Never downloads the model."
   [voice-id]
   (when-not (known-voice? voice-id)
-    (throw (ex-info (str "No Qwen3-TTS voice named " (pr-str voice-id))
+    (throw (ex-info (str "No Qwen3-TTS voice named " (wire/json-str voice-id))
                     {:type :speech-tts/unknown-voice :family :qwen :voice-id voice-id})))
   (or (sample-on-disk voice-id)
       (when (installed-for? voice-id)

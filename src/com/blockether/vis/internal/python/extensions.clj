@@ -4562,7 +4562,7 @@
 
                     (.getCanonicalFile root)))]
 
-    (util/sha256-hex (util/content-str
+    (util/sha256-hex (util/canonical-json
                        [(vec (for [^File f
                                    entries
 
@@ -4962,9 +4962,9 @@ __import__('vis_sdk').load()
   ^File [project-root path]
   (io/file (.getParentFile (io/file (runtime/packages-dir)))
            "registrations"
-           (str (util/sha256-hex (util/content-str [project-root path])) ".json")))
+           (str (util/sha256-hex (util/canonical-json [project-root path])) ".json")))
 
-(defn- manifest-digest [inputs] (util/sha256-hex (util/content-str [@manifest-host inputs])))
+(defn- manifest-digest [inputs] (util/sha256-hex (util/canonical-json [@manifest-host inputs])))
 
 (defn- read-manifest
   "`{:file :registration}` for the saved registration of `path`, when `inputs-for` gives
@@ -5370,7 +5370,7 @@ __import__('vis_sdk').load()
                              (try (shared-environment? project-root project)
                                   (catch Throwable _ ::unknown-environment)))
               :packages (package-digest packages)
-              :env (util/sha256-hex (util/content-str (into (sorted-map)
+              :env (util/sha256-hex (util/canonical-json (into (sorted-map)
                                                             (resolve-declared-env (map :name
                                                                                        declared)
                                                                                   env-value))))}))
@@ -5510,10 +5510,10 @@ __import__('vis_sdk').load()
                                  :stale? (boolean previous)
                                  :loaded-fingerprint
                                  (when previous
-                                   (util/sha256-hex (util/content-str
+                                   (util/sha256-hex (util/canonical-json
                                                       (select-keys previous [:sha :code-sha]))))
                                  :requested-fingerprint
-                                 (util/sha256-hex (util/content-str
+                                 (util/sha256-hex (util/canonical-json
                                                     {:sha sha :code-sha source-sha}))}))))))))
            ;; An install can fail before there is an entry to scan.
            (swap! failures into

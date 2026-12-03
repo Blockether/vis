@@ -13,11 +13,10 @@
   (:require [clojure.java.io :as io]
             [com.blockether.nativeresolver :as nr]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.util :as util]
             [taoensso.telemere :as tel])
   (:import (java.io File)
-           (java.net JarURLConnection URL)
-           (java.nio.charset StandardCharsets)
-           (java.security MessageDigest)))
+           (java.net JarURLConnection URL)))
 
 (set! *warn-on-reflection* true)
 
@@ -41,9 +40,7 @@
 (defn stamp-key
   "Short hex key of `url` and its container stamp."
   [url stamp]
-  (let [digest (.digest (MessageDigest/getInstance "SHA-256")
-                        (.getBytes (pr-str [(str url) stamp]) StandardCharsets/UTF_8))]
-    (apply str (map #(format "%02x" (bit-and (long %) 0xff)) (take 8 digest)))))
+  (subs (util/sha256-hex (util/canonical-json [(str url) stamp])) 0 16))
 
 (defn- root-dir ^File [id] (io/file (paths/vis-home) "native" (str id)))
 

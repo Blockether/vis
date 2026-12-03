@@ -591,7 +591,7 @@
   [tone]
   (when tone
     (when-not (tone? tone)
-      (invalid-view! (str "unknown tone " (pr-str tone)
+      (invalid-view! (str "unknown tone " (wire/json-str tone)
                           " — a surface paints one of " (str/join ", " (sort (map name tone?))))))
     (str "[" (name tone) "] ")))
 
@@ -1583,7 +1583,7 @@
           (or (str/starts-with? head indeterminate-line) (re-find #"^\*\*\d+%\*\*" head)) :progress
           (re-matches #"\*\*[^*]+\*\*" text) :status
           (re-find #"^\*\*[^*]+\*\* " text) :stat
-          :else (invalid-markdown! at (str "no live node paints this: " (pr-str head))))))
+          :else (invalid-markdown! at (str "no live node paints this: " (wire/json-str head))))))
 
 (defmulti ^:private markdown->node
   "One node per markdown form — [[node->markdown]] read backwards, method for
@@ -2106,7 +2106,7 @@
                                 (invalid-markdown!
                                   at
                                   (str "a link is `[label](url)`, a path or an attachment, not "
-                                       (pr-str body))))]
+                                       (wire/json-str body))))]
 
                         (cond-> {:label label :target-kind kind :target target}
                           tone
@@ -2129,7 +2129,7 @@
         _
         (when-not (reason? ending)
           (invalid-markdown! at
-                             (str "no view ends " (pr-str named)
+                             (str "no view ends " (wire/json-str named)
                                   " — " (str/join ", " (sort (map name reason?))))))
 
         stated

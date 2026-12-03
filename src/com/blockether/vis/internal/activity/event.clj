@@ -228,16 +228,6 @@
   (let [bounded (bounded-text rendered limit)]
     {:text bounded :is-truncated (not= rendered bounded)}))
 
-(defn- bounded-summary
-  [value limit]
-  (let [{:keys [value is-truncated]}
-        (bounded-redact-result value)
-
-        bounded
-        (bounded-rendered (pr-str value) limit)]
-
-    (update bounded :is-truncated #(or % is-truncated))))
-
 (defn- result-json
   [value]
   (try (wire/json-str value)
@@ -317,23 +307,26 @@
                  (nil? value) ["nil"]
                  (boolean? value) ["boolean" value]
                  (string? value) (scalar "string" value)
-                 (keyword? value) (scalar "keyword" (str value))
+                 (keyword? value) (scalar "keyword" (wire/->wire value))
                  (integer? value) (scalar "integer" (str value))
-                 (number? value) (scalar "number" (pr-str value))
+                 (ratio? value) (scalar "ratio" (str value))
+                 (decimal? value) (scalar "decimal" (str value))
+                 (and (number? value) (Double/isFinite (double value)))
+                 (scalar (if (instance? Float value) "float" "number") (wire/json-str value))
                  (or (callback-envelope? value)
                      (and (map? value) (contains? value "__vis_object__")))
                  unsupported
                  (map? value) (let [entries (collect value)]
                                 (if (identical? unsupported entries)
                                   unsupported
-                                  ["map" (vec (sort-by util/content-str entries))]))
+                                  ["map" (vec (sort-by util/canonical-json entries))]))
                  (sequential? value)
                  (let [items (collect value)]
                    (if (identical? unsupported items) unsupported ["sequence" items]))
                  :else unsupported))]
         (let [value (visit (or args []))]
           (when-not (identical? unsupported value)
-            (util/sha256-hex (str salt "\u0000" (util/content-str value)))))))))
+            (util/sha256-hex (str salt "\u0000" (util/canonical-json value)))))))))
 
 (defn- read-key
   "Identify a complete cat path within this block, independently of the requested range."
@@ -754,7 +747,7 @@
 
         argument
         (when (and (seq args) (not (get-in details [:activity :summary-only])))
-          (bounded-summary args max-summary-bytes))
+          (bounded-result-summary args max-summary-bytes))
 
         identity
         (argument-key ctx args)

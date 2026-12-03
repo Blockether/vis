@@ -15,11 +15,8 @@
      `format-meta-line` - canonical ' / '-joined turn-summary line
                           (used identically by CLI / TUI)
 
-   No external pretty-printer: data renders through `clojure.pprint`
-   (built-in) and source code is shown verbatim. The namespace is free of
-   state - safe to require from any layer."
-  (:require [clojure.pprint :as pprint]
-            [clojure.string :as str]
+   Source code is shown verbatim. The namespace is free of state."
+  (:require [clojure.string :as str]
             [com.blockether.vis.internal.util :as util])
   (:import [java.util Locale]))
 
@@ -50,16 +47,6 @@
     (.format (doto (java.text.SimpleDateFormat. "dd-MM-yyyy HH:mm")
                (.setTimeZone (java.util.TimeZone/getDefault)))
              d)))
-
-(defn safe-zprint-str
-  "Pretty-print a runtime DATA value to a string via `clojure.pprint`.
-   Kept under the historical name so existing data-render call sites
-   (ctx trailer, bounded-value previews) need no change. The optional
-   trailing args (width / opts) accepted by the old zprint wrapper are
-   ignored; pprint reads `*print-length*`/`*print-level*` from the
-   dynamic bindings the caller sets."
-  [v & _ignored]
-  (str/trimr (with-out-str (pprint/pprint v))))
 
 (defn format-clojure
   "Source is shown as written — no reformatting. Returns `code-str`
@@ -490,55 +477,3 @@
            main main
            note note
            :else ""))))
-
-;; Bounded value rendering
-;;
-;; UI-level helper: stringify a plain Clojure value with size + nesting
-;; caps so non-tool progress chunks, history-restore previews, and trailer
-;; `;; => …` lines never dump multi-megabyte payloads into a render buffer.
-;; Renders *runtime values* via `clojure.pprint` for data shapes and
-;; `pr-str` for scalar fallback.
-
-(def ^:const MAX_RESULT_DISPLAY_CHARS
-  "Default char cap on bounded plain-value output when no `:max-chars`
-   override is passed. TUI progress chunks and history-restore previews
-   use this. Tape rendering passes its own `JOURNAL_RESULT_MAX_CHARS` and
-   bypasses the default."
-  1500)
-
-(defn- strip-sandbox-ns [s] (str/replace (str s) #"\bsandbox/|\buser/" ""))
-
-(defn- pprintable-data?
-  [v]
-  (or (map? v) (vector? v) (set? v) (instance? clojure.lang.IPersistentList v)))
-
-(defn- value-pr-str
-  [v bounded-print?]
-  (if (and (pprintable-data? v) (not bounded-print?)) (safe-zprint-str v) (pr-str v)))
-
-(defn bounded-value-str
-  "Bounded Clojure data rendering for plain working-memory previews
-   (TUI progress, history-restore, trailer `;; => …` lines). Caps output
-   at `MAX_RESULT_DISPLAY_CHARS` chars by default; callers that want
-   tighter or looser bounds pass `:max-chars`."
-  ([v] (bounded-value-str v {}))
-  ([v
-    {:keys [max-chars print-length print-level]
-     :as opts
-     :or {max-chars MAX_RESULT_DISPLAY_CHARS print-length 64 print-level 6}}]
-   (try (binding [*print-length*
-                  print-length
-
-                  *print-level*
-                  print-level]
-
-          (let [bounded-print?
-                (or (contains? opts :print-length) (contains? opts :print-level))
-
-                s
-                (strip-sandbox-ns (value-pr-str v bounded-print?))]
-
-            (if (> (count s) (long max-chars))
-              (str (subs s 0 max-chars) " ...<+" (- (count s) (long max-chars)) " chars>")
-              s)))
-        (catch Throwable t (str "<unprintable: " (.getMessage t) ">")))))

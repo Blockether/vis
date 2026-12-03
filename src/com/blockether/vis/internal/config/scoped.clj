@@ -9,6 +9,7 @@
    administration and client preferences are not session settings. Resource availability is checked at invocation time;
    an already running external call is not cancelled by a settings edit."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.toggle :as contract]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.toggles :as toggles]
@@ -182,7 +183,7 @@
                           (if-let [chosen (toggles/spec-value spec raw)]
                             [id (:value chosen)]
                             (throw (ex-info (str "The value "
-                                                 (util/truncate (pr-str raw) 80)
+                                                 (util/truncate (wire/json-str raw) 80)
                                                  " does not fit the "
                                                  (name (:type spec))
                                                  " setting")

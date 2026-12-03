@@ -23,12 +23,6 @@
 
 ;; Iteration context assembly
 
-;; Bounded plain-value rendering moved to `format.clj`.
-;; (the right home for a bounded value-render helper — same neighborhood
-;; as `safe-zprint-str` it delegates to). All consumers (tape, TUI
-;; progress, history restore, chat extension) require it via the
-;; `fmt` alias on this ns or the `vis.core` re-export.
-
 (defn- prompt-block
   [tag body]
   (when (util/non-blank-string? body)

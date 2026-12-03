@@ -18,6 +18,7 @@
    the bounds."
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.gateway :as gateway-contract]
             [com.blockether.vis.internal.util :as util]
@@ -60,7 +61,7 @@
   "`text` when it is a valid `kind` of the contract, else throw with `rule`."
   [kind text regex max-chars rule]
   (when-not (and (string? text) (<= (count text) (long max-chars)) (re-matches regex text))
-    (fail! (str kind " " (pr-str text) " is not valid: " rule) {:error :bus-name :kind kind}))
+    (fail! (str kind " " (wire/json-str text) " is not valid: " rule) {:error :bus-name :kind kind}))
   text)
 
 (defn- scope-for
@@ -68,7 +69,7 @@
    use, else throw."
   [scope session]
   (when-not (contains? gateway-contract/bus-scopes scope)
-    (fail! (str "scope " (pr-str scope) " is not valid: use 'global' or 'session'")
+    (fail! (str "scope " (wire/json-str scope) " is not valid: use 'global' or 'session'")
            {:error :bus-scope}))
   (when (and (= "session" scope) (nil? session))
     (fail! "scope 'session' needs a session, and this callback has no session"
@@ -172,11 +173,11 @@
         (scope-for scope session)]
 
     (cond (and (not= :vis owner) (vis-word? topic-name))
-          (fail! (str "only Vis publishes a topic that starts with 'vis.': " (pr-str topic-name))
+          (fail! (str "only Vis publishes a topic that starts with 'vis.': " (wire/json-str topic-name))
                  {:error :bus-topic :topic topic-name})
           (and (= :vis owner)
                (not (document/valid? "gateway" "bus_vis_signal" {"topic" topic-name "data" data})))
-          (fail! (str "a signal of Vis needs a topic and data of bus_vis_signal: " (pr-str topic-name))
+          (fail! (str "a signal of Vis needs a topic and data of bus_vis_signal: " (wire/json-str topic-name))
                  {:error :bus-topic :topic topic-name}))
     (let [signal
           (with-meta {"topic" topic-name "data" data "scope" scope "published_at_ms" (util/now-ms)}

@@ -14,15 +14,16 @@
      `final-answer-code-error-message` - the \"Final-answer code error: ...\" prefix
                                         used by the iteration loop when an
                                         `(done ...)` form's own code throws."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]))
 
 (defn error-message
   "Build an error message string from a Throwable, map, or string."
   [v]
   (cond (instance? Throwable v) (or (.getMessage ^Throwable v) (str v))
-        (map? v) (or (:message v) (:msg v) (pr-str v))
+        (map? v) (or (:message v) (:msg v) (wire/json-str v))
         (string? v) v
-        :else (pr-str v)))
+        :else (wire/json-str v)))
 
 (defn error-chain
   "`error` and each of its causes, outermost first."

@@ -1,6 +1,7 @@
 (ns com.blockether.vis.internal.speech.core
   "The gateway's fixed local speech engines and their shared asynchronous job lifecycle."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.speech.assets :as assets]
             [com.blockether.vis.internal.util :as util])
@@ -26,7 +27,7 @@
   [direction]
   (when-not (direction? direction)
     (throw (ex-info
-             (str "Unknown speech direction: " (pr-str direction))
+             (str "Unknown speech direction: " (wire/json-str direction))
              {:type :vis/speech-unknown-direction :direction direction :available directions})))
   direction)
 

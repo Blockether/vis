@@ -18,6 +18,7 @@
        :error); 2 if any :error.
      - TTY-detected ANSI colors. UTF-8 icons by default."
   (:require [clojure.string :as string]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.config.validation :as config-validation]
             [com.blockether.vis.internal.extension.core :as extension]
@@ -238,7 +239,7 @@
                    (sequential? returned) (vec returned)
                    :else [{:level :error
                            :message (str "Doctor check returned a non-message value: "
-                                         (pr-str returned))}])]
+                                         (wire/json-str returned))}])]
 
          (mapv (fn [m]
                  (-> (coerce-message m)

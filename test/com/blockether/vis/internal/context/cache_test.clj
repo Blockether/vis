@@ -19,6 +19,7 @@
 
    These tests pin the mechanism the fix relies on."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.context.engine :as ctx-engine]
             [com.blockether.vis.internal.context.renderer :as cr]
             [com.blockether.vis.internal.loop.transcript :as transcript]
@@ -173,6 +174,13 @@
         (expect (str/ends-with? (second lines) "\"mode\": \"read\"}]},"))
         (expect (= " \"routing\": {\"model\": \"example-model\"}" (nth lines 2)))
         (expect (= "}" (last lines)))))
+  (it "shows the Babashka session snapshot as JSON and recognizes restored snapshots"
+      (let [snapshot {"workspace" {"root" "/tmp/work"} "turn" nil}
+            block (cr/render-ctx-map snapshot true)
+            [_ data] (re-find #"(?s)```json\n(.*)\n```" block)]
+        (expect (= snapshot (wire/parse-json data)))
+        (expect (cr/session-context-text? block))
+        (expect (cr/session-context-text? "```clojure\n;; Snapshot of `vis/session`. It is read-only.\n{}\n```"))))
   (it "renders a nested delta value on one line"
       (let [delta (cr/render-ctx-delta (array-map "env" (array-map "os" "linux"))
                                        (array-map "env"

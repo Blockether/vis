@@ -1,6 +1,7 @@
 (ns com.blockether.vis.contract.config
   "Vis configuration vocabulary and JSON Schema validation."
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.contract.document :as document]))
 
 (set! *warn-on-reflection* true)
@@ -53,7 +54,7 @@
   "Return a valid runtime ID, or report a usage error."
   [id]
   (when-not (some #{id} runtime-values)
-    (throw (ex-info (str "Invalid runtime: " (if (nil? id) "no value" (pr-str id))
+    (throw (ex-info (str "Invalid runtime: " (if (nil? id) "no value" (wire/json-str id))
                          ". Use " (str/join " or " runtime-values) ".")
                     {:vis/user-error true :type :config/invalid-runtime :status 400})))
   id)

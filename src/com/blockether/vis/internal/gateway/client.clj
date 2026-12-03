@@ -171,7 +171,7 @@
 
       (when-not (and host (contains? #{"http" "https"} scheme))
         (throw (ex-info (str "not a gateway address: "
-                             (pr-str (str url))
+                             (wire/json-str (str url))
                              ". Use HOST, HOST:PORT or http(s)://HOST[:PORT].")
                         {:type :gateway/invalid-remote-url :url (str url) :vis/user-error true})))
       (let [port (if (pos? declared-port) declared-port (remote-scheme-port scheme))]

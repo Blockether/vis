@@ -96,7 +96,7 @@
                       :id
                       str)
               (str "workspace:"
-                   (util/sha256-hex (util/content-str [(or owner-id "local") origin]))))))))
+                   (util/sha256-hex (util/canonical-json [(or owner-id "local") origin]))))))))
 
 (defn default-group
   "The persisted project or repository group."
@@ -140,7 +140,7 @@
                     (str (if (contains? fields field) field "request")
                          " "
                          keyword
-                         (when (some? constraint) (str " " (pr-str constraint)))
+                         (when (some? constraint) (str " " (wire/json-str constraint)))
                          (when (= keyword "additionalProperties")
                            (str "; supported fields: " (str/join ", " (sort (keys fields)))))))]
 
@@ -307,8 +307,8 @@
         (text! (or (:idempotency_key opts) (str (random-uuid))) idempotency-key-bytes)
 
         fingerprint
-        (util/sha256-hex (util/content-str [gid activation-id content thread title selector
-                                            required? reply-to]))]
+        (util/sha256-hex (util/canonical-json [gid activation-id content thread title selector
+                                              required? reply-to]))]
 
     (or
       (replay! fingerprint (ps/db-council-replay db session-id key))

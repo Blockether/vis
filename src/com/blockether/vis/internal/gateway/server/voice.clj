@@ -87,9 +87,10 @@
 (defn- media-error-details
   [error known-secrets]
   (let [{:keys [via trace]} (Throwable->map error)]
-    (util/redact-secret-text (pr-str {:causes (mapv #(select-keys % [:type :message :at]) via)
-                                      :trace trace})
-                             known-secrets)))
+    (wire/json-str {:causes (mapv #(update (select-keys % [:type :message :at])
+                                           :message (fn [s] (some-> s (util/redact-secret-text known-secrets))))
+                                  via)
+                    :trace trace})))
 
 (defn- peer-left?
   "True when the connection ended: an I/O failure or a timeout, not a fault in the media."

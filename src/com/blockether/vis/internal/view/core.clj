@@ -282,12 +282,12 @@
 
     (fail! (cond (not (contains? allowed engine-key))
                  (str "unknown " what
-                      " key " (pr-str k)
+                      " key " (wire/json-str k)
                       " — expected one of " (str/join ", " (sort (map snake-key allowed))))
-                 (= k canonical) (str what " key " (pr-str k) " must be the keyword " engine-key)
+                 (= k canonical) (str what " key " (wire/json-str k) " must be the keyword " engine-key)
                  :else (str what
                             " key "
-                            (pr-str k)
+                            (wire/json-str k)
                             " is misspelled — write \""
                             canonical
                             "\" (Python/JSON) or "
@@ -510,7 +510,7 @@
          _
          (when-not field-type
            (invalid-field! field-id
-                           (str "unknown type " (pr-str type-name)
+                           (str "unknown type " (wire/json-str type-name)
                                 " — expected one of "
                                 (str/join ", " (sort (keys view-spec/field-types))))))]
 
@@ -3729,7 +3729,7 @@
   [receipt status note]
   (let [rank (zipmap app/submission-statuses (range))]
     (when-not (contains? rank status)
-      (invalid-live-patch! (str "unknown submission status " (pr-str status)
+      (invalid-live-patch! (str "unknown submission status " (wire/json-str status)
                                 " — use " (str/join ", " app/submission-statuses))))
     (when-not (or (nil? note) (and (string? note) (<= 1 (count note) (long (:note app/bounds)))))
       (invalid-live-patch!
@@ -4989,7 +4989,7 @@
       :shortcut
       (let [k (:key raw)]
         (when-not (app/shortcut-key? k)
-          (fail! (str "shortcut key " (pr-str k) " is not valid — use " app/shortcut-key-text)))
+          (fail! (str "shortcut key " (wire/json-str k) " is not valid — use " app/shortcut-key-text)))
         {:action action :key k})
 
       :select
@@ -5594,7 +5594,7 @@
                                 :channel-ids (:channel-ids entry)
                                 :session-id (:session-id entry)}
                          :msg (str "Human-input request reached no channel — nothing is mounted on "
-                                   (pr-str (:channel-ids entry))
+                                   (wire/json-str (:channel-ids entry))
                                    ", so no dialog can be drawn and nobody can answer")})
               (settle! request-id
                        {:is-submitted false :reason "undeliverable" :request-id request-id})
@@ -5780,7 +5780,7 @@
   [opts]
   (let [op (or (trimmed (get opts "op")) (:default live-ops))]
     (when-not (or (contains? (:spawn live-ops) op) (contains? (:handle live-ops) op))
-      (throw (ex-info (str "unknown live view op " (pr-str op)
+      (throw (ex-info (str "unknown live view op " (wire/json-str op)
                            " — use " (str/join ", "
                                                (sort (into (:spawn live-ops) (:handle live-ops)))))
                       {:type :vis/view-unknown-live-op :op op})))

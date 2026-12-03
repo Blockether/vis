@@ -7,7 +7,7 @@
    scope for work at one moment, such as a context render, and a time-limited cache
    that can refresh in the background.
 
-   It requires NOTHING from the rest of vis and never will. That is the whole
+   It requires no other engine namespace. That is the whole
    contract: a leaf can be required from anywhere — specs that load during
    namespace initialization, the gateway, the sandbox — without a cycle to
    reason about. Everything here is a pure function of its arguments (or of one
@@ -21,6 +21,7 @@
    caller belongs beside its caller, not in this file."
   (:require [charred.api :as json]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [taoensso.telemere :as tel])
   (:import (charred JSONWriter)
            (java.io StringWriter)
@@ -296,7 +297,7 @@
                     (store! cache ttl-ms k (f))
                     (catch Throwable t
                       (tel/log!
-                        {:level :warn :id ::cache-refresh-failed :data {:key (pr-str k)} :error t}))
+                        {:level :warn :id ::cache-refresh-failed :data {:key (wire/json-str k)} :error t}))
                     (finally (swap! refreshing disj slot)))))))
     nil))
 
@@ -387,18 +388,10 @@
   ^String [x]
   (bytes->hex (sha256 (if (bytes? x) x (utf8 (str x))))))
 
-(defn content-str
-  "`pr-str` of `x` with every element and level, for digests and stored text.
-   Each process caps `*print-length*` and `*print-level*` for its logs. Under these
-   caps, two collections that differ after the cap print the same text."
+(defn canonical-json
+  "Ordered JSON text for content identities and cache keys."
   ^String [x]
-  (binding [*print-length*
-            nil
-
-            *print-level*
-            nil]
-
-    (pr-str x)))
+  (wire/ordered-json-str x))
 
 (defn hmac-sha256
   "HMAC-SHA256 of `data` with `key` — the one MAC that webhook signatures and

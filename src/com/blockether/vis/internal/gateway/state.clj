@@ -2361,7 +2361,7 @@
 (defn- error->wire-text
   "LEAN client-facing text for a form error: the message (+ python line/col
    when present, + the recovery hint when it isn't already in the message).
-   Never the pr-str'd error map — the raw map nests trace/host chains no
+   Never the serialized error map — the raw map nests trace/host chains no
    user or client can act on."
   [error]
   (if-not (map? error)
@@ -4055,7 +4055,7 @@
 (defn- trace-revision
   "A retry replaces the persisted steps with new IDs. IDs also detect added or removed steps."
   [iterations]
-  (util/sha256-hex (pr-str (mapv :id iterations))))
+  (util/sha256-hex (util/canonical-json (mapv :id iterations))))
 
 (defn- transcript-turn
   "Hydrate one persisted turn in the canonical remote-channel shape and attach
@@ -8364,7 +8364,7 @@
       (if-not (and owner-key turn-key (= (str owner-key) (str turn-key)))
         (do (tel/log! :info
                       ["gateway: refusing tid-less cancel of turn" tid
-                       (str "owner=" (pr-str turn-key)) (str "caller=" (pr-str owner-key))])
+                       (str "owner=" (wire/json-str turn-key)) (str "caller=" (wire/json-str owner-key))])
             {:error :not-owner :turn_id tid})
         ;; A stop means "stop what this session is doing". The owner key proves
         ;; the caller may stop THIS session — it names the turn they submitted —
@@ -9429,7 +9429,7 @@
           (persistance/db-agent-list db sid)
 
           fingerprint
-          (util/sha256-hex (util/content-str (into (sorted-map) opts)))
+          (util/sha256-hex (util/canonical-json opts))
 
           ;; Without a key, a retry in the same parent turn finds the same child. A caller key
           ;; names one delegation of this parent for that caller, across turns and restarts.

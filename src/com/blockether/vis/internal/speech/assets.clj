@@ -21,6 +21,7 @@
   (:require [charred.api :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.speech.files :as files])
@@ -174,7 +175,7 @@
     (fetch-files! source staging report)
 
     (throw (ex-info
-             (str "Unknown asset source kind: " (pr-str (:kind source)))
+             (str "Unknown asset source kind: " (wire/json-str (:kind source)))
              {:type :speech-assets/unknown-source-kind :id (:id entry) :kind (:kind source)})))
   (let [missing (missing-files entry (str staging))]
     (when (seq missing)

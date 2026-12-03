@@ -26,7 +26,8 @@
    A validator NEVER fires on a blank value. Emptiness is `:is-required`'s
    single job; a check that also rejected \"\" would quietly make every optional
    field mandatory."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]))
 
 (set! *warn-on-reflection* true)
 
@@ -71,7 +72,7 @@
   (let [normalize (fn [validator]
                     (if-not (fn? validator)
                       (fail! (str ":validate takes a FUNCTION, not "
-                                  (pr-str validator)
+                                  (wire/json-str validator)
                                   " — it receives the value (and, if it asks for a second"
                                   " argument, every value) and answers nil when the value"
                                   " is fine or the error message as a string"))

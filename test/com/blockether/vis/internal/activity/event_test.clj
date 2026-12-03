@@ -414,6 +414,11 @@
 
 (defdescribe
   argument-identity-test
+  (it "reports portable arguments as JSON text"
+      (let [args [{:query ["needle"] :paths nil}]
+            start (argument-start (event/context) args)]
+        (expect (= (wire/->wire args) (wire/parse-json (:argument-summary start))))
+        (expect (nil? (event/event-error start)))))
   (it "identifies complete argument tuples independently of map insertion order"
       (let [ctx
             (event/context)

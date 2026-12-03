@@ -40,6 +40,7 @@
       :slash/actions [{:label :slash}]   ;; optional follow-ups
       :slash/data    arbitrary payload (workspace-id, sha, ...)}"
   (:require [clojure.string :as str]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.context.prompt :as prompt]
             [com.blockether.vis.internal.context.prompt-templates :as prompt-templates]
@@ -271,7 +272,7 @@
                           missing (missing-requires slash ctx*)]
 
                       (cond (seq missing) {:handled? true
-                                           :error (str "Slash " (pr-str path) " requires " missing)
+                                           :error (str "Slash " (wire/json-str path) " requires " missing)
                                            :reason :requires-failed
                                            :missing missing
                                            :path path}
@@ -282,12 +283,12 @@
                             ;; has a chance to refuse.
                             (not (spec-available-for? slash ctx*))
                             {:handled? true
-                             :error (str "Slash " (pr-str path) " not available in this context")
+                             :error (str "Slash " (wire/json-str path) " not available in this context")
                              :reason :unavailable
                              :path path}
                             (nil? (:slash/run-fn slash))
                             {:handled? true
-                             :error (str "Slash " (pr-str path) " has no :slash/run-fn")
+                             :error (str "Slash " (wire/json-str path) " has no :slash/run-fn")
                              :reason :no-run-fn
                              :path path}
                             :else (try (let [result ((:slash/run-fn slash) ctx*)]
