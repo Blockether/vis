@@ -804,7 +804,7 @@ class LocalBackend:
             )
         elif op in {"_watch_result", "_unwatch"}:
             envelope.update(
-                op="watch-result" if op == "_watch_result" else "unwatch",
+                op="watch_result" if op == "_watch_result" else "unwatch",
                 watch_id=args["watch_id"],
             )
             if op == "_watch_result":
@@ -1216,7 +1216,7 @@ def _view_watch_batch(
         try:
             answer = read(
                 {
-                    "op": "watch-result",
+                    "op": "watch_result",
                     "watch_id": watch_id,
                     "view_id": options["view_id"],
                     "timeout_ms": 0,
@@ -1577,7 +1577,7 @@ class LiveRecorder:
                 return json.dumps(
                     _view_watch_batch(envelope, self._change_watches.call)
                 )
-            if op in {"watch", "watch-result", "unwatch"}:
+            if op in {"watch", "watch_result", "unwatch"}:
                 return json.dumps(self._change_watches.call(envelope))
             if op == "events" and envelope.get("timeout_ms", 0) > 0:
                 after = envelope.get("after", 0)

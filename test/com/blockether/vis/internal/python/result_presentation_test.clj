@@ -113,7 +113,18 @@
         (doseq [op ops]
           (expect (= "shell demo: running\n"
                      (check-result {"op" op "id" "demo" "status" "running"} "print(await fixture())"))
-                  op)))))
+                  op))))
+  (it "prints a log page with display text from the host"
+      (let [row {"op" "_bash_logs" "id" "demo" "status" "running" "out" "some log"}
+            page {"__vis_page__" {"text" "some log" "next_offset" nil "next" nil
+                                  "data" row
+                                  "all" {"door" "page_all" "token" "00000000-0000-4000-8000-000000000001"}}}]
+        (expect (= "shell demo: running\nsome log\n" (check-result page "print(r)")))))
+  (it "prints the host display even when the guest does not recognize the shell operation"
+      (expect (= "shell demo: running\n"
+                 (check-result {"op" "_bash_poll" "id" "demo" "status" "running"}
+                               (str "__VisShell__.__vis_shell_ops__ = set()\n"
+                                    "print(await fixture())"))))))
 
 (defdescribe
   compact-session-result-test
@@ -203,9 +214,18 @@
       (check-result {"op" "other" "optional" nil "value" [1 2]}
                     "assert repr(r) == repr(dict(r))\nassert r['optional'] is None")))
 
+(defdescribe host-display-snapshot-test
+  (it "uses the host text without comparing a changed mapping"
+      (let [out (check-result {"op" "bash" "id" "demo" "status" "running"}
+                              (str "class NoCompare:\n"
+                                   "    def __eq__(self, value):\n"
+                                   "        raise AssertionError('repr compared a result field')\n"
+                                   "r['status'] = NoCompare()\nprint(r)"))]
+        (expect (= "shell demo: running\n" out)))))
+
 (defdescribe
   compact-session-fields-test
-  (it "hides null fields in session displays but keeps them in the data"
+  (it "keeps all data in nested maps and omits null fields only from host display text"
       (let [block {"error" nil "success" false "offset" 0 "tags" [] "details" {} "values" [nil]}
             row {"id" "demo" "goal_status" nil}]
         (tpc/with-own [ctx {'read_session (fn []
@@ -221,11 +241,11 @@
                               "descriptor = await get_session()\n"
                               "block = session['transcript']['turns'][0]['iterations'][0]['blocks'][0]\n"
                               "for row, field in [(block, 'error'), (rows[0], 'goal_status'), (descriptor, 'goal_status')]:\n"
-                              "    assert field not in repr(row), repr(row)\n"
                               "    assert row[field] is row.get(field, object()) is None\n"
                               "    assert field in row and dict(row)[field] is None\n"
                               "    assert json.loads(json.dumps(row))[field] is None\n"
-                              "assert 'goal_status' not in repr(rows)\n"
+                              "assert 'goal_status' not in repr(descriptor)\n"
+                              "assert 'goal_status' in repr(rows) and 'error' in repr(block)\n"
                               "assert 'current_turn' not in repr(session) and session['current_turn'] is None\n"
                               "assert all(field in repr(block) for field in (\"'success': False\", \"'offset': 0\", \"'tags': []\", \"'details': {}\", \"'values': [None]\"))\n"
                               "assert 'missing' not in block and block.get('missing') is None\n"

@@ -11,7 +11,6 @@
 
 
 def __vis_install_attach__():
-    import importlib as _importlib
     import types as _types
 
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
@@ -20,7 +19,6 @@ def __vis_install_attach__():
     from blockether.vis import _binding
     from blockether.vis._attachments import (
         _app_media_type,
-        _attachment_audience,
         _attachment_json,
         _attachment_verbs,
     )
@@ -46,9 +44,6 @@ def __vis_install_attach__():
             reply = _attachment_json(send(opts), "attach")
             if "error" in reply:
                 error = reply["error"]
-                if error.get("argument") == "audience":
-                    # Describe the original Python value, not its JSON spelling.
-                    _attachment_audience(opts.get("audience"))
                 cls = {
                     "ValueError": ValueError,
                     "TypeError": TypeError,
@@ -87,6 +82,7 @@ def __vis_install_attach__():
 
     _app_door = __vis_bridge("__vis_live_app__", "attach")
     __vis_app_start_watch = __vis_bridge("__vis_live_app_changed__", "attach")
+    __vis_app_next_validation = __vis_bridge("__vis_live_app_validation__", "attach")
 
     from weakref import WeakValueDictionary
 
@@ -104,24 +100,34 @@ def __vis_install_attach__():
     globals()["__vis_view_ready__"] = __vis_view_ready
 
     def _app_changed(view, envelope):
-        import json
-
         row = json.loads(__vis_app_start_watch(json.dumps(envelope)))
-        patch = row.pop("patch_result", None)
         task = __vis_task_handle__(row)
         # A recovered Task has the same id. Another watch of the same view id does not.
         watches[task._id] = view
-        if view._validators:
-            loop = _importlib.import_module("asyncio").get_running_loop()
+        if patch := row.get("patch_result"):
+            view._settle_buffer(patch)
+        if validation := row.get("validation_task"):
+            import asyncio
+
+            pending = __vis_task_handle__(validation)
 
             async def judge():
-                while not task.done():
-                    view._judge_pending()
-                    await _importlib.import_module("asyncio").sleep(0.02)
+                nonlocal pending
+                try:
+                    while True:
+                        questions = await pending
+                        if questions is None:
+                            return
+                        for question in questions:
+                            view._judge(question)
+                        pending = __vis_task_handle__(json.loads(__vis_app_next_validation(view.id)))
+                except asyncio.CancelledError:
+                    pending.cancel()
+                    raise
 
-            poller = loop.create_task(judge())
-            task.add_done_callback(lambda _: poller.cancel())
-        return task, patch
+            runner = asyncio.create_task(judge())
+            task.add_done_callback(lambda _: runner.cancel())
+        return task
 
     class _SandboxApps(HostBackend):
         def call(self, op, args, binding):
@@ -134,52 +140,25 @@ def __vis_install_attach__():
 
     class _SandboxView(View):
         def changed(self):
-            import time
-
             with self._lock:
                 envelope = {
                     "op": "watch",
                     "view_id": self.id,
                     "after": self._cursor,
                     "after_seq": self._watch_seq,
+                    "judge": bool(self._validators),
                 }
-                if self._buffer and self._is_open:
-                    body = {"ops": self._buffer}
+                if self._is_open and (body := self._take_buffer()) is not None:
+                    validators = body.pop("validators", None)
                     patch = {"patch": body}
-                    if self._validators_dirty:
-                        patch["validators"] = list(self._validators)
+                    if validators is not None:
+                        patch["validators"] = validators
                     envelope["patch_request"] = to_wire(patch)
-                    self._buffer = []
-                    self._validators_dirty = False
-                task, patch = _app_changed(self, envelope)
-                if patch is not None:
-                    self._settle(patch)
-                    self._last_flush = time.monotonic()
-                return task
+                return _app_changed(self, envelope)
 
-        def _judge_pending(self):
-            answer = json.loads(
-                _app_door(
-                    json.dumps(
-                        {
-                            "op": "events",
-                            "view_id": self.id,
-                            "after": self._cursor,
-                            "timeout_ms": 0,
-                            "validation_only": True,
-                        }
-                    )
-                )
-            )
-            for event in answer.get("events", ()):
-                if event.get("type") == "validate":
-                    self._judge(event)
-
-    def __vis_open_app(source):
+    def __vis_open_app(source, request):
         if source.get("media_type") == _app_media_type():
             view_id = str(source.get("view_id") or "").strip()
-            if not view_id:
-                raise ValueError("this app attachment row has no view_id")
             envelope = {"op": "state", "view_id": view_id}
             validators = {}
             flush_ms = None
@@ -192,7 +171,7 @@ def __vis_install_attach__():
                 "view": to_wire(view),
                 "validators": list(validators),
             }
-        raw = json.loads(_app_door(json.dumps(envelope)))
+        raw = json.loads(__vis_door.attach({**request, "app": envelope}))
         handle = _SandboxView._from_wire(
             {
                 "view_id": envelope.get("view_id"),

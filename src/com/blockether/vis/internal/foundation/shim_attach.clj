@@ -708,17 +708,38 @@
 (defn- attach-page
   [request]
   (let [source (select-keys request ["path" "data" "base64"])
+        {:strs [app hooks]} request
         nested? (contains? request "options")
         raw (get request "options")
-        flat (dissoc request "path" "data" "base64" "options")
+        flat (dissoc request "path" "data" "base64" "options" "app" "hooks")
         _ (when (and (some? raw) (not (map? raw)))
             (access/fail! "TypeError" "attach: options must be a map."))
         opts (validate-attach-options (if nested? (merge (dissoc flat "filename") raw) flat)
-                                      (boolean (some some? (vals source))))
-        source (cond-> source
-                 (some? (get opts "source")) (assoc "path" (get opts "source"))
-                 nested? (assoc "filename" (get request "filename")))]
-    (attach-source source (dissoc opts "source"))))
+                                      (boolean (or app (some some? (vals source)))))
+        alias (get opts "source")]
+    (when-let [hook (first hooks)]
+      (when-not (#{"on_event" "on_reload"} hook)
+        (access/fail! "TypeError" "attach: unknown callback."))
+      (access/fail! "TypeError" (str "attach: " hook (if app
+                                                     " is only for an extension: the app door of py3 takes no callback."
+                                                     " is only for an app"))))
+    (if app
+      (do (when (or (some #(some? (get opts %)) ["filename" "kind" "media_type" "label"])
+                    (not= "both" (get opts "audience" "both")))
+            (access/fail! "TypeError" "attach: an app takes no filename, kind, media_type, label or audience."))
+          (when-not (#{"open" "state"} (get app "op"))
+            (access/fail! "TypeError" "attach: give an app or its attachment row."))
+          (when (and (= "state" (get app "op")) (str/blank? (get app "view_id")))
+            (access/fail! "ValueError" "this app attachment row has no view_id"))
+          {"__vis_print__" nil "value" (json/read-json (view/app-json! (wire/json-str app)))})
+      (let [source (cond (map? alias) (select-keys alias ["base64" "filename"])
+                         (some? alias) {"path" alias}
+                         nested? (assoc source "filename" (get request "filename"))
+                         :else source)]
+        (when-not (some some? (vals (dissoc source "filename")))
+          (access/fail! "TypeError" (str "attach: source is required - a confined path, bytes, an image "
+                                        "or a figure object (path=/file= reach it too).")))
+        (attach-source source (dissoc opts "source"))))))
 
 (defn- attachment-version
   [caller version]
@@ -779,10 +800,14 @@
                               {"version_error" kind}
                               (throw e)))))))
 
+(defn- validation-task!
+  [view-id]
+  (python-host/start-readiness-task! (view/app-validation-watch! view-id)))
+
 (defn- start-app-watch!
   "Send buffered view edits and register readiness in the same call."
   [request]
-  (let [{:strs [view_id patch_request after_seq] :as opts}
+  (let [{:strs [view_id patch_request after_seq judge] :as opts}
         (json/read-json (str request))
 
         patch
@@ -801,9 +826,9 @@
         task
         (python-host/start-readiness-task! (view/app-watch! (json/write-json-str opts)))]
 
-    (json/write-json-str (cond-> task
-                           patch
-                           (assoc "patch_result" patch)))))
+    (wire/json-str (cond-> task
+                     patch (assoc "patch_result" patch)
+                     (true? judge) (assoc "validation_task" (validation-task! view_id))))))
 
 (defn attach-bridge-bindings
   "Shared sandbox operations for attachments and apps. Failures use the standard tool error hook."
@@ -835,6 +860,7 @@
                                 (long mpl-capture/*attachment-limit-bytes*))
    "__vis_live_app__" (attachment-tool 'attach :mutation view/app-json!)
    "__vis_live_app_changed__" (attachment-tool 'attach :observation start-app-watch!)
+   "__vis_live_app_validation__" (attachment-tool 'attach :observation #(wire/json-str (validation-task! %)))
    "__vis_list_attachments__" (attachment-tool 'list_attachments
                                                :observation
                                                (fn [& [filename]]

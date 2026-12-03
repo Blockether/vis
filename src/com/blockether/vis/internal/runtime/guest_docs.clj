@@ -104,11 +104,11 @@
                       "Get the descriptor of one artifact. All attachment readers use the same address rules."
                       :params attachment-address
                       :result "One descriptor without bytes. A missing target gives a catchable host error.")
-         (declaration "read-attachment" {:pos ["target"] :opt-pos ["version"]}
+         (declaration "read_attachment" {:pos ["target"] :opt-pos ["version"]}
                       "Read the raw bytes of an attachment. This is the only attachment tool that gives you the bytes."
                       :params attachment-address
                       :result "Bytes only. A reference gives an error with the file path.")
-         (declaration "show-attachment" {:pos ["target"] :opt-pos ["version"]}
+         (declaration "show_attachment" {:pos ["target"] :opt-pos ["version"]}
                       (str "Show a stored image to the model for only the next request. The image stays in storage and Vis does not store it again. "
                            "The request has an image budget. Use this tool to show an image that no longer fits in context. "
                            "If this block already attached the image for the model, this tool does nothing. Attach a local file before you show it.")

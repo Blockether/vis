@@ -305,7 +305,7 @@ def test_view_registers_another_watch_while_the_poller_waits(monkeypatch):
         send = recorder.live
 
         def blocked(text, listener=None):
-            if json.loads(text)["op"] == "watch-result":
+            if json.loads(text)["op"] == "watch_result":
                 entered.set()
                 assert release.wait(5)
             return send(text, listener)

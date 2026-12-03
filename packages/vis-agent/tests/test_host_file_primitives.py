@@ -14,7 +14,7 @@ def load_shim(monkeypatch, call):
     monkeypatch.syspath_prepend(str(SHIM.parent))
     scope = {
         "__vis_file_call__": call,
-        "__vis_text_page__": type("Page", (str,), {}),
+        "__vis_as_result__": lambda reply: reply["__vis_page__"]["text"],
         "__VisResultStr__": str,
     }
     exec(compile(SHIM.read_text(), str(SHIM), "exec"), scope)
@@ -29,9 +29,18 @@ def test_file_call_is_one_raw_request(tool, refused, monkeypatch):
     def reply(request):
         calls.append(json.loads(json.dumps(request)))
         if refused:
-            return {"__vis_file_error__": {"kind": "PermissionError", "message": "blocked"}}
+            return {
+                "__vis_file_error__": {"kind": "PermissionError", "message": "blocked"}
+            }
         if tool == "show":
-            return {"__vis_page__": {"text": "result", "next_offset": None, "next": None, "data": {}}}
+            return {
+                "__vis_page__": {
+                    "text": "result",
+                    "next_offset": None,
+                    "next": None,
+                    "data": {},
+                }
+            }
         return {"value": "result"}
 
     run = load_shim(monkeypatch, reply)[tool]

@@ -241,7 +241,7 @@ def test_unexpected_producer_failure_still_closes_failed_and_joins_readers(
 
     def fail_wait(recorder, envelope, listener=None):
         request = json.loads(envelope)
-        if request.get("op") == "watch-result":
+        if request.get("op") == "watch_result":
             raise RuntimeError("Producer stopped")
         return original(recorder, envelope, listener)
 

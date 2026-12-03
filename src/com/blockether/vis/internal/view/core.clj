@@ -3405,17 +3405,18 @@
 
 (defn- change-ready
   "The first unread class of change for a live view. Caller holds its view lock."
-  [entry after-seq after]
+  [entry after-seq after validation?]
   (let [current (live-entry (:id entry))]
     (cond (or (not (identical? (:view entry) (:view current))) (app-stale? current)) "closed"
+          validation? (when (some #(= :validate (:type %)) (:items @(:events entry))) "validation")
           (> (long (or (:public-cursor @(:events entry)) 0)) (long after)) "event"
           (> (long (:seq @(:view entry))) (long after-seq)) "changed")))
 
 (defn- notify-change-watches!
   "Publish ready watches once. Caller holds the view lock."
   [entry]
-  (doseq [[id {:keys [after-seq after] ^CompletableFuture result :result}] @(:change-watches entry)
-          :let [ready (change-ready entry after-seq after)]
+  (doseq [[id {:keys [after-seq after validation?] ^CompletableFuture result :result}] @(:change-watches entry)
+          :let [ready (change-ready entry after-seq after validation?)]
           :when ready]
     (swap! (:change-watches entry) dissoc id)
     (.complete result ready)))
@@ -4496,6 +4497,7 @@
   [view-id opts]
   (let [after-seq (get opts "after_seq" 0)
         after (get opts "after" 0)
+        validation? (true? (:validation? opts))
         result (CompletableFuture.)
         on-ready! (fn [f] (.thenAccept result (reify Consumer (accept [_ ready] (f ready)))))]
     (when-not (every? #(and (integer? %) (<= 0 % Long/MAX_VALUE)) [after-seq after])
@@ -4504,9 +4506,10 @@
       (let [cell (:view entry)
             id (str (random-uuid))]
         (locking cell
-          (if-let [ready (change-ready entry after-seq after)]
+          (if-let [ready (change-ready entry after-seq after validation?)]
             (.complete result ready)
-            (swap! (:change-watches entry) assoc id {:after-seq after-seq :after after :result result})))
+            (swap! (:change-watches entry) assoc id {:after-seq after-seq :after after
+                                                      :validation? validation? :result result})))
         {:result result :on-ready! on-ready!
          :cell cell
          :end-result (:promise entry)
@@ -4567,7 +4570,7 @@
       (let [timeout (get opts "timeout_ms" 0)
             current-cell #(:view (live-entry view-id))]
         (when-not (and (integer? timeout) (<= 0 timeout 30000))
-          (invalid-live-patch! "watch-result timeout_ms must be 0..30000"))
+          (invalid-live-patch! "watch_result timeout_ms must be 0..30000"))
         (swap! wire-change-watches
                #(cond-> % (contains? % id) (assoc-in [id :expires] (+ (util/now-ms) wire-watch-lease-ms))))
         (let [ready (if (and (pos? timeout) (identical? cell (current-cell)))
@@ -5769,7 +5772,7 @@
   {:default "open"
    :spawn #{"open"}
    :handle #{"patch" "state" "events" "close" "reply" "submission" "archive" "validated"
-             "watch" "watch-result" "unwatch" "validations"}})
+             "watch" "watch_result" "unwatch" "validations"}})
 
 (defn- live-op-name
   "The op `opts` asks for, refused BY NAME when it is in neither list. An options
@@ -6095,7 +6098,7 @@
       "watch"
       (wire-watch! (live-handle-id opts op) opts)
 
-      ("watch-result" "unwatch")
+      ("watch_result" "unwatch")
       (wire-watch-op! (live-handle-id opts op) opts op)
 
       "validations"
@@ -6180,7 +6183,7 @@
     (invalid-live-view! "Invalid Task batch for view watches"))
   (mapv (fn [[watch-id options]]
           (try
-            (let [answer (read! {"op" "watch-result" "view_id" (get options "view_id")
+            (let [answer (read! {"op" "watch_result" "view_id" (get options "view_id")
                                  "watch_id" watch-id "timeout_ms" 0})]
               (if (seq answer) {:state "done" :value answer} {:state "running"}))
             (catch clojure.lang.ExceptionInfo e
@@ -6220,15 +6223,27 @@
            (watch-await-batch! envelope live-dispatch)
            (live-dispatch (dissoc envelope "channel_id" "channel_ids" "hooks"))))))))
 
-(defn app-watch!
-  "Register a sandbox app watch with the same ownership checks as [[app-json!]]."
-  [envelope-json]
-  (let [opts (json/read-json (str envelope-json) :key-fn identity)
-        view-id (live-handle-id opts "watch")]
+(defn- sandbox-watch!
+  [opts]
+  (let [view-id (live-handle-id opts "watch")]
     (binding [*live-owner* nil]
       (recorded-app! view-id)
       (app-only! view-id "watch")
       (watch-live! view-id opts))))
+
+(defn app-watch!
+  "Register a sandbox app watch with the same ownership checks as [[app-json!]]."
+  [envelope-json]
+  (sandbox-watch! (json/read-json (str envelope-json) :key-fn identity)))
+
+(defn app-validation-watch!
+  "Wait for a private validation question, independently of public app changes."
+  [view-id]
+  (let [{:keys [cell] :as watch} (sandbox-watch! {"view_id" view-id :validation? true})]
+    (assoc watch :validation-events #(when cell
+                                       (locking cell
+                                         (when (identical? cell (:view (live-entry view-id)))
+                                           (get (pull-validations! view-id) :validations)))))))
 
 (defn app-json!
   "The app seam of the `py3` sandbox: [[live-json!]] without an owner.
@@ -6333,7 +6348,7 @@
         (if (= "_task_await_batch" (get envelope "op"))
           (watch-await-batch! envelope
             (fn [request]
-              (check-sdk-app-door! sid extension-name request "watch-result")
+              (check-sdk-app-door! sid extension-name request "watch_result")
               (live-dispatch request)))
           (let [op (live-op-name envelope)]
             (check-sdk-app-door! sid extension-name envelope op)

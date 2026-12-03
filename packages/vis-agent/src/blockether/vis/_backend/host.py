@@ -46,7 +46,7 @@ _OPERATIONS = {
 
 _VIEW_WATCH_DOORS = {
     "View._watch": "watch",
-    "View._watch_result": "watch-result",
+    "View._watch_result": "watch_result",
     "View._unwatch": "unwatch",
 }
 

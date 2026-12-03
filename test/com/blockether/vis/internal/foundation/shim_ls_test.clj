@@ -623,7 +623,7 @@
        (str
          "import json\n"
          "saved = __vis_ls_page__\n" "saved_page = __vis_page_call__\n"
-         "cursor = {'door': 'page.next', 'replay': {'tool': 'ls', 'args': [['e']], 'kwargs': {'offset': [7]}}}\n"
+         "cursor = {'door': 'page_next', 'replay': {'tool': 'ls', 'args': [['e']], 'kwargs': {'offset': [7]}}}\n"
          "def bridge(paths, args, opts):\n"
          "    assert paths == 'd' and args == () and opts == {}\n"
          "    return {'__vis_page__': {'text': 'first', 'next_offset': 1, 'next': cursor, 'data': {}}}\n"

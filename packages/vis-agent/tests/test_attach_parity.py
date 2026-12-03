@@ -262,9 +262,38 @@ def test_an_app_names_the_arguments_that_it_refuses():
             View.attach(ui.app("Review"), filename="review.json")
 
 
+def test_sandbox_attach_sends_unknown_options_to_the_host():
+    shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        return json.dumps(
+            {"error": {"kind": "TypeError", "message": "host refused option"}}
+        )
+
+    attach = run_path(str(shim), init_globals={"__vis_attach_page__": reply})["attach"]
+    with pytest.raises(TypeError, match="host refused option"):
+        attach("rows.txt", nonsense=1)
+    assert len(calls) == 1
+    assert calls[0]["path"] == "rows.txt"
+    assert calls[0]["options"]["nonsense"] == 1
+
+
 @pytest.mark.parametrize("hook", ["on_event", "on_reload"])
 def test_sandbox_attach_refuses_app_callbacks(hook):
     shim = Path(__file__).parents[3] / "resources/vis-host-python/attach.py"
-    attach = run_path(str(shim))["attach"]
-    with pytest.raises(TypeError, match=f"attach: {hook} is only for an extension"):
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        return json.dumps(
+            {"error": {"kind": "TypeError", "message": "host refused hook"}}
+        )
+
+    attach = run_path(str(shim), init_globals={"__vis_attach_page__": reply})["attach"]
+    with pytest.raises(TypeError, match="host refused hook"):
         attach(ui.app("Review"), **{hook: print})
+    assert len(calls) == 1
+    assert calls[0]["hooks"] == [hook]
+    assert calls[0]["app"]["op"] == "open"

@@ -116,14 +116,14 @@
                             "id, filename, version, media_type, kind, size and audience"]
                  "attachments" ["oldest first" "Empty if no artifact matches"]
                  "attachment" ["negative number to count back" "without bytes"]
-                 "read-attachment" ["Bytes only" "error with the file path"]
-                 "show-attachment" ["only the next request" "image budget" "this tool does nothing"]}
+                 "read_attachment" ["Bytes only" "error with the file path"]
+                 "show_attachment" ["only the next request" "image budget" "this tool does nothing"]}
                 fact facts]
           (expect (str/includes? (get python id) fact) (str "Python " id ": " fact))
           (expect (str/includes? (get clojure id) fact) (str "Babashka " id ": " fact)))
         (doseq [[id python-text] {"ls" "r.all(max_pages=N)" "show" "next(page, None)"
                                  "edit" "Path.write_text" "attach" "app.submissions()"
                                  "attachments" "list_attachments" "attachment" "get_attachment"
-                                 "read-attachment" "Python `bytes`" "show-attachment" "show_attachment(attach(path))"}]
+                                 "read_attachment" "Python `bytes`" "show_attachment" "show_attachment(attach(path))"}]
           (expect (str/includes? (get python id) python-text))
           (expect (not (str/includes? (get clojure id) python-text)))))))

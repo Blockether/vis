@@ -1592,7 +1592,7 @@ _LIVE_HANDLE_OPS = (
     "validations",
     "close",
     "watch",
-    "watch-result",
+    "watch_result",
     "unwatch",
 )
 
@@ -1878,7 +1878,7 @@ def live(
     view_id = str(envelope.get("view_id") or "")
     held = _held_live(view_id)
     with held["condition"]:
-        if op in {"watch", "watch-result", "unwatch"}:
+        if op in {"watch", "watch_result", "unwatch"}:
             return json.dumps(held["watches"].call(envelope))
         answer = _live_handle(held, envelope, op, view_id)
         if op in {"patch", "close"}:

@@ -332,7 +332,7 @@
         (media-source source))]
       (update-keys
        (vis/call
-        "guest.media"
+        "guest_media"
         rule
         (cond-> request kind (assoc "kind" (name kind)) media-type (assoc "media_type" media-type)))
        field-key)))
@@ -388,7 +388,7 @@
       (map? source)
       (update-keys
        (vis/call
-        "guest.media"
+        "guest_media"
         "picture"
         {"picture" (update-keys source #(str/replace (name %) "-" "_"))})
        field-key)
@@ -468,7 +468,7 @@
          (assoc (@#'vis.ui/media-source source) "canvas" canvas)
          (some? (:media-type opts))
          (assoc "media_type" (:media-type opts)))]
-       (update-keys (vis/call "guest.media" "picture" request) @#'vis.ui/field-key)))]
+       (update-keys (vis/call "guest_media" "picture" request) @#'vis.ui/field-key)))]
     "picture-probe"
     [([data]
       (let
@@ -482,7 +482,7 @@
          :else
          data)]
        (get
-        (vis/call "guest.media" "picture" (assoc (@#'vis.ui/media-source bytes) "type_only" true))
+        (vis/call "guest_media" "picture" (assoc (@#'vis.ui/media-source bytes) "type_only" true))
         "media_type")))]
     "item-edges"
     [([id title] (card id title {}))

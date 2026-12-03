@@ -19,8 +19,8 @@
     "attach": "(source: '_AttachmentSource | None' = None, filename: 'str | None' = None, kind: 'str | None' = None, media_type: 'str | None' = None, label: 'str | None' = None, audience: 'str' = 'both', *, on_event: 'Callable[[Any], object] | None' = None, on_reload: 'Callable[[Any], object] | None' = None, **aliases: '_AttachmentSource | None') -> 'dict[str, Any] | View'",
     "attachment": "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'dict[str, Any]'",
     "attachments": "(name: 'str | None' = None) -> 'list[dict[str, Any]]'",
-    "read-attachment": "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'bytes'",
-    "show-attachment": "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'dict[str, str | int]'",
+    "read_attachment": "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'bytes'",
+    "show_attachment": "(target: '_AttachmentTarget', version: '_AttachmentVersion | None' = None) -> 'dict[str, str | int]'",
     "edit": "(path, old, new=None)",
     "show": "(path, start=1, end=None, *, limit=250)",
     "ls": "(paths='.', depth=1, is_hidden=False, *, hidden=None, is_ignored=False, pattern=None, as_paths=False, limit=250, offset=0)"
@@ -54,10 +54,10 @@
         "filename": "name"
       }
     },
-    "read-attachment": {
+    "read_attachment": {
       "notes": "The result type is Python `bytes`."
     },
-    "show-attachment": {
+    "show_attachment": {
       "notes": "Local path example: `show_attachment(attach(path))`."
     }
   },

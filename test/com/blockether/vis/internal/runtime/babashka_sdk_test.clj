@@ -542,7 +542,7 @@
                 (mapv #(read-windows! router dir %) ["python" "babashka"]))]
           (doseq [language [:python :clojure]]
             (let [requests (get @calls language)]
-              (expect (= {"page.next" 4 "page.all" 24} (frequencies (map #(get % "door") requests))))
+              (expect (= {"page_next" 4 "page_all" 24} (frequencies (map #(get % "door") requests))))
               (expect (every? #(and (string? (get % "token")) (not (contains? % "replay"))) requests))))
           (expect (= python (-> babashka
                                 (update-in [1 1] map-window-hint :ls 3)

@@ -15,9 +15,9 @@
   (when-not all (throw (ex-info "The host did not supply a window for this page." {})))
   {"__vis_page__" {"text" text
                    "next_offset" next-offset
-                   "next" (when next {"door" "page.next" "replay" next})
+                   "next" (when next {"door" "page_next" "replay" next})
                    "data" data
-                   "all" {"door" "page.all" "replay" all}}})
+                   "all" {"door" "page_all" "replay" all}}})
 
 (defn request [tool args kwargs] {"tool" tool "args" args "kwargs" kwargs})
 

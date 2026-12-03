@@ -69,7 +69,7 @@
       "description": "Start the guest and ask for its features.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "install_runtime"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "install_runtime"},
         "session": {"type": "string", "minLength": 1},
         "code": {"type": "null"}
       },
@@ -81,7 +81,7 @@
       "description": "Install the SDK before the host runs any blocks.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "install_sdk"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "install_sdk"},
         "session": {"type": "string", "minLength": 1},
         "code": {
           "type": "object",
@@ -101,7 +101,7 @@
       "description": "Remove old bindings, then install new bindings.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "bind_tools"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "bind_tools"},
         "session": {"type": "string", "minLength": 1},
         "code": {"$ref": "#/$defs/binding_delta"}
       },
@@ -113,7 +113,7 @@
       "description": "Store a host value in the guest session.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "bind_data"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "bind_data"},
         "session": {"type": "string", "minLength": 1},
         "code": {
           "type": "object",
@@ -134,7 +134,7 @@
       "description": "Ask for the guest session state.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "capture"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "capture"},
         "session": {"type": "string", "minLength": 1},
         "code": {"type": "null"}
       },
@@ -146,7 +146,7 @@
       "description": "Restore values and helper source before the host runs more blocks.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "restore"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "restore"},
         "session": {"type": "string", "minLength": 1},
         "code": {"$ref": "#/$defs/checkpoint_restore"}
       },
@@ -158,7 +158,7 @@
       "description": "Convert old checkpoint blobs in the guest. The host passes the stored bytes without reading their format.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "migrate_checkpoint"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "migrate_checkpoint"},
         "session": {"type": "string", "minLength": 1},
         "code": {"type": "object", "additionalProperties": {"$ref": "#/$defs/base64_bytes"}}
       },
@@ -170,7 +170,7 @@
       "description": "Run source in the guest session. Use the call ID in tool calls and output events.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "run_block"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "run_block"},
         "session": {"type": "string", "minLength": 1},
         "code": {"type": "string"},
         "context": {"oneOf": [{"$ref": "#/$defs/guest_context"}, {"$ref": "#/$defs/block_context_delta"}]},
@@ -352,10 +352,10 @@
       "description": "Call the named host tool in the active block. Encode args and kwargs as one JSON string in payload.",
       "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "op": {"const": "host_call"},
+        "op": {"$ref": "#/$defs/operation_name", "const": "host_call"},
         "session": {"type": "string", "minLength": 1},
         "call": {"type": "string", "minLength": 1},
-        "tool": {"type": "string", "minLength": 1},
+        "tool": {"$ref": "#/$defs/tool_id"},
         "payload": {
           "type": "string",
           "description": "Parse this JSON string to get the arguments.",
@@ -710,7 +710,7 @@
       "description": "Remove each binding by id. Then install the rows in tools.",
       "properties": {
         "tools": {"type": "array", "items": {"$ref": "#/$defs/binding_row"}},
-        "remove": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        "remove": {"type": "array", "items": {"$ref": "#/$defs/tool_id"}}
       },
       "required": ["tools", "remove"]
     },
@@ -720,8 +720,7 @@
       "description": "Expose a host tool or document a local guest tool.",
       "properties": {
         "id": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/$defs/tool_id",
           "description": "Use this id for calls and removals unless prefix gives a different tool id."
         },
         "name": {
@@ -794,12 +793,22 @@
       },
       "required": ["__vis_bytes__"]
     },
+    "operation_name": {
+      "type": "string",
+      "pattern": "^_*[a-z][a-z0-9]*(?:_[a-z0-9]+)*_*(?![\\s\\S])",
+      "description": "Use lower-case snake case for operations. Private names can use leading and trailing underscores."
+    },
+    "tool_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])",
+      "description": "Use one identifier or dot-separated catalog identifiers. Each segment starts with an ASCII letter or underscore, then uses ASCII letters, digits or underscores."
+    },
     "tool_request": {
       "type": "object",
       "additionalProperties": false,
       "description": "A host tool call with positional and named arguments.",
       "properties": {
-        "tool": {"type": "string", "minLength": 1},
+        "tool": {"$ref": "#/$defs/tool_id"},
         "args": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
         "kwargs": {
           "oneOf": [
@@ -814,13 +823,13 @@
     "page_next": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"door": {"const": "page.next"}, "token": {"$ref": "#/$defs/page_token"}},
+      "properties": {"door": {"$ref": "#/$defs/operation_name", "const": "page_next"}, "token": {"$ref": "#/$defs/page_token"}},
       "required": ["door", "token"]
     },
     "page_all": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"door": {"const": "page.all"}, "token": {"$ref": "#/$defs/page_token"}},
+      "properties": {"door": {"$ref": "#/$defs/operation_name", "const": "page_all"}, "token": {"$ref": "#/$defs/page_token"}},
       "required": ["door", "token"]
     },
     "page_all_request": {
@@ -828,7 +837,7 @@
       "additionalProperties": false,
       "description": "Read one text window with the host's token. Omit max_pages to use the host default.",
       "properties": {
-        "door": {"const": "page.all"},
+        "door": {"$ref": "#/$defs/operation_name", "const": "page_all"},
         "token": {"$ref": "#/$defs/page_token"},
         "max_pages": {"type": ["integer", "null"], "minimum": 1}
       },
@@ -839,7 +848,7 @@
       "additionalProperties": false,
       "description": "Read up to max_pages pages in one call, including the first page. Omit max_pages or use null for up to ten pages. Use zero for no pages.",
       "properties": {
-        "door": {"const": "page.pages"},
+        "door": {"$ref": "#/$defs/operation_name", "const": "page_pages"},
         "token": {"$ref": "#/$defs/page_token"},
         "max_pages": {"type": ["integer", "null"], "minimum": 0}
       },
@@ -861,6 +870,7 @@
           "description": "Show text when the user prints the page. Decode the fields in data. If next is null, there is no next call.",
           "properties": {
             "text": {"type": "string"},
+            "display": {"type": "string", "description": "The text to show when the guest prints a log result as a record."},
             "next_offset": {
               "description": "Use one offset for a single list or one entry per path for a batch. A null entry means that path has no next page. Use next to decide whether to make another call.",
               "oneOf": [

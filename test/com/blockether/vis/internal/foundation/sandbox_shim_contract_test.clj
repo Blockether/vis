@@ -112,6 +112,13 @@
         (expect (or (seq imports) (seq globals) (some? bindings))
                 (str name " declares none of :shim/imports, :shim/globals and :shim/bindings")))))
 
+(defdescribe mcp-install-test
+  (it "installs the block catalog hook and its registry"
+      (tpc/with-own [ctx {}]
+                    (let [result (ep/run-python-block ctx "print(callable(__vis_ctx_hooks__['mcp']), isinstance(__vis_mcp_names__, list))")]
+                      (expect (nil? (:error result)) (pr-str (:error result)))
+                      (expect (= "True True\n" (:stdout result)))))))
+
 (defdescribe
   shim-source-snapshot-test
   ;; Regression: a running JVM retained old ls bindings but read a newer Python

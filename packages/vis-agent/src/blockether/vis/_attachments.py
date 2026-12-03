@@ -220,6 +220,22 @@ def _attachment_value(
     return None, filename, os.fsdecode(os.fspath(source))
 
 
+def _gateway_source(source: _AttachmentSource, filename: object) -> dict[str, Any]:
+    """Encode Python objects and let the gateway reject unsupported JSON values."""
+    if not (
+        isinstance(source, (str, PathLike, bytes, bytearray, memoryview))
+        or hasattr(source, "savefig")
+        or all(hasattr(source, part) for part in ("save", "mode", "size"))
+    ):
+        return {"path": source}
+    data, name, path = _attachment_value(
+        source, filename if isinstance(filename, str) else None
+    )
+    if data is None:
+        return {"path": path}
+    return {"base64": base64.b64encode(data).decode("ascii"), "filename": name}
+
+
 def _attachment_source(
     source: _AttachmentSource, filename: str | None, door: _AttachmentLimit
 ) -> tuple[bytes | None, str, str | None, int]:
@@ -293,7 +309,7 @@ def _attachment_verbs(
     host: Callable[[], Any],
     *,
     present: _AttachmentPresenter | None = None,
-    open_app: Callable[[Mapping[str, Any]], Any] | None = None,
+    open_app: Callable[[Mapping[str, Any], Mapping[str, Any]], Any] | None = None,
     gateway: bool = False,
 ) -> tuple[Callable[..., Any], ...]:
     """Build the five attachment verbs over one host door.
@@ -342,6 +358,46 @@ def _attachment_verbs(
         module level, because Vis finds it by its name in the new code. `app` has
         `key`, `view_id`, `session_id`, `workspace_root` and `project_root`.
         """
+        is_app = isinstance(source, Mapping) and (
+            source.get("placement") == "attachment"
+            or source.get("media_type") == _app_media_type()
+        )
+        if gateway:
+            options = {
+                "filename": filename,
+                "media_type": media_type,
+                "kind": kind,
+                "audience": audience,
+                "label": label,
+                **aliases,
+            }
+            # Callbacks are Python code. Only tell the gateway which were supplied.
+            hooks = [
+                key
+                for key, value in (("on_event", on_event), ("on_reload", on_reload))
+                if value is not None
+            ]
+            request: dict[str, Any] = {"options": options, "hooks": hooks}
+            if is_app and open_app is not None:
+                return open_app(cast("Mapping[str, Any]", source), request)
+            if source is not None:
+                # Choose a codec if we were given a Python image. The gateway still
+                # sees all original options and decides which filename is valid.
+                shown_name = filename or next(
+                    (
+                        aliases[key]
+                        for key in ("file_name", "fname", "name")
+                        if key in aliases
+                    ),
+                    None,
+                )
+                request.update(_gateway_source(source, shown_name))
+            for key in ("path", "file", "src"):
+                value = aliases.get(key)
+                if value is not None and not isinstance(value, str):
+                    converted = _gateway_source(value, filename)
+                    options[key] = converted.get("path", converted)
+            return _attachment_row(_attachment_json(host().attach(request), "attach"))
         if aliases:
             given = _attachment_keywords(
                 {
@@ -381,25 +437,11 @@ def _attachment_verbs(
                     )
             if open_app is None:
                 raise TypeError("attach: open an app with View.attach")
-            return open_app(source)
+            return open_app(source, {})
         for name, hook in (("on_event", on_event), ("on_reload", on_reload)):
             if hook is not None:
                 raise TypeError(f"attach: {name} is only for an app")
         door = host()
-        if gateway:
-            data, name, path = _attachment_value(source, filename)
-            options = {
-                "base64": None
-                if data is None
-                else base64.b64encode(data).decode("ascii"),
-                "path": path,
-                "filename": name,
-                "media_type": media_type,
-                "kind": kind,
-                "audience": audience,
-                "label": label,
-            }
-            return _attachment_row(_attachment_json(door.attach(options), "attach"))
         data, name, path, size = _attachment_source(source, filename, door)
         caption = _attachment_caption(label)
         options = {

@@ -90,11 +90,18 @@
 (defn guest-display
   "Add display text without changing the tool's structured result."
   [value]
-  (if-let [row (get value "__vis_shell_task__")]
-    (if-let [text (display/shell-text (wire/->wire (get row "snapshot")))]
+  (cond
+    (get value "__vis_shell_task__")
+    (if-let [text (display/shell-text (wire/->wire (get-in value ["__vis_shell_task__" "snapshot"])))]
       (assoc-in value ["__vis_shell_task__" "display"] text)
       value)
-    (display/reply value)))
+
+    (= "_bash_logs" (get-in value ["__vis_page__" "data" "op"]))
+    (if-let [text (display/shell-text (wire/->wire (get-in value ["__vis_page__" "data"])))]
+      (assoc-in value ["__vis_page__" "display"] text)
+      value)
+
+    :else (display/reply value)))
 
 (defn- python-display
   [tool reply]
@@ -320,21 +327,27 @@
 
 (defn start-readiness-task!
   "Expose a host readiness observation as a sandbox Task. Cancellation ends only the observation."
-  [{:keys [on-ready! cancel! end-result]}]
+  [{:keys [on-ready! cancel! end-result validation-events]}]
   (let [sid (task-session (first *caller*))]
     (try
       (let [{:keys [row complete!]}
-            (task/start-manual! sid {:name "view.changed()" :origin *task-origin*
-                                     :guest-data {:readiness :view :cancel-on-await false}
+            (task/start-manual! sid {:name (if validation-events "View validation" "view.changed()")
+                                     :origin *task-origin*
+                                     :guest-data (if validation-events
+                                                   {:readiness :validation}
+                                                   {:readiness :view :cancel-on-await false})
+                                     :listed? (not validation-events)
                                      :detachable? false :external-settlement? true}
                                 (fn [_] (cancel!)))]
         (on-ready! (fn [ready]
                      (complete! #(if (= "cancelled" ready)
                                     {:state :cancelled}
                                     {:state :done
-                                     :value (cond-> {:readiness ready}
-                                              (and (= "closed" ready) end-result (realized? end-result))
-                                              (assoc :result @end-result))}))))
+                                     :value (if validation-events
+                                              (when (= "validation" ready) (validation-events))
+                                              (cond-> {:readiness ready}
+                                                (and (= "closed" ready) end-result (realized? end-result))
+                                                (assoc :result @end-result)))}))))
         (task/guest-task sid (:id row)))
       (catch Throwable e
         (cancel!)

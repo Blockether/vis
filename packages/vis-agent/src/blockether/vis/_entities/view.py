@@ -622,18 +622,27 @@ class View(Entity):
 
     _push = _link_async(_push, _apush)
 
-    def _write_buffer(self, name: str = "flush") -> _Work[Self]:
+    def _take_buffer(self) -> dict[str, Any] | None:
         if not self._buffer:
-            return self
+            return None
         ops, self._buffer = self._buffer, []
-        if not self._is_open:
-            self._refuse_closed()
         body: dict[str, Any] = {"ops": ops}
         if self._validators_dirty:
             body["validators"] = list(self._validators)
             self._validators_dirty = False
-        self._settle((yield (name, body)))
+        return body
+
+    def _settle_buffer(self, reply: dict[str, Any]) -> None:
+        self._settle(reply)
         self._last_flush = time.monotonic()
+
+    def _write_buffer(self, name: str = "flush") -> _Work[Self]:
+        body = self._take_buffer()
+        if body is None:
+            return self
+        if not self._is_open:
+            self._refuse_closed()
+        self._settle_buffer((yield (name, body)))
         if not self._is_open:
             self._refuse_closed()
         return self

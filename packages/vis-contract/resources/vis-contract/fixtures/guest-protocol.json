@@ -1,6 +1,9 @@
 {
   "description": "Frames and tool envelopes for the SDK 2 guest protocol. Each example names a definition in runtime.json. The invalid examples give the reason for refusal.",
   "valid": [
+    {"definition": "operation_name", "value": "wait_first"},
+    {"definition": "operation_name", "value": "mcp_bind"},
+    {"definition": "tool_request", "value": {"tool": "council.read", "args": [], "kwargs": null}},
     {
       "definition": "host_call_result",
       "value": {"error": "Tool failed.", "error_data": {"type": "vis/tool-failure", "symbol": "fixture/fail", "retry_count": 2}}
@@ -395,7 +398,7 @@
     {
       "definition": "page_all_request",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "max_pages": null,
         "token": "00000000-0000-4000-8000-000000000001"
       }
@@ -403,21 +406,21 @@
     {
       "definition": "page_all_request",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "token": "00000000-0000-4000-8000-000000000001"
       }
     },
     {
       "definition": "page_next",
       "value": {
-        "door": "page.next",
+        "door": "page_next",
         "token": "00000000-0000-4000-8000-000000000001"
       }
     },
     {
       "definition": "page_all_request",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "max_pages": 1,
         "token": "00000000-0000-4000-8000-000000000001"
       }
@@ -455,7 +458,7 @@
     {
       "definition": "page_next",
       "value": {
-        "door": "page.next",
+        "door": "page_next",
         "token": "00000000-0000-4000-8000-000000000001"
       }
     },
@@ -466,11 +469,11 @@
           "text": "1 | a",
           "next_offset": 2,
           "next": {
-            "door": "page.next",
+            "door": "page_next",
             "token": "00000000-0000-4000-8000-000000000001"
           },
           "all": {
-            "door": "page.all",
+            "door": "page_all",
             "token": "00000000-0000-4000-8000-000000000001"
           },
           "data": {
@@ -586,11 +589,11 @@
             "text": "1 | a",
             "next_offset": 2,
             "next": {
-              "door": "page.next",
+              "door": "page_next",
               "token": "00000000-0000-4000-8000-000000000001"
             },
             "all": {
-              "door": "page.all",
+              "door": "page_all",
               "token": "00000000-0000-4000-8000-000000000001"
             },
             "data": {
@@ -604,7 +607,7 @@
       "definition": "host_call_reply",
       "value": {
         "id": 1,
-        "value": "{\"value\":{\"__vis_page__\":{\"text\":\"1 | a\",\"next_offset\":2,\"next\":{\"door\":\"page.next\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"all\":{\"door\":\"page.all\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"data\":{\"footer\":\"One more line.\"}}}}"
+        "value": "{\"value\":{\"__vis_page__\":{\"text\":\"1 | a\",\"next_offset\":2,\"next\":{\"door\":\"page_next\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"all\":{\"door\":\"page_all\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"data\":{\"footer\":\"One more line.\"}}}}"
       },
       "also": "host_call"
     },
@@ -638,11 +641,11 @@
             null
           ],
           "next": {
-            "door": "page.next",
+            "door": "page_next",
             "token": "00000000-0000-4000-8000-000000000001"
           },
           "all": {
-            "door": "page.all",
+            "door": "page_all",
             "token": "00000000-0000-4000-8000-000000000001"
           },
           "data": {}
@@ -669,6 +672,24 @@
     }
   ],
   "invalid": [
+    {"definition": "operation_name", "value": "wait-first", "reason": "An operation cannot use a hyphen."},
+    {"definition": "operation_name", "value": "mcp!", "reason": "An operation cannot use punctuation."},
+    {"definition": "operation_name", "value": "guest.media", "reason": "An operation cannot use a dot."},
+    {
+      "definition": "page_next",
+      "value": {"door": "page.next", "token": "00000000-0000-4000-8000-000000000001"},
+      "reason": "Do not accept the previous page operation name."
+    },
+    {
+      "definition": "tool_request",
+      "value": {"tool": "council..read", "args": [], "kwargs": null},
+      "reason": "A catalog ID cannot have an empty segment."
+    },
+    {
+      "definition": "tool_request",
+      "value": {"tool": "wait-first", "args": [], "kwargs": null},
+      "reason": "Do not accept punctuation from a guest language as a tool ID."
+    },
     {
       "definition": "guest_features",
       "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2},
@@ -695,7 +716,7 @@
     {
       "definition": "page_all_request",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "max_pages": "bad",
         "token": "00000000-0000-4000-8000-000000000001"
       },
@@ -704,7 +725,7 @@
     {
       "definition": "page_all_request",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "max_pages": 0,
         "token": "00000000-0000-4000-8000-000000000001"
       },
@@ -712,7 +733,7 @@
     },
     {
       "definition": "page_all_request",
-      "value": {"door": "page.all", "replay": {"tool": "logs", "args": [{"id": "task"}], "kwargs": {"max_pages": 4}}},
+      "value": {"door": "page_all", "replay": {"tool": "logs", "args": [{"id": "task"}], "kwargs": {"max_pages": 4}}},
       "reason": "The count is not part of the replay."
     },
     {
@@ -723,7 +744,7 @@
     {
       "definition": "page_all",
       "value": {
-        "door": "page.all",
+        "door": "page_all",
         "max_pages": 2,
         "token": "00000000-0000-4000-8000-000000000001"
       },

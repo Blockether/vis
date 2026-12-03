@@ -2816,7 +2816,7 @@
                              "Do not repeat a call that can already have changed data.")
                         mcp-prompt))
      :ext/sandbox-shims
-     [{:shim/name "mcp" :shim/source "vis-host-python/mcp.py"}]
+     [{:shim/name "mcp" :shim/source "vis-host-python/mcp.py" :shim/globals ["__vis_mcp_names__"]}]
      :ext/kind "foundation"}))
 
 (defn register! [] (extension/register-extension! vis-extension))

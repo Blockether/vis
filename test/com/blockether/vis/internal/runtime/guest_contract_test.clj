@@ -98,6 +98,10 @@
         (matches! "print_envelope"
                   (render/attachment-reply {"filename" "a.txt" "media_type" "text/plain" "size" 2}
                                            (.getBytes "a\n" "UTF-8") {}))
+        (let [row {"op" "_bash_logs" "id" "demo" "status" "running" "out" "some log"}
+              logs (host/guest-display (assoc-in page ["__vis_page__" "data"] row))]
+          (matches! "page_envelope" logs)
+          (expect (= "shell demo: running\nsome log" (get-in logs ["__vis_page__" "display"]))))
         (matches! "bytes_envelope" (echo bytes))
         (matches! "block_context_delta" bind)
         (expect (= ["fixture.echo"] (get-in bind ["__vis_bind__" "remove"]))))))
@@ -231,7 +235,7 @@
               (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 5 "fixture_error" 1} tools))
               (expect (= (get page "next") next-call))
               (expect (= (get page "all") all-call))
-              (let [batch (assoc (get page "all") "door" "page.pages")]
+              (let [batch (assoc (get page "all") "door" "page_pages")]
                 (expect (= (assoc batch "max_pages" 3) pages-call))
                 (expect (= (assoc batch "max_pages" 0) zero-call))
                 (expect (= (assoc batch "max_pages" -1) invalid-call)))
@@ -259,9 +263,9 @@
                       (when (= "__vis_page_call__" tool)
                         (let [request (first args)]
                           (case (get request "door")
-                            "page.pages" (when-not (neg? (get request "max_pages")) (matches! "page_pages_request" request))
-                            "page.all" (matches! "page_all_request" request)
-                            "page.next" (matches! "page_next" request)))))
+                            "page_pages" (when-not (neg? (get request "max_pages")) (matches! "page_pages_request" request))
+                            "page_all" (matches! "page_all_request" request)
+                            "page_next" (matches! "page_next" request)))))
                     (contains? frame "event")
                     (matches! "guest_to_host_event" frame)
                     :else

@@ -72,7 +72,7 @@ class Gateway:
             }
         elif len(tail) >= 2 and tail[-2] == "watch":
             envelope = {
-                "op": "unwatch" if method == "DELETE" else "watch-result",
+                "op": "unwatch" if method == "DELETE" else "watch_result",
                 "watch_id": tail[-1],
                 "timeout_ms": int(query.get("wait_ms", [0])[0]),
             }
@@ -472,7 +472,7 @@ def test_separate_app_wrappers_observe_the_same_owned_view(open_gateway):
     second = gateway.attach(app(), owner="bot")
     handles = {first.changed(), second.changed()}
     try:
-        assert wait_for(lambda: gateway.envelopes("watch-result"), seconds=2)
+        assert wait_for(lambda: gateway.envelopes("watch_result"), seconds=2)
         assert all(not handle.done() for handle in handles)
     finally:
         first.close()

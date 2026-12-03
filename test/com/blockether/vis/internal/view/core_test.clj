@@ -4194,14 +4194,14 @@
               change (watch seq0 0)]
           (try
             (expect (string? change))
-            (expect (empty? (op "watch-result" change)))
+            (expect (empty? (op "watch_result" change)))
             (let [patch (call {"op" "patch" "view_id" id
                                "patch" {"ops" [{"op" "set" "node_id" "go" "label" "New"}]}})
                   seq1 (get patch "seq")
                   event (watch seq1 0)]
-              (expect (= "changed" (get (op "watch-result" change) "readiness")))
+              (expect (= "changed" (get (op "watch_result" change) "readiness")))
               (dotimes [_ 20] (expect (:is-accepted (hi/action! id {:action :shortcut :key "r"}))))
-              (expect (= "event" (get (op "watch-result" event) "readiness")))
+              (expect (= "event" (get (op "watch_result" event) "readiness")))
               (let [drain #(call {"op" "events" "view_id" id "after" % "public_only" true})
                     events (drain 0)
                     cursor (get events "cursor")
@@ -4213,7 +4213,7 @@
                 (expect (get (call {"op" "state" "view_id" id}) "is_open"))
                 (restart-app! id)
                 (expect (= id (get (call request) "view_id")))
-                (expect (= "closed" (get (op "watch-result" old) "readiness")))))
+                (expect (= "closed" (get (op "watch_result" old) "readiness")))))
             (finally (hi/close-live! id))))))))
 
 (defn- legacy-canvas

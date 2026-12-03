@@ -70,7 +70,7 @@
               (when all (fn [count-arg] (send-request (page-request (merge all count-arg)))))
 
               walk
-              (when all (fn [n] (send-request (page-request (assoc all "door" "page.pages" "max_pages" (encode n))))))]
+              (when all (fn [n] (send-request (page-request (assoc all "door" "page_pages" "max_pages" (encode n))))))]
 
           (into (page text next_offset resume window walk) (update-vals (or data {}) decode)))
         (contains? value "__vis_print__") (do (when-some [text (get value "__vis_print__")]
@@ -161,7 +161,7 @@
 
 (defn wait-first
   [handles & [millis]]
-  (let [result (rpc "wait-first" [handles millis] nil)]
+  (let [result (rpc "wait_first" [handles millis] nil)]
     {:done (mapv handles (get result "done"))
      :pending (mapv handles (get result "pending"))}))
 

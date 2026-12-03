@@ -11,8 +11,6 @@ def __vis_install_mcp__():
     import builtins as _b
 
     g = globals()
-    # The sandbox name of each server that is bound now. `_bind` is its only writer.
-    bound = {}
     catalogs = {}
 
     def _door(name):
@@ -92,28 +90,22 @@ def __vis_install_mcp__():
             return dict if values is unknown else dict[str, values]
         return plain.get(word, unknown) if isinstance(word, str) else unknown
 
-    def _catalog(server, kind, operation, name=None):
+    def _catalog(server, kind):
         row = catalogs.get(server, {}).get(kind)
         if row is None:
             raise RuntimeError(f"MCP server {server!r} is not available in this block.")
         if "error" in row:
             raise RuntimeError(row["error"])
-        signatures = row["signatures"]
-        if operation == "dir":
-            return {"names": list(row["attributes"])}
-        if operation == "signature":
-            return signatures.get(name, {"missing": True})
-        exact = row["attributes"].get(name) if operation == "attribute" else name
-        return {"name": exact} if exact in signatures else {"missing": True}
+        return row
 
     def _member(parent, cls, kind, name, *, exact):
         if exact and not isinstance(name, str):
             raise TypeError("an MCP name must be a string")
-        operation = "item" if exact else "attribute"
-        answer = _catalog(parent._parts[0], kind, operation, name)
-        if answer.get("missing"):
+        row = _catalog(parent._parts[0], kind)
+        names = row["signatures" if exact else "attributes"]
+        if name not in names:
             raise (KeyError if exact else AttributeError)(name)
-        return cls(*parent._parts, answer["name"])
+        return cls(parent._root, *parent._parts, name if exact else names[name])
 
     def _signature(handle):
         import inspect
@@ -122,8 +114,8 @@ def __vis_install_mcp__():
 
         server, *names = handle._parts
         kind = "prompt" if len(names) == 2 else "tool"
-        answer = _catalog(server, kind, "signature", names[-1])
-        if answer.get("missing"):
+        answer = _catalog(server, kind)["signatures"].get(names[-1])
+        if answer is None:
             raise ValueError(f"MCP server {server!r} has no {kind} {names[-1]!r}")
 
         empty = inspect.Parameter.empty
@@ -150,23 +142,21 @@ def __vis_install_mcp__():
         return inspect.Signature(named, return_annotation=g["HostTask"])
 
     class _Handle:
-        __slots__ = ("_parts",)
+        __slots__ = ("_root", "_parts")
         # Without this, `for x in handle` would index it for ever.
         __iter__ = None
         # `_bind` knows a handle of an older install of this shim by this mark.
         __vis_mcp_handle__ = True
 
-        def __init__(self, *parts):
-            object.__setattr__(self, "_parts", tuple(str(p) for p in parts))
+        def __init__(self, root, *parts):
+            object.__setattr__(self, "_root", root)
+            object.__setattr__(self, "_parts", parts)
 
         def __setattr__(self, name, value):
             raise AttributeError("an MCP handle is read-only")
 
         def __vis_doc_name__(self):
-            server = self._parts[0]
-            names = [name for name in bound if bound[name] == server]
-            root = names[0] if names else server.replace("-", "_")
-            return ".".join((root,) + self._parts[1:])
+            return ".".join((self._root,) + self._parts[1:])
 
         def __repr__(self):
             name = self.__vis_doc_name__()
@@ -192,7 +182,7 @@ def __vis_install_mcp__():
             return _member(self, _Prompt, "prompt", name, exact=True)
 
         def __dir__(self):
-            return _catalog(self._parts[0], "prompt", "dir")["names"]
+            return list(_catalog(self._parts[0], "prompt")["attributes"])
 
         def __call__(self):
             return _call(self._parts[0], "prompts/list")
@@ -212,7 +202,7 @@ def __vis_install_mcp__():
 
         def __getattr__(self, name):
             if name == "prompts":
-                return _Prompts(*self._parts, "prompts")
+                return _Prompts(self._root, *self._parts, "prompts")
             return _member(self, _Tool, "tool", _public(name), exact=False)
 
         def __getitem__(self, name):
@@ -222,7 +212,7 @@ def __vis_install_mcp__():
             return _call(self._parts[0])
 
         def __dir__(self):
-            return ["prompts", *_catalog(self._parts[0], "tool", "dir")["names"]]
+            return ["prompts", *_catalog(self._parts[0], "tool")["attributes"]]
 
     def _is_handle(value):
         return _b.getattr(_b.type(value), "__vis_mcp_handle__", False) is True
@@ -239,8 +229,8 @@ def __vis_install_mcp__():
         wanted = {}
         for server, row in rows.items() if _b.isinstance(rows, _b.dict) else ():
             name = row.get("python_name") if _b.isinstance(row, _b.dict) else None
-            if _b.isinstance(name, _b.str) and name.isidentifier():
-                wanted[name] = _b.str(server)
+            if name is not None:
+                wanted[name] = server
         mine = _b.set(g.get("__vis_mcp_names__") or ())
         for name in mine - _b.set(wanted):
             if _is_handle(g.get(name)):
@@ -249,14 +239,13 @@ def __vis_install_mcp__():
         for name, server in wanted.items():
             # A value of the session keeps its name until the block deletes it.
             if name not in g or _is_handle(g[name]):
-                g[name] = _Server(server)
+                g[name] = _Server(name, server)
                 now[name] = server
         protected = _b.set(g.get("__vis_protected_names__") or ())
         g["__vis_protected_names__"] = _b.sorted((protected - mine) | _b.set(now))
         g["__vis_mcp_names__"] = _b.sorted(now)
-        bound.clear()
-        bound.update(now)
 
+    g.setdefault("__vis_mcp_names__", [])
     g.setdefault("__vis_ctx_hooks__", {})["mcp"] = _bind
 
     docs = g.setdefault("__vis_docs__", {})

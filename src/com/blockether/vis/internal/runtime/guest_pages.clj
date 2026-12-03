@@ -26,8 +26,8 @@
                                              :all (get all "replay")})})))
         (assoc reply
           "__vis_page__" (assoc page
-                           "next" (when next {"door" "page.next" "token" token})
-                           "all" {"door" "page.all" "token" token})))
+                           "next" (when next {"door" "page_next" "token" token})
+                           "all" {"door" "page_all" "token" token})))
       reply)
     reply))
 
@@ -46,10 +46,10 @@
   (let [page (admit! store owner request)
         replay
         (case door
-          "page.next"
+          "page_next"
           (:next page)
 
-          "page.all"
+          "page_all"
           (:all page)
 
           nil)]

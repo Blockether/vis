@@ -490,7 +490,7 @@
 
 (def verbs
   "Declarations for the guest operations that are not extension symbols."
-  [(verb "guest.media"
+  [(verb "guest_media"
          :observation {:pos ["rule" "request"]}
          "Read media fields."
          :internal true
@@ -524,7 +524,7 @@
      :mutation '[[] [thunk & thunks]]
      "Run independent zero-argument functions at the same time. Return their results in input order."
      :local true)
-   (verb "next-page"
+   (verb "next_page"
          :observation {:pos ["page"]}
          "Read the next page, or return nil."
          :local true)
@@ -574,7 +574,7 @@
          :observation {:pos ["handle"] :opt-pos ["millis"]}
          "Wait for a Task and return its value."
          :handler task-result)
-   (verb "wait-first"
+   (verb "wait_first"
          :observation {:pos ["handles"] :opt-pos ["millis"]}
          "Wait for any Task to finish. Do not stop pending Tasks."
          :local true
@@ -583,9 +583,9 @@
    (documented-verb "attach" (artifact-tag "__vis_attach_page__") attach-source)
    (documented-verb "attachments" (artifact-tag "__vis_list_attachments__") attachments)
    (documented-verb "attachment" (artifact-tag "__vis_get_attachment__") #(apply artifact-read %1 :get %&))
-   (documented-verb "read-attachment" (artifact-tag "__vis_read_attachment__") #(apply artifact-read %1 :read %&))
-   (documented-verb "show-attachment" (artifact-tag "__vis_reinspect_attachment__") #(apply artifact-read %1 :show %&))
-   (verb "mcp!"
+   (documented-verb "read_attachment" (artifact-tag "__vis_read_attachment__") #(apply artifact-read %1 :read %&))
+   (documented-verb "show_attachment" (artifact-tag "__vis_reinspect_attachment__") #(apply artifact-read %1 :show %&))
+   (verb "mcp_bind"
          :mutation {:pos ["server"]}
          "Discover and bind the tools of an MCP server."
          :handler mcp-bind)
@@ -593,11 +593,11 @@
          :external {:pos ["server" "tool"] :opt-pos ["args"]}
          "Start an MCP tool call."
          :handler mcp-call)
-   (verb "mcp-prompts"
+   (verb "mcp_prompts"
          :observation {:pos ["server"] :opt-pos ["options"]}
          "Start a Task that lists a server's prompts."
          :handler mcp-prompts)
-   (verb "mcp-prompt"
+   (verb "mcp_prompt"
          :external {:pos ["server" "prompt"] :opt-pos ["args"]}
          "Start a Task that reads one server prompt."
          :handler mcp-prompt)
@@ -840,15 +840,15 @@
                    (not (contains? kwargs "max_pages")))
       (fail! "Invalid page replay."))
     (case door
-      "page.next" (apply invoke ctx (host/call-args args kwargs))
-      "page.all" (let [count (render/page-count (if (contains? request "max_pages") max_pages default))]
+      "page_next" (apply invoke ctx (host/call-args args kwargs))
+      "page_all" (let [count (render/page-count (if (contains? request "max_pages") max_pages default))]
                    (apply invoke ctx (conj args (assoc kwargs "max_pages" count))))
       (fail! "Unknown page operation."))))
 
 (defn- page-call
   [{:keys [page-store session] :as ctx} {:strs [door replay] :as request}]
-  (if (= "page.pages" door)
-    (pages/walk! page-store session request (partial replay-page ctx {"door" "page.next"}))
+  (if (= "page_pages" door)
+    (pages/walk! page-store session request (partial replay-page ctx {"door" "page_next"}))
     (replay-page ctx request (if page-store (pages/replay! page-store session request) replay))))
 
 (defn handler

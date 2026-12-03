@@ -520,6 +520,9 @@
     "read_session"
     (session-text row)
 
+    "get_session"
+    (wire/json-str (into {} (remove (comp nil? val)) row))
+
     ("council.publish" "council.get" "council.read" "council.threads")
     (council-text row)
 
