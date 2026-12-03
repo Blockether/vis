@@ -73,9 +73,11 @@ describe('execution grouping', () => {
     expect(code).toHaveTextContent(duration);
     expect(code).not.toHaveTextContent('<1ms');
     expect(view.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
-    expect(view.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(
-      `${count} observations`,
-    );
+    // The digest row counts the steps; the band under it does not repeat the count.
+    expect(
+      view.getByRole('button', { name: new RegExp(`Collapse steps:.*${count} observations`) }),
+    ).toBeVisible();
+    expect(view.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(/^ACTIVITY$/);
     fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
     fireEvent.click(view.getByRole('button', { name: 'Expand Activity' }));
     expect(code).toHaveTextContent(duration);
@@ -270,8 +272,9 @@ describe('execution grouping', () => {
       const view = renderOpenSteps(<IterationTrace whole iterations={data} />);
       expect(view.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
       expect(view.getAllByRole('button', { name: 'Expand Activity' })).toHaveLength(1);
+      expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
       const toggle = view.getByRole('button', { name: 'Expand Activity' });
-      expect(toggle).toHaveTextContent('7 observations');
+      expect(toggle).toHaveTextContent(/^ACTIVITY$/);
       fireEvent.click(toggle);
       expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
       fireEvent.click(view.getByRole('button', { name: /Search ×7/ }));

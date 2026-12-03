@@ -6591,8 +6591,12 @@
                "idle")))
 
 (defn- activity-row-tone
+  "The state of a row; a settled row whose presenter says `failed`, as a command that exits 1, is an error."
   [row]
-  (case (activity-row-state row)
+  (case (if (and (= :succeeded (activity-row-state row))
+                 (= "failed" (some-> (get-in row [:presentation :verdict]) name)))
+          :failed
+          (activity-row-state row))
     :running
     :running
 
@@ -10526,10 +10530,9 @@
                                                  :section :iteration
                                                  :kind :digest})
                         open? (detail-expanded? detail-expansions session-id node-id false)
-                        ;; One band under the digest repeats the digest counts.
-                        counted? (<= (count (keep :activity forms)) 1)
+                        ;; The digest row counts its steps, so no band under it counts again.
                         opened (fn [[idx entry]]
-                                 [[idx (cond-> entry counted? (assoc ::band-counted? true))]])
+                                 [[idx (assoc entry ::band-counted? true)]])
                         closed (fn [[idx entry]]
                                  [[idx
                                    (-> entry

@@ -6965,9 +6965,11 @@ h = 8"
           (expect (= (if show-code? 1 0) (count codes)))
           (expect (nil? (:error captured)))
           (expect (= 1 (count (re-seq #"ACTIVITY" text))))
+          ;; The open digest row counts the steps, so the band keeps only a partial count.
           (when (>= cols 80)
-            (expect (str/includes? (:line header)
-                                   (if (seq retained) "6 of 7 operations" "7 observations")))))))
+            (if (seq retained)
+              (expect (str/includes? (:line header) "6 of 7 operations"))
+              (expect (not (str/includes? (:line header) "7 observations"))))))))
     (it "paints Activity for each step when summarizing is off"
         (doseq [live?
                 [false true]
@@ -7026,8 +7028,17 @@ h = 8"
                 (assoc-in [2 :activity :state] "running")
                 (assoc-in [2 :activity :rows 1 :state] "running"))
 
+            running-entries
+            (entries running {:live? true})
+
             header
-            (first (bands (entries running {:live? true})))
+            (first (bands running-entries))
+
+            ;; The digest row counts the states, so the band under it does not.
+            digest-line
+            (fn [painted]
+              (some #(when (str/ends-with? (str (get-in % [:meta :node-id])) ":digest") (:line %))
+                    painted))
 
             node-id
             (get-in header [:meta :node-id])
@@ -7052,12 +7063,14 @@ h = 8"
             pages
             (filter #(= :activity-page (get-in % [:meta :kind])) painted)]
 
-        (expect (str/includes? (:line header) "running"))
+        (expect (str/includes? (digest-line running-entries) "running"))
+        (expect (not (str/includes? (:line header) "running")))
         (expect (= 1 (count (bands painted))))
         (expect (= node-id (get-in settled-header [:meta :node-id])))
         (expect (false? (get-in settled-header [:meta :collapsed?])))
-        (expect (str/includes? (:line settled-header) "failed"))
-        (expect (str/includes? (:line settled-header) "cancelled"))
+        (expect (str/includes? (digest-line painted) "failed"))
+        (expect (str/includes? (digest-line painted) "cancelled"))
+        (expect (not (str/includes? (:line settled-header) "failed")))
         (expect (= ["history-0" "history-1" "history-2"]
                    (mapv :id (get-in settled-header [:meta :copy-history]))))
         (expect (some #(and (= "history-2" (get-in % [:meta :history-id]))
@@ -8649,8 +8662,8 @@ h = 8"
                 at #(.indexOf ^String text ^String %)]
 
             (expect (= ["▾ 1 mutation · 3 observations" "▾ 3 observations"] (digests entries)))
-            ;; A lone band leaves its counts to the digest row; two bands keep their share.
-            (expect (= ["1 mutation · 3 observations"] (operations entries)))
+            ;; Regression, user screenshot: each band leaves its counts to the digest row.
+            (expect (empty? (operations entries)))
             (expect (= 1 (count (reasoning entries))))
             ;; The note stays above its digest and does not repeat inside it.
             (expect (= 1 (count (re-seq #"Sources read" text))))

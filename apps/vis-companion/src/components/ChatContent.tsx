@@ -3463,13 +3463,9 @@ const TraceSegment = memo(function TraceSegment({
   // running. A step painted below the row flashed its code until it folded in.
   // Mirrors the TUI (`render/render-step-digests`).
   const shownChunks = expanded ? chunks : [];
-  // One Activity under the digest repeats the digest counts, so its band does not count again.
-  // Mirrors the TUI (`render/render-step-digests`).
-  const counted =
-    digest &&
-    chunks
-      .flatMap((chunk) => (chunk.kind === 'code' ? chunk.forms : chunk.cards))
-      .filter((form) => formActivity(form, live)).length <= 1;
+  // The digest row above already counts the Activity of its steps, so no band under it counts
+  // again. Mirrors the TUI (`render/render-step-digests`).
+  const counted = digest;
   // The digest keeps one control for its live views and recordings in both disclosure states.
   // Mirrors the TUI (`render/step-digest-lives`).
   const lives = useMemo(() => {

@@ -236,7 +236,10 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
 
     expect(screen.getByRole('button', { name: /Collapse steps:.*2 observations/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Collapse steps:.*1 mutation/ })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+    // Regression, user screenshot: the band under the digest repeated its counts.
+    const band = screen.getByRole('button', { name: 'Expand Activity' });
+    expect(band).toHaveTextContent(/^ACTIVITY$/);
+    fireEvent.click(band);
     const rows = Array.from(document.querySelectorAll('[data-activity-row]'));
     expect(rows).toHaveLength(3);
     expect(rows.map((row) => row.textContent)).toEqual(
