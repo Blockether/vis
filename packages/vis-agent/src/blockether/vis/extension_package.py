@@ -131,6 +131,13 @@ class _InstallResult(TypedDict):
     save_state: NotRequired[_SaveState]
 
 
+class _RemoveResult(TypedDict):
+    name: str
+    version: str
+    mode: Literal["github", "source"]
+    next: str
+
+
 class _SyncedInstall(_InstallResult):
     status: str
 
@@ -1322,7 +1329,7 @@ def install(
     return _admit(source, directory, subdirectory, revision, vis_version, release)
 
 
-def remove(name: str, directory: str | PathLike[str]) -> _InstallResult:
+def remove(name: str, directory: str | PathLike[str]) -> _RemoveResult:
     """Unlink an active Python package. Keep its source, snapshots, and declaration."""
     name = _name(name)
     directory = Path(directory).expanduser().resolve()

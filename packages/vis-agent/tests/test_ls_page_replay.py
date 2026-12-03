@@ -17,8 +17,8 @@ def test_listing_window_passes_an_unchanged_replay_to_the_host(count, monkeypatc
     window = {"door": "page.all", "replay": replay}
     received = []
 
-    def reply(paths, opts):
-        assert (paths, opts) == (".", {"limit": 1})
+    def reply(paths, args, opts):
+        assert (paths, args, opts) == (".", (), {"limit": 1})
         return {
             "__vis_page__": {
                 "text": "First page",
@@ -46,6 +46,7 @@ def test_listing_window_passes_an_unchanged_replay_to_the_host(count, monkeypatc
 
     scope = {
         "__VisGrep__": str,
+        "__VisTextPage__": str,
         "__VisResultStr__": str,
         "__VisDict__": Display,
         "__VisResult__": Display,
