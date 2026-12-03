@@ -13,6 +13,7 @@
             [com.blockether.vis.internal.runtime.artifact :as artifact]
             [com.blockether.vis.internal.gateway.state :as gateway]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
+            [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.loop :as loop]
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.loop.turn :as turn]
@@ -97,17 +98,17 @@
 
 (defn- check-denied-show!
   [env ^java.io.File file]
-  (let [source (str "(let [path " (pr-str (.getCanonicalPath file))
-                    " attempt (fn [f] (try {:value (f)} (catch Exception e {:error (ex-message e)}))) "
-                    " previous (attempt #(java.nio.file.Files/readAllBytes (.toPath (clojure.java.io/file path)))) "
-                    " current (attempt #(vis/show path)) "
-                    " same? (if-let [error (:error previous)] (= error (:error current)) "
-                    "         (and (zero? (alength (:value previous))) (clojure.string/ends-with? (str (:value current)) \"0 lines of 0\")))] "
-                    "(println (if same? true {:raw-error (:error previous) :show-error (:error current) "
-                    "                        :raw-size (some-> (:value previous) alength) :show-offset (:next-offset (:value current))})))")
-        result (guest/run-block! env source nil)]
-    (expect (nil? (:error result)) (pr-str result))
-    (expect (= "true\n" (:stdout result)))))
+  (let [path (.getCanonicalPath file)]
+    (try
+      (extension/register-op-hook! {:op :fs/access :owner ::deny-show
+                                    :fn (fn [_ _ target]
+                                          (when (= path (:path target)) "The gateway denied this read."))})
+      (let [source (str "(try (vis/show " (pr-str path) ") "
+                        "(catch Exception e (println (ex-message e))))")
+            result (guest/run-block! env source nil)]
+        (expect (nil? (:error result)) (pr-str result))
+        (expect (= (str path ": The gateway denied this read.\n") (:stdout result))))
+      (finally (extension/unregister-op-hooks-for-owner! ::deny-show)))))
 
 (defn- run-turn!
   [env forms requests]

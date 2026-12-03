@@ -16,6 +16,7 @@
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka-legacy :as legacy]
             [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.guest-ui :as guest-ui]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
@@ -37,6 +38,9 @@
 (def version "1.12.214")
 
 (def ^:private state-format
+  {"runtime_id" "babashka" "format_id" "vis-babashka-json" "format_version" 1})
+
+(def ^:private legacy-state-format
   {"runtime_id" "babashka" "format_id" "vis-babashka-edn" "format_version" 1})
 
 (def ^:private source-file "helpers.clj")
@@ -82,13 +86,15 @@
          (catch Throwable t (checkpoint/delete-tree! dir) (throw t)))))
 
 (defn- request!
-  [{:keys [peer session lock features]} op code timeout & [call deadline]]
+  [{:keys [peer session lock features]} op code timeout & [call deadline block-context]]
   (locking lock
     (peer/request! peer
                    (cond-> {"op" (legacy/wire-name (if (map? features) features @features) op)
                             "session" session "code" code}
                      call
                      (assoc "call" call "stream_stdout" true)
+                     block-context
+                     (assoc "context" block-context)
                      deadline
                      (with-meta {:await-reply! #(settings/await-wall %1 deadline %2)}))
                    timeout)))
@@ -198,6 +204,7 @@
          :language :clojure
          :features (atom nil)
          :mcp-bindings (atom {})
+         :page-store (pages/new-store)
          :catalog-rows (atom nil)
          :lock (Object.)}
 
@@ -232,9 +239,9 @@
 
     (try (let [features (worker-features! context)
                bindings (map (fn [[sym val]] {:sym sym :val val}) bindings)]
-           (when-not (and (contains? #{1 2} (get features "protocol"))
-                          (string? (get features "version"))
-                          (contains? #{nil 2} (get features "sdk")))
+           (when-not (and (string? (get features "version"))
+                          (or (= 1 (get features "protocol"))
+                              (= [2 2 "json"] (mapv features ["protocol" "sdk" "capture_codec"]))))
              (throw (ex-info "Babashka worker protocol does not match." {})))
            (reset! (:features context) features)
            (if (= 2 (get features "sdk"))
@@ -276,7 +283,9 @@
                           :reinspect-attachments (mpl-capture/drain-reinspections reinspections))]
     (swap! output assoc call out)
     (swap! active assoc call (with-meta invoke {:cancel-token token}))
-    (try (let [reply (request! context "run_block" source limit call deadline)]
+    (try (let [block-context (when (= "json" (get @(:features context) "capture_codec"))
+                                (guest/block-context (assoc context :environment environment)))
+               reply (request! context "run_block" source limit call deadline block-context)]
            (cond-> (assoc (result) :stdout (get reply "stdout" (stdout)))
              (get reply "error") (assoc :error {:message (get-in reply ["error" "message"])})))
          (catch Exception e
@@ -300,7 +309,8 @@
 
 (defn- make-adapter
   []
-  (let [installed (atom nil)]
+  (let [installed (atom nil)
+        format (atom state-format)]
     (reify
       runtime/ArtifactVariants
       (new-variant [_ _] (make-adapter))
@@ -315,7 +325,13 @@
          :persistence "persistent"
          :available (some? @installed)})
       (install! [_ {:keys [archive]}]
-        (locking installed (or @installed (reset! installed (unpack! archive)))))
+        (locking installed
+          (or @installed
+              (let [dir (unpack! archive)]
+                ;; Only the pinned protocol 1 worker uses the old checkpoint codec.
+                (when-not (str/includes? (slurp (io/file dir "worker.clj")) "\"capture_codec\"")
+                  (reset! format legacy-state-format))
+                (reset! installed dir)))))
       (start! [_ request]
         (start! (or @installed (throw (ex-info "Babashka is not installed." {}))) request))
       (probe [_ environment]
@@ -337,22 +353,25 @@
         ;; Parsing and evaluation share a reader: a form can add an alias for the next form.
         (when (str/blank? source) "Give the Babashka block some source."))
       (format-source [_ source] source)
-      (snapshot [_] state-format)
+      (snapshot [_] @format)
       (capture [_ context]
-        (let [{:strs [source values inventory omissions]} (request! context "capture" nil 5000)]
+        (let [{:strs [source values inventory omissions]} (request! context "capture" nil 5000)
+              json? (= "json" (get @(:features context) "capture_codec"))]
           {:source source
            :source-file source-file
            :inventory inventory
-           :omissions (update-vals omissions #(if (= % "not-readable-edn") "not_serializable" %))
-           ;; Checkpoint values belong to the guest. The host stores their bytes without parsing.
-           :values (update-vals values util/utf8)}))
+           :omissions (if json? omissions (update-vals omissions #(if (= % "not-readable-edn") "not_serializable" %)))
+           :values (update-vals values #(util/utf8 (if json? (wire/json-str %) %)))}))
       (restore! [_ context sid]
-        (when-let [{:keys [source values]} (checkpoint/read-state sid state-format source-file)]
-          (request! context
-                    "restore"
-                    {"source" source
-                     "values" (update-vals values #(String. ^bytes % StandardCharsets/UTF_8))}
-                    5000)))
+        (when-let [{:keys [source values]} (checkpoint/read-state sid @format source-file)]
+          (let [json? (= "json" (get @(:features context) "capture_codec"))]
+            (request! context
+                      "restore"
+                      {"source" source
+                       "values" (update-vals values (fn [value]
+                                                       (let [text (String. ^bytes value StandardCharsets/UTF_8)]
+                                                         (if json? (json/read-json text) text))))}
+                      5000))))
       (core-section [_ interactive?]
         (str "`bb`, your only tool, runs Babashka in a sandbox. Print the result with `println`. "
              "Define helpers with `defn` and data with `def`. Keep secrets out of output and files. "

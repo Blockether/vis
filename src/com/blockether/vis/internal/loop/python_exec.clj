@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
             [com.blockether.vis.internal.extension.core :as extension]
+            [com.blockether.vis.internal.foundation.mcp.core :as mcp]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.perf :as perf]
@@ -842,7 +843,8 @@
         ;; Replace any shadow binding with the current read-only context snapshot.
         (perf/timed :exec/bind-ctx
                     (when-let [snap (ctx-loop/session-snapshot environment)]
-                      (env/bind-ctx! python-context (ctx-renderer/project-ctx snap))))
+                      (env/bind-ctx! python-context (ctx-renderer/project-ctx snap)
+                                     (System/getProperty "user.home") (mcp/guest-catalogs environment))))
         [python-context sandbox-ns]))))
 
 (defn execute-code

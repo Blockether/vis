@@ -29,7 +29,7 @@
 (defn- encode
   [value]
   (cond (bytes? value) {"__vis_bytes__" (.encodeToString (Base64/getEncoder) ^bytes value)}
-        (and *typed-handles* (::handle (meta value))) {"__vis_handle__" (::handle (meta value))}
+        (and *typed-handles* (::handle (meta value)) (not (contains? value "__vis_shell_task__"))) {"__vis_handle__" (::handle (meta value))}
         (map? value) (into {}
                            (map (fn [[k v]]
                                   [(if (keyword? k) (name k) k) (encode v)]))
@@ -53,6 +53,9 @@
   (cond (vector? value) (mapv decode value)
         (not (map? value)) value
         (contains? value "__vis_bytes__") (decode-bytes (get value "__vis_bytes__"))
+        (contains? value "__vis_display__")
+        (let [result (decode (get value "value"))]
+          (if (map? result) (vary-meta result assoc :vis/display (get value "__vis_display__")) result))
         (contains? value "__vis_file_error__")
         (let [{:strs [kind message]} (get value "__vis_file_error__")]
           (throw (ex-info message {:file/error-type kind})))

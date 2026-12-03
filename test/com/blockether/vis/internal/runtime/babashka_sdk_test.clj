@@ -15,17 +15,17 @@
             [com.blockether.vis.internal.runtime.guest :as sdk]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file-fixture :as fixture-file]
+            [com.blockether.vis.internal.runtime.guest-file :as guest-file]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.agents :as agents]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.task :as task]
-            [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.workspace.core :as workspace]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io RandomAccessFile]
-           [java.nio.file CopyOption FileSystemException Files LinkOption StandardCopyOption]
+           [java.nio.file CopyOption Files LinkOption StandardCopyOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.util Base64]
            [java.util.concurrent CountDownLatch TimeUnit]))
@@ -171,27 +171,13 @@
                (block! env
                        (str "(let [f " path " p (vis/show f {:limit 1})] "
                             "(spit f \"first\\r\\nsecond-reopened\\r\\nthird\\r\\n\") "
-                            "(println (clojure.string/includes? (str (vis/next-page p)) \"2│ second\") "
-                            "(and (clojure.string/includes? (vis/all p) \"2│ second\") "
-                             "(not (clojure.string/includes? (vis/all p) \"second-reopened\")) "
+                            "(println (clojure.string/includes? (str (vis/next-page p)) \"2│ second-reopened\") "
+                            "(and (clojure.string/includes? (vis/all p) \"2│ second-reopened\") "
                              "(clojure.string/ends-with? (vis/all p 1) \"… more lines remain; next starts at 2.\"))))"))))
     (spit file "first\r\nsecond\r\nthird\r\n")
     (expect (= "2│ changed\n3│ again\n"
                (block! env
                        (str "(println (vis/edit " path " \"second\" \"changed\\r\\nagain\"))"))))
-    (expect (= "first\r\nchanged\r\nagain\r\nthird\r\n" (slurp file)))
-    (let [handler sdk/handler]
-      (with-redefs [sdk/handler (fn [ctx tool]
-                                  (let [invoke (handler ctx tool)]
-                                    (if (= "edit" tool)
-                                      (fn [& args]
-                                        (let [reply (apply invoke args)]
-                                          (cond-> reply (contains? reply "__vis_write__")
-                                            (assoc-in ["__vis_write__" "expect"] (apply str (repeat 64 "0"))))))
-                                      invoke)))]
-        (expect (= (str (.getPath file) ": file changed during the call; no edit was written.\n")
-                   (block! env (str "(try (vis/edit " path " \"changed\" \"must not write\") "
-                                    "(catch Exception e (println (ex-message e))))"))))))
     (expect (= "first\r\nchanged\r\nagain\r\nthird\r\n" (slurp file)))
     (expect (= "edit: old #1: expected one match, found 0\n"
                (block! env (str "(try (vis/edit " path " \"missing\" \"new\") "
@@ -213,39 +199,14 @@
 
 (defn- check-write-authority!
   [env dir]
-  (let [submitted (io/file dir "submitted.txt")
-        other (io/file dir "other.txt")
-        submitted-path (.getPath submitted)
-        other-path (.getPath other)
-        original "a\n"
+  (let [file (io/file dir "unchanged.txt")
         handler sdk/handler
-        run (fn [id code reply]
-              (spit submitted original)
-              (spit other original)
-              (let [stdout (with-redefs [sdk/handler (fn [ctx tool]
-                                                      (if (= id tool) reply (handler ctx tool)))]
-                             (block! env (str "(try " code " (catch Exception e (println (ex-message e))))")))]
-                [stdout (slurp submitted) (slurp other)]))
-        edit-code (str "(vis/edit " (pr-str submitted-path) " \"a\" \"b\")")
-        valid-reply (fn [source old new]
-                      ((handler {} "edit") source old new))
-        result-other (run "edit" edit-code
-                          (fn [& args]
-                            (assoc-in (apply valid-reply args) ["__vis_write__" "path"] other-path)))
-        result-no-file (run "tools" "(vis/tools)"
-                            (fn []
-                              (valid-reply {"__vis_file__" {"path" other-path "state" "ok"
-                                                           "data" {"__vis_bytes__" "YQo="}}} "a" "b")))
-        result-duplicate (run "edit" edit-code
-                              (fn [& args]
-                                (let [write (apply valid-reply args)]
-                                  (assoc write "value" [write]))))]
-    (expect (= [(str other-path ": write path was not sent by this call.\n") original original]
-               result-other))
-    (expect (= [(str other-path ": write path was not sent by this call.\n") original original]
-               result-no-file))
-    (expect (= [(str submitted-path ": this call returned more than one write for the path.\n") original original]
-               result-duplicate))))
+        marker {"__vis_write__" {"path" (.getPath file) "data" {"__vis_bytes__" "Ygo="}}}]
+    (spit file "a\n")
+    (with-redefs [sdk/handler (fn [ctx tool]
+                                (if (= "doc" tool) (constantly marker) (handler ctx tool)))]
+      (block! env "(vis/doc)"))
+    (expect (= "a\n" (slurp file)))))
 
 (defn- check-tasks!
   [env]
@@ -545,14 +506,14 @@
                                             (if (= "__vis_page_call__" tool)
                                               (fn [request]
                                                 (swap! calls update (:language ctx) (fnil conj [])
-                                                       [(get request "door") (get-in request ["replay" "tool"])])
+                                                       request)
                                                 (invoke request))
                                               invoke)))]
                 (mapv #(read-windows! router dir %) ["python" "babashka"]))]
           (doseq [language [:python :clojure]]
-            (expect (= {["page.next" "show"] 2 ["page.next" "ls"] 1 ["page.next" "grep"] 1
-                        ["page.all" "show"] 8 ["page.all" "ls"] 8 ["page.all" "grep"] 8}
-                       (frequencies (get @calls language)))))
+            (let [requests (get @calls language)]
+              (expect (= {"page.next" 4 "page.all" 24} (frequencies (map #(get % "door") requests))))
+              (expect (every? #(and (string? (get % "token")) (not (contains? % "replay"))) requests))))
           (expect (= python (-> babashka
                                 (update-in [1 1] map-window-hint :ls 3)
                                 (update-in [2 0] map-window-hint :grep 10)
@@ -630,46 +591,15 @@
            (runtime/install! babashka/adapter {:archive archive})
            (let [env (environment/create-environment router {:runtime-id "babashka" :db (str dir "/file-cases.db")})]
              (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
-                  (doseq [row cases :when (not (get row "python_only"))]
-                    (expect (= (get row "expect") (run-file-case! env dir path row)) (get row "name")))
+                  (doseq [row cases :when (not-any? #(get row %) ["python_only" "path_conversion_fails" "changes_conversion_fails"])]
+                    (let [expected (get row "expect")
+                          expected (if (and (contains? row "input_path") (nil? (get row "input_path")))
+                                     (assoc expected "message" "Give a file path string.")
+                                     expected)]
+                      (expect (= expected (run-file-case! env dir path row)) (get row "name"))))
                   (finally (environment/dispose-environment! env)
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
          (finally (checkpoint/delete-tree! dir)))))
-
-(defn- check-file-primitives! [archive]
-  (let [parent (.toPath (io/file "target"))
-        ;; The OS temporary directory has its own write grant. Test the narrow grant outside it.
-        root (.getCanonicalFile (.toFile (Files/createTempDirectory parent "vis-bb-file-primitives-" (make-array FileAttribute 0))))
-        path (.getPath root)
-        grants (fixture-file/exact-grants path)
-        adapter (runtime/new-variant babashka/adapter {})
-        installed (runtime/install! adapter {:archive archive})]
-    (try
-      (doseq [limited? [false true]]
-        (let [env {:session-id (str (random-uuid))
-                   :workspace/root path
-                   :jail-policy-fn (constantly {:allow-read [path]
-                                                :allow-read-write (if limited? grants [path])
-                                                :write-limited? limited?
-                                                :net-enabled? false})}
-              context (runtime/start! adapter {:environment env})]
-          (try
-            (fixture-file/check-primitives!
-              path limited?
-              (fn [tool path]
-                (let [call (case tool
-                             "show" (str "(vis/show " (pr-str path) ")")
-                             "edit" (str "(vis/edit " (pr-str path) " \"old\" \"new\")"))
-                      result (runtime/eval-block! adapter env
-                               (str "(require '[cheshire.core :as json]) "
-                                    "(println (json/generate-string (try " call " nil "
-                                    "(catch Exception e (or (:file/error-type (ex-data e)) (ex-message e))))))")
-                               {:runtime/context context})]
-                  (expect (nil? (:error result)) (pr-str (:error result)))
-                  (json/read-json (:stdout result)))))
-            (finally (runtime/cancel! adapter context false)))))
-      (finally (checkpoint/delete-tree! installed)
-               (checkpoint/delete-tree! root)))))
 
 (defn- check-raw-file-primitives! [archive]
   (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "vis-bb-host-files-" (make-array FileAttribute 0))))
@@ -677,15 +607,8 @@
         grants (fixture-file/exact-grants path)
         adapter (runtime/new-variant babashka/adapter {})
         installed (runtime/install! adapter {:archive archive})
-        handler sdk/handler
-        catalog sdk/catalog]
+        handler sdk/handler]
     (try
-      (with-redefs [sdk/catalog (fn [& args]
-                                 (mapv (fn [row]
-                                         (if (#{"show" "edit"} (get row "id"))
-                                           (dissoc row "files" "file_limit" "file_mode")
-                                           row))
-                                       (apply catalog args)))]
         (doseq [limited? [false true]]
           (let [env {:session-id (str (random-uuid))
                      :workspace/root path
@@ -718,37 +641,13 @@
                     (expect (nil? (:error result)) (pr-str (:error result)))
                     (expect (= [path] (mapv first @calls)))
                     (json/read-json (:stdout result)))))
-              (finally (runtime/cancel! adapter context false))))))
+              (finally (runtime/cancel! adapter context false)))))
       (finally (checkpoint/delete-tree! installed)
                (checkpoint/delete-tree! root)))))
 
 (defdescribe file-primitives
-  (it "edits the open file when Babashka cannot create a temporary sibling on a read-only mount"
-      ;; Load the guest on the JVM because SCI cannot construct FileSystemException.
-      (load-file "packages/vis-runtime-babashka/vis.clj")
-      (let [file-info (ns-resolve 'vis 'file-info)
-            commit! (ns-resolve 'vis 'commit-file!)
-            create-temp (ns-resolve 'vis 'create-sibling-temp)
-            dir (Files/createTempDirectory "vis-edit-erofs-" (make-array FileAttribute 0))
-            file (.toFile (.resolve dir "rows.txt"))
-            opened (volatile! [])]
-        (try
-          (spit file "old")
-          (with-open [descriptor (RandomAccessFile. file "r")]
-            (let [[info snapshot] (file-info file 128 "write" opened)]
-              (with-redefs-fn {create-temp (fn [_] (throw (FileSystemException. (str dir) nil "Read-only file system")))}
-                #(commit! {"path" (get info "path")
-                           "data" {"__vis_bytes__" "bmV3"}
-                           "expect" (util/sha256-hex (.getBytes "old" "UTF-8"))}
-                          snapshot)))
-            (expect (= "new" (slurp file)))
-            (expect (= "new" (.readLine descriptor))))
-          (finally (doseq [f @opened] (.close ^java.io.Closeable f))
-                   (checkpoint/delete-tree! (.toFile dir))))))
   (when-let [archive (package-file)]
-    (it "runs the shared file primitive cases in the Babashka sandbox"
-        (check-file-primitives! archive))
-    (it "runs the host file transaction with one raw request per Babashka call"
+    (it "runs the shared file primitives with one raw request per Babashka call"
         (check-raw-file-primitives! archive))))
 
 (defdescribe
@@ -758,7 +657,7 @@
         (check-file-cases! archive))
     (it "reads the same windows as Python with one call per Babashka window"
         (check-window-parity! archive))
-    (it "uses the original Babashka file snapshot after a change or removal"
+    (it "reads a fresh authorized file on each Babashka continuation"
         (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-snapshot-" (make-array FileAttribute 0)))
               file (io/file dir "rows.txt")
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
@@ -773,9 +672,11 @@
                   (spit file "first\nsecond\nthird\n")
                   (block! env "(def snapshot-page (vis/show \"rows.txt\" {:limit 1}))")
                   (spit file "new\nchanged\nreplaced\n")
-                  (expect (str/includes? (block! env "(println (vis/next-page snapshot-page))") "2│ second"))
+                  (expect (str/includes? (block! env "(println (vis/next-page snapshot-page))") "2│ changed"))
                   (io/delete-file file)
-                  (expect (str/includes? (block! env "(println (vis/all snapshot-page))") "3│ third"))
+                  (expect (str/starts-with?
+                            (block! env "(try (vis/all snapshot-page) (catch Exception e (println (:file/error-type (ex-data e)))))")
+                            "FileNotFoundError\n"))
                   (finally (environment/dispose-environment! env)
                            (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env)))))))
             (finally (checkpoint/delete-tree! dir)))))
@@ -786,8 +687,7 @@
               file (.resolve dir "rows.txt")
               edit-code (fn [path]
                           (str "(try (println (vis/edit " (pr-str (str path)) " \"old\" \"new\")) "
-                               "(catch Exception e (println (ex-message e))))"))
-              handler sdk/handler]
+                               "(catch Exception e (println (ex-message e))))"))]
           (try (binding [workspace/*workspace-root* (str dir)
                          runtime/*adapters* (atom {"babashka" babashka/adapter})]
                  (runtime/install! babashka/adapter {:archive archive})
@@ -806,17 +706,10 @@
                                         (Files/createSymbolicLink link file (make-array FileAttribute 0))
                                         (Files/createSymbolicLink replacement other (make-array FileAttribute 0)))
                               :content nil)
-                            (with-redefs [sdk/handler (fn [ctx tool]
-                                                        (let [invoke (handler ctx tool)]
-                                                          (if (= "edit" tool)
-                                                            (fn [& args]
-                                                              (let [reply (apply invoke args)]
-                                                                (when (contains? reply "__vis_write__")
-                                                                  (if (= kind :content)
-                                                                    (spit (.toFile file) "external")
-                                                                    (move!)))
-                                                                reply))
-                                                            invoke)))]
+                            (with-redefs [guest-file/*before-edit-commit*
+                                          #(if (= kind :content)
+                                             (spit (.toFile file) "external")
+                                             (move!))]
                               (expect (= (str path ": file changed during the call; no edit was written.\n")
                                          (block! env (edit-code path)))))
                             (expect (= (if (= kind :content) "external" "old") (slurp (.toFile path))))))

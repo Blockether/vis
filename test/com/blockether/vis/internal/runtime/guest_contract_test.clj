@@ -6,13 +6,16 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.shim-file :as shim-file]
+            [com.blockether.vis.internal.python.host :as host]
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor]
             [com.blockether.vis.internal.runtime.guest-render :as render]
+            [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
+            [com.blockether.vis.internal.task :as task]
             [lazytest.core :refer [defdescribe expect it]])
   (:import [java.io BufferedReader File]
            [java.nio.file Files]
@@ -80,60 +83,45 @@
         (matches! "file_error_envelope" error)
         (expect (= {"__vis_file_error__" {"kind" "ValueError" "message" "show: limit must be a positive integer"}}
                    error))))
-  (it "validates a legacy Babashka file preflight and returns the host read instruction"
-      (let [door (fn [{:strs [tool args]}] (apply (guest/handler {} tool) args))
-            request (sample "file_preflight")
-            error (door request)
-            preflight (assoc-in request ["args" 1 "start"] 1)
-            prepare (assoc-in preflight ["args" 0] (sample "file_pending"))
-            read (door prepare)]
-        (matches! "file_preflight" request)
-        (matches! "file_error_envelope" error)
-        (matches! "path_envelope" (door preflight))
-        (matches! "file_preflight" prepare)
-        (matches! "read_envelope" read)
-        (expect (= "show: start must be a positive integer" (get-in error ["__vis_file_error__" "message"])))
-        (expect (= (sample "read_envelope") read))))
-  (it "validates the deferred edit arguments and the replayed local error marker"
-      (let [door (fn [{:strs [tool args]}] (apply (guest/handler {} tool) args))
-            pending (sample "edit_arguments_pending")
-            pairs (sample "edit_pairs")
-            file (sample "file_envelope")
-            request {"tool" "edit" "args" [file pending] "kwargs" nil}
-            replay (assoc-in request ["args" 1] pairs)
-            reply (door replay)]
-        (matches! "file_request" request)
-        (matches! "edit_arguments_pending" (door request))
-        (matches! "file_request" replay)
-        (matches! "edit_error" reply)
-        (expect (= (sample "edit_error") reply))))
-  (it "accepts the page, print, bytes, bind and write values from the host"
-      (let [file (sample "file_envelope")
-            bytes (sample "bytes_envelope")
+  (it "accepts host page tokens, print, bytes and binding changes"
+      (let [bytes (sample "bytes_envelope")
+            store (pages/new-store)
             echo (guest/handler {:tools (atom {"byte_echo" {:val identity}})} "byte_echo")
-            write ((guest/handler {} "edit") file "a" "b")
-            bind ((guest/handler {:mcp-bindings (atom {"fixture.echo" {}})} "guest.context"))]
-        (matches! "page_envelope" (render/grep-reply "more: next \"offset\": 5" {"query" "x"}))
-        (let [page ((guest/handler {} "show") file)]
-          (matches! "page_envelope" page)
-          (matches! "page_all" (get-in page ["__vis_page__" "all"])))
-        (matches! "page_envelope" (render/logs-reply {"out" "a\n" "offset" 0 "is_eof" true}
-                                                    {"id" "capture"} {}))
-        (let [rows (constantly [{"path" "a" "entries" [{"name" "one" "type" "file" "size" 1}
-                                                       {"name" "two" "type" "file" "size" 1}]}
-                                {"path" "b" "entries" []}])
-              page (render/ls-reply rows ["a" "b"] {"limit" 1} nil)]
-          (expect (= [1 nil] (get-in page ["__vis_page__" "next_offset"])))
-          (matches! "page_envelope" page))
+            bind (guest/block-context {:mcp-bindings (atom {"fixture.echo" {}})})
+            reply (render/grep-reply "more: next \"offset\": 5" {"query" "x"})
+            page (pages/seal store "owner" reply)]
+        (matches! "page_envelope" page)
+        (let [request (get-in page ["__vis_page__" "all"])]
+          (matches! "page_all" request)
+          (expect (= (get-in reply ["__vis_page__" "all" "replay"])
+                     (pages/replay! store "owner" request)))
+          (expect (try (pages/replay! store "neighbor" request) false
+                       (catch clojure.lang.ExceptionInfo _ true))))
         (matches! "print_envelope"
                   (render/attachment-reply {"filename" "a.txt" "media_type" "text/plain" "size" 2}
                                            (.getBytes "a\n" "UTF-8") {}))
         (matches! "bytes_envelope" (echo bytes))
-        (matches! "bind_envelope" bind)
-        (expect (= ["fixture.echo"] (get-in bind ["__vis_bind__" "remove"])))
-        (matches! "guest_context" (get bind "value"))
-        (matches! "write_envelope" write)
-        (matches! "print_envelope" (get write "value")))))
+        (matches! "block_context_delta" bind)
+        (expect (= ["fixture.echo"] (get-in bind ["__vis_bind__" "remove"]))))))
+
+(defdescribe council-references
+  (it "uses task ownership and kind, not caller fields, to resolve a child"
+      (let [reference {"__vis_handle__" {"kind" "task" "id" "attempt"}}
+            args [[{"child" reference "task" "Follow up"}
+                   {"after" [reference "a2"] "task" "Check"}]]]
+        (with-redefs [task/guest-task (fn [sid id]
+                                      (when (= id "attempt")
+                                        (case sid
+                                          "parent" {:kind :subagent :child-session-id "owned-child"}
+                                          "other" {:kind :task :child-session-id "wrong-kind"}
+                                          nil)))]
+          (matches! "task_reference" reference)
+          (expect (= [[{"child" "owned-child" "task" "Follow up"}
+                       {"after" ["owned-child" "a2"] "task" "Check"}]]
+                     (host/council-arguments "parent" args)))
+          (doseq [sid ["other" "neighbor"]]
+            (expect (try (host/council-arguments sid args) false
+                         (catch clojure.lang.ExceptionInfo _ true))))))))
 
 (defn- worker-package
   []
@@ -228,9 +216,7 @@
                 replies (remove #(or (contains? % "op") (contains? % "event")) @inbound)]
             (expect (= (set (keys reply-definitions)) (set (vals ops))))
             (expect (= (set (keys ops)) (into #{} (map #(get % "id")) replies)))
-            (let [[preflight prepare first-call]
-                  (for [frame @inbound :when (= "show" (get frame "tool"))]
-                    (assoc (json/read-json (get frame "payload")) "tool" "show"))
+            (let [tools (frequencies (keep #(get % "tool") @inbound))
                   [next-call all-call]
                   (for [frame @inbound :when (= "__vis_page_call__" (get frame "tool"))]
                     (first (get (json/read-json (get frame "payload")) "args")))
@@ -238,10 +224,7 @@
                                (when (and (not (contains? frame "op")) (string? (get frame "value")))
                                  (get-in (json/read-json (get frame "value")) ["value" "__vis_page__"])))
                              @outbound)]
-              (matches! "file_preflight" preflight)
-              (expect (= prepare (assoc-in preflight ["args" 0 "path"] "example.txt")))
-               (expect (= first-call (assoc-in prepare ["args" 0] (get-in first-call ["args" 0]))))
-              (expect (= (first (get first-call "args")) (get-in page ["next" "replay" "args" 0])))
+              (expect (= {"show" 1 "edit" 1 "__vis_page_call__" 2 "fixture_error" 1} tools))
               (expect (= (get page "next") next-call))
               (expect (= (get page "all") all-call)))
             (expect (some #(= "block_stdout" (get % "event")) @inbound))
@@ -258,7 +241,7 @@
                       (matches! "host_call" frame)
                       (matches! "host_call_arguments" payload)
                       (when (#{"show" "edit"} tool)
-                        (matches! (if (get-in args [0 "__vis_file_pending__"]) "file_preflight" "file_request") replay))
+                        (matches! "file_request" replay))
                       (when (= "__vis_page_call__" tool)
                         (let [request (first args)]
                           (matches! (if (= "page.all" (get request "door")) "page_all_request" "page_next") request))))

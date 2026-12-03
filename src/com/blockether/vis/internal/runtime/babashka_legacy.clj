@@ -10,11 +10,11 @@
             [com.blockether.vis.internal.context.renderer :as renderer]
             [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.editing.core :as editing]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as shim-attach]
             [com.blockether.vis.internal.foundation.shim-ls :as shim-ls]
             [com.blockether.vis.internal.python.host :as host]
+            [com.blockether.vis.internal.runtime.guest :as guest]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.workspace.core :as workspace]))
@@ -212,94 +212,19 @@
           (and member (surfaces surface)) (str surface "/" member)
           :else (str "vis/" id))))
 
-(defn- builtin-docs
-  []
-  (into {}
-        (for [ext (filter extension/ext-builtin? (extension/registered-extensions))
-              entry (extension/ext-symbols ext)
-              :let [sym (:ext.symbol/symbol entry)
-                    id (tool-name (extension/sandbox-binding ext sym))]
-              :when sym]
-          [id {:doc (extension/symbol-doc-text entry)
-               :signature (extension/symbol-signature entry)
-               :contract (extension/symbol-contract entry id)
-               :keys (extension/symbol-keys-line entry)
-               :result (extension/symbol-result-line entry)}])))
-
-(defn- tool-page
-  [id name {:keys [doc signature keys result]}]
-  (merge {:name name :text doc :call (when signature (str "(" name " …)"))
-          :params keys :result result}
-         (case id
-           "grep"
-           (let [descriptor (assoc-in (guest-docs/descriptor :clojure) ["overlays" id "result_tail"]
-                                      "Use `(vis/all page 5)` to join their text.")]
-             (select-keys (guest-docs/tool-page descriptor id editing/grep-symbol name)
-                          [:call :text :result]))
-
-           "bash"
-           {:call "(vis/bash command {:cwd dir})"
-            :text (str "Start a command and return a handle at once. Use Clojure for file and data work. "
-                       "Use `(vis/wait sh 60000)` to wait without stopping a running command. "
-                       "Use `(vis/result sh 60000)` for its final result, `(vis/snapshot sh)` for its current state, "
-                       "or `(vis/logs sh {:lines 50})` for the last 50 log lines. To give input, use "
-                       "`(vis/send sh {:text \"y\" :is_enter true})`. Stop it with `(vis/cancel sh)`.")
-            :result "Returns: A shell Task handle. Its final result has string keys, including `exit` and `out`."}
-
-           "fold_session"
-           {:call "(vis/fold_session scope gist)"
-            :text (str "Fold completed work into a gist. Copy the last completed scope from a tool result. "
-                       "Preserve the user's requests, facts, paths, decisions and checks in the gist. "
-                       "For example, `(println (vis/fold_session \"-t2/i3\" gist))` folds through turn 2, step 3.")
-            :result "Returns: A receipt with the saved gist or a reason why the scope cannot fold."}
-
-           "read_session"
-           {:call "(vis/read_session id {:search \"words\"})"
-            :text (str "Find a fact in one session. Pass each known word. Add `:view \"blocks\"` to search code "
-                       "and output. Use `:turn N` to read one turn. With introspection off, only a child can use "
-                       "this tool, and it must pass its parent ID from `(get-in vis/session [\"agent\" \"parent_id\"])`. "
-                       "With introspection on, omit the ID to read the current session.")
-            :result (str "Returns: A map with string keys `session`, `session_id`, `view` and the selected data. "
-                         "Search results include line text and its location. For a block, use `:view \"blocks\"` "
-                         "with `:turn`, `:iteration` and `:block`. Positions start at 1. `:offset` and `:limit` "
-                         "page search results or text slices. Other `:view` values are \"index\", \"usage\", "
-                         "\"diagnosis\", \"council\", \"events\" and \"full\".")}
-
-           "council.run"
-           {:call "(council/run [{:task \"Check the affected tests\" :role \"verify\"}])"
-            :text (str "Start tasks in input order. Only a leader can start children. Children share the checkout. "
-                       "Give each child the facts, paths and completion criteria. The `:role` is \"research\", "
-                       "\"implement\" or \"verify\". For an independent check, start a verifier early. Check each "
-                       "reported failure. Fix a failed dependency before you retry blocked work.\n\n"
-                       "A task is a string or a map with `:task` and optional `:title`, `:role`, `:model`, "
-                       "`:provider`, `:iteration_budget`, `:files`, `:after` and `:child`. Set `:model` and "
-                       "`:provider` together. In `:after`, use a handle, child ID or session ID. In `:files`, "
-                       "`:write`, `:read_only` and `:deny` are lists of paths or globs.\n\n"
-                       "Use `(vis/result child)` for the final record and `(vis/snapshot child)` for the current "
-                       "record. Answer any open request before waiting again. `status` gives the task state; "
-                       "`outcome` gives the verifier's verdict, even when the state is completed. "
-                       "Use `(vis/wait-first (conj children watch))` with a `watch` from `(council/changed)` "
-                       "to wait for an open request or a child. Use `(vis/cancel child)` to stop that attempt.\n\n"
-                       "For follow-up work, use `(council/run [{:child child :task \"Fix X\"}])`. Add `:files` "
-                       "only to change the grant for this attempt. If the budget ran out, read the answer and "
-                       "use `council/extend` before you start another attempt.")}
-           nil)))
-
 (defn bind-tools!
   "Update the bindings of an old worker."
   [request! {:keys [tools features] :as context} bindings removals]
   (let [bound (into {} (keep (fn [{:keys [sym val] :as row}]
                                (when (fn? val) [(tool-name sym) row]))) bindings)
-        builtins (when (seq bound) (builtin-docs))
         removed (vec (remove #(contains? bound %) (map tool-name removals)))
-        facts (mapv (fn [[id {:keys [sym] :as row}]]
-                      (let [{:keys [doc signature contract keys result]} (merge (get builtins id) row)
-                            name (guest-name sym id)
-                            entry (tool-page id name {:doc doc :signature signature :keys keys :result result})]
-                          {"id" id "name" name "contract" contract
-                           "doc" (when (some identity ((juxt :text :call :params :result) entry))
-                                   (corpus/entry-text entry "callable"))
-                           "body" (corpus/body-text (:text entry))}))
+        rows (into {} (map (juxt #(get % "id") identity)) (guest/catalog context :clojure bound))
+        grep-tail (get-in (guest-docs/descriptor :clojure) ["overlays" "grep" "result_tail"])
+        facts (mapv (fn [[id {:keys [sym]}]]
+                      (cond-> (assoc (select-keys (get rows id) ["contract" "doc" "body"])
+                                "id" id "name" (guest-name sym id))
+                        (and (= "grep" id) grep-tail)
+                        (update "doc" str/replace grep-tail "Use `(vis/all page 5)` to join their text.")))
                     bound)]
     (swap! tools #(into (apply dissoc % removed)
                         (map (fn [[id {:keys [val] :as row}]]
@@ -316,6 +241,5 @@
 
 (defn install!
   "Install the initial bindings of an old worker."
-  [request! {:keys [tools environment] :as context} bindings]
-  (bind-tools! request! context bindings [])
-  (swap! tools assoc "ls" #(editing/list-directories environment {"paths" %})))
+  [request! context bindings]
+  (bind-tools! request! context bindings []))

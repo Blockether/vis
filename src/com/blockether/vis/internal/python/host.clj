@@ -21,7 +21,8 @@
   (:require [charred.api :as json]
             [clojure.string :as str]
             [com.blockether.vis.internal.config.runtime-settings :as rt]
-            [com.blockether.vis.internal.persistance.codec :as codec]
+            [com.blockether.vis.internal.runtime.guest-display :as display]
+            [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis-python-runtime :as runtime]
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -67,6 +68,46 @@
        "your Python. Retrying the same call fails identically; take a different "
        "approach or report it to the user."))
 
+(defonce ^:private page-stores (atom {}))
+
+(defn session-pages
+  "The page store of a Python interpreter context. Drop it with that context."
+  [context]
+  (or (get @page-stores context)
+      (get (swap! page-stores #(if (contains? % context) % (assoc % context (pages/new-store)))) context)))
+
+(defn seal-pages
+  "Replace internal replay data with a token for the current host owner."
+  [store owner value]
+  (pages/seal store owner value))
+
+(defn- shell-display
+  [value]
+  (if-let [text (display/shell-text (wire/->wire value))]
+    {"__vis_display__" text "value" value}
+    value))
+
+(defn guest-display
+  "Add display text without changing the tool's structured result."
+  [value]
+  (if-let [row (get value "__vis_shell_task__")]
+    (if-let [text (display/shell-text (wire/->wire (get row "snapshot")))]
+      (assoc-in value ["__vis_shell_task__" "display"] text)
+      value)
+    (display/reply value)))
+
+(defn- python-display
+  [tool reply]
+  (cond
+    (= "_task_start" tool) (cond-> reply
+                             (= :bash (get reply "kind")) (update "snapshot" shell-display))
+    (= "_task_await" tool) (cond-> reply
+                             (get reply "snapshot") (update "snapshot" shell-display)
+                             (get reply "value") (update "value" guest-display))
+    (contains? #{"__vis_bash_snapshot__" "_bash_poll" "_bash_wait" "_bash_cancel" "_bash_type"} tool)
+    (shell-display reply)
+    :else (guest-display reply)))
+
 (defn- envelope
   "JSON text of one reply: `{\"value\" ...}` or `{\"error\" ...}`.
 
@@ -75,7 +116,7 @@
    escape would take the block, the turn and the interpreter's opinion of this
    session with it."
   [tool reply]
-  (try (codec/->json reply)
+  (try (wire/json-str (wire/->wire reply))
        (catch Throwable _
          (json/write-json-str {"error" (str "the vis tool `" tool
                                             "` answered a value this boundary "
@@ -205,6 +246,25 @@
 
 (defn task-session [context] (get @task-sessions context context))
 
+(defn council-arguments
+  "Resolve Council task references against the calling session before a tool sees them."
+  [session args]
+  (letfn [(child [ref]
+            (if-let [{:strs [kind id]} (and (map? ref) (get ref "__vis_handle__"))]
+              (let [row (when (and (= "task" kind) (string? id)) (task/guest-task session id))]
+                (when-not (and (= :subagent (:kind row)) (:child-session-id row))
+                  (throw (ex-info "The subagent task does not belong to this session." {})))
+                (str (:child-session-id row)))
+              ref))]
+    (if (vector? (first args))
+      (update (vec args) 0 (fn [specs]
+                             (mapv (fn [spec]
+                                     (cond-> spec
+                                       (and (map? spec) (contains? spec "child")) (update "child" child)
+                                       (and (map? spec) (vector? (get spec "after"))) (update "after" #(mapv child %))))
+                                   specs)))
+      args)))
+
 (defonce ^:private task-tools (atom {}))
 
 (defn task-tool-spec
@@ -326,6 +386,7 @@
       (if-let [tool-spec (and f (get-in @task-tools [session arg]))]
         (let [args (call-args (guest-records (get request "tool_args"))
                               (guest-records (get request "kwargs")))
+              args (if (= "council.run" arg) (council-arguments sid args) args)
               row (start-guest-task! sid arg f args tool-spec (get request "call_display"))]
           {"id" (:id row) "name" (:name row)})
         (throw (ex-info (str "no Task tool named `" arg "` in this session") {})))
@@ -402,7 +463,11 @@
         start-tool (first (get request "args"))
         f (if task-op?
             (fn [] (task-call session call tool (get-in @registry [session start-tool]) request))
-            (or (get-in @registry [session tool]) (get-in @registry [door-session tool])))]
+            (or (get-in @registry [session tool]) (get-in @registry [door-session tool])))
+        f (if (and f (= tool "council.run"))
+            (let [run f]
+              (fn [& args] (apply run (council-arguments (task-session session) args))))
+            f)]
 
     (when (and claimed session (not= claimed session))
       ;; A stale envelope never selects another session's closure or permissions.
@@ -413,7 +478,11 @@
                  :msg "a sandbox call named a session other than its own"}))
     (envelope tool
               (if f
-                (answer-in-frame session call tool f (when-not task-op? args))
+                (let [reply (answer-in-frame session call tool f (when-not task-op? args))]
+                  (if (contains? reply "value")
+                    (update reply "value" #(cond->> (python-display tool %)
+                                            session (pages/seal (session-pages session) session)))
+                    reply))
                 {"error" (str "no vis tool named `" tool "` in this session")}))))
 
 (defn dispatch
@@ -538,6 +607,7 @@
    session captured."
   [session]
   (let [gone (count (get @registry session))]
+    (swap! page-stores dissoc session)
     (swap! registry dissoc session)
     (swap! task-tools dissoc session)
     (swap! task-sessions dissoc session)

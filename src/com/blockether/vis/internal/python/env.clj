@@ -41,6 +41,7 @@
             [com.blockether.vis.internal.python.worker :as pyext]
             [com.blockether.vis.internal.runtime.guest-discovery :as guest-discovery]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
+            [com.blockether.vis.internal.runtime.guest-wait :as guest-wait]
             [com.blockether.vis.internal.sandbox.jail :as process-jail]
             [com.blockether.vis.internal.task :as task]
             [com.blockether.vis.internal.util :as util]
@@ -904,7 +905,7 @@
 
 (def ^:private context-bindings-python
   "# The defaults keep the builtins of the definition time, so a block global `set` cannot break a refresh.
-def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, set=set,
+def __vis_bind_ctx__(g, data, fallback, home, catalogs, Path=__import__('pathlib').Path, set=set,
                      sorted=sorted, tuple=tuple,
                      builtin_names=frozenset(dir(__import__('builtins')))):
     # The host shortened these paths with its own home, which can differ from the worker HOME.
@@ -932,7 +933,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
     g['__vis_protected_names__'] = sorted((protected - old) | names)
     # A shim that binds names from the context keeps one hook here, under its own name.
     for hook in tuple((g.get('__vis_ctx_hooks__') or {}).values()):
-        hook(g, data)
+        hook(g, {**data, 'mcp_catalogs': catalogs} if catalogs is not None else data)
 ")
 
 (defn bind-ctx!
@@ -948,7 +949,8 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
    A `~/…` path expands against `home`, the home that shortened it: `user.home` by default.
    The worker HOME can differ, for example under `-Duser.home`."
   ([session data] (bind-ctx! session data (System/getProperty "user.home")))
-  ([session data home]
+  ([session data home] (bind-ctx! session data home nil))
+  ([session data home catalogs]
    (py-exec! session
              (str "__vis_bind_ctx__(globals(), "
                   (py-json-literal data)
@@ -956,6 +958,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                   (py-json-literal (str (workspace/cwd)))
                   ", "
                   (py-json-literal (str home))
+                  ", " (py-json-literal catalogs)
                   ")"))
    nil))
 
@@ -1502,16 +1505,30 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                                       (:filesystem-policy-fn network-opts)))
     (py-stdin! session (guest-stdin-text stdin))
     (perf/timed :sandbox/install-runtime (py-install-runtime! session))
-    (py-exec! session "__vis_task_registry__ = True")
+    (py-exec! session (str "__vis_task_registry__ = True\n"
+                           "__vis_host_display__ = True\n"
+                           "__vis_immediate_tools__ = {'council.changed': True}"))
     ;; Mirror stdout across the process boundary as it is written. A cancelled
     ;; block parked inside C may be killed before its StringIO outcome returns.
     (python-host/install-sync-tools! session
                                      {"__vis_capture_stdout__" (partial append-block-stdout!
                                                                         session)
+                                      "__vis_wait_first__"
+                                      (fn [handles seconds]
+                                        (try (guest-wait/wait-seconds
+                                               {:session (python-host/task-session session)
+                                                :cancel-token (:cancel-token extension/*current-environment*)}
+                                               handles seconds)
+                                             (catch clojure.lang.ExceptionInfo e
+                                               (if-let [kind (:file/error-type (ex-data e))]
+                                                 {"error" {"kind" kind "message" (ex-message e)}}
+                                                 (throw e)))))
                                       "__vis_page_call__" (fn [request]
                                                             (python-host/page-call
                                                                {:environment extension/*current-environment*
                                                                 :language :python
+                                                                :session session
+                                                                :page-store (python-host/session-pages session)
                                                                 :python-tool python-host/call-bound-tool}
                                                                request))}
                                      (partial py-install-sync-tool!))

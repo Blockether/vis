@@ -70,7 +70,7 @@
   [ctx handles & [millis]]
   (when-not (or (nil? millis) (and (integer? millis) (<= 0 millis Long/MAX_VALUE)))
     (fail! "Give a time limit in milliseconds or nil."))
-  (let [entries (entries! ctx handles)]
+  (let [entries (if (= [] handles) [] (entries! ctx handles))]
     (require-bash-timeout! entries millis)
     (update-vals (observe-first ctx entries millis) #(mapv handles %))))
 

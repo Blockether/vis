@@ -10,20 +10,21 @@
             [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.editing.core :as editing]
-            [com.blockether.vis.internal.foundation.mpl-capture :as mpl]
             [com.blockether.vis.internal.foundation.shell :as shell]
             [com.blockether.vis.internal.foundation.shim-attach :as attach]
             [com.blockether.vis.internal.foundation.shim-ls :as ls]
             [com.blockether.vis.internal.python.host :as host]
+            [com.blockether.vis.internal.runtime.guest-access :as access]
             [com.blockether.vis.internal.runtime.guest-docs :as guest-docs]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]
+            [com.blockether.vis.internal.runtime.guest-pages :as pages]
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
+            [com.blockether.vis.internal.runtime.guest-wait :as guest-wait]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
             [com.blockether.vis.internal.task :as task]
-            [com.blockether.vis.internal.workspace.core :as workspace]
-            [ring.util.mime-type :as mime])
-  (:import [java.nio.file Paths]
+            [com.blockether.vis.internal.workspace.core :as workspace])
+  (:import [java.nio.channels Channels SeekableByteChannel]
            [java.util Base64]))
 
 (set! *warn-on-reflection* true)
@@ -99,9 +100,9 @@
   [{:keys [session] :as ctx} handle]
   (if-let [bash (get handle "__vis_shell_task__")]
     (:task-id (bash-capability! ctx bash))
-    (let [id (get handle "id")
+    (let [ref (get handle "__vis_handle__")
+          id (if ref (when (= "task" (get ref "kind")) (get ref "id")) (get handle "id"))
           guest (when (string? id) (task/guest-task session id))]
-
       (when-not (and guest (not= :bash (:kind guest)))
         (fail! "The Task does not belong to this session."))
       id)))
@@ -209,29 +210,6 @@
 
       (fail! (or error (str "Task state: " state))))))
 
-(defn- wait-first
-  [{:keys [session] :as ctx} handles & [millis]]
-  (validate-timeout! millis)
-  (when-not (vector? handles) (fail! "Give a list of Task handles."))
-  (let [ids
-        (mapv #(task-id! ctx %) handles)
-
-        started
-        (System/nanoTime)]
-
-    (loop []
-
-      (check-cancel! ctx)
-      (let [left
-            (remaining-ms started millis)
-
-            result
-            (task/await-first! session ids (min 250 left) settings/*blocking-wall-park*)]
-
-        (if (and (empty? (:done result)) (seq (:pending result)) (pos? left))
-          (recur)
-          (update-vals result #(mapv handles %)))))))
-
 (def ^:private artifact-doors (attach/attach-bridge-bindings))
 
 (defn- artifact-tag [door] (:ext.symbol/tag (meta (get artifact-doors door))))
@@ -241,8 +219,6 @@
   (extension/with-context {:env environment} (apply (get artifact-doors tool) args)))
 
 (defn- attachment-row [row] (options row))
-
-(defn- attachment-limit [] ((get artifact-doors "__vis_attachment_limit__")))
 
 (defn- app-request
   [ctx op request]
@@ -281,119 +257,24 @@
     (when-not (and (string? id) (seq id)) (fail! "Give an app handle or view id."))
     (app-request ctx op (assoc (merge defaults (options opts)) "view_id" id))))
 
-(defn- attachment-options
-  [filename opts]
-  (let [filename (or (not-empty (get opts "filename")) (not-empty filename) "artifact")
-        audience (str/lower-case (str/trim (str (or (get opts "audience") "both"))))
-        label (not-empty (str/trim (str/replace (str (get opts "label")) #"(?U)\s+" " ")))]
-    (when-not (#{"both" "user" "model"} audience)
-      (fail! (str "attach: audience must be 'both', 'user' or 'model', got " (pr-str audience))))
-    (assoc opts "filename" filename "audience" audience "label" label
-                "media_type_hint" (or (get opts "media_type_hint")
-                                      (mime/ext-mime-type filename {"tsv" "text/tab-separated-values"
-                                                                    "md" "text/markdown"})))))
-
 (defn- project-root [{:keys [environment]} session]
   (expand (or (get-in session ["workspace" "root"])
               (workspace/workspace-root environment)
               (System/getProperty "user.dir"))))
 
-(defn- display-path
-  [ctx path]
-  (when path
-    (let [root (.normalize (.toAbsolutePath (Paths/get ^String (project-root ctx nil) (make-array String 0))))
-          file (.normalize (Paths/get ^String path (make-array String 0)))]
-      (if (.startsWith file root) (or (not-empty (str (.relativize root file))) ".") path))))
-
-(defn- with-file-read
-  [ctx source mode validate! use-snapshot]
-  (if (true? (get source "__vis_file_pending__"))
-    (do (validate!)
-        (if-let [input (get source "path")]
-          (let [display (guest-file/path-spelling input)
-                path (if (str/starts-with? display "/")
-                       display
-                       (let [root (project-root ctx nil)
-                             separator (when-not (str/ends-with? root "/") "/")]
-                         (guest-file/path-spelling (str root separator display))))]
-            {"__vis_read__" {"limit" guest-file/max-text-bytes "mode" mode "path" path "input" display}})
-          {"__vis_path__" true}))
-    (use-snapshot (get source "__vis_file__"))))
-
 (defn- show-file
-  [ctx source & [start end opts :as args]]
-  (let [range-map?
-        (and (= 1 (count args)) (map? start))
-
-        opts
-        (options (if range-map? start opts))
-
-        start
-        (cond range-map? (get opts "start" 1)
-              (seq args) start
-              :else 1)
-
-        end
-        (if range-map? (get opts "end") end)
-
-        limit
-        (get opts "limit" 250)]
-
-    (if (and (map? source) (not= :python (:language ctx)))
-      (with-file-read
-        ctx
-        source
-        "read"
-        #(guest-file/show-arguments start end limit opts)
-        (fn [file]
-          (let [display
-                (or (get opts "display") (get file "input") (display-path ctx (get file "path")))
-
-                replay
-                (cond-> {"limit" limit}
-                  (contains? opts "display")
-                  (assoc "display" display))
-
-                {:keys [text next-offset footer]}
-                (guest-file/show-page display file start end limit opts)]
-
-            (if (contains? opts "max_pages")
-              (cond-> text
-                footer
-                (str "\n" footer))
-              (render/page text
-                           next-offset
-                           (when next-offset
-                             (render/request "show" [source next-offset nil replay] nil))
-                           (if footer {"footer" footer} {})
-                           (render/window-request "show" [source start end] replay))))))
-      (guest-file/show! (:environment ctx) source start end opts))))
+  [{:keys [environment]} source & [start end opts :as args]]
+  (let [range-map? (and (= 1 (count args)) (map? start))
+        opts (options (if range-map? start opts))
+        start (cond range-map? (get opts "start" 1)
+                    (seq args) start
+                    :else 1)
+        end (if range-map? (get opts "end") end)]
+    (guest-file/show! environment source start end opts)))
 
 (defn- edit-file
-  [ctx source old & [new]]
-  (if (and (map? source) (not= :python (:language ctx)))
-    (with-file-read ctx
-                    source
-                    "write"
-                    #(guest-file/edit-arguments old new)
-                    (fn [file]
-                      (let [path
-                            (get file "path")
-
-                            display
-                            (or (get file "input") (display-path ctx path))
-
-                            {:keys [preview data expect read-changes?]}
-                            (guest-file/edit-result display file old new)
-
-                            value
-                            {"__vis_print__" nil "value" preview}]
-
-                        (cond read-changes? {"__vis_edit_arguments__" true}
-                              data {"__vis_write__" {"path" path "data" data "expect" expect}
-                                    "value" value}
-                              :else value))))
-    (guest-file/edit! (:environment ctx) source old new)))
+  [{:keys [environment]} source old & [new]]
+  (guest-file/edit! environment source old new))
 
 (defn- file-reply [invoke]
   (fn [& args]
@@ -404,29 +285,16 @@
                    argument-error {"__vis_edit_error__" argument-error}
                    :else (throw e)))))))
 
-(defn- attachment-source
-  [ctx source]
-  (cond
-    (bytes? source) {"data" source}
-    (and (map? source) (contains? source "__vis_file__"))
-    (let [{:strs [path name state data]} (get source "__vis_file__")]
-      (case state
-        "ok" {"data" data "filename" name}
-        "large" {"path" path "filename" name}
-        "directory" (fail! (str "attach: " (display-path ctx path) " is a directory - attach one file"))
-        "missing" (fail! (str "attach: no such file: " (display-path ctx path)))
-        (fail! "Give a file path.")))
-    :else source))
-
 (defn- attach-source
   [{:keys [environment] :as ctx} source & [opts]]
-  (let [{:strs [path data filename] :as source} (attachment-source ctx source)
+  (let [{:strs [path data] :as source} (cond (bytes? source) {"data" source}
+                                              (string? source) {"path" source}
+                                              :else source)
         opts (options opts)]
     (cond (or path (bytes? data))
           (extension/with-context
             {:env environment}
-            (let [opts (attachment-options filename opts)
-                  reply (attach/attach-print-reply (assoc opts (if path "path" "base64") (or path (base64 data))))]
+            (let [reply (attach/attach-source source opts)]
               (cond-> reply
                 (= "model" (get opts "audience")) (assoc "__vis_print__" nil))))
           :else (do (when (seq opts)
@@ -541,8 +409,12 @@
       (bind-reply (mapv #(get % "name") tools) (vals rows) []))))
 
 (defn- mcp-call
-  [ctx server tool & [args]]
-  (bound-call ctx "__vis_mcp_call__" [(first (mcp-server ctx server)) tool (or args {})]))
+  [ctx server tool & [args kwargs :as supplied]]
+  (when (or (> (count supplied) 2)
+            (and (some? args) (not (map? args)))
+            (and (some? kwargs) (not (map? kwargs))))
+    (fail! "Give one MCP arguments map and named arguments."))
+  (bound-call ctx "__vis_mcp_call__" [(first (mcp-server ctx server)) tool (merge {} args kwargs)]))
 
 (defn- mcp-prompts [ctx server & [opts]] (mcp-call ctx server "prompts/list" opts))
 
@@ -555,7 +427,8 @@
               (seq args)
               (assoc "arguments" args))))
 
-(defn- context-reply
+(defn block-context
+  "Return the facts and binding changes needed to start a block."
   [{:keys [mcp-bindings] :as ctx}]
   (let [session
         (snapshot ctx)
@@ -570,7 +443,7 @@
               (get workspace "filesystem_roots"))
 
         value
-        {"session" session "roots" roots "limits" {"file_limits" {"attach" (attachment-limit)}}}]
+        {"session" session "roots" roots "typed_handles" true}]
 
     (if mcp-bindings
       (let [rows
@@ -621,19 +494,23 @@
          {:guest/handler invoke :ext.symbol/fn invoke :ext.symbol/tag tag}
          options))
 
+(defn- read-media-path!
+  [environment path limit probe?]
+  (access/with-regular-file
+    environment path "file-read"
+    (fn [{:keys [^SeekableByteChannel channel verify!]}]
+      (let [data (.readNBytes (Channels/newInputStream channel) (int (if probe? limit (inc limit))))]
+        (verify!)
+        data))))
+
 (def verbs
   "Declarations for the guest operations that are not extension symbols."
-  [(verb "guest.context"
-         :observation {:pos []}
-         "Read the guest session context."
-         :internal true
-         :handler context-reply)
-   (verb "guest.media"
+  [(verb "guest.media"
          :observation {:pos ["rule" "request"]}
          "Read media fields."
          :internal true
-         :handler (fn [_ rule request]
-                    (ui/media-reply rule (options request))))
+         :handler (fn [{:keys [environment]} rule request]
+                    (ui/media-reply rule (options request) (partial read-media-path! environment))))
    (verb "__vis_page_call__"
          :observation {:pos ["request"]}
          "Read a page or a window."
@@ -655,11 +532,8 @@
          :observation {:pos ["target"]}
          "Read the tool's callable contract."
          :handler #'tool-contract)
-   (documented-verb "show" :observation (file-reply show-file)
-                    {:guest/files [0] :guest/file-limit guest-file/max-text-bytes :guest/file-mode "read"
-                      :guest/window-default nil})
-   (documented-verb "edit" :mutation (file-reply edit-file)
-                    {:guest/files [0] :guest/file-limit guest-file/max-text-bytes :guest/file-mode "write"})
+   (documented-verb "show" :observation (file-reply show-file) {:guest/window-default nil})
+   (documented-verb "edit" :mutation (file-reply edit-file))
    (verb
      "gather"
      :mutation '[[] [thunk & thunks]]
@@ -718,10 +592,9 @@
    (verb "wait-first"
          :observation {:pos ["handles"] :opt-pos ["millis"]}
          "Wait for any Task to finish. Do not stop pending Tasks."
-         :handler wait-first
+         :handler guest-wait/wait-first
          :result "The done and pending handles.")
-   (documented-verb "attach" (artifact-tag "__vis_attach_page__") attach-source
-                    {:guest/files [0] :guest/file-limit mpl/max-capture-bytes})
+   (documented-verb "attach" (artifact-tag "__vis_attach_page__") attach-source)
    (documented-verb "attachments" (artifact-tag "__vis_list_attachments__") attachments)
    (documented-verb "attachment" (artifact-tag "__vis_get_attachment__") #(apply artifact-read %1 :get %&))
    (documented-verb "read-attachment" (artifact-tag "__vis_read_attachment__") #(apply artifact-read %1 :read %&))
@@ -860,7 +733,7 @@
         (registry ctx)
 
         rows
-        (keep (fn [{:guest/keys [id internal? local? files file-limit file-mode] :as entry}]
+        (keep (fn [{:guest/keys [id internal? local?] :as entry}]
                 (when-not internal?
                   (let [name (guest-docs/builtin-name naming id)]
                     (guest-docs/binding-row id
@@ -868,9 +741,7 @@
                                  local?
                                  (extension/symbol-contract entry name)
                                  (guest-docs/tool-page descriptor id entry name)
-                                 (cond-> (get bindings id)
-                                   (seq files) (assoc "files" files "file_limit" file-limit)
-                                   file-mode (assoc "file_mode" file-mode))))))
+                                 (get bindings id)))))
               @declarations)
 
         ids
@@ -977,7 +848,9 @@
 
 (defn- page-call
   [ctx {:strs [door replay max_pages] :as request}]
-  (let [{:strs [tool args kwargs]} replay
+  (let [{:strs [tool args kwargs]} (if-let [store (:page-store ctx)]
+                                    (pages/replay! store (:session ctx) request)
+                                    replay)
         {invoke :guest/handler default :guest/window-default}
         (some #(when (and (= tool (:guest/id %)) (contains? % :guest/window-default)) %) verbs)]
     (when-not (and invoke (vector? args) (or (nil? kwargs) (map? kwargs))
@@ -998,7 +871,12 @@
                             (bound-call ctx id args))))]
     (fn [& args]
       (binding [render/*spelling* (some-> (:language ctx) guest-docs/descriptor (get "spelling"))]
-        (encode-bytes (apply invoke ctx (map decode-bytes args)))))))
+        (let [args (mapv decode-bytes args)
+              args (if (= id "council.run") (host/council-arguments (:session ctx) args) args)
+              value (host/guest-display (apply invoke ctx args))]
+          (encode-bytes (if-let [store (:page-store ctx)]
+                          (pages/seal store (:session ctx) value)
+                          value)))))))
 
 (defn python-page-call
   "Replay a Python page through the same door as the Babashka worker."

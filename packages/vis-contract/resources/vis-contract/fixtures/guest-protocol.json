@@ -7,19 +7,46 @@
     },
     {
       "definition": "guest_features",
-      "value": {"protocol": 2, "version": "1.12.214", "tool_metadata": true, "sdk": 2}
+      "value": {
+        "protocol": 2,
+        "version": "1.12.214",
+        "tool_metadata": true,
+        "sdk": 2,
+        "capture_codec": "json"
+      }
     },
     {
       "definition": "checkpoint_restore",
-      "value": {"source": "(defn answer [] n)", "values": {"n": "42"}}
+      "value": {
+        "source": "(defn answer [] n)",
+        "values": {
+          "n": 42,
+          "tagged": {
+            "type": "keyword",
+            "value": "ready"
+          }
+        }
+      }
     },
     {
       "definition": "checkpoint_capture",
       "value": {
         "source": "(defn answer [] n)",
-        "values": {"n": "42"},
-        "inventory": {"n": "value", "answer": "helper", "o": "value"},
-        "omissions": {"o": "not_serializable"}
+        "values": {
+          "n": 42,
+          "tagged": {
+            "type": "keyword",
+            "value": "ready"
+          }
+        },
+        "inventory": {
+          "n": "value",
+          "answer": "helper",
+          "o": "value"
+        },
+        "omissions": {
+          "o": "not_serializable"
+        }
       }
     },
     {"definition": "block_result", "value": {}},
@@ -61,10 +88,11 @@
           "description": "Read pages.",
           "signature": "[page]",
           "parameters": [],
-          "returns": {"kind": "any", "name": "Any"}
-        },
-        "files": [0],
-        "file_limit": 4096
+          "returns": {
+            "kind": "any",
+            "name": "Any"
+          }
+        }
       }
     },
     {
@@ -96,7 +124,10 @@
               "description": "Read pages.",
               "signature": "[page]",
               "parameters": [],
-              "returns": {"kind": "any", "name": "Any"}
+              "returns": {
+                "kind": "any",
+                "name": "Any"
+              }
             }
           },
           {
@@ -112,10 +143,11 @@
               "description": "Read pages.",
               "signature": "[page]",
               "parameters": [],
-              "returns": {"kind": "any", "name": "Any"}
-            },
-            "files": [0],
-            "file_limit": 4096
+              "returns": {
+                "kind": "any",
+                "name": "Any"
+              }
+            }
           },
           {
             "id": "fixture.echo",
@@ -123,11 +155,24 @@
             "local": false,
             "body": null,
             "doc": null,
-            "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
-            "prefix": ["mcp_call", "fixture", "echo"]
+            "contract": {
+              "type": "object",
+              "properties": {
+                "input": {
+                  "type": "string"
+                }
+              }
+            },
+            "prefix": [
+              "mcp_call",
+              "fixture",
+              "echo"
+            ]
           }
         ],
-        "remove": ["old"]
+        "remove": [
+          "old"
+        ]
       }
     },
     {
@@ -166,7 +211,10 @@
                 "description": "Read pages.",
                 "signature": "[page]",
                 "parameters": [],
-                "returns": {"kind": "any", "name": "Any"}
+                "returns": {
+                  "kind": "any",
+                  "name": "Any"
+                }
               }
             },
             {
@@ -182,10 +230,11 @@
                 "description": "Read pages.",
                 "signature": "[page]",
                 "parameters": [],
-                "returns": {"kind": "any", "name": "Any"}
-              },
-              "files": [0],
-              "file_limit": 4096
+                "returns": {
+                  "kind": "any",
+                  "name": "Any"
+                }
+              }
             },
             {
               "id": "fixture.echo",
@@ -193,11 +242,24 @@
               "local": false,
               "body": null,
               "doc": null,
-              "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
-              "prefix": ["mcp_call", "fixture", "echo"]
+              "contract": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "string"
+                  }
+                }
+              },
+              "prefix": [
+                "mcp_call",
+                "fixture",
+                "echo"
+              ]
             }
           ],
-          "remove": ["old"]
+          "remove": [
+            "old"
+          ]
         }
       },
       "also": "host_to_guest_request"
@@ -223,7 +285,16 @@
         "op": "restore",
         "id": 6,
         "session": "example",
-        "code": {"source": "(defn answer [] n)", "values": {"n": "42"}}
+        "code": {
+          "source": "(defn answer [] n)",
+          "values": {
+            "n": 42,
+            "tagged": {
+              "type": "keyword",
+              "value": "ready"
+            }
+          }
+        }
       },
       "also": "host_to_guest_request"
     },
@@ -235,7 +306,14 @@
         "session": "example",
         "code": "(println (answer))",
         "call": "block-1",
-        "stream_stdout": true
+        "stream_stdout": true,
+        "context": {
+          "session": null,
+          "roots": {
+            "project_root_path": "/work"
+          },
+          "typed_handles": true
+        }
       },
       "also": "host_to_guest_request"
     },
@@ -243,7 +321,13 @@
       "definition": "reply_runtime_features",
       "value": {
         "id": 1,
-        "value": {"protocol": 2, "version": "1.12.214", "tool_metadata": true, "sdk": 2}
+        "value": {
+          "protocol": 2,
+          "version": "1.12.214",
+          "tool_metadata": true,
+          "sdk": 2,
+          "capture_codec": "json"
+        }
       },
       "also": "guest_to_host_reply"
     },
@@ -268,9 +352,21 @@
         "id": 5,
         "value": {
           "source": "(defn answer [] n)",
-          "values": {"n": "42"},
-          "inventory": {"n": "value", "answer": "helper", "o": "value"},
-          "omissions": {"o": "not_serializable"}
+          "values": {
+            "n": 42,
+            "tagged": {
+              "type": "keyword",
+              "value": "ready"
+            }
+          },
+          "inventory": {
+            "n": "value",
+            "answer": "helper",
+            "o": "value"
+          },
+          "omissions": {
+            "o": "not_serializable"
+          }
         }
       },
       "also": "guest_to_host_reply"
@@ -296,65 +392,46 @@
       "also": "guest_to_host_reply"
     },
     {"definition": "bytes_envelope", "value": {"__vis_bytes__": "YQo="}},
-    {"definition": "edit_arguments_pending", "also": "guest_value", "value": {"__vis_edit_arguments__": true}},
-    {"definition": "edit_pairs", "also": "guest_value", "value": {"__vis_edit_pairs__": [{"__vis_edit_error__": 0}]}},
-    {"definition": "edit_error", "also": "guest_value", "value": {"__vis_edit_error__": 0}},
-    {"definition": "path_envelope", "value": {"__vis_path__": true}},
-    {"definition": "file_pending", "value": {"__vis_file_pending__": true, "path": "/work/example.txt/."}},
-    {"definition": "read_envelope", "value": {"__vis_read__": {"mode": "read", "limit": 16777216, "path": "/work/example.txt", "input": "/work/example.txt"}}},
-    {
-      "definition": "file_preflight",
-      "value": {"tool": "show", "args": [{"__vis_file_pending__": true}, {"start": 0}], "kwargs": null}
-    },
     {
       "definition": "page_all_request",
-      "value": {"door": "page.all", "replay": {"tool": "ls", "args": ["."], "kwargs": {"limit": 1}}, "max_pages": null}
-    },
-    {
-      "definition": "page_all_request",
-      "value": {"door": "page.all", "replay": {"tool": "grep", "args": [{"query": "abc"}], "kwargs": {}}}
-    },
-    {
-      "definition": "page_next",
-      "value": {"door": "page.next", "replay": {"tool": "ls", "args": ["."], "kwargs": {"offset": 4}}}
+      "value": {
+        "door": "page.all",
+        "max_pages": null,
+        "token": "00000000-0000-4000-8000-000000000001"
+      }
     },
     {
       "definition": "page_all_request",
       "value": {
         "door": "page.all",
-        "replay": {
-          "tool": "show",
-          "args": [
-            {"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 2, "data": {"__vis_bytes__": "YQo="}}},
-            1,
-            null
-          ],
-          "kwargs": {"limit": 1, "display": "example.txt"}
-        },
-        "max_pages": 1
+        "token": "00000000-0000-4000-8000-000000000001"
       }
     },
     {
-      "definition": "show_continuation",
+      "definition": "page_next",
       "value": {
-        "tool": "show",
-        "args": [
-          {"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}},
-          2,
-          null,
-          {"limit": 1, "display": "example.txt"}
-        ],
-        "kwargs": null
-      },
-      "also": "file_request"
+        "door": "page.next",
+        "token": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "definition": "page_all_request",
+      "value": {
+        "door": "page.all",
+        "max_pages": 1,
+        "token": "00000000-0000-4000-8000-000000000001"
+      }
     },
     {
       "definition": "file_request",
       "value": {
         "tool": "show",
         "args": [
-          {"__vis_file__": {"path": "/work/example.txt", "input": "./example.txt", "name": "example.txt", "state": "missing", "size": null}},
-          {"start": 1, "limit": 250}
+          "/work/example.txt",
+          {
+            "start": 1,
+            "limit": 250
+          }
         ],
         "kwargs": null
       }
@@ -363,8 +440,11 @@
       "definition": "file_request",
       "value": {
         "tool": "edit",
-        "args": [{"__vis_file__": {"path": null, "name": "", "state": "error", "size": null,
-                                     "error": {"kind": "TypeError", "message": "Give a path."}}}, "old", "new"],
+        "args": [
+          "/work/example.txt",
+          "old",
+          "new"
+        ],
         "kwargs": null
       }
     },
@@ -374,7 +454,10 @@
     },
     {
       "definition": "page_next",
-      "value": {"door": "page.next", "replay": {"tool": "show", "args": [{"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}}, 2, null, {"limit": 1}], "kwargs": null}}
+      "value": {
+        "door": "page.next",
+        "token": "00000000-0000-4000-8000-000000000001"
+      }
     },
     {
       "definition": "page_envelope",
@@ -382,9 +465,17 @@
         "__vis_page__": {
           "text": "1 | a",
           "next_offset": 2,
-          "next": {"door": "page.next", "replay": {"tool": "show", "args": [{"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}}, 2, null, {"limit": 1}], "kwargs": null}},
-          "all": {"door": "page.all", "replay": {"tool": "show", "args": [{"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}}, 1, null], "kwargs": {"limit": 1}}},
-          "data": {"footer": "One more line."}
+          "next": {
+            "door": "page.next",
+            "token": "00000000-0000-4000-8000-000000000001"
+          },
+          "all": {
+            "door": "page.all",
+            "token": "00000000-0000-4000-8000-000000000001"
+          },
+          "data": {
+            "footer": "One more line."
+          }
         }
       }
     },
@@ -395,62 +486,6 @@
     {
       "definition": "bind_envelope",
       "value": {"__vis_bind__": {"tools": [], "remove": ["old"]}, "value": null}
-    },
-    {
-      "definition": "file_envelope",
-      "value": {
-        "__vis_file__": {
-          "path": "/work/example.txt",
-          "name": "example.txt",
-          "state": "ok",
-          "size": 2,
-          "data": {"__vis_bytes__": "YQo="}
-        }
-      }
-    },
-    {
-      "definition": "file_envelope",
-      "value": {
-        "__vis_file__": {
-          "path": "/work/example.txt",
-          "name": "example.txt",
-          "state": "missing",
-          "size": null
-        }
-      }
-    },
-    {
-      "definition": "file_envelope",
-      "value": {
-        "__vis_file__": {
-          "path": "/work/example.txt",
-          "name": "example.txt",
-          "state": "directory",
-          "size": null
-        }
-      }
-    },
-    {
-      "definition": "file_envelope",
-      "value": {
-        "__vis_file__": {
-          "path": "/work/example.txt",
-          "name": "example.txt",
-          "state": "large",
-          "size": 4097
-        }
-      }
-    },
-    {
-      "definition": "write_envelope",
-      "value": {
-        "__vis_write__": {
-          "path": "/work/example.txt",
-          "data": {"__vis_bytes__": "Ygo="},
-          "expect": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
-        },
-        "value": {"__vis_print__": "Preview", "value": {"path": "/work/example.txt"}}
-      }
     },
     {
       "definition": "host_task_envelope",
@@ -516,23 +551,17 @@
       "definition": "guest_context",
       "value": {
         "session": null,
-        "roots": {"project_root_path": "/work"},
-        "limits": {"file_limits": {"attach": 4096}}
+        "roots": {
+          "project_root_path": "/work"
+        },
+        "typed_handles": true
       }
     },
     {
       "definition": "host_call_arguments",
       "value": {
         "args": [
-          {
-            "__vis_file__": {
-              "path": "/work/example.txt",
-              "name": "example.txt",
-              "state": "ok",
-              "size": 2,
-              "data": {"__vis_bytes__": "YQo="}
-            }
-          }
+          "/work/example.txt"
         ],
         "kwargs": null
       }
@@ -545,7 +574,7 @@
         "session": "example",
         "call": "block-1",
         "tool": "show",
-        "payload": "{\"args\":[{\"__vis_file__\":{\"path\":\"/work/example.txt\",\"name\":\"example.txt\",\"state\":\"ok\",\"size\":2,\"data\":{\"__vis_bytes__\":\"YQo=\"}}}],\"kwargs\":null}"
+        "payload": "{\"args\":[\"/work/example.txt\"],\"kwargs\":null}"
       },
       "also": "host_call"
     },
@@ -556,9 +585,17 @@
           "__vis_page__": {
             "text": "1 | a",
             "next_offset": 2,
-            "next": {"door": "page.next", "replay": {"tool": "show", "args": [{"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}}, 2, null, {"limit": 1}], "kwargs": null}},
-            "all": {"door": "page.all", "replay": {"tool": "show", "args": [{"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}}, 1, null], "kwargs": {"limit": 1}}},
-            "data": {"footer": "One more line."}
+            "next": {
+              "door": "page.next",
+              "token": "00000000-0000-4000-8000-000000000001"
+            },
+            "all": {
+              "door": "page.all",
+              "token": "00000000-0000-4000-8000-000000000001"
+            },
+            "data": {
+              "footer": "One more line."
+            }
           }
         }
       }
@@ -567,7 +604,7 @@
       "definition": "host_call_reply",
       "value": {
         "id": 1,
-        "value": "{\"value\":{\"__vis_page__\":{\"text\":\"1 | a\",\"next_offset\":2,\"next\":{\"door\":\"page.next\",\"replay\":{\"tool\":\"show\",\"args\":[{\"__vis_file__\":{\"path\":\"/work/example.txt\",\"name\":\"example.txt\",\"state\":\"ok\",\"size\":4,\"data\":{\"__vis_bytes__\":\"YQpiCg==\"}}},2,null,{\"limit\":1}],\"kwargs\":null}},\"all\":{\"door\":\"page.all\",\"replay\":{\"tool\":\"show\",\"args\":[{\"__vis_file__\":{\"path\":\"/work/example.txt\",\"name\":\"example.txt\",\"state\":\"ok\",\"size\":4,\"data\":{\"__vis_bytes__\":\"YQpiCg==\"}}},1,null],\"kwargs\":{\"limit\":1}}},\"data\":{\"footer\":\"One more line.\"}}}}"
+        "value": "{\"value\":{\"__vis_page__\":{\"text\":\"1 | a\",\"next_offset\":2,\"next\":{\"door\":\"page.next\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"all\":{\"door\":\"page.all\",\"token\":\"00000000-0000-4000-8000-000000000001\"},\"data\":{\"footer\":\"One more line.\"}}}}"
       },
       "also": "host_call"
     },
@@ -587,10 +624,37 @@
       "value": {
         "__vis_page__": {
           "text": "First page of a list",
-          "next_offset": [1, null],
-          "next": {"door": "page.next", "replay": {"tool": "ls", "args": [["a"]], "kwargs": {"offset": [1]}}},
-          "all": {"door": "page.all", "replay": {"tool": "ls", "args": [["a", "b"]], "kwargs": {"limit": 1}}},
+          "next_offset": [
+            1,
+            null
+          ],
+          "next": {
+            "door": "page.next",
+            "token": "00000000-0000-4000-8000-000000000001"
+          },
+          "all": {
+            "door": "page.all",
+            "token": "00000000-0000-4000-8000-000000000001"
+          },
           "data": {}
+        }
+      }
+    },
+    {
+      "definition": "guest_value",
+      "value": {
+        "__vis_handle__": {
+          "kind": "task",
+          "id": "task-1"
+        }
+      }
+    },
+    {
+      "definition": "guest_value",
+      "value": {
+        "__vis_display__": "Displayed result",
+        "value": {
+          "original": true
         }
       }
     }
@@ -608,27 +672,33 @@
     },
     {
       "definition": "file_request",
-      "value": {"tool": "edit", "args": [null, "a", "b"], "kwargs": null},
-      "reason": "A file call must start with a file envelope, not a null placeholder."
+      "value": {
+        "tool": "edit",
+        "args": [
+          null,
+          "a",
+          "b"
+        ],
+        "kwargs": null
+      },
+      "reason": "A file call must start with a path string."
     },
-    {
-      "definition": "show_continuation",
-      "value": {"tool": "show", "args": ["/work/example.txt", 2, null, {"limit": 1}], "kwargs": null},
-      "reason": "A file replay must carry the snapshot, not only the path."
-    },
-    {"definition": "file_pending", "value": {"__vis_file_pending__": true, "path": 1}, "reason": "Convert the path to text."},
-    {"definition": "read_envelope", "value": {"__vis_read__": {"mode": "read", "limit": "16777216", "path": "/work/example.txt", "input": "example.txt"}}, "reason": "The byte limit is an integer."},
-    {"definition": "guest_value", "value": {"__vis_edit_arguments__": false}, "reason": "A deferred batch marker must be true."},
-    {"definition": "guest_value", "value": {"__vis_edit_error__": -1}, "reason": "An edit error index must be nonnegative."},
-    {"definition": "read_envelope", "value": {"__vis_read__": {"mode": "write", "limit": 0, "path": "/work/example.txt", "input": "example.txt"}}, "reason": "The byte limit is positive."},
     {
       "definition": "page_all_request",
-      "value": {"door": "page.all", "replay": {"tool": "grep", "args": [{"query": "abc"}], "kwargs": {}}, "max_pages": "bad"},
+      "value": {
+        "door": "page.all",
+        "max_pages": "bad",
+        "token": "00000000-0000-4000-8000-000000000001"
+      },
       "reason": "A page count cannot be text."
     },
     {
       "definition": "page_all_request",
-      "value": {"door": "page.all", "replay": {"tool": "ls", "args": ["."], "kwargs": {}}, "max_pages": 0},
+      "value": {
+        "door": "page.all",
+        "max_pages": 0,
+        "token": "00000000-0000-4000-8000-000000000001"
+      },
       "reason": "A page count must be positive."
     },
     {
@@ -637,27 +707,17 @@
       "reason": "The count is not part of the replay."
     },
     {
-      "definition": "show_continuation",
-      "value": {
-        "tool": "show",
-        "args": [
-          {"__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 4, "data": {"__vis_bytes__": "YQpiCg=="}}},
-          2,
-          null,
-          {"limit": 1, "display": 42}
-        ],
-        "kwargs": null
-      },
-      "reason": "The display path must be text."
-    },
-    {
       "definition": "page_envelope",
       "value": {"__vis_page__": {"text": "Last page", "next_offset": null, "next": null, "data": {}}},
       "reason": "The host must supply a window request for every page."
     },
     {
       "definition": "page_all",
-      "value": {"door": "page.all", "replay": {"tool": "ls", "args": ["."], "kwargs": {}}, "max_pages": 2},
+      "value": {
+        "door": "page.all",
+        "max_pages": 2,
+        "token": "00000000-0000-4000-8000-000000000001"
+      },
       "reason": "The guest supplies max_pages at call time."
     },
     {
@@ -725,12 +785,17 @@
           "description": "Read pages.",
           "signature": "[page]",
           "parameters": [],
-          "returns": {"kind": "any", "name": "Any"}
+          "returns": {
+            "kind": "any",
+            "name": "Any"
+          }
         },
-        "files": [-1],
+        "files": [
+          -1
+        ],
         "file_limit": 4096
       },
-      "reason": "File positions start at zero."
+      "reason": "Worker file positions are obsolete."
     },
     {
       "definition": "binding_row",
@@ -771,36 +836,21 @@
       "reason": "A reserved key needs a valid envelope, also in nested values."
     },
     {
-      "definition": "file_envelope",
+      "definition": "guest_value",
       "value": {
         "__vis_file__": {
-          "path": "/work/example.txt",
-          "name": "example.txt",
-          "state": "large",
-          "size": 2,
-          "data": {"__vis_bytes__": "YQo="}
+          "path": "/work/example.txt"
         }
       },
-      "reason": "For a large file, do not send data."
+      "reason": "The gateway does not accept a file snapshot."
     },
     {
-      "definition": "file_envelope",
+      "definition": "checkpoint_value",
       "value": {
-        "__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 2}
+        "type": "unknown",
+        "value": "data"
       },
-      "reason": "A file within the limit must have data."
-    },
-    {
-      "definition": "write_envelope",
-      "value": {
-        "__vis_write__": {
-          "path": "/work/example.txt",
-          "data": {"__vis_bytes__": "Ygo="},
-          "expect": "000000000000000000000000000000000000000000000000000000000000000A"
-        },
-        "value": {"__vis_print__": "Preview", "value": {"path": "/work/example.txt"}}
-      },
-      "reason": "The digest must use lowercase hex."
+      "reason": "A tagged value uses a known type."
     }
   ]
 }

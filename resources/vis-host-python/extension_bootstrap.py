@@ -182,15 +182,14 @@ def __vis_member__(op):
 
 
 def __vis_typed__(call):
-    """Use the runtime result types and paging rules at the extension door."""
+    """Decode the result envelope supplied by the gateway."""
 
     def typed(tool, args, kwargs):
-        paging = __vis_paged_spec__(tool, args, kwargs)  # noqa: F821
         value = call(tool, args, kwargs)
         if tool == "bash":
             # The SDK binds the process capability to a synchronous Future.
             return value
-        return __vis_as_result__(value, paging)  # noqa: F821
+        return __vis_as_result__(value)  # noqa: F821
 
     return typed
 
@@ -240,6 +239,7 @@ class _VisEmbeddedHostBackend(_VisHostBackend):
 
 
 _vis_host.read_session = __vis_session_result__(_vis_host.read_session)
+__vis_host_display__ = True
 __import__("vis_results").install(globals())
 _vis_backend = _VisEmbeddedHostBackend(_vis_host)
 _vis_base = _vis_binding.Binding(

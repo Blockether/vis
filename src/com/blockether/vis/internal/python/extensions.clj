@@ -1196,6 +1196,12 @@
         bound-session
         (select-keys bound-env [:session-id :db-info])
 
+        page-store
+        (python-host/session-pages sess)
+
+        page-owner
+        #(vector sess (call-session bound-session))
+
         ;; #380: the project that loaded this extension, for host calls without a binding.
         home-root
         (or (some-> (:workspace/root bound-env)
@@ -1396,7 +1402,7 @@
     (put! g
           "__vis_host_read_session__"
           (fn [target]
-            (session-read "read_session" introspection/read-session target)))
+            (python-host/guest-display (session-read "read_session" introspection/read-session target))))
     (put! g
           "__vis_host_request__"
           (fn [frame]
@@ -1458,13 +1464,17 @@
                   value (call-tool! sess tool args kwargs)]
               (if (= "bash" tool)
                 (admit-shell value "tool")
-                (python-host/page-result tool (python-host/call-args (plainify args) (plainify kwargs)) value)))))
+                (python-host/seal-pages page-store (page-owner)
+                  (python-host/guest-display
+                    (python-host/page-result tool (python-host/call-args (plainify args) (plainify kwargs)) value)))))))
     (put! g
           "__vis_host_page_call__"
           (fn [request]
             (python-host/page-call
                {:environment extension/*current-environment*
                 :language :python
+                :session (page-owner)
+                :page-store page-store
                 :python-tool (fn [tool args] (call-tool! sess tool args {}))}
                request)))
     (put! g

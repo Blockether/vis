@@ -161,13 +161,14 @@
         "op": {"const": "run_block"},
         "session": {"type": "string", "minLength": 1},
         "code": {"type": "string"},
+        "context": {"oneOf": [{"$ref": "#/$defs/guest_context"}, {"$ref": "#/$defs/block_context_delta"}]},
         "call": {"type": "string", "minLength": 1},
         "stream_stdout": {
           "type": "boolean",
           "description": "If true, send output events. If false or absent, return stdout with the block result. The host sets this to true."
         }
       },
-      "required": ["id", "op", "session", "code", "call"]
+      "required": ["id", "op", "session", "code", "call", "context"]
     },
     "host_to_guest_request": {
       "description": "Read the op field to select a request. Reply with the same id.",
@@ -189,27 +190,55 @@
         "protocol": {"const": 2},
         "version": {"type": "string", "minLength": 1},
         "tool_metadata": {"const": true},
-        "sdk": {"const": 2}
+        "sdk": {"const": 2},
+        "capture_codec": {"const": "json"}
       },
-      "required": ["protocol", "version", "tool_metadata", "sdk"]
+      "required": ["protocol", "version", "tool_metadata", "sdk", "capture_codec"]
+    },
+    "checkpoint_pair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"$ref": "#/$defs/checkpoint_value"}
+    },
+    "checkpoint_value": {
+      "description": "A JSON value or a tagged value that preserves the guest value's type.",
+      "oneOf": [
+        {"type": ["null", "boolean", "string"]},
+        {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
+        {"type": "array", "items": {"$ref": "#/$defs/checkpoint_value"}},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"type": {"type": "string"}, "value": {}},
+          "required": ["type", "value"],
+          "oneOf": [
+            {"properties": {"type": {"enum": ["bigint", "integer", "decimal", "float", "keyword", "symbol", "character", "uuid", "instant"]}, "value": {"type": "string"}}},
+            {"properties": {"type": {"const": "ratio"}, "value": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string", "pattern": "^-?[0-9]+$"}}}},
+            {"properties": {"type": {"const": "map"}, "value": {"type": "array", "items": {"$ref": "#/$defs/checkpoint_pair"}}}},
+            {"properties": {"type": {"enum": ["list", "set"]}, "value": {"type": "array", "items": {"$ref": "#/$defs/checkpoint_value"}}}},
+            {"properties": {"type": {"const": "metadata"}, "value": {"$ref": "#/$defs/checkpoint_pair"}}}
+          ]
+        }
+      ]
     },
     "checkpoint_restore": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Read each value as EDN. Then run the saved helper source.",
+      "description": "Restore the JSON values. Then run the saved helper source.",
       "properties": {
         "source": {"type": "string"},
-        "values": {"type": "object", "additionalProperties": {"type": "string"}}
+        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/checkpoint_value"}}
       },
       "required": ["source", "values"]
     },
     "checkpoint_capture": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Return helper source, saved EDN values, and the names of all user definitions. List values that the guest cannot save in omissions.",
+      "description": "Return helper source, saved JSON values, and the names of all user definitions. List values that the guest cannot save in omissions.",
       "properties": {
         "source": {"type": "string"},
-        "values": {"type": "object", "additionalProperties": {"type": "string"}},
+        "values": {"type": "object", "additionalProperties": {"$ref": "#/$defs/checkpoint_value"}},
         "inventory": {"type": "object", "additionalProperties": {"enum": ["helper", "value"]}},
         "omissions": {"type": "object", "additionalProperties": {"const": "not_serializable"}}
       },
@@ -683,26 +712,9 @@
         "symbol_items": {
           "type": "boolean",
           "description": "In Clojure, convert each result item to a symbol."
-        },
-        "files": {
-          "type": "array",
-          "description": "Use zero-based positions. For tools with file_mode, send a file_pending value before you convert the path, then send it again with the converted path. For other tools, send a file envelope for a path and leave null, bytes and maps unchanged.",
-          "items": {"type": "integer", "minimum": 0},
-          "uniqueItems": true,
-          "minItems": 1
-        },
-        "file_limit": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "This is the maximum byte size of a file snapshot. Read at most one additional byte to detect a larger file. Use the limit in the block context if the host supplies one."
-        },
-        "file_mode": {
-          "enum": ["read", "write"],
-          "description": "This tool uses file preflight. Wait for the host read envelope before you convert a path or do file I/O."
         }
       },
       "required": ["id", "name", "doc", "body", "contract", "local"],
-      "dependentRequired": {"files": ["file_limit"], "file_limit": ["files"], "file_mode": ["files"]},
       "if": {"required": ["prefix"]},
       "then": {
         "properties": {"contract": {"type": ["object", "null"]}, "local": {"const": false}}
@@ -742,110 +754,29 @@
       },
       "required": ["tool", "args", "kwargs"]
     },
-    "page_replay": {
-      "description": "Keep the host's replay call unchanged. Only the host inserts a window count.",
-      "allOf": [
-        {"$ref": "#/$defs/tool_request"},
-        {"properties": {
-          "tool": {"enum": ["show", "ls", "grep", "logs"]},
-          "kwargs": {"not": {"type": "object", "required": ["max_pages"]}}
-        }}
-      ]
-    },
+    "page_token": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
     "page_next": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {
-        "door": {"const": "page.next"},
-        "replay": {
-          "allOf": [
-            {"$ref": "#/$defs/page_replay"},
-            {"if": {"properties": {"tool": {"const": "show"}}}, "then": {"$ref": "#/$defs/show_continuation"}}
-          ]
-        }
-      },
-      "required": ["door", "replay"]
+      "properties": {"door": {"const": "page.next"}, "token": {"$ref": "#/$defs/page_token"}},
+      "required": ["door", "token"]
     },
     "page_all": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {
-        "door": {"const": "page.all"},
-        "replay": {"$ref": "#/$defs/page_window_replay"}
-      },
-      "required": ["door", "replay"]
-    },
-    "page_count": {
-      "description": "Use null for no limit, or a positive integer to bound the number of pages.",
-      "type": ["integer", "null"],
-      "minimum": 1
-    },
-    "show_replay_options": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "limit": {"type": "integer", "minimum": 1},
-        "display": {"type": "string"},
-        "max_pages": {"$ref": "#/$defs/page_count"}
-      },
-      "required": ["limit"]
+      "properties": {"door": {"const": "page.all"}, "token": {"$ref": "#/$defs/page_token"}},
+      "required": ["door", "token"]
     },
     "page_all_request": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Read one text window. Omit max_pages to use the host default. Send the replay field unchanged.",
+      "description": "Read one text window with the host's token. Omit max_pages to use the host default.",
       "properties": {
         "door": {"const": "page.all"},
-        "replay": {"$ref": "#/$defs/page_window_replay"},
-        "max_pages": {"$ref": "#/$defs/page_count"}
+        "token": {"$ref": "#/$defs/page_token"},
+        "max_pages": {"type": ["integer", "null"], "minimum": 1}
       },
-      "required": ["door", "replay"]
-    },
-    "page_window_replay": {
-      "allOf": [
-        {"$ref": "#/$defs/page_replay"},
-        {
-          "if": {"properties": {"tool": {"const": "show"}}},
-          "then": {
-            "properties": {
-              "args": {
-                "minItems": 3,
-                "prefixItems": [
-                  {"$ref": "#/$defs/file_envelope"},
-                  {"type": "integer", "minimum": 1},
-                  {"type": ["integer", "null"], "minimum": 1}
-                ],
-                "items": false
-              },
-              "kwargs": {"$ref": "#/$defs/show_replay_options"}
-            }
-          }
-        }
-      ]
-    },
-    "show_continuation": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Replay the file snapshot and the next line as supplied by the host.",
-      "properties": {
-        "tool": {"const": "show"},
-        "args": {
-          "type": "array",
-          "minItems": 4,
-          "prefixItems": [
-            {"$ref": "#/$defs/file_envelope"},
-            {"type": "integer", "minimum": 1},
-            {"type": "null"},
-            {
-              "$ref": "#/$defs/show_replay_options",
-              "not": {"required": ["max_pages"]}
-            }
-          ],
-          "items": false
-        },
-        "kwargs": {"type": "null"}
-      },
-      "required": ["tool", "args", "kwargs"]
+      "required": ["door", "token"]
     },
     "page_envelope": {
       "type": "object",
@@ -944,78 +875,14 @@
       "required": ["__vis_file__"]
     },
     "file_request": {
-      "description": "Send a show or edit call with a file envelope, even if the file read failed. Replay calls for show contain that same envelope.",
+      "description": "Send a show or edit call with a path. The host opens the file.",
       "allOf": [
         {"$ref": "#/$defs/tool_request"},
         {"properties": {
           "tool": {"enum": ["show", "edit"]},
-          "args": {"minItems": 1, "prefixItems": [{"$ref": "#/$defs/file_envelope"}]}
+          "args": {"minItems": 1, "prefixItems": [{"type": "string"}]}
         }}
       ]
-    },
-    "file_pending": {
-      "description": "Keep the original path value in the guest until the host requests its text. Then send that text in path without removing dots or separators.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"__vis_file_pending__": {"const": true}, "path": {"type": "string"}},
-      "required": ["__vis_file_pending__"]
-    },
-    "path_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Convert the original guest path to text and expand its home prefix, without opening it. Raise any conversion exception in the guest, or send file_pending again with path.",
-      "properties": {"__vis_path__": {"const": true}},
-      "required": ["__vis_path__"]
-    },
-    "edit_arguments_pending": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The guest has a nonempty batch. It can send this marker as the old argument without reading the pairs. The host replies with the same marker after it validates and decodes the file. Send the same file envelope again with the edit_pairs argument in place of this marker.",
-      "properties": {"__vis_edit_arguments__": {"const": true}},
-      "required": ["__vis_edit_arguments__"]
-    },
-    "edit_pairs": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The batch after the host requests the pairs. If reading the pairs raises a guest exception, append an edit_error marker in place of the pair and keep the exception in the guest.",
-      "properties": {"__vis_edit_pairs__": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}}},
-      "required": ["__vis_edit_pairs__"]
-    },
-    "edit_error": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "An index in the guest's saved errors. Send this marker when conversion of a file argument or edit pair raises an exception. Raise the original exception only if the host returns this marker.",
-      "properties": {"__vis_edit_error__": {"type": "integer", "minimum": 0}},
-      "required": ["__vis_edit_error__"]
-    },
-    "file_preflight": {
-      "description": "Validate arguments that take precedence over file errors. Do not convert, stat or open the path before the reply.",
-      "allOf": [
-        {"$ref": "#/$defs/tool_request"},
-        {"properties": {
-          "tool": {"enum": ["show", "edit"]},
-          "args": {"minItems": 1, "prefixItems": [{"$ref": "#/$defs/file_pending"}]}
-        }}
-      ]
-    },
-    "read_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Open the absolute path from the host, without removing dot-dot parts. Put that path and the normalized input in the snapshot. Replace the marker with that snapshot and send the same call again.",
-      "properties": {
-        "__vis_read__": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "mode": {"enum": ["read", "write"]},
-            "limit": {"type": "integer", "minimum": 1},
-            "path": {"type": "string", "pattern": "^/"},
-            "input": {"type": "string", "minLength": 1}
-          },
-          "required": ["mode", "limit", "path", "input"]
-        }
-      },
-      "required": ["__vis_read__"]
     },
     "file_error": {
       "type": "object",
@@ -1032,31 +899,6 @@
       "description": "Raise the file error with the given type and message.",
       "properties": {"__vis_file_error__": {"$ref": "#/$defs/file_error"}},
       "required": ["__vis_file_error__"]
-    },
-    "write_envelope": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Apply a write only to a path sent as a file envelope with bytes in this call, and only once for that path. If the reply has an unlisted or repeated path, refuse all writes in the reply. Check that the path still names the opened file and that its bytes match expect. Write to a temporary file in the same directory, copy all permission bits including sticky, set-user-ID and set-group-ID where the OS supports them, and replace the resolved target with one atomic rename. If the OS refuses the temporary file or replacement because permission is denied, the operation is not permitted, or the directory is on a read-only filesystem, repeat the checks and write to the opened file. Then decode and return value.",
-      "properties": {
-        "__vis_write__": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Write only if the path still names the opened file and its current bytes match the SHA-256 digest.",
-          "properties": {
-            "path": {"type": "string", "pattern": "^/"},
-            "data": {"$ref": "#/$defs/bytes_envelope"},
-            "expect": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$",
-              "minLength": 64,
-              "maxLength": 64
-            }
-          },
-          "required": ["path", "data", "expect"]
-        },
-        "value": {"$ref": "#/$defs/guest_value"}
-      },
-      "required": ["__vis_write__", "value"]
     },
     "host_task_envelope": {
       "type": "object",
@@ -1119,7 +961,8 @@
             "name": {"type": "string"},
             "snapshot": {"$ref": "shell-result.json#/$defs/shell_result"},
             "token": {"type": "string", "minLength": 1},
-            "session_id": {"type": "string", "minLength": 1}
+            "session_id": {"type": "string", "minLength": 1},
+            "display": {"type": "string"}
           },
           "required": ["id", "kind", "name", "snapshot", "token"]
         }
@@ -1127,7 +970,7 @@
       "required": ["__vis_shell_task__"]
     },
     "guest_value": {
-      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. The guest sends file envelopes in declared file arguments. The host sends page, print, bind, write, and Task envelopes as results. The guest may pass a decoded Task handle back as a tool argument.",
+      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. Send a path as a string. The host sends page, print, bind, display, and Task envelopes. Pass a Task reference to a tool that takes a Task.",
       "oneOf": [
         {"type": ["null", "boolean", "number", "string"]},
         {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
@@ -1151,7 +994,9 @@
                 "__vis_write__",
                 "__vis_host_task__",
                 "__vis_subagent_tasks__",
-                "__vis_shell_task__"
+                "__vis_shell_task__",
+                "__vis_handle__",
+                "__vis_display__"
               ]
             }
           },
@@ -1161,24 +1006,43 @@
         {"$ref": "#/$defs/page_envelope"},
         {"$ref": "#/$defs/print_envelope"},
         {"$ref": "#/$defs/bind_envelope"},
-        {"$ref": "#/$defs/file_envelope"},
-        {"$ref": "#/$defs/file_pending"},
-        {"$ref": "#/$defs/path_envelope"},
-        {"$ref": "#/$defs/read_envelope"},
-        {"$ref": "#/$defs/edit_arguments_pending"},
-        {"$ref": "#/$defs/edit_pairs"},
-        {"$ref": "#/$defs/edit_error"},
-        {"$ref": "#/$defs/write_envelope"},
         {"$ref": "#/$defs/file_error_envelope"},
         {"$ref": "#/$defs/host_task_envelope"},
         {"$ref": "#/$defs/subagent_tasks_envelope"},
-        {"$ref": "#/$defs/shell_task_envelope"}
+        {"$ref": "#/$defs/shell_task_envelope"},
+        {"$ref": "#/$defs/task_reference"},
+        {"$ref": "#/$defs/display_envelope"}
       ]
+    },
+    "task_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "__vis_handle__": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"kind": {"const": "task"}, "id": {"type": "string", "minLength": 1}},
+          "required": ["kind", "id"]
+        }
+      },
+      "required": ["__vis_handle__"]
+    },
+    "display_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"__vis_display__": {"type": "string"}, "value": {"$ref": "#/$defs/guest_value"}},
+      "required": ["__vis_display__", "value"]
+    },
+    "block_context_delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"__vis_bind__": {"$ref": "#/$defs/binding_delta"}, "value": {"$ref": "#/$defs/guest_context"}},
+      "required": ["__vis_bind__", "value"]
     },
     "guest_context": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Call guest.context at the start of each block. Apply any binding delta before you read the context.",
+      "description": "The gateway sends this context with each block. Apply the binding delta first if present.",
       "properties": {
         "session": {"type": ["object", "null"], "description": "The current session snapshot."},
         "roots": {
@@ -1187,21 +1051,9 @@
           "additionalProperties": {"type": "string", "pattern": "^/"},
           "properties": {"project_root_path": {"type": "string", "pattern": "^/"}}
         },
-        "limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "Read the limits for this block.",
-          "properties": {
-            "file_limits": {
-              "type": "object",
-              "additionalProperties": {"type": "integer", "minimum": 0},
-              "description": "Use these byte limits in place of file_limit for the given tool ids."
-            }
-          },
-          "required": ["file_limits"]
-        }
+        "typed_handles": {"const": true}
       },
-      "required": ["session", "roots", "limits"]
+      "required": ["session", "roots", "typed_handles"]
     }
   }
 }

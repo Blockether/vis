@@ -397,8 +397,11 @@
                                                    "Install the guest SDK before running a block."
                                                    {})))
                                         (binding [vis/*invoke* invoke!]
-                                          (let [{snapshot "session" roots "roots" typed-handles "typed_handles"}
-                                                (or context (vis/call "guest.context"))]
+                                          (let [{:strs [tools remove]} (get context "__vis_bind__")
+                                                {snapshot "session" roots "roots" typed-handles "typed_handles"}
+                                                (get context "value" context)]
+                                            (doseq [id remove] (vis/unbind-tool! id))
+                                            (doseq [row tools] (vis/bind-tool! row))
                                             (binding [vis/*definitions* helper-inventory
                                                       vis/*typed-handles* (true? typed-handles)
                                                       vis/session snapshot

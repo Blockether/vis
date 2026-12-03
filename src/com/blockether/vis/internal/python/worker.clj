@@ -932,7 +932,7 @@
                 ;; The runtime retains a private sink before interpreter confinement.
                 ;; No trace is emitted until retirement requests one for this process.
                 (let [path (.getAbsolutePath (io/file dir "python-stacks.log"))
-                      setup (stack-control! peer {"op" "stack-diagnostics" "code" path})]
+                      setup (stack-control! peer {"op" "stack_diagnostics" "code" path})]
 
                   (assoc state
                     :python-stacks (cond-> setup
@@ -1030,7 +1030,7 @@
   "Import the runtime of `peer` in a throwaway namespace and run `code` there, so the
    first real context only binds a session (#407)."
   [peer code]
-  (try (child/request! peer {"op" "install-runtime" "session" spare-session})
+  (try (child/request! peer {"op" "install_runtime" "session" spare-session})
        (when code (child/request! peer {"op" "exec" "session" spare-session "code" code}))
        (finally (child/request! peer {"op" "close" "session" spare-session}))))
 
@@ -1309,7 +1309,7 @@
         (:peer (live k))
 
         installing?
-        (= "install-runtime" op)
+        (= "install_runtime" op)
 
         sessions
         (:host-sessions peer)
@@ -1330,15 +1330,15 @@
 
 (defn install-runtime!
   [k session]
-  (let [installed (ask k "install-runtime" session nil)]
+  (let [installed (ask k "install_runtime" session nil)]
     (ask k "exec" session (python-runtime/version-globals-python))
     installed))
 
-(defn install-sync-tool! [k session tool-name] (ask k "install-sync-tool" session tool-name))
+(defn install-sync-tool! [k session tool-name] (ask k "install_sync_tool" session tool-name))
 
-(defn install-tool! [k session tool-name] (ask k "install-tool" session tool-name))
+(defn install-tool! [k session tool-name] (ask k "install_tool" session tool-name))
 
-(defn install-module! [k session module] (ask k "install-module" session module))
+(defn install-module! [k session module] (ask k "install_module" session module))
 
 (defn- run-call [k op session code]
   (let [[ctx call] python-host/*driver-call*]
@@ -1348,7 +1348,7 @@
 
 (defn run [k session code] (run-call k "run" session code))
 
-(defn run-block [k session code] (run-call k "run-block" session code))
+(defn run-block [k session code] (run-call k "run_block" session code))
 
 (defn eval-str [k session code] (run-call k "eval" session code))
 
@@ -1493,7 +1493,7 @@
   [state]
   (let [setup (:python-stacks state)]
     (if (= :ready (:status setup))
-      (let [result (stack-control! (:peer state) {"op" "dump-stacks"})]
+      (let [result (stack-control! (:peer state) {"op" "dump_stacks"})]
         (cond-> result
           (= :written (:status result))
           (assoc :path (:path setup))))

@@ -1275,8 +1275,8 @@ print(worker_value)"))))
                        (try (worker/install-runtime! "worker" "failed")
                             (catch clojure.lang.ExceptionInfo error (ex-message error)))))
             (expect (empty? @sessions))
-            (expect (= [["install-runtime" #{"owned"}] ["exec" #{"owned"}] ["close" #{}]
-                        ["install-runtime" #{"failed"}]]
+            (expect (= [["install_runtime" #{"owned"}] ["exec" #{"owned"}] ["close" #{}]
+                        ["install_runtime" #{"failed"}]]
                        @observed)))))))
 
 (defn- assert-trusted-cancellation
@@ -2252,7 +2252,7 @@ print(worker_value)"))))
                                  "print(await worker_echo('rpc-payload-fixture'))"))]
               (try (expect (true? (deref entered 2000 false)))
                    (let [snapshot (worker-peer/rpc-snapshot peer)]
-                     (expect (= "run-block" (:op (first (get-in snapshot [:outbound :active])))))
+                     (expect (= "run_block" (:op (first (get-in snapshot [:outbound :active])))))
                      (expect (= "host" (:op (first (get-in snapshot [:inbound :active])))))
                      (expect (seq (:stack (first (get-in snapshot [:inbound :active])))))
                      (expect (not (str/includes? (pr-str snapshot) "rpc-payload-fixture"))))
@@ -2394,11 +2394,11 @@ print(worker_value)"))))
         (with-redefs [worker-peer/request! (fn [_ _]
                                              {"status" status "detail" "private-control-fixture"})]
           (expect (= {:status (keyword status)}
-                     (#'worker/stack-control! {} {"op" "dump-stacks"})))))
+                     (#'worker/stack-control! {} {"op" "dump_stacks"})))))
       (with-redefs [worker-peer/request! (fn [_ _]
                                            {"status" "private-control-fixture"})]
         (expect (= {:status :failed :reason :invalid-reply}
-                   (#'worker/stack-control! {} {"op" "dump-stacks"})))))
+                   (#'worker/stack-control! {} {"op" "dump_stacks"})))))
   (it "bounds the whole exchange even when its socket write stalls"
       (let [entered
             (promise)
@@ -2418,7 +2418,7 @@ print(worker_value)"))))
                                 (deliver entered (not (.isVirtual (Thread/currentThread))))
                                 (try @release (finally (deliver exited true))))}
                #(expect (= {:status :timed-out}
-                           (#'worker/stack-control! peer {"op" "dump-stacks"}))))
+                           (#'worker/stack-control! peer {"op" "dump_stacks"}))))
              (expect (true? (deref entered 1000 false)))
              (expect (true? (deref exited 1000 false)))
              (finally (deliver release true)))))
@@ -2441,7 +2441,7 @@ print(worker_value)"))))
               (try (with-redefs-fn {#'worker/STACK_CONTROL_MS 50
                                     #'worker-peer/request!
                                     (fn [_ message]
-                                      (expect (= "dump-stacks" (get message "op")))
+                                      (expect (= "dump_stacks" (get message "op")))
                                       (if (= :failed mode)
                                         (throw (java.io.IOException. "private-control-fixture"))
                                         @release))}

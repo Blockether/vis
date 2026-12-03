@@ -13,30 +13,13 @@
                      (expect (document/valid? "symbol" "callable" contract) (pr-str [id contract]))
                      (expect (some? (:ext.symbol/tag entry)) id)
                      (expect (or local? (fn? (guest/handler {} id))) id))))
-             (it "declares host file bindings and builds protocol page and write replies"
-                 (let [rows (into {} (map (juxt #(get % "id") identity)) (guest/catalog {} :clojure {}))
-                       source {"__vis_file__" {"path" "/test/project/rows.txt"
-                                              "name" "rows.txt"
-                                              "state" "ok"
-                                              "size" 4
-                                              "data" {"__vis_bytes__" "YQpiCg=="}}}
-                       show (guest/handler {} "show")
-                       edit (guest/handler {} "edit")
-                       page (show source {"limit" 1})
-                       write (edit source "a" "new")]
+             (it "declares file bindings without worker file policy"
+                 (let [rows (into {} (map (juxt #(get % "id") identity)) (guest/catalog {} :clojure {}))]
                    (doseq [id ["show" "edit" "attach"]
                            :let [row (get rows id)]]
                      (expect (document/valid? "runtime" "binding_row" row) (pr-str row))
-                     (expect (= [0] (get row "files")))
-                     (expect (pos-int? (get row "file_limit")))
-                     (expect (false? (get row "local"))))
-                   (expect (= ["read" "write" nil] (mapv #(get-in rows [% "file_mode"]) ["show" "edit" "attach"])))
-                   (expect (document/valid? "runtime" "file_envelope" source) (pr-str source))
-                   (expect (document/valid? "runtime" "page_envelope" page) (pr-str page))
-                   (expect (document/valid? "runtime" "write_envelope" write) (pr-str write))
-                   (expect (= {"tool" "show" "args" [source 2 nil {"limit" 1}] "kwargs" nil}
-                              (get-in page ["__vis_page__" "next" "replay"])))
-                   (expect (= {"__vis_print__" nil "value" "1│ new"} (get write "value")))))
+                     (expect (not-any? #(contains? row %) ["files" "file_limit" "file_mode"]))
+                     (expect (false? (get row "local"))))))
              (it "uses a second language descriptor for the whole catalog"
                  (let [rows (fn [language]
                               (into {} (map (juxt #(get % "id") identity))
