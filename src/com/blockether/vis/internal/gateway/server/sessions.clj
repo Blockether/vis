@@ -117,6 +117,10 @@
           str/trim
           not-empty))
 
+(defn- model-text?
+  [provider model]
+  (every? #(or (nil? %) (string? %)) [provider model]))
+
 (defn- unknown-provider-error
   "A 400 answer when `pid` is not in the picker fleet of this gateway, else nil."
   [pid]
@@ -184,11 +188,17 @@
         runtime-id
         (get body "runtime_id")
 
+        raw-provider
+        (get body "provider")
+
+        raw-model
+        (get body "model")
+
         pid
-        (trimmed (get body "provider"))
+        (when (string? raw-provider) (trimmed raw-provider))
 
         model
-        (trimmed (get body "model"))
+        (when (string? raw-model) (trimmed raw-model))
 
         is-child
         (get body "is_child")
@@ -218,6 +228,8 @@
           (http/error-response 400 :invalid-request "extensions must be a list of extension names")
           (not (string-list? tools))
           (http/error-response 400 :invalid-request "tools must be a list of tool names")
+          (not (model-text? raw-provider raw-model))
+          (http/error-response 400 :invalid-request "provider and model must be text")
           (not= (some? pid) (some? model))
           (http/error-response 400 :invalid-request "provider and model must be given together")
           provider-error provider-error
@@ -943,13 +955,13 @@
   [request]
   (if-let [sid (http/path-sid request)]
     (let [{:strs [provider model]} (http/body-json request)
-          pid (trimmed provider)
+          pid (when (string? provider) (trimmed provider))
           provider-error (unknown-provider-error pid)]
 
       (cond
         ;; READ-ONLY: pinning a model is a write, and an archived session takes none.
         (state/session-archived? sid) (http/session-archived-409 sid)
-        (not-every? #(or (nil? %) (string? %)) [provider model])
+        (not (model-text? provider model))
         (http/error-response 400 :invalid-request "provider and model must be text")
         provider-error provider-error
         :else (do (state/set-session-model! sid pid model)

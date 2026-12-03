@@ -227,6 +227,17 @@
        (str/includes? op "*")
        (not (re-find #"^[A-Za-z][A-Za-z0-9_-]*[./]" (subs op 0 (str/index-of op "*"))))))
 
+(defn- manifest-field
+  "Find a schema-owned field name, not a value or an unknown property name."
+  [problems]
+  (let [allowed (set (get-in (contract/schema-document "gateway")
+                             ["$defs" "error_response" "properties" "error"
+                              "properties" "manifest_field" "enum"]))]
+    (some (fn [{:keys [instanceLocation params]}]
+            (some allowed (concat [(:additionalProperty params) (:missingProperty params)]
+                                  (reverse (str/split (str instanceLocation) #"/")))))
+          (:errors problems))))
+
 (defn- validate-gates!
   "Refuse a gate that can match every operation, and a gate callable that is also a
    tool: the model must never call a gate. One callable can guard many operations."
@@ -251,9 +262,10 @@
                :client_gate_too_broad
                "A client gate must name an operation or a narrow pattern, such as linear.*"))
     (when-let [problems (contract/explain-json "gateway" "client_extensions" payload)]
-      (refuse! 400
-               :invalid_client_extension
-               (contract/joined-lines (contract/explain-lines problems payload))))
+      (throw (ex-info (contract/joined-lines (contract/explain-lines problems payload))
+                      {:status 400
+                       :code :invalid_client_extension
+                       :manifest-field (manifest-field problems)})))
     (let [tools (for [spec specs
                       symbol (get spec "symbols")]
 

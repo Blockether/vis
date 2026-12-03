@@ -10345,20 +10345,25 @@
         "text"
       ]
     },
+    "session_model_text": {
+      "type": ["string", "null"]
+    },
+    "session_model_pin_text": {
+      "type": "string",
+      "pattern": "[^\\u0000-\\u0020]"
+    },
     "session_model_write": {
       "type": "object",
       "properties": {
         "provider": {
-          "type": "string"
+          "$ref": "#/$defs/session_model_text",
+          "description": "The provider to pin. Omit it or send null to leave the provider unpinned."
         },
         "model": {
-          "type": "string"
+          "$ref": "#/$defs/session_model_text",
+          "description": "The model to pin. Omit it or send null or blank text to clear the pin."
         }
-      },
-      "required": [
-        "provider",
-        "model"
-      ]
+      }
     },
     "speech_request": {
       "type": "object",
@@ -12897,6 +12902,44 @@
             "message": {
               "type": "string"
             },
+            "manifest_field": {
+              "description": "A known client extension declaration field that failed validation. Unknown field names and values are not included.",
+              "enum": [
+                "activation",
+                "activity",
+                "alias",
+                "automations",
+                "contract",
+                "ctx",
+                "description",
+                "detachable",
+                "doc",
+                "env",
+                "extensions",
+                "gates",
+                "global_app",
+                "grants",
+                "hidden",
+                "keybindings",
+                "kind",
+                "name",
+                "network_filters",
+                "op",
+                "op_hooks",
+                "params",
+                "prompt",
+                "prompt_audience",
+                "providers",
+                "session_app",
+                "settings",
+                "slash_commands",
+                "symbol",
+                "symbols",
+                "tag",
+                "varargs",
+                "version"
+              ]
+            },
             "step": {
               "enum": [
                 "discovery",
@@ -15335,6 +15378,8 @@
           "default": "python",
           "description": "Select the runtime for the lifetime of the session. A retry with the same idempotency key keeps the first selection. Send a non-Python ID only if capabilities report `session_runtime_selection: true`."
         },
+        "provider": {"$ref": "#/$defs/session_model_text"},
+        "model": {"$ref": "#/$defs/session_model_text"},
         "root": {
           "type": "string",
           "description": "An existing folder on the gateway machine."
@@ -15356,7 +15401,22 @@
           "type": "boolean",
           "description": "True creates a child of the session bound to the extension. Only an extension with a bound session can set this to true."
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": ["provider", "model"],
+          "properties": {
+            "provider": {"$ref": "#/$defs/session_model_pin_text"},
+            "model": {"$ref": "#/$defs/session_model_pin_text"}
+          }
+        },
+        {
+          "properties": {
+            "provider": {"not": {"$ref": "#/$defs/session_model_pin_text"}},
+            "model": {"not": {"$ref": "#/$defs/session_model_pin_text"}}
+          }
+        }
+      ]
     },
     "session_usage": {
       "type": "object",

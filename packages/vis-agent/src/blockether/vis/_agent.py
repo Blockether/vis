@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from os import PathLike
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar, cast, overload
@@ -396,9 +396,17 @@ class Agent(_Agent[Client, Session]):
                 )
                 self._session = self._record(Session, raw)
                 if self._extensions.manifest:
-                    self.client.routes.put_session_client_extensions(
-                        self._session.id, body={"extensions": self._extensions.manifest}
-                    )
+                    try:
+                        self.client.routes.put_session_client_extensions(
+                            self._session.id,
+                            body={"extensions": self._extensions.manifest},
+                        )
+                    except errors.GatewayError as error:
+                        if 400 <= error.status < 500:
+                            session, self._session = self._session, None
+                            with suppress(Exception):
+                                self.client.routes.delete_session(session.id)
+                        raise
                     self.client._backend._client_extensions[self._session.id] = (
                         self._extensions
                     )
@@ -532,10 +540,17 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                     )
                     self._session = self._record(aio.Session, raw)
                     if self._extensions.manifest:
-                        await routes.put_session_client_extensions(
-                            self._session.id,
-                            body={"extensions": self._extensions.manifest},
-                        )
+                        try:
+                            await routes.put_session_client_extensions(
+                                self._session.id,
+                                body={"extensions": self._extensions.manifest},
+                            )
+                        except errors.GatewayError as error:
+                            if 400 <= error.status < 500:
+                                session, self._session = self._session, None
+                                with suppress(Exception):
+                                    await routes.delete_session(session.id)
+                            raise
                         self.client._backend._client_extensions[self._session.id] = (
                             self._extensions
                         )

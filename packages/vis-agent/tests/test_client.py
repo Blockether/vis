@@ -404,6 +404,26 @@ def test_a_remote_event_stream_is_compressed_and_gives_each_event_when_written()
         assert "gzip" in stream[2]["Accept-Encoding"]
 
 
+@pytest.mark.parametrize("field, shown", [("env", True), ("off-schema secret", False)])
+def test_manifest_error_only_displays_schema_owned_fields(field, shown):
+    from blockether.vis._backend._transport import _gateway_error
+
+    content = json.dumps(
+        {
+            "error": {
+                "type": "invalid_client_extension",
+                "manifest_field": field,
+                "message": "private gateway details",
+            }
+        }
+    ).encode()
+    error = _gateway_error(400, content)
+    assert error.code == "invalid_client_extension"
+    assert (f"field: {field}" in str(error)) == shown
+    assert "private gateway details" not in str(error)
+    assert "off-schema secret" not in str(error)
+
+
 def test_a_compressed_error_answer_keeps_its_type():
     error = {"error": {"type": "session-not-found", "message": "x" * 4000}}
 

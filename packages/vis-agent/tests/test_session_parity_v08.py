@@ -20,6 +20,7 @@ from blockether.vis import (
     Extension,
     Session,
     View,
+    _contracts,
     aio,
     errors,
     types,
@@ -62,8 +63,12 @@ def _respond(method, path, body):
     query = parse_qs(target.query.lower())
     if method == "POST" and target.path == _SESSION_PATH:
         options = json.loads(body)
-        validate(options, _SCHEMA["session_create_request"])
-        if options in ({"is_child": True}, {"model": "large"}):
+        if options == {"model": "large"}:
+            with pytest.raises(ValueError):
+                _contracts.validate("gateway", "session_create_request", options)
+            return 400, {"error": {"type": "invalid-request"}}
+        _contracts.validate("gateway", "session_create_request", options)
+        if options == {"is_child": True}:
             return 400, {"error": {"type": "invalid-request"}}
         assert options == _CREATE_OPTIONS
         return 201, {"id": "one"}

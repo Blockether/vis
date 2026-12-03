@@ -3912,10 +3912,13 @@
           (doseq [choice [{:provider 7 :model "glm-5.3"}
                           {:provider "zai-coding-plan" :model ["glm-5.3"]}]]
             (let [response (#'sessions-api/set-session-model-handler (body choice))]
+              (expect (not (document/valid? "gateway" "session_model_write" choice)))
               (expect (= 400 (:status response)))
               (expect (= "provider and model must be text"
                          (get-in (wire/parse-json (:body response)) ["error" "message"])))
               (expect (= :untouched @wrote))))
+          (doseq [choice [{} {:provider nil} {:model nil} {:model "model-only"}]]
+            (expect (document/valid? "gateway" "session_model_write" choice)))
           ;; blank/omitted provider still clears or pins by model alone
           (reset! wrote nil)
           (expect (= 200
@@ -10162,6 +10165,13 @@
                          (get-in (wire/parse-json (:body response)) ["error" "type"]))))
             (expect (= 400 (:status (handler (request {"provider" "alpha"})))))
             (expect (= 400 (:status (handler (request {"model" "large"})))))
+            (doseq [body [{"provider" "alpha" "model" ["large"]}
+                          {"provider" 1 "model" "large"}
+                          {"provider" "alpha" "model" nil}]]
+              (expect (not (document/valid-json? "gateway" "session_create_request" body)))
+              (expect (= 400 (:status (handler (request body))))))
+            (doseq [body [{} {"provider" " " "model" nil} {"provider" "alpha" "model" "large"}]]
+              (expect (document/valid-json? "gateway" "session_create_request" body)))
             (expect (= 2 @created))
             (expect (nil? @pinned)))))))
 

@@ -67,10 +67,11 @@
                                                      (get-in request [:path-params :call_id])
                                                      (http/body-json request))))
                     (catch clojure.lang.ExceptionInfo e
-                      (let [{:keys [status code]} (ex-data e)]
+                      (let [{:keys [status code manifest-field]} (ex-data e)]
                         (http/error-response (or status 400)
                                              (or code :invalid_client_extension)
-                                             (ex-message e)))))))))
+                                             (ex-message e)
+                                             (when manifest-field {:manifest_field manifest-field})))))))))
 
 (defn- view-404
   [view-id]

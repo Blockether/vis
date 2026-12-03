@@ -116,6 +116,7 @@ class GatewayError(VisError, RuntimeError):
         *,
         input_tokens: int | None = None,
         max_input_tokens: int | None = None,
+        manifest_field: str | None = None,
     ) -> None:
         self.status = status
         self.code = code
@@ -134,6 +135,17 @@ class GatewayError(VisError, RuntimeError):
                 " Shorten the state, question instructions or criteria."
                 " Input is not truncated."
             )
+        elif (
+            status == 400
+            and code == "invalid_client_extension"
+            and manifest_field
+            in (
+                definition("gateway", "error_response")["properties"]["error"][
+                    "properties"
+                ]["manifest_field"]["enum"]
+            )
+        ):
+            message += f": Invalid client extension field: {manifest_field}."
         elif status == 400:
             reasons = definition("gateway", "error_response").get(
                 "x-vis-bash-argument-errors", {}

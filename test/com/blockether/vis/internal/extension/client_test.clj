@@ -211,6 +211,7 @@
             (let [error (try (client/register! sid "owner" body (constantly true) env)
                              (catch clojure.lang.ExceptionInfo e e))]
               (expect (= :invalid_client_extension (:code (ex-data error))))
+              (expect (= field (:manifest-field (ex-data error))))
               (expect (re-find (re-pattern field) (ex-message error)))
               (expect (= original (client/extensions-for sid)))))))))
 

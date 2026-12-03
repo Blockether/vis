@@ -74,6 +74,7 @@ def _gateway_error(
     """Decode the shared error envelope without exposing its message or credentials."""
     code = "http_error"
     counts = {}
+    manifest_field = None
     try:
         body = json.loads(content)
         error = body.get("error")
@@ -81,6 +82,10 @@ def _gateway_error(
             code = error["type"]
             if token and token in code:
                 code = "http_error"
+            if code == "invalid_client_extension" and status == 400:
+                field = error.get("manifest_field")
+                if isinstance(field, str) and not (token and token in field):
+                    manifest_field = field
             if code == _DECISION_INPUT_LIMIT_CODE:
                 validate("gateway", "decision_input_limit_error", error)
                 counts = {
@@ -96,7 +101,7 @@ def _gateway_error(
                     code = reason
     except (ValueError, AttributeError):
         pass
-    return GatewayError(status, code, **counts)
+    return GatewayError(status, code, manifest_field=manifest_field, **counts)
 
 
 def _duration(value: float) -> float:

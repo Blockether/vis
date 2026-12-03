@@ -372,6 +372,28 @@ def _views(raw: object, maker: Maker) -> list[View]:
     return maker.many(View, raw)
 
 
+def _shortcut_payload(shortcuts: object) -> object:
+    """Omit optional null fields. The gateway checks the shortcut list."""
+    if not isinstance(shortcuts, (list, tuple)):
+        return shortcuts
+    return [
+        {
+            key: value
+            for key, value in shortcut.items()
+            if value is not None or key not in {"action", "node_id", "label"}
+        }
+        if isinstance(shortcut, Mapping)
+        else shortcut
+        for shortcut in shortcuts
+    ]
+
+
+def _open_options(args: dict[str, Any]) -> None:
+    options = args["options"]
+    if "shortcuts" in options:
+        options["shortcuts"] = _shortcut_payload(options["shortcuts"])
+
+
 def _operator_action(args: dict[str, Any]) -> None:
     from blockether.vis._contracts import validate
 
@@ -433,7 +455,7 @@ class View(Entity):
         return self
 
     @classmethod
-    @operation("View.open", kind="classmethod", result=_view)
+    @operation("View.open", kind="classmethod", result=_view, validate=_open_options)
     def open(
         cls,
         title: str,
@@ -1385,7 +1407,7 @@ class View(Entity):
         return (
             yield from self._app_call(
                 "set_shortcuts",
-                ops=[{"op": "shortcuts", "shortcuts": shortcuts}],
+                ops=[{"op": "shortcuts", "shortcuts": _shortcut_payload(shortcuts)}],
             )
         )
 
