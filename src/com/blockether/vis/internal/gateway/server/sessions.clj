@@ -238,7 +238,8 @@
           (http/error-response 400 :invalid-request "tools must be a list of tool names")
           (not (model-text? raw-provider raw-model))
           (http/error-response 400 :invalid-request "provider and model must be text")
-          (not= (some? pid) (some? model))
+          ;; Blank text is not an absent field: a lone blank pin is an incomplete pair.
+          (not (or (and (nil? raw-provider) (nil? raw-model)) (and pid model)))
           (http/error-response 400 :invalid-request "provider and model must be given together")
           provider-error provider-error
           (not (or (nil? idempotency-key)

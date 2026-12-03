@@ -15417,8 +15417,8 @@
         },
         {
           "properties": {
-            "provider": {"not": {"$ref": "#/$defs/session_model_pin_text"}},
-            "model": {"not": {"$ref": "#/$defs/session_model_pin_text"}}
+            "provider": {"type": "null"},
+            "model": {"type": "null"}
           }
         }
       ]

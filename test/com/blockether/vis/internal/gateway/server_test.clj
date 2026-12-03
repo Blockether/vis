@@ -10166,10 +10166,11 @@
             (expect (= 400 (:status (handler (request {"model" "large"})))))
             (doseq [body [{"provider" "alpha" "model" ["large"]}
                           {"provider" 1 "model" "large"}
-                          {"provider" "alpha" "model" nil}]]
+                          {"provider" "alpha" "model" nil}
+                          {"provider" " " "model" nil}]]
               (expect (not (document/valid-json? "gateway" "session_create_request" body)))
               (expect (= 400 (:status (handler (request body))))))
-            (doseq [body [{} {"provider" " " "model" nil} {"provider" "alpha" "model" "large"}]]
+            (doseq [body [{} {"provider" "alpha" "model" "large"}]]
               (expect (document/valid-json? "gateway" "session_create_request" body)))
             (expect (= 2 @created))
             (expect (nil? @pinned)))))))
@@ -10370,6 +10371,24 @@
                    (expect (= 201 (:status (create {}))))
                    (expect (= 201 (:status (create {:vis.host/origin origin}))))
                    (expect (= [nil origin] @created)))))
+
+(defdescribe session-create-model-pair-test
+  (it "refuses a lone or blank provider or model and creates no session"
+      (let [created (atom 0)]
+        (with-redefs [state/create-session! (fn [_] (swap! created inc) (fixture/created-session))]
+          (doseq [body [{"model" " "} {"provider" ""} {"provider" "" "model" ""}
+                        {"model" "large"} {"provider" "local" "model" " "}]]
+            (let [answer (#'sessions-api/create-session-handler
+                          {:request-method :post
+                           :body (java.io.ByteArrayInputStream.
+                                   (.getBytes (wire/json-str body) "UTF-8"))})]
+              (expect (not (document/valid? "gateway" "session_create_request" body)))
+              (expect (= [400 "provider and model must be given together"]
+                         [(:status answer)
+                          (get-in (wire/parse-json (:body answer)) ["error" "message"])]))))
+          (expect (= 0 @created))
+          (doseq [body [{} {"provider" nil "model" nil}]]
+            (expect (document/valid? "gateway" "session_create_request" body)))))))
 
 (defdescribe extension-child-sessions
   (it "does not let HTTP callers set a parent or use a non-boolean is_child"
