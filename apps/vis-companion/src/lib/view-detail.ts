@@ -1,7 +1,9 @@
 import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
 
+import { LIVE_VOCABULARY } from './live-vocabulary.generated';
+
 const schema = viewSchema.$defs;
-export type ViewTone = 'idle' | 'running' | 'ok' | 'warn' | 'error';
+export type ViewTone = (typeof LIVE_VOCABULARY.tone)[number];
 
 export interface TallySegment {
   label: string;
@@ -43,7 +45,7 @@ function label(value: unknown, max: number): boolean {
 }
 
 export function isViewTone(value: unknown): value is ViewTone {
-  return (schema.tone.enum as readonly unknown[]).includes(value);
+  return (LIVE_VOCABULARY.tone as readonly unknown[]).includes(value);
 }
 
 function integerAtLeast(value: unknown, minimum: number): value is number {

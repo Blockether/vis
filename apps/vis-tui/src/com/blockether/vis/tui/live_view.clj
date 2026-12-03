@@ -307,11 +307,6 @@
           view
           deltas))
 
-(def log-fill-page-size
-  "Record lines ONE unasked read takes. The gateway serves at most the default log
-   window in a page, so this is the largest read that comes back whole."
-  (:window-lines hi-spec/log-defaults))
-
 (defn log-fill-request
   "The record page an open log is still MISSING — `{:node-id … :from … :limit …}`
    for `client/live-view-log` — or nil when this pane holds every line the record
@@ -342,7 +337,8 @@
               (long (missing node))
 
               from
-              (max 0 (- behind (long log-fill-page-size)))]
+              ;; The gateway caps a page at the default log window.
+              (max 0 (- behind (long (:window-lines hi-spec/log-defaults))))]
 
           {:node-id (:id node) :from from :limit (- behind from)})))))
 

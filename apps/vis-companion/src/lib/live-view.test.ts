@@ -27,6 +27,7 @@ import {
   type LiveNode,
   type LiveView,
 } from './live-view';
+import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import type { SseEvent } from './types';
 import {
   VIEW_CLOSE_EVENT,
@@ -1077,6 +1078,14 @@ it('LIVE_OPS names every patch op that view.json declares', () => {
 
 it('reads the live node vocabulary from view.json, including containers and inputs', () => {
   expect(LIVE_NODE_TYPES).toEqual(viewSchema.$defs.component.oneOf.map((node) => node.properties.type.const));
+});
+
+it('keeps the generated live vocabulary in sync with view.json', () => {
+  const { image_media, ...enums } = LIVE_VOCABULARY;
+  expect(image_media).toEqual(viewSchema.$defs.picture.properties.media_type.enum);
+  for (const key of Object.keys(enums) as (keyof typeof enums)[]) {
+    expect(enums[key], key).toEqual(viewSchema.$defs[key].enum);
+  }
 });
 
 describe('a timeline', () => {

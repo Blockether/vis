@@ -10,6 +10,7 @@
   "scripts": {
     "sync:version": "node scripts/version.mjs",
     "gen:themes": "cd ../.. && clojure -X:companion-themes",
+    "gen:live-vocabulary": "node scripts/gen-live-vocabulary.mjs",
     "dev": "vite",
     "predev": "node scripts/version.mjs",
     "build": "tsc -b && vite build",
@@ -21,7 +22,7 @@
     "prebuild:perf": "node scripts/version.mjs",
     "perf": "npm run build:perf && vite preview --mode perf",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:storybook": "vitest run --project=storybook",

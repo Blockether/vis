@@ -6,6 +6,7 @@
 
 import type { SseEvent } from './types';
 import { isViewTone, validCodeLines, validCompareRows, validTally, type CodeLines, type CompareRow, type TallyDetail, type ViewTone } from './view-detail';
+import { LIVE_VOCABULARY } from './live-vocabulary.generated';
 import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
 
 import type { ActivityProjection, ActivityRow } from './activity';
@@ -83,27 +84,26 @@ const LIVE_COMPONENTS = DEFS.component.oneOf;
 /** Node types in a live view. A client can paint only the types it supports. */
 export const LIVE_NODE_TYPES = LIVE_COMPONENTS.map((node) => node.properties.type.const);
 export const LIVE_INPUT_TYPES = HUMAN_INPUT_FIELD_TYPES;
-export const LIVE_TONES = DEFS.tone.enum as readonly ViewTone[];
 export const LIVE_OPS = DEFS.live_op.oneOf.map((patch) => patch.properties.op.const);
-
-export type LiveImageMedia = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
-export type LiveLogLevel = 'debug' | 'info' | 'warn' | 'error';
-export type LivePlacement = 'inline' | 'panel' | 'attachment';
-export type LiveSubmissionStatus = 'accepted' | 'delivered' | 'processing' | 'answered' | 'failed';
-export type LiveLinkTarget = 'attachment' | 'path' | 'url';
-export type LiveAlign = 'left' | 'right';
-export type LiveSortDir = 'asc' | 'desc';
-type LiveSimpleOrder = 'insertion' | 'newest-first';
-
-export const LIVE_IMAGE_MEDIA = DEFS.picture.properties.media_type.enum as readonly LiveImageMedia[];
-export const LIVE_LOG_LEVELS = DEFS.log_level.enum as readonly LiveLogLevel[];
-export const LIVE_PLACEMENTS = DEFS.placement.enum as readonly LivePlacement[];
 export const APP_ATTACHMENT_MEDIA = DEFS.app_attachment.contentMediaType;
-export const LIVE_SUBMISSION_STATUSES = DEFS.submission_status.enum as readonly LiveSubmissionStatus[];
-export const LIVE_LINK_TARGETS = DEFS.link_target.enum as readonly LiveLinkTarget[];
-export const LIVE_ALIGNS = DEFS.alignment.enum as readonly LiveAlign[];
-export const LIVE_ORDERS = DEFS.table_order.enum as readonly LiveSimpleOrder[];
-export const LIVE_SORT_DIRS = DEFS.sort_direction.enum as readonly LiveSortDir[];
+
+export const LIVE_TONES = LIVE_VOCABULARY.tone;
+export const LIVE_IMAGE_MEDIA = LIVE_VOCABULARY.image_media;
+export const LIVE_LOG_LEVELS = LIVE_VOCABULARY.log_level;
+export const LIVE_PLACEMENTS = LIVE_VOCABULARY.placement;
+export const LIVE_SUBMISSION_STATUSES = LIVE_VOCABULARY.submission_status;
+export const LIVE_LINK_TARGETS = LIVE_VOCABULARY.link_target;
+export const LIVE_ALIGNS = LIVE_VOCABULARY.alignment;
+export const LIVE_ORDERS = LIVE_VOCABULARY.table_order;
+export const LIVE_SORT_DIRS = LIVE_VOCABULARY.sort_direction;
+
+export type LiveImageMedia = (typeof LIVE_IMAGE_MEDIA)[number];
+export type LiveLogLevel = (typeof LIVE_LOG_LEVELS)[number];
+export type LivePlacement = (typeof LIVE_PLACEMENTS)[number];
+export type LiveSubmissionStatus = (typeof LIVE_SUBMISSION_STATUSES)[number];
+export type LiveLinkTarget = (typeof LIVE_LINK_TARGETS)[number];
+export type LiveAlign = (typeof LIVE_ALIGNS)[number];
+export type LiveSortDir = (typeof LIVE_SORT_DIRS)[number];
 
 const MEDIA_FIELDS = DEFS.media.properties;
 const MEDIA_URL = DEFS.canvas_media.properties.url;
@@ -865,6 +865,10 @@ function selectedIds(value: unknown, items: { id: string }[]): string[] {
     .filter((id) => id !== '' && existing.has(id) && !seen.has(id) && Boolean(seen.add(id)));
 }
 
+function inVocabulary<T extends string>(choices: readonly T[], value: unknown): value is T {
+  return (choices as readonly unknown[]).includes(value);
+}
+
 /** An unknown tone paints as `idle` rather than as nothing: the LINE still matters. */
 function tone(value: unknown): LiveTone {
   const name = text(value);
@@ -877,14 +881,12 @@ function align(value: unknown): LiveAlign {
 
 function linkTarget(value: unknown): LiveLinkTarget {
   const name = text(value);
-  return (LIVE_LINK_TARGETS as readonly string[]).includes(name)
-    ? (name as LiveLinkTarget)
-    : 'path';
+  return inVocabulary(LIVE_LINK_TARGETS, name) ? name : 'path';
 }
 
 function order(value: unknown): LiveOrder {
   const name = text(value);
-  if ((LIVE_ORDERS as readonly string[]).includes(name)) return name as LiveOrder;
+  if (inVocabulary(LIVE_ORDERS, name)) return name;
   const sorted = record(value);
   const by = sorted ? optionalText(sorted.by) : undefined;
   if (!by) return 'insertion';
@@ -1219,7 +1221,7 @@ function threadFromWire(raw: Record<string, unknown>): LiveThread | null {
 export function submissionFromWire(raw: Record<string, unknown>): LiveSubmission | null {
   const id = text(raw.id);
   const status = text(raw.status);
-  if (id === '' || !(LIVE_SUBMISSION_STATUSES as readonly string[]).includes(status)) return null;
+  if (id === '' || !inVocabulary(LIVE_SUBMISSION_STATUSES, status)) return null;
   const nodeId = optionalText(raw.node_id);
   const revision = optionalText(raw.revision);
   const note = optionalText(raw.note);
@@ -1236,7 +1238,7 @@ export function submissionFromWire(raw: Record<string, unknown>): LiveSubmission
   return {
     id,
     idempotency_key: text(raw.idempotency_key),
-    status: status as LiveSubmissionStatus,
+    status,
     created_at: created,
     updated_at: count(raw.updated_at, created),
     ...(nodeId ? { node_id: nodeId } : {}),
@@ -1271,12 +1273,12 @@ function pictureFromWire(raw: unknown): LivePicture | null {
   if (!picture) return null;
   const media = text(picture.media_type);
   const data = text(picture.data);
-  if (!(LIVE_IMAGE_MEDIA as readonly string[]).includes(media)) return null;
+  if (!inVocabulary(LIVE_IMAGE_MEDIA, media)) return null;
   const width = optionalNumber(picture.width);
   const height = optionalNumber(picture.height);
   const bytes = optionalNumber(picture.bytes);
   return {
-    media_type: media as LiveImageMedia,
+    media_type: media,
     ...(data === '' ? {} : { data }),
     ...(bytes !== undefined && bytes >= 0 ? { bytes } : {}),
     ...(width && width > 0 ? { width } : {}),
@@ -1312,14 +1314,14 @@ export function logEntryFromWire(raw: Record<string, unknown>): LiveLogEntry | n
   const level = text(raw.level);
   const message = text(raw.message);
   const seq = count(raw.seq, 0);
-  if (seq < 1 || message === '' || !(LIVE_LOG_LEVELS as readonly string[]).includes(level)) {
+  if (seq < 1 || message === '' || !inVocabulary(LIVE_LOG_LEVELS, level)) {
     return null;
   }
   const detail = text(raw.detail).trim() === '' ? undefined : text(raw.detail);
   return {
     seq,
     at: count(raw.at, 0),
-    level: level as LiveLogLevel,
+    level,
     source: raw.source === 'host' ? 'host' : 'app',
     message,
     ...(detail ? { detail } : {}),
@@ -1783,9 +1785,7 @@ export function liveViewFromWire(raw: unknown): LiveView | null {
     created_at: optionalNumber(view.created_at),
     source: optionalText(view.source),
     owner: liveOwnerFromWire(view.owner),
-    placement: (LIVE_PLACEMENTS as readonly unknown[]).includes(view.placement)
-      ? (view.placement as LivePlacement)
-      : 'inline',
+    placement: inVocabulary(LIVE_PLACEMENTS, view.placement) ? view.placement : 'inline',
     session_id: optionalText(view.session_id),
     extension: optionalText(view.extension),
     key: optionalText(view.key),

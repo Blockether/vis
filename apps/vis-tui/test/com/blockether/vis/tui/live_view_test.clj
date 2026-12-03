@@ -2240,4 +2240,12 @@
 (defdescribe
   log-fill-page-size-contract
   (it "uses the contract window for one page of log backfill"
-      (expect (= (:window-lines hi-spec/log-defaults) lv/log-fill-page-size))))
+      (let [check (fn []
+                    (let [window-size (:window-lines hi-spec/log-defaults)
+                          total (+ window-size 5)
+                          pane {:view {:nodes [{:id "log" :type :log :total-lines total}]}}]
+                      (expect (= {:node-id "log" :from 5 :limit window-size}
+                                 (lv/log-fill-request pane)))))]
+        (check)
+        (with-redefs [hi-spec/log-defaults (update hi-spec/log-defaults :window-lines inc)]
+          (check)))))
