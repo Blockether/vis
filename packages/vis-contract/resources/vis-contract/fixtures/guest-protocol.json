@@ -1,0 +1,654 @@
+{
+  "description": "Frames and tool envelopes for the SDK 2 guest protocol. Each example names a definition in runtime.json. The invalid examples give the reason for refusal.",
+  "valid": [
+    {
+      "definition": "guest_features",
+      "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2}
+    },
+    {
+      "definition": "checkpoint_restore",
+      "value": {"source": "(defn answer [] n)", "values": {"n": "42"}}
+    },
+    {
+      "definition": "checkpoint_capture",
+      "value": {
+        "source": "(defn answer [] n)",
+        "values": {"n": "42"},
+        "inventory": {"n": "value", "answer": "helper", "o": "value"},
+        "omissions": {"o": "not-readable-edn"}
+      }
+    },
+    {"definition": "block_result", "value": {}},
+    {
+      "definition": "block_result",
+      "value": {"error": {"message": "Test block failed."}}
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "pages",
+        "name": "vis/pages",
+        "local": true,
+        "body": "Read pages.",
+        "doc": "Read pages.",
+        "contract": {
+          "version": 1,
+          "name": "vis/pages",
+          "tag": "observation",
+          "description": "Read pages.",
+          "signature": "[page]",
+          "parameters": [],
+          "returns": {"kind": "any", "name": "Any"}
+        }
+      }
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "show",
+        "name": "vis/show",
+        "local": false,
+        "body": null,
+        "doc": null,
+        "contract": {
+          "version": 1,
+          "name": "vis/show",
+          "tag": "observation",
+          "description": "Read pages.",
+          "signature": "[page]",
+          "parameters": [],
+          "returns": {"kind": "any", "name": "Any"}
+        },
+        "files": [0],
+        "file_limit": 4096
+      }
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "fixture.echo",
+        "name": "fixture/echo",
+        "local": false,
+        "body": null,
+        "doc": null,
+        "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
+        "prefix": ["mcp-call", "fixture", "echo"]
+      }
+    },
+    {
+      "definition": "binding_delta",
+      "value": {
+        "tools": [
+          {
+            "id": "pages",
+            "name": "vis/pages",
+            "local": true,
+            "body": "Read pages.",
+            "doc": "Read pages.",
+            "contract": {
+              "version": 1,
+              "name": "vis/pages",
+              "tag": "observation",
+              "description": "Read pages.",
+              "signature": "[page]",
+              "parameters": [],
+              "returns": {"kind": "any", "name": "Any"}
+            }
+          },
+          {
+            "id": "show",
+            "name": "vis/show",
+            "local": false,
+            "body": null,
+            "doc": null,
+            "contract": {
+              "version": 1,
+              "name": "vis/show",
+              "tag": "observation",
+              "description": "Read pages.",
+              "signature": "[page]",
+              "parameters": [],
+              "returns": {"kind": "any", "name": "Any"}
+            },
+            "files": [0],
+            "file_limit": 4096
+          },
+          {
+            "id": "fixture.echo",
+            "name": "fixture/echo",
+            "local": false,
+            "body": null,
+            "doc": null,
+            "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
+            "prefix": ["mcp-call", "fixture", "echo"]
+          }
+        ],
+        "remove": ["old"]
+      }
+    },
+    {
+      "definition": "request_install_runtime",
+      "value": {"op": "install-runtime", "id": 1, "session": "example", "code": null},
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_install_sdk",
+      "value": {
+        "op": "install-sdk",
+        "id": 2,
+        "session": "example",
+        "code": {"source": "(def fixture true)"}
+      },
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_bind_tools",
+      "value": {
+        "op": "bind-tools",
+        "id": 3,
+        "session": "example",
+        "code": {
+          "tools": [
+            {
+              "id": "pages",
+              "name": "vis/pages",
+              "local": true,
+              "body": "Read pages.",
+              "doc": "Read pages.",
+              "contract": {
+                "version": 1,
+                "name": "vis/pages",
+                "tag": "observation",
+                "description": "Read pages.",
+                "signature": "[page]",
+                "parameters": [],
+                "returns": {"kind": "any", "name": "Any"}
+              }
+            },
+            {
+              "id": "show",
+              "name": "vis/show",
+              "local": false,
+              "body": null,
+              "doc": null,
+              "contract": {
+                "version": 1,
+                "name": "vis/show",
+                "tag": "observation",
+                "description": "Read pages.",
+                "signature": "[page]",
+                "parameters": [],
+                "returns": {"kind": "any", "name": "Any"}
+              },
+              "files": [0],
+              "file_limit": 4096
+            },
+            {
+              "id": "fixture.echo",
+              "name": "fixture/echo",
+              "local": false,
+              "body": null,
+              "doc": null,
+              "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
+              "prefix": ["mcp-call", "fixture", "echo"]
+            }
+          ],
+          "remove": ["old"]
+        }
+      },
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_bind_data",
+      "value": {
+        "op": "bind-data",
+        "id": 4,
+        "session": "example",
+        "code": {"name": "config", "value": {"count": 1}}
+      },
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_capture",
+      "value": {"op": "capture", "id": 5, "session": "example", "code": null},
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_restore",
+      "value": {
+        "op": "restore",
+        "id": 6,
+        "session": "example",
+        "code": {"source": "(defn answer [] n)", "values": {"n": "42"}}
+      },
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "request_run_block",
+      "value": {
+        "op": "run-block",
+        "id": 7,
+        "session": "example",
+        "code": "(println (answer))",
+        "call": "block-1",
+        "stream_stdout": true
+      },
+      "also": "host_to_guest_request"
+    },
+    {
+      "definition": "reply_runtime_features",
+      "value": {
+        "id": 1,
+        "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2}
+      },
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_ack",
+      "value": {"id": 2, "value": null},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_ack",
+      "value": {"id": 3, "value": null},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_ack",
+      "value": {"id": 4, "value": null},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_capture",
+      "value": {
+        "id": 5,
+        "value": {
+          "source": "(defn answer [] n)",
+          "values": {"n": "42"},
+          "inventory": {"n": "value", "answer": "helper", "o": "value"},
+          "omissions": {"o": "not-readable-edn"}
+        }
+      },
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_ack",
+      "value": {"id": 6, "value": null},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_run_block",
+      "value": {"id": 7, "value": {}},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_run_block",
+      "value": {"id": 8, "value": {"error": {"message": "Test block failed."}}},
+      "also": "guest_to_host_reply"
+    },
+    {
+      "definition": "reply_error",
+      "value": {"id": 9, "error": "The request could not finish."},
+      "also": "guest_to_host_reply"
+    },
+    {"definition": "bytes_envelope", "value": {"__vis_bytes__": "YQo="}},
+    {
+      "definition": "page_next",
+      "value": {"tool": "show", "args": ["/work/example.txt", 2], "kwargs": null}
+    },
+    {
+      "definition": "page_envelope",
+      "value": {
+        "__vis_page__": {
+          "text": "1 | a",
+          "next_offset": 2,
+          "next": {"tool": "show", "args": ["/work/example.txt", 2], "kwargs": null},
+          "data": {"footer": "One more line."}
+        }
+      }
+    },
+    {
+      "definition": "print_envelope",
+      "value": {"__vis_print__": "Preview", "value": {"path": "/work/example.txt"}}
+    },
+    {
+      "definition": "bind_envelope",
+      "value": {"__vis_bind__": {"tools": [], "remove": ["old"]}, "value": null}
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {
+          "path": "/work/example.txt",
+          "name": "example.txt",
+          "state": "ok",
+          "size": 2,
+          "data": {"__vis_bytes__": "YQo="}
+        }
+      }
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {
+          "path": "/work/example.txt",
+          "name": "example.txt",
+          "state": "missing",
+          "size": null
+        }
+      }
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {
+          "path": "/work/example.txt",
+          "name": "example.txt",
+          "state": "directory",
+          "size": null
+        }
+      }
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {
+          "path": "/work/example.txt",
+          "name": "example.txt",
+          "state": "large",
+          "size": 4097
+        }
+      }
+    },
+    {
+      "definition": "write_envelope",
+      "value": {
+        "__vis_write__": {
+          "path": "/work/example.txt",
+          "data": {"__vis_bytes__": "Ygo="},
+          "expect": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
+        },
+        "value": {"__vis_print__": "Preview", "value": {"path": "/work/example.txt"}}
+      }
+    },
+    {
+      "definition": "host_task_envelope",
+      "value": {"__vis_host_task__": {"id": "task-1", "kind": "tool", "name": "Read a value"}}
+    },
+    {
+      "definition": "subagent_tasks_envelope",
+      "value": {
+        "__vis_subagent_tasks__": [
+          {
+            "id": "task-2",
+            "name": "council a1",
+            "kind": "subagent",
+            "child_id": "a1",
+            "child_session_id": "child-session"
+          }
+        ]
+      }
+    },
+    {
+      "definition": "shell_task_envelope",
+      "value": {
+        "__vis_shell_task__": {
+          "id": "task-3",
+          "kind": "bash",
+          "name": "Run a command",
+          "snapshot": {
+            "already_running": false,
+            "attach": null,
+            "command": "printf ready",
+            "cpu_ms": null,
+            "cpu_percent": null,
+            "cwd": null,
+            "duration_ms": null,
+            "exit": null,
+            "finished_at": null,
+            "id": "shell-3",
+            "is_eof": false,
+            "keys": null,
+            "log_path": null,
+            "next_offset": 0,
+            "note": null,
+            "offset": 0,
+            "out": "",
+            "out_omitted_chars": 0,
+            "pid": null,
+            "rss_bytes": null,
+            "stage": "run",
+            "started_at": null,
+            "status": "running",
+            "uptime_ms": null,
+            "waiting_for_input": false
+          },
+          "token": "generation-1"
+        }
+      }
+    },
+    {
+      "definition": "guest_value",
+      "value": {"results": [{"data": {"__vis_bytes__": "YQo="}}, null, true, 42]}
+    },
+    {
+      "definition": "guest_context",
+      "value": {
+        "session": null,
+        "roots": {"project_root_path": "/work"},
+        "limits": {"file_limits": {"attach": 4096}}
+      }
+    },
+    {
+      "definition": "host_call_arguments",
+      "value": {
+        "args": [
+          {
+            "__vis_file__": {
+              "path": "/work/example.txt",
+              "name": "example.txt",
+              "state": "ok",
+              "size": 2,
+              "data": {"__vis_bytes__": "YQo="}
+            }
+          }
+        ],
+        "kwargs": null
+      }
+    },
+    {
+      "definition": "host_call_request",
+      "value": {
+        "id": 1,
+        "op": "host-call",
+        "session": "example",
+        "call": "block-1",
+        "tool": "show",
+        "payload": "{\"args\":[{\"__vis_file__\":{\"path\":\"/work/example.txt\",\"name\":\"example.txt\",\"state\":\"ok\",\"size\":2,\"data\":{\"__vis_bytes__\":\"YQo=\"}}}],\"kwargs\":null}"
+      },
+      "also": "host_call"
+    },
+    {
+      "definition": "host_call_result",
+      "value": {
+        "value": {
+          "__vis_page__": {
+            "text": "1 | a",
+            "next_offset": 2,
+            "next": {"tool": "show", "args": ["/work/example.txt", 2], "kwargs": null},
+            "data": {"footer": "One more line."}
+          }
+        }
+      }
+    },
+    {
+      "definition": "host_call_reply",
+      "value": {
+        "id": 1,
+        "value": "{\"value\":{\"__vis_page__\":{\"text\":\"1 | a\",\"next_offset\":2,\"next\":{\"tool\":\"show\",\"args\":[\"/work/example.txt\",2],\"kwargs\":null},\"data\":{\"footer\":\"One more line.\"}}}}"
+      },
+      "also": "host_call"
+    },
+    {"definition": "host_call_result", "value": {"error": "No tool with this name."}},
+    {
+      "definition": "host_call_reply",
+      "value": {"id": 1, "value": "{\"error\":\"No tool with this name.\"}"},
+      "also": "host_call"
+    },
+    {
+      "definition": "block_stdout_event",
+      "value": {"event": "block-stdout", "session": "example", "call": "block-1", "data": "NDIK"},
+      "also": "guest_to_host_event"
+    },
+    {
+      "definition": "page_envelope",
+      "value": {
+        "__vis_page__": {
+          "text": "First page of a list",
+          "next_offset": [1, null],
+          "next": {"tool": "ls", "args": [["a"]], "kwargs": {"offset": [1]}},
+          "data": {}
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "definition": "host_to_guest_request",
+      "value": {"id": 1, "op": "capture", "session": "example", "code": {}},
+      "reason": "The capture request has a null code field."
+    },
+    {
+      "definition": "guest_to_host_reply",
+      "value": {"id": 1, "value": null, "error": "Invalid."},
+      "reason": "A reply has a value or an error, not both."
+    },
+    {
+      "definition": "host_call_request",
+      "value": {
+        "id": 1,
+        "op": "host-call",
+        "session": "example",
+        "call": "block-1",
+        "tool": "show",
+        "payload": {
+          "args": [
+            {
+              "__vis_file__": {
+                "path": "/work/example.txt",
+                "name": "example.txt",
+                "state": "ok",
+                "size": 2,
+                "data": {"__vis_bytes__": "YQo="}
+              }
+            }
+          ],
+          "kwargs": null
+        }
+      },
+      "reason": "The payload is a JSON string, not an object."
+    },
+    {
+      "definition": "guest_to_host_event",
+      "value": {
+        "event": "block-stdout",
+        "session": "example",
+        "call": "block-1",
+        "data": "not base64"
+      },
+      "reason": "Output data must be base64."
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "show",
+        "name": "vis/show",
+        "local": false,
+        "body": null,
+        "doc": null,
+        "contract": {
+          "version": 1,
+          "name": "vis/show",
+          "tag": "observation",
+          "description": "Read pages.",
+          "signature": "[page]",
+          "parameters": [],
+          "returns": {"kind": "any", "name": "Any"}
+        },
+        "files": [-1],
+        "file_limit": 4096
+      },
+      "reason": "File positions start at zero."
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "show",
+        "name": "vis/show",
+        "local": false,
+        "body": null,
+        "doc": null,
+        "contract": {
+          "version": 1,
+          "name": "vis/show",
+          "tag": "observation",
+          "description": "Read pages.",
+          "signature": "[page]",
+          "parameters": [],
+          "returns": {"kind": "any", "name": "Any"}
+        },
+        "files": [0]
+      },
+      "reason": "A binding with file positions needs a byte limit."
+    },
+    {
+      "definition": "binding_row",
+      "value": {
+        "id": "pages",
+        "name": "vis/pages",
+        "local": true,
+        "body": "Read pages.",
+        "doc": "Read pages.",
+        "contract": {"name": "vis/pages"}
+      },
+      "reason": "A symbol contract needs the required callable fields."
+    },
+    {
+      "definition": "guest_value",
+      "value": {"results": [{"__vis_bytes__": "not base64"}]},
+      "reason": "A reserved key needs a valid envelope, also in nested values."
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {
+          "path": "/work/example.txt",
+          "name": "example.txt",
+          "state": "large",
+          "size": 2,
+          "data": {"__vis_bytes__": "YQo="}
+        }
+      },
+      "reason": "For a large file, do not send data."
+    },
+    {
+      "definition": "file_envelope",
+      "value": {
+        "__vis_file__": {"path": "/work/example.txt", "name": "example.txt", "state": "ok", "size": 2}
+      },
+      "reason": "A file within the limit must have data."
+    },
+    {
+      "definition": "write_envelope",
+      "value": {
+        "__vis_write__": {
+          "path": "/work/example.txt",
+          "data": {"__vis_bytes__": "Ygo="},
+          "expect": "000000000000000000000000000000000000000000000000000000000000000A"
+        },
+        "value": {"__vis_print__": "Preview", "value": {"path": "/work/example.txt"}}
+      },
+      "reason": "The digest must use lowercase hex."
+    }
+  ]
+}

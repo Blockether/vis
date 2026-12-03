@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import re
 import time
@@ -24,6 +23,73 @@ from typing import (
 )
 
 import blockether.vis as _vis
+from blockether.vis._ui_generated import (
+    _document_template,
+    _toggle_option,
+    _ui_badge,
+    _ui_board,
+    _ui_board_column,
+    _ui_board_epic,
+    _ui_board_issue,
+    _ui_board_person,
+    _ui_button,
+    _ui_canvas,
+    _ui_canvas_edge,
+    _ui_canvas_frame,
+    _ui_canvas_note,
+    _ui_canvas_shape,
+    _ui_canvas_text,
+    _ui_card,
+    _ui_chart,
+    _ui_checkbox,
+    _ui_code,
+    _ui_collapsible,
+    _ui_compare,
+    _ui_datetime,
+    _ui_dialog,
+    _ui_diff,
+    _ui_diff_preview,
+    _ui_divider,
+    _ui_flex,
+    _ui_grid,
+    _ui_heading,
+    _ui_link,
+    _ui_listing,
+    _ui_menu,
+    _ui_multiline,
+    _ui_option,
+    _ui_otp,
+    _ui_output,
+    _ui_paragraph,
+    _ui_password,
+    _ui_plaintext,
+    _ui_progress,
+    _ui_scene_mesh,
+    _ui_scene_object,
+    _ui_section,
+    _ui_select,
+    _ui_shortcut,
+    _ui_slider,
+    _ui_spinner,
+    _ui_stat,
+    _ui_status,
+    _ui_steps,
+    _ui_table,
+    _ui_table_column,
+    _ui_table_group,
+    _ui_table_row,
+    _ui_tally,
+    _ui_thread,
+    _ui_timeline,
+    _ui_toggle,
+)
+from blockether.vis._ui_types import (
+    BoardIssueFields,
+    CanvasItemFields,
+    CanvasItemOptions,
+    CanvasValue,
+    _CanvasAfter,
+)
 from blockether.vis._wire import JSONInput, JSONValue
 
 __all__ = [
@@ -114,64 +180,10 @@ __all__ = [
 ]
 
 
-_CanvasAfter: TypeAlias = (
-    str | Mapping[str, "JSONValue"] | Iterable[str | Mapping[str, "JSONValue"]] | None
-)
-
-
-class CanvasItemFields(TypedDict, total=False):
-    """The fields that each canvas item accepts."""
-
-    text: str | None
-    meta: str | None
-    tone: str | None
-    badges: Sequence[str] | None
-    column: float | None
-    row: float | None
-    shape: str | None
-    color: str | None
-    fill: str | None
-    border: str | None
-    size: str | None
-    icon: str | None
-    picture: Mapping[str, JSONValue] | None
-    media: Mapping[str, JSONValue] | None
-    caption: str | None
-    progress: float | None
-    animation: str | None
-    parent: str | None
-    edges: Sequence[Mapping[str, JSONValue]] | None
-
-
 class CanvasCardFields(CanvasItemFields, total=False):
     """The fields of a canvas card for `vis.ui.canvas.card`."""
 
     kind: str | None
-
-
-class CanvasItemOptions(CanvasItemFields, total=False):
-    """The fields of an item that a `Canvas` adds, with its position in the order."""
-
-    after: _CanvasAfter
-
-
-class BoardIssueFields(TypedDict, total=False):
-    """The fields of a board issue for `vis.ui.board.issue` and `Board.issue`."""
-
-    key: str | None
-    rank: float | None
-    kind: str | None
-    priority: str | None
-    assignee: str | None
-    epic: str | None
-    points: float | None
-    labels: Iterable[object] | None
-    text: str | None
-    due: str | None
-    is_flagged: bool | None
-    subtasks_done: int | None
-    subtasks_total: int | None
-    updated_at: int | None
 
 
 def _cell(value: object) -> str:
@@ -191,96 +203,6 @@ def _node(type_name: str, name: str, spec: Mapping[str, object]) -> dict[str, An
     return node
 
 
-def _ui_plaintext(name: str, **spec: object) -> dict[str, Any]:
-    """Return a single-line text field. The answer is a string or None."""
-    _command_icon(spec.get("icon"))
-    return _node("plaintext", name, spec)
-
-
-def _ui_password(name: str, **spec: object) -> dict[str, Any]:
-    """Return a masked password field. A nonblank answer is a `vis-secret:` handle.
-
-    `reveal` the handle on the trusted side, and never log it. An optional field
-    without a value can give None.
-    """
-    return _node("password", name, spec)
-
-
-def _ui_multiline(name: str, **spec: object) -> dict[str, Any]:
-    """Return a multiline text field. A text answer keeps its newlines.
-
-    An optional field without a value can give None.
-    """
-    return _node("multiline", name, spec)
-
-
-def _ui_select(
-    name: str,
-    options: Iterable[str | Mapping[str, JSONValue]],
-    *,
-    is_multiple: bool = False,
-    **spec: object,
-) -> dict[str, Any]:
-    """Return a select field for one or more option values.
-
-    The answer is one option value or None. With `is_multiple=True`, it is a list in
-    option order.
-    """
-    spec["options"] = list(options)
-    if is_multiple is not False:
-        spec["is_multiple"] = is_multiple
-    return _node("select", name, spec)
-
-
-def _ui_checkbox(name: str, **spec: object) -> dict[str, Any]:
-    """Return a checkbox field. The answer is a bool.
-
-    In Vis, `is_required=True` means that the box must be ticked.
-    """
-    return _node("checkbox", name, spec)
-
-
-def _ui_slider(name: str, **spec: object) -> dict[str, Any]:
-    """Return a slider field. In Vis, the answer is a number.
-
-    Set `min`, `max` and `step` to change the defaults of 0, 100 and 1. The wire
-    type is `range`. Outside Vis, the answer can be None.
-    """
-    return _node("range", name, spec)
-
-
-def _ui_datetime(
-    name: str, mode: Literal["date", "time", "datetime"] | None = None, **spec: object
-) -> dict[str, Any]:
-    """Return a date, time or date-and-time field. The answer is text or None.
-
-    The text has no time zone. Its form is `YYYY-MM-DD` for mode "date", `HH:MM` for
-    "time" and `YYYY-MM-DDTHH:MM` for "datetime", the default. `min`, `max` and
-    `default` use the same form.
-    """
-    if mode is not None:
-        spec["mode"] = mode
-    return _node("datetime", name, spec)
-
-
-def _ui_otp(name: str, **spec: object) -> dict[str, Any]:
-    """Return a one-time code field. In Vis, a nonblank answer is a `vis-secret:` handle.
-
-    `min_length` and `max_length` set the permitted number of digits: 6 by default,
-    12 at most. The code has only digits; Vis removes spaces and hyphens from the
-    input. An optional code can give None.
-    """
-    return _node("otp", name, spec)
-
-
-def _ui_option(value: str, label: str | None = None) -> dict[str, Any]:
-    """Return one option of a select: the `value` of the answer and the `label` that shows.
-
-    Without a label, the value shows.
-    """
-    return {"value": value} if label is None else {"value": value, "label": label}
-
-
 def _command_icon(icon: object) -> object:
     if icon is not None:
         from blockether.vis import _contracts
@@ -289,37 +211,6 @@ def _command_icon(icon: object) -> object:
         if icon not in icons:
             raise ValueError("icon must be one of " + ", ".join(icons))
     return icon
-
-
-def _ui_toggle(
-    name: str,
-    options: Iterable[str | Mapping[str, JSONValue]],
-    *,
-    is_multiple: bool = False,
-    **spec: object,
-) -> dict[str, Any]:
-    """Choose one option, or a list of options when ``is_multiple`` is true."""
-    spec["options"] = [
-        _toggle_option(one) if isinstance(one, str) else one for one in options
-    ]
-    for one in spec["options"]:
-        if isinstance(one, dict):
-            _command_icon(one.get("icon"))
-    spec["is_multiple"] = is_multiple
-    return _node("toggle", name, spec)
-
-
-def _toggle_option(
-    value: str, label: str | None = None, *, icon: str | None = None
-) -> dict[str, Any]:
-    """An option with a value and label. An icon replaces the visible label."""
-    option: dict[str, object] = {
-        "value": value,
-        "label": value if label is None else label,
-    }
-    if icon is not None:
-        option["icon"] = _command_icon(icon)
-    return option
 
 
 def _container(
@@ -346,130 +237,6 @@ def _container(
     return node
 
 
-def _ui_flex(
-    *children: str | Mapping[str, object],
-    id: str | None = None,
-    direction: Literal["row", "column"] = "column",
-    is_wrapping: bool | None = None,
-    gap: int | None = None,
-    align: str | None = None,
-    justify: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """Lay out children in a row or a column. A leading string names this layout.
-
-    ``align`` sets the cross axis. In a row, ``justify`` sets the main axis,
-    and ``is_wrapping`` starts a new line when the children do not fit.
-    A child with ``is_growing=True`` takes free space along the main axis.
-    """
-    if direction == "column" and (is_wrapping is not None or justify is not None):
-        raise ValueError("Only a row takes is_wrapping or justify.")
-    return _container(
-        "flex",
-        children,
-        id=id,
-        direction=direction,
-        is_wrapping=is_wrapping,
-        gap=gap,
-        align=align,
-        justify=justify,
-        is_growing=is_growing,
-    )
-
-
-def _ui_grid(
-    *children: str | Mapping[str, object],
-    id: str | None = None,
-    columns: int | None = None,
-    min_width: int | None = None,
-    gap: int | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """Lay out children in equal columns. A leading string names this layout.
-
-    ``columns`` caps the number of columns, and ``min_width`` sets the smallest
-    width of each column. A narrow surface shows fewer columns.
-    """
-    return _container(
-        "grid",
-        children,
-        id=id,
-        columns=columns,
-        min_width=min_width,
-        gap=gap,
-        is_growing=is_growing,
-    )
-
-
-def _ui_section(
-    *children: str | Mapping[str, object],
-    id: str | None = None,
-    label: str | None = None,
-    description: str | None = None,
-    icon: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """Frame children with an optional label, description and icon.
-
-    A leading string names this section.
-    """
-    return _container(
-        "section",
-        children,
-        id=id,
-        label=label,
-        description=description,
-        icon=_command_icon(icon),
-        is_growing=is_growing,
-    )
-
-
-def _ui_card(node_id: str, title: str, **spec: JSONInput) -> dict[str, Any]:
-    """A titled card with optional ``text``, ``tone`` and one ``meta`` line.
-
-    With ``is_selectable=True`` the human can activate it like a button, and
-    ``view[node_id].clicks`` counts the activations. ``reveals="key"`` names
-    another app of the same owner: an activation also shows that app.
-    """
-    return _live_node("card", node_id, dict(spec, title=str(title)))
-
-
-def _ui_heading(
-    text: str,
-    live_text: str | None = None,
-    *,
-    is_growing: bool | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Form heading, or live ``heading(id, text, level=1..6)``."""
-    growth = {} if is_growing is None else {"is_growing": is_growing}
-    if live_text is not None:
-        return _live_node(
-            "heading",
-            text,
-            dict(spec, **growth, text=str(live_text), level=spec.get("level", 2)),
-        )
-    if spec:
-        raise TypeError("live heading options require both id and text")
-    return {"type": "heading", "text": str(text), **growth}
-
-
-def _ui_paragraph(
-    text: str,
-    live_text: str | None = None,
-    *,
-    is_growing: bool | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Form Markdown prose, or live ``paragraph(id, text)`` with inline Markdown."""
-    growth = {} if is_growing is None else {"is_growing": is_growing}
-    if live_text is not None:
-        return _live_node("paragraph", text, dict(spec, **growth, text=str(live_text)))
-    if spec:
-        raise TypeError("live paragraph options require both id and text")
-    return {"type": "paragraph", "text": str(text), **growth}
-
-
 def _live_node(
     type_name: str, node_id: object, spec: Mapping[str, object]
 ) -> dict[str, Any]:
@@ -479,421 +246,13 @@ def _live_node(
     return node
 
 
-def _ui_collapsible(
-    node_id: object,
-    label: object,
-    *children: Mapping[str, object],
-    default_expanded: bool = False,
-    description: str | None = None,
-    icon: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """A part of the view that a person opens and closes with its label.
-
-    Local choices stay through updates. Receipts start closed.
-    """
-    return _container(
-        "collapsible",
-        children,
-        id=node_id,
-        label=str(label),
-        default_expanded=default_expanded,
-        description=description,
-        icon=_command_icon(icon),
-        is_growing=is_growing,
-    )
-
-
-def _ui_dialog(
-    node_id: object,
-    title: object,
-    *children: Mapping[str, object],
-    is_open: bool = False,
-    description: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """A dialog with ``title`` that shows its children over the view while open.
-
-    Open or close it with ``view[node_id].set(is_open=...)``. When the person
-    closes it, the host sets ``is_open`` to false and sends an ``activate`` event
-    for ``node_id``. A submit button in it collects the inputs of the dialog.
-    """
-    return _container(
-        "dialog",
-        children,
-        id=node_id,
-        label=str(title),
-        description=description,
-        is_open=is_open,
-        is_growing=is_growing,
-    )
-
-
-def _ui_menu(
-    node_id: object,
-    label: object,
-    *items: Mapping[str, object],
-    icon: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    """Open a list of buttons, submenus and dividers.
-
-    A button sends its own ``activate`` event. ``is_selected`` marks a current
-    choice. With an icon, the label is only the accessible name.
-    """
-    return _container(
-        "menu",
-        items,
-        id=node_id,
-        label=str(label),
-        icon=_command_icon(icon),
-        is_growing=is_growing,
-    )
-
-
-def _ui_divider(node_id: object, *, is_growing: bool | None = None) -> dict[str, Any]:
-    """A horizontal rule. In a menu, it separates commands."""
-    return _live_node("divider", node_id, {"is_growing": is_growing})
-
-
-def _ui_code(
-    node_id: object,
-    text: object,
-    *,
-    language: str | None = None,
-    start_line: int | None = None,
-    marks: Sequence[int] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Literal code. Whitespace is kept, and content is never executed.
-
-    ``start_line`` numbers each line from that line number. ``marks`` holds the line
-    numbers to mark, such as the line where a check failed.
-    """
-    return _live_node(
-        "code",
-        node_id,
-        dict(
-            spec,
-            text=str(text),
-            language=language,
-            start_line=start_line,
-            marks=None if marks is None else list(marks),
-        ),
-    )
-
-
-def _ui_spinner(
-    node_id: object,
-    text: object = "Working",
-    *,
-    variant: str = "braille",
-    is_active: bool = True,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """A braille, dots, line or pulse indicator. Receipts never animate."""
-    return _live_node(
-        "spinner",
-        node_id,
-        dict(spec, text=str(text), variant=variant, is_active=is_active),
-    )
-
-
-def _ui_button(
-    node_id: object,
-    label: object,
-    *,
-    is_disabled: bool = False,
-    variant: str | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """An operator action. Accepted presses increment ``clicks`` in ``view.state()``.
-
-    ``variant`` is ``"primary"``, ``"secondary"`` (the default) or ``"destructive"``.
-    Give one primary action per form. No callback or code crosses the wire.
-    Disabled buttons and completed receipts cannot be activated.
-    ``reveals="key"`` names another app of the same owner: a press also shows it.
-    """
-    from blockether.vis import _contracts
-
-    _command_icon(spec.get("icon"))
-    complaint = _contracts.button_variant_error(variant)
-    if complaint:
-        raise ValueError(f"button {node_id}: {complaint}")
-    return _live_node(
-        "button",
-        node_id,
-        dict(spec, label=str(label), is_disabled=is_disabled, variant=variant),
-    )
-
-
-def _ui_status(
-    node_id: object, text: str | None = None, **spec: JSONInput
-) -> dict[str, Any]:
-    """Return a status node: one line that tells what happens now.
-
-    Options: `text`, `tone`, `detail` and `label`.
-    """
-    return _live_node("status", node_id, dict(spec, text=text))
-
-
-def _ui_progress(node_id: object, **spec: JSONInput) -> dict[str, Any]:
-    """Return a progress bar node. Give `value` from 0 to 1, or `done` and `total`.
-
-    Without them, the bar is indeterminate.
-    """
-    return _live_node("progress", node_id, spec)
-
-
-def _ui_stat(
-    node_id: object,
-    stats: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return a node that shows counters. Give each counter an `id`, a `label` and a `value_text`."""
-    return _live_node("stat", node_id, dict(spec, stats=stats))
-
-
-def _ui_tally(
-    node_id: object,
-    segments: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return counts as one bar of coloured shares, with each count under it.
-
-    Give each segment a `label`, a `count` and a `tone`, for example
-    ``{"label": "passed", "count": 41, "tone": "ok"}``. Options: `total`, the count of
-    all items, while the work runs, and `label`.
-    """
-    return _live_node("tally", node_id, dict(spec, segments=segments))
-
-
-def _ui_compare(
-    node_id: object,
-    rows: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return labelled values one under the other, such as expected and actual values.
-
-    Give each row a `label` and a `text`, and optionally a `tone` and a `language`.
-    """
-    return _live_node("compare", node_id, dict(spec, rows=rows))
-
-
-def _ui_steps(
-    node_id: object,
-    steps: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return a node that shows steps and their status. Give each step an `id` and a `label`.
-
-    The default tone is "idle".
-    """
-    return _live_node("steps", node_id, dict(spec, steps=steps))
-
-
-def _ui_timeline(
-    node_id: object,
-    lanes: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Parallel work as bars on one shared time scale, like a Gantt chart.
-
-    Each lane is ``{'id': ..., 'label': ..., 'tone': ..., 'start': ms}`` with an
-    optional ``detail`` and ``end``. Times are integer epoch milliseconds. A lane
-    without ``end`` still runs, and surfaces draw it up to now. Lane ids are unique,
-    and no lane ends before it starts.
-    """
-    from blockether.vis import _contracts
-
-    if lanes is not None:
-        try:
-            lanes = _contracts.checked_lanes(lanes)
-        except ValueError as error:
-            raise ValueError(f"timeline {node_id}: {error}") from None
-    return _live_node("timeline", node_id, dict(spec, lanes=lanes))
-
-
-def _ui_badge(
-    node_id: object,
-    badges: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """A row of short labels, each ``{'id': ..., 'label': ...}`` with an optional ``tone``.
-
-    Use it for the state or the kind of a thing: ``Stable``, ``Beta``, ``3 open``.
-    """
-    return _live_node("badge", node_id, dict(spec, badges=badges))
-
-
-def _ui_listing(
-    node_id: object,
-    items: Sequence[Mapping[str, JSONValue]] | None = None,
-    *,
-    is_ordered: bool = False,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """A list of items, each ``{'id': ..., 'text': ...}`` with an optional ``detail`` and ``tone``.
-
-    ``is_ordered=True`` numbers the items. It is ``list`` on the wire; the builder is
-    ``listing`` so it never shadows the builtin.
-    """
-    return _live_node(
-        "list", node_id, dict(spec, items=items, is_ordered=bool(is_ordered))
-    )
-
-
-def _ui_chart(
-    node_id: object,
-    series: Sequence[Mapping[str, JSONValue]] | None = None,
-    *,
-    kind: str | None = None,
-    categories: Iterable[str] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Numbers as bars or lines. ``kind`` is ``"bar"`` (the default) or ``"line"``.
-
-    Each series is ``{'id': ..., 'label': ..., 'values': [numbers]}`` with an optional
-    ``tone``. ``categories`` names the values of every series in order, such as the
-    days of a week. A terminal draws the same numbers with block characters.
-    """
-    return _live_node(
-        "chart",
-        node_id,
-        dict(
-            spec,
-            series=series,
-            kind=kind,
-            categories=None if categories is None else list(categories),
-        ),
-    )
-
-
-def _ui_output(node_id: object, **spec: JSONInput) -> dict[str, Any]:
-    """Durable output with an independent disclosure, collapsed by default.
-
-    ``default_expanded=True`` opens an active log initially. Updates preserve the local
-    choice, and completion starts a collapsed receipt. Hiding never clears lines.
-    ``window_lines`` bounds only the hot window, not the durable record.
-
-    ``write(..., tone="warn")`` styles complete lines with a ``LogTone``, and omitted
-    tones remain plain. Seeded ``line_tones`` align one-for-one with ``lines``. Redact
-    before writing. ANSI controls are visible text, never executed.
-    """
-    return _live_node("log", node_id, spec)
-
-
-def _ui_table(
-    node_id: object,
-    columns: Sequence[dict[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return a table node. Rows have ids, and cells follow the column order.
-
-    `order` sets the row order: "insertion" (the default), "newest-first" or `{'by':
-    column_id, 'dir': 'desc'}`. `is_selectable=True` lets the person select rows,
-    and `selected_ids` is shared state. `groups` declares the groups that rows go
-    under; see `vis.ui.table.group`.
-    """
-    for index, column in enumerate(columns or []):
-        if not isinstance(column, dict):
-            fix = (
-                f"vis.ui.table.column({column.lower()!r}, {column!r})"
-                if isinstance(column, str)
-                else 'vis.ui.table.column("id", "Label")'
-            )
-            raise TypeError(
-                f"vis.ui.table({node_id!r}): columns[{index}] is {column!r}; use {fix}"
-            )
-    return _live_node("table", node_id, dict(spec, columns=columns))
-
-
-def _ui_table_column(
-    column_id: object, label: str | None = None, **spec: JSONInput
-) -> dict[str, Any]:
-    """Return a table column. Give a nonblank `label` to use it in a table. Alignment is optional."""
-    return _live_item(column_id, dict(spec, label=label))
-
-
-def _ui_table_row(
-    row_id: object, cells: Iterable[object], **spec: JSONInput
-) -> dict[str, Any]:
-    """Return one row of a table: the id that later updates use, and its cells."""
-    return _live_item(row_id, dict(spec, cells=[_cell(c) for c in cells]))
-
-
-def _ui_table_group(
-    group_id: object, label: str | None = None, **spec: JSONInput
-) -> dict[str, Any]:
-    """Return a table group. Set the `parent` of a row to the group id to put the row in it.
-
-    `label` shows instead of the id, and `tone`, `order` and `is_open` are optional.
-    Rows stay in the group when its label changes, because they use the group id.
-    """
-    return _live_item(group_id, dict(spec, label=label))
-
-
-def _ui_link(
-    node_id: object,
-    links: Sequence[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """Return a link node. Each link has an `id`, a `label` and a `target`.
-
-    Use `target_kind` to mark a path or an attachment.
-    """
-    return _live_node("link", node_id, dict(spec, links=links))
-
-
-def _ui_diff(
-    node_id: object,
-    patch: object,
-    *,
-    old_revision: str | None = None,
-    new_revision: str | None = None,
-    children: Iterable[Mapping[str, object]] | None = None,
-    previews: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """A unified diff that people review line by line in an app.
-
-    People comment on a line and send their comments. The owner answers in the same
-    thread. `old_revision` and `new_revision` name the compared versions.
-    `children` is the toolbar of the diff. Give it buttons for actions, menus
-    for commands and toggles for choices.
-    `previews` holds a `vis.ui.diff.preview(...)` for each changed picture, sound or
-    video. A surface shows each one under the header of its file.
-    """
-    return _live_node(
-        "diff",
-        node_id,
-        dict(
-            spec,
-            patch=str(patch),
-            old_revision=old_revision,
-            new_revision=new_revision,
-            children=None if children is None else list(children),
-            previews=None if previews is None else list(previews),
-        ),
-    )
-
-
-def _ui_diff_preview(path: object, node: Mapping[str, JSONValue]) -> dict[str, Any]:
-    """The picture, sound or video of the changed file `path` of a diff.
-
-    `node` is a `vis.ui.image(...)` or a `vis.ui.media(...)`. With `before`, it
-    also holds the old version.
-    """
-    return {"path": str(path), "node": node}
-
-
 _MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 
 
+@_document_template
 def _ui_picture_type(
     data: bytes | bytearray | memoryview | Sequence[int],
 ) -> str | None:
-    """The media type of picture bytes from the magic bytes of the contract, or None."""
     from blockether.vis import _contracts
 
     return _contracts.picture_type(bytes(data[:64]))
@@ -935,16 +294,10 @@ def _picture_media_type(
     return found
 
 
+@_document_template
 def _ui_picture(
     data_or_path: _MediaInput, *, media_type: str | None = None
 ) -> dict[str, Any]:
-    """One picture for `vis.ui.image(..., before=...)`, from bytes or a file path.
-
-    The media type comes from the magic bytes; a given `media_type` must match
-    them. Width and height come from the header. Vis refuses a picture that is
-    too large, has too many pixels, has bytes of another type or a header without
-    a size, and so does this builder, with ValueError.
-    """
     from blockether.vis import _contracts
 
     rule = _contracts.definition("view", "picture")["properties"]
@@ -955,6 +308,7 @@ def _ui_picture(
     )
 
 
+@_document_template
 def _ui_image(
     node_id: object,
     data_or_path: _MediaInput,
@@ -965,13 +319,6 @@ def _ui_image(
     media_type: str | None = None,
     is_growing: bool | None = None,
 ) -> dict[str, Any]:
-    """A picture in an app, from bytes or a file path.
-
-    `alt` says what it shows, for a person who cannot see it. With `before` (bytes,
-    a path or a `vis.ui.picture(...)`), the surface compares the old picture with
-    the new one. The media type comes from the magic bytes, and width and height
-    from the header. A picture larger than the contract allows raises ValueError.
-    """
     from blockether.vis import _contracts
 
     alt_rule = next(
@@ -1061,6 +408,7 @@ def _media_source(
     }
 
 
+@_document_template
 def _ui_media(
     node_id: object,
     source: _MediaInput,
@@ -1072,14 +420,6 @@ def _ui_media(
     media_type: str | None = None,
     is_growing: bool | None = None,
 ) -> dict[str, Any]:
-    """A sound or a video in an app, from bytes, a file path or a web address.
-
-    `alt` says what it holds, for a person who cannot play it. The media type of
-    bytes comes from their magic bytes. `kind` is "audio" or "video"; bytes that
-    more than one kind can hold, such as MP4, and a web address need it. With
-    `before` (bytes, a path or a web address), the surface also plays the old
-    version. Media larger than the contract allows raises ValueError.
-    """
     from blockether.vis import _contracts
 
     alt_rule = next(
@@ -1102,16 +442,7 @@ def _ui_media(
     )
 
 
-def _ui_thread(
-    node_id: object,
-    *,
-    messages: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """One conversation in an app: people write and send, the owner replies."""
-    return _live_node("thread", node_id, dict(spec, messages=list(messages or [])))
-
-
+@_document_template
 def _ui_scene(
     node_id: object,
     width: float,
@@ -1121,15 +452,6 @@ def _ui_scene(
     meshes: Iterable[Mapping[str, JSONValue]] | None = None,
     **spec: JSONInput,
 ) -> dict[str, Any]:
-    """A 3D world in an app. Send shapes, places and colours, never code.
-
-    Axes: x right, y up, z toward the viewer. The camera fits the rectangle from
-    (0, 0) to (width, height) at z=0. `fov` is the vertical field of view in
-    degrees; 0 draws orthographic. Surfaces ease objects between ticks of
-    `tick_ms`. With `is_wrapping`, an object that crosses an edge eases across
-    it. Build items with `ui.scene.object` and `ui.scene.mesh`. Options:
-    `background`, `fov`, `is_wrapping`, `tick_ms`, `label`.
-    """
     return _live_node(
         "scene",
         node_id,
@@ -1141,23 +463,6 @@ def _ui_scene(
             meshes=list(meshes or []),
         ),
     )
-
-
-class CanvasValue(dict[str, JSONInput]):
-    """A builder value with a record of the wire data that passed its check."""
-
-    def __init__(self, kind: str, value: Mapping[str, JSONInput]) -> None:
-        super().__init__(value)
-        self._kind = kind
-        self._checked = json.dumps(value)
-
-    @staticmethod
-    def checked(value: object, kind: str) -> bool:
-        return (
-            type(value) is CanvasValue
-            and value._kind == kind
-            and json.dumps(value) == value._checked
-        )
 
 
 _CanvasItem = TypeVar("_CanvasItem")
@@ -1173,48 +478,7 @@ def _canvas_list(value: Iterable[_CanvasItem], argument: str) -> list[_CanvasIte
     raise TypeError(f"{argument} must be a collection")
 
 
-def _ui_canvas(
-    node_id: object,
-    cards: Iterable[Mapping[str, JSONValue]] | None = None,
-    *,
-    threads: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    """A board of items with arrows that a person can pan and zoom.
-
-    Build items with `ui.canvas.card` or a builder for another item kind.
-    An item usually goes one step after the last item that it comes from.
-    `flow` sets the direction of the steps. With `auto`, a wide window puts
-    the steps from left to right. A narrow window puts them from top to bottom.
-    `pattern` sets the background. `zoom` sets the scale. At 1 the items are
-    full size. At 0 the board fits the focus. `focus` names the item in the center.
-    Other options are `is_locked`, `is_selectable`, `selected_ids`, and `label`.
-    Pass opening threads with `threads`. Each has an ID, `item_id`, and messages.
-    """
-    from blockether.vis import _contracts
-
-    node = _live_node(
-        "canvas",
-        node_id,
-        dict(
-            spec,
-            cards=[] if cards is None else _canvas_list(cards, "cards"),
-            threads=None if threads is None else _canvas_list(threads, "threads"),
-        ),
-    )
-    # Keep the IDs for the checks that use more than one item.
-    cards_for_check = [
-        {"id": card["id"], "title": card["title"]}
-        if CanvasValue.checked(card, "card")
-        else card
-        for card in node["cards"]
-    ]
-    declaration = dict(node, cards=cards_for_check)
-    if complaint := _contracts.live_node_fault(_contracts.deepcopy_json(declaration)):
-        raise ValueError(complaint)
-    return node
-
-
+@_document_template
 def _ui_canvas_card(
     card_id: object,
     title: object,
@@ -1222,16 +486,6 @@ def _ui_canvas_card(
     after: _CanvasAfter = None,
     **spec: Unpack[CanvasCardFields],
 ) -> CanvasValue:
-    """Build an item with a title and optional text, style, and arrows.
-
-    Pass an item ID or a `ui.canvas.edge` value to `after`, or pass a list of
-    them. Each arrow ends at this item. `column` sets the step and `row` sets
-    the place in that step. `parent` names the frame that holds this item.
-    `kind` sets the item kind. The default is `card`.
-    Use `color`, `fill`, `border`, `size`, and `icon` to set the style.
-    Build `picture` with `ui.canvas.picture`. For `media`, pass a dictionary
-    with `kind`, `url`, and `alt`.
-    """
     if after is not None:
         if spec.get("edges") is not None:
             raise ValueError("use after or edges, not both")
@@ -1273,34 +527,7 @@ def _ui_canvas_card(
     return CanvasValue("card", item)
 
 
-def _ui_canvas_shape(
-    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
-) -> CanvasValue:
-    """Build a shape. `shape` sets the outline. The default is `rectangle`."""
-    return _ui_canvas_card(item_id, title, kind="shape", **spec)
-
-
-def _ui_canvas_note(
-    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
-) -> CanvasValue:
-    """Build a note. Set its content with `text`."""
-    return _ui_canvas_card(item_id, title, kind="note", **spec)
-
-
-def _ui_canvas_frame(
-    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
-) -> CanvasValue:
-    """Build a frame. Its items use this ID as their `parent`."""
-    return _ui_canvas_card(item_id, title, kind="frame", **spec)
-
-
-def _ui_canvas_text(
-    item_id: object, title: object, **spec: Unpack[CanvasItemOptions]
-) -> CanvasValue:
-    """Build a text label. Add a second line with `text`."""
-    return _ui_canvas_card(item_id, title, kind="text", **spec)
-
-
+@_document_template
 def _ui_canvas_picture(
     data_or_path: _MediaInput,
     *,
@@ -1308,12 +535,6 @@ def _ui_canvas_picture(
     media_type: str | None = None,
     fit: str | None = None,
 ) -> CanvasValue:
-    """Build an item picture from bytes or a file path.
-
-    `alt` says what the picture shows. The media type and size come from the
-    picture. A given `media_type` must match. `fit="contain"` keeps the whole
-    picture visible. The default, `cover`, fills the area and can cut the edges.
-    """
     from blockether.vis import _contracts
 
     picture = dict(_ui_picture(data_or_path, media_type=media_type), alt=alt)
@@ -1324,48 +545,7 @@ def _ui_canvas_picture(
     )
 
 
-def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> CanvasValue:
-    """Build an arrow from `source_id` to the item that holds it.
-
-    Pass the arrow to the item's `after`. Set its appearance with `label`,
-    `tone`, `color`, `route`, `line`, `start_mark`, and `end_mark`. Set
-    `is_active=True` to animate it. `animation` sets the type of movement.
-    """
-    from blockether.vis import _contracts
-
-    if "from" in spec:
-        raise ValueError("use source_id, not 'from', to set the arrow source")
-    edge: dict[str, JSONInput] = {"from": str(source_id)}
-    edge.update({k: v for k, v in spec.items() if v is not None})
-    return CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
-
-
-def _ui_scene_object(
-    object_id: object, mesh: object, **spec: JSONInput
-) -> dict[str, Any]:
-    """One object of a scene: a builtin or custom mesh, placed and coloured.
-
-    Keys: x, y, z, rx, ry, rz (degrees, applied X then Y then Z), scale, color
-    (`#rrggbb`) and is_emissive (lit by itself, not by the light). Builtin meshes:
-    box, tetrahedron, octahedron, icosahedron, sphere and cone (apex at +y).
-    """
-    return _live_item(object_id, dict(spec, mesh=str(mesh)))
-
-
-def _ui_scene_mesh(
-    mesh_id: object, vertices: Iterable[Sequence[float]], faces: Iterable[Sequence[int]]
-) -> dict[str, Any]:
-    """A custom scene mesh: vertices `[x, y, z]` and triangles `[a, b, c]`.
-
-    List the vertices of each face counterclockwise, seen from outside.
-    """
-    return {
-        "id": str(mesh_id),
-        "vertices": [[float(x), float(y), float(z)] for x, y, z in vertices],
-        "faces": [[int(a), int(b), int(c)] for a, b, c in faces],
-    }
-
-
+@_document_template
 def _ui_app(
     title: object,
     *nodes: Mapping[str, object],
@@ -1380,29 +560,6 @@ def _ui_app(
     is_persistent: bool | None = None,
     **options: JSONValue,
 ) -> dict[str, Any]:
-    """An app declaration for `View.open`: a live view that stays in the session.
-
-    An app accepts the same nodes as a form, plus `diff` and `thread`.
-    `key` makes the app adoptable: its owner can open the same key again later.
-    `shortcuts` is a list of `vis.ui.app.shortcut(...)` values, at most 32.
-    `header` is a list of at most 8 nodes with ids that the app header shows, in
-    order, next to the back and close controls: buttons, menus, toggles,
-    statuses, badges, plaintext inputs and selects. The header shows compact
-    controls; give an input a placeholder. A patch changes them by id.
-    `icon` selects an app icon, such as `review`, `chart`, `music` or `terminal`.
-    `surfaces` sets where the app shows by default, for example
-    `{"inline": False, "session": "chat"}`. `inline` shows it in the chat turn
-    that opened it. `session` is `sidebar`, `chat` or `off` for the session apps
-    button. The person's settings can change both; an app with a `key` gets its
-    own settings. `settings_name` names these settings. Give one name to the apps
-    that have different keys and are one app for the person: they then share one
-    pair of settings. The default is the `key`.
-    `scope="global"` makes an app of no session, which people open from its
-    icon in the Companion header or from `C-x b o` in the TUI. An SDK program opens one with `View.attach(...)`,
-    and an extension opens one from the `open` function of its `vis.GlobalApp`.
-    It needs a `key`. `is_persistent=False` lets a
-    global app end at a gateway restart; by default it comes back.
-    """
     request: dict[str, Any] = {str(k): v for k, v in options.items()}
     request.update(placement="attachment", title=str(title), nodes=list(nodes))
     if header is not None:
@@ -1498,44 +655,6 @@ def _shortcut_rules() -> _ShortcutRules:
         "names": tuple(next(b["enum"] for b in key if "enum" in b)),
         "properties": _contracts.definition("view", "shortcut")["properties"],
     }
-
-
-def _ui_shortcut(
-    key: object, action: object = None, *, node_id: object = None, label: object = None
-) -> dict[str, Any]:
-    """One app shortcut: `key` sends `action` to the owner, or presses `node_id`.
-
-    `key` is one printable ASCII character from `!` to `~` (case-sensitive) or
-    one named key, such as `Enter` or `ArrowUp`. Give exactly one of `action`
-    (the id of a `shortcut` event) and `node_id` (a button or selectable card).
-    `label` is the short legend text.
-    """
-    rules = _shortcut_rules()
-    if not isinstance(key, str) or not (
-        re.fullmatch(rules["pattern"], key) or key in rules["names"]
-    ):
-        raise ValueError(
-            "vis.ui.app.shortcut key must be one printable ASCII character from ! to ~ "
-            f"or one of {', '.join(rules['names'])}, got {key!r}"
-        )
-    if (action is None) == (node_id is None):
-        raise ValueError(
-            "vis.ui.app.shortcut requires exactly one of action and node_id"
-        )
-    shortcut = {"key": key}
-    for name, value in (("action", action), ("node_id", node_id), ("label", label)):
-        if value is None:
-            continue
-        limit = rules["properties"][name].get("maxLength")
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or (limit is not None and len(value) > limit)
-        ):
-            bound = f" of at most {limit} characters" if limit else ""
-            raise ValueError(f"vis.ui.app.shortcut {name} must be nonblank text{bound}")
-        shortcut[name] = value
-    return shortcut
 
 
 def _log_op(message: str, level: str, detail: str | None) -> dict[str, str]:
@@ -1645,85 +764,122 @@ def _ui_fit(items: Sequence[Any], node_type: str, field: str) -> tuple[list[Any]
     return kept[:limit], max(0, len(kept) - limit)
 
 
-def _ui_board(
-    node_id: object,
-    columns: Iterable[Mapping[str, JSONValue]],
-    issues: Iterable[Mapping[str, JSONValue]] | None = None,
-    *,
-    people: Iterable[Mapping[str, JSONValue]] | None = None,
-    epics: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
+def _checked_shortcut(
+    key: object, action: object = None, *, node_id: object = None, label: object = None
 ) -> dict[str, Any]:
-    """A board: columns of issues that people move, open and change.
+    rules = _shortcut_rules()
+    if not isinstance(key, str) or not (
+        re.fullmatch(rules["pattern"], key) or key in rules["names"]
+    ):
+        raise ValueError(
+            "vis.ui.app.shortcut key must be one printable ASCII character from ! to ~ "
+            f"or one of {', '.join(rules['names'])}, got {key!r}"
+        )
+    if (action is None) == (node_id is None):
+        raise ValueError(
+            "vis.ui.app.shortcut requires exactly one of action and node_id"
+        )
+    shortcut = {"key": key}
+    for name, value in (("action", action), ("node_id", node_id), ("label", label)):
+        if value is None:
+            continue
+        limit = rules["properties"][name].get("maxLength")
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or (limit is not None and len(value) > limit)
+        ):
+            bound = f" of at most {limit} characters" if limit else ""
+            raise ValueError(f"vis.ui.app.shortcut {name} must be nonblank text{bound}")
+        shortcut[name] = value
+    return shortcut
 
-    Build `columns` with `vis.ui.board.column`, `issues` with
-    `vis.ui.board.issue`, `people` with `vis.ui.board.person` and `epics` with
-    `vis.ui.board.epic`. `is_editable=True` lets people move, make, change and
-    delete issues. `is_selectable=True` lets a person select one issue.
-    `group_by` ("assignee", "epic" or "priority") puts the issues in rows. The
-    board shows the issues that it gets: filter them in the app.
-    """
+
+def _checked_edge(source_id: object, spec: Mapping[str, JSONInput]) -> CanvasValue:
     from blockether.vis import _contracts
 
-    node = _live_node(
-        "board",
-        node_id,
-        dict(
-            spec,
-            columns=list(columns),
-            issues=list(issues or []),
-            people=None if people is None else list(people),
-            epics=None if epics is None else list(epics),
-        ),
-    )
+    if "from" in spec:
+        raise ValueError("use source_id, not 'from', to set the arrow source")
+    edge: dict[str, JSONInput] = {"from": str(source_id)}
+    edge.update({k: v for k, v in spec.items() if v is not None})
+    return CanvasValue("edge", _contracts.validate("view", "canvas_edge", edge))
+
+
+def _check_flex_direction(
+    direction: str, is_wrapping: bool | None, justify: str | None
+) -> None:
+    if direction == "column" and (is_wrapping is not None or justify is not None):
+        raise ValueError("Only a row takes is_wrapping or justify.")
+
+
+def _check_button_variant(node_id: object, variant: str | None) -> None:
+    from blockether.vis import _contracts
+
+    complaint = _contracts.button_variant_error(variant)
+    if complaint:
+        raise ValueError(f"button {node_id}: {complaint}")
+
+
+def _checked_toggle_options(
+    options: Iterable[str | Mapping[str, JSONValue]],
+) -> list[Mapping[str, JSONValue]]:
+    choices = [_toggle_option(one) if isinstance(one, str) else one for one in options]
+    for one in choices:
+        if isinstance(one, dict):
+            _command_icon(one.get("icon"))
+    return choices
+
+
+def _checked_timeline_lanes(
+    node_id: object, lanes: Sequence[Mapping[str, JSONValue]] | None
+) -> Sequence[Mapping[str, JSONValue]] | None:
+    from blockether.vis import _contracts
+
+    if lanes is None:
+        return None
+    try:
+        return _contracts.checked_lanes(lanes)
+    except ValueError as error:
+        raise ValueError(f"timeline {node_id}: {error}") from None
+
+
+def _check_table_columns(
+    node_id: object, columns: Sequence[dict[str, JSONValue]] | None
+) -> None:
+    for index, column in enumerate(columns or []):
+        if not isinstance(column, dict):
+            fix = (
+                f"vis.ui.table.column({column.lower()!r}, {column!r})"
+                if isinstance(column, str)
+                else 'vis.ui.table.column("id", "Label")'
+            )
+            raise TypeError(
+                f"vis.ui.table({node_id!r}): columns[{index}] is {column!r}; use {fix}"
+            )
+
+
+def _check_live_node(node: dict[str, Any]) -> dict[str, Any]:
+    from blockether.vis import _contracts
+
     if complaint := _contracts.live_node_fault(_contracts.deepcopy_json(node)):
         raise ValueError(complaint)
     return node
 
 
-def _ui_board_column(
-    column_id: object,
-    title: object,
-    *,
-    tone: str | None = None,
-    limit: int | None = None,
-    is_done: bool | None = None,
-) -> dict[str, Any]:
-    """One column of a board. `limit` marks a column that holds too many issues.
-    `is_done=True` marks the issues in it as done."""
-    return _live_item(
-        column_id,
-        {"title": str(title), "tone": tone, "limit": limit, "is_done": is_done},
-    )
+def _check_canvas_node(node: dict[str, Any]) -> dict[str, Any]:
+    from blockether.vis import _contracts
 
-
-def _ui_board_person(
-    person_id: object, name: object, *, color: str | None = None
-) -> dict[str, Any]:
-    """One person that an issue can name as its `assignee`. `color` is #rrggbb."""
-    return _live_item(person_id, {"name": str(name), "color": color})
-
-
-def _ui_board_epic(
-    epic_id: object, title: object, *, color: str | None = None
-) -> dict[str, Any]:
-    """One epic that an issue can name as its `epic`. `color` is #rrggbb."""
-    return _live_item(epic_id, {"title": str(title), "color": color})
-
-
-def _ui_board_issue(
-    issue_id: object, title: object, column: object, **spec: Unpack[BoardIssueFields]
-) -> dict[str, Any]:
-    """One issue in `column`.
-
-    Optional fields: `key` (for example VIS-12), `rank`, `kind` (task, story, bug,
-    epic or subtask), `priority` (highest to lowest), `assignee`, `epic`,
-    `points`, `labels`, `text` (Markdown), `due` (YYYY-MM-DD), `is_flagged`,
-    `subtasks_done`, `subtasks_total` and `updated_at`.
-    """
-    if (labels := spec.get("labels")) is not None:
-        spec["labels"] = [str(one) for one in labels]
-    return _live_item(issue_id, dict(spec, title=str(title), column=str(column)))
+    # Keep the IDs for the checks that use more than one item.
+    cards_for_check = [
+        {"id": card["id"], "title": card["title"]}
+        if CanvasValue.checked(card, "card")
+        else card
+        for card in node["cards"]
+    ]
+    declaration = dict(node, cards=cards_for_check)
+    if complaint := _contracts.live_node_fault(_contracts.deepcopy_json(declaration)):
+        raise ValueError(complaint)
+    return node
 
 
 class _AppUI:

@@ -78,6 +78,18 @@
   (str "(println (try (let [text (slurp " (pr-str (.getPath ^java.io.File file))
        ")] (if (empty? text) :denied text)) (catch Exception _ :denied))) "))
 
+(defn- check-denied-show!
+  [env ^java.io.File file]
+  (let [source (str "(let [path " (pr-str (.getCanonicalPath file))
+                    " attempt (fn [f] (try {:value (f)} (catch Exception e {:error (ex-message e)}))) "
+                    " previous (attempt #(java.nio.file.Files/readAllBytes (.toPath (clojure.java.io/file path)))) "
+                    " current (attempt #(vis/show path))] "
+                    "(println (if-let [error (:error previous)] (= error (:error current)) "
+                    "(and (zero? (alength (:value previous))) (clojure.string/ends-with? (str (:value current)) \"0 lines of 0\")))))")
+        result (guest/run-block! env source nil)]
+    (expect (nil? (:error result)) (pr-str result))
+    (expect (= "true\n" (:stdout result)))))
+
 (defn- run-turn!
   [env forms requests]
   (with-redefs [svar/ask-code! (fn [_ opts]
@@ -180,6 +192,7 @@
                 (expect (str/includes? transcript "VIS"))
                 (expect (str/includes? transcript "open test text"))
                 (expect (str/includes? transcript ":denied"))
+                (check-denied-show! env denied)
                 (expect (not (str/includes? transcript "blocked test text")))
                 (expect (str/includes? transcript "bash-ok"))
                 (expect (str/includes? transcript "handle-ok"))
@@ -225,7 +238,7 @@
   [dir bytes]
   (.mkdirs ^java.io.File dir)
   (Files/write (.toPath (io/file dir "babashka.tar.gz")) ^bytes bytes
-               (make-array java.nio.file.OpenOption 0))
+               ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
   (let [digest (util/sha256-hex bytes)]
     (spit (io/file dir "catalog") (str "babashka " digest "\n"))
     digest))
@@ -406,9 +419,9 @@
           (let [first-dir (io/file dir "first")
                 next-dir (io/file dir "next")
                 bytes (Files/readAllBytes (.toPath archive))
-                first-digest (catalog! first-dir
-                               (let [legacy (io/file "target" "vis-runtime-babashka-legacy.tar.gz")]
-                                 (if (.isFile legacy) (Files/readAllBytes (.toPath legacy)) bytes)))
+                legacy (io/file "target" "vis-runtime-babashka-legacy.tar.gz")
+                legacy? (.isFile legacy)
+                first-digest (catalog! first-dir (if legacy? (Files/readAllBytes (.toPath legacy)) bytes))
                 ;; Ensure a different digest even without a separate legacy archive.
                 _ (aset-byte bytes 4 (unchecked-byte (bit-xor (aget bytes 4) 1)))
                 next-digest (catalog! next-dir bytes)
@@ -429,7 +442,10 @@
                 (expect (= next-digest (get-in current [:runtime/artifact :digest])))
                 (expect (not (identical? (runtime/adapter reopened) (runtime/adapter current))))
                 (expect (= "42\n" (:stdout (guest/run-block! reopened "(println answer)" nil))))
-                (expect (= ":fresh\n" (:stdout (guest/run-block! current "(println :fresh)" nil))))))
+                (when legacy?
+                  (expect (nil? (get @(:features (runtime/context reopened)) "sdk"))))
+                (expect (= ":fresh\n" (:stdout (guest/run-block! current "(println :fresh)" nil))))
+                (expect (= 2 (get @(:features (runtime/context current)) "sdk")))))
             (binding [activation/*boot-view* (atom nil)
                       runtime/*adapters* (atom {"python" python/adapter})]
               (activate! nil)
@@ -541,6 +557,8 @@
             (expect (nil? (:error result)) (pr-str result))
             (expect (= 2 (count (re-seq #"````vis-table" stdout))) stdout)
             (expect (str/includes? stdout "502 rows × 2 cols") stdout)
+            (expect (str/includes? stdout "\ntext/tab-separated-values\n") stdout)
+            (expect (str/includes? stdout "\ntext/csv\n") stdout)
             (expect (str/includes? stdout "first 500 rows Preview label") stdout)
             (expect (str/includes? stdout "Name,Count\n\"a,b\",1") stdout)
             (expect (not (str/includes? stdout "last,3")))

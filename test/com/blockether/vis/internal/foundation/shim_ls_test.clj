@@ -33,6 +33,26 @@
     (expect (nil? (:error r)))
     (:stdout r)))
 
+(defn- fixture-out
+  "Run a Python block with a fixed tree in place of each directory walk."
+  [ctx code entries]
+  (with-redefs [editing/list-directories (fn [_ {:strs [paths]}]
+                                           (mapv (fn [spec]
+                                                   {"path" (if (map? spec) (get spec "path") spec)
+                                                    "entries" entries})
+                                                 paths))]
+    (out ctx code)))
+
+(defn- sample-file [name size] {"name" name "type" "file" "size" size})
+
+(defn- sample-dir
+  [name files]
+  {"name" name "type" "dir" "children" (mapv #(sample-file % 1) files)})
+
+(def ^:private sample-tree
+  [(sample-dir "a" ["1.txt" "2.txt" "3.txt"]) (sample-dir "b" ["1.txt" "2.txt"])
+   (sample-file "c.txt" 1)])
+
 (defn- with-fs-gate!
   "Install `hook-fn` as the one `:fs/access` gate for `body`, then tear it down.
    The gate lives in the GLOBAL op-hook registry, so the sandbox helper asks the
@@ -147,27 +167,19 @@
                  "      'vis-host-python/' in ls('resources', pattern='vis-host-python'))")]
 
         (expect (= "VisToolError VisToolError True True True\n" (out ctx code)))))
-  (it
-    "sizes only a file of 64k or more, in at most four characters, and quotes spaced names"
-    (let
-      [ctx
-       (sandbox)
+  (it "sizes only a file of 64k or more, in at most four characters, and quotes spaced names"
+      (let [ctx
+            (sandbox)
 
-       code
-       (str
-         "import json\n"
-         "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-         "entries = [{\"name\": \"small.txt\", \"type\": \"file\", \"size\": 65535},\n"
-         "           {\"name\": \"big.json\", \"type\": \"file\", \"size\": 65536},\n"
-         "           {\"name\": \"huge.bin\", \"type\": \"file\", \"size\": 3 * 1024 ** 3},\n"
-         "           {\"name\": \"my notes.md\", \"type\": \"file\", \"size\": 3}]\n"
-         "g[\"__vis_list_directories__\"] = lambda _a: json.dumps([{\"path\": \"d\", \"entries\": entries}])\n"
-         "try:\n"
-         "    text = ls(\"d\")\n" "finally:\n"
-         "    g[\"__vis_list_directories__\"] = saved\n" "print(repr(text))")]
+            code
+            "print(repr(ls('d')))"
 
-      (expect (= "'d\\nsmall.txt  big.json 64k  huge.bin 3.0G  \"my notes.md\"'\n"
-                 (out ctx code)))))
+            entries
+            [(sample-file "small.txt" 65535) (sample-file "big.json" 65536)
+             (sample-file "huge.bin" (* 3 1024 1024 1024)) (sample-file "my notes.md" 3)]]
+
+        (expect (= "'d\\nsmall.txt  big.json 64k  huge.bin 3.0G  \"my notes.md\"'\n"
+                   (fixture-out ctx code entries)))))
   ;; Regression: `ls(Path("src/..."))` raised `TypeError: 'PosixPath' object is not iterable` —
   ;; one path-like argument was iterated as if it were a list of paths.
   (it
@@ -189,6 +201,18 @@
 
 (defdescribe
   ls-shim-worker-test
+  (it "keeps the legacy directory rows door available"
+      (let
+        [ctx
+         (sandbox)
+
+         code
+         (str
+           "import json\n" "d = 'resources/vis-host-python'\n"
+           "rows = json.loads(__vis_list_directories__(json.dumps({'paths': [d]})))\n"
+           "print(rows[0]['path'] == d, any(e['name'] == 'ls.py' for e in rows[0]['entries']))\n")]
+
+        (expect (= "True True\n" (out ctx code)))))
   ;; Regression: the deployed session worker must return listing rows, not a
   ;; transport envelope that the Python shim attempts to parse as JSON.
   (it "lists pathlib paths through the confined session worker"
@@ -253,13 +277,12 @@
             (sandbox)
 
             code
-            (str "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-                 "g[\"__vis_list_directories__\"] = lambda _a: \"[Ljava.lang.String;@1a\"\n"
-                 "try:\n"
+            (str "g = globals()\n" "saved = g[\"__vis_ls_page__\"]\n"
+                 "g[\"__vis_ls_page__\"] = lambda _a: \"[Ljava.lang.String;@1a\"\n" "try:\n"
                  "    ls(\".\")\n" "except Exception as e:\n"
                  "    m = str(e)\n"
                  "    print(type(e).__name__, \"listing bridge\" in m, \"Ljava\" in m)\n"
-                 "finally:\n" "    g[\"__vis_list_directories__\"] = saved\n"
+                 "finally:\n" "    g[\"__vis_ls_page__\"] = saved\n"
                  "d = \"resources/vis-host-python\"\n" "print(ls(d).startswith(d))")]
 
         (expect (= "RuntimeError True True\nTrue\n" (out ctx code)))))
@@ -542,6 +565,41 @@
 (defdescribe
   ls-shim-paging-test
   "`limit` caps a page level by level, and the page continues itself like grep."
+  (it "keeps Python suffix counts and tie order through the host door"
+      (let [ctx (sandbox)]
+        (doseq [[names expected]
+                [[["show" "😀." "x.😀"] "d  0d 3f  1-1 of 3\nshow  +2 more (1 ., 1 .😀)\n"]
+                 [["show" "." ".." ".env" "a." "a.tar.gz" "😀.z"]
+                  "d  0d 7f  1-1 of 7\nshow  +6 more (2 ., 2 other, 1 .gz, 1 .z)\n"]
+                 [["show" "a.\n" "a.tar.gz\n" "z.\npart" "\na" "😀.z"]
+                  "d  0d 6f  1-1 of 6\nshow  +5 more (1 .\n, 1 .\npart, 1 .gz\n, 1 .z, …)\n"]
+                 [["show" "a.😀" "a.\ue000" "a.É" "a.Z" "a.a" "a.𐀀"]
+                  "d  0d 7f  1-1 of 7\nshow  +6 more (1 .Z, 1 .a, 1 .É, 1 .\ue000, …)\n"]]]
+          (expect (=
+                    expected
+                    (fixture-out ctx "print(ls('d', limit=1))" (mapv #(sample-file % 1) names)))))))
+  (it
+    "uses the complete request in the page envelope to read the next page"
+    (let
+      [ctx
+       (sandbox)
+
+       code
+       (str
+         "import json\n" "saved = __vis_ls_page__\n"
+         "def bridge(payload):\n" "    query = json.loads(payload)\n"
+         "    if query['paths'] == 'd':\n"
+         "        cursor = {'tool': '__vis_ls_page__', 'args': [['e']], 'kwargs': {'offset': [7]}}\n"
+         "        page = {'text': 'first', 'next_offset': 1, 'next': cursor}\n" "    else:\n"
+         "        assert query == {'paths': ['e'], 'opts': {'offset': [7]}}\n"
+         "        page = {'text': 'second', 'next_offset': [None], 'next': None}\n"
+         "    return json.dumps({'__vis_page__': page})\n" "globals()['__vis_ls_page__'] = bridge\n"
+         "try:\n" "    first = ls('d')\n"
+         "    second = next(first)\n"
+         "    print(first, first.next_offset, second, second.next_offset, next(second, None))\n"
+         "finally:\n" "    globals()['__vis_ls_page__'] = saved\n")]
+
+      (expect (= "first 1 second [None] None\n" (out ctx code)))))
   (it
     "shows the page range in the header and walks every page exactly once"
     (let
@@ -550,57 +608,37 @@
 
        code
        (str
-         "import json, pickle\n"
-         "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-         "def f(name):\n" "    return {\"name\": name, \"type\": \"file\", \"size\": 1}\n"
-         "def tree():\n"
-         "    return [{\"name\": \"a\", \"type\": \"dir\", \"children\": [f(\"1.txt\"), f(\"2.txt\"), f(\"3.txt\")]},\n"
-         "            {\"name\": \"b\", \"type\": \"dir\", \"children\": [f(\"1.txt\"), f(\"2.txt\")]}, f(\"c.txt\")]\n"
-         "g[\"__vis_list_directories__\"] = lambda a: json.dumps(\n"
-         "    [{\"path\": p, \"entries\": tree()} for p in json.loads(a)[\"paths\"]])\n" "try:\n"
-         "    first = ls(\"d\", depth=2, limit=4)\n" "    second = next(first)\n"
-         "    walked = [page.next_offset for page in first.pages()]\n" "    print(repr(first))\n"
-         "    print(repr(second))\n"
-         "    print(first.next_offset, first.is_capped, second.next_offset, next(second, None))\n"
-         "    print(walked, first.all() == ls(\"d\", depth=2, limit=None), second == ls(\"d\", depth=2, limit=4, offset=4))\n"
-         "    print(pickle.loads(pickle.dumps(first)) == first, type(pickle.loads(pickle.dumps(first))).__name__)\n"
-         "finally:\n" "    g[\"__vis_list_directories__\"] = saved\n")]
+         "import pickle\n"
+         "first = ls(\"d\", depth=2, limit=4)\n" "second = next(first)\n"
+         "walked = [page.next_offset for page in first.pages()]\n" "print(repr(first))\n"
+         "print(repr(second))\n"
+         "print(first.next_offset, first.is_capped, second.next_offset, next(second, None))\n"
+         "print(walked, first.all() == ls(\"d\", depth=2, limit=None), second == ls(\"d\", depth=2, limit=4, offset=4))\n"
+         "print(pickle.loads(pickle.dumps(first)) == first, type(pickle.loads(pickle.dumps(first))).__name__)\n")]
 
       (expect
         (=
           "'d  2d 1f  1-4 of 8\\nb/ 2  c.txt\\na/\\n  1.txt  +2 more (2 .txt)'\n'd  2d 1f  5-8 of 8\\na/\\n  2.txt  3.txt\\nb/\\n  1.txt  2.txt'\n4 True None None\n[4, None] True True\nTrue str\n"
-          (out ctx code)))))
+          (fixture-out ctx code sample-tree)))))
   (it
     "pages each directory of a batch on its own and refuses a bad window"
-    (let
-      [ctx
-       (sandbox)
+    (let [ctx
+          (sandbox)
 
-       code
-       (str
-         "import json, pickle\n"
-         "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-         "def f(name):\n" "    return {\"name\": name, \"type\": \"file\", \"size\": 1}\n"
-         "def tree():\n"
-         "    return [{\"name\": \"a\", \"type\": \"dir\", \"children\": [f(\"1.txt\"), f(\"2.txt\"), f(\"3.txt\")]},\n"
-         "            {\"name\": \"b\", \"type\": \"dir\", \"children\": [f(\"1.txt\"), f(\"2.txt\")]}, f(\"c.txt\")]\n"
-         "g[\"__vis_list_directories__\"] = lambda a: json.dumps(\n"
-         "    [{\"path\": p if isinstance(p, str) else p[\"path\"], \"entries\": tree()}\n"
-         "     for p in json.loads(a)[\"paths\"]])\n"
-         "def refused(**kw):\n" "    try:\n"
-         "        ls(\"d\", **kw)\n" "    except ValueError as e:\n"
-         "        return str(e)\n" "try:\n"
-         "    batch = ls([\"d\", {\"path\": \"e\", \"depth\": 1}], depth=2, limit=4)\n"
-         "    rest = next(batch)\n"
-         "    print(batch.next_offset, rest.next_offset, rest.split(\"\\n\")[0])\n"
-         "    print(ls(\"d\", offset=9))\n"
-         "    print(refused(limit=0))\n" "    print(refused(offset=-1))\n"
-         "finally:\n" "    g[\"__vis_list_directories__\"] = saved\n")]
+          code
+          (str "def refused(**kw):\n"
+               "    try:\n" "        ls(\"d\", **kw)\n"
+               "    except ValueError as e:\n" "        return str(e)\n"
+               "batch = ls([\"d\", {\"path\": \"e\", \"depth\": 1}], depth=2, limit=4)\n"
+               "rest = next(batch)\n"
+               "print(batch.next_offset, rest.next_offset, rest.split(\"\\n\")[0])\n"
+               "print(ls(\"d\", offset=9))\n"
+               "print(refused(limit=0))\n" "print(refused(offset=-1))\n")]
 
       (expect
         (=
           "[4, 4] [None, None] d  2d 1f  5-8 of 8\nd  2d 1f  · offset 9 is past the last entry (8)\nls: limit must be an int >= 1 or None, got 0\nls: offset must be an int >= 0, got -1\n"
-          (out ctx code)))))
+          (fixture-out ctx code sample-tree)))))
   (it
     "answers the result probe and bounds a page walk as a grep page does"
     ;; Audit of the paging protocol: `page.get("op")` raised AttributeError,
@@ -611,18 +649,11 @@
 
        code
        (str
-         "import json\n"
-         "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-         "def tree():\n"
-         "    return [{\"name\": \"%02d\" % i, \"type\": \"file\", \"size\": 1} for i in range(12)]\n"
-         "g[\"__vis_list_directories__\"] = lambda a: json.dumps(\n"
-         "    [{\"path\": p, \"entries\": tree()} for p in json.loads(a)[\"paths\"]])\n"
-         "try:\n" "    page = ls(\"d\", limit=1)\n"
-         "    print(page.get(\"op\"), page.keys(), [len(list(page.pages(n))) for n in (None, 0, 12)])\n"
-         "    two, every = page.all(max_pages=2), page.all()\n"
-         "    print(two.startswith(ls(\"d\", limit=2) + \"\\n\"), two.split(\"\\n\")[-1])\n"
-         "    print(every == ls(\"d\", limit=None), page.all(max_pages=12) == every, type(every).__name__)\n"
-         "finally:\n" "    g[\"__vis_list_directories__\"] = saved\n")]
+         "page = ls(\"d\", limit=1)\n"
+         "print(page.get(\"op\"), page.keys(), [len(list(page.pages(n))) for n in (None, 0, 12)])\n"
+         "two, every = page.all(max_pages=2), page.all()\n"
+         "print(two.startswith(ls(\"d\", limit=2) + \"\\n\"), two.split(\"\\n\")[-1])\n"
+         "print(every == ls(\"d\", limit=None), page.all(max_pages=12) == every, type(every).__name__)\n")]
 
       (expect
         (=
@@ -630,10 +661,11 @@
             "None [] [10, 1, 12]\n"
             "True … stopped after 2 pages — more entries remain: ls(…, offset=2), a higher max_pages, or limit=None.\n"
             "True True __VisResultStr__\n")
-          (out ctx code))))))
+          (fixture-out ctx code (mapv #(sample-file (format "%02d" %) 1) (range 12))))))))
 
 ;; `as_paths` answers the same walk as the flat list the next call actually needs.
-(defdescribe ls-as-paths-options-test
+(defdescribe
+  ls-as-paths-options-test
   (it "rejects page options before walking when the result is a plain list"
       (let [ctx (sandbox)]
         (expect (= "page options refused\n"
@@ -685,16 +717,13 @@
             (sandbox)
 
             code
-            (str "import json, os\n"
-                 "g = globals()\n" "saved = g[\"__vis_list_directories__\"]\n"
-                 "entry = {\"name\": \"a.txt\", \"type\": \"file\"}\n"
-                 "rows = [{\"path\": \"shown\", \"entries\": [entry]}]\n"
-                 "g[\"__vis_list_directories__\"] = lambda _a: json.dumps(rows)\n" "try:\n"
-                 "    paths = ls(\"~/project\", as_paths=True)\n" "finally:\n"
-                 "    g[\"__vis_list_directories__\"] = saved\n"
-                 "print(paths == [os.path.expanduser(\"~/project/a.txt\")])")]
+            (str "import os\n"
+                 "paths = ls('~/project', as_paths=True)\n"
+                 "print(paths == [os.path.expanduser('~/project/a.txt')])")]
 
-        (expect (= "True\n" (out ctx code)))))
+        (with-redefs [editing/list-directories (constantly [{"path" "shown"
+                                                             "entries" [(sample-file "a.txt" 0)]}])]
+          (expect (= "True\n" (out ctx code))))))
   (it "descends with depth and flattens a BATCH into one list"
       (let [ctx
             (sandbox)

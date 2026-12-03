@@ -1153,6 +1153,14 @@
 
 (def ^:private media-magic (magic-table media-rule))
 
+(defn matches-media-magic?
+  "True if `data` matches `media-type` in the picture or media schema."
+  [rule data media-type]
+  (boolean (matches-magic? (case rule
+                            "picture" picture-magic
+                            "media" media-magic)
+                          data media-type)))
+
 (def media-types "The media types that a media node plays." (set (keys media-magic)))
 
 (def media-bounds

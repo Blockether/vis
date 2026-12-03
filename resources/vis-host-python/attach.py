@@ -8,7 +8,7 @@
 #
 # The five verbs are the verbs of the SDK (`_attachment_verbs` in
 # `blockether.vis._attachments`), bound to the bridges of this sandbox. This file
-# owns only what an extension does not have: the preview that a block prints.
+# prints the preview that the host returns.
 
 
 def __vis_install_attach__():
@@ -17,184 +17,17 @@ def __vis_install_attach__():
 
     # ONE implementation of the five verbs: `_attachment_verbs` of the SDK module,
     # which `Attachment.publish` of an extension also uses. This shim gives it the host
-    # doors of this session, prints the transcript fence of a stored artifact and
+    # doors of this session, prints the host preview of an artifact, and
     # holds the `doc()` pages.
     from blockether.vis import _binding, errors
-    from blockether.vis._attachments import _attachment_verbs, _app_media_type
+    from blockether.vis._attachments import (
+        _app_media_type,
+        _attachment_json,
+        _attachment_verbs,
+    )
     from blockether.vis._backend.host import HostBackend
     from blockether.vis._entities.view import View, _strip_validators
     from blockether.vis._wire import to_wire
-
-    def __vis_human_bytes(n):
-        n = float(n)
-        for unit in ("B", "KB", "MB"):
-            if n < 1024.0 or unit == "MB":
-                return (str(int(n)) + " B") if unit == "B" else ("%.1f %s" % (n, unit))
-            n = n / 1024.0
-
-    def __vis_emit_image_fence(disp, name, mt, nbytes, label=None):
-        # A `vis-image` fence (the same shape plt.show() emits): 5 header lines
-        # (summary / host path / mime / WxH / size) a graphical TUI/web reads to
-        # paint the picture inline, with the closing fence. No backslash escapes
-        # in this shim, so the lines are joined with chr(10).
-        try:
-            path = str(disp[0])
-            w = int(disp[1])
-            h = int(disp[2])
-        except Exception:
-            return
-
-        size = __vis_human_bytes(nbytes)
-        summary = (
-            "[Image: " + str(name) + " " + str(w) + "×" + str(h) + ", " + size + "]"
-        )
-        if label:
-            summary = summary + " " + str(label)
-        fence = "`" * 4
-        lines = [
-            fence + "vis-image",
-            summary,
-            path,
-            str(mt),
-            str(w) + "x" + str(h),
-            size,
-            fence,
-        ]
-        print(chr(10).join(lines))
-
-    def __vis_emit_doc_fence(disp, name, mt, nbytes, label=None):
-        # A `vis-doc` fence: a PDF or an HTML page is a DOCUMENT, so it rides
-        # the transcript as 5 header lines (summary / host path / mime / name /
-        # size) and NO payload. The TUI opens the host file in the system
-        # viewer; the companion renders it inside a sandboxed frame that cannot
-        # reach the app's own DOM or styles. The model only ever sees the
-        # headline - the bytes are one read_attachment away.
-        # Returns True when a fence was printed.
-        try:
-            path = str(disp[0])
-        except Exception:
-            return False
-        if not path:
-            return False
-        size = __vis_human_bytes(nbytes)
-        doc = "PDF" if "pdf" in str(mt).lower() else "HTML"
-        summary = "[Document: " + str(name) + " " + doc + ", " + size + "]"
-        if label:
-            summary = summary + " " + str(label)
-        fence = "`" * 4
-        lines = [
-            fence + "vis-doc",
-            summary,
-            path,
-            str(mt),
-            str(name),
-            size,
-            fence,
-        ]
-        print(chr(10).join(lines))
-        return True
-
-    # A table fence carries at most this many DATA rows: enough to explore a
-    # result set inline, small enough that a 100k-row export cannot flood the
-    # transcript. The header line always reports the TRUE row count.
-    __vis_table_max_rows = 500
-
-    def __vis_emit_table_fence(name, mt, data, nbytes, label=None):
-        # A `vis-table` fence: a CSV/TSV artifact is DATA, not a picture, so it
-        # rides the TRANSCRIPT as a real grid — 5 header lines (summary / name /
-        # mime / COLSxROWS / size) then the payload as normalized CSV, which the
-        # TUI and the companion paint as a sortable, pageable, selectable table.
-        # Those rows are for the HUMAN only: the model wire keeps the `[Table: …]`
-        # headline and drops the payload (engine-side `elide-table-fences`), so a
-        # 500-row sheet is never re-billed on every later request.
-        # Returns True when a fence was printed.
-        import csv as _csv
-        import io as _io
-
-        lower = str(name).lower()
-        tsv = lower.endswith(".tsv") or str(mt) == "text/tab-separated-values"
-        if not (tsv or lower.endswith(".csv") or str(mt) == "text/csv"):
-            return False
-        try:
-            text = bytes(data).decode("utf-8")
-            reader = _csv.reader(_io.StringIO(text), delimiter=chr(9) if tsv else ",")
-            rows = [r for r in reader if any(str(c).strip() for c in r)]
-        except Exception:
-            return False
-        if not rows:
-            return False
-
-        cols = max(len(r) for r in rows)
-        total = len(rows) - 1
-        shown = rows[1 : 1 + __vis_table_max_rows]
-        buf = _io.StringIO()
-        writer = _csv.writer(buf, lineterminator=chr(10))
-        for row in [rows[0]] + shown:
-            writer.writerow([str(c) for c in row] + [""] * (cols - len(row)))
-        size = __vis_human_bytes(nbytes)
-        summary = (
-            "[Table: "
-            + str(name)
-            + " "
-            + str(total)
-            + (" row" if total == 1 else " rows")
-            + " × "
-            + str(cols)
-            + (" col" if cols == 1 else " cols")
-            + ", "
-            + size
-            + "]"
-        )
-        if len(shown) < total:
-            summary = summary + " first " + str(len(shown)) + " rows"
-        if label:
-            summary = summary + " " + str(label)
-        fence = "`" * 4
-        lines = [
-            fence + "vis-table",
-            summary,
-            str(name),
-            str(mt),
-            str(cols) + "x" + str(total),
-            size,
-            buf.getvalue().rstrip(chr(10)),
-            fence,
-        ]
-        print(chr(10).join(lines))
-        return True
-
-    def __vis_present(
-        row, *, name, data, size, label, audience, display, is_document, path
-    ):
-        # Show what `attach` stored to whoever reads the block. `data` is None for
-        # a REFERENCE: the file stays on disk and no byte of it was read.
-        if data is None:
-            print(
-                "[Attached: "
-                + name
-                + "] "
-                + __vis_human_bytes(size)
-                + " kept on disk as a reference: "
-                + str(row.get("path") or path)
-                + ((" " + label) if label else "")
-            )
-            return
-        if audience == "model":
-            # audience='model': the bytes ride the next request and NOTHING is
-            # painted for the human. Staying silent here is the whole point.
-            return
-        mt = row.get("media_type")
-        if is_document:
-            if not __vis_emit_doc_fence(display, name, mt, size, label):
-                print("[Attached: " + name + "]" + ((" " + label) if label else ""))
-        elif display:
-            __vis_emit_image_fence(display, name, mt, size, label)
-        elif not __vis_emit_table_fence(name, mt, data, size, label):
-            if label:
-                # No inline fence (a non-image, non-tabular artifact, or an image
-                # the host could not probe): the caption still has to reach
-                # whoever reads the block.
-                print("[Attached: " + name + "] " + label)
 
     def __vis_bridge(bridge, verb):
         # One host door of this session. The engine binds the bridge into these
@@ -207,9 +40,20 @@ def __vis_install_attach__():
 
         return door
 
+    def __vis_print_reply(bridge):
+        send = __vis_bridge(bridge, "attach")
+
+        def door(opts):
+            reply = _attachment_json(send(opts), "attach")
+            if reply["__vis_print__"] is not None:
+                print(reply["__vis_print__"])
+            return json.dumps(reply["value"])
+
+        return door
+
     __vis_door = _types.SimpleNamespace(
-        attach=__vis_bridge("__vis_record_attachment__", "attach"),
-        attach_reference=__vis_bridge("__vis_record_attachment_reference__", "attach"),
+        attach=__vis_print_reply("__vis_attach_page__"),
+        attach_reference=__vis_print_reply("__vis_attach_reference_page__"),
         attachment_limit=__vis_bridge("__vis_attachment_limit__", "attach"),
         list_attachments=__vis_bridge("__vis_list_attachments__", "list_attachments"),
         get_attachment=__vis_bridge("__vis_get_attachment__", "get_attachment"),
@@ -313,7 +157,6 @@ def __vis_install_attach__():
         show_attachment,
     ) = _attachment_verbs(
         lambda: __vis_door,
-        present=__vis_present,
         open_app=__vis_open_app,
     )
 

@@ -1,0 +1,531 @@
+{
+  "version": 1,
+  "path": "rows.txt",
+  "cases": [
+    {
+      "name": "show-empty",
+      "file": {
+        "text": ""
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  0 lines of 0",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-no-final-newline",
+      "file": {
+        "text": "only"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  1-1 of 1\n1│ only",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-mixed-line-endings",
+      "file": {
+        "base64": "b25lDQp0d28NdGhyZWUK"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  1-3 of 3\n1│ one\n2│ two\n3│ three",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-start-past-last-line",
+      "file": {
+        "text": "a\nb\n"
+      },
+      "call": {
+        "tool": "show",
+        "start": 5,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  0 lines of 2",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-reversed-range",
+      "file": {
+        "text": "a\nb\n"
+      },
+      "call": {
+        "tool": "show",
+        "start": 2,
+        "end": 1,
+        "limit": 250
+      },
+      "expect": {
+        "message": "show: end must not be less than start"
+      }
+    },
+    {
+      "name": "show-limited-page",
+      "file": {
+        "base64": "b25lDQp0d28NdGhyZWUK"
+      },
+      "call": {
+        "tool": "show",
+        "start": 2,
+        "end": null,
+        "limit": 1
+      },
+      "expect": {
+        "text": "rows.txt  2-2 of 3\n2│ two",
+        "next_offset": 3,
+        "footer": "… more lines remain; next starts at 3."
+      }
+    },
+    {
+      "name": "show-explicit-end-ignores-limit",
+      "file": {
+        "base64": "b25lDQp0d28NdGhyZWUK"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": 2,
+        "limit": 1
+      },
+      "expect": {
+        "text": "rows.txt  1-2 of 3\n1│ one\n2│ two",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-invalid-utf8",
+      "file": {
+        "base64": "b2sK/w=="
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "message": "rows.txt: not UTF-8 at byte 3"
+      }
+    },
+    {
+      "name": "show-missing",
+      "file": {
+        "state": "missing"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "message": "[Errno 2] No such file or directory: '<root>/rows.txt'"
+      }
+    },
+    {
+      "name": "show-directory",
+      "file": {
+        "state": "directory"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "message": "[Errno 21] Is a directory: '<root>/rows.txt'"
+      }
+    },
+    {
+      "name": "show-large-start",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1208925819614629174706176,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  0 lines of 1",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-large-end",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": 1208925819614629174706176,
+        "limit": 250
+      },
+      "expect": {
+        "text": "rows.txt  1-1 of 1\n1│ a",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-large-limit",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 1208925819614629174706176
+      },
+      "expect": {
+        "text": "rows.txt  1-1 of 1\n1│ a",
+        "next_offset": null,
+        "footer": null
+      }
+    },
+    {
+      "name": "show-boolean-start",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "show",
+        "start": true,
+        "end": null,
+        "limit": 250
+      },
+      "expect": {
+        "message": "show: start must be a positive integer"
+      }
+    },
+    {
+      "name": "show-zero-limit",
+      "file": {
+        "state": "missing"
+      },
+      "call": {
+        "tool": "show",
+        "start": 1,
+        "end": null,
+        "limit": 0
+      },
+      "expect": {
+        "message": "show: limit must be a positive integer"
+      }
+    },
+    {
+      "name": "edit-single-pair",
+      "file": {
+        "text": "old"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "old",
+        "new": "new"
+      },
+      "expect": {
+        "preview": "1│ new",
+        "file": {
+          "text": "new"
+        }
+      }
+    },
+    {
+      "name": "edit-crlf",
+      "file": {
+        "base64": "YmVmb3JlDQptaWRkbGUNYWZ0ZXIK"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "middle",
+        "new": "new"
+      },
+      "expect": {
+        "preview": "2│ new",
+        "file": {
+          "base64": "YmVmb3JlDQpuZXcNYWZ0ZXIK"
+        }
+      }
+    },
+    {
+      "name": "edit-invalid-utf8",
+      "file": {
+        "base64": "b2sK/w=="
+      },
+      "call": {
+        "tool": "edit",
+        "old": "ok",
+        "new": "new"
+      },
+      "expect": {
+        "message": "rows.txt: not UTF-8 at byte 3",
+        "file": {
+          "base64": "b2sK/w=="
+        }
+      }
+    },
+    {
+      "name": "edit-missing",
+      "file": {
+        "state": "missing"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "a",
+        "new": "b"
+      },
+      "expect": {
+        "message": "[Errno 2] No such file or directory: '<root>/rows.txt'",
+        "file": {
+          "state": "missing"
+        }
+      }
+    },
+    {
+      "name": "edit-directory",
+      "file": {
+        "state": "directory"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "a",
+        "new": "b"
+      },
+      "expect": {
+        "message": "[Errno 21] Is a directory: '<root>/rows.txt'",
+        "file": {
+          "state": "directory"
+        }
+      }
+    },
+    {
+      "name": "edit-old-absent",
+      "file": {
+        "text": "before\nafter"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "absent",
+        "new": "new"
+      },
+      "expect": {
+        "message": "edit: old #1: expected one match, found 0",
+        "file": {
+          "text": "before\nafter"
+        }
+      }
+    },
+    {
+      "name": "edit-old-twice",
+      "file": {
+        "text": "aaa"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "aa",
+        "new": "new"
+      },
+      "expect": {
+        "message": "edit: old #1: expected one match, found 2",
+        "file": {
+          "text": "aaa"
+        }
+      }
+    },
+    {
+      "name": "edit-old-empty",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "",
+        "new": "b"
+      },
+      "expect": {
+        "message": "edit: old #1 is empty (no match checked)",
+        "file": {
+          "text": "a"
+        }
+      }
+    },
+    {
+      "name": "edit-pair-depends-on-first",
+      "file": {
+        "text": "alpha"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "alpha",
+            "beta"
+          ],
+          [
+            "beta",
+            "gamma"
+          ]
+        ]
+      },
+      "expect": {
+        "message": "edit: old #2: expected one match, found 0",
+        "file": {
+          "text": "alpha"
+        }
+      }
+    },
+    {
+      "name": "edit-pairs-use-original",
+      "file": {
+        "text": "alpha\nbeta\n"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "beta",
+            "gamma"
+          ],
+          [
+            "alpha",
+            "beta"
+          ]
+        ]
+      },
+      "expect": {
+        "preview": "1│ beta\n2│ gamma",
+        "file": {
+          "text": "beta\ngamma\n"
+        }
+      }
+    },
+    {
+      "name": "edit-no-op",
+      "file": {
+        "text": "a\nb\n"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "b",
+        "new": "b"
+      },
+      "expect": {
+        "preview": "No changed lines to show.",
+        "file": {
+          "text": "a\nb\n"
+        }
+      }
+    },
+    {
+      "name": "edit-overlap-same-start",
+      "file": {
+        "text": "abc"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "abc",
+            "long"
+          ],
+          [
+            "ab",
+            "short"
+          ]
+        ]
+      },
+      "expect": {
+        "message": "edit: old #1 overlaps old #2; one match each",
+        "file": {
+          "text": "abc"
+        }
+      }
+    },
+    {
+      "name": "edit-delete-final-row",
+      "file": {
+        "text": "a\nb\n"
+      },
+      "call": {
+        "tool": "edit",
+        "old": "b\n",
+        "new": ""
+      },
+      "expect": {
+        "preview": "No changed lines to show.",
+        "file": {
+          "text": "a\n"
+        }
+      }
+    },
+    {
+      "name": "edit-bad-pair",
+      "file": {
+        "text": "a"
+      },
+      "call": {
+        "tool": "edit",
+        "old": [
+          [
+            "a",
+            1
+          ]
+        ]
+      },
+      "expect": {
+        "message": "edit: change #1 must be an (old, new) pair of strings",
+        "file": {
+          "text": "a"
+        }
+      }
+    },
+    {
+      "name": "edit-empty-pair-list",
+      "file": {
+        "state": "missing"
+      },
+      "call": {
+        "tool": "edit",
+        "old": []
+      },
+      "expect": {
+        "message": "edit: supply old and new text or a list of (old, new) pairs",
+        "file": {
+          "state": "missing"
+        }
+      }
+    }
+  ]
+}

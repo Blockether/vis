@@ -3,16 +3,9 @@
 
    Mapping a tree is the cheapest question there is and the one a model asks
    most, so `ls(dir)` runs inside the `py3` block already in flight.
-   It answers with one compact tree STRING, ready to print. Structured rows would
-   cost the reader a second rendering step and the context every quoted brace; the
-   tree is the shortest form that still says name, kind, size and shape.
-
-   The walk itself stays on the HOST: `editing/list-directories` is fff's
-   ignore-aware listing (`.gitignore`, `.ignore`, cache directories, the `vis.yml`
-   overlay), an order of magnitude faster than a guest `os.scandir` recursion that
-   would honour none of those rules. Rows cross as JSON so the shim renders native
-   Python dicts, not foreign proxies. Failures use the standard host-tool boundary
-   and the same declarative error hook as the editing tools.
+   The host lists directories with the same ignore rules as the editing tools.
+   It returns a text page or a flat path list. Older guests can still request the
+   directory rows. Failures use the standard host-tool boundary.
 
    `:fs/access` is asked by `list-directories` itself, so an extension that hides
    a tree hides it from the listing exactly as it hides it from every read."
@@ -20,7 +13,8 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.activity.event :as activity-event]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.editing.core :as editing]))
+            [com.blockether.vis.internal.foundation.editing.core :as editing]
+            [com.blockether.vis.internal.runtime.guest-render :as guest-render]))
 
 (defn- pattern-label
   [pattern]
@@ -145,7 +139,7 @@
        "content" []
        "sections" sections})))
 
-(def ^:private listing-symbol
+(def listing-symbol
   {:ext.symbol/symbol 'ls
    :ext.symbol/tag :observation
    :ext.symbol/presenter :observation
@@ -167,15 +161,33 @@
                       (extension/publish-activity! (listing-presentation shown))
                       (extension/success {:result rows})))})
 
+(defn- observed-listing
+  [args]
+  (extension/invoke-symbol-wrapper {:ext/name "foundation-shim-ls"}
+                                   listing-symbol
+                                   [args]
+                                   extension/*current-environment*))
+
 (defn- ls-bridge-bindings
-  "Observe the listing through the standard host-tool boundary; return rows as JSON."
+  "Return JSON doors for a rendered page and for legacy directory rows."
   []
   {"__vis_list_directories__" (fn list-directories [args-json]
-                                (json/write-json-str (extension/invoke-symbol-wrapper
-                                                       {:ext/name "foundation-shim-ls"}
-                                                       listing-symbol
-                                                       [(json/read-json (str args-json))]
-                                                       extension/*current-environment*)))})
+                                (json/write-json-str (observed-listing (json/read-json
+                                                                         (str args-json)))))
+   "__vis_ls_page__" (fn ls-page [args-json]
+                       (let [{:strs [paths opts]}
+                             (json/read-json (str args-json))
+
+                             reply
+                             (guest-render/ls-reply observed-listing paths opts)
+
+                             next-path
+                             ["__vis_page__" "next"]]
+
+                         (json/write-json-str
+                           (if (get-in reply next-path)
+                             (assoc-in reply (conj next-path "tool") "__vis_ls_page__")
+                             reply))))})
 
 (def vis-extension
   (extension/extension

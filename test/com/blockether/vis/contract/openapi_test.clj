@@ -56,8 +56,8 @@
                                      "content" "application/json" "schema"])))
         (expect (= {"$ref" "#/components/schemas/schema.runtime/$defs/runtime_descriptor"}
                    (get-in schemas ["runtime_list" "properties" "runtimes" "items"])))
-        (expect (= #{"runtime_id" "runtime_descriptor"}
-                   (set (keys (get-in schemas ["schema.runtime" "$defs"])))))
+        (expect (every? (get-in schemas ["schema.runtime" "$defs"])
+                        ["runtime_id" "runtime_descriptor"]))
         (expect (not-any? #(re-find #"runtime.*manifest|snapshot_manifest" %)
                           (keys (dissoc schemas "session_snapshot_manifest"))))))
   (it "names every operation once"

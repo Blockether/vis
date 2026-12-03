@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/runtime.json",
   "title": "Vis runtime catalog",
-  "description": "The public catalog of runtimes that a gateway can use for a session.",
+  "description": "The public runtime catalog and the JSON line protocol for an SDK 2 guest. Connect to the local Unix socket that the host gives you. Send one UTF-8 JSON object on each line. Each side gives its requests positive integer IDs and matches replies by ID. The guest can call the host while it runs a block.",
   "$defs": {
     "runtime_id": {
       "type": "string",
@@ -62,6 +62,674 @@
         "persistence",
         "available"
       ]
+    },
+    "request_install_runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Start the guest and ask for its features.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "install-runtime"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {"type": "null"}
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_install_sdk": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Install the SDK before the host runs any blocks.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "install-sdk"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Give source that defines the guest SDK. Send it only once.",
+          "properties": {
+            "source": {"type": "string", "description": "Use at most 1 MiB of UTF-8 source."}
+          },
+          "required": ["source"]
+        }
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_bind_tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Remove old bindings, then install new bindings.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "bind-tools"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {"$ref": "#/$defs/binding_delta"}
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_bind_data": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Store a host value in the guest session.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "bind-data"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Give the name and JSON value to store.",
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "value": {"description": "Store this JSON value as given. Do not decode envelopes."}
+          },
+          "required": ["name", "value"]
+        }
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Ask for the guest session state.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "capture"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {"type": "null"}
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_restore": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Restore values and helper source before the host runs more blocks.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "restore"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {"$ref": "#/$defs/checkpoint_restore"}
+      },
+      "required": ["id", "op", "session", "code"]
+    },
+    "request_run_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Run source in the guest session. Use the call ID in tool calls and output events.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "run-block"},
+        "session": {"type": "string", "minLength": 1},
+        "code": {"type": "string"},
+        "call": {"type": "string", "minLength": 1},
+        "stream_stdout": {
+          "type": "boolean",
+          "description": "If true, send output events. If false or absent, return stdout with the block result. The host sets this to true."
+        }
+      },
+      "required": ["id", "op", "session", "code", "call"]
+    },
+    "host_to_guest_request": {
+      "description": "Read the op field to select a request. Reply with the same id.",
+      "oneOf": [
+        {"$ref": "#/$defs/request_install_runtime"},
+        {"$ref": "#/$defs/request_install_sdk"},
+        {"$ref": "#/$defs/request_bind_tools"},
+        {"$ref": "#/$defs/request_bind_data"},
+        {"$ref": "#/$defs/request_capture"},
+        {"$ref": "#/$defs/request_restore"},
+        {"$ref": "#/$defs/request_run_block"}
+      ]
+    },
+    "guest_features": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Tell the host the protocol version, runtime version, and SDK version.",
+      "properties": {
+        "protocol": {"const": 1},
+        "version": {"type": "string", "minLength": 1},
+        "tool-metadata": {"const": true},
+        "sdk": {"const": 2}
+      },
+      "required": ["protocol", "version", "tool-metadata", "sdk"]
+    },
+    "checkpoint_restore": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Read each value as EDN. Then run the saved helper source.",
+      "properties": {
+        "source": {"type": "string"},
+        "values": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "required": ["source", "values"]
+    },
+    "checkpoint_capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Return helper source, saved EDN values, and the names of all user definitions. List values that the guest cannot save in omissions.",
+      "properties": {
+        "source": {"type": "string"},
+        "values": {"type": "object", "additionalProperties": {"type": "string"}},
+        "inventory": {"type": "object", "additionalProperties": {"enum": ["helper", "value"]}},
+        "omissions": {"type": "object", "additionalProperties": {"const": "not-readable-edn"}}
+      },
+      "required": ["source", "values", "inventory", "omissions"]
+    },
+    "block_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Return a block error as a message. If the host did not ask for output events, return the output in stdout.",
+      "properties": {
+        "stdout": {"type": "string"},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Give the error message from the block.",
+          "properties": {"message": {"type": "string"}},
+          "required": ["message"]
+        }
+      },
+      "required": []
+    },
+    "reply_runtime_features": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer install-runtime with the feature map.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "value": {"$ref": "#/$defs/guest_features"}
+      },
+      "required": ["id", "value"]
+    },
+    "reply_capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer capture with the saved session state.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "value": {"$ref": "#/$defs/checkpoint_capture"}
+      },
+      "required": ["id", "value"]
+    },
+    "reply_run_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer run-block after all output events for the block.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "value": {"$ref": "#/$defs/block_result"}
+      },
+      "required": ["id", "value"]
+    },
+    "reply_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer install-sdk, bind-tools, bind-data, or restore with a null value.",
+      "properties": {"id": {"type": "integer", "minimum": 1}, "value": {"type": "null"}},
+      "required": ["id", "value"]
+    },
+    "reply_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "If the worker cannot complete a request, return an error message instead of a value.",
+      "properties": {"id": {"type": "integer", "minimum": 1}, "error": {"type": "string"}},
+      "required": ["id", "error"]
+    },
+    "guest_to_host_reply": {
+      "description": "Match the id to the pending host request. A reply has a value or an error. Check that the value is correct for that request.",
+      "oneOf": [
+        {"$ref": "#/$defs/reply_runtime_features"},
+        {"$ref": "#/$defs/reply_capture"},
+        {"$ref": "#/$defs/reply_run_block"},
+        {"$ref": "#/$defs/reply_ack"},
+        {"$ref": "#/$defs/reply_error"}
+      ]
+    },
+    "host_call_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Call the named host tool in the active block. Encode args and kwargs as one JSON string in payload.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "op": {"const": "host-call"},
+        "session": {"type": "string", "minLength": 1},
+        "call": {"type": "string", "minLength": 1},
+        "tool": {"type": "string", "minLength": 1},
+        "payload": {
+          "type": "string",
+          "description": "Parse this JSON string to get the arguments.",
+          "contentMediaType": "application/json",
+          "contentSchema": {"$ref": "#/$defs/host_call_arguments"}
+        }
+      },
+      "required": ["id", "op", "session", "call", "tool", "payload"]
+    },
+    "host_call_arguments": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pass positional values in args. Pass a map in kwargs if the call has named arguments. Use null if it does not.",
+      "properties": {
+        "args": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
+        "kwargs": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": {"$ref": "#/$defs/guest_value"}}
+          ]
+        }
+      },
+      "required": ["args", "kwargs"]
+    },
+    "host_call_reply": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer a host-call with the tool result or its error in an inner JSON object.",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "value": {
+          "type": "string",
+          "description": "Parse this JSON string to get the tool result or its error.",
+          "contentMediaType": "application/json",
+          "contentSchema": {"$ref": "#/$defs/host_call_result"}
+        }
+      },
+      "required": ["id", "value"]
+    },
+    "host_call_result": {
+      "description": "Decode value on success. Raise the error on failure.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Return the result of the call.",
+          "properties": {"value": {"$ref": "#/$defs/guest_value"}},
+          "required": ["value"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Return a tool error.",
+          "properties": {"error": {"type": "string"}},
+          "required": ["error"]
+        }
+      ]
+    },
+    "host_call": {
+      "description": "Send a host-call request from the guest. Send its matching reply from the host.",
+      "oneOf": [{"$ref": "#/$defs/host_call_request"}, {"$ref": "#/$defs/host_call_reply"}]
+    },
+    "block_stdout_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Send one chunk of block output, at most 4096 bytes before base64 encoding. Decode it and add the bytes to the output for this call. The worker sends at most 64 KiB per block.",
+      "properties": {
+        "event": {"const": "block-stdout"},
+        "session": {"type": "string", "minLength": 1},
+        "call": {"type": "string", "minLength": 1},
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![\\s\\S])",
+          "minLength": 4,
+          "maxLength": 5464
+        }
+      },
+      "required": ["event", "session", "call", "data"]
+    },
+    "guest_to_host_event": {
+      "description": "Send output events without an id. The host does not reply.",
+      "oneOf": [{"$ref": "#/$defs/block_stdout_event"}]
+    },
+    "binding_delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Remove each binding by id. Then install the rows in tools.",
+      "properties": {
+        "tools": {"type": "array", "items": {"$ref": "#/$defs/binding_row"}},
+        "remove": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      },
+      "required": ["tools", "remove"]
+    },
+    "binding_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Expose a host tool or document a local guest tool.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Use this id for calls and removals unless prefix gives a different tool id."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Expose the tool with this name in the guest SDK."
+        },
+        "doc": {"type": ["string", "null"], "description": "Set the tool help text."},
+        "body": {
+          "type": ["string", "null"],
+          "description": "Use this body as the tool description."
+        },
+        "contract": {
+          "description": "Use the callable symbol contract. For an MCP binding, use its input schema. Use null if there is no contract."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "If true, use an existing guest function. Do not bind a new RPC function."
+        },
+        "prefix": {
+          "type": "array",
+          "description": "For an MCP tool, call the tool in item 0. Put the server id and exact tool name before the user arguments.",
+          "prefixItems": [
+            {"const": "mcp-call"},
+            {"type": "string", "minLength": 1},
+            {"type": "string", "minLength": 1}
+          ],
+          "minItems": 3,
+          "items": false
+        },
+        "keywords": {
+          "type": "boolean",
+          "description": "If true, send the last named argument map as kwargs."
+        },
+        "keyword_result": {
+          "type": "boolean",
+          "description": "In Clojure, convert the result map keys to keywords."
+        },
+        "keyword_items": {
+          "type": "boolean",
+          "description": "In Clojure, convert the keys of each result map to keywords."
+        },
+        "symbol_items": {
+          "type": "boolean",
+          "description": "In Clojure, convert each result item to a symbol."
+        },
+        "files": {
+          "type": "array",
+          "description": "Use zero-based positions. For each path at one of these positions, send a file envelope. Leave bytes, maps, and null unchanged.",
+          "items": {"type": "integer", "minimum": 0},
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "file_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Read at most this many bytes for a file argument. Use the door limit in the block context if the host supplies one."
+        }
+      },
+      "required": ["id", "name", "doc", "body", "contract", "local"],
+      "dependentRequired": {"files": ["file_limit"], "file_limit": ["files"]},
+      "if": {"required": ["prefix"]},
+      "then": {
+        "properties": {"contract": {"type": ["object", "null"]}, "local": {"const": false}}
+      },
+      "else": {
+        "properties": {
+          "contract": {"oneOf": [{"type": "null"}, {"$ref": "symbol.json#/$defs/callable"}]}
+        }
+      }
+    },
+    "bytes_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Use base64 to send and receive bytes.",
+      "properties": {
+        "__vis_bytes__": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![\\s\\S])"
+        }
+      },
+      "required": ["__vis_bytes__"]
+    },
+    "page_next": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When asked for the next page, send this tool call.",
+      "properties": {
+        "tool": {"type": "string", "minLength": 1},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
+        "kwargs": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": {"$ref": "#/$defs/guest_value"}}
+          ]
+        }
+      },
+      "required": ["tool", "args", "kwargs"]
+    },
+    "page_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Return page text, a cursor, extra data, and an optional next call.",
+      "properties": {
+        "__vis_page__": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Show text when the user prints the page. Decode the fields in data. If next is null, there is no next call.",
+          "properties": {
+            "text": {"type": "string"},
+            "next_offset": {
+              "description": "Use one offset for a single list or one entry per path for a batch. A null entry means that path has no next page. Use next to decide whether to make another call.",
+              "oneOf": [
+                {"type": ["integer", "null"]},
+                {"type": "array", "items": {"type": ["integer", "null"]}}
+              ]
+            },
+            "next": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/page_next"}]},
+            "data": {"type": "object", "additionalProperties": {"$ref": "#/$defs/guest_value"}}
+          },
+          "required": ["text", "next_offset", "next", "data"]
+        }
+      },
+      "required": ["__vis_page__"]
+    },
+    "print_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Print the text if it is not null. Then decode and return value.",
+      "properties": {
+        "__vis_print__": {"type": ["string", "null"]},
+        "value": {"$ref": "#/$defs/guest_value"}
+      },
+      "required": ["__vis_print__", "value"]
+    },
+    "bind_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Apply the binding changes before you decode and return value.",
+      "properties": {
+        "__vis_bind__": {"$ref": "#/$defs/binding_delta"},
+        "value": {"$ref": "#/$defs/guest_value"}
+      },
+      "required": ["__vis_bind__", "value"]
+    },
+    "file_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Send one path as a file argument. Expand a leading tilde and resolve a relative path from the project root.",
+      "properties": {
+        "__vis_file__": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Send data only if the file is within the byte limit. Use a null size if the file has no size.",
+          "properties": {
+            "path": {"type": "string", "pattern": "^/"},
+            "name": {"type": "string"},
+            "state": {"enum": ["ok", "missing", "directory", "large"]},
+            "size": {"type": ["integer", "null"], "minimum": 0},
+            "data": {"$ref": "#/$defs/bytes_envelope"}
+          },
+          "required": ["path", "name", "state", "size"],
+          "if": {"properties": {"state": {"const": "ok"}}},
+          "then": {
+            "required": ["data"],
+            "properties": {"size": {"type": "integer", "minimum": 0}}
+          },
+          "else": {
+            "not": {"required": ["data"]},
+            "if": {"properties": {"state": {"const": "large"}}},
+            "then": {"properties": {"size": {"type": "integer", "minimum": 0}}},
+            "else": {"properties": {"size": {"type": "null"}}}
+          }
+        }
+      },
+      "required": ["__vis_file__"]
+    },
+    "write_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Apply a write only to a path sent as a file envelope with bytes in this call, and only once for that path. If the reply has an unlisted or repeated path, refuse all writes in the reply. Check the current file against expect. If the digest differs, refuse the write. If it matches, write data to a temporary file in the same directory and move it into place in one atomic step. Then decode and return value.",
+      "properties": {
+        "__vis_write__": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Write to this path only if its current bytes match the SHA-256 digest.",
+          "properties": {
+            "path": {"type": "string", "pattern": "^/"},
+            "data": {"$ref": "#/$defs/bytes_envelope"},
+            "expect": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            }
+          },
+          "required": ["path", "data", "expect"]
+        },
+        "value": {"$ref": "#/$defs/guest_value"}
+      },
+      "required": ["__vis_write__", "value"]
+    },
+    "host_task_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Keep this host Task handle. Pass it to a Task tool to read its state or result.",
+      "properties": {
+        "__vis_host_task__": {
+          "type": "object",
+          "description": "Keep all fields of the Task handle when you pass it back.",
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "name": {"type": "string"},
+            "kind": {"type": "string"},
+            "readiness": {"type": "string"},
+            "value": {"$ref": "#/$defs/guest_value"},
+            "cancel_on_await": {"type": "boolean"}
+          },
+          "required": ["id", "name", "kind"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["__vis_host_task__"]
+    },
+    "subagent_tasks_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Keep each subagent Task handle. Keep all fields in each handle.",
+      "properties": {
+        "__vis_subagent_tasks__": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Keep the id of the attempt and the child it belongs to.",
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "name": {"type": "string"},
+              "kind": {"type": "string"},
+              "child_id": {"type": "string", "minLength": 1},
+              "child_session_id": {"type": "string", "minLength": 1}
+            },
+            "required": ["id", "name", "kind", "child_id", "child_session_id"]
+          }
+        }
+      },
+      "required": ["__vis_subagent_tasks__"]
+    },
+    "shell_task_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Keep this envelope as the shell Task handle. Pass it back unchanged to a Task tool.",
+      "properties": {
+        "__vis_shell_task__": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Keep the process id, name, snapshot, and token together.",
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "kind": {"const": "bash"},
+            "name": {"type": "string"},
+            "snapshot": {"$ref": "shell-result.json#/$defs/shell_result"},
+            "token": {"type": "string", "minLength": 1},
+            "session_id": {"type": "string", "minLength": 1}
+          },
+          "required": ["id", "kind", "name", "snapshot", "token"]
+        }
+      },
+      "required": ["__vis_shell_task__"]
+    },
+    "guest_value": {
+      "description": "A guest tool argument or result is JSON. A reserved key marks a protocol envelope. Decode nested envelopes in arrays and ordinary maps. The guest sends file envelopes in declared file arguments. The host sends page, print, bind, write, and Task envelopes as results. The guest may pass a decoded Task handle back as a tool argument.",
+      "oneOf": [
+        {"type": ["null", "boolean", "number", "string"]},
+        {"type": "array", "items": {"$ref": "#/$defs/guest_value"}},
+        {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "__vis_bytes__",
+                "__vis_page__",
+                "__vis_print__",
+                "__vis_bind__",
+                "__vis_file__",
+                "__vis_write__",
+                "__vis_host_task__",
+                "__vis_subagent_tasks__",
+                "__vis_shell_task__"
+              ]
+            }
+          },
+          "additionalProperties": {"$ref": "#/$defs/guest_value"}
+        },
+        {"$ref": "#/$defs/bytes_envelope"},
+        {"$ref": "#/$defs/page_envelope"},
+        {"$ref": "#/$defs/print_envelope"},
+        {"$ref": "#/$defs/bind_envelope"},
+        {"$ref": "#/$defs/file_envelope"},
+        {"$ref": "#/$defs/write_envelope"},
+        {"$ref": "#/$defs/host_task_envelope"},
+        {"$ref": "#/$defs/subagent_tasks_envelope"},
+        {"$ref": "#/$defs/shell_task_envelope"}
+      ]
+    },
+    "guest_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Call guest.context at the start of each block. Apply any binding delta before you read the context.",
+      "properties": {
+        "session": {"type": ["object", "null"], "description": "The current session snapshot."},
+        "roots": {
+          "type": "object",
+          "required": ["project_root_path"],
+          "additionalProperties": {"type": "string", "pattern": "^/"},
+          "properties": {"project_root_path": {"type": "string", "pattern": "^/"}}
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Read the limits for this block.",
+          "properties": {
+            "file_limits": {
+              "type": "object",
+              "additionalProperties": {"type": "integer", "minimum": 0},
+              "description": "Use these byte limits in place of file_limit for the given tool ids."
+            }
+          },
+          "required": ["file_limits"]
+        }
+      },
+      "required": ["session", "roots", "limits"]
     }
   }
 }

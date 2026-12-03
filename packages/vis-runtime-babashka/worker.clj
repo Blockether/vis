@@ -75,35 +75,56 @@
 
 (defn- output-writer
   [emit!]
-  (let [remaining (atom (* 64 1024))
-        send! (fn [^bytes raw off len]
-                (let [limit (+ off (min @remaining len))]
-                  (loop [pos off]
-                    (when (< pos limit)
-                      (let [end (min (+ pos 4096) limit)]
-                        (emit! (.encodeToString (Base64/getEncoder) (Arrays/copyOfRange raw pos end)))
-                        (swap! remaining - (- end pos))
-                        (recur end))))))
-        stream (proxy [OutputStream] []
-                 (write
-                   ([raw] (if (number? raw)
-                            (send! (byte-array [(unchecked-byte raw)]) 0 1)
-                            (send! raw 0 (alength ^bytes raw))))
-                   ([raw off len] (send! raw off len))))]
+  (let [remaining
+        (atom (* 64 1024))
+
+        send!
+        (fn [^bytes raw off len]
+          (let [off
+                (long off)
+
+                limit
+                (+ off (min (long @remaining) (long len)))]
+
+            (loop [pos off]
+              (when (< pos limit)
+                (let [end (min (+ pos 4096) limit)]
+                  (emit! (.encodeToString (Base64/getEncoder)
+                                          (Arrays/copyOfRange raw (int pos) (int end))))
+                  (swap! remaining - (- end pos))
+                  (recur end))))))
+
+        stream
+        (proxy [OutputStream] []
+          (write
+            ([raw]
+             (if (number? raw)
+               (send! (byte-array [(unchecked-byte raw)]) 0 1)
+               (send! raw 0 (alength ^bytes raw))))
+            ([raw off len] (send! raw off len))))]
+
     (OutputStreamWriter. stream "UTF-8")))
 
 (defn- run-block
   [source emit!]
-  (let [out (if emit! (output-writer emit!) (StringWriter.))
-        report #(do (.flush ^java.io.Writer out) (if emit! {} {"stdout" (str out)}))]
-    (binding [*out* out
-              *err* out
-              *in* (StringReader. "")]
+  (let [out
+        (if emit! (output-writer emit!) (StringWriter.))
+
+        report
+        #(do (.flush ^java.io.Writer out) (if emit! {} {"stdout" (str out)}))]
+
+    (binding [*out*
+              out
+
+              *err*
+              out
+
+              *in*
+              (StringReader. "")]
 
       (try (read-block source #(do (eval-form %) (.flush ^java.io.Writer out)))
            (report)
-           (catch Throwable t
-             (assoc (report) "error" {"message" (or (ex-message t) (str t))}))))))
+           (catch Throwable t (assoc (report) "error" {"message" (or (ex-message t) (str t))}))))))
 
 (defn- opaque
   [value]
@@ -120,22 +141,35 @@
 (defn- definitions
   []
   (let [owned (apply dissoc (ns-interns guest) @host-names)]
-    [owned (filterv (fn [[nm _]] (contains? owned nm)) @help-forms)]))
+    [owned
+     (filterv (fn [[nm _]]
+                (contains? owned nm))
+       @help-forms)]))
 
 (defn- helper-inventory
   [target]
-  (let [[owned helpers] (definitions)
-        forms (into {} helpers)
-        row (fn [sym] {"name" (str sym) "kind" (if (contains? forms sym) "helper" "value")})]
+  (let [[owned helpers]
+        (definitions)
+
+        forms
+        (into {} helpers)
+
+        row
+        (fn [sym]
+          {"name" (str sym) "kind" (if (contains? forms sym) "helper" "value")})]
+
     (if (nil? target)
       (mapv row (sort (keys owned)))
       (let [sym (symbol (str target))]
         (when (contains? owned sym)
-          (if-let [form (get forms sym)] (pr-str form) (row sym)))))))
+          (if-let [form (get forms sym)]
+            (pr-str form)
+            (row sym)))))))
 
 (defn- capture
   []
-  (let [[owned helpers] (definitions)
+  (let [[owned helpers]
+        (definitions)
 
         helper-names
         (set (map first helpers))
@@ -158,8 +192,10 @@
 
 (defn- bind-tools!
   [{:strs [tools remove]}]
-  (doseq [id remove] (vis/unbind-tool! id))
-  (doseq [entry tools] (vis/bind-tool! entry)))
+  (doseq [id remove]
+    (vis/unbind-tool! id))
+  (doseq [entry tools]
+    (vis/bind-tool! entry)))
 
 (defn- bind-data!
   [{:strs [name value]}]
@@ -175,11 +211,26 @@
   (read-block source eval-form)
   nil)
 
+(def ^:private sdk-state (atom :new))
+
+(defn- install-sdk!
+  [{:strs [source]}]
+  (when-not (and (string? source) (<= (alength (.getBytes ^String source "UTF-8")) (* 1024 1024)))
+    (throw (ex-info "Give SDK source of at most 1 MiB." {})))
+  (when-not (compare-and-set! sdk-state :new :installing)
+    (throw (ex-info "The guest SDK can be installed only once." {})))
+  (read-block source eval)
+  (reset! sdk-state :ready)
+  nil)
+
 (defn- request
   [op code]
   (case op
     "install-runtime"
-    {"protocol" 1 "version" (System/getProperty "babashka.version") "tool-metadata" true}
+    {"protocol" 1 "version" (System/getProperty "babashka.version") "tool-metadata" true "sdk" 2}
+
+    "install-sdk"
+    (install-sdk! code)
 
     "bind-tools"
     (bind-tools! code)
@@ -198,88 +249,123 @@
 (defn- reply!
   [pending {:strs [id] :as reply}]
   (let [[before _] (swap-vals! pending #(when % (dissoc % id)))]
-    (when-let [waiting (get before id)] (deliver waiting reply))))
+    (when-let [waiting (get before id)]
+      (deliver waiting reply))))
 
 (defn- host-call!
   [pending outbox seq-id active? session call tool args kwargs]
-  (let [rpc (swap! seq-id inc)
-        waiting (promise)
-        payload (json/generate-string {"args" (vec args) "kwargs" kwargs})]
-    (swap! pending
-           (fn [calls]
-             (when-not (and calls @active?)
-               (throw (ex-info "No Vis block is active." {})))
-             (when (>= (count calls) 32)
-               (throw (ex-info "Too many active Vis calls." {})))
-             (assoc calls rpc waiting)))
-    (try
-      (.add outbox {"op" "host-call" "id" rpc "session" session "call" call
-                    "tool" tool "payload" payload})
-      (let [{failure "error" raw "value"} @waiting
-            {:strs [error value]} (when raw (json/parse-string raw))]
-        (when (or error failure)
-          (throw (ex-info (or error failure) {:tool tool})))
-        value)
-      (finally (swap! pending #(when % (dissoc % rpc)))))))
+  (let [rpc
+        (swap! seq-id inc)
+
+        waiting
+        (promise)
+
+        payload
+        (json/generate-string {"args" (vec args) "kwargs" kwargs})]
+
+    (swap! pending (fn [calls]
+                     (when-not (and calls @active?) (throw (ex-info "No Vis block is active." {})))
+                     (when (>= (count calls) 32) (throw (ex-info "Too many active Vis calls." {})))
+                     (assoc calls rpc waiting)))
+    (try (.add
+           outbox
+           {"op" "host-call" "id" rpc "session" session "call" call "tool" tool "payload" payload})
+         (let [{failure "error" raw "value"}
+               @waiting
+
+               {:strs [error value]}
+               (when raw (json/parse-string raw))]
+
+           (when (or error failure) (throw (ex-info (or error failure) {:tool tool})))
+           value)
+         (finally (swap! pending #(when % (dissoc % rpc)))))))
 
 (defn- serve!
   [^String socket session]
   (with-open [^SocketChannel ch
               (SocketChannel/open ^java.net.SocketAddress (UnixDomainSocketAddress/of socket))
 
-              r (io/reader (Channels/newInputStream ch) :encoding "UTF-8")
-              ^BufferedWriter w (io/writer (Channels/newOutputStream ch) :encoding "UTF-8")]
-    (let [inbox (LinkedBlockingQueue.)
-          outbox (LinkedBlockingQueue.)
-          seq-id (atom 0)
-          pending (atom {})
-          close! (fn []
-                   (let [[before _] (reset-vals! pending nil)]
-                     (doseq [[_ waiting] before]
-                       (deliver waiting {"error" "The Vis host connection closed."})))
-                   (.add inbox eof)
-                   (.add outbox eof)
-                   (.close ch))
-          reader (future (try (loop []
-                                (when-let [line (.readLine r)]
-                                  (let [message (json/parse-string line)]
-                                    (if (contains? message "op")
-                                      (.add inbox message)
-                                      (reply! pending message)))
-                                  (recur)))
-                              (finally (close!))))
-          writer (future (try (loop []
-                                (let [message (.take outbox)]
-                                  (when-not (identical? message eof)
-                                    (.write w (json/generate-string message))
-                                    (.newLine w)
-                                    (.flush w)
-                                    (recur))))
-                              (finally (close!))))]
-      (try
-        (loop []
-          (let [message (.take inbox)]
-            (when-not (identical? message eof)
-              (let [{:strs [id op code call stream_stdout]} message
-                    active? (atom true)
-                    invoke! (partial host-call! pending outbox seq-id active? session call)
-                    reply (try (if (= "run-block" op)
-                                 (let [{snapshot "session" roots "roots" mcp-names "mcp_names"}
-                                       (invoke! "__bb_context" [] nil)]
-                                   (vis/refresh-mcp! snapshot mcp-names)
-                                   (binding [vis/*invoke* invoke!
-                                              vis/*definitions* helper-inventory
-                                             vis/session snapshot
-                                             vis/roots (update-keys (or roots {}) keyword)]
-                                     {"value" (run-block code
-                                                (when stream_stdout
-                                                  #(.add outbox {"event" "block-stdout" "session" session
-                                                                 "call" call "data" %})))}))
-                                 {"value" (request op code)})
-                               (catch Throwable t {"error" (or (ex-message t) (str t))})
-                               (finally (reset! active? false)))]
-                (.add outbox (assoc reply "id" id)))
-              (recur))))
-        (finally (close!) (future-cancel reader) (future-cancel writer))))))
+              r
+              (io/reader (Channels/newInputStream ch) :encoding "UTF-8")
+
+              ^BufferedWriter w
+              (io/writer (Channels/newOutputStream ch) :encoding "UTF-8")]
+
+    (let [inbox
+          (LinkedBlockingQueue.)
+
+          outbox
+          (LinkedBlockingQueue.)
+
+          seq-id
+          (atom 0)
+
+          pending
+          (atom {})
+
+          close!
+          (fn []
+            (let [[before _] (reset-vals! pending nil)]
+              (doseq [[_ waiting] before]
+                (deliver waiting {"error" "The Vis host connection closed."})))
+            (.add inbox eof)
+            (.add outbox eof)
+            (.close ch))
+
+          reader
+          (future
+            (try (loop []
+
+                   (when-let [line (.readLine r)]
+                     (let [message (json/parse-string line)]
+                       (if (contains? message "op") (.add inbox message) (reply! pending message)))
+                     (recur)))
+                 (finally (close!))))
+
+          writer
+          (future (try (loop []
+
+                         (let [message (.take outbox)]
+                           (when-not (identical? message eof)
+                             (.write w (json/generate-string message))
+                             (.newLine w)
+                             (.flush w)
+                             (recur))))
+                       (finally (close!))))]
+
+      (try (loop []
+
+             (let [message (.take inbox)]
+               (when-not (identical? message eof)
+                 (let [{:strs [id op code call stream_stdout]} message
+                       active? (atom true)
+                       invoke! (partial host-call! pending outbox seq-id active? session call)
+                       reply (try (if (= "run-block" op)
+                                    (do (when-not (= :ready @sdk-state)
+                                          (throw (ex-info
+                                                   "Install the guest SDK before running a block."
+                                                   {})))
+                                        (binding [vis/*invoke* invoke!]
+                                          (let [{snapshot "session" roots "roots" limits "limits"}
+                                                (vis/call "guest.context")]
+                                            (binding [vis/*definitions* helper-inventory
+                                                      vis/*limits* limits
+                                                      vis/session snapshot
+                                                      vis/roots (update-keys roots keyword)]
+
+                                              {"value" (run-block code
+                                                                  (when stream_stdout
+                                                                    #(.add outbox
+                                                                           {"event" "block-stdout"
+                                                                            "session" session
+                                                                            "call" call
+                                                                            "data" %})))}))))
+                                    {"value" (request op code)})
+                                  (catch Throwable t {"error" (or (ex-message t) (str t))})
+                                  (finally (reset! active? false)))]
+
+                   (.add outbox (assoc reply "id" id)))
+                 (recur))))
+           (finally (close!) (future-cancel reader) (future-cancel writer))))))
 
 (apply serve! *command-line-args*)

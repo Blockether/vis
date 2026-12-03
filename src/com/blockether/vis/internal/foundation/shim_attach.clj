@@ -33,6 +33,7 @@
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.persistance.core :as db]
             [com.blockether.vis.internal.python.host :as python-host]
+            [com.blockether.vis.internal.runtime.guest-render :as guest-render]
             [com.blockether.vis.internal.view.core :as view]
             [com.blockether.vis.internal.workspace.read-gate :as read-gate]
             [charred.api :as json]
@@ -138,10 +139,14 @@
   "Build the attachment callbacks for one session. Check that the session owns each id before reading its bytes."
   [{:keys [db-info session-id]}]
   (when (and db-info session-id)
-    (let [rows #(db/db-list-session-attachments-meta db-info session-id)
-          read! (fn [id]
-                  (when (some #(= (str id) (str (:id %))) (rows))
-                    (storage/hydrate (db/db-read-attachment db-info id))))]
+    (let [rows
+          #(db/db-list-session-attachments-meta db-info session-id)
+
+          read!
+          (fn [id]
+            (when (some #(= (str id) (str (:id %))) (rows))
+              (storage/hydrate (db/db-read-attachment db-info id))))]
+
       {:list #(try (mapv attachment-descriptor (rows)) (catch Throwable _ []))
        :read read!
        :reinspect (fn [id]
@@ -278,8 +283,14 @@
   [caller row version]
   (let [actual (or (:version row) 1)]
     (when (and (some? version) (not= version actual))
-      (throw (ex-info (str caller ": attachment " (pr-str (:id row))
-                           " is version " actual ", not " version ". Use the filename to select another version.")
+      (throw (ex-info (str caller
+                           ": attachment "
+                           (pr-str (:id row))
+                           " is version "
+                           actual
+                           ", not "
+                           version
+                           ". Use the filename to select another version.")
                       {:type ::attachment-not-found :target (:id row) :version version})))
     row))
 
@@ -308,8 +319,8 @@
                 :else (some #(when (= (long version) (long (or (:version %) 1))) %) versions)))
         ;; An attachment of the session wins over an outside one of the same name.
         (when (zero? n)
-           (when-let [row (locate-outside caller wanted)]
-             (exact-attachment caller row version)))
+          (when-let [row (locate-outside caller wanted)]
+            (exact-attachment caller row version)))
         (throw (ex-info (if (zero? n)
                           (str caller
                                ": unknown id or filename "
@@ -423,8 +434,7 @@
                                " is kept as a reference for people, so audience='model'"
                                " cannot see it.")
                           {}))
-          (nil? mpl-capture/*attachment-sink*)
-          (throw (ex-info "attach: call inside py3." {}))
+          (nil? mpl-capture/*attachment-sink*) (throw (ex-info "attach: call inside py3." {}))
           (nil? root) (throw (ex-info "attach: the session has no workspace to read the file from."
                                       {}))
           :else (let [{:keys [^java.io.File file refusal]}
@@ -456,12 +466,12 @@
                                      (not (str/blank? (str label)))
                                      (assoc :label (str/trim (str label)))))]
 
-                    (json/write-json-str (dissoc (pending-descriptor 0 recorded) :position)))))))
+                    (dissoc (pending-descriptor 0 recorded) :position))))))
 
 (defn- record-attachment-call
   "Body of `__vis_record_attachment__`: validate the already-decided attachment
    fields, append the map to the active per-block artifact sink, and hand the
-   shim back the stored artifact's DESCRIPTOR as JSON.
+   shim back the stored artifact's descriptor.
 
    The image probe runs ONCE: its `[path w h]` rides that descriptor under
    `:display`, for the inline `vis-image` fence. Everything else is the identity
@@ -477,8 +487,7 @@
                              " attachment limit. Write the bytes to a file and attach its path:"
                              " a larger file stays on disk as a reference.")
                         {}))
-        (nil? mpl-capture/*attachment-sink*) (throw (ex-info "attach: call inside py3."
-                                                             {}))
+        (nil? mpl-capture/*attachment-sink*) (throw (ex-info "attach: call inside py3." {}))
         :else (let [info
                     (display-info (str media-type) (str b64))
 
@@ -499,12 +508,12 @@
                         (not (str/blank? (str label)))
                         (assoc :label (str/trim (str label)))))]
 
-                (json/write-json-str (cond-> (dissoc (pending-descriptor 0 recorded) :position)
-                                       (some? info)
-                                       (assoc :display (vec info))
+                (cond-> (dissoc (pending-descriptor 0 recorded) :position)
+                  (some? info)
+                  (assoc :display (vec info))
 
-                                       (attachments/viewer-document-media-type? (str media-type))
-                                       (assoc :is-document true))))))
+                  (attachments/viewer-document-media-type? (str media-type))
+                  (assoc :is-document true)))))
 
 (defn- attach-call
   "Body of `attach` for each door: `py3` and `vis.attachments.create` of a Python
@@ -519,7 +528,7 @@
     hint "media_type_hint"
     kind "kind"
     audience "audience"
-    label "label"}]
+    label "label"} reply]
   (let [b64
         (str (or b64 ""))
 
@@ -537,7 +546,25 @@
                            audience
                            #(attachments/attached-media-type data hint filename))]
 
-    (record-attachment-call kind media-type b64 filename (alength ^bytes data) audience label)))
+    (reply
+      (record-attachment-call kind media-type b64 filename (alength ^bytes data) audience label)
+      data)))
+
+(defn- guest-row
+  [row]
+  (into {}
+        (map (fn [[k v]]
+               [(str/replace (name k) "-" "_") v]))
+        row))
+
+(defn attach-print-reply
+  "Record one payload or file reference. Return its descriptor and transcript text."
+  [opts]
+  (if (contains? opts "path")
+    (guest-render/attachment-reference-reply (guest-row (record-reference-call opts)) opts)
+    (attach-call opts
+                 (fn [row data]
+                   (guest-render/attachment-reply (guest-row row) data opts)))))
 
 (defn- attachment-tool
   "Wrap an attachment operation with the standard error hook."
@@ -547,25 +574,39 @@
                :ext.symbol/on-error-fn extension/tool-failure-on-error
                :ext.symbol/fn (fn [& args]
                                 (extension/success {:result (apply f args)}))}]
-    (fn [& args]
-      ;; Attachment presentation already records descriptors. Do not duplicate raw
-      ;; upload/download bytes in tool Activity when applying the error hook.
-      (binding [extension/*tool-event-sink* nil]
-        (extension/invoke-symbol-wrapper {:ext/name "foundation-shim-attach"}
-                                         entry
-                                         args
-                                         extension/*current-environment*)))))
+    (with-meta
+      (fn [& args]
+        ;; Attachment presentation already records descriptors. Do not duplicate raw
+        ;; upload/download bytes in tool Activity when applying the error hook.
+        (binding [extension/*tool-event-sink* nil]
+          (extension/invoke-symbol-wrapper {:ext/name "foundation-shim-attach"}
+                                           entry
+                                           args
+                                           extension/*current-environment*)))
+      {:ext.symbol/tag tag})))
 
 (defn attach-bridge-bindings
   "Shared sandbox operations for attachments and apps. Failures use the standard tool error hook."
   []
-  {"__vis_record_attachment__" (attachment-tool 'attach :mutation attach-call)
-   "__vis_record_attachment_reference__" (attachment-tool 'attach :mutation record-reference-call)
+  {"__vis_record_attachment__" (attachment-tool 'attach
+                                                :mutation
+                                                #(attach-call %
+                                                              (fn [row _]
+                                                                (json/write-json-str row))))
+   "__vis_record_attachment_reference__"
+   (attachment-tool 'attach :mutation #(json/write-json-str (record-reference-call %)))
+   "__vis_attach_page__"
+   (attachment-tool 'attach :mutation #(json/write-json-str (attach-print-reply (dissoc % "path"))))
+   "__vis_attach_reference_page__"
+   (attachment-tool 'attach
+                    :mutation
+                    #(json/write-json-str (attach-print-reply (update % "path" identity))))
    "__vis_attachment_limit__" (fn []
                                 (long mpl-capture/*attachment-limit-bytes*))
    "__vis_live_app__" (attachment-tool 'attach :mutation view/app-json!)
    "__vis_live_app_changed__"
-   (attachment-tool 'attach :observation
+   (attachment-tool 'attach
+                    :observation
                     #(json/write-json-str (python-host/start-readiness-task! (view/app-watch! %))))
    "__vis_list_attachments__" (attachment-tool 'list_attachments
                                                :observation

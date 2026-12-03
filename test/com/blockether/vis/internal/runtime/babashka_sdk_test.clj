@@ -12,6 +12,7 @@
             [com.blockether.vis.internal.loop.environment :as environment]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.execution :as guest]
+            [com.blockether.vis.internal.runtime.guest :as sdk]
             [com.blockether.vis.internal.runtime.python :as python]
             [com.blockether.vis.internal.sandbox.jail :as jail]
             [com.blockether.vis.internal.session.agents :as agents]
@@ -40,7 +41,7 @@
 (defn- block!
   [env code & [options]]
   (let [result (guest/run-block! env code options)]
-    (expect (nil? (:error result)) (pr-str (:error result)))
+    (expect (nil? (:error result)) (pr-str {:source code :error (:error result)}))
     (:stdout result)))
 
 (defn- check-tools!
@@ -129,7 +130,7 @@
   (expect (= "nil\n" (block! env "(prn (vis/doc \"../sessions.db\"))")))
   (expect (= "[]\n" (block! env "(prn (vis/defs))")))
   (block! env "(defn probe \"Probe doc.\" [x] (inc x)) (def test-value 42)")
-  (expect (= (str "[{\"name\" \"probe\", \"kind\" \"helper\"} {\"name\" \"test-value\", \"kind\" \"value\"}]\n")
+  (expect (= "[{\"name\" \"probe\", \"kind\" \"helper\"} {\"name\" \"test-value\", \"kind\" \"value\"}]\n"
              (block! env "(prn (vis/defs))")))
   (expect (str/includes? (block! env "(println (vis/defs 'probe))") "(defn probe"))
   (expect (= "[]\n" (block! env "(ns-unmap *ns* 'probe) (ns-unmap *ns* 'test-value) (prn (vis/defs))")))
@@ -139,8 +140,10 @@
                                      "['vis/show 'vis/defs 'vis/edit 'vis.ui/button 'vis/grep])))")))]
     (doseq [contract contracts]
       (expect (document/valid? "symbol" contract) (pr-str contract)))
+    (expect (= "observation" (get (first contracts) "tag")))
     (expect (= "mutation" (get (nth contracts 2) "tag")))
-    (expect (= ["path" "start-or-opts" "start" "end"] (mapv #(get % "name") (get (first contracts) "parameters"))))))
+    (let [show (some #(when (= "show" (:guest/id %)) %) sdk/verbs)]
+      (expect (= (extension/symbol-contract show "vis/show") (first contracts))))))
 
 (defn- check-files!
   [env dir]
@@ -159,10 +162,34 @@
                          " {:limit 1}) n (vis/next-page p)] "
                          "(println (boolean (re-find #\"1-1 of 3\" (str p))) "
                          "(boolean (re-find #\"2│ second\" (str n))) (= 3 (:next-offset n))))"))))
+    (expect (= "true true\n"
+               (block! env
+                       (str "(let [f " path " p (vis/show f {:limit 1})] "
+                            "(spit f \"first\\r\\nsecond-reopened\\r\\nthird\\r\\n\") "
+                            "(println (clojure.string/includes? (str (vis/next-page p)) \"2│ second-reopened\") "
+                            "(clojure.string/ends-with? (vis/all p 1) \"… more lines remain; next starts at 2.\")))"))))
+    (spit file "first\r\nsecond\r\nthird\r\n")
     (expect (= "2│ changed\n3│ again\n"
                (block! env
                        (str "(println (vis/edit " path " \"second\" \"changed\\r\\nagain\"))"))))
     (expect (= "first\r\nchanged\r\nagain\r\nthird\r\n" (slurp file)))
+    (let [handler sdk/handler]
+      (with-redefs [sdk/handler (fn [ctx tool]
+                                  (let [invoke (handler ctx tool)]
+                                    (if (= "edit" tool)
+                                      (fn [& args]
+                                        (assoc-in (apply invoke args) ["__vis_write__" "expect"]
+                                                  (apply str (repeat 64 "0"))))
+                                      invoke)))]
+        (expect (= (str (.getPath file) ": file changed during the call; no edit was written.\n")
+                   (block! env (str "(try (vis/edit " path " \"changed\" \"must not write\") "
+                                    "(catch Exception e (println (ex-message e))))"))))))
+    (expect (= "first\r\nchanged\r\nagain\r\nthird\r\n" (slurp file)))
+    (expect (= "edit: old #1: expected one match, found 0\n"
+               (block! env (str "(try (vis/edit " path " \"missing\" \"new\") "
+                                "(catch Exception e (println (ex-message e))))"))))
+    (expect (= "ls: limit must be an int >= 1 or nil, got true\n"
+               (block! env "(try (vis/ls \".\" {:limit true}) (catch Exception e (println (ex-message e))))")))
     (expect
       (=
         "true true\n"
@@ -175,6 +202,42 @@
         (block!
           env
           "(let [p (vis/grep {:query \"defn\" :paths [\"src\"] :limit 1 :context 0}) n (vis/next-page p)] (println (some? (:next-offset p)) (not= (str p) (str n))))")))))
+
+(defn- check-write-authority!
+  [env dir]
+  (let [submitted (io/file dir "submitted.txt")
+        other (io/file dir "other.txt")
+        submitted-path (.getPath submitted)
+        other-path (.getPath other)
+        original "a\n"
+        handler sdk/handler
+        run (fn [id code reply]
+              (spit submitted original)
+              (spit other original)
+              (let [stdout (with-redefs [sdk/handler (fn [ctx tool]
+                                                      (if (= id tool) reply (handler ctx tool)))]
+                             (block! env (str "(try " code " (catch Exception e (println (ex-message e))))")))]
+                [stdout (slurp submitted) (slurp other)]))
+        edit-code (str "(vis/edit " (pr-str submitted-path) " \"a\" \"b\")")
+        valid-reply (fn [source old new]
+                      ((handler {} "edit") source old new))
+        result-other (run "edit" edit-code
+                          (fn [& args]
+                            (assoc-in (apply valid-reply args) ["__vis_write__" "path"] other-path)))
+        result-no-file (run "tools" "(vis/tools)"
+                            (fn []
+                              (valid-reply {"__vis_file__" {"path" other-path "state" "ok"
+                                                           "data" {"__vis_bytes__" "YQo="}}} "a" "b")))
+        result-duplicate (run "edit" edit-code
+                              (fn [& args]
+                                (let [write (apply valid-reply args)]
+                                  (assoc write "value" [write]))))]
+    (expect (= [(str other-path ": write path was not sent by this call.\n") original original]
+               result-other))
+    (expect (= [(str other-path ": write path was not sent by this call.\n") original original]
+               result-no-file))
+    (expect (= [(str submitted-path ": this call returned more than one write for the path.\n") original original]
+               result-duplicate))))
 
 (defn- check-tasks!
   [env]
@@ -223,7 +286,7 @@
              (finally (doseq [settle @attempts]
                         (settle (constantly {:state :cancelled})))))))))
 
-(defn- fixture-job "Add one to the test value." [value] (inc value))
+(defn- fixture-job "Add one to the test value." [value] (inc (long value)))
 
 (defn- check-extension-task!
   [env]
@@ -436,6 +499,7 @@
                           (check-discovery! env)
                           (check-context! env)
                           (check-files! env dir)
+                          (check-write-authority! env dir)
                           (check-tasks! env)
                           (check-extension-task! env)
                           (check-pages! env (str (io/file dir "rows.txt")))

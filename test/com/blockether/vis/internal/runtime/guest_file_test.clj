@@ -1,0 +1,123 @@
+(ns com.blockether.vis.internal.runtime.guest-file-test
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.guest-file :as file]
+            [lazytest.core :refer [defdescribe expect it]])
+  (:import [java.nio.charset StandardCharsets]
+           [java.util Base64]))
+
+(defn- utf8 [^String text] (.getBytes text StandardCharsets/UTF_8))
+
+(defn- content [text] {"path" "/project/rows.txt" "state" "ok" "data" (utf8 text)})
+
+(defn- message [f]
+  (try (f) (catch clojure.lang.ExceptionInfo e (ex-message e))))
+
+(defdescribe text-file-operations
+  (it "numbers mixed line endings and gives the next line and footer"
+      (let [source (content "a\r\nb\rc\n")]
+        (expect (= {:text "rows.txt  2-2 of 3\n2│ b"
+                    :next-offset 3
+                    :footer "… more lines remain; next starts at 3."}
+                   (file/show-page "rows.txt" source 2 nil 1)))
+        (expect (= {:text "rows.txt  1-3 of 3\n1│ a\n2│ b\n3│ c" :next-offset nil :footer nil}
+                   (file/show-page "rows.txt" source 1 4 1)))
+        (expect (= "rows.txt  0 lines of 3" (:text (file/show-page "rows.txt" source 9 nil 1))))))
+  (it "reports file states and invalid UTF-8 before text processing"
+      (doseq [[source reason]
+              [[{"state" "missing"} "[Errno 2] No such file or directory: '/project/rows.txt'"]
+               [{"state" "directory"} "[Errno 21] Is a directory: '/project/rows.txt'"]
+               [{"state" "large"} "rows.txt: file is larger than 16777216 bytes."]
+               [{"state" "ok" "data" (byte-array [65 -1])} "rows.txt: not UTF-8 at byte 1"]]]
+        (let [source (assoc source "path" "/project/rows.txt")]
+          (expect (= reason (message #(file/show-page "rows.txt" source 1 nil 1))))
+          (expect (= reason (message #(file/edit-result "rows.txt" source "a" "b")))))))
+  (it "edits the original bytes and previews the changed lines"
+      (let [{:keys [data] digest :expect} (file/edit-result "rows.txt" (content "abc") "abc" "new")]
+        (expect (= "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" digest))
+        (expect (= "new" (String. ^bytes data StandardCharsets/UTF_8))))
+      (let [source (content "before\r\nmid\r\nend\r\n")
+            {:keys [data preview]} (file/edit-result "rows.txt" source [["end" "done"] ["before" "a\r\nb"]] nil)]
+        (expect (= "a\r\nb\r\nmid\r\ndone\r\n" (String. ^bytes data StandardCharsets/UTF_8)))
+        (expect (= "1│ a\n2│ b\n4│ done" preview))
+        (expect (= {:preview "No changed lines to show."} (file/edit-result "rows.txt" source "mid" "mid"))))
+      (let [long-line (apply str (repeat 401 "😀"))
+            preview (:preview (file/edit-result "rows.txt" (content "old") "old" long-line))]
+        (expect (str/ends-with? preview "😀…"))
+        (expect (= 401 (.codePointCount ^String preview 3 (count preview)))))
+      (let [data (str/join "\n" (repeat 51 "row"))]
+        (expect (str/ends-with? (:preview (file/edit-result "rows.txt" (content "old") "old" data))
+                                "50│ row\n… more changed lines."))))
+  (it "counts overlapping matches and refuses overlapping changes"
+      (let [source (content "aaabc")]
+        (expect (= "edit: old #1: expected one match, found 2"
+                   (message #(file/edit-result "rows.txt" source "aa" "new"))))
+        (expect (= "edit: old #1: expected one match, found 0"
+                   (message #(file/edit-result "rows.txt" source "absent" "new"))))
+        (expect (= "edit: old #2 overlaps old #1; one match each"
+                   (message #(file/edit-result "rows.txt" source [["ab" "new"] ["bc" "other"]] nil)))))))
+
+
+(defn- decode-bytes ^bytes [^String data] (.decode (Base64/getDecoder) data))
+
+(defn- encode-bytes [^bytes data] (.encodeToString (Base64/getEncoder) data))
+
+(defn- page-answer [text next-offset footer]
+  {"text" text "next_offset" next-offset "footer" footer})
+
+(defn- edit-answer [source preview data]
+  (let [after (cond
+                (nil? data) source
+                (contains? source "base64") {"base64" (encode-bytes data)}
+                :else {"text" (String. ^bytes data StandardCharsets/UTF_8)})]
+    (expect (= (some? data) (not= after source)))
+    {"preview" preview "file" after}))
+
+(defn- observe [root source tool f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo error
+         (cond-> {"message" (str/replace (ex-message error) root "<root>")}
+           (= "edit" tool) (assoc "file" source)))))
+
+(defn- pure-answer [path file source {:strs [tool start end limit old new]}]
+  (case tool
+    "show" (let [{:keys [text next-offset footer]} (file/show-page path file start end limit)]
+             (page-answer text next-offset footer))
+    "edit" (let [{:keys [preview data]} (file/edit-result path file old new)]
+             (edit-answer source preview data))))
+
+(defn- rpc-answer [root file source {:strs [tool start end limit old new]}]
+  (let [handler (guest/handler {:environment {:workspace/root root}} tool)
+        arg {"__vis_file__" (if-let [data (get file "data")]
+                              (assoc file "data" {"__vis_bytes__" (encode-bytes data)})
+                              file)}]
+    (case tool
+      "show" (let [page (get (handler arg {"start" start "end" end "limit" limit}) "__vis_page__")
+                   next-offset (get page "next_offset")]
+               (expect (= (when next-offset {"tool" "show"
+                                             "args" [(get file "path") next-offset nil {"limit" limit}]
+                                             "kwargs" nil})
+                          (get page "next")))
+               (page-answer (get page "text") next-offset (get-in page ["data" "footer"])))
+      "edit" (let [result (handler arg old new)
+                   data (get-in result ["__vis_write__" "data" "__vis_bytes__"])
+                   printed (if data (get result "value") result)]
+               (expect (contains? printed "__vis_print__"))
+               (edit-answer source (get printed "value") (some-> data decode-bytes))))))
+
+(defdescribe shared-file-verb-cases
+  (it "gives the Python shim results from the pure functions and RPC handlers"
+      (let [{:strs [path cases]} (json/read-json (slurp (io/resource "vis-contract/fixtures/file-verbs.json")
+                                                     :encoding "UTF-8"))
+            root (.getCanonicalPath (io/file "target/file-verb-fixture"))]
+        (doseq [{case-name "name" source "file" {:strs [tool] :as call} "call" expected "expect"} cases]
+          (let [{:strs [state base64 text]} source
+                data (cond base64 (decode-bytes base64) text (utf8 text))
+                file (cond-> {"path" (str (io/file root path)) "state" (or state "ok")}
+                       data (assoc "size" (alength ^bytes data) "data" data))]
+            (expect (= expected (observe root source tool #(pure-answer path file source call)))
+                    (str case-name " (pure)"))
+            (expect (= expected (observe root source tool #(rpc-answer root file source call)))
+                    (str case-name " (RPC)")))))))

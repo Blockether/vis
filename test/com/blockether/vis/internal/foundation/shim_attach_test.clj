@@ -954,16 +954,22 @@
       (expect (re-find #"RAISED True" so))
       (expect (re-find #"MISSING" so)))))
 
-(defdescribe attachment-id-with-version-test
+(defdescribe
+  attachment-id-with-version-test
   (it "keeps an ID exact when a version is supplied"
-      (let [ctx (ctx-with-root (temp-root))
-            result (binding [mpl-capture/*attachment-reader* (versioned-reader)]
-                     (block ctx
-                            (str "assert get_attachment('v2', version=2)['id'] == 'v2'\n"
-                                 "assert get_attachment({'id': 'v2'}, version=2)['id'] == 'v2'\n"
-                                 "try:\n    get_attachment('v2', version=3)\n"
-                                 "except Exception as e:\n    assert 'v2' in str(e) and 'version 2' in str(e)\n"
-                                 "else:\n    raise AssertionError('wrong version accepted')\n")))]
+      (let [ctx
+            (ctx-with-root (temp-root))
+
+            result
+            (binding [mpl-capture/*attachment-reader* (versioned-reader)]
+              (block
+                ctx
+                (str "assert get_attachment('v2', version=2)['id'] == 'v2'\n"
+                     "assert get_attachment({'id': 'v2'}, version=2)['id'] == 'v2'\n"
+                     "try:\n    get_attachment('v2', version=3)\n"
+                     "except Exception as e:\n    assert 'v2' in str(e) and 'version 2' in str(e)\n"
+                     "else:\n    raise AssertionError('wrong version accepted')\n")))]
+
         (expect (nil? (:error result))))))
 
 ;; Regression, session 55ed67f6 (iOS companion work): `attach` returned None and
@@ -1190,7 +1196,7 @@
         [ctx {}]
         (let [code (str
                      "g = globals()\n"
-                     "fake = {\"__vis_record_attachment__\": lambda *a: \"[Ljava@1\",\n"
+                     "fake = {\"__vis_attach_page__\": lambda *a: \"[Ljava@1\",\n"
                      "        \"__vis_list_attachments__\": lambda *a: \"<html>no</html>\",\n"
                      "        \"__vis_get_attachment__\": lambda *a: \"[#object[Row]]\"}\n"
                      "saved = {k: g[k] for k in fake if k in g}\n"
@@ -1206,6 +1212,23 @@
           (expect (= (str "RuntimeError:attach:True RuntimeError:list_attachments:True "
                           "RuntimeError:get_attachment:True\n")
                      (:stdout (ep/run-python-block ctx code "t1/i1")))))))
+  (it
+    "prints the attachment door reply and returns only its descriptor"
+    (tpc/with-own
+      [ctx {}]
+      (let
+        [out
+         (ep/run-python-block
+           ctx
+           (str
+             "import json\n" "def bridge(options):\n"
+             "    assert options['base64'] == 'eA==' and options['filename'] == 'x.txt'\n"
+             "    return json.dumps({'__vis_print__': 'from host', 'value': {'media-type': 'text/plain'}})\n"
+             "globals()['__vis_attach_page__'] = bridge\n"
+             "assert attach(b'x', 'x.txt') == {'media_type': 'text/plain'}\n")
+           "t1/i1")]
+        (expect (nil? (:error out)))
+        (expect (= "from host\n" (:stdout out))))))
   (it "crosses the jailed worker boundary without adding Python source context"
       (tpc/with-own
         [ctx {} (constantly [(System/getProperty "user.dir")]) {:worker? true :jail-enabled? true}]
