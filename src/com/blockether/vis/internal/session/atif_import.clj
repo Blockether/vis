@@ -5,7 +5,7 @@
             [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.util :as util]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import (java.nio.charset StandardCharsets)
            (java.time Instant)
            (java.util.function Supplier)))
@@ -184,7 +184,7 @@
             :llm_actual_model (when (string? (get step "model_name")) (get step "model_name"))
             :llm_thinking (text-content (get step "reasoning_content"))
             :llm_assistant_prose (text-content (get step "message"))
-            :request_health (nippy/freeze {:cache-warms warms
+            :request_health (storage-codec/encode {:cache-warms warms
                                            :atif-omit-step (nil? step)
                                            :atif-step-error (get extra "error")
                                            :atif-imported-step (some? step)
@@ -194,7 +194,7 @@
                                            :atif-unattributed-cost
                                            (true? (get extra "is_unattributed_cost"))})
             :code (str/join "\n" (map :src forms))
-            :tool_calls (when (seq forms) (nippy/freeze forms))
+            :tool_calls (when (seq forms) (storage-codec/encode forms))
             :created_at created
             :finished_at (or (numeric extra ["finished_at_ms"] true) created)})))
 
@@ -348,7 +348,7 @@
                 :inherited_turns 0
                 :spawn_key id
                 :spawn_fingerprint id
-                :checkpoint (nippy/freeze [])
+                :checkpoint (storage-codec/encode [])
                 :created_at created}))]
           (mapcat #(session-rows % id (or leader-id id) (inc depth) created))
           children)))

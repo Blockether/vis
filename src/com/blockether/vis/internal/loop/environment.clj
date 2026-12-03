@@ -667,7 +667,7 @@
             (when resolved-session-id (transcript/load-prompt-cache-state db-info session-state-id))
             ;; Context wiring (see ctx-loop). `ctx-atom` carries stable session
             ;; context, while `turn-state-atom` tracks live counters. Seeded fresh;
-            ;; reloaded from session_turn_state.ctx (Nippy BLOB) on session resume.
+            ;; reloaded from session_turn_state.ctx (JSON BLOB) on session resume.
             ctx-atom (ctx-loop/make-ctx-atom session-id)
             ;; Large folds already invalidate the provider cache. Once their cumulative
             ;; newly reclaimed wire crosses the threshold, rebase the standing session
@@ -1020,13 +1020,13 @@
         ;; are not in the DB: they come back from the session snapshot file
         ;; (`python.env/restore-session-defs!`).
         (when resolved-session-id
-          ;; The latest session_turn_state.ctx (Nippy BLOB) carries the persisted
+          ;; The latest session_turn_state.ctx (JSON BLOB) carries the persisted
           ;; context snapshot. Cursor is iter-local so we don't restore it; the
           ;; renderer stamps a fresh one from the loop counters.
           (try (when-let [persisted-ctx (persistance/db-load-latest-ctx db-info session-id)]
-                 ;; The Nippy blob IS the whole ctx now (no separate task/fact/archive
+                 ;; The JSON frame IS the whole ctx now (no separate task/fact/archive
                  ;; tables). It has no `"engine_*"` ephemeral keys (stripped before
-                 ;; Nippy), so re-seed those empty here so swap! callers don't need
+                 ;; JSON), so re-seed those empty here so swap! callers don't need
                  ;; nil-guards. Read once, on resume; the live render stays in-memory.
                  (reset! ctx-atom (assoc persisted-ctx
                                     "session_id" session-id

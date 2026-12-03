@@ -179,7 +179,7 @@
           (slash-result->answer-markdown slash-result)
 
           ;; Persist the canonical cursor state just like a normal turn: gc-pass,
-          ;; strip cursor metadata, then drop ephemerals before Nippy-encoding.
+          ;; strip cursor metadata, then drop ephemerals before JSON encoding.
           ctx-snapshot
           (when-let [ca (:ctx-atom env)]
             (let [clean (compaction/durable-context-snapshot env @ca)]
@@ -572,7 +572,7 @@
         ;; persisted forms rows). The renderer stamps the cursor in fresh each
         ;; call; we drop the cursor before persisting because the next-turn
         ;; loader will derive a new cursor from the loop counters (cursor
-        ;; is iter-local, not turn-local). Persisted Nippy-encoded to
+        ;; is iter-local, not turn-local). Persisted JSON-encoded to
         ;; session_turn_state.ctx in the same transaction that flips the
         ;; turn status, so live CTX = ctx on the latest turn-state for the
         ;; latest turn-soul of the session_state.

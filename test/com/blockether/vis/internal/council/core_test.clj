@@ -14,7 +14,7 @@
             [honey.sql :as sql]
             [lazytest.core :refer [defdescribe describe expect it]]
             [next.jdbc :as jdbc]
-            [taoensso.nippy :as nippy]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
             [taoensso.telemere :as tel]))
 
 (wiring/install!)
@@ -95,7 +95,7 @@
                                :spawn_key sid
                                :spawn_fingerprint "fixture"
                                :created_at 1
-                               :checkpoint (nippy/freeze [])}]}))
+                               :checkpoint (storage-codec/encode [])}]}))
      w)))
 
 (defn- publish [{:keys [db fleet actor]} opts] (council 'publish! db #(deref fleet) actor opts))

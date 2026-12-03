@@ -2,7 +2,7 @@
 -- V1__schema.sql — THE single unified vis SQLite schema (snake_string epoch).
 -- One consolidated baseline: clean CREATEs only, no historical ALTER chain or
 -- V2+ files. Flyway history from an older split baseline is repaired in place.
--- All persisted payloads are canonical snake_case STRING-keyed JSON/Nippy;
+-- All persisted payloads are JSON with string object keys;
 -- pre-epoch (keyword-era) databases are not migrated — start a fresh DB.
 -- SQLite resolves the circular session_soul <-> session_state refs at row
 -- time, so the forward reference is fine.
@@ -371,7 +371,7 @@ CREATE TABLE session_state (
   version               INTEGER NOT NULL CHECK (version >= 0),
   llm_root_provider     TEXT,
   llm_root_model        TEXT,
-  prompt_cache_state    BLOB,  -- Nippy: one latest exact provider-prefix checkpoint
+  prompt_cache_state    BLOB,  -- JSON: one latest exact provider-prefix checkpoint
   prompt_cache_expires_at INTEGER,
   created_at            INTEGER NOT NULL,
 
@@ -501,11 +501,11 @@ CREATE TABLE session_turn_state (
                                CHECK (prior_outcome IS NULL OR
                                       prior_outcome IN ('complete', 'cancelled', 'error')),
 
-  -- Nippy-encoded CTX snapshot as of the END of this turn version. NULL while
+  -- JSON-encoded CTX snapshot as of the END of this turn version. NULL while
   -- running; written by the (done ...) handler in the status-flip transaction.
   ctx                          BLOB,
 
-  -- Nippy-encoded STRUCTURED terminal error for a status='error' turn. NULL for
+  -- JSON-encoded STRUCTURED terminal error for a status='error' turn. NULL for
   -- a successful turn.
   error                        BLOB,
 
@@ -609,7 +609,7 @@ CREATE TABLE session_turn_iteration (
   -- The python_execution program this iteration executed.
   code                            TEXT NOT NULL,
 
-  -- Nippy-encoded vec of executed forms. Each form carries printed stdout or an
+  -- JSON-encoded vec of executed forms. Each form carries printed stdout or an
   -- error; NULL/empty on empty iterations.
   tool_calls                      BLOB,
   -- Counts from tool_calls, written with it. NULL on a row from an earlier Vis:

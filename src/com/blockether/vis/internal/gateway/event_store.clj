@@ -2,9 +2,10 @@
   "Process-local replay frames retain locally assigned cursors, never shared-bus sequence numbers.
    A small frame stays in its descriptor as frozen bytes; a larger one goes to a file."
   (:require [com.blockether.vis.internal.gateway.turn-archive :as archive]
-            [taoensso.nippy :as nippy]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
             [taoensso.telemere :as tel])
-  (:import [java.util.concurrent.atomic AtomicLong]))
+  (:import [java.nio.charset StandardCharsets]
+           [java.util.concurrent.atomic AtomicLong]))
 
 (defonce ^:private locks (vec (repeatedly 64 #(Object.))))
 
@@ -50,19 +51,18 @@
           block-id
           (assoc "block_id" block-id))]
 
-    (try (let [^bytes frozen
-               (nippy/freeze event {:compressor nil})
-
-               size
-               (alength frozen)]
+    (try (let [document (.getBytes (storage-codec/json-document event) StandardCharsets/UTF_8)
+               ^bytes frozen (storage-codec/encode-document document)
+               size (alength frozen)
+               decoded-size (alength document)]
 
            (if (and (<= size (long *inline-max-bytes*)) (claim-inline! size))
              (assoc descriptor
                ::frozen frozen
-               ::bytes size)
+               ::bytes decoded-size)
              (assoc descriptor
                ::file (archive/write-frozen! frozen)
-               ::bytes size)))
+               ::bytes decoded-size)))
          (catch Exception e
            (tel/log! {:level :error :id ::write-failed :data {:error-class (.getName (class e))}})
            (assoc descriptor ::missing? true)))))
@@ -70,7 +70,7 @@
 (defn read-event
   [descriptor]
   (if-let [frozen (::frozen descriptor)]
-    (nippy/thaw frozen)
+    (storage-codec/decode frozen)
     (archive/read-turn (::file descriptor))))
 
 (defn delete-event!

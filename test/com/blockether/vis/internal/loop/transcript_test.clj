@@ -7,7 +7,7 @@
             [com.blockether.vis.test-temp :as test-temp]
             [lazytest.core :refer [defdescribe expect it]]
             [next.jdbc :as jdbc]
-            [taoensso.nippy :as nippy]))
+            [com.blockether.vis.internal.storage-codec :as storage-codec]))
 
 (h/use-mem-store!)
 
@@ -105,7 +105,7 @@
                           [(str step) :forms-vec 0 :activity :rows])]
         (db/db-update-session-turn! store turn {:status :done})
         (jdbc/execute! ds ["UPDATE session_turn_iteration SET tool_calls = ? WHERE id = ?"
-                           (nippy/freeze forms) (str step)])
+                           (storage-codec/encode forms) (str step)])
         (expect (= (:rows page) (rows)))
         (with-redefs-fn {#'sqlite/activity-first-pages (fn [_ _] {aid page})}
           #(#'sqlite/drop-stored-activity-rows! ds))
@@ -140,7 +140,7 @@
         (jdbc/execute! ds ["DELETE FROM session_turn_iteration WHERE id = ?" (str step)])
         (expect (nil? (output)))
         (sqlite/execute! store {:insert-into :session_turn_iteration
-                                :values [(assoc row :tool_calls (nippy/freeze [{:stdout "replacement"}]))]})
+                                :values [(assoc row :tool_calls (storage-codec/encode [{:stdout "replacement"}]))]})
         (expect (= "replacement" (output))))))
 
 (defdescribe settled-turn-revision-repair

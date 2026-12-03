@@ -59,7 +59,7 @@
     [com.blockether.vis.internal.workspace.core :as workspace]
     [com.blockether.vis.contract.gateway :as gateway-contract]
     [com.blockether.vis.internal.paths :as paths]
-    [taoensso.nippy :as nippy]
+    [com.blockether.vis.internal.storage-codec :as storage-codec]
     [babashka.fs :as fs]
     [lazytest.core :refer [around around-each defdescribe expect it set-ns-context!]])
   (:import [com.sun.net.httpserver HttpServer HttpHandler HttpExchange]
@@ -2707,9 +2707,8 @@ ext.expose(jenkins, name='glms_jenkins')
                          (expect (= "BuildStatus" (get value "__vis_object__")))
                          (expect (= (str job ":4:0") (get-in value ["__vis_attrs__" "state"])))
                          (expect (= 2 (count @events)))
-                         (expect (= (pr-str {"state"
-                                             (if (= job "job") "job:4:0" "password=[REDACTED]")})
-                                    (get-in projection [:rows 0 :result-summary])))
+                         (expect (= {"state" (if (= job "job") "job:4:0" "password=[REDACTED]")}
+                                    (json/read-json (get-in projection [:rows 0 :result-summary]))))
                          (expect (not (str/includes? (pr-str projection) "__vis_")))
                          (expect (not (str/includes? (pr-str projection) "fixture-runtime-secret")))
                          (expect (activity-contract/valid-projection? projection))))))))
@@ -3346,7 +3345,7 @@ ext.tool(wake_now, activity=vis.activity.Activity(label='Wake session', show_sta
                                       :spawn_key child
                                       :spawn_fingerprint "fixture"
                                       :created_at 1
-                                      :checkpoint (nippy/freeze [])}]})
+                                      :checkpoint (storage-codec/encode [])}]})
 
         served
         (atom [])

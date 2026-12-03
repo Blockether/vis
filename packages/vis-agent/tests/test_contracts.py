@@ -30,6 +30,16 @@ def test_schemas_are_the_only_contract_resources():
         assert not hasattr(_contracts, retired)
 
 
+def test_store_codec_accepts_the_engine_fixture():
+    fixture_path = (
+        Path(__file__).resolve().parents[2]
+        / "vis-contract/resources/vis-contract/fixtures/storage-codec.json"
+    )
+    value = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert _contracts.problems("codec", None, value) == []
+    assert _contracts.problems("codec", None, {**value, "version": 2})
+
+
 def test_native_preload_accepts_names_but_not_qualified_vars():
     assert _contracts.problems("native-preload", None, ["example.my-module"]) == []
     assert _contracts.problems("native-preload", None, ["example.my-module/start!"])

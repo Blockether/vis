@@ -16,7 +16,7 @@
             [lazytest.core :as lt]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
-            [taoensso.nippy :as nippy]))
+            [com.blockether.vis.internal.storage-codec :as storage-codec]))
 
 (def ^:dynamic *store* nil)
 
@@ -61,7 +61,7 @@
    (:row_count
      (first (raw-query store {:select [[[:count :*] :row_count]] :from [table] :where where})))))
 
-(defn thaw-blob "Thaw a nippy BLOB from a raw query result." [^bytes bs] (when bs (nippy/thaw bs)))
+(defn thaw-blob "Thaw a framed JSON BLOB from a raw query result." [^bytes bs] (when bs (storage-codec/decode bs)))
 
 (defn- fresh-workspace!
   "Insert a workspace row rooted at a throwaway temp dir, satisfying

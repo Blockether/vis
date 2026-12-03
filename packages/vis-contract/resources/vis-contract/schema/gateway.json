@@ -14010,7 +14010,7 @@
       "additionalProperties": false,
       "properties": {
         "format_version": {
-          "const": 1
+          "enum": [1, 2]
         },
         "vis_version": {
           "type": "string"

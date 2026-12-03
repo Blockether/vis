@@ -38,9 +38,8 @@
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.walk :as walk]
             [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy])
   (:import [javax.sql DataSource]
            [java.io File]
            [java.nio.charset StandardCharsets]
@@ -435,55 +434,28 @@
    in the checkout again. The copy stays on disk."
   [["workspace" "repo_root" "root" "workspace_kind = 'draft'"]])
 
-(def ^:private retired-blob-columns
-  "Nippy BLOB columns whose stored values can hold a name in `retired-blob-keywords`
-   or `retired-blob-strings`, as `[table column]`.
-
-   The sandbox `shell` tool is now `bash`. Old Activity rows and transcript forms
-   name the old tool, and no reader knows the old names."
-  [["session_turn_iteration" "tool_calls"] ["activity_invocation" "payload"]
-   ["activity_history" "metadata"]])
-
-(def ^:private retired-blob-keywords
-  "Keywords in `retired-blob-columns` that are renamed, as `{old new}`."
-  {:shell :bash
-   :_shell-logs :_bash-logs
-   :_shell-type :_bash-type
-   :_shell-wait :_bash-wait
-   :_shell-stop :_bash-stop
-   :shell-handle :bash-handle
-   :user-shell :user-bash
-   :shell-run :bash-run
-   :shell-bg :bash-bg})
-
-(def ^:private retired-blob-strings
-  "String values in `retired-blob-columns` that are renamed, as `{old new}`. They
-   change only under a key in `retired-blob-string-keys`."
-  {"shell" "bash" "_shell_logs" "_bash_logs" "_shell_type" "_bash_type" "Shell" "Bash"})
-
-(def ^:private retired-blob-string-keys
-  "The map keys whose string value names a tool, an operation or a group."
-  #{:op :operation :presenter :kind :label :tool-name :vis/tool-name "op" "kind" "operation"})
-
 (def ^:private aggregate-json-generation
   "First store generation that uses JSON for aggregate identifiers and Python state."
   25)
 
+(def ^:private blob-json-generation
+  "First store generation that uses versioned JSON frames for BLOB values."
+  26)
+
 (def ^:private schema-generation
   "The generation of the store shape that this Vis leaves: one step for each entry in
    `retired-columns`, `janitor-retired-columns`, `retired-values`, `retired-rows`,
-   `retired-copies` and `retired-blob-columns`, plus one for the aggregate JSON
-   format. Those lists
+   `retired-copies` and `retired-blob-columns`, plus one for each JSON format. Those lists
    only grow, never remove an entry, so a newer Vis always has a higher generation. An
    older Vis cannot run against a store that a newer Vis removed columns or values from
    (#455)."
-  (+ 1
+  (+ 2
      (count retired-columns)
      (count janitor-retired-columns)
      (count retired-values)
      (count retired-rows)
      (count retired-copies)
-     (count retired-blob-columns)))
+     (count legacy/retired-blob-columns)))
 
 (defn- stored-generation
   "The generation that `conn`'s store records, or 0 for a store from before the record."
@@ -962,63 +934,18 @@
              (.executeUpdate st))
            (catch Throwable _ nil)))))
 
-(defn- rename-blob-value
-  "`value` with each retired name in `retired-blob-keywords` and `retired-blob-strings`
-   replaced."
-  [value]
-  (walk/postwalk
-    (fn [x]
-      (cond (keyword? x) (get retired-blob-keywords x x)
-            (map-entry? x) (let [[k v] x]
-                             (if (and (string? v) (contains? retired-blob-string-keys k))
-                               (clojure.lang.MapEntry. k (get retired-blob-strings v v))
-                               x))
-            :else x))
-    value))
-
-(defn- rewrite-retired-blob-names!
-  "Rewrite the retired names in each `retired-blob-columns` row. Runs once, while the
-   store records an older generation. Best effort: a row that does not thaw stays."
-  [^DataSource ds]
-  (with-open [conn (.getConnection ds)]
-    (when (< (stored-generation conn) (long schema-generation))
-      (doseq [[^String table ^String column] retired-blob-columns
-              :when (contains? (existing-columns conn table) (str/lower-case column))]
-        (loop [after Long/MIN_VALUE]
-          (let [rows (with-open [st (.prepareStatement
-                                      conn
-                                      (str "SELECT rowid, " column " FROM " table
-                                           " WHERE rowid > ? ORDER BY rowid LIMIT 500"))]
-                       (.setLong st 1 after)
-                       (with-open [rs (.executeQuery st)]
-                         (loop [acc []]
-                           (if (.next rs) (recur (conj acc [(.getLong rs 1) (.getBytes rs 2)])) acc))))]
-            (doseq [[rowid ^bytes bs] rows
-                    :when bs]
-              (try (let [value (nippy/thaw bs)
-                         renamed (rename-blob-value value)]
-                     (when (not= value renamed)
-                       (with-open [st (.prepareStatement
-                                        conn
-                                        (str "UPDATE " table " SET " column " = ? WHERE rowid = ?"))]
-                         (.setBytes st 1 (nippy/freeze renamed {:compressor nippy/zstd-compressor}))
-                         (.setLong st 2 (long rowid))
-                         (.executeUpdate st))))
-                   (catch Throwable _ nil)))
-            (when (seq rows) (recur (long (first (peek rows)))))))))))
-
-(defn shared-aggregate-store?
-  "Refuse a shared store that still uses EDN. A new database in a claimed
+(defn shared-store?
+  "Refuse a shared store that still uses the retired formats. A new database in a claimed
    directory is not shared: another process can hold a replaced file open."
   [^DataSource ds]
   (with-open [conn (.getConnection ds)]
-    (cond (>= (stored-generation conn) (long aggregate-json-generation)) true
+    (cond (>= (stored-generation conn) (long blob-json-generation)) true
           (empty? (existing-columns conn "session_soul")) false
           :else
           (throw
             (ex-info
               "Close other Vis processes that use this store, then restart Vis to update the store."
-              {:type :persistance/shared-aggregate-json-migration :vis/user-error true})))))
+              {:type :persistance/shared-json-migration :vis/user-error true})))))
 
 (defn- read-legacy-aggregate-id
   "Read a pre-JSON identifier. Use only in the one-time SQLite migration."
@@ -1061,7 +988,7 @@
                         (aggregate-json/encode kind)
                         (when (= kind-name aggregate-json/python-state-kind)
                           (aggregate-json/encode (some-> (.getBytes rs "content")
-                                                         nippy/thaw)))
+                                                         legacy/read-legacy)))
                         (legacy-shell-index-json (.getString rs "extension_id")
                                                  kind-name
                                                  (.getString rs "index_data"))])))
@@ -1098,23 +1025,40 @@
           (.executeUpdate update-row))
         (when (seq rows) (recur (first (peek rows))))))))
 
+(defn- prepare-json-migration!
+  [^DataSource ds shared?]
+  (with-open [conn (.getConnection ds)]
+    (when (and (< (stored-generation conn) (long blob-json-generation))
+               (seq (existing-columns conn "session_soul")))
+      (when shared?
+        (throw (ex-info "Close other Vis processes that use this store before upgrading."
+                        {:type :persistance/shared-json-migration :vis/user-error true})))
+      (legacy/backup! conn))))
+
 (defn- finish-store-migration!
-  [^DataSource ds]
+  [^DataSource ds backup]
   (with-open [conn (.getConnection ds)]
     (when (< (stored-generation conn) (long schema-generation))
       (execute-ddl! conn "BEGIN IMMEDIATE")
-      (try (when (< (stored-generation conn) (long aggregate-json-generation))
-             (rewrite-aggregate-json! conn))
+      (try (let [generation (stored-generation conn)]
+             (when (< generation (long aggregate-json-generation))
+               (try (rewrite-aggregate-json! conn)
+                    (catch Exception e
+                      (throw (ex-info "Cannot convert the old extension aggregates to JSON"
+                                      (merge (ex-data e) {:type :persistance/aggregate-json-migration})
+                                      e)))))
+             (when (< generation (long blob-json-generation))
+               (legacy/rewrite! conn (< generation (long (dec aggregate-json-generation))))))
            (record-generation! conn)
            (execute-ddl! conn "COMMIT")
            (catch Throwable e
              (try (execute-ddl! conn "ROLLBACK")
                   (catch Throwable rollback (.addSuppressed e rollback)))
-             (throw
-               (ex-info
-                 "Cannot convert the old extension aggregates to JSON. The old rows are unchanged."
-                 {:type :persistance/aggregate-json-migration :vis/user-error true}
-                 e)))))))
+             (throw (ex-info (str "Cannot migrate stored values to JSON. No value conversion was saved. "
+                                  (ex-message e))
+                             (merge {:type :persistance/blob-json-migration :vis/user-error true :backup backup}
+                                    (select-keys (ex-data e) [:type :table :column :rowid :value-type]))
+                             e)))))))
 
 (defn- column-names
   "The column names of `table` in their stored order, generated and hidden columns too."
@@ -1494,24 +1438,25 @@
 
      (when-let [newer (newer-store-error ds nil)]
        (throw newer))
-     (let [^org.flywaydb.core.Flyway flyway (.load cfg)]
+     (let [backup (prepare-json-migration! ds shared?)
+           ^org.flywaydb.core.Flyway flyway (.load cfg)]
        (try (.migrate flyway)
             (catch Throwable e
               (if (repairable-validation-error? e)
                 (do (.repair flyway) (.migrate flyway))
-                (throw e)))))
-     (install-missing-canonical-tables! ds locs)
-     (reconcile-canonical-columns! ds locs)
-     (when-not shared? (rewrite-retired-values! ds))
-     (realign-drifted-columns! ds locs)
-     (reconcile-canonical-indexes! ds locs)
-     (when-not shared?
-       (delete-retired-rows! ds)
-       (copy-retired-values! ds)
-       (drop-retired-columns! ds locs)
-       (rewrite-retired-blob-names! ds)
-       (finish-store-migration! ds))
-     (install-transcript-request-index! ds locs)
-     (install-derived-tables! ds locs)
-     (when verify? (verify-store-data! ds))
-     ds)))
+                (throw e))))
+       (install-missing-canonical-tables! ds locs)
+       (reconcile-canonical-columns! ds locs)
+       (when-not shared? (rewrite-retired-values! ds))
+       (realign-drifted-columns! ds locs)
+       (reconcile-canonical-indexes! ds locs)
+       (when-not shared?
+         (delete-retired-rows! ds)
+         (copy-retired-values! ds)
+         (drop-retired-columns! ds locs))
+       ;; Only a new store can start with `shared?` and no generation record.
+       (finish-store-migration! ds backup)
+       (install-transcript-request-index! ds locs)
+       (install-derived-tables! ds locs)
+       (when verify? (verify-store-data! ds))
+     ds))))

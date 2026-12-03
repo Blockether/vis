@@ -45,7 +45,7 @@
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.util :as util]
             [com.blockether.vis.internal.view.core :as view]
-            [taoensso.nippy :as nippy]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
             [taoensso.telemere :as tel]))
 
 (def ^:private CONSECUTIVE_EMPTY_REPLY_LIMIT
@@ -2230,23 +2230,31 @@
 (defn- store-trace!
   "Append one exact trace entry to the turn-local disk journal; retain only its offset."
   [^java.io.RandomAccessFile journal entry]
-  (let [offset (.length journal)]
+  (let [offset (.length journal)
+        ^bytes frame (storage-codec/encode entry)]
     (.seek journal offset)
-    (nippy/freeze-to-out! journal entry)
+    (.writeInt journal (alength frame))
+    (.write journal frame)
     offset))
 
 (defn- read-trace
   [^java.io.RandomAccessFile journal entry]
   ;; The terminal entry never becomes carry: preserve it directly, including native
   ;; terminal diagnostics that can contain live callbacks and cannot be serialized.
-  (if (integer? entry) (do (.seek journal (long entry)) (nippy/thaw-from-in! journal)) entry))
+  (if (integer? entry)
+    (do (.seek journal (long entry))
+        (let [frame (byte-array (.readInt journal))]
+          (.readFully journal frame)
+          (storage-codec/decode frame)))
+    entry))
 
 (defn- with-trace-store
-  "Keep trace bodies on disk until the terminal response needs its transient snapshot."
+  "Keep trace bodies on disk until the terminal response needs its transient snapshot.
+   The offsets belong to this turn only. A restart discards an unfinished journal."
   [f]
   (let [path (java.nio.file.Files/createTempFile (.toPath (paths/temp-dir))
                                                  "vis-turn-trace-"
-                                                 ".bin"
+                                                 ".visj"
                                                  (make-array java.nio.file.attribute.FileAttribute
                                                              0))]
     (try (with-open [journal (java.io.RandomAccessFile. (.toFile path) "rw")]

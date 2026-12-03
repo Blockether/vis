@@ -1,14 +1,13 @@
 (ns com.blockether.vis.internal.session.snapshot
-  "The `.vissnap` session snapshot file (#405). A program reads its JSON manifest without
-   a JVM; only the engine reads the payload.
+  "The `.vissnap` session snapshot file (#405). Any program can read the JSON manifest and payload.
 
-   Layout, format version 1:
+   Layout, format version 2:
 
      magic        8 bytes, `VISSNAP` and a zero byte
      version      4 bytes, big-endian
      length       4 bytes, big-endian, the manifest length
      manifest     UTF-8 JSON
-     payload      the Nippy-frozen rows of one session tree, Zstandard-compressed
+     payload      the `VISJ1` frame of one session tree; see codec.json
 
    The manifest holds the format and Vis versions, the creation time, the root session,
    the session tree, counts, sizes and the payload SHA-256. A decode checks the digest
@@ -19,7 +18,8 @@
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.session.runtime :as session-runtime]
             [com.blockether.vis.internal.util :as util]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy-codec]
+            [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import (java.nio ByteBuffer)
            (java.nio.charset StandardCharsets)
            (java.util Arrays)))
@@ -28,7 +28,7 @@
 
 (def ^:private magic (.getBytes "VISSNAP\u0000" StandardCharsets/US_ASCII))
 
-(def ^:const format-version 1)
+(def ^:const format-version 2)
 
 (def ^:private ^:const header-bytes "Magic, version and manifest length." 16)
 
@@ -75,15 +75,6 @@
               "attachment_bytes" (reduce + 0 (map #(alength ^bytes %) (vals (:blobs tree))))}
      "payload_sha256" (util/sha256-hex payload)}))
 
-(def ^:private nippy-head (.getBytes "NPY" StandardCharsets/US_ASCII))
-
-(defn- nippy-blob?
-  "True for the bytes of a BLOB column, which Nippy froze with its header."
-  [x]
-  (and (bytes? x)
-       (>= (alength ^bytes x) 4)
-       (Arrays/equals ^bytes nippy-head (Arrays/copyOfRange ^bytes x 0 3))))
-
 (defn- binary-media?
   "True for a media type whose bytes are never text. SVG is text."
   [media-type]
@@ -108,8 +99,8 @@
        (cond (string? x) (let [y (redact-text x)]
                            (when (not= x y) (vreset! changed true))
                            y)
-             (nippy-blob? x) (let [value
-                                   (try (nippy/thaw x)
+             (storage-codec/framed? x) (let [value
+                                   (try (storage-codec/decode x)
                                         (catch Exception e
                                           (throw (ex-info "A saved record is not readable"
                                                           {:type :session/snapshot-incomplete}
@@ -123,7 +114,7 @@
 
                                (if @blob-changed
                                  (do (vreset! changed true)
-                                     (nippy/freeze cleaned {:compressor nippy/zstd-compressor}))
+                                     (storage-codec/encode cleaned))
                                  x))
              (coll? x) (let [y (walk/walk (partial clean changed) identity x)]
                          (if-let [m (meta x)]
@@ -197,8 +188,13 @@
   "The snapshot bytes of one exported session `tree`. Throws `:session/snapshot-too-large`
    past [[max-bytes]]."
   ^bytes [tree {:keys [vis-version now]}]
-  (let [^bytes payload
-        (nippy/freeze tree {:compressor nippy/zstd-compressor})
+  (let [limit (long (max-bytes))
+        document (.getBytes (storage-codec/json-document tree)
+                            StandardCharsets/UTF_8)
+        _ (when (> (alength document) limit)
+            (throw (ex-info "The expanded snapshot exceeds the size limit"
+                            {:type :session/snapshot-too-large :bytes (alength document) :limit limit})))
+        ^bytes payload (storage-codec/encode-document document)
 
         ^bytes head
         (.getBytes ^String (wire/json-str (manifest tree payload vis-version now))
@@ -207,9 +203,9 @@
         size
         (+ header-bytes (alength head) (alength payload))]
 
-    (when (> size (long (max-bytes)))
+    (when (> size limit)
       (throw (ex-info "The session snapshot exceeds the size limit"
-                      {:type :session/snapshot-too-large :bytes size :limit (max-bytes)})))
+                      {:type :session/snapshot-too-large :bytes size :limit limit})))
     (-> (ByteBuffer/allocate (int size))
         (.put ^bytes magic)
         (.putInt (int format-version))
@@ -236,7 +232,7 @@
     (when (> version (long format-version))
       (throw (ex-info (str "This session snapshot needs a newer Vis: format version " version)
                       {:type :session/unsupported-version :format-version version})))
-    (when-not (= format-version version)
+    (when-not (or (= 1 version) (= format-version version))
       (invalid! (str "Unsupported session snapshot format version " version)))
     (when (or (neg? length)
               (> length (long max-manifest-bytes))
@@ -244,17 +240,13 @@
       (invalid! "The session snapshot manifest is damaged"))
     {:manifest (try (wire/parse-json (String. data header-bytes length StandardCharsets/UTF_8))
                     (catch Exception _ (invalid! "The session snapshot manifest is damaged")))
+     :version version
      :offset (+ header-bytes length)}))
 
 (defn info
   "The manifest of snapshot `data`, without the payload."
   [^bytes data]
   (:manifest (parts data)))
-
-(defn- foreign?
-  "True for a value that a snapshot never holds: a record, or a class that Nippy quarantined."
-  [x]
-  (or (record? x) (and (map? x) (contains? x :nippy/unthawable))))
 
 (defn- check-tree!
   "Throw unless `tree` holds sessions with distinct ids, the first one as the only root, and
@@ -298,7 +290,7 @@
   (when (> (alength data) (long (max-bytes)))
     (throw (ex-info "The session snapshot exceeds the size limit"
                     {:type :session/snapshot-too-large :bytes (alength data) :limit (max-bytes)})))
-  (let [{:keys [manifest offset]}
+  (let [{:keys [manifest offset version]}
         (parts data)
 
         payload
@@ -306,10 +298,11 @@
 
     (when-not (= (get manifest "payload_sha256") (util/sha256-hex payload))
       (invalid! "The session snapshot payload does not match its digest"))
-    (let [tree (binding [nippy/*thaw-serializable-allowlist* #{}]
-                 (try (nippy/thaw payload)
-                      (catch Exception _ (invalid! "The session snapshot payload is damaged"))))]
-      (when (some foreign? (tree-seq coll? seq tree))
-        (invalid! "The session snapshot holds a value of an unknown type"))
+    (let [tree (try (if (= 1 version)
+                      (legacy-codec/read-snapshot payload)
+                      (storage-codec/decode payload (max-bytes)))
+                    (catch Exception e
+                      (throw (ex-info "The session snapshot payload is damaged or has an unknown value"
+                                      {:type :session/invalid-snapshot} e))))]
       (check-tree! tree)
       {:manifest manifest :tree tree})))

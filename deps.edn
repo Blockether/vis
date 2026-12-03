@@ -39,6 +39,7 @@
         com.github.seancorfield/honeysql {:mvn/version "2.7.1437"}
         com.github.seancorfield/next.jdbc {:mvn/version "1.3.1118"}
         com.google.zxing/core {:mvn/version "3.5.4"}
+        io.airlift/aircompressor {:mvn/version "0.27"}
         com.taoensso/nippy {:mvn/version "3.8.0"}
         com.taoensso/telemere {:mvn/version "1.2.1"}
         ;; Version must match com.taoensso/telemere.

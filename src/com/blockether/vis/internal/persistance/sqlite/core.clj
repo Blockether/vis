@@ -45,7 +45,7 @@
             [honey.sql :as sql]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import (com.zaxxer.hikari HikariConfig HikariDataSource HikariPoolMXBean SQLExceptionOverride
                               SQLExceptionOverride$Override)
            (java.io File RandomAccessFile)
@@ -85,7 +85,9 @@
   [db-info statement]
   (run-statement!
     db-info
-    #(jdbc/execute! (ds db-info) statement {:builder-fn rs/as-unqualified-lower-maps})))
+    ;; Do not let next.jdbc's connection-bound navigation callbacks leave the store.
+    #(mapv (fn [row] (with-meta row nil))
+           (jdbc/execute! (ds db-info) statement {:builder-fn rs/as-unqualified-lower-maps}))))
 
 (defn- statement-weight
   "Retained size of a formatted read for [[read-statement]]. A blob or a long text
@@ -132,26 +134,15 @@
                       <-json
                       (mapv #(update-keys % keyword)))))
 
-(def ^:private blob-freeze-opts
-  "Nippy options for every BLOB column. Zstd — `io.airlift/aircompressor`, pure
-   Java, already on Nippy's own classpath, no JNI — instead of Nippy's default
-   (LZ4 above 2 KiB, nothing below): on 250 real iterations' tool-call forms it
-   stores 315 KB where LZ4 stores 426 KB and the default stores 630 KB, for tens
-   of milliseconds more per 250 rows. Only `->blob` takes options. Nippy stamps
-   the compressor id into the header, so `thaw` with NO options reads every blob
-   written before this one existed; passing `:compressor` to `thaw` is exactly
-   what would break them."
-  {:compressor nippy/zstd-compressor})
-
 (defn- ->blob
-  "Serialize a Clojure value to a Nippy byte array for BLOB columns."
+  "Serialize a value to a versioned JSON frame for a BLOB column."
   ^bytes [v]
-  (nippy/freeze v blob-freeze-opts))
+  (storage-codec/encode v))
 
 (defn- <-blob
-  "Deserialize a Nippy byte array from a BLOB column back to a Clojure value."
+  "Read the value in a BLOB column."
   [^bytes bs]
-  (when bs (nippy/thaw bs)))
+  (storage-codec/decode bs))
 
 ;; Error translation + bootstrap error normalization
 
@@ -1038,15 +1029,15 @@
 
 (defn- claim-store!
   "Claim the store directory `dir` for this process, and answer true when another
-   process already holds it. Do not claim a shared store if its aggregates first
+   process already holds it. Do not claim a shared store if its values first
    need an update. A store that this process claimed before also reads as held:
-   its first open already updated the aggregate format."
+   its first open already updated the store format."
   [ds ^String dir]
   (let [f
         (File. dir)
 
         shared?
-        (and (= :held (paths/claim-state f)) (migration/shared-aggregate-store? ds))]
+        (and (= :held (paths/claim-state f)) (migration/shared-store? ds))]
 
     (paths/claim-dir! f)
     shared?))
@@ -2960,7 +2951,7 @@
 
 ;; ── whole-session usage tally ────────────────────────────────────────────────
 ;;
-;; TOOL and FOLD counts come from the Nippy `tool_calls` BLOB. The writer stores
+;; TOOL and FOLD counts come from the JSON `tool_calls` BLOB. The writer stores
 ;; them in `tool_call_count`, `tool_failure_count` and `fold_count` with the BLOB,
 ;; so a usage read is one SUM. A row from an earlier Vis has NULL counts: the
 ;; reader thaws its BLOB one time and writes the counts back. The counts are
@@ -3150,7 +3141,7 @@
    two different populations. Turn COUNT and wall-clock duration stay on the turn
    states, the only rows that know them.
 
-   TOOL and FOLD counts come from each iteration's Nippy `tool_calls` BLOB:
+   TOOL and FOLD counts come from each iteration's JSON `tool_calls` BLOB:
    tools are keyed by `:vis/tool-name`; `:vis/fold-count` records successful fold
    operations independently of stdout. The writer stores them in count columns,
    so `usage-tally` sums them and thaws only rows from an earlier Vis. It is still
@@ -4343,7 +4334,7 @@
   (or (fn? v) (instance? clojure.lang.IDeref v) (instance? java.util.concurrent.Future v)))
 
 (defn- freeze-safe
-  "Prepare `v` for nippy serialization.
+  "Prepare `v` for JSON serialization.
 
    Rules:
    - Realized collections (vectors, sets, maps, lists) -> walk recursively, freeze.
@@ -5604,7 +5595,7 @@
                       (->blob (freeze-safe (preserve-fold-checkpoint (<-blob (:ctx state)) ctx))))
 
                     ;; First-class STRUCTURED terminal error (queryable),
-                    ;; nippy-encoded like ctx — an error is not an answer.
+                    ;; JSON-encoded like ctx — an error is not an answer.
                     (some? error)
                     (assoc :error (->blob (freeze-safe error))))
 
@@ -5629,7 +5620,7 @@
 
 (defn- prepare-iteration-columns
   "Prepare the session_turn_iteration payload. The canonical per-form vec
-   lives Nippy-encoded in `:forms`; callers MUST pass it (or omit it when the
+   lives JSON-encoded in `:forms`; callers MUST pass it (or omit it when the
    iteration executed nothing). There is no flat output path.
 
    `:duration-ms` is the Python sandbox eval wall time for this iteration's
@@ -6103,7 +6094,7 @@
               llm-routing
 
               ;; 1. Iteration row - includes the single-form code payload inline.
-              ;;    Hard cut: callers pass :code + :forms (Nippy vec of per-form envelopes).
+              ;;    Hard cut: callers pass :code + :forms (JSON vector of per-form envelopes).
               iteration-cols
               (prepare-iteration-columns opts)]
 
@@ -6235,7 +6226,7 @@
     (:content_json row)
     (assoc :content (json/read-json (:content_json row)))
 
-    ;; First-class structured terminal error (nippy BLOB) for a failed turn —
+    ;; First-class structured terminal error (JSON BLOB) for a failed turn —
     ;; channels render the error CARD from this instead of re-deriving it.
     (:error row)
     (assoc :error (<-blob (:error row)))
@@ -8825,7 +8816,7 @@
 ;; CTX snapshots (per-turn :session/* state)
 
 (defn db-load-latest-ctx
-  "Load the CTX snapshot (Nippy BLOB) from the latest session_turn_state
+  "Load the CTX snapshot (JSON BLOB) from the latest session_turn_state
    that has a non-NULL ctx column, scoped to this session_state. Returns
    the decoded CTX map or nil when the session has no persisted CTX yet.
    STRING-KEYED: ctx blobs are frozen string-keyed (strings-only end to end).
@@ -8857,7 +8848,7 @@
 ;; the DB skip its ~480 ms of class loading on a cold JVM.
 (defn db-load-ctx-history
   "Return a sorted-by-turn vec of `[turn-n ctx-map]` pairs for the session.
-   Each ctx-map is the Nippy-decoded `:session/turn_state.ctx` for the
+   Each ctx-map is the JSON-decoded `:session/turn_state.ctx` for the
    latest version of that turn. Used by introspect-* verbs to reach
    archived entries and replay any past turn snapshot through the engine's
    pure-fn introspect-spec / -task / -fact / -archived / -ctx-at helpers.

@@ -27,7 +27,7 @@
             [lazytest.core :refer [defdescribe it expect]]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import (java.io File)
            (java.util.concurrent CountDownLatch TimeUnit)))
 
@@ -1912,7 +1912,7 @@
 
 (defn- stored-forms
   [store]
-  (mapv #(nippy/thaw (:tool_calls %))
+  (mapv #(storage-codec/decode (:tool_calls %))
         (raw-query store {:select [:tool_calls] :from [:session_turn_iteration] :order-by [[:rowid :asc]]})))
 
 (defn- read-forms
@@ -1957,10 +1957,10 @@
             [{:scope nil :tag :observation :src "cat('a')"}]]
 
         (h/store-iteration! s {:session-turn-id tid :status :done :code "cat('a')" :forms one})
-        ;; Older Vis versions kept the source and wrote the blob without compression.
+        ;; Older Vis versions kept a second copy of the source in the forms.
         (jdbc/execute! (:datasource s)
                        ["UPDATE session_turn_iteration SET tool_calls = ?"
-                        (nippy/freeze one {:compressor nil})])
+                        (storage-codec/encode one)])
         (rewind-store! s #'sqlite-core/drop-code-form-sources!)
         (rewrite-older-store! (:datasource s))
         (expect (= (rewrite-count) (user-version s)))
@@ -1970,7 +1970,7 @@
 (defn- stored-healths
   [store]
   (into []
-        (keep #(some-> (:request_health %) nippy/thaw))
+        (keep #(some-> (:request_health %) storage-codec/decode))
         (raw-query store
                    {:select [:request_health] :from [:session_turn_iteration] :order-by [[:rowid :asc]]})))
 
@@ -2016,7 +2016,7 @@
         (dotimes [_ 2]
           (h/store-iteration! s {:session-turn-id tid :code "" :tokens {"input" 100 "output" 1}}))
         ;; Older Vis versions kept the root list in each request health.
-        (jdbc/execute! (:datasource s) ["UPDATE session_turn_iteration SET request_health = ?" (nippy/freeze health)])
+        (jdbc/execute! (:datasource s) ["UPDATE session_turn_iteration SET request_health = ?" (storage-codec/encode health)])
         (rewind-store! s #'sqlite-core/store-request-roots-once!)
         (rewrite-older-store! (:datasource s))
         (expect (= (rewrite-count) (user-version s)))
@@ -2050,7 +2050,7 @@
 (defn- stored-activities
   [store]
   (->> (raw-query store {:select [:tool_calls] :from [:session_turn_iteration]})
-       (mapcat #(nippy/thaw (:tool_calls %)))
+       (mapcat #(storage-codec/decode (:tool_calls %)))
        (mapv :activity)))
 
 (defdescribe
@@ -2120,7 +2120,7 @@
 
       ;; Rewind this store to the shape that older Vis versions wrote.
       (jdbc/execute! (:datasource s)
-                     ["UPDATE session_turn_iteration SET tool_calls = ?" (nippy/freeze older)])
+                     ["UPDATE session_turn_iteration SET tool_calls = ?" (storage-codec/encode older)])
       (jdbc/execute! (:datasource s) ["PRAGMA user_version = 1"])
       (rewrite-older-store! (:datasource s))
       (expect (= (rewrite-count) (user-version s)))
@@ -4010,7 +4010,7 @@
               (raw-query s {:select [:status :content_json :ctx :error] :from :session_turn_state}))
 
             ctx
-            (nippy/thaw (:ctx row))]
+            (storage-codec/decode (:ctx row))]
 
         (expect (= "done" (:status row)))
         (expect (str/includes? (:content_json row) "kept answer"))
@@ -4018,7 +4018,7 @@
                     "runtime" (vec (repeat (count runtime) marker))
                     "keys" {marker "kept value"}}
                    ctx))
-        (expect (= {:message "diagnostic" :data {:runtime marker}} (nippy/thaw (:error row))))
+        (expect (= {:message "diagnostic" :data {:runtime marker}} (storage-codec/decode (:error row))))
         (expect (not (realized? pending)))
         (expect (identical? self @self)))))
   (it "replaces runtime state nested in iteration evidence"

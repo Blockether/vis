@@ -8,10 +8,8 @@
    fraction; a format that is compressed already stays `raw`, because a frame is
    kept only when it saves at least [[min-saving-percent]] percent.
 
-   Zstd is the pure-Java aircompressor through Nippy, which the store already uses
-   for each BLOB column, so the native image needs nothing new."
-  (:require [taoensso.nippy :as nippy]
-            [taoensso.nippy.compression :as compression])
+   Zstd is one standard frame from aircompressor."
+  (:require [com.blockether.vis.internal.zstd :as zstd])
   (:import (java.util Arrays)))
 
 (set! *warn-on-reflection* true)
@@ -35,7 +33,7 @@
   (when stored
     (condp = (or codec raw)
       raw stored
-      zstd (compression/decompress nippy/zstd-compressor stored)
+      zstd (zstd/decompress stored)
       (throw (ex-info (str "Unknown attachment storage codec: " codec)
                       {:type :attachment/unknown-codec :codec codec})))))
 
@@ -49,7 +47,7 @@
 
         ^bytes frame
         (when (>= n (long min-bytes))
-          (try (compression/compress nippy/zstd-compressor data) (catch Throwable _ nil)))]
+          (try (zstd/compress data) (catch Throwable _ nil)))]
 
     (if (and frame
              (<= (* 100 (alength frame)) (* (- 100 (long min-saving-percent)) n))

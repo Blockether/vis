@@ -16,6 +16,8 @@
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [clojure.walk :as walk]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
+            [com.blockether.vis.internal.util :as util]
             [taoensso.nippy :as nippy]
             [reitit.ring :as reitit]))
 
@@ -70,7 +72,7 @@
     (jdbc/execute!
       (:datasource store)
       ["INSERT INTO session_agent (session_id, parent_id, leader_id, team_id, task, status, depth, inherited_turns, spawn_key, spawn_fingerprint, checkpoint, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-       cid parent parent team-id "Check the seed" status 1 0 "k1" "f1" (byte-array 0) 1])
+       cid parent parent team-id "Check the seed" status 1 0 "k1" "f1" (storage-codec/encode []) 1])
     cid))
 
 (defn- entry!
@@ -181,7 +183,7 @@
                 thawed
                 (fn [tree]
                   (pr-str (walk/postwalk #(if (and (bytes? %) (pos? (alength ^bytes %)))
-                                            (try (nippy/thaw %) (catch Exception _ %))
+                                            (try (storage-codec/decode %) (catch Exception _ %))
                                             %)
                                          (dissoc tree :blobs))))]
 
@@ -259,7 +261,7 @@
                                                                                            [])]
                                                       (state/export-session sid))))]
                    (expect (not (str/includes? (pr-str (walk/postwalk #(if (bytes? %)
-                                                                         (try (nippy/thaw %)
+                                                                         (try (storage-codec/decode %)
                                                                               (catch Exception _ %))
                                                                          %)
                                                                       (dissoc tree :blobs)))
@@ -295,7 +297,7 @@
 
                 (let [tree (:tree (snapshot/decode (state/export-session sid)))]
                   (expect (not (str/includes? (pr-str (walk/postwalk #(if (bytes? %)
-                                                                        (try (nippy/thaw %)
+                                                                        (try (storage-codec/decode %)
                                                                              (catch Exception _ %))
                                                                         %)
                                                                      (dissoc tree :blobs)))
@@ -329,7 +331,7 @@
               {:session-turn-id tid :code "print(env)" :forms [{:src "print(env)" :stdout secret}]})
             (let [snapshot-text
                   (pr-str (walk/postwalk
-                            #(if (bytes? %) (try (nippy/thaw %) (catch Exception _ %)) %)
+                            #(if (bytes? %) (try (storage-codec/decode %) (catch Exception _ %)) %)
                             (dissoc (:tree (snapshot/decode (state/export-session sid))) :blobs)))
 
                   atif-text
@@ -344,14 +346,14 @@
               "sk-test-0123456789abcdef"
 
               blob
-              (nippy/freeze [(with-meta {:message "safe"} {:security {:key secret}})])
+              (storage-codec/encode [(with-meta {:message "safe"} {:security {:key secret}})])
 
               tree
               (snapshot/redact {:sessions [{:record blob}] :council [] :blobs {}}
                                (trajectory/redactor [secret]))
 
               value
-              (nippy/thaw (:record (first (:sessions tree))))]
+              (storage-codec/decode (:record (first (:sessions tree))))]
 
           (expect (= [{:message "safe"}] value))
           (expect (= {:security {:key "[REDACTED]"}} (meta (first value)))))))
@@ -597,6 +599,23 @@
   [data f]
   (snapshot/encode (f (:tree (snapshot/decode data))) {:vis-version "test" :now 1}))
 
+(defn- version-one
+  "Build a legacy snapshot from the same tree and replace its manifest digest."
+  [data tree]
+  (let [^bytes payload (nippy/freeze tree)
+        head (assoc (snapshot/info data)
+               "format_version" 1
+               "payload_sha256" (util/sha256-hex payload))
+        ^bytes manifest (.getBytes (wire/json-str head) java.nio.charset.StandardCharsets/UTF_8)
+        ^bytes magic (.getBytes "VISSNAP\u0000" java.nio.charset.StandardCharsets/US_ASCII)]
+    (-> (java.nio.ByteBuffer/allocate (int (+ 16 (alength manifest) (alength payload))))
+        (.put magic)
+        (.putInt 1)
+        (.putInt (alength manifest))
+        (.put manifest)
+        (.put payload)
+        (.array))))
+
 (defn- session-count [store] (count (rows store ["SELECT id FROM session_soul"])))
 
 (defdescribe
@@ -608,10 +627,27 @@
                       (let [sid (session! store "Trunk talk")]
                         (turn! store sid "ask" :success)
                         (let [^bytes data (state/export-session sid)]
-                          (aset-byte data 11 (byte 2))
+                          (aset-byte data 11 (byte (inc snapshot/format-version)))
                           (expect (= :session/unsupported-version
                                      (error-type #(state/import-session! data {}))))
                           (expect (= 1 (session-count store))))))))
+    (it "converts a version 1 snapshot before importing its rows"
+        (with-store
+          (fn [store]
+            (let [sid (session! store "Version one")
+                  tid (turn! store sid "ask" :success)
+                  _ (ps/db-store-iteration! store {:session-turn-id tid :code "print(1)"
+                                                    :forms [{:src "print(1)" :stdout "1"}]})
+                  data (state/export-session sid)
+                  tree (:tree (snapshot/decode data))
+                  path [:sessions 0 :turns 0 :iterations 0 :tool_calls]
+                  original (storage-codec/decode (get-in tree path))
+                  legacy (version-one data (assoc-in tree path (nippy/freeze original)))
+                  restored (:tree (snapshot/decode legacy))]
+              (expect (= 1 (get (snapshot/info legacy) "format_version")))
+              (expect (= original (storage-codec/decode (get-in restored path))))
+              (state/import-session! legacy {})
+              (expect (= 2 (session-count store)))))))
     (it "refuses a record or a Java class that Nippy does not allow"
         (with-store
           (fn [store]
@@ -626,11 +662,9 @@
 
               (doseq [value [(->Foreign 1) (java.util.concurrent.atomic.AtomicLong. 5)]]
                 (expect (= :session/invalid-snapshot
-                           (error-type #(state/import-session! (recoded data
-                                                                        (fn [tree]
-                                                                          (assoc tree
-                                                                            :extra value)))
-                                                               {})))))
+                           (error-type #(state/import-session!
+                                          (version-one data (assoc (:tree (snapshot/decode data)) :extra value))
+                                          {})))))
               (expect (= 1 (session-count store)))))))
     (it
       "refuses a repeated session, a cycle and a root with a parent"

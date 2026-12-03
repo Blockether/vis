@@ -1,7 +1,8 @@
 (ns com.blockether.vis.internal.gateway.turn-archive
-  "Disk-backed gateway projections for terminal turns, including turns that never entered the engine."
+  "Disk-backed gateway projections for terminal turns, including turns that never entered the engine.
+   Descriptors are process-local. A restart discards the old cache; it never opens another process's files."
   (:require [com.blockether.vis.internal.paths :as paths]
-            [taoensso.nippy :as nippy]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
             [taoensso.telemere :as tel])
   (:import [java.nio.file Files LinkOption NoSuchFileException OpenOption Path]
            [java.nio.file.attribute FileAttribute]))
@@ -35,7 +36,7 @@
         @directory
 
         create
-        #(Files/createTempFile ^Path @current "turn-" ".nippy" (make-array FileAttribute 0))]
+        #(Files/createTempFile ^Path @current "turn-" ".visj" (make-array FileAttribute 0))]
 
     (try (create)
          (catch NoSuchFileException e
@@ -62,12 +63,12 @@
 (defn write!
   "Store a terminal projection before publishing its small registry descriptor."
   [turn]
-  (write-frozen! (nippy/freeze turn)))
+  (write-frozen! (storage-codec/encode turn)))
 
 (defn read-turn
   "Read exactly one archived projection. Missing or damaged archives fail explicitly."
   [filename]
-  (nippy/thaw (Files/readAllBytes (Path/of ^String filename (make-array String 0)))))
+  (storage-codec/decode (Files/readAllBytes (Path/of ^String filename (make-array String 0)))))
 
 (defn delete!
   "Remove an archive when its registry session is forgotten."

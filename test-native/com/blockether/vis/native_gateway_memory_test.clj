@@ -8,7 +8,7 @@
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.native-binary-test :as binary]
             [lazytest.core :refer [defdescribe expect it]]
-            [taoensso.nippy :as nippy])
+            [com.blockether.vis.internal.storage-codec :as storage-codec])
   (:import [com.sun.net.httpserver HttpServer]
            [java.io File]
            [java.net ServerSocket]))
@@ -232,9 +232,9 @@
                                    :when (and (.isFile file)
                                               (str/starts-with? (.getName (.getParentFile file))
                                                                 "vis-gateway-")
-                                              (str/ends-with? (.getName file) ".nippy"))]
+                                              (str/ends-with? (.getName file) ".visj"))]
 
-                               (nippy/thaw-from-file file))]
+                               (storage-codec/decode (java.nio.file.Files/readAllBytes (.toPath file))))]
                 ;; Prove the native writer succeeded rather than only testing DB fallback.
                 (expect (seq archives)
                         (str "No native archive files. Gateway diagnostics: "

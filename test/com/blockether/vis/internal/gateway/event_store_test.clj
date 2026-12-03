@@ -3,7 +3,7 @@
             [com.blockether.vis.internal.gateway.journal :as journal]
             [com.blockether.vis.internal.gateway.turn-archive :as archive]
             [com.blockether.vis.internal.gateway.event-store :as store]
-            [taoensso.nippy :as nippy]
+            [com.blockether.vis.internal.storage-codec :as storage-codec]
             [lazytest.core :refer [defdescribe expect it]]))
 
 (defn- with-replay
@@ -32,7 +32,7 @@
                              altered (assoc (store/read-event descriptor) "output" "disk value")]
 
                          (with-open [out (java.io.FileOutputStream. ^String file)]
-                           (.write out ^bytes (nippy/freeze altered)))
+                           (.write out ^bytes (storage-codec/encode altered)))
                          (expect (= "disk value" (get (first (state/events-since sid 0)) "output")))
                          (state/append-event! sid "block.output" {:output "second"})
                          (state/append-event! sid "block.output" {:output "third"})

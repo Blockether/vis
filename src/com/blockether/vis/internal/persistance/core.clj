@@ -224,7 +224,7 @@
      may throw — that is a DSL logic error, distinct from un-matchable content.")
   ;; --- Turn history (read-only projection) ---
   (db-turn-history [db-info session-ref])
-  ;; --- CTX snapshots (per-turn string-keyed session_* state, Nippy in session_turn_state.ctx) ---
+  ;; --- CTX snapshots (per-turn string-keyed session_* state, JSON frame in session_turn_state.ctx) ---
   (db-checkpoint-session-turn-ctx! [db-info session-turn-id state-id ctx])
   (db-load-latest-ctx [db-info session-id])
   (db-load-ctx-history [db-info session-id])

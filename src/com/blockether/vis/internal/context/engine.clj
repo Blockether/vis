@@ -43,7 +43,7 @@
   "Advance the cursor so the next iter starts at \"iter\" (current+1),
    \"next_form\" 1. Prior tool outputs are carried by append-only message
    history, not by mutable context state. CTX is STRING-KEYED end to end —
-   it is bound into Python as the `context` dict and nippy-persisted, and
+   it is bound into Python as the `context` dict and saved as JSON, and
    both surfaces are strings-only."
   [ctx _form-results-vec]
   (let [cursor (get ctx "session_scope")]
@@ -102,7 +102,7 @@
    persistence boundaries via `strip-ephemeral`.
 
    CTX is STRING-KEYED end to end: it is bound into Python as the `context`
-   dict (strings-only boundary) and nippy-persisted (strings-only DB), so
+   dict (strings-only boundary) and saved as JSON (strings-only DB), so
    there is no keyword->string projection anywhere between."
   ([] (empty-ctx "test-session"))
   ([session-id]
@@ -118,7 +118,7 @@
     "engine_warnings" []}))
 
 (defn strip-ephemeral
-  "Remove transient context keys before Nippy-snapshotting: engine bookkeeping
+  "Remove transient context keys before saving a snapshot: engine bookkeeping
    must never become durable session state."
   [ctx]
   (when ctx
@@ -388,7 +388,7 @@
    Several keys union (`\"t1, t2/i1-i3\"`), RANGES INCLUDED: one window sits FLAT
    on the intent, every window after it under `\"ranges\"` (`intent-ranges` reads
    both). The parsed intent is what `expand-through` resolves;
-   its string keys are a RECORDED shape (they persist in the ctx nippy blob),
+   its string keys are a RECORDED shape (they persist in the ctx JSON frame),
    never something a caller passes in.
    Returns `{:intent … :label …}`, `{:error <model-facing refusal>}` for an
    unparseable token or an argument that is not a key string, or
