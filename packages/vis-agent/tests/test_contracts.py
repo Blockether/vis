@@ -922,11 +922,10 @@ def test_session_alert_sends_question_filter():
         }
 
 
-def test_raw_sdk_rejects_none_query_before_transport():
+def test_raw_sdk_sends_none_query_as_omitted():
     def respond(method, path, body):
         return compatible(method, path, body) or (200, {"sessions": []})
 
     with endpoint(respond) as (url, calls), Client.gateway(url) as client:
-        with pytest.raises(TypeError, match="query must be a mapping"):
-            client.routes.get_sessions(query=None)
-        assert not any(path == "/v1/sessions" for _, path, *_ in calls)
+        assert client.routes.get_sessions(query=None) == {"sessions": []}
+        assert any(path == "/v1/sessions" for _, path, *_ in calls)

@@ -376,25 +376,25 @@ def test_final_answer_reads_legacy_prose(turn, expected):
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
-def test_null_raw_query_does_not_connect(is_async):
+def test_null_raw_query_is_omitted(is_async):
+    def respond(method, path, body):
+        if path == "/v1/sessions":
+            return 200, {"sessions": []}
+        return compatible(method, path, body)
+
     async def aexercise(client):
-        with pytest.raises(TypeError, match="query must be a mapping"):
-            await client.routes.get_sessions(query=None)
-        with pytest.raises(TypeError, match="query must be a mapping"):
-            await client.routes.get_capabilities(query=None)
+        assert await client.routes.get_sessions(query=None) == {"sessions": []}
+        assert await client.routes.get_capabilities(query=None)
         await client.close()
 
-    with endpoint(compatible) as (url, calls):
+    with endpoint(respond) as (url, calls):
         if is_async:
             asyncio.run(aexercise(AsyncClient.gateway(url)))
         else:
-            client = Client.gateway(url)
-            with pytest.raises(TypeError, match="query must be a mapping"):
-                client.routes.get_sessions(query=None)
-            with pytest.raises(TypeError, match="query must be a mapping"):
-                client.routes.get_capabilities(query=None)
-            client.close()
-        assert calls == []
+            with Client.gateway(url) as client:
+                assert client.routes.get_sessions(query=None) == {"sessions": []}
+                assert client.routes.get_capabilities(query=None)
+        assert any(path == "/v1/sessions" for _, path, *_ in calls)
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])

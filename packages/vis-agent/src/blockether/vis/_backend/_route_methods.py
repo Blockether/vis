@@ -40,7 +40,7 @@ from . import _transport as _client
 if TYPE_CHECKING:
     from ._routes import RouteBackend
 
-Query: TypeAlias = Mapping[str, str | int | float | bool | None]
+Query: TypeAlias = Mapping[str, str | int | float | bool | None] | None
 _EMPTY_QUERY: Query = MappingProxyType({})
 _MAX_DECISION_ARCHIVE = definition("gateway", "decision_archive_bytes")["maximum"]
 
@@ -80,17 +80,11 @@ def _publish_signature(wrapper: Any, source: Any) -> None:
     }
 
 
-def _require_query(query: Any) -> None:
-    if query is None:
-        raise TypeError("query must be a mapping, not None")
-
-
 def _sync_route(
     spec: Callable[Concatenate[Routes, _P], _Exchange[_T]],
 ) -> Callable[Concatenate[Routes, _P], _T]:
     @wraps(spec)
     def request(self: Routes, /, *args: _P.args, **kwargs: _P.kwargs) -> _T:
-        _require_query(kwargs.get("query", _EMPTY_QUERY))
         with closing(spec(self, *args, **kwargs)) as exchange:
             positional, options = next(exchange)
             response = self._client._request(*positional, **options)
@@ -103,7 +97,6 @@ def _sync_route(
 def _async_route(spec: Callable[..., _Exchange[_T]]) -> Callable[..., Awaitable[_T]]:
     @wraps(spec)
     async def request(self: AsyncRoutes, *args: Any, **kwargs: Any) -> _T:
-        _require_query(kwargs.get("query", _EMPTY_QUERY))
         with closing(spec(self, *args, **kwargs)) as exchange:
             positional, options = next(exchange)
             response = await self._client._arequest(*positional, **options)
@@ -654,8 +647,9 @@ class Routes:
         timeout: float | None = None,
     ) -> _Exchange[_types.ProjectDeleteResult | None]:
         """DELETE /v1/projects/:pid — return deleted IDs for a recursive delete."""
-        recursive = query.get("is_recursive")
-        if isinstance(recursive, bool):
+        if query is not None and isinstance(
+            recursive := query.get("is_recursive"), bool
+        ):
             query = {**query, "is_recursive": "true" if recursive else "false"}
         response = yield _request(
             "DELETE",
@@ -3577,7 +3571,6 @@ def _stream_routes(
         bound = signature(source).bind(self, *args, **kwargs)
         bound.apply_defaults()
         values = bound.arguments
-        _require_query(values["query"])
         return (
             "GET",
             path,
