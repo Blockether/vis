@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Activity: `fold_session` no longer adds a Folded steps row. The fold receipt stays in the output of the block.
 - Board app: the `vis-board` package and its Companion prototypes are removed for now. `vis.ui.board` stays in the SDK. To remove an installed Board, delete `~/.vis/extensions/vis-board/current`, then `/reload`.
 
 ### Fixed

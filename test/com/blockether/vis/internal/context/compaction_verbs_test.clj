@@ -12,8 +12,7 @@
         and that a broader re-fold supersedes a finer one.
      4. Session-bag reflection — fold counts and the diagnostic ledger are not
         echoed in the per-iteration model-facing utilization delta."
-  (:require [com.blockether.vis.internal.activity.core :as activity]
-            [com.blockether.vis.internal.channel.form :as form]
+  (:require [com.blockether.vis.internal.channel.form :as form]
             [com.blockether.vis.internal.content :as content]
             [com.blockether.vis.internal.context.engine :as eng]
             [com.blockether.vis.internal.context.renderer :as cr]
@@ -1700,58 +1699,24 @@
 
 (defdescribe
   fold-session-activity-test
-  ;; A fold had no Activity row, so its step showed raw execution with the whole gist.
-  (it "records one end-only Activity row with the folded key and the estimated removal"
+  ;; User request: the "Folded steps" Activity row was noise in each step that folded.
+  (it "records no Activity row and still returns the receipt or throws the refusal"
       (let [events
             (atom [])
 
-            _
+            out
             (binding [extension/*tool-event-sink* #(swap! events conj %)]
               ((get (compaction-verbs (priced-ctx)) 'fold-session) "-t1/i2" "private gist"))
 
-            row
-            (first (:rows (activity/presentation (activity/replay @events))))]
-
-        (expect (= [:start :terminal] (mapv :phase @events)))
-        (expect (false? (:show-start (first @events))))
-        (expect (= "succeeded" (:state row)))
-        (expect (= {"headline" "Folded steps"
-                    "summary" "through t1/i2 · estimated removal ~15k tokens"
-                    "content" []}
-                   (:presentation row)))
-        (expect (not (str/includes? (pr-str @events) "private gist")))))
-  ;; A session of 2026-11-20 folded one step, read "estimated growth ~101 tokens" as a
-  ;; success and carried 32k tokens of old turns. The row must show the missing saving.
-  (it "shows on the Activity row that a fold saved no tokens, without the remedy for the model"
-      (let [events
-            (atom [])
-
-            _
-            (binding [extension/*tool-event-sink* #(swap! events conj %)]
-              ((get (compaction-verbs (priced-ctx)) 'fold-session) "t2/i9" "private gist"))
-
-            row
-            (first (:rows (activity/presentation (activity/replay @events))))]
-
-        (expect (= {"headline" "Folded steps"
-                    "summary" "t2/i9 · estimated removal ~0 tokens, so this fold saved no tokens"
-                    "content" []}
-                   (:presentation row)))))
-  (it "records a refused fold as a failed row and still throws the same refusal"
-      (let [events
-            (atom [])
-
-            _
+            error
             (binding [extension/*tool-event-sink* #(swap! events conj %)]
               (try ((get (compaction-verbs (priced-ctx)) 'fold-session) "bogus" "gist")
                    nil
-                   (catch clojure.lang.ExceptionInfo e e)))
+                   (catch clojure.lang.ExceptionInfo e e)))]
 
-            row
-            (first (:rows (activity/presentation (activity/replay @events))))]
-
-        (expect (= "failed" (:state row)))
-        (expect (str/includes? (:error-summary (last @events)) "not a step key")))))
+        (expect (str/starts-with? out "folded through t1/i2 · estimated removal ~15k tokens"))
+        (expect (str/starts-with? (ex-message error) "fold_session: not a step key"))
+        (expect (empty? @events)))))
 
  ;; ── layer 5d: Svar's canonical structured-message counter ──────────────────
 

@@ -7,7 +7,6 @@
   (:require [charred.api :as json]
             [clojure.set :as set]
             [clojure.string :as str]
-            [com.blockether.vis.internal.activity.presenter :as presenter]
             [com.blockether.vis.internal.context.engine :as ctx-engine]
             [com.blockether.vis.internal.context.loop :as ctx-loop]
             [com.blockether.vis.internal.context.renderer :as ctx-renderer]
@@ -485,23 +484,8 @@
                     (when g (str " → " g)))))
            (str "fold_session: nothing to fold — " ctx-engine/fold-key-grammar))))}))
 
-(defn- observed-fold
-  "Run `fold-session` as an observed tool, so each call records one end-only Activity
-   row. The receipt and every refusal reach Python unchanged."
-  [fold-session]
-  (let [entry {:ext.symbol/symbol 'fold-session
-               :ext.symbol/tag :mutation
-               :ext.symbol/activity (presenter/for-tool :fold_session)
-               :ext.symbol/fn (fn [& args]
-                                (extension/success {:result (apply fold-session args)}))}]
-    (fn [& args]
-      (extension/invoke-symbol-wrapper {:ext/name "foundation-compaction"}
-                                       entry
-                                       (vec args)
-                                       extension/*current-environment*))))
-
 (defn compaction-verbs
-  "Build the compaction verbs that the sandbox binds. `fold_session` records an
-   Activity row, so its step does not fall back to raw execution."
+  "Build the compaction verbs that the sandbox binds. `fold_session` records no
+   Activity row: a fold is context upkeep, not work that the person follows."
   [ctx-atom & [session-rebase-atom checkpoint!]]
-  (update (fold-verbs ctx-atom session-rebase-atom checkpoint!) 'fold-session observed-fold))
+  (fold-verbs ctx-atom session-rebase-atom checkpoint!))

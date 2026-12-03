@@ -634,7 +634,7 @@
 
 (def ^:private summary-only-results
   "Built-ins whose successful Activity carries only a summary, not argument or result bodies."
-  #{"cat" "grep" "fold_session"})
+  #{"cat" "grep"})
 
 (def ^:private tool-headlines
   "Each built-in owns its start headline, settled headline and start visibility."
@@ -644,7 +644,6 @@
    "doc" ["Read documentation" "Read documentation" false]
    "apropos" ["Find symbols" "Found symbols" false]
    "defs" ["Read definitions" "Read definitions" false]
-   "fold_session" ["Fold steps" "Folded steps" false]
    "bash" ["Run command" "Started command" true]
    "_bash-logs" ["Read command output" "Read command output" false]
    "_bash-wait" ["Wait for command" "Command finished" true]
@@ -691,20 +690,6 @@
                            fields)
         (sequential? value) (mapv #(select-result fields %) value)
         :else value))
-
-(defn- fold-summary
-  "The folded key and its removal estimate from a fold receipt, without the gist or budgets."
-  [text]
-  (let [receipt
-        (first (str/split (or text "") #" → " 2))
-
-        [head & notes]
-        (str/split receipt #" · ")]
-
-    (if (str/starts-with? head "folded ")
-      (summary-line (cons (subs head (count "folded "))
-                          (filter #(re-find #"^(estimated |removal estimate)" %) notes)))
-      "Nothing to fold")))
 
 (defn- council-body
   [value key]
@@ -952,7 +937,6 @@
                                     (str " · lines " (first read-lines) "–" (last read-lines))))
                 (contains? #{"doc" "defs" "patch" "bash"} op) path
                 (= op "grep") (or (first (str/split-lines (or text ""))) "")
-                (= op "fold_session") (fold-summary text)
                 (= op "update_goal") (if-let [status (field value "goal_status")]
                                        (label status)
                                        "No goal result")
