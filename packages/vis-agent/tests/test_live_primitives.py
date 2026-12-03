@@ -295,6 +295,39 @@ def test_batch_sends_each_change_in_order(backend, monkeypatch):
     ]
 
 
+def test_adjacent_unbatched_sets_share_one_request_without_crossing_other_ops(
+    backend, monkeypatch
+):
+    seen = []
+    call = backend.call
+
+    def record(op, args, binding):
+        if op == "View.flush":
+            seen.append(args["ops"])
+        return call(op, args, binding)
+
+    monkeypatch.setattr(backend, "call", record)
+    monkeypatch.setattr(vis.View, "_since_ms", staticmethod(lambda _: 0.0))
+    with vis.View.open(
+        "Status", vis.ui.heading("h", "Original"), vis.ui.heading("other", "Other")
+    ) as view:
+        for i in range(400):
+            view["h"].set(f"{i:03d}")
+        view.flush()
+        view["h"].set("First")
+        view["other"].set("Other")
+        view["h"].set("Last")
+        view.flush()
+    assert seen == [
+        [{"op": "set", "node_id": "h", "text": "399"}],
+        [
+            {"op": "set", "node_id": "h", "text": "First"},
+            {"op": "set", "node_id": "other", "text": "Other"},
+            {"op": "set", "node_id": "h", "text": "Last"},
+        ],
+    ]
+
+
 def _canvas_fixture():
     path = Path(__file__).parents[2] / (
         "vis-contract/resources/vis-contract/fixtures/live-primitives.json"
@@ -385,6 +418,37 @@ def test_canvas_host_checks_declaration(build, field):
     with pytest.raises(AssertionError, match=field):
         with vis.View.open("Canvas", node):
             pass
+
+
+@pytest.mark.parametrize("host_kind", ["outside", "recorder"])
+@pytest.mark.parametrize(
+    "build, path",
+    [
+        (lambda: vis.ui.canvas("bad", flow="back"), "/flow"),
+        (lambda: vis.ui.table("bad", columns=[{"id": "a"}]), "/columns/0"),
+        (
+            lambda: vis.ui.timeline(
+                "bad", lanes=[{"id": "a", "label": "A", "start": 9, "end": 3}]
+            ),
+            "/lanes/0",
+        ),
+    ],
+)
+def test_view_open_reports_declaration_faults_not_the_builder(
+    monkeypatch, host_kind, build, path
+):
+    # The builder only makes the declaration. View.open is the validation
+    # boundary; the outside host and engine show a card for the invalid node.
+    # The strict recorder raises at that same boundary instead.
+    node = build()
+    if host_kind == "recorder":
+        with pytest.raises(AssertionError, match=path):
+            vis.View.open("Status", node)
+    else:
+        with vis.View.open("Status", node) as view:
+            card = view.state()["nodes"][0]
+        assert card["type"] == "status"
+        assert path in card["text"]
 
 
 def test_canvas_edge_checks_its_own_shape():
