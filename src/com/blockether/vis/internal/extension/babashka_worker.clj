@@ -17,6 +17,7 @@
             [com.blockether.vis.internal.gateway.client :as gateway-client]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.persistance.core :as db]
+            [com.blockether.vis.internal.python.extensions :as python-extensions]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [com.blockether.vis.internal.sandbox.policy :as security-policy]
             [com.blockether.vis.internal.session.cancellation :as cancellation]
@@ -750,9 +751,7 @@
       (effective-config payload)
 
       "hook-env"
-      (or ((requiring-resolve 'com.blockether.vis.internal.python.extensions/sdk-call-env)
-            environment)
-          {})
+      (or (python-extensions/sdk-call-env environment) {})
 
       "state-dir"
       (let [dir (.getCanonicalFile (io/file state-dir))]
@@ -785,7 +784,7 @@
       (speech-service payload)
 
       "notify"
-      ((requiring-resolve 'com.blockether.vis.internal.python.extensions/sdk-notify!)
+      (python-extensions/sdk-notify!
         (get contract "name")
         (:session-id environment)
         (wire/->wire payload))

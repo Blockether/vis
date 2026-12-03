@@ -73,10 +73,11 @@
   '[;; Leaf primitives any layer may use.
     [base
      [util error import paths content format system-trust jfr activity config.toggles perf
-      native-libs sounds janitor bus runtime.artifact runtime.guest-file runtime.guest-render runtime.guest-ui runtime.guest-ui-python speech.transcode]]
+      native-libs sounds janitor bus state-file zstd runtime.artifact runtime.guest-descriptor
+      runtime.guest-render runtime.guest-ui runtime.guest-ui-python speech.transcode]]
     ;; The session store, the attachment blobs it persists and the store of shell run logs.
     [persistance
-     [persistance attachment.core attachment.storage attachment.image-convert attachment.compactor
+     [persistance storage-codec attachment.core attachment.storage attachment.image-convert attachment.compactor
       attachment.audio-compact attachment.codec foundation.shell-log]]
     ;; Merged configuration and the catalogs it reads.
     [config
@@ -88,13 +89,16 @@
       inference speech decisions docs council automation view gateway.client gateway.resources
       gateway.runtime gateway.discovery gateway.diagnostics foundation.harness.discovery
       foundation.housekeeping foundation.mpl-capture runtime.python-surface runtime.guest-docs
-      runtime.execution]]
+      runtime.guest-access runtime.guest-file runtime.guest-discovery runtime.guest-display
+      runtime.guest-pages runtime.guest-wait runtime.execution]]
     ;; Built-in extensions over the services.
-    [extensions [foundation python.extensions python.test-runner runtime.babashka runtime.babashka-legacy runtime.guest runtime.activation]]
+    [extensions
+     [foundation python.extensions python.test-runner extension.babashka-worker extension.install
+      runtime.babashka runtime.babashka-legacy runtime.guest runtime.activation]]
     ;; The agent loop.
     [loop [loop runtime.python]]
     ;; The gateway daemon, including the wiring that fills upward slots.
-    [gateway [gateway]]
+    [gateway [gateway state-migration]]
     ;; Process entrypoints.
     [entrypoints [main doctor commandline]]])
 
