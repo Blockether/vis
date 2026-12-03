@@ -376,12 +376,20 @@ def test_canvas_builds_and_updates_the_shared_board(monkeypatch, tmp_path, host_
             ),
             "url",
         ),
-        (lambda: vis.ui.canvas.edge("item", route="zigzag"), "route"),
     ],
 )
-def test_canvas_rejects_invalid_values_at_the_call(build, field):
-    with pytest.raises(ValueError, match=field):
-        build()
+def test_canvas_host_checks_declaration(build, field):
+    node = build()
+    if node.get("type") != "canvas":
+        node = vis.ui.canvas("board", [node])
+    with pytest.raises(AssertionError, match=field):
+        with vis.View.open("Canvas", node):
+            pass
+
+
+def test_canvas_edge_checks_its_own_shape():
+    with pytest.raises(ValueError, match="route"):
+        vis.ui.canvas.edge("item", route="zigzag")
 
 
 @pytest.mark.parametrize(
@@ -410,10 +418,12 @@ def test_canvas_edge_refuses_a_second_source():
         vis.ui.canvas.edge("item", **{"from": "other"})
 
 
-def test_canvas_item_builder_rejects_host_only_picture_bytes():
+def test_canvas_host_rejects_host_only_picture_bytes():
     picture = {"alt": "Board", "media_type": "image/png", "bytes": 32}
-    with pytest.raises(ValueError, match=r"/cards/0/picture/bytes .*\(readOnly\)"):
-        vis.ui.canvas.card("n", "Board", picture=picture)
+    card = vis.ui.canvas.card("n", "Board", picture=picture)
+    with pytest.raises(AssertionError, match=r"/cards/0/picture/bytes .*\(readOnly\)"):
+        with vis.View.open("Canvas", vis.ui.canvas("board", [card])):
+            pass
 
 
 @pytest.mark.parametrize(
@@ -432,26 +442,21 @@ def test_canvas_item_builder_rejects_host_only_picture_bytes():
         ),
     ],
 )
-def test_canvas_item_builder_reports_the_raw_canvas_fault(kind, spec, path):
-    item = {"id": "n", "title": "Board", "kind": kind, **spec}
-    expected = _contracts.live_node_fault(
-        {"id": "n", "type": "canvas", "cards": [item]}
-    )
-    assert expected is not None and expected.startswith(f"node n /cards/0/{path} - ")
-    with pytest.raises(ValueError) as error:
-        getattr(vis.ui.canvas, kind)("n", "Board", **spec)
-    assert str(error.value) == expected
+def test_canvas_host_reports_the_raw_canvas_fault(kind, spec, path):
+    item = getattr(vis.ui.canvas, kind)("n", "Board", **spec)
+    with pytest.raises(AssertionError, match=f"node n /cards/0/{path} - "):
+        with vis.View.open("Canvas", vis.ui.canvas("n", [item])):
+            pass
 
 
-def test_canvas_checks_an_edited_builder_value():
+def test_canvas_host_checks_an_edited_builder_value():
     canvas = vis.ui.canvas
     edge = canvas.edge("source", route="curve")
     card = canvas.card("target", "Target", after=edge)
     edge["route"] = "zigzag"
-    with pytest.raises(ValueError, match=r"/cards/0/edges/0/route"):
-        canvas("board", [card])
-    with pytest.raises(ValueError, match=r"/cards/0/edges/0/route"):
-        canvas.card("target", "Target", after=edge)
+    with pytest.raises(AssertionError, match=r"/cards/0/edges/0/route"):
+        with vis.View.open("Canvas", canvas("board", [card])):
+            pass
 
 
 @pytest.mark.parametrize("host_kind", ["outside", "recorder"])

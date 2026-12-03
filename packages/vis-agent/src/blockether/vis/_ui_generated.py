@@ -148,7 +148,7 @@ def _ui_board(
     Use `is_editable=True` to permit edits and `is_selectable=True` to permit
     selection.
     """
-    node = _vis.ui._live_node(
+    return _vis.ui._live_node(
         "board",
         node_id,
         dict(
@@ -159,7 +159,6 @@ def _ui_board(
             epics=None if epics is None else list(epics),
         ),
     )
-    return _vis.ui._check_live_node(node)
 
 
 def _ui_board_column(
@@ -276,7 +275,7 @@ def _ui_canvas(
     `is_locked`, `is_selectable`, `selected_ids`, and `label`. Pass opening
     threads with `threads`. Each has an ID, `item_id`, and messages.
     """
-    node = _vis.ui._live_node(
+    return _vis.ui._live_node(
         "canvas",
         node_id,
         dict(
@@ -287,7 +286,6 @@ def _ui_canvas(
             else _vis.ui._canvas_list(threads, "threads"),
         ),
     )
-    return _vis.ui._check_canvas_node(node)
 
 
 def _ui_canvas_card(
@@ -307,17 +305,7 @@ def _ui_canvas_card(
     `media`, give an object with `kind`, `url`, and `alt`.
     """
     fields = _ops.expand_edges(spec, after, "after", "edges", "from", "canvas_card")
-    return _ops.checked_item(
-        "card",
-        card_id,
-        fields,
-        {"title": title},
-        "picture",
-        "edges",
-        "from",
-        "canvas",
-        "cards",
-    )
+    return _ops.canvas_item(card_id, fields, title)
 
 
 def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> CanvasValue:

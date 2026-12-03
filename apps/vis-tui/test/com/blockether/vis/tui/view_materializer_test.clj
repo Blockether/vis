@@ -1,6 +1,16 @@
 (ns com.blockether.vis.tui.view-materializer-test
-  (:require [com.blockether.vis.tui.view-materializer :as view]
+  (:require [clojure.java.io :as io]
+            [com.blockether.vis.contract.wire :as wire]
+            [com.blockether.vis.tui.view-materializer :as view]
             [lazytest.core :refer [defdescribe expect it]]))
+
+(defdescribe canvas-fault-test
+  (it "keeps the gateway status that replaced an invalid canvas declaration"
+      (let [cases (get (wire/parse-json (slurp (io/resource "vis-contract/fixtures/live-view-checks.json"))) "cases")
+            fault (some #(when (= "a canvas rejects an unknown flow" (get % "name")) (get % "expect")) cases)
+            status {:id (first (get fault "cards")) :type :status :tone :error :text (first (get fault "text"))}]
+        (expect (string? (:text status)))
+        (expect (= status (select-keys (first (:nodes (view/materialize {:nodes [status]}))) (keys status)))))))
 
 (defdescribe canvas-selection-test
              (it

@@ -4,6 +4,7 @@ import fixture from './live-view.fixture.json';
 import legacyCanvas from '../../../../packages/vis-contract/resources/vis-contract/fixtures/legacy-canvas-record.json';
 import canonical from '../../../../packages/vis-contract/resources/vis-contract/fixtures/view.json';
 import primitives from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-primitives.json';
+import liveChecks from '../../../../packages/vis-contract/resources/vis-contract/fixtures/live-view-checks.json';
 import viewSchema from '../../../../packages/vis-contract/resources/vis-contract/schema/view.json';
 import {
   appSummary,
@@ -112,6 +113,16 @@ function frame(view: LiveView, seq: number, ops: unknown[], firstSeq = seq): Sse
     patch: { view_id: view.id, seq, ops },
   };
 }
+
+it('shows the status that replaced an invalid canvas declaration', () => {
+  const invalid = liveChecks.cases.find(({ name }) => name === 'a canvas rejects an unknown flow');
+  if (!invalid) throw new Error('Missing canvas fault in the shared fixture.');
+  const [id] = invalid.expect.cards;
+  const [text] = invalid.expect.text;
+  const status = { id, type: 'status', tone: 'error', text };
+  const view = liveViewFromWire({ id: 'v', title: 'Board', nodes: [status] });
+  expect(view?.nodes[0]).toMatchObject(status);
+});
 
 function patched(view: LiveView, seq: number, ops: unknown[], firstSeq = seq): LiveView {
   return applyLivePatch(view, frame(view, seq, ops, firstSeq));

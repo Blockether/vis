@@ -704,8 +704,8 @@ def picture_budget_error(nodes: list[dict[str, Any]]) -> str | None:
 
 
 # -- Live views ------------------------------------------------------------------
-# One check for every Python host: the SDK before it sends, the test recorder,
-# the outside-Vis host and the dev command. It is the same algorithm as the
+# One check for the test recorder, the outside-Vis host and the dev command.
+# It is the same algorithm as the
 # engine check `com.blockether.vis.contract.view/live-view-faults`, and every case
 # of `vis-contract/fixtures/live-view-checks.json` holds both hosts to one answer.
 # The schema owns the shape and the defaults of each node. `x-vis-error-messages` of

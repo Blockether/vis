@@ -72,7 +72,7 @@ class BoardIssueFields(TypedDict, total=False):
 
 
 class CanvasValue(dict[str, JSONInput]):
-    """A builder value with a record of the wire data that passed its check."""
+    """A builder value with a record of the original wire data."""
 
     def __init__(self, kind: str, value: Mapping[str, JSONInput]) -> None:
         super().__init__(value)

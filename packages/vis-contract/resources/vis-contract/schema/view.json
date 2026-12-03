@@ -12,7 +12,7 @@
       "live_node": "Fill the id and type of a live node.",
       "checked_value": "Check a value against its shape and mark it as checked.",
       "expand_edges": "Convert one or more sources into distinct arrows.",
-      "checked_item": "Check an item in its container and mark it as checked.",
+      "canvas_item": "Build the item declaration. The gateway checks it when it reads the view.",
       "request_fields": "Copy options and set fixed or named fields.",
       "prepend_nodes": "Put nodes before the body and store their IDs.",
       "put_text": "Add fields as text when they are present.",
@@ -3592,7 +3592,6 @@
                 "keyword": [["people", "iterable:json-map?", null, {"coerce": "vector"}], ["epics", "iterable:json-map?", null, {"coerce": "vector"}]],
                 "options": [["spec", "json-input"]]
               },
-              "checks": ["live-node"],
               "doc": "Build a board with columns of issues that people can move, open, and change.\n\nBuild `columns` with `vis.ui.board.column`, `issues` with `vis.ui.board.issue`, `people` with `vis.ui.board.person`, and `epics` with `vis.ui.board.epic`. If `is_editable` is true, people can move, create, change, and delete issues. If `is_selectable` is true, a person can select one issue. Set `group_by` to `assignee`, `epic`, or `priority` to put the issues in rows. The board shows all the issues it gets. Filter them in the app."
             }
           ],
@@ -3690,7 +3689,6 @@
                 "keyword": [["threads", "iterable:json-map?", null, {"coerce": "canvas-list"}]],
                 "options": [["spec", "json-input"]]
               },
-              "checks": ["canvas-node"],
               "doc": "A board of items with arrows that a person can pan and zoom.\n\nBuild items with `ui.canvas.card` or a builder for another item kind.\nAn item usually goes one step after the last item that it comes from.\n`flow` sets the direction of the steps. With `auto`, a wide window puts\nthe steps from left to right. A narrow window puts them from top to bottom.\n`pattern` sets the background. `zoom` sets the scale. At 1 the items are\nfull size. At 0 the board fits the focus. `focus` names the item in the center.\nOther options are `is_locked`, `is_selectable`, `selected_ids`, and `label`.\nPass opening threads with `threads`. Each has an ID, `item_id`, and messages."
             }
           ],
@@ -7740,7 +7738,7 @@
             "options": [["spec", "canvas-card-options"]],
             "assembly": [
               ["fields", "expand_edges", "$spec", "$after", "after", "edges", "from", "canvas_card"],
-              ["", "checked_item", "card", "$card_id", "$fields", {"map": [["title", "$title"]]}, "picture", "edges", "from", "canvas", "cards"]
+              ["", "canvas_item", "$card_id", "$fields", "$title"]
             ],
             "returns": "canvas-value"
           },

@@ -449,30 +449,6 @@ def _check_table_columns(
             )
 
 
-def _check_live_node(node: dict[str, Any]) -> dict[str, Any]:
-    from blockether.vis import _contracts
-
-    if complaint := _contracts.live_node_fault(_contracts.deepcopy_json(node)):
-        raise ValueError(complaint)
-    return node
-
-
-def _check_canvas_node(node: dict[str, Any]) -> dict[str, Any]:
-    from blockether.vis import _contracts
-
-    # Keep the IDs for the checks that use more than one item.
-    cards_for_check = [
-        {"id": card["id"], "title": card["title"]}
-        if CanvasValue.checked(card, "card")
-        else card
-        for card in node["cards"]
-    ]
-    declaration = dict(node, cards=cards_for_check)
-    if complaint := _contracts.live_node_fault(_contracts.deepcopy_json(declaration)):
-        raise ValueError(complaint)
-    return node
-
-
 class _AppUI:
     """Build an app and the single-key shortcuts that it takes."""
 

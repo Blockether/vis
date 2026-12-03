@@ -284,41 +284,11 @@ def expand_edges(
     return fields
 
 
-def checked_item(
-    kind: str,
-    item_id: object,
-    fields: dict[str, Any],
-    text: dict[str, object],
-    picture_key: str,
-    edge_key: str,
-    source_key: str,
-    container: str,
-    collection: str,
-) -> CanvasValue:
-    """Check the item in its container; do not check unchanged child data again."""
-    # The check marker belongs to the original value, not its plain dict copy.
-    picture = fields.get(picture_key)
-    checked = CanvasValue.checked(picture, "picture")
-    if isinstance(picture, Mapping):
-        fields[picture_key] = dict(picture)
-    item = _vis.ui._live_item(
-        item_id, dict(fields, **{key: str(value) for key, value in text.items()})
+def canvas_item(item_id: object, fields: dict[str, Any], title: object) -> CanvasValue:
+    """Build a card declaration without checking the view it may belong to."""
+    return CanvasValue(
+        "card", _vis.ui._live_item(item_id, dict(fields, title=str(title)))
     )
-    declaration = dict(item)
-    if checked:
-        declaration.pop(picture_key)
-    edges = item.get(edge_key)
-    if isinstance(edges, (list, tuple)):
-        declaration[edge_key] = [
-            {source_key: edge[source_key]}
-            if CanvasValue.checked(edge, "edge")
-            else edge
-            for edge in edges
-        ]
-    _vis.ui._check_canvas_node(
-        _vis.ui._live_node(container, item_id, {collection: [declaration]})
-    )
-    return CanvasValue(kind, item)
 
 
 def prepend_nodes(
@@ -329,10 +299,13 @@ def prepend_nodes(
         return
     values = list(values)
     for index, node in enumerate(values):
-        if isinstance(node, dict) and "id" not in node:
-            filled = _contracts.fill_live_node(node)
-            if "id" in filled:
-                values[index] = dict(node, id=filled["id"])
+        if (
+            isinstance(node, dict)
+            and node.get("id") is None
+            and node.get("name") is not None
+            and (node.get("type") or "plaintext") in _contracts.input_types()
+        ):
+            values[index] = dict(node, id=node["name"])
     if not all(isinstance(node, dict) and node.get("id") for node in values):
         raise ValueError(_field_fault(shape, "header"))
     request[nodes] = values + request[nodes]
