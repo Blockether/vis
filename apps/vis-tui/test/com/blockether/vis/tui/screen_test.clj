@@ -5431,4 +5431,46 @@ therapy line 2"
               (expect (= ["d.png"] (mapv :name (#'screen/session-images @messages))))))
           (finally
             (#'screen/load-visible-history-media! nil [] [])
+            (doseq [f (reverse (file-seq dir))] (io/delete-file f true))))))
+  (it "reloads both visible pictures after transcript repair without scrolling"
+      (let [sid "repair"
+            dir (.toFile (java.nio.file.Files/createTempDirectory
+                          "vis-history-repair" (make-array java.nio.file.attribute.FileAttribute 0)))
+            png (.decode (java.util.Base64/getDecoder)
+                         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            turn {"turn_id" "t1" "status" "completed" "request" "look"
+                  "attachments" (mapv (fn [id] {"id" id "source" "user" "media_type" "image/png"
+                                                "filename" (str id ".png")}) ["a" "b"])}
+            db (atom {:session {:id sid} :active-tab-id :main :render-version 0})
+            reads (atom [])
+            transcript #(-> (chat/history-page sid {:limit 10}) :messages)
+            paint! #(#'screen/load-visible-history-media! sid (:messages @db) [{:idx 0}])
+            paths #(mapv :path (render/markdown-images (get-in @db [:messages 0 :text])))]
+        (try
+          (with-redefs-fn {#'state/app-db db
+                           #'timg/attachment-cache-dir (constantly dir)
+                           #'timg/attachment-cache-max-bytes (alength png)
+                           #'vis/worker-future (fn [_ f] (f) nil)
+                           #'vis/turn-attachment-bytes (fn [_ _ aid] (swap! reads conj aid) png)
+                           #'vis/gateway-transcript-page (fn [_ _] {"turns" [turn]})}
+            (fn []
+              (swap! db assoc :messages (transcript))
+              (paint!)
+              (let [before (paths)]
+                (expect (= 2 (count before)))
+                (expect (= ["a" "b"] @reads))
+                (state/dispatch [:repair-transcript :main sid (transcript)])
+                (expect (= 1 (count (paths))))
+                (let [stale (:messages @db)]
+                  (paint!)
+                  (#'screen/load-visible-history-media! sid stale [{:idx 0}]
+                                                       #(identical? stale (:messages @db))))
+                (expect (= ["a" "b" "a" "b"] @reads))
+                (expect (= 2 (count (paths))))
+                (expect (every? #(.isFile (io/file %)) (paths)))
+                (expect (not-any? #(.isFile (io/file %)) before))
+                (paint!)
+                (expect (= ["a" "b" "a" "b"] @reads)))))
+          (finally
+            (#'screen/load-visible-history-media! nil [] [])
             (doseq [f (reverse (file-seq dir))] (io/delete-file f true)))))))

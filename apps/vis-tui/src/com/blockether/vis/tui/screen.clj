@@ -6294,54 +6294,66 @@
 (defonce ^:private history-media-viewport* (atom {:files {}}))
 
 (defn- retain-visible-history-media!
-  [sid visible-ids]
+  [sid visible-messages current-frame?]
   (let [[before after]
         (swap-vals! history-media-viewport*
                     (fn [{:keys [load] :as viewport}]
                       (cond
+                        (not (current-frame?)) viewport
                         (not= sid (:sid viewport)) {:sid sid :files {}}
-                        (nil? visible-ids) viewport
-                        :else (cond-> (update viewport :files select-keys visible-ids)
-                                (not (contains? visible-ids (:turn-id load))) (dissoc :load)))))]
+                        (nil? visible-messages) viewport
+                        :else (let [current? (fn [[tid {:keys [revision]}]]
+                                               (= revision (get visible-messages tid)))]
+                                (cond-> (update viewport :files #(into {} (filter current?) %))
+                                  (not (contains? visible-messages (:turn-id load))) (dissoc :load))))))]
     (when-let [{:keys [token]} (when-not (= (:load after) (:load before)) (:load before))]
       (vis/cancel! token))
-    (doseq [[tid files] (:files before) :when (not (contains? (:files after) tid))]
-      (timg/delete-view-attachments! files))
+    (doseq [[tid {:keys [paths]}] (:files before) :when (not (contains? (:files after) tid))]
+      (timg/delete-view-attachments! paths))
     after))
+
+(defn- history-media-revision
+  [message]
+  ;; Repair replaces the message, not the turn ID. In particular its fresh
+  ;; transcript has no viewport paths, even when some pictures hit the cache.
+  (select-keys message [:history-media :history-media-paths]))
 
 (defn- read-visible-history-media!
   [sid {:keys [turn-id token] :as load} message]
   (let [loaded (volatile! nil)]
     (try
       (vreset! loaded (chat/load-visible-images sid message #(cancellation/cancelled? token)))
+      (when (and @loaded (= load (:load @history-media-viewport*)))
+        (state/dispatch [:history-media-loaded sid message @loaded]))
       (finally
         (let [paths (keys (:history-media-paths @loaded))
+              entry {:paths paths :revision (history-media-revision (or @loaded message))}
               [before _] (swap-vals! history-media-viewport*
                                      (fn [viewport]
                                        (if (= load (:load viewport))
-                                         (-> viewport (dissoc :load) (assoc-in [:files turn-id] paths))
+                                         (-> viewport (dissoc :load) (assoc-in [:files turn-id] entry))
                                          viewport)))]
           (if (= load (:load before))
-            (if (and @loaded (not= message @loaded))
-              (state/dispatch [:history-media-loaded sid message @loaded])
-              (state/dispatch [:bump-render-version]))
+            (state/dispatch [:bump-render-version])
             (timg/delete-view-attachments! paths)))))))
 
 (defn- load-visible-history-media!
-  [sid messages visible]
-  (let [candidates (when visible
-                     (into [] (keep (fn [{:keys [idx]}]
-                                      (let [message (get messages idx)]
-                                        (when (:history-media message) message))))
-                           (rseq visible)))
-        viewport (retain-visible-history-media! sid (when visible (into #{} (map :session-turn-id) candidates)))]
-    (when (and sid (nil? (:load viewport)))
-      (when-let [message (some #(when-not (contains? (:files viewport) (:session-turn-id %)) %) candidates)]
-        (let [token (vis/cancellation-token)
-              load {:turn-id (:session-turn-id message) :token token}]
-          (when (compare-and-set! history-media-viewport* viewport (assoc viewport :load load))
-            (vis/cancellation-set-future!
-              token (vis/worker-future "tui-history-media" #(read-visible-history-media! sid load message)))))))))
+  ([sid messages visible] (load-visible-history-media! sid messages visible (constantly true)))
+  ([sid messages visible current-frame?]
+   (let [candidates (when visible
+                      (into [] (keep (fn [{:keys [idx]}]
+                                       (let [message (get messages idx)]
+                                         (when (:history-media message) message))))
+                            (rseq visible)))
+         revisions (when visible (into {} (map (juxt :session-turn-id history-media-revision)) candidates))
+         viewport (retain-visible-history-media! sid revisions current-frame?)]
+     (when (and sid (current-frame?) (nil? (:load viewport)))
+       (when-let [message (some #(when-not (contains? (:files viewport) (:session-turn-id %)) %) candidates)]
+         (let [token (vis/cancellation-token)
+               load {:turn-id (:session-turn-id message) :token token}]
+           (when (compare-and-set! history-media-viewport* viewport (assoc viewport :load load))
+             (vis/cancellation-set-future!
+               token (vis/worker-future "tui-history-media" #(read-visible-history-media! sid load message))))))))))
 
 (defn- paint-frame!
   "Run and measure EVERY repaint path, including input-only and header-only.
@@ -6452,8 +6464,14 @@
                        :outside-phases-ms (max 0.0 (- total-ms (double (:total-ms @phases 0.0)))))
                      db)
     (record-frame! path-name total-ms db)
-    (load-visible-history-media! (get-in db [:session :id]) (:messages db)
-                                 (when (second result) (or (:visible (first result)) [])))
+    (let [sid (get-in db [:session :id])
+          messages (:messages db)]
+      (load-visible-history-media! sid messages (when (second result) (or (:visible (first result)) []))
+                                   ;; A worker can install new paths during this paint.
+                                   ;; Do not retire those paths using an older snapshot.
+                                   #(let [current @state/app-db]
+                                      (and (= sid (get-in current [:session :id]))
+                                           (identical? messages (:messages current))))))
     result))
 
 (defn- park-wait-ms
@@ -12732,7 +12750,7 @@
              (virtual/stop-rewarm!)
              (when-let [t @render-thread]
                (try (.join ^Thread t 500) (catch Throwable _ nil)))
-             (retain-visible-history-media! nil #{})
+             (retain-visible-history-media! nil {} (constantly true))
              (when-let [task @gateway-slash-load]
                (try (future-cancel task) (catch Throwable _ nil)))
              (when-let [t @provider-limits-thread]
