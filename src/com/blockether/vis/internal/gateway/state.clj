@@ -8668,7 +8668,7 @@
    one elapsed baseline without trusting their device wall clock.
 
    Carries the SAME `turn_count` / `modified_at` freshness pair the list rows
-   get from `session-summary-extras` (one session-scoped query here, not a
+   get from `session-summary-extra` (one session-scoped query here, not a
    whole-store scan). Without them a client holding only a detail row cannot
    tell that a session moved: its transcript stamp is constant, so a cached
    transcript never revalidates and an unread mark can only count the page it
@@ -8720,7 +8720,7 @@
           ;; EVERY payload a session reaches a client in carries its path, so no
           ;; answer can produce a row a client cannot key to its project
           ;; (`lean-workspace`). Resolved once here, which is also why the list
-          ;; rows no longer resolve it a second time in `session-summary-extras`.
+          ;; rows no longer resolve it a second time in `session-summary-extra`.
           ;; One read serves both the path and the agent name of the row.
           ws (or (:workspace (page-fact sid))
                  (read-or {:read :workspace :session-id (str sid)}
@@ -9892,50 +9892,24 @@
             (put-session! sid {:next-seq 0 :last-active (util/now-ms)}))
           (publish-session-created! db (soul new-root))))))
 
-(defn- session-summary-extras
-  "Bulk summary decorations for `list-sessions`: per-session `turn_count` +
-   `modified_at` (from `db-listed-session-turn-stats`). The TUI session picker
-   previously used two HTTP requests per session (109 calls in 7.5s for 54
-   sessions). The lean `workspace` map rides `soul` itself
-   (`lean-workspace`), so every payload carries it and this decoration does not
-   resolve it a second time per row.
-
-   `stats` and `marks` are passed IN because the caller has already paid for
-   both: this runs over a PAGE, and re-querying per page would put the
-   whole-store scan back on every window.
-
-   `marks` is the asking reader's watermarks (`{id seen-answers}`), so every row
-   carries `unread_answers`/`is_unread`. The gateway answers the is-there-
-   something-new question ONCE, instead of every surface keeping a private copy
-   of the count it last saw and disagreeing about a session it never happened
-   to list."
-  [souls stats marks]
-  (mapv (fn [s]
-          (let [st
-                (get stats (str (get s "id")))
-
-                answers
-                (long (or (:answer-count st) 0))
-
-                ;; A row the reader has NEVER been shown reads as READ: the
-                ;; listing stamps its watermark as it answers
-                ;; (`seed-first-sights!`), so only an answer that landed AFTER
-                ;; that first sight is NEW.
-                unread
-                (if-let [seen (get marks (str (get s "id")))]
-                  (max 0 (- answers (long seen)))
-                  0)]
-
-            (cond-> (assoc s
-                      "turn_count" (long (or (:turn-count st) 0))
-                      "answer_count" answers
-                      "unread_answers" unread
-                      "is_unread" (pos? unread)
-                      "was_interrupted" (boolean (:latest-turn-interrupted? st))
-                      "was_failed" (boolean (:latest-turn-failed? st)))
-              (:latest-turn-at st)
-              (assoc "modified_at" (:latest-turn-at st)))))
-        souls))
+(defn- session-summary-extra
+  "Add turn counts, last outcome and unread state to one session row. `stats` and
+   `marks` are the store facts and reader watermarks already loaded for the page."
+  [row stats marks]
+  (let [sid (str (get row "id"))
+        st (get stats sid)
+        answers (long (or (:answer-count st) 0))
+        ;; First sight is read. An answer is new only after the listing saves a watermark.
+        unread (if-let [seen (get marks sid)] (max 0 (- answers (long seen))) 0)]
+    (cond-> (assoc row
+              "turn_count" (long (or (:turn-count st) 0))
+              "answer_count" answers
+              "unread_answers" unread
+              "is_unread" (pos? unread)
+              "was_interrupted" (boolean (:latest-turn-interrupted? st))
+              "was_failed" (boolean (:latest-turn-failed? st)))
+      (:latest-turn-at st)
+      (assoc "modified_at" (:latest-turn-at st)))))
 
 ;; Times reach this namespace as ms longs, `Instant`s or legacy `java.util.Date`s
 ;; depending on which store they came from; ordering must not care which.
@@ -10546,22 +10520,17 @@
                                                                 (when-not cursor (map :id shelved))
                                                                 (keys (session-list-waiting))))))
 
+         ;; A parked session can also be in the window or on a shelf.
          page-soul
-         (fn [sid]
-           (binding [*agent-name-for-root*
-                     name-for-root
-
-                     *turn-stats*
-                     stats
-
-                     *page-facts*
-                     page-facts]
-
-             (soul sid)))
+         (memoize (fn [sid]
+                    (binding [*agent-name-for-root* name-for-root
+                              *turn-stats* stats
+                              *page-facts* page-facts]
+                      (when-let [row (soul sid)]
+                        (session-summary-extra row stats marks)))))
 
          rows
          (-> (into [] (comp (map :id) (keep page-soul)) window)
-             (session-summary-extras stats marks)
              (order-by-ranking window))
 
          ;; Sessions PARKED on an unanswered human-input request, beside the window
@@ -10575,7 +10544,6 @@
          awaiting
          (let [listed (into #{} (map :id) ranked)]
            (-> (into [] (comp (filter listed) (keep page-soul)) (keys (session-list-waiting)))
-               (session-summary-extras stats marks)
                order-session-summaries))
 
          ;; The group shelves, complete and in the listing's own order - on the
@@ -10587,7 +10555,6 @@
          grouped-rows
          (when-not cursor
            (-> (into [] (comp (map :id) (keep page-soul)) shelved)
-               (session-summary-extras stats marks)
                (order-by-ranking (ranked-window shelved nil))))
 
          ;; The rows each shelf did not ship, as the counts a band prints over them.
@@ -10738,7 +10705,7 @@
    `name` is the persisted project's name when the root is bound to one and \"\"
    otherwise - the folder is the client's own fallback.
 
-   `unread_count` is the same NEW a session row carries (`session-summary-extras`):
+   `unread_count` is the same NEW a session row carries (`session-summary-extra`):
    answers that landed after the reader's watermark. A header therefore counts every
    unread conversation in the project, including the ones outside whatever window a
    client happens to hold - a client tallying its own rows reads it low.

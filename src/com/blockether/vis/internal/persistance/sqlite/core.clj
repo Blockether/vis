@@ -6338,6 +6338,16 @@
        "UNION ALL SELECT s.id, s.parent_state_id, c.depth + 1 "
        "FROM chain c JOIN session_state s ON s.id = c.parent_state_id) "))
 
+(def ^:private session-turn-tail-sql
+  (let [eligible (str "FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id = c.id "
+                      "WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id = q.id) ")]
+    (str session-turn-chain-sql
+         ", total(n) AS (SELECT COUNT(*) " eligible "), "
+         "page AS (SELECT q.id, c.depth, q.position, q.created_at " eligible
+         "ORDER BY c.depth, q.position DESC, q.created_at DESC LIMIT MAX(0, ?)) "
+         "SELECT total.n, MAX(0, total.n - MAX(0, ?)) AS start, page.id "
+         "FROM total LEFT JOIN page ON TRUE ORDER BY page.depth DESC, page.position, page.created_at")))
+
 (defn db-session-turn-window
   "Select only the turn IDs in an oldest-first display window, with its total and offset."
   [db-info session-id limit offset]
@@ -6345,17 +6355,20 @@
     (let [sid (->ref session-id)
           rows (query-sql!
                  db-info
-                 [(str session-turn-chain-sql
-                       ", ordered AS (SELECT q.id, ROW_NUMBER() OVER "
-                       "(ORDER BY c.depth DESC, q.position, q.created_at) - 1 AS ordinal "
-                       "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
-                       "WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id = q.id)), "
-                       "total(n) AS (SELECT COUNT(*) FROM ordered), "
-                       "bounds(n, start, lim) AS (SELECT n, "
-                       "COALESCE(MIN(MAX(0, ?), n), MAX(0, n - MAX(0, ?))), MIN(n, MAX(0, ?)) FROM total) "
-                       "SELECT bounds.n, bounds.start, ordered.id FROM bounds LEFT JOIN ordered "
-                       "ON ordinal >= start AND ordinal < start + lim ORDER BY ordinal")
-                  sid sid offset limit limit])]
+                 (if (nil? offset)
+                   ;; Count exactly, but sort only a bounded tail instead of numbering every turn.
+                   [session-turn-tail-sql sid sid limit limit]
+                   [(str session-turn-chain-sql
+                         ", ordered AS (SELECT q.id, ROW_NUMBER() OVER "
+                         "(ORDER BY c.depth DESC, q.position, q.created_at) - 1 AS ordinal "
+                         "FROM chain c JOIN session_turn_soul q ON q.session_state_id = c.id "
+                         "WHERE EXISTS (SELECT 1 FROM session_turn_state s WHERE s.session_turn_soul_id = q.id)), "
+                         "total(n) AS (SELECT COUNT(*) FROM ordered), "
+                         "bounds(n, start, lim) AS (SELECT n, "
+                         "COALESCE(MIN(MAX(0, ?), n), MAX(0, n - MAX(0, ?))), MIN(n, MAX(0, ?)) FROM total) "
+                         "SELECT bounds.n, bounds.start, ordered.id FROM bounds LEFT JOIN ordered "
+                         "ON ordinal >= start AND ordinal < start + lim ORDER BY ordinal")
+                    sid sid offset limit limit]))]
       {:total (:n (first rows)) :offset (:start (first rows))
        :turns (into [] (keep (fn [row] (when-let [id (:id row)] {:id (->uuid id)}))) rows)})
     {:total 0 :offset 0 :turns []}))

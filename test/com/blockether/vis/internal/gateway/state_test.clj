@@ -3591,8 +3591,8 @@
                                   #'journal/waiting-requests (constantly {"a" [] "c" [] "d" []})
                                   #'state/resolve-workspace (fn [_ sid]
                                                               {:root (get roots sid)})
-                                  #'state/session-summary-extras (fn [rows _ _]
-                                                                   rows)
+                                  #'state/session-summary-extra (fn [row _ _]
+                                                                   row)
                                   #'config/agent-name (fn [workspace-root]
                                                         (swap! calls conj workspace-root)
                                                         (str @label ":" workspace-root))}
@@ -3723,8 +3723,8 @@
                        (into {} (map (juxt #(get % "id") #(get % "turn_count"))) (:sessions page))))
             (expect (= ["b"] (mapv #(get % "id") (:awaiting page))))
             (expect (= 0 @per-session))
-            ;; One workspace read per soul: three rows and one parked row.
-            (expect (= 4 @resolutions)))))))
+            ;; The parked row reuses its decoration from the window.
+            (expect (= 3 @resolutions)))))))
   ;; Regression: each row of a page read its session, workspace, agent and
   ;; routing lock on its own: 125 queries for a page of 20 rows.
   (it

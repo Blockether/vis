@@ -1,7 +1,9 @@
 (ns com.blockether.vis.internal.persistance.sqlite.turn-reader-test
   (:require [com.blockether.vis.internal.persistance.core :as persistence]
             [com.blockether.vis.internal.persistance.sqlite.test-helpers :as h]
-            [lazytest.core :refer [defdescribe it expect]]))
+            [clojure.string :as str]
+            [lazytest.core :refer [defdescribe it expect]]
+            [next.jdbc :as jdbc]))
 
 (h/use-mem-store!)
 
@@ -75,3 +77,33 @@
         (expect (= :done (:status (get rows (str (first tids)))))))
       (expect (= {} (persistence/db-read-session-turns db sid [])))
       (expect (= {} (persistence/db-read-session-turns nil sid tids))))))
+
+
+(defdescribe turn-tail-window-test
+  (it "reads a bounded tail in one query and keeps fork order and exact totals"
+      (let [db (h/store)
+            sid (h/store-session! db {:channel :api})
+            add! #(persistence/db-store-session-turn! db {:parent-session-id sid :user-request %})
+            first-turn (add! "Before fork")
+            _ (h/fork-session! db sid {})
+            deleted (add! "No turn state")
+            last-turn (add! "After fork")
+            _ (jdbc/execute! (:datasource db)
+                             ["DELETE FROM session_turn_state WHERE session_turn_soul_id = ?" (str deleted)])
+            sql (atom [])
+            execute jdbc/execute!
+            tail (with-redefs [jdbc/execute! (fn [ds statement & opts]
+                                               (swap! sql conj (first statement))
+                                               (apply execute ds statement opts))]
+                   (persistence/db-session-turn-window db sid 1 nil))]
+        (expect (= {:total 2 :offset 1 :turns [{:id last-turn}]} tail))
+        (expect (= {:total 2 :offset 0 :turns [{:id first-turn} {:id last-turn}]}
+                   (persistence/db-session-turn-window db sid 24 nil)))
+        (expect (= {:total 2 :offset 0 :turns [{:id first-turn}]}
+                   (persistence/db-session-turn-window db sid 1 0)))
+        (expect (= {:total 2 :offset 2 :turns []}
+                   (persistence/db-session-turn-window db sid 1 5)))
+        (expect (= {:total 0 :offset 0 :turns []}
+                   (persistence/db-session-turn-window db "missing" 1 nil)))
+        (expect (= 1 (count @sql)))
+        (expect (not (str/includes? (first @sql) "ROW_NUMBER"))))))
