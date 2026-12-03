@@ -1,5 +1,6 @@
 (ns com.blockether.vis.internal.runtime.guest-ui-test
-  (:require [clojure.java.io :as io]
+  (:require [charred.api :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.contract.view :as view]
             [com.blockether.vis.internal.runtime.guest-ui :as ui]
@@ -141,6 +142,22 @@
                      (vis.ui.canvas/note \"card\" \"Note\" {:after [\"n1\" {:from \"n1\" :label \"Last\"}]})
                      (vis.ui.limit/bound :diff :threads)]")))))
 
+(defdescribe assembled-app-and-scene
+             (it "puts app headers before the body and fills scene collections"
+                 (expect
+                   (= [{:placement "attachment" :title "Console" :description "2"
+                        :nodes [{:type "plaintext" :name "search" :id "search"}
+                                {:type "paragraph" :id "body" :text "Text"}]
+                        :header ["search"]}
+                       {:type "scene" :id "world" :width 80 :height 40 :objects [] :meshes []}
+                       {:type "scene" :id "world" :width 80 :height 40
+                        :objects [{:id "ball"}] :meshes []}]
+                      (eval-builders
+                        "[(vis.ui/app \"Console\" {:description 2 :header [{:type \"plaintext\" :name \"search\"}]}
+                           {:type \"paragraph\" :id \"body\" :text \"Text\"})
+                         (vis.ui/scene \"world\" 80 40)
+                         (vis.ui/scene \"world\" 80 40 {:objects '({:id \"ball\"}) :meshes nil})]")))))
+
 (defn- refused
   [rule request]
   (try (ui/media-reply rule request) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))
@@ -184,3 +201,35 @@
           (=
             (str "the picture has " (inc most) " bytes; an image node holds at most " most " bytes")
             (refused "picture" {"data" (byte-array (inc most))}))))))
+
+
+(defn- media-request
+  [{:strs [data repeat_bytes] :as request}]
+  (cond-> (dissoc request "repeat_bytes")
+    (string? data) (assoc "data" (.decode (Base64/getDecoder) ^String data))
+    repeat_bytes (assoc "data" (byte-array repeat_bytes))))
+
+(defdescribe media-contract-fixture
+             (it "returns the same media fields and faults as the SDK"
+                 (let [{:strs [cases arrow_cases]}
+                       (json/read-json (slurp (io/resource "vis-contract/fixtures/ui-media.json")))]
+                   (doseq [{:strs [name rule request] expected "expect"} (concat cases arrow_cases)]
+                     (let [reply
+                           (try {"value" (if (= "arrows" rule)
+                                            (some->> (eval-builders
+                                                       (str "(:edges (vis.ui.canvas/card \"card\" \"Title\" "
+                                                            (pr-str request) "))"))
+                                                     (mapv #(update-keys % clojure.core/name)))
+                                            (ui/media-reply rule (media-request request)))}
+                                (catch Exception caught
+                                  (let [error (if (instance? clojure.lang.Compiler$CompilerException caught)
+                                                (ex-cause caught) caught)]
+                                    (when-not (instance? clojure.lang.ExceptionInfo error)
+                                      (throw caught))
+                                    {"error" {"type" (get (ex-data error) :media-error "ValueError")
+                                              "message" (ex-message error)}})))]
+                       (if-let [prefix (get-in expected ["error" "message_prefix"])]
+                         (expect (and (= (get-in expected ["error" "type"]) (get-in reply ["error" "type"]))
+                                      (str/starts-with? (get-in reply ["error" "message"] "") prefix))
+                                 (str name ": " (pr-str reply)))
+                         (expect (= expected reply) (str name ": " (pr-str reply)))))))))

@@ -526,53 +526,49 @@ def _jpeg_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
+def _picture_fault(code: str, **fields: object) -> ValueError:
+    return ValueError(schema("view")["x-vis-picture-errors"][code].format(**fields))
+
+
 def read_picture(picture: Any) -> dict[str, Any]:
     """`picture` with `width` and `height` from its header; ValueError when Vis refuses it.
 
     The bytes must start like the media type, the header must give a size within
     the pixel bound, and a declared size must match the header.
     """
-    import base64
-    import binascii
-
     rule = definition("view", "picture")
     types = sorted(rule["x-vis-magic"])
+    subjects = rule["x-vis-source"]["error_subjects"]
     if not isinstance(picture, dict) or picture.get("media_type") not in types:
-        raise ValueError("a picture needs a media type: " + ", ".join(types))
+        raise _picture_fault("type", subject=subjects["type"], types=", ".join(types))
     media_type, data = picture["media_type"], picture.get("data")
     longest = rule["properties"]["data"]["maxLength"]
     if isinstance(data, str) and len(data) > longest:
-        raise ValueError(
-            f"picture data is {len(data)} characters; the most is {longest}"
+        raise _picture_fault(
+            "data_limit", subject=subjects["data"], count=len(data), limit=longest
         )
-    try:
-        decoded = None
-        if isinstance(data, str):
-            # Match Java's decoder: unpadded data is valid, but partial or extra padding is not.
-            core = data.rstrip("=")
-            needed = -len(core) % 4
-            if needed != 3 and data in (core, core + "=" * needed):
-                decoded = base64.b64decode(core + "=" * needed, validate=True)
-    except (binascii.Error, ValueError):
-        decoded = None
+    decoded = _base64_bytes(data)
     if decoded is None:
-        raise ValueError("picture data must be base64 text")
+        raise _picture_fault("base64", subject=subjects["data"])
     if not matches_magic(decoded, media_type):
-        raise ValueError(f"picture data is not {media_type} data")
+        raise _picture_fault("magic", subject=subjects["data"], media_type=media_type)
     size = picture_size(decoded, media_type)
     if not size or size[0] < 1 or size[1] < 1:
-        raise ValueError("the picture header does not give its size")
+        raise _picture_fault("size_missing")
     width, height = int(size[0]), int(size[1])
     most = rule["x-vis-max-pixels"]
     if width * height > most:
-        raise ValueError(f"the picture has {width}x{height} pixels; the most is {most}")
+        raise _picture_fault("pixel_limit", width=width, height=height, limit=most)
     declared = (picture.get("width"), picture.get("height"))
     if (declared[0] is not None and declared[0] != width) or (
         declared[1] is not None and declared[1] != height
     ):
-        raise ValueError(
-            f"the declared size {declared[0]}x{declared[1]} differs from the "
-            f"header size {width}x{height}"
+        raise _picture_fault(
+            "declared_size",
+            given_width=declared[0],
+            given_height=declared[1],
+            width=width,
+            height=height,
         )
     return dict(picture, width=width, height=height)
 

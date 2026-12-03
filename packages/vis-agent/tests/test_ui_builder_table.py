@@ -1,5 +1,6 @@
 """The builders in the view schema match the Python SDK."""
 
+import base64
 import inspect
 import json
 import pickle
@@ -12,13 +13,8 @@ from typing import Any, get_type_hints
 import pytest
 from blockether.vis import _contracts, _ui_generated, ui
 
-# These calls need bytes, not sample strings. Test their bytes on the host.
-BYTE_BUILDERS = {
-    "vis.ui.image",
-    "vis.ui.picture",
-    "vis.ui.picture.type",
-    "vis.ui.canvas.picture",
-}
+# A one-pixel image with a real header.
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
 
 # Give valid items to builders that also check their children.
 ITEMS = {
@@ -73,7 +69,7 @@ def _sample(field, path) -> Any:
 
 def test_builder_paths_are_unique():
     paths = [row["name"] for row in _rows()]
-    assert paths and len(set(paths)) == len(paths)
+    assert len(set(paths)) == len(paths) == 65
 
 
 def test_python_note_paths_name_builders():
@@ -104,6 +100,7 @@ def test_shared_types_keep_their_public_identity():
         ui.CanvasItemFields,
         ui.CanvasItemOptions,
         ui.CanvasValue,
+        ui.CanvasCardFields,
     ):
         assert cls.__module__ == "blockether.vis.ui"
         assert cls.__qualname__ == cls.__name__
@@ -125,31 +122,34 @@ def test_python_builder_matches_view_schema(row):
     assert callable(build)
     function = inspect.getattr_static(type(build), "__call__")
     implementation = function.__func__ if isinstance(function, staticmethod) else build
-    assert inspect.getmodule(implementation) is (
-        ui if row.get("template") else _ui_generated
-    )
+    assert inspect.getmodule(implementation) is _ui_generated
     doc = inspect.getdoc(implementation)
     assert doc is not None
     expected_doc = [row["doc"], PYTHON_NOTES.get(path, "")]
     assert doc.split() == "\n\n".join(expected_doc).split()
-    if not row.get("template"):
-        signature = inspect.signature(build)
-        annotations = [p.annotation for p in signature.parameters.values()]
-        for annotation in [*annotations, signature.return_annotation]:
-            assert "_vis." not in str(annotation)
-            assert "blockether." not in str(annotation)
-        assert (
-            get_type_hints(implementation).keys()
-            == implementation.__annotations__.keys()
-        )
-    if path in BYTE_BUILDERS:
-        pytest.skip("needs source bytes instead of sample strings")
+    signature = inspect.signature(build)
+    annotations = [p.annotation for p in signature.parameters.values()]
+    for annotation in [*annotations, signature.return_annotation]:
+        assert "_vis." not in str(annotation)
+        assert "blockether." not in str(annotation)
+    assert (
+        get_type_hints(implementation).keys() == implementation.__annotations__.keys()
+    )
+    if path == "vis.ui.picture.type":
+        assert build(base64.b64decode(PNG)) == "image/png"
+        return
 
     primary = "q" if path == "vis.ui.app.shortcut" else "n1"
     args: list[Any] = [primary]
     kwargs = {}
     primary_field = next(iter(row.get("copy_id", [])), row.get("primary", "id"))
     expected = {primary_field: primary, **row.get("fixed", {})}
+    picture = path in {"vis.ui.image", "vis.ui.picture", "vis.ui.canvas.picture"}
+    if picture:
+        expected.update(media_type="image/png", data=PNG, width=1, height=1)
+        if primary_field == "source":
+            args[0] = base64.b64decode(PNG)
+            del expected[primary_field]
     if "type" in row:
         expected["type"] = row["type"]
     for key, value in row.get("defaults", {}).items():
@@ -168,7 +168,10 @@ def test_python_builder_matches_view_schema(row):
                 if "default" in schema["properties"][key]
             }
             expected_value = [{**defaults, **one} for one in value]
-        expected["url" if key == "source" else key] = expected_value
+        if key == "source" and picture:
+            value = base64.b64decode(PNG)
+        else:
+            expected["url" if key == "source" else key] = expected_value
         match field.get("python"):
             case "keyword":
                 kwargs[key] = value

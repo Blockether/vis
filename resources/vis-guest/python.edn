@@ -9,7 +9,6 @@
   "vis.ui.board" "Use `is_editable=True` to permit edits and `is_selectable=True` to permit selection."
   "vis.ui.board.column" "Use `is_done=True` to mark the issues in the column as done."
   "vis.ui.button" "Read `clicks` in `view.state()`. Use `reveals=\"key\"` to show another app."
-  "vis.ui.canvas.card" "For `media`, pass a dict with `kind`, `url`, and `alt`."
   "vis.ui.canvas.edge" "Use `is_active=True` to animate the arrow."
   "vis.ui.canvas.picture" "Use `fit=\"contain\"` to keep the whole picture visible."
   "vis.ui.card" "Use `is_selectable=True` to permit activation. Read `view[node_id].clicks` to count activations. Use `reveals=\"key\"` to show another app."

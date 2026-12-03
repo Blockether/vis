@@ -1,0 +1,548 @@
+{
+  "version": 1,
+  "description": "Requests for media and canvas arrows. Decode text in request.data as base64. Use repeat_bytes to supply that many zero bytes. Keep picture.data as text. When expect.error has message_prefix, the message starts with that text and the rest comes from the schema validator of the runtime.",
+  "cases": [
+    {
+      "name": "png",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+      },
+      "expect": {
+        "value": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "media_type": "image/png",
+          "width": 1,
+          "height": 1
+        }
+      }
+    },
+    {
+      "name": "gif",
+      "rule": "picture",
+      "request": {
+        "data": "R0lGODlhAwAEAA=="
+      },
+      "expect": {
+        "value": {
+          "data": "R0lGODlhAwAEAA==",
+          "media_type": "image/gif",
+          "width": 3,
+          "height": 4
+        }
+      }
+    },
+    {
+      "name": "jpeg",
+      "rule": "picture",
+      "request": {
+        "data": "/9j/wAAHCAACAAQ="
+      },
+      "expect": {
+        "value": {
+          "data": "/9j/wAAHCAACAAQ=",
+          "media_type": "image/jpeg",
+          "width": 4,
+          "height": 2
+        }
+      }
+    },
+    {
+      "name": "webp",
+      "rule": "picture",
+      "request": {
+        "data": "UklGRgAAAABXRUJQVlA4WAAAAAAAAAAAAQAAAgAA"
+      },
+      "expect": {
+        "value": {
+          "data": "UklGRgAAAABXRUJQVlA4WAAAAAAAAAAAAQAAAgAA",
+          "media_type": "image/webp",
+          "width": 2,
+          "height": 3
+        }
+      }
+    },
+    {
+      "name": "probe-short-png",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgo=",
+        "type_only": true
+      },
+      "expect": {
+        "value": {
+          "media_type": "image/png"
+        }
+      }
+    },
+    {
+      "name": "probe-unknown",
+      "rule": "picture",
+      "request": {
+        "data": "bm9uZQ==",
+        "type_only": true
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "picture-input-type",
+      "rule": "picture",
+      "request": {
+        "data": 12
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "message": "a picture is bytes or a file path"
+        }
+      }
+    },
+    {
+      "name": "picture-oversize",
+      "rule": "picture",
+      "request": {
+        "repeat_bytes": 2097154
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the picture has 2097154 bytes; an image node holds at most 2097153 bytes"
+        }
+      }
+    },
+    {
+      "name": "picture-type-invalid",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "media_type": "bad"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "media_type must be one of image/png, image/jpeg, image/gif, image/webp"
+        }
+      }
+    },
+    {
+      "name": "picture-type-mismatch",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "media_type": "image/gif"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the bytes are image/png, not image/gif"
+        }
+      }
+    },
+    {
+      "name": "picture-unknown",
+      "rule": "picture",
+      "request": {
+        "data": "T29wcw=="
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the bytes are not a picture of type image/png, image/jpeg, image/gif, image/webp"
+        }
+      }
+    },
+    {
+      "name": "picture-no-size",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgo="
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the picture header does not give its size"
+        }
+      }
+    },
+    {
+      "name": "picture-pixel-limit",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAIAAAACAA"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the picture has 8192x8192 pixels; the most is 50000000"
+        }
+      }
+    },
+    {
+      "name": "picture-declaration",
+      "rule": "picture",
+      "request": {
+        "picture": {
+          "media_type": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "width": 1
+        }
+      },
+      "expect": {
+        "value": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "media_type": "image/png",
+          "width": 1,
+          "height": 1
+        }
+      }
+    },
+    {
+      "name": "picture-declaration-no-type",
+      "rule": "picture",
+      "request": {
+        "picture": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "a picture needs a media type: image/gif, image/jpeg, image/png, image/webp"
+        }
+      }
+    },
+    {
+      "name": "picture-declaration-bad-base64",
+      "rule": "picture",
+      "request": {
+        "picture": {
+          "media_type": "image/png",
+          "data": "!"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "picture data must be base64 text"
+        }
+      }
+    },
+    {
+      "name": "picture-declaration-wrong-magic",
+      "rule": "picture",
+      "request": {
+        "picture": {
+          "media_type": "image/jpeg",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "picture data is not image/jpeg data"
+        }
+      }
+    },
+    {
+      "name": "picture-declaration-wrong-size",
+      "rule": "picture",
+      "request": {
+        "picture": {
+          "media_type": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "width": 2
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the declared size 2xNone differs from the header size 1x1"
+        }
+      }
+    },
+    {
+      "name": "canvas-picture",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "canvas": {
+          "fit": "contain",
+          "alt": "Grid"
+        }
+      },
+      "expect": {
+        "value": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+          "media_type": "image/png",
+          "width": 1,
+          "height": 1,
+          "fit": "contain",
+          "alt": "Grid"
+        }
+      }
+    },
+    {
+      "name": "media-audio",
+      "rule": "media",
+      "request": {
+        "data": "SUQzdmlz"
+      },
+      "expect": {
+        "value": {
+          "data": "SUQzdmlz",
+          "kind": "audio",
+          "media_type": "audio/mpeg"
+        }
+      }
+    },
+    {
+      "name": "media-wav",
+      "rule": "media",
+      "request": {
+        "data": "UklGRgAAAABXQVZF"
+      },
+      "expect": {
+        "value": {
+          "data": "UklGRgAAAABXQVZF",
+          "kind": "audio",
+          "media_type": "audio/wav"
+        }
+      }
+    },
+    {
+      "name": "media-mp4",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t",
+        "kind": "video"
+      },
+      "expect": {
+        "value": {
+          "data": "AAAAGGZ0eXBpc29t",
+          "kind": "video",
+          "media_type": "video/mp4"
+        }
+      }
+    },
+    {
+      "name": "media-type-fills-kind",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t",
+        "media_type": "audio/mp4"
+      },
+      "expect": {
+        "value": {
+          "data": "AAAAGGZ0eXBpc29t",
+          "kind": "audio",
+          "media_type": "audio/mp4"
+        }
+      }
+    },
+    {
+      "name": "media-mp4-ambiguous",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the bytes can be audio/mp4 or video/mp4: give kind="
+        }
+      }
+    },
+    {
+      "name": "media-mp4-wrong-kind",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t",
+        "kind": "video",
+        "media_type": "audio/mp4"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the media type audio/mp4 is not of kind video"
+        }
+      }
+    },
+    {
+      "name": "media-url",
+      "rule": "media",
+      "request": {
+        "url": "https://example.test/a.mp3",
+        "kind": "audio"
+      },
+      "expect": {
+        "value": {
+          "url": "https://example.test/a.mp3",
+          "kind": "audio"
+        }
+      }
+    },
+    {
+      "name": "media-url-type-fills-kind",
+      "rule": "media",
+      "request": {
+        "url": "http://example.test/a.mp3",
+        "media_type": "audio/mpeg"
+      },
+      "expect": {
+        "value": {
+          "url": "http://example.test/a.mp3",
+          "kind": "audio",
+          "media_type": "audio/mpeg"
+        }
+      }
+    },
+    {
+      "name": "media-url-missing-kind",
+      "rule": "media",
+      "request": {
+        "url": "https://example.test/a.mp3"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "a media web address needs kind='audio' or kind='video'"
+        }
+      }
+    },
+    {
+      "name": "media-unknown",
+      "rule": "media",
+      "request": {
+        "data": "T29wcw=="
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the bytes are not media of type audio/mpeg, audio/mp4, audio/aac, audio/wav, audio/ogg, audio/flac, audio/webm, video/mp4, video/webm, video/ogg"
+        }
+      }
+    },
+    {
+      "name": "media-wrong-magic",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t",
+        "media_type": "audio/mpeg"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the bytes are not audio/mpeg data"
+        }
+      }
+    },
+    {
+      "name": "media-type-invalid",
+      "rule": "media",
+      "request": {
+        "data": "AAAAGGZ0eXBpc29t",
+        "media_type": "image/png"
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "media_type must be one of audio/mpeg, audio/mp4, audio/aac, audio/wav, audio/ogg, audio/flac, audio/webm, video/mp4, video/webm, video/ogg"
+        }
+      }
+    },
+    {
+      "name": "media-input-type",
+      "rule": "media",
+      "request": {
+        "data": 12
+      },
+      "expect": {
+        "error": {
+          "type": "TypeError",
+          "message": "media is bytes, a file path or a web address"
+        }
+      }
+    },
+    {
+      "name": "media-oversize",
+      "rule": "media",
+      "request": {
+        "repeat_bytes": 8388610
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message": "the media has 8388610 bytes; a media node holds at most 8388609 bytes"
+        }
+      }
+    },
+    {
+      "name": "canvas-picture-blank-alt",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "canvas": {
+          "alt": "   "
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message_prefix": "invalid view.canvas_picture_declaration contract: "
+        }
+      }
+    },
+    {
+      "name": "canvas-picture-invalid-fit",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "canvas": {
+          "alt": "Grid",
+          "fit": "bad"
+        }
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message_prefix": "invalid view.canvas_picture_declaration contract: "
+        }
+      }
+    },
+    {
+      "name": "canvas-picture-missing-alt",
+      "rule": "picture",
+      "request": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+        "canvas": {}
+      },
+      "expect": {
+        "error": {
+          "type": "ValueError",
+          "message_prefix": "invalid view.canvas_picture_declaration contract: "
+        }
+      }
+    },
+    {"name": "audio-aac", "rule": "media", "request": {"data": "//E=", "kind": "audio"}, "expect": {"value": {"data": "//E=", "kind": "audio", "media_type": "audio/aac"}}},
+    {"name": "audio-ogg", "rule": "media", "request": {"data": "T2dnUw==", "kind": "audio"}, "expect": {"value": {"data": "T2dnUw==", "kind": "audio", "media_type": "audio/ogg"}}},
+    {"name": "audio-flac", "rule": "media", "request": {"data": "ZkxhQw==", "kind": "audio"}, "expect": {"value": {"data": "ZkxhQw==", "kind": "audio", "media_type": "audio/flac"}}},
+    {"name": "audio-webm", "rule": "media", "request": {"data": "GkXfow==", "kind": "audio"}, "expect": {"value": {"data": "GkXfow==", "kind": "audio", "media_type": "audio/webm"}}},
+    {"name": "video-ogg", "rule": "media", "request": {"data": "T2dnUw==", "kind": "video"}, "expect": {"value": {"data": "T2dnUw==", "kind": "video", "media_type": "video/ogg"}}},
+    {"name": "video-webm", "rule": "media", "request": {"data": "GkXfow==", "kind": "video"}, "expect": {"value": {"data": "GkXfow==", "kind": "video", "media_type": "video/webm"}}},
+    {"name": "media-url-uses-explicit-kind", "rule": "media", "request": {"url": "https://example.test/a.mp3", "kind": "video", "media_type": "audio/mpeg"}, "expect": {"value": {"url": "https://example.test/a.mp3", "kind": "video", "media_type": "audio/mpeg"}}}
+  ],
+  "arrow_cases": [
+    {"name": "arrows-absent", "rule": "arrows", "request": {}, "expect": {"value": null}},
+    {"name": "arrows-explicit", "rule": "arrows", "request": {"edges": [{"from": "a", "label": "A"}]}, "expect": {"value": [{"from": "a", "label": "A"}]}},
+    {"name": "arrows-empty", "rule": "arrows", "request": {"after": []}, "expect": {"value": null}},
+    {"name": "arrows-one-id", "rule": "arrows", "request": {"after": "a"}, "expect": {"value": [{"from": "a"}]}},
+    {"name": "arrows-one-map", "rule": "arrows", "request": {"after": {"from": "a", "label": "A"}}, "expect": {"value": [{"from": "a", "label": "A"}]}},
+    {"name": "arrows-last-source-in-first-place", "rule": "arrows", "request": {"after": ["a", "b", {"from": " a ", "label": "last"}]}, "expect": {"value": [{"from": " a ", "label": "last"}, {"from": "b"}]}},
+    {"name": "arrows-preserve-unchecked-maps", "rule": "arrows", "request": {"after": ["a", {}, "a"]}, "expect": {"value": [{"from": "a"}, {}, {"from": "a"}]}},
+    {"name": "arrows-mutually-exclusive", "rule": "arrows", "request": {"after": "a", "edges": []}, "expect": {"error": {"type": "ValueError", "message": "use after or edges, not both"}}},
+    {"name": "arrows-bad-collection", "rule": "arrows", "request": {"after": 22}, "expect": {"error": {"type": "TypeError", "message": "after must be a collection"}}},
+    {"name": "arrows-bad-item", "rule": "arrows", "request": {"after": ["a", 22]}, "expect": {"error": {"type": "TypeError", "message": "after[1] must be an item ID or an arrow"}}}
+  ]
+}

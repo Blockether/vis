@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import base64
-import os
 import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
-from pathlib import Path
 from typing import (
     Any,
     Final,
@@ -24,8 +21,8 @@ from typing import (
 
 import blockether.vis as _vis
 from blockether.vis._ui_generated import (
-    _document_template,
     _toggle_option,
+    _ui_app,
     _ui_badge,
     _ui_board,
     _ui_board_column,
@@ -34,9 +31,11 @@ from blockether.vis._ui_generated import (
     _ui_board_person,
     _ui_button,
     _ui_canvas,
+    _ui_canvas_card,
     _ui_canvas_edge,
     _ui_canvas_frame,
     _ui_canvas_note,
+    _ui_canvas_picture,
     _ui_canvas_shape,
     _ui_canvas_text,
     _ui_card,
@@ -53,8 +52,10 @@ from blockether.vis._ui_generated import (
     _ui_flex,
     _ui_grid,
     _ui_heading,
+    _ui_image,
     _ui_link,
     _ui_listing,
+    _ui_media,
     _ui_menu,
     _ui_multiline,
     _ui_option,
@@ -62,8 +63,11 @@ from blockether.vis._ui_generated import (
     _ui_output,
     _ui_paragraph,
     _ui_password,
+    _ui_picture,
+    _ui_picture_type,
     _ui_plaintext,
     _ui_progress,
+    _ui_scene,
     _ui_scene_mesh,
     _ui_scene_object,
     _ui_section,
@@ -83,12 +87,15 @@ from blockether.vis._ui_generated import (
     _ui_timeline,
     _ui_toggle,
 )
+from blockether.vis._ui_runtime import checked_mapping
+from blockether.vis._ui_runtime import field_bound as _ui_bound
+from blockether.vis._ui_runtime import fit_items as _ui_fit
 from blockether.vis._ui_types import (
     BoardIssueFields,
+    CanvasCardFields,
     CanvasItemFields,
     CanvasItemOptions,
     CanvasValue,
-    _CanvasAfter,
 )
 from blockether.vis._wire import JSONInput, JSONValue
 
@@ -180,12 +187,6 @@ __all__ = [
 ]
 
 
-class CanvasCardFields(CanvasItemFields, total=False):
-    """The fields of a canvas card for `vis.ui.canvas.card`."""
-
-    kind: str | None
-
-
 def _cell(value: object) -> str:
     return "" if value is None else str(value)
 
@@ -246,394 +247,25 @@ def _live_node(
     return node
 
 
-_MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
-
-
-@_document_template
-def _ui_picture_type(
-    data: bytes | bytearray | memoryview | Sequence[int],
-) -> str | None:
-    from blockether.vis import _contracts
-
-    return _contracts.picture_type(bytes(data[:64]))
-
-
-def _picture_data(data_or_path: _MediaInput, most: int) -> bytes:
-    """The bytes of a picture from bytes or a file path, at most `most` of them."""
-    if isinstance(data_or_path, (bytes, bytearray, memoryview)):
-        data = bytes(data_or_path)
-    elif isinstance(data_or_path, (str, os.PathLike)):
-        path = Path(data_or_path)
-        if path.stat().st_size > most:
-            raise ValueError(
-                f"picture {str(path)!r} has {path.stat().st_size} bytes; "
-                f"an image node holds at most {most} bytes"
-            )
-        data = path.read_bytes()
-    else:
-        raise TypeError("a picture is bytes or a file path")
-    if len(data) > most:
-        raise ValueError(
-            f"the picture has {len(data)} bytes; an image node holds at most {most} bytes"
-        )
-    return data
-
-
-def _picture_media_type(
-    data: bytes, media_type: str | None, types: Sequence[str]
-) -> str:
-    """The media type of `data` from its magic bytes; a named `media_type` must match."""
-    found = _ui_picture_type(data)
-    if media_type is not None and media_type not in types:
-        raise ValueError(f"media_type must be one of {', '.join(types)}")
-    if found is None:
-        # The engine checks the magic bytes too, so a named type cannot help.
-        raise ValueError(f"the bytes are not a picture of type {', '.join(types)}")
-    if media_type is not None and found != media_type:
-        raise ValueError(f"the bytes are {found}, not {media_type}")
-    return found
-
-
-@_document_template
-def _ui_picture(
-    data_or_path: _MediaInput, *, media_type: str | None = None
-) -> dict[str, Any]:
-    from blockether.vis import _contracts
-
-    rule = _contracts.definition("view", "picture")["properties"]
-    data = _picture_data(data_or_path, rule["data"]["maxLength"] // 4 * 3)
-    media_type = _picture_media_type(data, media_type, rule["media_type"]["enum"])
-    return _contracts.read_picture(
-        {"media_type": media_type, "data": base64.b64encode(data).decode("ascii")}
-    )
-
-
-@_document_template
-def _ui_image(
-    node_id: object,
-    data_or_path: _MediaInput,
-    *,
-    alt: str,
-    label: str | None = None,
-    before: _MediaInput | Mapping[str, JSONValue] | None = None,
-    media_type: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    from blockether.vis import _contracts
-
-    alt_rule = next(
-        branch["properties"]["alt"]
-        for branch in _contracts.definition("view", "component")["oneOf"]
-        if branch["properties"].get("type", {}).get("const") == "image"
-    )
-    if not isinstance(alt, str) or not alt.strip() or len(alt) > alt_rule["maxLength"]:
-        raise ValueError(
-            f"an image needs alt text of 1 to {alt_rule['maxLength']} characters"
-        )
-    node: dict[str, Any] = _ui_picture(data_or_path, media_type=media_type)
-    if before is not None:
-        node["before"] = (
-            _contracts.read_picture(dict(before))
-            if isinstance(before, Mapping)
-            else _ui_picture(before)
-        )
-    return _live_node(
-        "image", node_id, dict(node, alt=alt, label=label, is_growing=is_growing)
-    )
-
-
-def _media_data(data_or_path: _MediaInput, most: int) -> bytes:
-    """The bytes of a sound or a video from bytes or a file path, at most `most` of them."""
-    if isinstance(data_or_path, (bytes, bytearray, memoryview)):
-        data = bytes(data_or_path)
-    elif isinstance(data_or_path, (str, os.PathLike)):
-        size = Path(data_or_path).stat().st_size
-        if size > most:
-            raise ValueError(
-                f"{str(data_or_path)!r} has {size} bytes; a media node holds at most {most} bytes"
-            )
-        data = Path(data_or_path).read_bytes()
-    else:
-        raise TypeError("media is bytes, a file path or a web address")
-    if len(data) > most:
-        raise ValueError(
-            f"the media has {len(data)} bytes; a media node holds at most {most} bytes"
-        )
-    return data
-
-
-def _media_source(
-    source: _MediaInput, kind: str | None = None, media_type: str | None = None
-) -> tuple[str, dict[str, str]]:
-    """`(kind, source)` of one sound or video: a web address, bytes or a file path.
-
-    The media type of bytes comes from their magic bytes; a given `media_type`
-    must match them, and so must `kind`. Bytes that more than one kind can hold,
-    such as MP4, need `kind`.
-    """
-    from blockether.vis import _contracts
-
-    rule = _contracts.definition("view", "media")["properties"]
-    types = rule["media_type"]["enum"]
-    if media_type is not None and media_type not in types:
-        raise ValueError(f"media_type must be one of {', '.join(types)}")
-    if kind is None and media_type is not None:
-        kind = media_type.split("/")[0]
-    if isinstance(source, str) and re.match(r"https?://", source):
-        if kind is None:
-            raise ValueError("a media web address needs kind='audio' or kind='video'")
-        found = {"url": source}
-        if media_type is not None:
-            found["media_type"] = media_type
-        return kind, found
-    data = _media_data(source, rule["data"]["maxLength"] // 4 * 3)
-    if media_type is not None:
-        if not _contracts.matches_magic(data, media_type, "media"):
-            raise ValueError(f"the bytes are not {media_type} data")
-    else:
-        kinds = [kind] if kind is not None else ["audio", "video"]
-        matches = [
-            found for one in kinds if (found := _contracts.media_type(data, one))
-        ]
-        if not matches:
-            raise ValueError(f"the bytes are not media of type {', '.join(types)}")
-        if len({found.split("/")[0] for found in matches}) > 1:
-            raise ValueError(f"the bytes can be {' or '.join(matches)}: give kind=")
-        media_type = matches[0]
-    if kind is not None and not media_type.startswith(kind + "/"):
-        raise ValueError(f"the media type {media_type} is not of kind {kind}")
-    return media_type.split("/")[0], {
-        "media_type": media_type,
-        "data": base64.b64encode(data).decode("ascii"),
-    }
-
-
-@_document_template
-def _ui_media(
-    node_id: object,
-    source: _MediaInput,
-    *,
-    alt: str,
-    kind: str | None = None,
-    label: str | None = None,
-    before: _MediaInput | None = None,
-    media_type: str | None = None,
-    is_growing: bool | None = None,
-) -> dict[str, Any]:
-    from blockether.vis import _contracts
-
-    alt_rule = next(
-        branch["properties"]["alt"]
-        for branch in _contracts.definition("view", "component")["oneOf"]
-        if branch["properties"].get("type", {}).get("const") == "media"
-    )
-    if not isinstance(alt, str) or not alt.strip() or len(alt) > alt_rule["maxLength"]:
-        raise ValueError(
-            f"a media node needs alt text of 1 to {alt_rule['maxLength']} characters"
-        )
-    kind, found = _media_source(source, kind, media_type)
-    node: dict[str, Any] = dict(found)
-    if before is not None:
-        node["before"] = _media_source(before, kind)[1]
-    return _live_node(
-        "media",
-        node_id,
-        dict(node, kind=kind, alt=alt, label=label, is_growing=is_growing),
-    )
-
-
-@_document_template
-def _ui_scene(
-    node_id: object,
-    width: float,
-    height: float,
-    *,
-    objects: Iterable[Mapping[str, JSONValue]] | None = None,
-    meshes: Iterable[Mapping[str, JSONValue]] | None = None,
-    **spec: JSONInput,
-) -> dict[str, Any]:
-    return _live_node(
-        "scene",
-        node_id,
-        dict(
-            spec,
-            width=width,
-            height=height,
-            objects=list(objects or []),
-            meshes=list(meshes or []),
-        ),
-    )
-
-
 _CanvasItem = TypeVar("_CanvasItem")
 
 
-def _canvas_list(value: Iterable[_CanvasItem], argument: str) -> list[_CanvasItem]:
+def _canvas_list(
+    value: Iterable[_CanvasItem], argument: str, message: str | None = None
+) -> list[_CanvasItem]:
     """Read a collection while naming the argument in a type error."""
+    message = message or f"{argument} must be a collection"
     if not isinstance(value, (str, bytes, Mapping)):
         try:
             return list(value)
         except TypeError as error:
-            raise TypeError(f"{argument} must be a collection") from error
-    raise TypeError(f"{argument} must be a collection")
-
-
-@_document_template
-def _ui_canvas_card(
-    card_id: object,
-    title: object,
-    *,
-    after: _CanvasAfter = None,
-    **spec: Unpack[CanvasCardFields],
-) -> CanvasValue:
-    if after is not None:
-        if spec.get("edges") is not None:
-            raise ValueError("use after or edges, not both")
-        sources = (
-            [after]
-            if isinstance(after, (str, Mapping))
-            else _canvas_list(after, "after")
-        )
-        edges = []
-        for index, one in enumerate(sources):
-            if isinstance(one, str):
-                edges.append({"from": one})
-            elif isinstance(one, Mapping):
-                edges.append(one if isinstance(one, dict) else dict(one))
-            else:
-                raise TypeError(f"after[{index}] must be an item ID or an arrow")
-        if all(isinstance(edge.get("from"), str) for edge in edges):
-            from blockether.vis import _contracts
-
-            edges = list(
-                {_contracts.trim_live_id(edge["from"]): edge for edge in edges}.values()
-            )
-        spec["edges"] = edges or None
-    picture = spec.get("picture")
-    has_checked_picture = CanvasValue.checked(picture, "picture")
-    if isinstance(picture, Mapping):
-        spec["picture"] = dict(picture)
-    item: dict[str, Any] = _live_item(card_id, dict(spec, title=str(title)))
-    declaration = dict(item)
-    if has_checked_picture:
-        declaration.pop("picture")
-    edges = item.get("edges")
-    if isinstance(edges, (list, tuple)):
-        declaration["edges"] = [
-            {"from": edge["from"]} if CanvasValue.checked(edge, "edge") else edge
-            for edge in edges
-        ]
-    _ui_canvas(card_id, [declaration])
-    return CanvasValue("card", item)
-
-
-@_document_template
-def _ui_canvas_picture(
-    data_or_path: _MediaInput,
-    *,
-    alt: str,
-    media_type: str | None = None,
-    fit: str | None = None,
-) -> CanvasValue:
-    from blockether.vis import _contracts
-
-    picture = dict(_ui_picture(data_or_path, media_type=media_type), alt=alt)
-    if fit is not None:
-        picture["fit"] = fit
-    return CanvasValue(
-        "picture", _contracts.validate("view", "canvas_picture_declaration", picture)
-    )
-
-
-@_document_template
-def _ui_app(
-    title: object,
-    *nodes: Mapping[str, object],
-    description: object = None,
-    key: object = None,
-    shortcuts: Sequence[Mapping[str, JSONValue]] | None = None,
-    header: Iterable[dict[str, object]] | None = None,
-    icon: str | None = None,
-    surfaces: dict[str, str | bool] | None = None,
-    settings_name: object = None,
-    scope: str | None = None,
-    is_persistent: bool | None = None,
-    **options: JSONValue,
-) -> dict[str, Any]:
-    request: dict[str, Any] = {str(k): v for k, v in options.items()}
-    request.update(placement="attachment", title=str(title), nodes=list(nodes))
-    if header is not None:
-        from blockether.vis import _contracts
-
-        header = list(header)
-        for index, node in enumerate(header):
-            if isinstance(node, dict) and "id" not in node:
-                filled = _contracts.fill_live_node(node)
-                if "id" in filled:
-                    header[index] = dict(node, id=filled["id"])
-        if not all(isinstance(node, dict) and node.get("id") for node in header):
-            raise ValueError("each vis.ui.app header node needs an id")
-        request["nodes"] = header + request["nodes"]
-        request["header"] = [str(node["id"]) for node in header]
-    if description is not None:
-        request["description"] = str(description)
-    if key is not None:
-        request["key"] = str(key)
-    if shortcuts is not None:
-        request["shortcuts"] = _shortcut_list(shortcuts)
-    if icon is not None:
-        from blockether.vis import _contracts
-
-        icons = _contracts.definition("view", "app_icon")["enum"]
-        if icon not in icons:
-            raise ValueError("icon must be one of " + ", ".join(icons))
-        request["icon"] = icon
-    if surfaces is not None:
-        request["surfaces"] = _app_surfaces(surfaces)
-    if settings_name is not None:
-        request["settings_name"] = str(settings_name)
-    request.update(_app_scope(scope, is_persistent, key))
-    return request
-
-
-def _app_scope(
-    scope: str | None, is_persistent: bool | None, key: object
-) -> dict[str, JSONValue]:
-    """Check the scope keys of an app, as the engine does, before the host sees them."""
-    from blockether.vis import _contracts
-
-    scopes = _contracts.definition("view", "app_scope")["enum"]
-    keys = {}
-    if scope is not None:
-        if scope not in scopes:
-            raise ValueError("scope must be one of " + ", ".join(scopes))
-        keys["scope"] = scope
-    if is_persistent is not None:
-        if not isinstance(is_persistent, bool):
-            raise TypeError("is_persistent must be True or False")
-        if scope != "global":
-            raise ValueError('only an app with scope="global" takes is_persistent')
-        keys["is_persistent"] = is_persistent
-    if scope == "global" and (key is None or not str(key).strip()):
-        raise ValueError('an app with scope="global" needs a key that names it')
-    return keys
+            raise TypeError(message) from error
+    raise TypeError(message)
 
 
 def _app_surfaces(surfaces: Mapping[str, str | bool]) -> dict[str, str | bool]:
-    """Check the declared surfaces of an app before the host sees them."""
-    from blockether.vis import _contracts
-
-    rule = _contracts.definition("view", "app_surfaces")["properties"]
-    places = rule["session"]["enum"]
-    if not isinstance(surfaces, dict) or set(surfaces) - set(rule):
-        raise TypeError(
-            "surfaces must be a dict with only " + " and ".join(sorted(rule))
-        )
-    if "inline" in surfaces and not isinstance(surfaces["inline"], bool):
-        raise TypeError("surfaces inline must be True or False")
-    if "session" in surfaces and surfaces["session"] not in places:
-        raise TypeError("surfaces session must be one of " + ", ".join(places))
-    return dict(surfaces)
+    """Check the surfaces used by SDK builders and attachments."""
+    return checked_mapping("surfaces", surfaces, "app_surfaces")
 
 
 class _ShortcutField(TypedDict, total=False):
@@ -737,31 +369,6 @@ def _shortcut_list(
         keys.add(one["key"])
         checked.append(one)
     return checked
-
-
-def _ui_bound(node_type: str, field: str) -> int:
-    """The most items (`maxItems`) or characters (`maxLength`) that Vis takes in `field`.
-
-    The value comes from the view schema, so it changes with Vis. For example
-    `vis.ui.limit.bound("diff", "threads")` is 200. Raises ValueError for a node type or
-    a field that has no bound.
-    """
-    from blockether.vis import _contracts
-
-    for bound in _contracts.bounds(node_type):
-        if bound.field == field:
-            return bound.limit
-    raise ValueError(f"a {node_type} node has no bound on {field!r}")
-
-
-def _ui_fit(items: Sequence[Any], node_type: str, field: str) -> tuple[list[Any], int]:
-    """`(kept, left)`: the first `vis.ui.limit.bound(node_type, field)` items, and how many stay out.
-
-    Tell the person what stays out, for example in a label: `f"{left} more not shown"`.
-    """
-    limit = _ui_bound(node_type, field)
-    kept = list(items)
-    return kept[:limit], max(0, len(kept) - limit)
 
 
 def _checked_shortcut(

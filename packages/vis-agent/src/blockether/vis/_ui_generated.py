@@ -6,15 +6,37 @@ Run `guest-ui-python-test/regenerate!` to write this file again.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Any, Literal, TypeVar, Unpack
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal, Unpack
 
 import blockether.vis as _vis
-from blockether.vis._ui_types import BoardIssueFields, CanvasItemOptions, CanvasValue
+from blockether.vis import _ui_runtime as _ops
+from blockether.vis._ui_types import (
+    BoardIssueFields,
+    CanvasCardFields,
+    CanvasItemOptions,
+    CanvasValue,
+    _CanvasAfter,
+    _MediaInput,
+)
 from blockether.vis._wire import JSONInput, JSONValue
 
-_TEMPLATE_DOCS = {
-    "_ui_app": """Build a declaration for a live app that stays in the session.
+
+def _ui_app(
+    title: object,
+    *nodes: Mapping[str, object],
+    description: object = None,
+    key: object = None,
+    shortcuts: Sequence[Mapping[str, JSONValue]] | None = None,
+    header: Iterable[dict[str, object]] | None = None,
+    icon: str | None = None,
+    surfaces: dict[str, str | bool] | None = None,
+    settings_name: object = None,
+    scope: str | None = None,
+    is_persistent: bool | None = None,
+    **options: JSONValue,
+) -> dict[str, Any]:
+    """Build a declaration for a live app that stays in the session.
 
     An app accepts form nodes, diffs, and threads. The owner can reopen an app
     with the same `key`. Give up to 32 values from `vis.ui.app.shortcut` in
@@ -43,78 +65,35 @@ _TEMPLATE_DOCS = {
     program opens it with `View.attach(...)`. An extension opens it with
     `vis.GlobalApp.open`. Set `is_persistent=False` to let it end at a gateway
     restart.
-    """,
-    "_ui_canvas_card": """Build an item with a title and optional text, style, and arrows.
-
-    Pass an item ID or a `vis.ui.canvas.edge` value to `after`, or pass a list of
-    them. Each arrow ends at this item. `column` sets the step and `row` sets the
-    place in that step. `parent` names the frame that holds this item. `kind` sets
-    the item kind. The default is `card`. Use `color`, `fill`, `border`, `size`,
-    and `icon` to set the style. Build `picture` with `vis.ui.canvas.picture`. For
-    `media`, give an object with `kind`, `url`, and `alt`.
-
-    For `media`, pass a dict with `kind`, `url`, and `alt`.
-    """,
-    "_ui_canvas_picture": """Build an item picture from bytes or a file path.
-
-    `alt` says what the picture shows. The media type and size come from the
-    picture. A given `media_type` must match. Setting `fit` to `contain` keeps the
-    whole picture visible. The default, `cover`, fills the area and can cut the
-    edges.
-
-    Use `fit="contain"` to keep the whole picture visible.
-    """,
-    "_ui_image": """Build a picture in an app from bytes or a file path. `alt` says what it shows
-    for a person who cannot see it. Set `before` to bytes, a file path, or a
-    declaration from `vis.ui.picture` to compare the old picture with the new one.
-    The media type comes from the magic bytes. The width and height come from the
-    header. Vis refuses pictures larger than the contract permits.
-
-    Give the result of `vis.ui.picture(...)` as `before`. An oversized picture
-    raises `ValueError`.
-    """,
-    "_ui_media": """A sound or a video in an app, from bytes, a file path or a web address.
-
-    `alt` says what it holds, for a person who cannot play it. The media type of
-    bytes comes from their magic bytes. `kind` is "audio" or "video"; bytes that
-    more than one kind can hold, such as MP4, and a web address need it. With
-    `before` (bytes, a path or a web address), the surface also plays the old
-    version. Media larger than the contract allows is refused.
-
-    Oversized media raises `ValueError`.
-    """,
-    "_ui_picture": """Build a picture declaration from bytes or a file path for `before` in
-    `vis.ui.image`. The media type comes from the magic bytes. A given
-    `media_type` must match. Width and height come from the header. Vis and this
-    builder refuse pictures that exceed the byte or pixel limit, have a different
-    type, or do not give their size in the header.
-
-    Use this builder with `vis.ui.image(..., before=...)`. If this builder refuses
-    the input for any of the reasons above, it raises `ValueError`.
-    """,
-    "_ui_picture_type": """Read the media type of picture bytes from the magic bytes of the contract. The
-    result is null if no type matches.
-
-    The result is `None` if no type matches.
-    """,
-    "_ui_scene": """A 3D world in an app. Send shapes, places and colours, never code.
-
-    Axes: x right, y up, z toward the viewer. The camera fits the rectangle from
-    the origin to the `width` and `height` at Z = 0. `fov` is the vertical field
-    of view in degrees; 0 draws orthographic. Surfaces ease objects between ticks
-    of `tick_ms`. With `is_wrapping`, an object that crosses an edge eases across
-    it. Build items with `vis.ui.scene.object` and `vis.ui.scene.mesh`. Options:
-    `background`, `fov`, `is_wrapping`, `tick_ms`, `label`.
-    """,
-}
-
-
-_Builder = TypeVar("_Builder", bound=Callable[..., object])
-
-
-def _document_template(builder: _Builder) -> _Builder:
-    builder.__doc__ = _TEMPLATE_DOCS[builder.__name__]
-    return builder
+    """
+    request: dict[str, Any] = {str(k): v for k, v in options.items()}
+    request.update(
+        {"placement": "attachment", "title": str(title), "nodes": list(nodes)}
+    )
+    _ops.prepend_nodes(request, header, "nodes", "header", "live_view")
+    if description is not None:
+        request["description"] = str(description)
+    if key is not None:
+        request["key"] = str(key)
+    if shortcuts is not None:
+        request["shortcuts"] = _vis.ui._shortcut_list(shortcuts)
+    _ops.put_enum(request, "icon", icon, "app_icon", "live_view")
+    if surfaces is not None:
+        request["surfaces"] = _ops.checked_mapping("surfaces", surfaces, "app_surfaces")
+    if settings_name is not None:
+        request["settings_name"] = str(settings_name)
+    _ops.put_dependent_fields(
+        request,
+        "scope",
+        scope,
+        "app_scope",
+        "is_persistent",
+        is_persistent,
+        key,
+        "live_view",
+        "global",
+    )
+    return request
 
 
 def _ui_shortcut(
@@ -311,6 +290,36 @@ def _ui_canvas(
     return _vis.ui._check_canvas_node(node)
 
 
+def _ui_canvas_card(
+    card_id: object,
+    title: object,
+    *,
+    after: _CanvasAfter = None,
+    **spec: Unpack[CanvasCardFields],
+) -> CanvasValue:
+    """Build an item with a title and optional text, style, and arrows.
+
+    Pass an item ID or a `vis.ui.canvas.edge` value to `after`, or pass a list of
+    them. Each arrow ends at this item. `column` sets the step and `row` sets the
+    place in that step. `parent` names the frame that holds this item. `kind` sets
+    the item kind. The default is `card`. Use `color`, `fill`, `border`, `size`,
+    and `icon` to set the style. Build `picture` with `vis.ui.canvas.picture`. For
+    `media`, give an object with `kind`, `url`, and `alt`.
+    """
+    fields = _ops.expand_edges(spec, after, "after", "edges", "from", "canvas_card")
+    return _ops.checked_item(
+        "card",
+        card_id,
+        fields,
+        {"title": title},
+        "picture",
+        "edges",
+        "from",
+        "canvas",
+        "cards",
+    )
+
+
 def _ui_canvas_edge(source_id: object, **spec: JSONInput) -> CanvasValue:
     """Build an arrow from `source_id` to the item that holds it.
 
@@ -339,6 +348,31 @@ def _ui_canvas_note(
 ) -> CanvasValue:
     """Build a note. Set its content with `text`."""
     return _vis.ui._ui_canvas_card(item_id, title, kind="note", **spec)
+
+
+def _ui_canvas_picture(
+    data_or_path: _MediaInput,
+    *,
+    alt: str,
+    media_type: str | None = None,
+    fit: str | None = None,
+) -> CanvasValue:
+    """Build an item picture from bytes or a file path.
+
+    `alt` says what the picture shows. The media type and size come from the
+    picture. A given `media_type` must match. Setting `fit` to `contain` keeps the
+    whole picture visible. The default, `cover`, fills the area and can cut the
+    edges.
+
+    Use `fit="contain"` to keep the whole picture visible.
+    """
+    fields = _ops.source_fields("picture", data_or_path, None, media_type)
+    return _ops.checked_value(
+        "picture",
+        "canvas_picture_declaration",
+        {**fields, "alt": alt, "fit": fit},
+        ["fit"],
+    )
 
 
 def _ui_canvas_shape(
@@ -646,6 +680,35 @@ def _ui_heading(
     return {"type": "heading", "text": str(text), **growth}
 
 
+def _ui_image(
+    node_id: object,
+    data_or_path: _MediaInput,
+    *,
+    alt: str,
+    label: str | None = None,
+    before: _MediaInput | Mapping[str, JSONValue] | None = None,
+    media_type: str | None = None,
+    is_growing: bool | None = None,
+) -> dict[str, Any]:
+    """Build a picture in an app from bytes or a file path. `alt` says what it shows
+    for a person who cannot see it. Set `before` to bytes, a file path, or a
+    declaration from `vis.ui.picture` to compare the old picture with the new one.
+    The media type comes from the magic bytes. The width and height come from the
+    header. Vis refuses pictures larger than the contract permits.
+
+    Give the result of `vis.ui.picture(...)` as `before`. An oversized picture
+    raises `ValueError`.
+    """
+    _ops.check_text("image", "alt", alt)
+    fields = _ops.source_fields("picture", data_or_path, None, media_type)
+    _ops.add_comparison(fields, "picture", "before", before)
+    return _vis.ui._live_node(
+        "image",
+        node_id,
+        {**fields, "alt": alt, "label": label, "is_growing": is_growing},
+    )
+
+
 def _ui_link(
     node_id: object,
     links: Sequence[Mapping[str, JSONValue]] | None = None,
@@ -681,6 +744,37 @@ def _ui_listing(
             items=items,
             is_ordered=bool(is_ordered),
         ),
+    )
+
+
+def _ui_media(
+    node_id: object,
+    source: _MediaInput,
+    *,
+    alt: str,
+    kind: str | None = None,
+    label: str | None = None,
+    before: _MediaInput | None = None,
+    media_type: str | None = None,
+    is_growing: bool | None = None,
+) -> dict[str, Any]:
+    """A sound or a video in an app, from bytes, a file path or a web address.
+
+    `alt` says what it holds, for a person who cannot play it. The media type of
+    bytes comes from their magic bytes. `kind` is "audio" or "video"; bytes that
+    more than one kind can hold, such as MP4, and a web address need it. With
+    `before` (bytes, a path or a web address), the surface also plays the old
+    version. Media larger than the contract allows is refused.
+
+    Oversized media raises `ValueError`.
+    """
+    _ops.check_text("media", "alt", alt)
+    fields = _ops.source_fields("media", source, kind, media_type)
+    _ops.add_comparison(fields, "media", "before", before, "kind")
+    return _vis.ui._live_node(
+        "media",
+        node_id,
+        {**fields, "alt": alt, "label": label, "is_growing": is_growing},
     )
 
 
@@ -779,6 +873,34 @@ def _ui_password(name: str, **spec: object) -> dict[str, Any]:
     return _vis.ui._node("password", name, spec)
 
 
+def _ui_picture(
+    data_or_path: _MediaInput,
+    *,
+    media_type: str | None = None,
+) -> dict[str, Any]:
+    """Build a picture declaration from bytes or a file path for `before` in
+    `vis.ui.image`. The media type comes from the magic bytes. A given
+    `media_type` must match. Width and height come from the header. Vis and this
+    builder refuse pictures that exceed the byte or pixel limit, have a different
+    type, or do not give their size in the header.
+
+    Use this builder with `vis.ui.image(..., before=...)`. If this builder refuses
+    the input for any of the reasons above, it raises `ValueError`.
+    """
+    return _ops.source_fields("picture", data_or_path, None, media_type)
+
+
+def _ui_picture_type(
+    data: bytes | bytearray | memoryview | Sequence[int],
+) -> str | None:
+    """Read the media type of picture bytes from the magic bytes of the contract. The
+    result is null if no type matches.
+
+    The result is `None` if no type matches.
+    """
+    return _ops.probe_media("picture", data)
+
+
 def _ui_plaintext(name: str, **spec: object) -> dict[str, Any]:
     """Return a single-line text field. The answer is text or null.
 
@@ -794,6 +916,37 @@ def _ui_progress(node_id: object, **spec: JSONInput) -> dict[str, Any]:
     Without them, the bar is indeterminate.
     """
     return _vis.ui._live_node("progress", node_id, spec)
+
+
+def _ui_scene(
+    node_id: object,
+    width: float,
+    height: float,
+    *,
+    objects: Iterable[Mapping[str, JSONValue]] | None = None,
+    meshes: Iterable[Mapping[str, JSONValue]] | None = None,
+    **spec: JSONInput,
+) -> dict[str, Any]:
+    """A 3D world in an app. Send shapes, places and colours, never code.
+
+    Axes: x right, y up, z toward the viewer. The camera fits the rectangle from
+    the origin to the `width` and `height` at Z = 0. `fov` is the vertical field
+    of view in degrees; 0 draws orthographic. Surfaces ease objects between ticks
+    of `tick_ms`. With `is_wrapping`, an object that crosses an edge eases across
+    it. Build items with `vis.ui.scene.object` and `vis.ui.scene.mesh`. Options:
+    `background`, `fov`, `is_wrapping`, `tick_ms`, `label`.
+    """
+    return _vis.ui._live_node(
+        "scene",
+        node_id,
+        dict(
+            spec,
+            width=width,
+            height=height,
+            objects=list(objects or []),
+            meshes=list(meshes or []),
+        ),
+    )
 
 
 def _ui_scene_mesh(

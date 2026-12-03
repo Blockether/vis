@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from os import PathLike
 from typing import TypeAlias, TypedDict
 
 from blockether.vis._wire import JSONInput, JSONValue
+
+_MediaInput: TypeAlias = bytes | bytearray | memoryview | str | PathLike[str]
 
 _CanvasAfter: TypeAlias = (
     str | Mapping[str, "JSONValue"] | Iterable[str | Mapping[str, "JSONValue"]] | None
@@ -35,6 +38,12 @@ class CanvasItemFields(TypedDict, total=False):
     animation: str | None
     parent: str | None
     edges: Sequence[Mapping[str, JSONValue]] | None
+
+
+class CanvasCardFields(CanvasItemFields, total=False):
+    """The fields of a canvas card for `vis.ui.canvas.card`."""
+
+    kind: str | None
 
 
 class CanvasItemOptions(CanvasItemFields, total=False):
@@ -80,6 +89,7 @@ class CanvasValue(dict[str, JSONInput]):
 
 
 # Keep the public names for inspection and pickle.
+CanvasCardFields.__module__ = "blockether.vis.ui"
 CanvasItemFields.__module__ = "blockether.vis.ui"
 CanvasItemOptions.__module__ = "blockether.vis.ui"
 BoardIssueFields.__module__ = "blockether.vis.ui"

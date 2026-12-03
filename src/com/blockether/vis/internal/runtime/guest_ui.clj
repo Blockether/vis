@@ -3,6 +3,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
             [com.blockether.vis.contract.view :as view])
   (:import [java.util Base64]))
@@ -49,40 +50,64 @@
 
 (defn- fail! [text] (throw (ex-info text {})))
 
+(defn- source-rule [rule] (get-in (definitions) [rule "x-vis-source"]))
+
+(defn- media-error
+  [code fields]
+  (document/render (get-in (document/schema-document "view") ["x-vis-media-errors" code])
+                   fields))
+
 (defn- picture-type
   [data]
   (some #(when (view/matches-media-magic? "picture" data %) %) (media-types "picture")))
 
-(defn- check-type!
-  [types media-type]
-  (when (and (some? media-type) (not (some #{media-type} types)))
-    (fail! (str "media_type must be one of " (str/join ", " types)))))
+(defn- source-plan [name]
+  (get-in (document/schema-document "view") ["x-vis-source-plans" name]))
+
+(def ^:private source-plan-form
+  '(defn- run-source-plan
+     [plan inputs operations]
+     (letfn [(value [fields term]
+                 (cond
+                   (and (string? term) (str/starts-with? term "$")) (get fields (subs term 1))
+                   (map? term) (into {} (keep (fn [[key expression]]
+                                                (when-some [field (value fields expression)]
+                                                  [key field]))) term)
+                   (vector? term)
+                   (let [[op & args] term]
+                     (case op
+                       "if" (let [[condition yes no] args]
+                              (value fields (if (value fields condition) yes no)))
+                       "plan" (run fields args)
+                       "present" (some? (value fields (first args)))
+                       (apply (get operations op) (map #(value fields %) args))))
+                   :else term))
+               (run [fields rows]
+                 (loop [fields fields rows (seq rows) result nil]
+                   (if-let [[key expression] (first rows)]
+                     (let [result (value fields expression)]
+                       (recur (if (empty? key) fields (assoc fields key result)) (next rows) result))
+                     result)))]
+       (run inputs plan))))
+
+(defmacro ^:private define-source-plan [] source-plan-form)
+
+(declare ^:private run-source-plan)
+
+(define-source-plan)
 
 (defn- source-bytes!
   ^bytes [rule data]
-  (let [picture?
-        (= rule "picture")
-
-        noun
-        (if picture? "picture" "media")
+  (let [options
+        (source-rule rule)
 
         most
         (byte-limit rule)]
-
     (when-not (bytes? data)
-      (fail! (if picture?
-               "a picture is bytes or a file path"
-               "media is bytes, a file path or a web address")))
+      (throw (ex-info (get options "input_type") {:media-error "TypeError"})))
     (when (> (alength ^bytes data) most)
-      (fail! (str "the "
-                  noun
-                  " has "
-                  (alength ^bytes data)
-                  " bytes; "
-                  (if picture? "an image" "a media")
-                  " node holds at most "
-                  most
-                  " bytes")))
+      (fail! (document/render (get options "bytes_limit")
+                              {"size" (alength ^bytes data) "limit" most})))
     data))
 
 (defn- base64 [^bytes data] (.encodeToString (Base64/getEncoder) data))
@@ -93,44 +118,22 @@
         picture
 
         {:keys [error width height]}
-        (view/read-picture {:media-type media_type :data data})]
+        (view/read-picture {:media-type media_type :data data}
+                           (get (source-rule "picture") "error_subjects"))]
 
-    (when error
-      (fail! (cond (str/starts-with? error "data ") (str "picture " error)
-                   (str/starts-with? error "needs ") (str "a picture " error)
-                   :else error)))
+    (when error (fail! error))
     (when (or (and (some? declared-width)
                    (not (== width (if (number? declared-width) declared-width -1))))
               (and (some? declared-height)
                    (not (== height (if (number? declared-height) declared-height -1)))))
-      (fail! (str "the declared size " (or declared-width "None")
-                  "x" (or declared-height "None")
-                  " differs from the header size " width
-                  "x" height)))
+      (fail! (view/picture-error "declared_size"
+                                 {"given_width" (or declared-width "None")
+                                  "given_height" (or declared-height "None")
+                                  "width" width
+                                  "height" height})))
     (assoc picture
       "width" width
       "height" height)))
-
-(defn- picture-reply
-  [{:strs [data media_type type_only picture]}]
-  (cond (some? picture) (picture-fields picture)
-        type_only (when-let [found (picture-type (source-bytes! "picture" data))]
-                    {"media_type" found})
-        :else (let [data
-                    (source-bytes! "picture" data)
-
-                    types
-                    (media-types "picture")
-
-                    found
-                    (picture-type data)]
-
-                (check-type! types media_type)
-                (when-not found
-                  (fail! (str "the bytes are not a picture of type " (str/join ", " types))))
-                (when (and media_type (not= found media_type))
-                  (fail! (str "the bytes are " found ", not " media_type)))
-                (picture-fields {"media_type" found "data" (base64 data)}))))
 
 (defn- checked-canvas-picture
   [picture canvas]
@@ -147,43 +150,48 @@
 
 (defn- kind-of [media-type] (when media-type (first (str/split media-type #"/"))))
 
-(defn- first-matching
-  [data types kind]
-  (some #(when (and (= kind (kind-of %)) (view/matches-media-magic? "media" data %)) %) types))
+(defn- source-url
+  [rule candidate]
+  (when (and (string? candidate)
+             (some-> (get (source-rule rule) "url_pattern") re-pattern (re-find candidate)))
+    candidate))
 
-(defn- sound-or-video-reply
-  [{:strs [data url kind media_type]}]
-  (let [types
-        (media-types "media")
+(defn- matches
+  [rule types data kind]
+  (into []
+        (keep (fn [group]
+                (some #(when (and (= group (kind-of %))
+                                  (view/matches-media-magic? rule data %))
+                         %)
+                      types)))
+        (if (some? kind) [kind] (distinct (map kind-of types)))))
 
-        kind
-        (or kind (kind-of media_type))]
+(defn- resolve-source
+  [rule {:strs [data url kind media_type]}]
+  (let [types (media-types rule)
+        fault-fields {"rule" (get (source-rule rule) "error_name") "types" (str/join ", " types)}]
+    (run-source-plan
+      (source-plan rule) {"requested" media_type "kind" kind}
+      {"read" #(source-bytes! rule data)
+       "url" #(source-url rule url)
+       "valid_type" #(or (nil? %) (some #{%} types))
+       "kind" kind-of
+       "magic" #(view/matches-media-magic? rule %1 %2)
+       "matches" #(matches rule types %1 %2)
+       "compatible" #(or (nil? %1) (= %1 %2))
+       "first" first
+       "many" next
+       "join" str/join
+       "fault" (fn [code & [fields]] (fail! (media-error code (merge fault-fields fields))))
+       "base64" base64
+       "picture" picture-fields})))
 
-    (check-type! types media_type)
-    (if (and (string? url) (re-find #"^https?://" url))
-      (do (when-not kind (fail! "a media web address needs kind='audio' or kind='video'"))
-          (cond-> {"kind" kind "url" url}
-            media_type
-            (assoc "media_type" media_type)))
-      (let [data
-            (source-bytes! "media" data)
-
-            found
-            (if media_type
-              (do (when-not (view/matches-media-magic? "media" data media_type)
-                    (fail! (str "the bytes are not " media_type " data")))
-                  media_type)
-              (let [matches (keep #(first-matching data types %)
-                                  (if kind [kind] ["audio" "video"]))]
-                (when (empty? matches)
-                  (fail! (str "the bytes are not media of type " (str/join ", " types))))
-                (when (next matches)
-                  (fail! (str "the bytes can be " (str/join " or " matches) ": give kind=")))
-                (first matches)))]
-
-        (when (and kind (not= kind (kind-of found)))
-          (fail! (str "the media type " found " is not of kind " kind)))
-        {"kind" (kind-of found) "media_type" found "data" (base64 data)}))))
+(defn- picture-reply
+  [{:strs [data type_only picture] :as request}]
+  (cond (some? picture) (picture-fields picture)
+        type_only (when-let [found (picture-type (source-bytes! "picture" data))]
+                    {"media_type" found})
+        :else (resolve-source "picture" request)))
 
 (defn media-reply
   "Read node fields from a picture or media request. The caller reads files."
@@ -196,7 +204,7 @@
         picture))
 
     "media"
-    (sound-or-video-reply request)
+    (resolve-source "media" request)
 
     (fail! "Give the picture or media rule.")))
 
@@ -210,6 +218,21 @@
                               (when-let [limit (or (get rule "maxItems") (get rule "maxLength"))]
                                 [field limit])))
                       properties)]))
+        (components)))
+
+(defn- source-text
+  []
+  (into {}
+        (keep (fn [{:strs [properties]}]
+                (let [checks (into {}
+                                   (keep (fn [[field rule]]
+                                           (when-let [text (get rule "x-vis-source-text")]
+                                             (let [minimum (get rule "minLength")
+                                                   maximum (get rule "maxLength")]
+                                               [field [minimum maximum
+                                                       (document/render text {"min" minimum "max" maximum})]]))))
+                                   properties)]
+                  (when (seq checks) [(get-in properties ["type" "const"]) checks]))))
         (components)))
 
 (def ^:private guest-prelude
@@ -229,6 +252,8 @@
       (str value)
       "vector"
       (some-> value vec)
+      "vector-or-empty"
+      (vec value)
       "cells"
       (mapv str value)
       "strings"
@@ -263,7 +288,11 @@
       [opts (update-keys opts field-key) primary-value (second (first primary)) defaults
        (reduce-kv (fn [m k v] (assoc m k (if (= v "$primary") primary-value v))) {} defaults) opts
        (reduce-kv
-        (fn [m field mode] (if-some [v (get m field)] (assoc m field (coerce-field mode v)) m))
+        (fn [m field mode]
+          (let [v (get m field)]
+            (if (or (some? v) (= mode "vector-or-empty"))
+              (assoc m field (coerce-field mode v))
+              m)))
         (merge defaults opts)
         option-coercions) opts
        (reduce
@@ -288,7 +317,7 @@
      (let
       [request
        (if
-        (and (= rule "media") (string? source) (re-find #"^https?://" source))
+        (and (string? source) (some-> (get-in source-rules [rule "url_pattern"]) re-pattern (re-find source)))
         {"url" source}
         {"data" (vis/source-bytes source (get media-limits rule))})]
       (update-keys
@@ -299,10 +328,48 @@
        field-key)))
     (defn-
      check-alt!
-     [alt prefix limit]
-     (when-not
-      (and (string? alt) (not (str/blank? alt)) (<= (count (re-seq #"(?s)." alt)) limit))
-      (throw (ex-info (str prefix " needs alt text of 1 to " limit " characters") {}))))
+     [alt component field]
+     (let [[minimum maximum message] (get-in source-text [component field])]
+       (when-not (and (string? alt) (not (str/blank? alt))
+                      (<= minimum (count (re-seq #"(?s)." alt)) maximum))
+         (throw (ex-info message {})))))
+    (defn- field-fault [shape code fields]
+      (str/replace (get-in declaration-errors [shape code])
+                   #"\{([a-z_]+)\}" (fn [[_ key]] (str (get fields key)))))
+    (defn- last-by-text-key [items key]
+      (let [field (keyword key)
+            id #(or (get % field) (get % key))]
+        (if (every? (comp string? id) items)
+          (let [[order found]
+                (reduce (fn [[order found] item]
+                          (let [id (id item)
+                                key (if (str/blank? id) id (str/trim id))]
+                            [(cond-> order (not (contains? found key)) (conj key))
+                             (assoc found key item)]))
+                        [[] {}]
+                        items)]
+            (mapv found order))
+          items)))
+    (defn- expand-edges [sources explicit]
+      (letfn [(fault [code fields]
+                 (throw (ex-info (field-fault "canvas_card" code fields)
+                                 {:media-error (if (= "exclusive" code) "ValueError" "TypeError")})))
+              (items [values key argument]
+                (mapv (fn [index source]
+                        (cond (map? source) source
+                              (string? source) {(keyword key) source}
+                              :else (fault "item" {"argument" argument "index" index})))
+                      (range) values))]
+        (run-source-plan
+          arrow-plan {"sources" sources "explicit" explicit "argument" "after" "field" "edges" "key" "from"}
+          {"type" (fn [value & kinds]
+                    (some #((case % "string" string? "object" map?) value) kinds))
+           "one" vector
+           "collection" (fn [value argument]
+                          (if (coll? value) value (fault "collection" {"argument" argument})))
+           "items" items
+           "last_by_text_key" last-by-text-key
+           "fault" fault})))
     (declare picture)
     (defn-
      before-picture
@@ -318,7 +385,7 @@
       (picture source)))])
 
 (def ^:private templates
-  '{"vis.ui.app"
+  '{"app-nodes"
     [([title & nodes]
       (let
        [[opts nodes]
@@ -326,7 +393,7 @@
          (and (map? (first nodes)) (not (or (:type (first nodes)) (get (first nodes) "type"))))
          [(first nodes) (rest nodes)]
          [{} nodes]) {:as opts :keys [header]} (update-keys opts field-key) request
-        (assoc (dissoc opts :header) :placement "attachment" :title (str title) :nodes (vec nodes))
+        (assoc (dissoc opts :header) :placement $placement :title (str title) :nodes (vec nodes))
         request
         (reduce
          (fn [m field] (if-some [v (get m field)] (assoc m field (str v)) m))
@@ -344,33 +411,14 @@
              [id (or (:id node) (get node "id") (:name node) (get node "name"))]
              (when-not
               (and (map? node) id (not= "" id))
-              (throw (ex-info "each vis.ui.app header node needs an id" {})))
+              (throw (ex-info (get-in declaration-errors ["live_view" "header"]) {})))
              (assoc (update-keys node field-key) :id (str id))))
            header)]
          (assoc request :nodes (into header nodes) :header (mapv :id header))))))]
-    "vis.ui.scene"
-    [([id width height] (scene id width height {}))
-     ([id width height opts]
-      (let
-       [opts (update-keys opts field-key)]
-       (node
-        :scene
-        id
-        (without-nils
-         (assoc
-          opts
-          :width
-          width
-          :height
-          height
-          :objects
-          (vec (:objects opts))
-          :meshes
-          (vec (:meshes opts)))))))]
-    "vis.ui.image"
+    "image-source"
     [([id source alt] (image id source alt {}))
      ([id source alt opts]
-      (check-alt! alt "an image" (get-in node-bounds ["image" "alt"]))
+      (check-alt! alt "image" "alt")
       (let
        [{:as opts :keys [before media-type]} (update-keys opts field-key)]
        (node
@@ -383,10 +431,10 @@
           {:alt alt})
          (some? before)
          (assoc :before (before-picture before))))))]
-    "vis.ui.media"
+    "media-source"
     [([id source alt] (media id source alt {}))
      ([id source alt opts]
-      (check-alt! alt "a media node" (get-in node-bounds ["media" "alt"]))
+      (check-alt! alt "media" "alt")
       (let
        [{:as opts :keys [before kind media-type]} (update-keys opts field-key) fields
         (media-fields "media" source kind media-type)]
@@ -397,10 +445,10 @@
          (merge (without-nils (dissoc opts :before :kind :media-type)) fields {:alt alt})
          (some? before)
          (assoc :before (dissoc (media-fields "media" before (:kind fields) nil) :kind))))))]
-    "vis.ui.picture"
+    "picture-source"
     [([source] (picture source {}))
      ([source opts] (media-fields "picture" source nil (:media-type (update-keys opts field-key))))]
-    "vis.ui.canvas.picture"
+    "canvas-picture"
     [([source alt] (picture source alt {}))
      ([source alt opts]
       (let
@@ -411,66 +459,29 @@
          (some? (:media-type opts))
          (assoc "media_type" (:media-type opts)))]
        (update-keys (vis/call "guest.media" "picture" request) @#'vis.ui/field-key)))]
-    "vis.ui.picture.type"
+    "picture-probe"
     [([data]
       (let
-       [bytes
+       [limit (get-in @#'vis.ui/source-rules ["picture" "probe_bytes"])
+        bytes
         (cond
          (bytes? data)
-         (byte-array (take 64 data))
+         (byte-array (take limit data))
          (sequential? data)
-         (byte-array (map unchecked-byte (take 64 data)))
+         (byte-array (map unchecked-byte (take limit data)))
          :else
          data)]
        (get
-        (vis/call "guest.media" "picture" {"data" (vis/source-bytes bytes 64) "type_only" true})
+        (vis/call "guest.media" "picture" {"data" (vis/source-bytes bytes limit) "type_only" true})
         "media_type")))]
-    "vis.ui.canvas.card"
+    "item-edges"
     [([id title] (card id title {}))
      ([id title opts]
-      (let
-       [{:as opts :keys [after]} (update-keys opts @#'vis.ui/field-key) _
-        (when
-         (and (some? after) (some? (:edges opts)))
-         (throw (ex-info "use after or edges, not both" {}))) sources
-        (cond
-         (or (string? after) (map? after))
-         [after]
-         (coll? after)
-         after
-         (nil? after)
-         []
-         :else
-         (throw (ex-info "after must be a collection" {}))) edges
-        (mapv
-         (fn
-          [index source]
-          (cond
-           (map? source)
-           source
-           (string? source)
-           (edge source)
-           :else
-           (throw (ex-info (str "after[" index "] must be an item ID or an arrow") {}))))
-         (range)
-         sources) [order found]
-        (reduce
-         (fn
-          [[order found] entry]
-          (let
-           [from (or (:from entry) (get entry "from")) key
-            (if
-             (and (string? from) (not (clojure.string/blank? from)))
-             (clojure.string/trim from)
-             from)]
-           [(cond-> order (not (contains? found key)) (conj key)) (assoc found key entry)]))
-         [[] {}]
-         edges) opts
-        (cond->
-         (dissoc opts :after)
-         (some? after)
-         (assoc :edges (when (seq edges) (if (every? string? order) (mapv found order) edges))))]
-       (into {:id (str id) :title (str title)} (remove (comp nil? val)) opts)))]})
+      (let [{:as opts :keys [after edges]} (update-keys opts @#'vis.ui/field-key)
+            result (@#'vis.ui/expand-edges after edges)
+            opts (cond-> (dissoc opts :after)
+                   (some? after) (assoc :edges (when (seq result) result)))]
+        (into {:id (str id) :title (str title)} (remove (comp nil? val)) opts)))]})
 
 (def ^:private guest-limits
   '[(defn
@@ -562,8 +573,13 @@
 
 (defn- builder-form
   [{:strs [name doc template] :as row}]
-  (let [var-name (symbol (last (str/split name #"\.")))]
-    (list* 'defn var-name doc (if template (get templates name) (local-arities row)))))
+  (let [var-name (symbol (last (str/split name #"\.")))
+        arities (if template
+                  (let [forms (or (get templates template)
+                                  (throw (ex-info "Unknown builder template." {:name name :template template})))]
+                    (walk/postwalk-replace {'$placement (get-in row ["fixed" "placement"])} forms))
+                  (local-arities row))]
+    (list* 'defn var-name doc arities)))
 
 (defn- builder-ns [{:strs [name]}] (subs name 0 (str/last-index-of name ".")))
 
@@ -584,6 +600,16 @@
 
           base
           (concat [declaration (list 'def (with-meta 'node-bounds {:private true}) (bounds))
+                   (list 'def (with-meta 'source-rules {:private true})
+                         (into {} (map #(vector % (select-keys (source-rule %) ["url_pattern" "probe_bytes"])))
+                               ["picture" "media"]))
+                   (list 'def (with-meta 'source-text {:private true}) (source-text))
+                   (list 'def (with-meta 'arrow-plan {:private true}) (source-plan "arrows"))
+                   source-plan-form
+                   (list 'def (with-meta 'declaration-errors {:private true})
+                         (let [errors (get (document/schema-document "view") "x-vis-declaration-errors")]
+                           {"live_view" (select-keys (get errors "live_view") ["header"])
+                            "canvas_card" (get errors "canvas_card")}))
                    (list 'def
                          (with-meta 'media-limits {:private true})
                          (into {} (map #(vector % (byte-limit %))) ["picture" "media"]))]

@@ -74,11 +74,41 @@
         "number"
         "float"
 
+        "boolean"
+        "bool"
+
         "any"
         "object"
 
         "json-input"
         "JSONInput"
+
+        "json-value"
+        "JSONValue"
+
+        "media-input"
+        "_MediaInput"
+
+        "media-or-map"
+        "_MediaInput | Mapping[str, JSONValue]"
+
+        "byte-sequence"
+        "bytes | bytearray | memoryview | Sequence[int]"
+
+        "canvas-after"
+        "_CanvasAfter"
+
+        "canvas-card-options"
+        "Unpack[CanvasCardFields]"
+
+        "canvas-value"
+        "CanvasValue"
+
+        "object-dict"
+        "dict[str, object]"
+
+        "surface-dict"
+        "dict[str, str | bool]"
 
         "map"
         "Mapping[str, object]"
@@ -129,7 +159,7 @@
         (some #(when (= field (get % "field")) %) fields)
 
         coerce
-        (or (get info "coerce") (get descriptor "coerce"))
+        (or (get info "coerce") (get descriptor "coerce") (get-in row ["option_coercions" field]))
 
         prefix
         (case kind
@@ -487,25 +517,93 @@
 
       (simple-body row))))
 
+(defn- assembly-expr
+  [row value]
+  (cond (and (string? value) (str/starts-with? value "$"))
+        (subs value 1)
+
+        (and (map? value) (contains? value "fixed"))
+        (python-value (get-in row ["fixed" (get value "fixed")]))
+
+        (and (map? value) (contains? value "string"))
+        (str "str(" (assembly-expr row (get value "string")) ")")
+
+        (and (map? value) (contains? value "list"))
+        (str "list(" (assembly-expr row (get value "list")) ")")
+
+        (and (map? value) (contains? value "map"))
+        (str "{"
+             (str/join ", " (map (fn [[key operand]]
+                                  (let [source (assembly-expr row operand)]
+                                    (if (= key "**")
+                                      (str "**" source)
+                                      (str (python-value key) ": " source))))
+                                (get value "map")))
+             "}")
+
+        (map? value)
+        (throw (ex-info "Unknown builder assembly operand."
+                        {:name (get row "name") :operand value}))
+
+        :else (python-value value)))
+
+(defn- assembly-lines
+  [row last? [binding op & args]]
+  (let [expr
+        #(assembly-expr row %)
+
+        [a b c d]
+        (map expr args)
+
+        prefix
+        (cond last? "    return " (seq binding) (str "    " binding " = ") :else "    ")]
+    (case op
+      "request_fields"
+      [(str "    " binding ": dict[str, Any] = {str(k): v for k, v in " a ".items()}")
+       (let [head (str "    " binding ".update(")
+             line (str head b ")")]
+         (if (<= (count line) 88) line (str head "\n        " b "\n    )")))]
+
+      "put_text"
+      (mapcat (fn [[field value]]
+                [(str "    if " (expr value) " is not None:")
+                 (str "        " a "[" (python-value field) "] = str(" (expr value) ")")])
+              (get (second args) "map"))
+
+      "put_shortcuts"
+      [(str "    if " c " is not None:")
+       (str "        " a "[" b "] = _vis.ui._shortcut_list(" c ")")]
+
+      "put_mapping"
+      [(str "    if " c " is not None:")
+       (str "        " a "[" b "] = _ops.checked_mapping(" b ", " c ", " d ")")]
+
+      "live_node"
+      [(comma-list (str prefix "_vis.ui._live_node(") [a b c] ")")]
+
+      (if (str/starts-with? op "$")
+        [(str prefix (expr op))]
+        (do (when-not (get-in (document/schema-document "view") ["x-vis-builder-assembly" "operations" op])
+              (throw (ex-info "Unknown builder assembly operation."
+                              {:name (get row "name") :operation op})))
+            [(comma-list (str prefix "_ops." op "(") (map expr args) ")")])))))
+
+(defn- assembly-body
+  [row steps]
+  (str/join "\n" (mapcat (fn [index step]
+                           (assembly-lines row (= index (dec (count steps))) step))
+                         (range) steps)))
+
 (defn- builder-source
-  [{:strs [name doc delegate] :as row}]
-  (let [returns (if (or delegate (= name "vis.ui.canvas.edge")) "CanvasValue" "dict[str, Any]")]
+  [{:strs [name doc delegate python_call] :as row}]
+  (let [returns (cond (get python_call "returns") (type-source (get python_call "returns") nil)
+                      (or delegate (= name "vis.ui.canvas.edge")) "CanvasValue"
+                      :else "dict[str, Any]")]
     (str (comma-list (str "def " (fn-name row) "(") (parameter-list row) (str ") -> " returns ":"))
          "\n" (doc-source doc)
-         "\n" (builder-body row))))
-
-(defn- template-docs
-  [rows]
-  (str "_TEMPLATE_DOCS = {\n"
-       (str/join "\n"
-                 (map
-                   (fn [{:strs [doc] :as row}]
-                     (str "    " (python-value (fn-name row)) ": " (subs (doc-source doc) 4) ","))
-                   rows))
-       "\n}\n\n\n"
-       "_Builder = TypeVar(\"_Builder\", bound=Callable[..., object])\n\n\n"
-       "def _document_template(builder: _Builder) -> _Builder:\n"
-       "    builder.__doc__ = _TEMPLATE_DOCS[builder.__name__]\n" "    return builder"))
+         "\n" (if-let [steps (get python_call "assembly")]
+                  (assembly-body row steps)
+                  (builder-body row)))))
 
 (defn python-source
   "Return the Python module with the typed UI builders."
@@ -516,14 +614,16 @@
          "Run `guest-ui-python-test/regenerate!` to write this file again.\n"
          "\"\"\"\n\n"
          "from __future__ import annotations\n\n"
-         "from collections.abc import Callable, Iterable, Mapping, Sequence\n"
-         "from typing import Any, Literal, TypeVar, Unpack\n\n"
+         "from collections.abc import Iterable, Mapping, Sequence\n"
+         "from typing import Any, Literal, Unpack\n\n"
          "import blockether.vis as _vis\n"
-         "from blockether.vis._ui_types import BoardIssueFields, CanvasItemOptions, CanvasValue\n"
+         "from blockether.vis import _ui_runtime as _ops\n"
+         "from blockether.vis._ui_types import (\n"
+         "    BoardIssueFields,\n    CanvasCardFields,\n    CanvasItemOptions,\n    CanvasValue,\n"
+         "    _CanvasAfter,\n    _MediaInput,\n)\n"
          "from blockether.vis._wire import JSONInput, JSONValue\n\n"
-         (template-docs (filter #(get % "template") rows))
-         "\n\n\n"
-         (str/join "\n\n\n" (map builder-source (remove #(get % "template") rows)))
+         "\n"
+         (str/join "\n\n\n" (map builder-source rows))
          "\n")))
 
 (defn regenerate!

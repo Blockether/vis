@@ -1092,40 +1092,59 @@
          nil)
        (catch IndexOutOfBoundsException _ nil)))
 
+(defn picture-error
+  "Render a picture fault from the view schema. The caller can supply a subject."
+  [code fields]
+  (document/render (get-in schema ["x-vis-picture-errors" code]) fields))
+
 (defn read-picture
   "`{:width :height}` of picture `raw` (`:media-type`, base64 `:data`, optional
    `:width` and `:height`), or `{:error reason}`. The bytes must start like the
    media type, the header must give a size within the pixel bound, and a declared
    size must match the header. Data over the length bound is refused before it is
-   decoded."
-  [{:keys [media-type data width height]}]
-  (let [too-long?
-        (and (string? data) (> (count data) (long (:data-chars picture-bounds))))
+   decoded. `subject` can add a prefix to type or data errors."
+  ([raw] (read-picture raw nil))
+  ([{:keys [media-type data width height]} subject]
+   (let [too-long?
+         (and (string? data) (> (count data) (long (:data-chars picture-bounds))))
 
-        decoded
-        (when (and (string? data) (not too-long?))
-          (try (.decode (java.util.Base64/getDecoder) ^String data)
-               (catch IllegalArgumentException _ nil)))
+         decoded
+         (when (and (string? data) (not too-long?))
+           (try (.decode (java.util.Base64/getDecoder) ^String data)
+                (catch IllegalArgumentException _ nil)))
 
-        [w h]
-        (when (and decoded (matches-magic? picture-magic decoded media-type))
-          (picture-size decoded media-type))]
+         [w h]
+         (when (and decoded (matches-magic? picture-magic decoded media-type))
+           (picture-size decoded media-type))
 
-    (cond (not (picture-media-types media-type))
-          {:error (str "needs a media type: " (str/join ", " (sort picture-media-types)))}
-          too-long? {:error (str "data is " (count data)
-                                 " characters; the most is " (:data-chars picture-bounds))}
-          (nil? decoded) {:error "data must be base64 text"}
-          (not (matches-magic? picture-magic decoded media-type))
-          {:error (str "data is not " media-type " data")}
-          (not (and w h (pos? (long w)) (pos? (long h))))
-          {:error "the picture header does not give its size"}
-          (> (long w) (quot (long (:pixels picture-bounds)) (long h)))
-          {:error (str "the picture has " w "x" h " pixels; the most is " (:pixels picture-bounds))}
-          (or (and width (not= (long width) (long w))) (and height (not= (long height) (long h))))
-          {:error
-           (str "the declared size " width "x" height " differs from the header size " w "x" h)}
-          :else {:width w :height h})))
+         data-error
+         #(picture-error %1 (assoc %2 "subject" (get subject "data")))]
+
+     (cond (not (picture-media-types media-type))
+           {:error (picture-error "type" {"subject" (get subject "type")
+                                          "types" (str/join ", " (sort picture-media-types))})}
+
+           too-long?
+           {:error (data-error "data_limit" {"count" (count data)
+                                            "limit" (:data-chars picture-bounds)})}
+
+           (nil? decoded)
+           {:error (data-error "base64" {})}
+
+           (not (matches-magic? picture-magic decoded media-type))
+           {:error (data-error "magic" {"media_type" media-type})}
+
+           (not (and w h (pos? (long w)) (pos? (long h))))
+           {:error (picture-error "size_missing" {})}
+
+           (> (long w) (quot (long (:pixels picture-bounds)) (long h)))
+           {:error (picture-error "pixel_limit" {"width" w "height" h "limit" (:pixels picture-bounds)})}
+
+           (or (and width (not= (long width) (long w))) (and height (not= (long height) (long h))))
+           {:error (picture-error "declared_size" {"given_width" width "given_height" height
+                                                  "width" w "height" h})}
+
+           :else {:width w :height h}))))
 
 (defn picture-byte-count
   "How many bytes the base64 `data` of a picture holds."

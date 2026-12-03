@@ -2,6 +2,101 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vis.blockether.com/schema/view.json",
   "title": "View contract",
+  "x-vis-builder-assembly": {
+    "description": "The template key selects a Babashka assembly form. Other rows use normal field assembly. Python assembly is a list of steps. A step has a result name, an operation and its operands. Use an empty name to ignore an intermediate result. The last step returns its result. A reference starts with $. Use string or list to convert a value and fixed to read a fixed row value. Use map with a list of pairs to build a map in that order. A pair with the key ** starts the map with existing fields.",
+    "operations": {
+      "probe_media": "Find a media type from the first bytes of a source.",
+      "source_fields": "Build the wire fields for bytes, a path or a URL.",
+      "check_text": "Check nonblank text at the field bound.",
+      "add_comparison": "Add a second source of the same kind to a field.",
+      "live_node": "Fill the id and type of a live node.",
+      "checked_value": "Check a value against its shape and mark it as checked.",
+      "expand_edges": "Convert one or more sources into distinct arrows.",
+      "checked_item": "Check an item in its container and mark it as checked.",
+      "request_fields": "Copy options and set fixed or named fields.",
+      "prepend_nodes": "Put nodes before the body and store their IDs.",
+      "put_text": "Add fields as text when they are present.",
+      "put_shortcuts": "Check and add shortcut declarations.",
+      "put_enum": "Check and add an enumeration value.",
+      "put_mapping": "Check and add a closed map.",
+      "put_dependent_fields": "Check a flag or required key that depends on an enumeration value."
+    }
+  },
+  "x-vis-source-plans": {
+    "description": "The ordered builder steps for sources and arrows. Each step sets a name or returns the last value. A string that starts with $ reads a name. An array calls an operation. Only the selected branch of if is read. A plan runs a new set of steps with the current names. An object sets fields and omits null fields.",
+    "picture": [
+      ["data", ["read"]],
+      ["found", ["first", ["matches", "$data", null]]],
+      ["", ["if", ["valid_type", "$requested"], null, ["fault", "type"]]],
+      ["", ["if", "$found", null, ["fault", "unknown_magic"]]],
+      ["", ["if", ["compatible", "$requested", "$found"], null, ["fault", "picture_type", {"found": "$found", "media_type": "$requested"}]]],
+      ["", ["picture", {"media_type": "$found", "data": ["base64", "$data"]}]]
+    ],
+    "media": [
+      ["", ["if", ["valid_type", "$requested"], null, ["fault", "type"]]],
+      ["kind", ["if", ["present", "$kind"], "$kind", ["kind", "$requested"]]],
+      ["url", ["url"]],
+      ["", ["if", "$url",
+        ["if", ["present", "$kind"], {"kind": "$kind", "url": "$url", "media_type": "$requested"}, ["fault", "url_kind"]],
+        ["plan",
+          ["data", ["read"]],
+          ["found", ["if", ["present", "$requested"],
+            ["if", ["magic", "$data", "$requested"], "$requested", ["fault", "media_magic", {"media_type": "$requested"}]],
+            ["plan",
+              ["matches", ["matches", "$data", "$kind"]],
+              ["", ["if", ["present", ["first", "$matches"]], null, ["fault", "unknown_magic"]]],
+              ["", ["if", ["many", "$matches"], ["fault", "ambiguous", {"matches": ["join", " or ", "$matches"]}], ["first", "$matches"]]]]]],
+          ["found_kind", ["kind", "$found"]],
+          ["", ["if", ["compatible", "$kind", "$found_kind"], null, ["fault", "kind", {"media_type": "$found", "kind": "$kind"}]]],
+          ["", {"kind": "$found_kind", "media_type": "$found", "data": ["base64", "$data"]}]]]]
+    ],
+    "arrows": [
+      ["", ["if", ["present", "$sources"],
+        ["if", ["present", "$explicit"], ["fault", "exclusive", {"argument": "$argument", "field": "$field"}],
+          ["plan",
+            ["list", ["if", ["type", "$sources", "string", "object"], ["one", "$sources"], ["collection", "$sources", "$argument"]]],
+            ["edges", ["items", "$list", "$key", "$argument"]],
+            ["", ["last_by_text_key", "$edges", "$key"]]]],
+        "$explicit"]]
+    ]
+  },
+  "x-vis-media-errors": {
+    "type": "media_type must be one of {types}",
+    "media_magic": "the bytes are not {media_type} data",
+    "unknown_magic": "the bytes are not {rule} of type {types}",
+    "picture_type": "the bytes are {found}, not {media_type}",
+    "url_kind": "a media web address needs kind='audio' or kind='video'",
+    "ambiguous": "the bytes can be {matches}: give kind=",
+    "kind": "the media type {media_type} is not of kind {kind}"
+  },
+  "x-vis-picture-errors": {
+    "type": "{subject}needs a media type: {types}",
+    "data_limit": "{subject}data is {count} characters; the most is {limit}",
+    "base64": "{subject}data must be base64 text",
+    "magic": "{subject}data is not {media_type} data",
+    "size_missing": "the picture header does not give its size",
+    "pixel_limit": "the picture has {width}x{height} pixels; the most is {limit}",
+    "declared_size": "the declared size {given_width}x{given_height} differs from the header size {width}x{height}"
+  },
+  "x-vis-declaration-errors": {
+    "live_view": {
+      "header": "each vis.ui.app header node needs an id",
+      "enum": "{field} must be one of {values}",
+      "flag_type": "{field} must be True or False",
+      "flag_value": "only an app with {field}=\"{value}\" takes {flag}",
+      "required_key": "an app with {field}=\"{value}\" needs a key that names it"
+    },
+    "app_surfaces": {
+      "shape": "{field} must be a dict with only {keys}",
+      "boolean": "{field} {key} must be True or False",
+      "enum": "{field} {key} must be one of {values}"
+    },
+    "canvas_card": {
+      "exclusive": "use {argument} or {field}, not both",
+      "collection": "{argument} must be a collection",
+      "item": "{argument}[{index}] must be an item ID or an arrow"
+    }
+  },
   "$defs": {
     "watch_await_batch_request": {
       "type": "object",
@@ -3195,7 +3290,23 @@
                 {"field": "alt", "coerce": "as-given", "python": "keyword"}
               ],
               "options": true,
-              "template": true,
+              "python_call": {
+                "positional": [["node_id", "any", {"field": "id"}], ["data_or_path", "media-input"]],
+                "keyword": [
+                  ["alt", "text"],
+                  ["label", "text?", null],
+                  ["before", "media-or-map?", null],
+                  ["media_type", "text?", null],
+                  ["is_growing", "boolean?", null]
+                ],
+                "assembly": [
+                  ["", "check_text", "image", "alt", "$alt"],
+                  ["fields", "source_fields", "picture", "$data_or_path", null, "$media_type"],
+                  ["", "add_comparison", "$fields", "picture", "before", "$before"],
+                  ["", "live_node", "image", "$node_id", {"map": [["**", "$fields"], ["alt", "$alt"], ["label", "$label"], ["is_growing", "$is_growing"]]}]
+                ]
+              },
+              "template": "image-source",
               "doc": "Build a picture in an app from bytes or a file path. `alt` says what it shows for a person who cannot see it. Set `before` to bytes, a file path, or a declaration from `vis.ui.picture` to compare the old picture with the new one. The media type comes from the magic bytes. The width and height come from the header. Vis refuses pictures larger than the contract permits."
             }
           ],
@@ -3216,6 +3327,7 @@
               "$ref": "common.json#/$defs/non_blank_string"
             },
             "alt": {
+              "x-vis-source-text": "an image needs alt text of {min} to {max} characters",
               "description": "What the picture shows, for a person who cannot see it.",
               "type": "string",
               "minLength": 1,
@@ -3258,7 +3370,24 @@
                 {"field": "alt", "coerce": "as-given", "python": "keyword"}
               ],
               "options": true,
-              "template": true,
+              "python_call": {
+                "positional": [["node_id", "any", {"field": "id"}], ["source", "media-input"]],
+                "keyword": [
+                  ["alt", "text"],
+                  ["kind", "text?", null],
+                  ["label", "text?", null],
+                  ["before", "media-input?", null],
+                  ["media_type", "text?", null],
+                  ["is_growing", "boolean?", null]
+                ],
+                "assembly": [
+                  ["", "check_text", "media", "alt", "$alt"],
+                  ["fields", "source_fields", "media", "$source", "$kind", "$media_type"],
+                  ["", "add_comparison", "$fields", "media", "before", "$before", "kind"],
+                  ["", "live_node", "media", "$node_id", {"map": [["**", "$fields"], ["alt", "$alt"], ["label", "$label"], ["is_growing", "$is_growing"]]}]
+                ]
+              },
+              "template": "media-source",
               "doc": "A sound or a video in an app, from bytes, a file path or a web address.\n\n`alt` says what it holds, for a person who cannot play it. The media type of\nbytes comes from their magic bytes. `kind` is \"audio\" or \"video\"; bytes that\nmore than one kind can hold, such as MP4, and a web address need it. With\n`before` (bytes, a path or a web address), the surface also plays the old\nversion. Media larger than the contract allows is refused."
             }
           ],
@@ -3282,6 +3411,7 @@
               "$ref": "#/$defs/canvas_media/properties/kind"
             },
             "alt": {
+              "x-vis-source-text": "a media node needs alt text of {min} to {max} characters",
               "description": "What the sound or the video holds, for a person who cannot play it.",
               "type": "string",
               "minLength": 1,
@@ -3341,8 +3471,20 @@
               "type": "scene",
               "fields": [{"field": "width", "coerce": "as-given"}, {"field": "height", "coerce": "as-given"}],
               "options": true,
+              "option_coercions": {"objects": "vector-or-empty", "meshes": "vector-or-empty"},
               "defaults": {"objects": [], "meshes": []},
-              "template": true,
+              "python_call": {
+                "positional": [
+                  ["node_id", "any", {"field": "id"}],
+                  ["width", "number"],
+                  ["height", "number"]
+                ],
+                "keyword": [
+                  ["objects", "iterable:json-map?", null],
+                  ["meshes", "iterable:json-map?", null]
+                ],
+                "options": [["spec", "json-input"]]
+              },
               "doc": "A 3D world in an app. Send shapes, places and colours, never code.\n\nAxes: x right, y up, z toward the viewer. The camera fits the rectangle from\nthe origin to the `width` and `height` at Z = 0. `fov` is the vertical field of view in\ndegrees; 0 draws orthographic. Surfaces ease objects between ticks of\n`tick_ms`. With `is_wrapping`, an object that crosses an edge eases across\nit. Build items with `vis.ui.scene.object` and `vis.ui.scene.mesh`. Options:\n`background`, `fov`, `is_wrapping`, `tick_ms`, `label`."
             }
           ],
@@ -4461,6 +4603,16 @@
       }
     },
     "picture": {
+      "x-vis-source": {
+        "probe_bytes": 64,
+        "read_size": true,
+        "error_name": "a picture",
+        "error_subjects": {"type": "a picture ", "data": "picture "},
+        "normalize_path": true,
+        "input_type": "a picture is bytes or a file path",
+        "bytes_limit": "the picture has {size} bytes; an image node holds at most {limit} bytes",
+        "file_limit": "picture {path} has {size} bytes; an image node holds at most {limit} bytes"
+      },
       "x-vis-builder": [
         {
           "name": "vis.ui.picture",
@@ -4468,7 +4620,14 @@
           "fields": [],
           "options": true,
           "primary": "source",
-          "template": true,
+          "python_call": {
+            "positional": [["data_or_path", "media-input"]],
+            "keyword": [["media_type", "text?", null]],
+            "assembly": [
+              ["", "source_fields", "picture", "$data_or_path", null, "$media_type"]
+            ]
+          },
+          "template": "picture-source",
           "doc": "Build a picture declaration from bytes or a file path for `before` in `vis.ui.image`. The media type comes from the magic bytes. A given `media_type` must match. Width and height come from the header. Vis and this builder refuse pictures that exceed the byte or pixel limit, have a different type, or do not give their size in the header."
         },
         {
@@ -4477,7 +4636,14 @@
           "fields": [],
           "options": false,
           "primary": "data",
-          "template": true,
+          "python_call": {
+            "positional": [["data", "byte-sequence"]],
+            "assembly": [
+              ["", "probe_media", "picture", "$data"]
+            ],
+            "returns": "text?"
+          },
+          "template": "picture-probe",
           "doc": "Read the media type of picture bytes from the magic bytes of the contract. The result is null if no type matches."
         }
       ],
@@ -4716,7 +4882,34 @@
           "options": true,
           "primary": "title",
           "fixed": {"placement": "attachment"},
-          "template": true,
+          "python_call": {
+            "positional": [["title", "any"]],
+            "rest": [["nodes", "map"]],
+            "keyword": [
+              ["description", "any", null],
+              ["key", "any", null],
+              ["shortcuts", "sequence:json-map?", null],
+              ["header", "iterable:object-dict?", null],
+              ["icon", "text?", null],
+              ["surfaces", "surface-dict?", null],
+              ["settings_name", "any", null],
+              ["scope", "text?", null],
+              ["is_persistent", "boolean?", null]
+            ],
+            "options": [["options", "json-value"]],
+            "assembly": [
+              ["request", "request_fields", "$options", {"map": [["placement", {"fixed": "placement"}], ["title", {"string": "$title"}], ["nodes", {"list": "$nodes"}]]}],
+              ["", "prepend_nodes", "$request", "$header", "nodes", "header", "live_view"],
+              ["", "put_text", "$request", {"map": [["description", "$description"], ["key", "$key"]]}],
+              ["", "put_shortcuts", "$request", "shortcuts", "$shortcuts"],
+              ["", "put_enum", "$request", "icon", "$icon", "app_icon", "live_view"],
+              ["", "put_mapping", "$request", "surfaces", "$surfaces", "app_surfaces"],
+              ["", "put_text", "$request", {"map": [["settings_name", "$settings_name"]]}],
+              ["", "put_dependent_fields", "$request", "scope", "$scope", "app_scope", "is_persistent", "$is_persistent", "$key", "live_view", "global"],
+              ["", "$request"]
+            ]
+          },
+          "template": "app-nodes",
           "doc": "Build a declaration for a live app that stays in the session.\n\nAn app accepts form nodes, diffs, and threads. The owner can reopen an app with the same `key`. Give up to 32 values from `vis.ui.app.shortcut` in `shortcuts`. Give up to 8 `header` nodes with IDs. The header shows them in order next to the back and close controls. It shows compact controls: buttons, menus, toggles, statuses, badges, `plaintext` inputs, and selects. Give a header input a placeholder. Use a patch to change a header node by ID.\n\n`icon` sets the app icon, such as `review`, `chart`, `music`, or `terminal`. `surfaces` sets where the app shows by default. For example, turn off `inline` and set `session` to `chat`. `inline` shows the app in the opening turn. The `session` setting controls where the session apps button shows the app: `sidebar`, `chat`, or `off`. People can change both settings. `settings_name` names the settings and defaults to `key`. Give apps with different keys the same `settings_name` to let them share the settings.\n\nA global app has no session. Set `scope` to `global` and give a `key`. People can open it from its icon in the Companion header or with `C-x b o` in the TUI. A program attaches the app; an extension opens its global app. By default, a global app comes back after a gateway restart. Set `is_persistent` to false to let it end at a restart."
         }
       ],
@@ -7541,7 +7734,17 @@
           "shape": "canvas_card",
           "fields": [{"field": "title", "coerce": "string"}],
           "options": true,
-          "template": true,
+          "python_call": {
+            "positional": [["card_id", "any", {"field": "id"}], ["title", "any"]],
+            "keyword": [["after", "canvas-after", null]],
+            "options": [["spec", "canvas-card-options"]],
+            "assembly": [
+              ["fields", "expand_edges", "$spec", "$after", "after", "edges", "from", "canvas_card"],
+              ["", "checked_item", "card", "$card_id", "$fields", {"map": [["title", "$title"]]}, "picture", "edges", "from", "canvas", "cards"]
+            ],
+            "returns": "canvas-value"
+          },
+          "template": "item-edges",
           "doc": "Build an item with a title and optional text, style, and arrows.\n\nPass an item ID or a `vis.ui.canvas.edge` value to `after`, or pass a list of\nthem. Each arrow ends at this item. `column` sets the step and `row` sets\nthe place in that step. `parent` names the frame that holds this item.\n`kind` sets the item kind. The default is `card`.\nUse `color`, `fill`, `border`, `size`, and `icon` to set the style.\nBuild `picture` with `vis.ui.canvas.picture`. For `media`, give an object\nwith `kind`, `url`, and `alt`."
         },
         {
@@ -7907,7 +8110,20 @@
           "fields": [{"field": "alt", "coerce": "as-given", "python": "keyword"}],
           "options": true,
           "primary": "source",
-          "template": true,
+          "python_call": {
+            "positional": [["data_or_path", "media-input"]],
+            "keyword": [
+              ["alt", "text"],
+              ["media_type", "text?", null],
+              ["fit", "text?", null]
+            ],
+            "assembly": [
+              ["fields", "source_fields", "picture", "$data_or_path", null, "$media_type"],
+              ["", "checked_value", "picture", "canvas_picture_declaration", {"map": [["**", "$fields"], ["alt", "$alt"], ["fit", "$fit"]]}, ["fit"]]
+            ],
+            "returns": "canvas-value"
+          },
+          "template": "canvas-picture",
           "doc": "Build an item picture from bytes or a file path.\n\n`alt` says what the picture shows. The media type and size come from the\npicture. A given `media_type` must match. Setting `fit` to `contain` keeps the whole\npicture visible. The default, `cover`, fills the area and can cut the edges."
         }
       ],
@@ -7946,6 +8162,13 @@
       ]
     },
     "media": {
+      "x-vis-source": {
+        "error_name": "media",
+        "url_pattern": "^https?://",
+        "input_type": "media is bytes, a file path or a web address",
+        "bytes_limit": "the media has {size} bytes; a media node holds at most {limit} bytes",
+        "file_limit": "{path} has {size} bytes; a media node holds at most {limit} bytes"
+      },
       "description": "One sound or video: base64 `data` with its `media_type`, or a web `url`. The data holds at most 8 MiB of media bytes; JSON makes it 4/3 larger. An app sends `data` or `url`; only the media that the model reads has `bytes` in place of `data`. `x-vis-magic` lists the first bytes of each media type: the data matches one list, and each entry of that list is hex bytes at an offset.",
       "type": "object",
       "additionalProperties": false,
