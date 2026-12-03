@@ -20,7 +20,8 @@ import {
   type SessionRowCommands,
 } from '../components/SessionList';
 import { SearchMessages } from '../components/SearchMessages';
-import { useSessionRuntimePicker } from '../components/SessionRuntimePicker';
+import { SessionRuntimePicker } from '../components/SessionRuntimePicker';
+import { useSessionRuntimePicker } from '../components/session-runtime-picker';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
@@ -73,7 +74,6 @@ import {
 } from '../lib/draft-messages';
 import { shareSummary, type SharedPayload } from '../lib/share-intake';
 import { favoriteRank, nextFavoriteRank } from '../lib/favorites';
-import { randomUuid } from '../lib/uuid';
 import { useCommands } from '../lib/commands';
 import {
   fleetError,
@@ -103,7 +103,7 @@ import {
   type FleetMachine,
   type ProjectGroupView,
 } from '../lib/fleet';
-import { creationKey } from './sessions/creation-key';
+import { createAttempt, creationKey } from './sessions/creation-key';
 
 const SESSION_LIST_EVENTS = new Set([
   'turn.started',
@@ -1702,7 +1702,7 @@ export function SessionsScreen({
     setProjectFolder({ conn: machine.conn, at });
   }, []);
 
-  const { chooseRuntime, runtimePicker } = useSessionRuntimePicker();
+  const { chooseRuntime, runtimeQuestion } = useSessionRuntimePicker();
   const createSession = useCallback(
     // `groupId`: the reader asked on a GROUP's band, so the session is minted inside
     // that group and the new row appears at the top of the band they started it in.
@@ -1713,9 +1713,7 @@ export function SessionsScreen({
       try {
         const choice = await chooseRuntime(client);
         if (!choice) return;
-        const key = JSON.stringify([at, choice.runtimeId ?? 'python']);
-        const idempotencyKey = createKeysRef.current.get(key) ?? `companion:${randomUuid()}`;
-        createKeysRef.current.set(key, idempotencyKey);
+        const { key, idempotencyKey } = createAttempt(createKeysRef.current, at, choice.runtimeId);
         setCreating({ at, label: 'Creating...' });
         const session = await client.createSession({ root, groupId, idempotencyKey, ...choice });
         createKeysRef.current.delete(key);
@@ -2479,7 +2477,7 @@ export function SessionsScreen({
           }}
         />
       )}
-      {runtimePicker}
+      <SessionRuntimePicker question={runtimeQuestion} />
       {isSearchOpen && (
         <SessionSearchDialog
           query={query}

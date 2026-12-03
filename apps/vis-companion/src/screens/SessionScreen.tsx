@@ -64,7 +64,8 @@ import { ArtifactLinkContext } from '../lib/artifact-links';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
-import { useSessionRuntimePicker } from '../components/SessionRuntimePicker';
+import { SessionRuntimePicker } from '../components/SessionRuntimePicker';
+import { useSessionRuntimePicker } from '../components/session-runtime-picker';
 import { BrandLogo } from '../components/BrandLogo';
 import { Banner, ComposerButton, IconButton, LoadMore, Spinner, TextButton } from '../components/ui';
 import { MicIcon, SendIcon, StopIcon, ZenIcon } from '../components/icons';
@@ -1756,7 +1757,7 @@ export function SessionScreen({
   const submitsInFlightRef = useRef(0);
   const turnsRef = useRef<TranscriptTurn[]>([]);
   const cancelRef = useRef<() => void>(() => undefined);
-  const { chooseRuntime, runtimePicker } = useSessionRuntimePicker('session');
+  const { chooseRuntime, runtimeQuestion } = useSessionRuntimePicker();
   // Reuse the runtime choice, keys and session when the same `/new-session` fails.
   // This prevents a second session or a duplicate message.
   const newSessionAttemptRef = useRef<{
@@ -7268,7 +7269,7 @@ export function SessionScreen({
         <ArtifactLinkContext.Provider value={artifactLinks}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             {screen}
-            {runtimePicker}
+            <SessionRuntimePicker question={runtimeQuestion} within="session" />
           </ProviderSettingsContext.Provider>
         </ArtifactLinkContext.Provider>
         {previewed ? (
