@@ -1012,11 +1012,13 @@
    literal substring; `from` counts matches, not source lines. Nil paging values
    use the log-window policy, which is also the maximum response size."
   [sid view-id node-id from limit & [query]]
-  (sink/log-range (sink/view-file (str sid) (str view-id))
-                  node-id
-                  (max 0 (long (or from 0)))
-                  (min (long live-log-page) (max 1 (long (or limit live-log-page))))
-                  query))
+  (let [limit (min (long live-log-page) (max 1 (long (or limit live-log-page))))
+        from (min (- Long/MAX_VALUE limit) (max 0 (long (or from 0))))
+        page (sink/log-range (sink/view-file (str sid) (str view-id)) node-id from limit query)
+        next (+ from limit)]
+    (cond-> page
+      (seq query) (assoc :page-offsets [(when (pos? from) (max 0 (- from limit)))
+                                        (when (< next (long (:matched page))) next)]))))
 
 ;; --- App Sends (a person hands work back to the agent) ---
 

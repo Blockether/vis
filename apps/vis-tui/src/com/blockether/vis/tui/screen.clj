@@ -1146,7 +1146,7 @@
             session-id (get-in pane [:view :session-id])
             view-id (lv/view-id pane)]
 
-        (state/dispatch [:live-view-search-request from request-id])
+        (state/dispatch [:live-view-search-request request-id])
         (future (let [result (try {:page (vis/live-view-log session-id
                                                             view-id
                                                             (:node-id search)

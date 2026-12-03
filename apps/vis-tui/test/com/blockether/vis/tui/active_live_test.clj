@@ -1106,6 +1106,8 @@
                             (swap! calls conj (vec args))
                             {"matched" 205
                              "total" 10000
+                             "from" (nth args 3)
+                             "page_offsets" (if (zero? (nth args 3)) [nil 13] [0 nil])
                              "line_numbers" [(if (zero? (long (nth args 3))) 3 9990)]
                              "lines" [(if (zero? (long (nth args 3)))
                                         "ERROR retained output before the visible tail"
@@ -1134,8 +1136,8 @@
                 (expect (= 1 (:direction hit)))
                 (expect (some #(= :live-viewer-close (:kind %)) (.current interactions/hit-map))))
               (expect (not= ::timeout (deref (#'screen/page-live-log! @db 1) 2000 ::timeout)))
-              (expect (= 200 (get-in @db [:live-viewer-search :from])))
-              (expect (= ["viewer-review" (lv/view-id pane) "output" 200 200 "ERROR"]
+              (expect (= 13 (get-in @db [:live-viewer-search :page "from"])))
+              (expect (= ["viewer-review" (lv/view-id pane) "output" 13 200 "ERROR"]
                          (last @calls)))
               (paint-viewer-review! ts cols @db)
               (expect (some #(str/includes? % "9990: ERROR final-page")
@@ -1226,7 +1228,7 @@
 (defdescribe transient-log-search-result-stays-with-its-tab
              (it "transient log search result stays with its tab"
                  (let [search
-                       #(lv/log-search-requested (lv/log-search-opened "output") 0 %)
+                       #(lv/log-search-requested (lv/log-search-opened "output") %)
 
                        db
                        (atom {:active-tab-id "a"

@@ -816,6 +816,14 @@ function searchLogWindow(node: LiveLogNode, windowStart: number, from: number, q
   };
 }
 
+function logPageOffsets(page?: LiveLogPage): [number | null, number | null] {
+  // Earlier gateways and local search do not supply continuations.
+  return page?.page_offsets ?? (page ? [
+    page.from > 0 ? Math.max(0, page.from - LOG_PAGE) : null,
+    page.from + LOG_PAGE < page.matched ? page.from + LOG_PAGE : null,
+  ] : [null, null]);
+}
+
 /**
  * Output as it arrives — ALL of it.
  *
@@ -832,17 +840,13 @@ function LogRows({
   node: LiveLogNode;
   load?: (from: number, limit: number, query?: string) => Promise<LiveLogPage>;
 }) {
-  const [head, setHead] = useState<{
-    from: number;
-    lines: string[];
-    tones: (LiveTone | null)[];
-  } | null>(null);
+  const [head, setHead] = useState<{ lines: string[]; tones: (LiveTone | null)[] } | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [readError, setReadError] = useState(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const loadRef = useRef(load);
   const [draft, setDraft] = useState('');
-  const [search, setSearch] = useState<{ query: string; from: number } | null>(null);
+  const [search, setSearch] = useState<string | null>(null);
   const [result, setResult] = useState<{
     page: LiveLogPage;
     window: string[];
@@ -864,6 +868,7 @@ function LogRows({
 
   const windowStart = Math.max(0, node.total_lines - node.lines.length);
   const hasLoad = Boolean(load);
+  const [previous, next] = logPageOffsets(result?.page);
 
   const clearSearch = () => {
     searchRequest.current += 1;
@@ -879,7 +884,7 @@ function LogRows({
       return;
     }
     const request = ++searchRequest.current;
-    setSearch({ query, from });
+    setSearch(query);
     setResult(null);
     setSearchError(false);
     setIsSearching(true);
@@ -930,7 +935,7 @@ function LogRows({
           if (pageTones) tones = pageTones.concat(tones);
           else tones = page.lines.map<LiveTone | null>(() => null).concat(tones);
           from = start;
-          setHead({ from, lines: earlier, tones });
+          setHead({ lines: earlier, tones });
           if (page.lines.length === 0) break;
         } catch {
           if (isWanted) {
@@ -1009,7 +1014,7 @@ function LogRows({
       {search && (
         <div className="space-y-2">
           <p role="status" className="break-words font-mono text-ui text-dialog-hint">
-            {`“${search.query}”: `}
+            {`“${search}”: `}
             {isSearching
               ? 'Searching…'
               : result
@@ -1026,26 +1031,18 @@ function LogRows({
             </p>
           )}
           <div className="flex flex-wrap gap-x-2 gap-y-5">
-            <Button variant="secondary" onClick={() => void find(search.query)}>
+            <Button variant="secondary" onClick={() => void find(search)}>
               Refresh results
             </Button>
             <Button variant="secondary" onClick={clearSearch}>
               Clear search
             </Button>
-            {(search.from > 0 || (result && result.page.matched > LOG_PAGE)) && (
+            {(previous !== null || next !== null) && (
               <>
-                <Button
-                  variant="secondary"
-                  disabled={isSearching || search.from === 0}
-                  onClick={() => void find(search.query, Math.max(0, search.from - LOG_PAGE))}
-                >
+                <Button variant="secondary" disabled={previous === null} onClick={() => void find(search, previous ?? 0)}>
                   Previous matches
                 </Button>
-                <Button
-                  variant="secondary"
-                  disabled={isSearching || !result || search.from + LOG_PAGE >= result.page.matched}
-                  onClick={() => void find(search.query, search.from + LOG_PAGE)}
-                >
+                <Button variant="secondary" disabled={next === null} onClick={() => void find(search, next ?? 0)}>
                   Next matches
                 </Button>
               </>

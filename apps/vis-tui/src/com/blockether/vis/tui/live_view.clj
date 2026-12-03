@@ -2770,7 +2770,6 @@
   [node-id]
   {:node-id node-id
    :input (input/empty-input)
-   :from 0
    :offset 0
    :is-following false
    :total 0
@@ -2781,8 +2780,7 @@
   (cond-> (assoc search :input editor)
     (not= (input/input->text (:input search)) (input/input->text editor))
     (-> (dissoc :page :error :request-id :loading? :anchor)
-        (assoc :from 0
-               :offset 0
+        (assoc :offset 0
                :total 0
                :is-following false))))
 
@@ -2822,19 +2820,19 @@
 
 (defn log-search-page-from
   "The adjacent page's match offset, or nil when that page does not exist."
-  [search direction]
-  (let [from (+ (long (:from search)) (* (long direction) (long log-search-page-size)))]
-    (when (and (>= from 0)
-               (or (neg? (long direction)) (< from (long (get (:page search) "matched" 0)))))
-      from)))
+  [{:keys [page]} direction]
+  (when page
+    (if-let [offsets (get page "page_offsets")]
+      (nth offsets (if (neg? direction) 0 1))
+      (let [from (+ (long (get page "from" 0)) (* (long direction) (long log-search-page-size)))]
+        (when (and (>= from 0) (< from (long (get page "matched" 0)))) from)))))
 
 (defn log-search-requested
   "Start a bounded read. Its identity fences out cancelled or superseded results."
-  [search from request-id]
+  [search request-id]
   (-> search
       (dissoc :page :error :anchor)
-      (assoc :from from
-             :request-id request-id
+      (assoc :request-id request-id
              :loading? true
              :offset 0
              :total 0

@@ -72,6 +72,22 @@ describe('log search', () => {
     expect(screen.getByRole('button', { name: 'Next matches' })).toHaveProperty('disabled', true);
   });
 
+  it('uses the gateway offsets even when the match count suggests a different page', async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce({ ...page(['first'], 0, 3), page_offsets: [null, 2] })
+      .mockResolvedValueOnce({ ...page(['last'], 2, 500), page_offsets: [1, null] })
+      .mockResolvedValueOnce({ ...page(['previous'], 1, 500), page_offsets: [0, 2] });
+    render(<LiveViewPanel view={view(['latest'])} load={load} />);
+    search('text');
+    fireEvent.click(await screen.findByRole('button', { name: 'Next matches' }));
+    await waitFor(() => expect(output()).toContain('last'));
+    expect(load).toHaveBeenLastCalledWith('log', 2, 200, 'text');
+    expect(screen.getByRole('button', { name: 'Next matches' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous matches' }));
+    await waitFor(() => expect(output()).toContain('previous'));
+    expect(load).toHaveBeenLastCalledWith('log', 1, 200, 'text');
+  });
+
   it('ignores an older response after a new query and after clearing', async () => {
     let resolveOld!: (value: LiveLogPage) => void;
     const load = vi

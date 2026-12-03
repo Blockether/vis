@@ -820,6 +820,7 @@ export interface LiveLogPage {
   matched: number;
   /** Original, one-based line numbers corresponding to `lines`. */
   line_numbers: number[];
+  page_offsets?: [number | null, number | null];
   line_tones?: (LiveTone | null)[];
 }
 

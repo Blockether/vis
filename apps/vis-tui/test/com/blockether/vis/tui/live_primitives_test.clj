@@ -662,7 +662,7 @@
                [nil ["Searching…"]]]]
 
         (let [search
-              (lv/log-search-requested (lv/log-search-opened "a") 0 "request")
+              (lv/log-search-requested (lv/log-search-opened "a") "request")
 
               pane
               (assoc (lv/opened (fixture))

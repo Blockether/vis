@@ -4844,10 +4844,10 @@
                   (update :live-viewer-search lv/log-search-typed key))))
 
 (reg-event-db :live-view-search-request
-              (fn [db [_ from request-id]]
+              (fn [db [_ request-id]]
                 (cond-> db
                   (:live-viewer-search db)
-                  (update :live-viewer-search lv/log-search-requested from request-id))))
+                  (update :live-viewer-search lv/log-search-requested request-id))))
 
 (reg-event-db :live-view-search-result
               (fn [db [_ request-id result]]

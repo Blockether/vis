@@ -1131,6 +1131,10 @@
                                     {"node" "tail" "query" "LINE 1" "from" "1" "limit" "2"}}))]
               (expect (document/valid-json? "gateway" "view_log" body))
               (expect (= 11 (get body "matched")))
+              (expect (= [0 3] (get body "page_offsets")))
+              (expect (not (document/valid-json? "gateway"
+                                                 "view_log"
+                                                 (assoc body "page_offsets" [-1 3]))))
               (expect (= 20 (get body "total")))
               (expect (= [10 11] (get body "line_numbers")))
               (expect (= ["warn" nil] (get body "line_tones")))
@@ -1165,6 +1169,7 @@
                                     :query-params {"node" "tail" "query" "LINE 20"}}))]
               (expect (= ["line 20"] (get body "lines")))
               (expect (= [20] (get body "line_numbers")))
+              (expect (= [nil nil] (get body "page_offsets")))
               (expect (= 1 (get body "matched"))))
             (finally (hi/close-live! view-id))))))))
 

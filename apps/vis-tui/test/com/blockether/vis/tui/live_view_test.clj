@@ -2144,7 +2144,7 @@
                        (type-search (lv/log-search-opened "output") "ERROR [x]")
 
                        pending
-                       (lv/log-search-requested search 0 :first)
+                       (lv/log-search-requested search :first)
 
                        page
                        {"matched" 1 "total" 900 "lines" ["ERROR [x]"] "line_numbers" [3]}
@@ -2153,7 +2153,7 @@
                        (type-search pending "!")
 
                        newer
-                       (lv/log-search-requested search 0 :second)]
+                       (lv/log-search-requested search :second)]
 
                    (expect (:loading? pending))
                    (expect (= edited (lv/log-search-loaded edited :first {:page page})))
@@ -2184,8 +2184,11 @@
 
                    (expect (nil? (lv/log-search-page-from search -1)))
                    (expect (= 200 (lv/log-search-page-from search 1)))
-                   (expect (= 200 (lv/log-search-page-from (assoc search :from 400) -1)))
-                   (expect (nil? (lv/log-search-page-from (assoc search :from 400) 1)))
+                   (let [server-page (assoc-in search [:page "page_offsets"] [3 nil])]
+                     (expect (= 3 (lv/log-search-page-from server-page -1)))
+                     (expect (nil? (lv/log-search-page-from server-page 1))))
+                   (expect (= 200 (lv/log-search-page-from (assoc-in search [:page "from"] 400) -1)))
+                   (expect (nil? (lv/log-search-page-from (assoc-in search [:page "from"] 400) 1)))
                    (expect (= [1] (mapv :direction (filter #(= :log-search-page (:kind %)) plan))))
                    (expect (> (count lines) 2))
                    (expect (every? #(<= (count %) 24) lines))

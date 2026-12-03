@@ -17670,6 +17670,16 @@
           },
           "description": "One-based source line numbers for the returned lines."
         },
+        "page_offsets": {
+          "description": "For a nonempty search query: offsets for the previous and next pages, in that order. Null means there is no page in that direction. Earlier gateways omit this field.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        },
         "line_tones": {
           "description": "Optional tones for the returned lines. Null means plain text.",
           "type": "array",
