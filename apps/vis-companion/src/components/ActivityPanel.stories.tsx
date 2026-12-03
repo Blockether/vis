@@ -7,6 +7,8 @@ import {
 } from '../dev/story-data';
 import { ActivityPanel } from './ActivityPanel';
 import { BUILD_RESULT, CLOJURE_TESTS, LINT_RESULT, NODE_TESTS, PYTHON_TESTS, REPL_RESULT } from '../dev/rich-activity';
+import shellGallery from '../../../../packages/vis-contract/resources/vis-contract/fixtures/activity-shell.json';
+import { activityProjectionFromWire } from '../lib/activity';
 
 /**
  * WHAT THE MODEL IS DOING, WHILE IT IS DOING IT.
@@ -111,6 +113,37 @@ export const TestPresentation: Story = { args: { activity: CLOJURE_TESTS }, play
 export const LintPresentation: Story = { args: { activity: LINT_RESULT }, play: revealResults };
 export const ReplPresentation: Story = { args: { activity: REPL_RESULT }, play: revealResults };
 export const BuildPresentation: Story = { args: { activity: BUILD_RESULT }, play: revealResults };
+
+/**
+ * Bash rows exactly as the engine sends them. `activity-shell.json` holds real
+ * `run()` results, and the engine's own presenter writes each projection
+ * (`shell-gallery-test/regenerate!`), so this story cannot draw a row that the
+ * engine does not make.
+ */
+const SHELL_COMMANDS = shellGallery.map(({ projection }) => activityProjectionFromWire(projection)!);
+
+/** Open the band and its Bash group: each row shows its closed head line. */
+const revealRows: NonNullable<Story['play']> = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  await userEvent.click(canvas.getByRole('button', { name: 'Expand Activity' }));
+  for (const group of canvas.getByRole('list', { name: 'Operation groups' }).children) {
+    await userEvent.click(within(group as HTMLElement).getAllByRole('button', { expanded: false })[0]);
+  }
+};
+
+export const ShellCommands: Story = { args: { activity: SHELL_COMMANDS }, play: revealRows };
+
+/** Each row open, so its terminal block shows. */
+export const ShellCommandsOpen: Story = {
+  args: { activity: SHELL_COMMANDS },
+  play: async (context) => {
+    await revealRows(context);
+    for (const row of context.canvasElement.querySelectorAll<HTMLElement>('[data-activity-row]')) {
+      const toggle = within(row).queryAllByRole('button', { expanded: false })[0];
+      if (toggle) await userEvent.click(toggle);
+    }
+  },
+};
 
 export const RichGallery: Story = {
   render: () => (

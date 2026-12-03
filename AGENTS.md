@@ -32,6 +32,10 @@ Only decisions that the code cannot show. Contracts live in namespaces, invarian
   `bin/check-test-drops` prints it.
 - Add a host shim -> `apropos-resource-test/regenerate!`.
 - Change `resources/vis-docs/` or the README -> read the `vis-docs` skill first.
+- Show or review an Activity or view design -> use engine fixtures and the production renderers.
+  Never use a hand-made HTML mock or hand-made story data. The engine writes the fixture from real
+  results (`shell-gallery-test/regenerate!` is the model). Companion shows it in a Storybook story,
+  the TUI in a `cap/shot!` PNG. Attach the pictures from both clients in each theme that you changed.
 - Companion control -> `apps/vis-companion/src/components/ui.tsx`.
 - Tracked text (prompts, docs, commits) -> Simplified English, ASD-STE100. Chat -> exempt.
 - Commit -> human identity, `type(scope): summary` under 72 characters, trailer `Vis-Session: <bare-uuid>`.
@@ -50,6 +54,9 @@ Run each project's tools from its own directory.
 - Selected parts in one JVM -> `VIS_TEST_PART=core,other clojure -M:test`.
 - Lint with reflection warnings -> `clojure -M:lint`.
 - Native -> `clojure -T:build native`, then `clojure -M:test-native`. JVM tests do not prove the binary.
+- Look at Activity -> Companion: `npm run storybook` in `apps/vis-companion`, story `Session/Activity`,
+  theme from the toolbar or `&globals=theme:<id>`. TUI: `write-gallery!` in
+  `com.blockether.vis.tui.shell-gallery-test` from a REPL in `apps/vis-tui`.
 - TUI reflection -> `clojure -T:build check` in `apps/vis-tui`; the TUI native build also fails on it.
 - Coverage -> `bin/check-coverage engine|sdk`; the CI minimum needs the full suite.
 - Companion Android Gradle -> stock JDK 21.
