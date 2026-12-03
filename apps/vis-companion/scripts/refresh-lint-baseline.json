@@ -151,7 +151,6 @@
   "src/screens/settings/MachineSettings.tsx:lockNote",
   "src/screens/settings/MachineSettings.tsx:scopeTitle",
   "src/screens/settings/MachineSettings.tsx:searchMachine",
-  "src/screens/settings/MachineSettings.tsx:secretSafeMessage",
   "src/screens/settings/MachineSettings.tsx:settingTree",
   "src/screens/settings/ModelsField.tsx:modelsValue",
   "src/screens/settings/PresetsField.tsx:presetSlots",

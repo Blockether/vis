@@ -201,7 +201,7 @@ it('uses schema attributes but lets the gateway validate a parsed number', () =>
     expect(onChange).toHaveBeenLastCalledWith(Number(value), true);
   }
   fireEvent.change(input, { target: { value: '' } });
-  expect(onRawChange).toHaveBeenLastCalledWith('', expect.stringMatching(/\S/));
+  expect(onRawChange).toHaveBeenLastCalledWith('', 'Enter a number.');
   expect(onChange).toHaveBeenCalledTimes(4);
 });
 

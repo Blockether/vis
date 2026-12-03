@@ -3,9 +3,9 @@ import { SearchIcon } from '../../components/icons';
 import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
-import { filterSettings, flattenSettings } from '../../lib/setting-tree';
+import { filterSettings, flattenSettings, settingWriteMessage } from '../../lib/setting-tree';
 import { Banner, CloseButton, DialogFrame, Input, MetaButton, Modal, Text } from '../../components/ui';
-import { appliesNote, McpServersPanel, SettingRow, secretSafeMessage, settingTree } from './MachineSettings';
+import { appliesNote, McpServersPanel, SettingRow, settingTree } from './MachineSettings';
 import { ExtensionsPanel, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
 import { SettingMachine } from './SettingField';
 import { hostOf } from '../../lib/endpoints';
@@ -80,7 +80,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
         if (saved.change_error) setError(saved.change_error);
         return true;
       } catch (err) {
-        setError(secretSafeMessage((err as Error).message, toggle, value));
+        setError(settingWriteMessage((err as Error).message, toggle, value));
         return false;
       }
     })().finally(() => {

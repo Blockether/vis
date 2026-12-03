@@ -326,6 +326,26 @@ describe('typed settings', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
+  it('shows the gateway number refusal inside its field form', async () => {
+    const gatewayMessage = 'Invalid setting action or value';
+    const fetchGateway = vi.fn(async (url: string, _init?: RequestInit) => url.endsWith('/v1/settings')
+      ? Response.json({ error: { type: 'invalid-setting', message: gatewayMessage, id: 'max_turns' } }, { status: 400 })
+      : Response.json({}));
+    vi.stubGlobal('fetch', fetchGateway);
+    const { field, form } = await renderTyped('Maximum turns', 'spinbutton');
+    await userEvent.clear(field);
+    await userEvent.type(field, '0');
+    expect(form.queryByRole('alert')).toBeNull();
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    const saves = fetchGateway.mock.calls.filter(([url]) => url.endsWith('/v1/settings'));
+    expect(saves).toHaveLength(1);
+    expect(JSON.parse(String(saves[0]?.[1]?.body))).toMatchObject({ id: 'max_turns', action: 'value', value: 0 });
+    expect(await screen.findAllByText(gatewayMessage)).toHaveLength(1);
+    expect(form.getByRole('alert')).toHaveTextContent(gatewayMessage);
+    await userEvent.click(form.getByRole('button', { name: 'Cancel' }));
+    expect(form.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps guided object edits local, and Cancel restores the saved paths', async () => {
     const save = vi.spyOn(GatewayClient.prototype, 'setSetting');
     const { field, form } = await renderTyped('Allowed paths 1', 'textbox');

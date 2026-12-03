@@ -10,7 +10,7 @@ import {
   INCOMPATIBLE_STATUS,
   onSettingsChanged,
 } from '../../lib/gateway';
-import { filterSettings, replaceSetting } from '../../lib/setting-tree';
+import { filterSettings, replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
 import type {
   GatewayConn,
   McpAuthFlow,
@@ -179,16 +179,6 @@ export function StringSetting({
       {actions}
     </form>
   );
-}
-
-/**
- * Remove a secret's own text from a gateway error before it is shown. The gateway
- * does not echo values; this keeps that true even if a refusal quotes its input.
- */
-export function secretSafeMessage(message: string, toggle: Toggle, value?: SettingValue): string {
-  return toggle.editor === 'secret' && typeof value === 'string' && value.trim()
-    ? message.split(value).join('•••').split(value.trim()).join('•••')
-    : message;
 }
 
 /**
@@ -390,11 +380,14 @@ export function ValueSetting({
   const [draft, setDraft] = useState<SettingValue>(saved);
   const [raw, setRaw] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const fieldError = error ?? saveError;
   const changed = error !== undefined || !sameValue(draft, saved);
   const cancel = () => {
     setDraft(saved);
     setRaw(undefined);
     setError(undefined);
+    setSaveError(undefined);
   };
   return (
     <form
@@ -402,7 +395,10 @@ export function ValueSetting({
       noValidate={toggle.type === 'number'}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && !disabled && changed && error === undefined) void onSave(draft);
+        if (!busy && !disabled && changed && error === undefined) {
+          setSaveError(undefined);
+          void onSave(draft).catch((cause: Error) => setSaveError(cause.message));
+        }
       }}
     >
       {/* A list's own legend holds the label, the description and its add action. */}
@@ -435,13 +431,14 @@ export function ValueSetting({
           onRawChange={(text, problem) => {
             setRaw(text);
             setError(problem);
+            setSaveError(undefined);
           }}
         />
       </div>
-      {error && (
+      {fieldError && (
         <p className="text-err" role="alert">
           <Text variant="description" tone="inherit">
-            {error}
+            {fieldError}
           </Text>
         </p>
       )}
@@ -798,7 +795,7 @@ export function MachineSettings({
         patch(await client.setSetting(toggle.id, 'value', value));
         return true;
       } catch (e) {
-        const message = secretSafeMessage((e as Error).message, toggle, value);
+        const message = settingWriteMessage((e as Error).message, toggle, value);
         if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
         else setErr(message);
         return false;

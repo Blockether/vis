@@ -677,7 +677,6 @@ export function SettingField(props: FieldProps) {
     return (
       <Input
         type="number"
-        required
         aria-label={setting.label}
         disabled={disabled}
         min={schema.minimum}
@@ -685,9 +684,9 @@ export function SettingField(props: FieldProps) {
         step={schema.type === 'integer' ? 1 : 'any'}
         value={props.raw ?? String(value)}
         onChange={(event) => {
-          const { value, valueAsNumber, validationMessage } = event.currentTarget;
+          const { value, valueAsNumber } = event.currentTarget;
           const parsed = Number.isFinite(valueAsNumber);
-          props.onRawChange(value, parsed ? undefined : validationMessage);
+          props.onRawChange(value, parsed ? undefined : 'Enter a number.');
           if (parsed) onChange(valueAsNumber, true);
         }}
       />

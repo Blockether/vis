@@ -55,6 +55,33 @@ it('writes and inherits only the selected owner, without carrying form state to 
   expect(screen.getByRole('searchbox', { name: 'Search settings' })).toHaveValue('');
   await waitFor(() => expect(read).toHaveBeenLastCalledWith(expect.any(AbortSignal), { scope: 'session', target_id: 'b' }));
 });
+it('shows a rejected number in its session setting form', async () => {
+  const user = userEvent.setup();
+  const target: SettingsTarget = { scope: 'session', target_id: 'a' };
+  const client = new GatewayClient({ url: 'http://127.0.0.1:7890' });
+  const message = 'Invalid setting action or value';
+  vi.spyOn(client, 'cachedSettings').mockReturnValue(null);
+  vi.spyOn(client, 'settings').mockResolvedValue({
+    revision: 'scoped-1',
+    scope: 'session', target_id: 'a',
+    groups: [{ id: 'agent', title: 'Agent', toggles: [{
+      id: 'max_turns', label: 'Maximum turns', type: 'number', value: 30,
+      scopes: ['global', 'session'], source: 'session', is_override: true,
+    }] }],
+  });
+  vi.spyOn(client, 'cachedMcpServers').mockReturnValue([]);
+  vi.spyOn(client, 'mcpServers').mockResolvedValue([]);
+  const write = vi.spyOn(client, 'setSetting').mockRejectedValue(new Error(message));
+  renderOpenBands(<ScopedSettingsDialog client={client} target={target} onClose={() => {}} />);
+  const field = await screen.findByRole('spinbutton', { name: 'Maximum turns' });
+  const form = within(field.closest('form')!);
+  await user.clear(field);
+  await user.type(field, '0');
+  await user.click(form.getByRole('button', { name: 'Save' }));
+  expect(write).toHaveBeenCalledExactlyOnceWith('max_turns', 'value', 0, target);
+  expect(await form.findByRole('alert')).toHaveTextContent(message);
+});
+
 it('removes a session secret with a confirmation, and an inherited secret offers no Remove', async () => {
   const user = userEvent.setup();
   const target: SettingsTarget = { scope: 'session', target_id: 'a' };
