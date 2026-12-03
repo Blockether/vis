@@ -101,4 +101,29 @@
             (let [file (recordings/fetch-recording! "s1" recording)]
               (expect (= (seq memo-bytes) (seq (Files/readAllBytes (.toPath ^File file)))))
               (expect (= file (recordings/fetch-recording! "s1" recording))))
-            (expect (= [["s1" "t1" (get att "id")]] @reads)))))))
+            (expect (= [["s1" "t1" (get att "id")]] @reads))))
+        (with-redefs [vis/turn-attachment-bytes (fn [sid tid aid] (swap! reads conj [sid tid aid]) memo-bytes)]
+          (let [entry (first (recordings/persisted-recordings "t1" [att]))]
+            (expect (:path entry))
+            (expect (.delete (File. (str (:path entry)))))
+            (expect (some? (recordings/fetch-recording! "s1" entry)))
+            (expect (= (repeat 2 ["s1" "t1" (get att "id")]) @reads)))))))
+
+(defdescribe attachment-cache-limit-test
+  (it "evicts the oldest attachment before the cache exceeds its byte limit"
+      (let [dir (timg/attachment-cache-dir)
+            old (File. dir "old.png")
+            keep (File. dir "keep.m4a")
+            fresh (File. dir "fresh.png")
+            oversized (File. dir "oversized.png")]
+        (with-redefs-fn {#'timg/attachment-cache-max-bytes 8}
+          (fn []
+            (timg/cache-media! old #(byte-array 4))
+            (.setLastModified old 1000)
+            (timg/cache-media! keep #(byte-array 4))
+            (expect (= fresh (timg/cache-media! fresh #(byte-array 4))))
+            (expect (not (.exists old)))
+            (expect (.isFile keep))
+            (expect (= 8 (transduce (map (fn [^File f] (.length f))) + (.listFiles dir))))
+            (expect (nil? (timg/cache-media! oversized #(byte-array 9))))
+            (expect (not (.exists oversized))))))))

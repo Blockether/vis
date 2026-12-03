@@ -1007,12 +1007,16 @@
 
 (defn load-visible-images
   "Load just the named images of one visible message. Keep the offline text on failure."
-  [sid {:keys [session-turn-id history-media] :as message}]
-  (let [{:keys [request attachments]} history-media]
-    (doseq [att attachments :when (pending-image? att)]
-      (try (timg/cache-attachment! att #(vis/turn-attachment-bytes sid session-turn-id (get att "id")))
-           (catch Exception _ nil)))
-    (assoc (dissoc message :history-media) :text (user-request-with-images request attachments))))
+  ([sid message] (load-visible-images sid message (constantly false)))
+  ([sid {:keys [session-turn-id history-media] :as message} cancelled?]
+   (let [{:keys [request attachments]} history-media]
+     (doseq [att attachments :while (not (cancelled?)) :when (pending-image? att)]
+       (try (timg/cache-attachment! att #(when-not (cancelled?)
+                                          (let [bytes (vis/turn-attachment-bytes sid session-turn-id (get att "id"))]
+                                            (when-not (cancelled?) bytes))))
+            (catch Exception _ nil)))
+     (when-not (cancelled?)
+       (assoc (dissoc message :history-media) :text (user-request-with-images request attachments))))))
 
 (def ^:const resume-tail-turns "Maximum turns in the first transcript window." 10)
 

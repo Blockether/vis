@@ -17,6 +17,9 @@
             [com.blockether.vis.tui.primitives :as p])
   (:import [com.googlecode.lanterna.terminal.image TerminalImage TerminalImage$Protocol]
            [java.util Base64]
+           [java.io File RandomAccessFile]
+           [java.nio.file Files StandardCopyOption]
+           [java.nio.file.attribute FileAttribute]
            [java.util.concurrent LinkedBlockingDeque]))
 
 ;; Capability detection
@@ -743,21 +746,48 @@
   [att]
   (.isFile (attachment-cache-file att)))
 
+(def ^:private attachment-cache-max-bytes (* 128 1024 1024))
+(def ^:private attachment-cache-max-files 1024)
+(defonce ^:private attachment-cache-lock (Object.))
+(def ^:private attachment-cache-lock-name ".cache-lock")
+
+(defn- make-cache-room!
+  [^File dir incoming-bytes]
+  (let [files (->> (.listFiles dir)
+                   (filter (fn [^File f] (and (.isFile f) (not= attachment-cache-lock-name (.getName f)))))
+                   (mapv (fn [^File f] {:file f :bytes (.length f) :mtime (.lastModified f)})))]
+    (loop [oldest (seq (sort-by :mtime files))
+           bytes (+ (long incoming-bytes) (transduce (map :bytes) + files))
+           n (inc (count files))]
+      (cond
+        (and (<= bytes attachment-cache-max-bytes) (<= n attachment-cache-max-files)) true
+        (nil? oldest) false
+        :else (let [{:keys [^File file] size :bytes} (first oldest)]
+                (if (.delete file)
+                  (recur (next oldest) (- bytes (long size)) (dec n))
+                  (recur (next oldest) bytes n)))))))
+
 (defn cache-media!
-  "Save immutable bytes once. Publish the cache file only after the write completes."
-  [^java.io.File f load!]
-  (let [target (.toPath f)]
-    (when-not (.isFile f)
-      (when-let [^bytes bytes (load!)]
-        (let [stage (java.nio.file.Files/createTempFile (.getParent target) "media-" nil
-                                                       (make-array java.nio.file.attribute.FileAttribute 0))]
-          (try (java.nio.file.Files/write stage bytes
-                                           ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
-               (java.nio.file.Files/move stage target
-                                         (into-array java.nio.file.CopyOption
-                                                     [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
-               (finally (java.nio.file.Files/deleteIfExists stage))))))
-    (when (.isFile f) f)))
+  "Save immutable bytes in the bounded local cache. Publish only a complete file."
+  [^File f load!]
+  (if (.isFile f)
+    f
+    (when-let [^bytes bytes (load!)]
+      (when (<= (alength bytes) attachment-cache-max-bytes)
+        ;; Read from the gateway before taking the device-wide writer lock.
+        (locking attachment-cache-lock
+          (let [dir (.getParentFile f)]
+            (with-open [lock-file (RandomAccessFile. (File. ^File dir ^String attachment-cache-lock-name) "rw")
+                        lock (.lock (.getChannel lock-file))]
+              (cond
+                (.isFile f) f
+                (make-cache-room! dir (alength bytes))
+                (let [target (.toPath f)
+                      stage (Files/createTempFile (.toPath dir) "media-" nil (make-array FileAttribute 0))]
+                  (try (Files/write stage bytes ^"[Ljava.nio.file.OpenOption;" (make-array java.nio.file.OpenOption 0))
+                       (Files/move stage target (into-array java.nio.file.CopyOption [StandardCopyOption/ATOMIC_MOVE]))
+                       f
+                       (finally (Files/deleteIfExists stage))))))))))))
 
 (defn cache-attachment!
   [att load!]
@@ -776,8 +806,8 @@
              (attachment-cache-file att)]
 
          (when (and (or (str/starts-with? media "image/") (video-mime? media))
-                    (or (.isFile f) (not (str/blank? b64))))
-           (cache-media! f #(.decode (java.util.Base64/getDecoder) b64))
+                    (cache-media! f #(when-not (str/blank? b64)
+                                      (.decode (java.util.Base64/getDecoder) b64))))
            (let [path
                  (.getAbsolutePath f)
 

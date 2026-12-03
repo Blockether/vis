@@ -8,7 +8,8 @@
     [com.blockether.vis.tui.attachments :as attachments]
     [com.blockether.vis.tui.attachment-intake :as attachment-intake]
     [com.blockether.vis.tui.automations :as automations]
-    [com.blockether.vis.tui.chat :as chat]
+    [com.blockether.vis.tui.cancellation :as cancellation]
+            [com.blockether.vis.tui.chat :as chat]
     [com.blockether.vis.tui.composer-attachment-rail :as attachment-rail]
     [com.blockether.vis.tui.interactions :as interactions]
     [com.blockether.vis.tui.presentation :as presentation]
@@ -3925,7 +3926,9 @@
    gateway runs here and keeps it, else from a downloaded temporary copy."
   [sid {:keys [source path] :as entry}]
   (if (= :user source)
-    {:file (or (when path (java.io.File. (str path)))
+    {:file (or (when path
+                 (let [file (java.io.File. (str path))]
+                   (when (.isFile file) file)))
                (recordings/fetch-recording! sid entry)
                (throw (ex-info "The gateway has no bytes for this recording" {})))
      :is-temp false}
@@ -6281,23 +6284,34 @@
         input-only? :input
         :else :full))
 
-(defonce ^:private loading-history-media? (atom false))
+(defonce ^:private history-media-load* (atom nil))
+
+(defn- cancel-other-history-media!
+  [sid]
+  (when-let [{old-sid :sid :keys [token] :as load} @history-media-load*]
+    (when (and (not= sid old-sid) (compare-and-set! history-media-load* load nil))
+      (vis/cancel! token))))
 
 (defn- load-visible-history-media!
   [sid messages visible]
-  (when (and sid (not @loading-history-media?))
+  (cancel-other-history-media! sid)
+  (when (and sid (nil? @history-media-load*))
     (when-let [message (some (fn [{:keys [idx]}]
                               (let [message (get messages idx)]
                                 (when (:history-media message) message)))
                             (some-> visible rseq))]
-      (when (compare-and-set! loading-history-media? false true)
-        (vis/worker-future "tui-history-media"
-          (fn []
-            (let [loaded (try (chat/load-visible-images sid message)
-                              (finally (reset! loading-history-media? false)))]
-              (state/dispatch [:history-media-loaded sid message loaded])
-              (when (not= (str sid) (str (get-in @state/app-db [:session :id])))
-                (state/dispatch [:bump-render-version])))))))))
+      (let [token (vis/cancellation-token)
+            load {:sid sid :token token}]
+        (when (compare-and-set! history-media-load* nil load)
+          (vis/cancellation-set-future!
+            token
+            (vis/worker-future "tui-history-media"
+              (fn []
+                (let [current? (volatile! false)
+                      loaded (try (chat/load-visible-images sid message #(cancellation/cancelled? token))
+                                  (finally (vreset! current? (compare-and-set! history-media-load* load nil))))]
+                  (when (and @current? loaded)
+                    (state/dispatch [:history-media-loaded sid message loaded])))))))))))
 
 (defn- paint-frame!
   "Run and measure EVERY repaint path, including input-only and header-only.
@@ -6408,9 +6422,8 @@
                        :outside-phases-ms (max 0.0 (- total-ms (double (:total-ms @phases 0.0)))))
                      db)
     (record-frame! path-name total-ms db)
-    (when (second result)
-      (load-visible-history-media! (get-in db [:session :id]) (:messages db)
-                                   (:visible (first result))))
+    (load-visible-history-media! (get-in db [:session :id]) (:messages db)
+                                 (when (second result) (:visible (first result))))
     result))
 
 (defn- park-wait-ms
@@ -12689,6 +12702,7 @@
              (virtual/stop-rewarm!)
              (when-let [t @render-thread]
                (try (.join ^Thread t 500) (catch Throwable _ nil)))
+             (cancel-other-history-media! nil)
              (when-let [task @gateway-slash-load]
                (try (future-cancel task) (catch Throwable _ nil)))
              (when-let [t @provider-limits-thread]

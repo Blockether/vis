@@ -52,11 +52,13 @@
                  (when (and (= "user" (get att "source")) (audio? (get att "media_type")))
                    (let [entry {:source :user :filename (or (get att "filename") "recording")
                                 :media-type (get att "media_type")}]
-                     (cond (or (get att "base64") (cached? att))
-                           (try (assoc entry :path (.getAbsolutePath (cached-recording! att)))
-                                (catch Exception _ nil))
-                           (and turn-id (get att "id"))
-                           (assoc entry :turn-id turn-id :attachment att))))))
+                     (let [remote (when (and turn-id (get att "id"))
+                                    (assoc entry :turn-id turn-id :attachment att))]
+                       (or (when (or (get att "base64") (cached? att))
+                             (try (when-let [^File file (cached-recording! att)]
+                                    (assoc (or remote entry) :path (.getAbsolutePath file)))
+                                  (catch Exception _ nil)))
+                           remote))))))
          attachments)))
 
 (defn fetch-recording!

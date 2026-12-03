@@ -5359,3 +5359,31 @@ therapy line 2"
         (expect (nil? (#'screen/live-dialog-overlay (assoc db :live-views [later]))))
         (expect (= "modal" (get-in (#'screen/live-dialog-overlay (assoc db :live-views [owner-reopened]))
                                    [:geom :dialog-id]))))))
+
+(defdescribe switch-visible-history-media-test
+  (it "starts the new session without waiting for an old read and does not read the next old image"
+      (let [visible [{:idx 0}]
+            image (fn [id] {"id" id "source" "user" "media_type" "image/png"})
+            message (fn [tid & ids]
+                      {:session-turn-id tid :history-media {:request "look" :attachments (mapv image ids)}})
+            before (message "old-turn" "first" "second")
+            after (message "new-turn" "third")
+            workers (atom [])
+            reads (atom [])
+            updates (atom [])]
+        (with-redefs [vis/worker-future (fn [_ f] (swap! workers conj f) nil)
+                      state/dispatch #(swap! updates conj %)
+                      timg/materialized? (constantly false)
+                      timg/materialize-attachment (constantly nil)
+                      timg/cache-attachment! (fn [_ load!] (load!))
+                      vis/turn-attachment-bytes
+                      (fn [sid _ aid]
+                        (swap! reads conj [sid aid])
+                        (when (= "first" aid)
+                          (#'screen/load-visible-history-media! "new" [after] visible)
+                          ;; The new worker can run while the old read is still in progress.
+                          (when-let [f (second @workers)] (f))))]
+          (#'screen/load-visible-history-media! "old" [before] visible)
+          ((first @workers))
+          (expect (= [["old" "first"] ["new" "third"]] @reads))
+          (expect (= ["new"] (mapv second (filter #(= :history-media-loaded (first %)) @updates))))))))
