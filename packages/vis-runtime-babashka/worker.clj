@@ -182,7 +182,7 @@
                          (let [state (assoc-in state ["inventory" id] "value")]
                            (if-let [blob (opaque @var)]
                              (assoc-in state ["values" id] blob)
-                             (assoc-in state ["omissions" id] "not-readable-edn"))))))
+                             (assoc-in state ["omissions" id] "not_serializable"))))))
                    {"inventory" {} "values" {} "omissions" {}}
                    owned)]
 
@@ -226,16 +226,16 @@
 (defn- request
   [op code]
   (case op
-    "install-runtime"
-    {"protocol" 1 "version" (System/getProperty "babashka.version") "tool-metadata" true "sdk" 2}
+    "install_runtime"
+    {"protocol" 2 "version" (System/getProperty "babashka.version") "tool_metadata" true "sdk" 2}
 
-    "install-sdk"
+    "install_sdk"
     (install-sdk! code)
 
-    "bind-tools"
+    "bind_tools"
     (bind-tools! code)
 
-    "bind-data"
+    "bind_data"
     (bind-data! code)
 
     "capture"
@@ -269,14 +269,15 @@
                      (assoc calls rpc waiting)))
     (try (.add
            outbox
-           {"op" "host-call" "id" rpc "session" session "call" call "tool" tool "payload" payload})
+           {"op" "host_call" "id" rpc "session" session "call" call "tool" tool "payload" payload})
          (let [{failure "error" raw "value"}
                @waiting
 
-               {:strs [error value]}
+               {:strs [error error_data value]}
                (when raw (json/parse-string raw))]
 
-           (when (or error failure) (throw (ex-info (or error failure) {:tool tool})))
+           (when (or error failure)
+             (throw (ex-info (or error failure) (assoc (or error_data {}) :tool tool))))
            value)
          (finally (swap! pending #(when % (dissoc % rpc)))))))
 
@@ -340,7 +341,7 @@
                  (let [{:strs [id op code call stream_stdout]} message
                        active? (atom true)
                        invoke! (partial host-call! pending outbox seq-id active? session call)
-                       reply (try (if (= "run-block" op)
+                       reply (try (if (= "run_block" op)
                                     (do (when-not (= :ready @sdk-state)
                                           (throw (ex-info
                                                    "Install the guest SDK before running a block."
@@ -356,7 +357,7 @@
                                               {"value" (run-block code
                                                                   (when stream_stdout
                                                                     #(.add outbox
-                                                                           {"event" "block-stdout"
+                                                                           {"event" "block_stdout"
                                                                             "session" session
                                                                             "call" call
                                                                             "data" %})))}))))

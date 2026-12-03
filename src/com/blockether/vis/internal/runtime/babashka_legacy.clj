@@ -90,9 +90,14 @@
                                      (update "view" dissoc "session_id" "session-id"))))))
           (apply door args))))))
 
+(defn wire-name
+  "Use protocol 1's spelling only for a worker pinned to that protocol."
+  [features wire-name]
+  (if (= 1 (get features "protocol")) (str/replace wire-name "_" "-") wire-name))
+
 (defn service
   "Serve a call from an old worker."
-  [{:keys [session active tools environment]} message]
+  [{:keys [session active tools environment features]} message]
   (let [{:strs [call op tool payload] caller "session"}
         message
 
@@ -133,7 +138,7 @@
 
     {"value"
      (wire/json-str
-       (try (if-let [invoke (and (= "host-call" op) (= session caller) handler (get @active call))]
+       (try (if-let [invoke (and (= (wire-name @features "host_call") op) (= session caller) handler (get @active call))]
               (let [{:strs [args kwargs]} (json/read-json payload)]
                 (when-not (and (vector? args) (or (nil? kwargs) (map? kwargs)))
                   (throw (ex-info "Invalid guest tool arguments." {})))
@@ -146,7 +151,7 @@
                                               args)
                                       (invoke handler args))))})
               {"error" "The tool is not bound to this block."})
-            (catch Throwable t {"error" (or (ex-message t) "The Vis tool failed.")})))}))
+            (catch Throwable t (host/failure-reply t))))}))
 
 (defn- bash-capability!
   [sid tools {:strs [id token]}]
@@ -227,7 +232,7 @@
           :params keys :result result}
          (case id
            "grep"
-           (let [descriptor (assoc-in (guest-docs/descriptor :clojure) [:overlays id :result-tail]
+           (let [descriptor (assoc-in (guest-docs/descriptor :clojure) ["overlays" id "result_tail"]
                                       "Use `(vis/all page 5)` to join their text.")]
              (select-keys (guest-docs/tool-page descriptor id editing/grep-symbol name)
                           [:call :text :result]))
@@ -303,8 +308,8 @@
                                      (vary-meta val assoc ::task-tool spec)
                                      val)]))
                         bound))
-    (request! context "bind-tools"
-              {"tools" (if (get features "tool-metadata") facts (mapv first bound))
+    (request! context "bind_tools"
+              {"tools" (if (get features "tool_metadata") facts (mapv first bound))
                "remove" removed}
               5000)))
 

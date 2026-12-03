@@ -500,13 +500,13 @@
          "(str (vis/next-page p)) (mapv #(invalid p %) [0 -1 true 1.5 \"2\"])]) [s l g]))))")))
 
 (defn- window-hint [language tool cursor]
-  (let [{:keys [option-name option-assignment ls-continue grep-continue] :as spelling}
-        (:spelling (guest-docs/descriptor language))
-        max-pages (format option-name "max_pages")]
+  (let [{:strs [option_name option_assignment ls_continue grep_continue] :as spelling}
+        (get (guest-docs/descriptor language) "spelling")
+        max-pages (format option_name "max_pages")]
     (case tool
-      :ls (str (format ls-continue (format option-assignment "offset" cursor))
-               ", a higher " max-pages ", or " (format option-assignment "limit" (:nil spelling)) ".")
-      :grep (str (format grep-continue cursor) ", a higher " max-pages ", or a narrower search."))))
+      :ls (str (format ls_continue (format option_assignment "offset" cursor))
+               ", a higher " max-pages ", or " (format option_assignment "limit" (get spelling "nil")) ".")
+      :grep (str (format grep_continue cursor) ", a higher " max-pages ", or a narrower search."))))
 
 (defn- map-window-hint [text tool cursor]
   (let [from (window-hint :clojure tool cursor)

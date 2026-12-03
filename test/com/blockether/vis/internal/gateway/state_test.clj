@@ -9392,13 +9392,13 @@
       (let [bounded-str
             (var-get (ns-resolve 'com.blockether.vis.internal.gateway.state 'bounded-str))
 
-            bounded-pr
-            (var-get (ns-resolve 'com.blockether.vis.internal.gateway.state 'bounded-pr))]
+            bounded-json
+            (var-get (ns-resolve 'com.blockether.vis.internal.gateway.state 'bounded-json))]
 
         (expect (= " …[truncated]" (bounded-str "abc" 0)))
         (expect (= " …[truncated]" (bounded-str "abc" -1)))
         (expect (= "abc" (bounded-str "abc" 10)))
-        (expect (= "\"abc\"" (bounded-pr "abc" 10))))))
+        (expect (= {"line_number" 2} (wire/parse-json (bounded-json {:line-number 2} 100)))))))
 
 (defdescribe provider-error-wire-projection-test
              (it "attaches the gateway-owned provider presentation to durable iteration errors"

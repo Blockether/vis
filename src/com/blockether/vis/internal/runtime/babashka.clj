@@ -82,10 +82,11 @@
          (catch Throwable t (checkpoint/delete-tree! dir) (throw t)))))
 
 (defn- request!
-  [{:keys [peer session lock]} op code timeout & [call deadline]]
+  [{:keys [peer session lock features]} op code timeout & [call deadline]]
   (locking lock
     (peer/request! peer
-                   (cond-> {"op" op "session" session "code" code}
+                   (cond-> {"op" (legacy/wire-name (if (map? features) features @features) op)
+                            "session" session "code" code}
                      call
                      (assoc "call" call "stream_stdout" true)
                      deadline
@@ -95,8 +96,8 @@
 (def ^:private stdout-limit (* 64 1024))
 
 (defn- receive-output!
-  [{:keys [session output]} {:strs [event call data] caller "session"}]
-  (when (and (= "block-stdout" event) (= session caller) (string? data) (<= (count data) 8192))
+  [{:keys [session output features]} {:strs [event call data] caller "session"}]
+  (when (and (= (legacy/wire-name @features "block_stdout") event) (= session caller) (string? data) (<= (count data) 8192))
     (when-let [^ByteArrayOutputStream out (get @output call)]
       (when-let [^bytes chunk (try (.decode (Base64/getDecoder) ^String data)
                                    (catch IllegalArgumentException _ nil))]
@@ -104,12 +105,12 @@
           (.write out chunk 0 (min (alength chunk) (- stdout-limit (.size out)))))))))
 
 (defn- sdk-service
-  [{:keys [session active environment] :as context} message]
+  [{:keys [session active environment features] :as context} message]
   (let [{:strs [call op tool payload] caller "session"} message
         environment (or (some-> environment :extension-sync deref :env) environment)]
     {"value"
      (wire/json-str
-       (try (if-let [invoke (and (= "host-call" op) (= session caller) (get @active call))]
+       (try (if-let [invoke (and (= (legacy/wire-name @features "host_call") op) (= session caller) (get @active call))]
               (if-let [handler (guest/handler (assoc context :environment environment :call call
                                                            :cancel-token (:cancel-token (meta invoke))) tool)]
                 (let [{:strs [args kwargs]} (json/read-json payload)]
@@ -118,7 +119,7 @@
                   {"value" (wire/->wire (invoke handler (host/call-args args kwargs)))})
                 {"error" "The tool is not bound to this block."})
               {"error" "The tool is not bound to this block."})
-            (catch Throwable t {"error" (or (ex-message t) "The Vis tool failed.")})))}))
+            (catch Throwable t (host/failure-reply t))))}))
 
 (defn- serve!
   [context connection message]
@@ -168,9 +169,19 @@
           stale (keep (fn [[id row]] (when (not= (get row "name") (get-in by-id [id "name"])) id)) before)
           changed (filterv #(not= % (get before (get % "id"))) facts)]
       (when (or (seq changed) (seq stale))
-        (request! context "bind-tools" {"tools" changed "remove" (vec stale)} 5000))
+        (request! context "bind_tools" {"tools" changed "remove" (vec stale)} 5000))
       (reset! catalog-rows facts))
     (legacy/bind-tools! request! (assoc context :features @features) bindings removals)))
+
+(defn- worker-features!
+  [context]
+  (try (request! context "install_runtime" nil 5000)
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (= "Unknown worker operation." (ex-message e)) (throw e))
+         ;; A session can keep its exact runtime package from before protocol 2.
+         (let [{metadata "tool-metadata" :as features} (request! context "install-runtime" nil 5000)]
+           (when-not (= 1 (get features "protocol")) (throw e))
+           (cond-> (dissoc features "tool-metadata") metadata (assoc "tool_metadata" metadata))))))
 
 (defn- start!
   [^File dir {:keys [environment bindings]}]
@@ -219,15 +230,15 @@
                                            (with-meta (partial serve! context)
                                               {:receive-event! (partial receive-output! context)})))]
 
-    (try (let [features (request! context "install-runtime" nil 5000)
+    (try (let [features (worker-features! context)
                bindings (map (fn [[sym val]] {:sym sym :val val}) bindings)]
-           (when-not (and (= 1 (get features "protocol"))
+           (when-not (and (contains? #{1 2} (get features "protocol"))
                           (string? (get features "version"))
                           (contains? #{nil 2} (get features "sdk")))
              (throw (ex-info "Babashka worker protocol does not match." {})))
            (reset! (:features context) features)
            (if (= 2 (get features "sdk"))
-             (do (request! context "install-sdk" {"source" (guest-ui/clojure-source)} 5000)
+             (do (request! context "install_sdk" {"source" (guest-ui/clojure-source)} 5000)
                  (bind-tools! context bindings []))
              (legacy/install! request! (assoc context :features features) bindings))
            context)
@@ -265,7 +276,7 @@
                           :reinspect-attachments (mpl-capture/drain-reinspections reinspections))]
     (swap! output assoc call out)
     (swap! active assoc call (with-meta invoke {:cancel-token token}))
-    (try (let [reply (request! context "run-block" source limit call deadline)]
+    (try (let [reply (request! context "run_block" source limit call deadline)]
            (cond-> (assoc (result) :stdout (get reply "stdout" (stdout)))
              (get reply "error") (assoc :error {:message (get-in reply ["error" "message"])})))
          (catch Exception e
@@ -299,7 +310,7 @@
          :display-name "Babashka"
          :language "clojure"
          :version version
-         :guest-protocol 1
+         :guest-protocol 2
          :tool-name "bb"
          :persistence "persistent"
          :available (some? @installed)})
@@ -316,7 +327,7 @@
         (runtime/replace-worker! adapter environment))
       (bind-tools! [_ context bindings removals] (bind-tools! context bindings removals))
       (bind-data! [_ context name value]
-        (request! context "bind-data" {"name" (str name) "value" (wire/->wire value)} 5000))
+        (request! context "bind_data" {"name" (str name) "value" (wire/->wire value)} 5000))
       (eval-block! [_ environment source options] (eval-block! environment source options))
       (cancel! [_ {:keys [session active] :as context} stop-awaited?]
         (let [awaited (when stop-awaited? (into #{} (mapcat #(task/awaited-ids session %)) (keys @active)))]
@@ -332,7 +343,8 @@
           {:source source
            :source-file source-file
            :inventory inventory
-           :omissions omissions
+           :omissions (update-vals omissions #(if (= % "not-readable-edn") "not_serializable" %))
+           ;; Checkpoint values belong to the guest. The host stores their bytes without parsing.
            :values (update-vals values util/utf8)}))
       (restore! [_ context sid]
         (when-let [{:keys [source values]} (checkpoint/read-state sid state-format source-file)]

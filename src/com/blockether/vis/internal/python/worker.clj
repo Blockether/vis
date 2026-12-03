@@ -916,7 +916,7 @@
                   {"op" "exec"
                    "session" runtime/default-session
                    "code" (str "import json, sys\n__vis_runtime_roots__ = json.loads("
-                               (pr-str (util/json-str runtime-roots))
+                               (python-runtime/source-string (util/json-str runtime-roots))
                                ")\nsys.path[:] = __vis_runtime_roots__ + [p for p in sys.path"
                                " if p not in __vis_runtime_roots__]\n")}
                   (ms-until deadline))

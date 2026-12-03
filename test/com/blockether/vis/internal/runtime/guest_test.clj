@@ -43,13 +43,13 @@
                                     (guest/catalog {} language
                                                    {"fixture.echo" {:sym 'echo :signature "(value)"}})))
                        original (rows :clojure)
-                       fixture {:naming {:default-namespace "agent"
-                                         :separator "."
-                                         :id-separator "."
-                                         :builtin-namespaces {"ui" "view"}}
-                                :generic-call "{name}{signature}"
-                                :examples {"show" "agent.show(path)"}
-                                :overlays {"edit" {:text "One exact replacement."}}}]
+                       fixture {"naming" {"default_namespace" "agent"
+                                          "separator" "."
+                                          "id_separator" "."
+                                          "builtin_namespaces" {"ui" "view"}}
+                                "generic_call" "{name}{signature}"
+                                "examples" {"show" "agent.show(path)"}
+                                "overlays" {"edit" {"text" "One exact replacement."}}}]
                    (with-redefs-fn {#'guest-docs/descriptor (constantly fixture)}
                      (fn []
                        (let [other (rows :test-language)]

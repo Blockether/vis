@@ -1,0 +1,121 @@
+{
+  "naming": {
+    "default_namespace": "vis",
+    "separator": "/",
+    "id_separator": ".",
+    "qualified_wire_separator": "_",
+    "wire_namespace_replacements": {
+      "-": "_",
+      "!": "",
+      "?": ""
+    },
+    "wire_predicate_prefix": "is_",
+    "names": {"mcp_call": "vis/mcp-call"},
+    "builtin_namespaces": {
+      "ui": "vis.ui"
+    }
+  },
+  "generic_call": "({name} …)",
+  "spelling": {
+    "nil": "nil",
+    "true": "true",
+    "false": "false",
+    "quotes": [
+      "\""
+    ],
+    "sequence_separator": " ",
+    "map_separator": ", ",
+    "pair_separator": " ",
+    "option_name": ":%s",
+    "option_assignment": ":%s %s",
+    "ls_continue": "(vis/ls … {%s})",
+    "grep_continue": "(vis/grep {… :offset %s})"
+  },
+  "catalog_help": "Use (vis/doc 'namespace/tool) to read a contract.",
+  "extension_binding": {
+    "keywords": true
+  },
+  "bindings": {
+    "tools": {
+      "symbol_items": true
+    },
+    "apropos": {
+      "keyword_items": true
+    },
+    "wait-first": {
+      "keyword_result": true
+    }
+  },
+  "examples": {
+    "tools": "(vis/tools)",
+    "apropos": "(vis/apropos pattern)",
+    "doc": "(vis/doc 'vis/grep)",
+    "contract": "(vis/contract 'vis/show)",
+    "show": "(vis/show path {:start 40 :limit 20})",
+    "edit": "(vis/edit path old new)",
+    "gather": "(vis/gather #(f) #(g))",
+    "next-page": "(vis/next-page page)",
+    "pages": "(vis/pages page 5)",
+    "all": "(vis/all page 5)",
+    "defs": "(vis/defs)",
+    "ls": "(vis/ls paths {:depth 2 :limit 30})",
+    "grep": "(vis/grep {:query q})",
+    "snapshot": "(vis/snapshot handle)",
+    "cancel": "(vis/cancel handle)",
+    "send": "(vis/send handle {:text input :is_enter true})",
+    "logs": "(vis/logs handle {:lines 50})",
+    "wait": "(vis/wait handle 60000)",
+    "result": "(vis/result handle 60000)",
+    "wait-first": "(vis/wait-first handles 60000)",
+    "attach": "(vis/attach source {:filename name})",
+    "attachments": "(vis/attachments)",
+    "attachment": "(vis/attachment target)",
+    "read-attachment": "(vis/read-attachment target)",
+    "show-attachment": "(vis/show-attachment target)",
+    "mcp!": "(vis/mcp! server)",
+    "mcp_call": "(vis/mcp-call server tool args)",
+    "mcp-prompts": "(vis/mcp-prompts server)",
+    "mcp-prompt": "(vis/mcp-prompt server name args)",
+    "ui.state": "(vis.ui/state app)",
+    "ui.events": "(vis.ui/events app {:after cursor})",
+    "ui.changed": "(vis.ui/changed app)",
+    "ui.patch": "(vis.ui/patch app patch)",
+    "ui.close": "(vis.ui/close app ending)"
+  },
+  "overlays": {
+    "show": {
+      "notes": "Use `(vis/next-page page)` to continue or `(vis/all page)` to read the rest."
+    },
+    "edit": {
+      "notes": "For a batch, give a sequence: `(vis/edit path [[old new] ...])`."
+    },
+    "ls": {
+      "notes": "Examples: `(vis/ls [dir {:path other :depth 2}])`, `(vis/next-page page)`, `(:next-offset page)`, `(vis/pages page 10)`, `(vis/all page)` and `(vis/all page N)`."
+    },
+    "grep": {
+      "call": "(vis/grep {:query q :paths [\"src\"] :context 1})",
+      "text": "Find a definition, a reference or a file. Search the whole repository or the named files and directories. Use one options map. `:query` takes a string or a vector of strings. The default is literal smart-case search with fuzzy file-name matches. Set `:is_regex true` to search content only with a regular expression. Use `:include` and `:exclude` to filter paths with globs. Set `:context 0` for locations only or `:is_files_only true` for match counts by file. Set `:limit` to cap a page. Only use `:offset` to continue the same query. Set `:is_hidden true` to include hidden paths. Use `:is_ignored true` only for ignored paths you need and restrict `:paths` to the relevant directory.",
+      "result": "Returns: A page of numbered hits, grouped by file. Print it with `(println page)`. `(vis/next-page page)` gives the next page or nil. `(:next-offset page)` gives its offset. Use `(vis/pages page 5)` to read at most five pages.",
+      "result_tail": "Use `(vis/all page 5)` to read one text window of at most five pages."
+    },
+    "bash": {
+      "call": "(vis/bash command {:cwd dir})",
+      "text": "Start a command and return a handle at once. Use Clojure for file and data work. Use `(vis/wait sh 60000)` to wait without stopping a running command. Use `(vis/result sh 60000)` for its final result, `(vis/snapshot sh)` for its current state, or `(vis/logs sh {:lines 50})` for the last 50 log lines. To give input, use `(vis/send sh {:text \"y\" :is_enter true})`. Stop it with `(vis/cancel sh)`.",
+      "result": "Returns: A shell Task handle. Its final result has string keys, including `exit` and `out`."
+    },
+    "fold_session": {
+      "call": "(vis/fold_session scope gist)",
+      "text": "Fold completed work into a gist. Copy the last completed scope from a tool result. Preserve the user's requests, facts, paths, decisions and checks in the gist. For example, `(println (vis/fold_session \"-t2/i3\" gist))` folds through turn 2, step 3.",
+      "result": "Returns: A receipt with the saved gist or a reason why the scope cannot fold."
+    },
+    "read_session": {
+      "call": "(vis/read_session id {:search \"words\"})",
+      "text": "Find a fact in one session. Pass each known word. Add `:view \"blocks\"` to search code and output. Use `:turn N` to read one turn. With introspection off, only a child can use this tool, and it must pass its parent ID from `(get-in vis/session [\"agent\" \"parent_id\"])`. With introspection on, omit the ID to read the current session.",
+      "result": "Returns: A map with string keys `session`, `session_id`, `view` and the selected data. Search results include line text and its location. For a block, use `:view \"blocks\"` with `:turn`, `:iteration` and `:block`. Positions start at 1. `:offset` and `:limit` page search results or text slices. Other `:view` values are \"index\", \"usage\", \"diagnosis\", \"council\", \"events\" and \"full\"."
+    },
+    "council.run": {
+      "call": "(council/run [{:task \"Check the affected tests\" :role \"verify\"}])",
+      "text": "Start tasks in input order. Only a leader can start children. Children share the checkout. Give each child the facts, paths and completion criteria. The `:role` is \"research\", \"implement\" or \"verify\". For an independent check, start a verifier early. Check each reported failure. Fix a failed dependency before you retry blocked work.\n\nA task is a string or a map with `:task` and optional `:title`, `:role`, `:model`, `:provider`, `:iteration_budget`, `:files`, `:after` and `:child`. Set `:model` and `:provider` together. In `:after`, use a handle, child ID or session ID. In `:files`, `:write`, `:read_only` and `:deny` are lists of paths or globs.\n\nUse `(vis/result child)` for the final record and `(vis/snapshot child)` for the current record. Answer any open request before waiting again. `status` gives the task state; `outcome` gives the verifier's verdict, even when the state is completed. Use `(vis/wait-first (conj children watch))` with a `watch` from `(council/changed)` to wait for an open request or a child. Use `(vis/cancel child)` to stop that attempt.\n\nFor follow-up work, use `(council/run [{:child child :task \"Fix X\"}])`. Add `:files` only to change the grant for this attempt. If the budget ran out, read the answer and use `council/extend` before you start another attempt."
+    }
+  }
+}

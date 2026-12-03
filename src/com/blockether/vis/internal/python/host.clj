@@ -82,41 +82,37 @@
                                             "cannot carry: only JSON data crosses it")}))))
 
 (defn- failure-data
-  "The `ex-info` data of `t` as EDN TEXT the guest carries back untouched, or nil.
-
-   A tool's failure is typed — `:type :vis/tool-failure`, the symbol that failed
-   — and that type is what the trailer reads; a message alone would force the
-   engine to parse its own prose. Only scalars travel: a value the reader could
-   not answer identically is dropped rather than stringified into a lie."
+  "The JSON scalar fields of a host error. Do not send live objects or nested data."
   [t]
-  (when (instance? clojure.lang.IExceptionInfo t)
-    (let [scalar?
-          (fn [v]
-            (or (keyword? v) (string? v) (number? v) (boolean? v) (symbol? v)))
-
-          data
-          (into {}
-                (filter (fn [[k v]]
-                          (and (keyword? k) (scalar? v))))
-                (ex-data t))]
-
-      (when (seq data) (pr-str data)))))
+  (not-empty
+    (into {}
+          (keep (fn [[k v]]
+                  (when (and (keyword? k)
+                             (or (string? v) (boolean? v) (number? v) (keyword? v) (symbol? v)))
+                    (when-some [value (wire/->wire v)]
+                      [(wire/wire-key k) value]))))
+          (ex-data t))))
 
 (def ^:dynamic ^:private *interruptible-task?* false)
+
+(defn failure-reply
+  "Return the JSON tool error reply for a host exception."
+  [t]
+  (let [data (failure-data t)]
+    (cond-> {"error" (or (ex-message t) (str t))}
+      (or (:vis/task-cancelled (ex-data t))
+          (and *interruptible-task?* (cancellation/preserve-interrupt! t)))
+      (assoc "cancelled" true)
+
+      data
+      (assoc "error_data" data))))
 
 (defn- answer
   "Run `f` on `args` and answer the reply map the guest reads."
   [tool f args]
   (try {"value" (apply f args)}
        (catch NullPointerException e {"error" (host-null-fault tool e)})
-       (catch Throwable t
-         (cond-> {"error" (or (ex-message t) (str t))}
-           (or (:vis/task-cancelled (ex-data t))
-               (and *interruptible-task?* (cancellation/preserve-interrupt! t)))
-           (assoc "cancelled" true)
-
-           (failure-data t)
-           (assoc "error_data" (failure-data t))))))
+       (catch Throwable t (failure-reply t))))
 
 (defonce ^:private frames (atom {}))
 

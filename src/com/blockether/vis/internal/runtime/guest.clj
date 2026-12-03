@@ -479,7 +479,7 @@
   (when-let [door (mcp-lookup ctx)]
     (extension/with-context
       {:env (:environment ctx)}
-      (let [{:keys [naming]} (guest-docs/descriptor (:language ctx))
+      (let [{:strs [naming]} (guest-docs/descriptor (:language ctx))
             lookup #(json/read-json (door (wire/json-str (into [id "tool"] %))))
             schema-by-name (into {} (map (juxt #(get % "name") identity)) schemas)]
 
@@ -496,9 +496,9 @@
                             "local" false
                             "body" description
                             "doc" (when description
-                                    (str description "\n\nInput schema: " (pr-str input_schema)))
+                                    (str description "\n\nInput schema: " (wire/json-str input_schema)))
                             "contract" input_schema
-                            "prefix" ["mcp-call" id exact]}]))))
+                            "prefix" ["mcp_call" id exact]}]))))
               (get (lookup ["dir"]) "names"))))))
 
 (defn- bind-reply
@@ -707,7 +707,7 @@
          :mutation {:pos ["server"]}
          "Discover and bind the tools of an MCP server."
          :handler mcp-bind)
-   (verb "mcp-call"
+   (verb "mcp_call"
          :external {:pos ["server" "tool"] :opt-pos ["args"]}
          "Start an MCP tool call."
          :handler mcp-call)
@@ -803,19 +803,19 @@
           [(extension/sym->py-name binding) {:ext ext :entry entry :binding binding}])))
 
 (defn- wire-member
-  [{:keys [id-separator qualified-wire-separator wire-namespace-replacements wire-predicate-prefix]}
+  [{:strs [id_separator qualified_wire_separator wire_namespace_replacements wire_predicate_prefix]}
    namespace binding id]
-  (let [wire-namespace (reduce-kv str/replace namespace (or wire-namespace-replacements {}))
-        marker (when (and wire-predicate-prefix (str/ends-with? (name binding) "?")) wire-predicate-prefix)]
+  (let [wire-namespace (reduce-kv str/replace namespace (or wire_namespace_replacements {}))
+        marker (when (and wire_predicate_prefix (str/ends-with? (name binding) "?")) wire_predicate_prefix)]
     (or (some (fn [separator]
                 (let [prefix (str marker wire-namespace separator)]
                   (when (str/starts-with? id prefix)
                     (str marker (subs id (count prefix))))))
-              (distinct (remove nil? [qualified-wire-separator id-separator])))
+              (distinct (remove nil? [qualified_wire_separator id_separator])))
         id)))
 
 (defn- extension-name
-  [{:keys [default-namespace] :as naming} binding id {owner-binding :binding :keys [ext]}]
+  [{:strs [default_namespace] :as naming} binding id {owner-binding :binding :keys [ext]}]
   (let [[namespace-id member] (guest-docs/id-parts naming id)
         qualified (namespace binding)
         alias (extension/ext-alias-symbol ext)]
@@ -825,12 +825,12 @@
                                 (if-let [owner-namespace (namespace owner-binding)]
                                   (wire-member naming owner-namespace owner-binding id)
                                   id))
-          :else (guest-docs/qualified-name naming default-namespace id))))
+          :else (guest-docs/qualified-name naming default_namespace id))))
 
 (defn catalog
   "Return the SDK bindings for LANGUAGE and a map of admitted extension rows by door ID."
   [ctx language bound]
-  (let [{:keys [naming bindings overlays extension-binding] :as descriptor}
+  (let [{:strs [naming bindings overlays extension_binding] :as descriptor}
         (guest-docs/descriptor language)
 
         registered
@@ -866,14 +866,14 @@
                                            :params (:keys row)
                                            :result (:result row)
                                            :call (guest-docs/generic-call descriptor name (:signature row))})
-                                    (get overlays id))]
+                                    (update-keys (select-keys (get overlays id) ["call" "text" "params" "result"]) keyword))]
 
                     (guest-docs/binding-row id
                                  name
                                  false
                                  (or (:contract row) (extension/symbol-contract entry name))
                                  page
-                                 extension-binding))))))
+                                 extension_binding))))))
           (sort-by key bound))))
 
 (defn- current-catalog
@@ -913,10 +913,10 @@
 
 (defn- tool-doc
   [ctx & [target]]
-  (let [{:keys [catalog-help naming]} (guest-docs/descriptor (:language ctx))]
+  (let [{:strs [catalog_help naming]} (guest-docs/descriptor (:language ctx))]
     (if (nil? target)
-      (str catalog-help "\n" (str/join "\n" (list-tools ctx)))
-      (let [separator (:separator naming)
+      (str catalog_help "\n" (str/join "\n" (list-tools ctx)))
+      (let [separator (get naming "separator")
             target
             (if (map? target) (get target "name") target)
 
@@ -974,7 +974,7 @@
                           (fn [ctx & args]
                             (bound-call ctx id args))))]
     (fn [& args]
-      (binding [render/*spelling* (some-> (:language ctx) guest-docs/descriptor :spelling)]
+      (binding [render/*spelling* (some-> (:language ctx) guest-docs/descriptor (get "spelling"))]
         (encode-bytes (apply invoke ctx (map decode-bytes args)))))))
 
 (defn python-page-call

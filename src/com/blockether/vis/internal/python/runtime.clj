@@ -43,6 +43,11 @@
 
 (set! *warn-on-reflection* true)
 
+(defn source-string
+  "Encode a string literal for generated Python source without changing slashes or Unicode."
+  ^String [text]
+  (json/write-json-str text :escape-slash false :escape-unicode false))
+
 (defn version-globals
   "Host-owned build metadata shared by Python namespaces and the model prompt.
    The build names the bundled SDK version, never an editable or pip package.
@@ -57,7 +62,7 @@
   "Python bootstrap statement for the host's build metadata, encoded as JSON."
   []
   (str "globals().update(__import__('json').loads("
-       (json/write-json-str (json/write-json-str (version-globals)) :escape-slash false)
+       (source-string (json/write-json-str (version-globals)))
        "))"))
 
 (def ^:private release-base

@@ -4,7 +4,6 @@ import base64
 import inspect
 import json
 import pickle
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -37,12 +36,8 @@ def _rows():
 
 
 def _python_notes() -> dict[str, str]:
-    descriptor = Path(__file__).resolve().parents[3] / "resources/vis-guest/python.edn"
-    text = descriptor.read_text(encoding="utf-8")
-    notes = text.split(":builder-notes", 1)[1]
-    quoted = r'"(?:[^"\\]|\\.)*"'
-    pairs = re.findall(rf"({quoted})\s+({quoted})", notes)
-    return {json.loads(path): json.loads(note) for path, note in pairs}
+    descriptor = Path(__file__).resolve().parents[3] / "resources/vis-guest/python.json"
+    return json.loads(descriptor.read_text(encoding="utf-8"))["builder_notes"]
 
 
 PYTHON_NOTES = _python_notes()

@@ -1,11 +1,10 @@
 (ns com.blockether.vis.internal.runtime.guest-docs
   "Build guest tool pages from the host declarations and language descriptors."
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [com.blockether.vis.internal.docs.corpus :as corpus]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl]
+            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor]
             [com.blockether.vis.internal.runtime.guest-file :as guest-file]))
 
 (set! *warn-on-reflection* true)
@@ -121,50 +120,48 @@
   [id]
   (first (str/split (extension/symbol-doc-text (shim-verbs id)) #"(?<=\.) " 2)))
 
-(defn- language-descriptor
+(defn descriptor
+  "Return the descriptor for a supported guest language."
   [language]
-  (let [resource (when language (io/resource (str "vis-guest/" (name language) ".edn")))]
-    (when-not resource (throw (ex-info (str "No guest descriptor for " (pr-str language) ".") {})))
-    (edn/read-string (slurp resource))))
+  (or (guest-descriptor/descriptor language)
+      (throw (ex-info (str "No guest descriptor for " language ".") {}))))
 
-(def descriptor (memoize language-descriptor))
-
-(defn qualified-name [{:keys [separator]} namespace member]
+(defn qualified-name [{:strs [separator]} namespace member]
   (if (some? namespace) (str namespace separator member) member))
 
 (defn id-parts
-  [{:keys [id-separator]} ^String id]
-  (let [at (.lastIndexOf id ^String id-separator)]
-    (if (neg? at) [nil id] [(subs id 0 at) (subs id (+ at (count id-separator)))])))
+  [{:strs [id_separator]} ^String id]
+  (let [at (.lastIndexOf id ^String id_separator)]
+    (if (neg? at) [nil id] [(subs id 0 at) (subs id (+ at (count id_separator)))])))
 
 (defn builtin-name
-  [{:keys [default-namespace builtin-namespaces names member-replacements] :as naming} id]
+  [{:strs [default_namespace builtin_namespaces names member_replacements] :as naming} id]
   (or (get names id)
       (let [[namespace member] (id-parts naming id)]
         (qualified-name naming
-                        (get builtin-namespaces namespace (or namespace default-namespace))
-                        (reduce-kv str/replace member (or member-replacements {}))))))
+                        (get builtin_namespaces namespace (or namespace default_namespace))
+                        (reduce-kv str/replace member (or member_replacements {}))))))
 
 (defn generic-call
-  [{:keys [generic-call]} name signature]
+  [{:strs [generic_call]} name signature]
   (when signature
-    (str/replace generic-call #"\{(name|signature)\}"
+    (str/replace generic_call #"\{(name|signature)\}"
                  (fn [[_ key]] (case key "name" name "signature" signature)))))
 
 (defn tool-page
   "Build a page. An inspected signature, when present, takes the place of a call example."
   ([descriptor id entry name] (tool-page descriptor id entry name nil))
-  ([{:keys [examples overlays signatures] :as descriptor} id entry name signature]
-   (let [{:keys [notes extra-params param-names result-tail] :as overlay} (get overlays id)
-         params (mapv #(update % :name (fn [key] (get param-names key key))) (:ext.symbol/params entry))]
+  ([{:strs [examples overlays signatures] :as descriptor} id entry name signature]
+   (let [{:strs [notes extra_params param_names result_tail] :as overlay} (get overlays id)
+         params (mapv #(update % :name (fn [key] (get param_names key key))) (:ext.symbol/params entry))]
      (merge {:text (not-empty (str/join "\n\n" (remove str/blank? [(extension/symbol-doc-text entry) notes])))
              :call (or (generic-call descriptor name (or signature (get signatures id)))
                        (get examples id)
                        (generic-call descriptor name (extension/symbol-signature entry)))
-             :params (extension/symbol-keys-line (assoc entry :ext.symbol/params (into params extra-params)))
+             :params (extension/symbol-keys-line (assoc entry :ext.symbol/params (into params (map #(update-keys % keyword) extra_params))))
              :result (extension/symbol-result-line entry)}
-            (dissoc overlay :notes :extra-params :param-names :result-tail)
-            (when result-tail {:result (str (:result overlay) " " result-tail)})))))
+            (update-keys (select-keys overlay ["call" "text" "params" "result"]) keyword)
+            (when result_tail {:result (str (get overlay "result") " " result_tail)})))))
 
 (defn binding-row
   [id name local metadata page extra]
@@ -177,13 +174,13 @@
 (defn python-shim-names
   "The Python names for the documented shims."
   []
-  (mapv (partial builtin-name (:naming (descriptor :python))) (keys shim-verbs)))
+  (mapv (partial builtin-name (get (descriptor :python) "naming")) (keys shim-verbs)))
 
 (defn python-shim-pages
   "Build Python pages. With live signatures, include only installed shims."
   ([] (python-shim-pages nil))
   ([signatures]
-   (let [{:keys [naming] :as d} (descriptor :python)]
+   (let [{:strs [naming] :as d} (descriptor :python)]
      (into {}
            (for [[id entry] shim-verbs
                  :let [name (builtin-name naming id)]

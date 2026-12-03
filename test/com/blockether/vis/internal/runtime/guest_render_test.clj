@@ -1,7 +1,6 @@
 (ns com.blockether.vis.internal.runtime.guest-render-test
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor]
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [lazytest.core :refer [defdescribe expect it]])
   (:import (java.nio.charset StandardCharsets)))
@@ -227,7 +226,7 @@
 
 (defdescribe listing-spelling
   (it "uses descriptor spelling for values, options and continuation hints"
-      (let [spelling (:spelling (edn/read-string (slurp (io/resource "vis-guest/clojure.edn"))))]
+      (let [spelling (get (guest-descriptor/descriptor :clojure) "spelling")]
         (binding [render/*spelling* spelling]
           (expect (= "ls: limit must be an int >= 1 or nil, got \"all\"" (listing-error {"limit" "all"})))
           (expect (= "ls: limit must be an int >= 1 or nil, got true" (listing-error {"limit" true})))

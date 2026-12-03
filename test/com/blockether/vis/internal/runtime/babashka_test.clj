@@ -60,17 +60,17 @@
 (defdescribe legacy-grep-help
   (it "uses shared grep facts and explains the old worker's text join"
       (let [received (atom nil)
-            overlay (get-in (guest-docs/descriptor :clojure) [:overlays "grep"])]
+            overlay (get-in (guest-docs/descriptor :clojure) ["overlays" "grep"])]
         (legacy/install! (fn [_ op payload _]
-                           (expect (= "bind-tools" op))
+                           (expect (= "bind_tools" op))
                            (reset! received payload))
-                         {:tools (atom {}) :features {"tool-metadata" true}}
+                         {:tools (atom {}) :features {"tool_metadata" true}}
                          [{:sym 'grep :val identity}])
         (let [page (get-in @received ["tools" 0 "doc"])]
-          (doseq [fact ((juxt :call :text :result) overlay)]
+          (doseq [fact (map overlay ["call" "text" "result"])]
             (expect (str/includes? page fact)))
           (expect (str/includes? page "Use `(vis/all page 5)` to join their text."))
-          (expect (not (str/includes? page (:result-tail overlay))))))))
+          (expect (not (str/includes? page (get overlay "result_tail"))))))))
 
 (defdescribe babashka-package-requirement
              (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))

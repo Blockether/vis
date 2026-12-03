@@ -2,8 +2,12 @@
   "description": "Frames and tool envelopes for the SDK 2 guest protocol. Each example names a definition in runtime.json. The invalid examples give the reason for refusal.",
   "valid": [
     {
+      "definition": "host_call_result",
+      "value": {"error": "Tool failed.", "error_data": {"type": "vis/tool-failure", "symbol": "fixture/fail", "retry_count": 2}}
+    },
+    {
       "definition": "guest_features",
-      "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2}
+      "value": {"protocol": 2, "version": "1.12.214", "tool_metadata": true, "sdk": 2}
     },
     {
       "definition": "checkpoint_restore",
@@ -15,7 +19,7 @@
         "source": "(defn answer [] n)",
         "values": {"n": "42"},
         "inventory": {"n": "value", "answer": "helper", "o": "value"},
-        "omissions": {"o": "not-readable-edn"}
+        "omissions": {"o": "not_serializable"}
       }
     },
     {"definition": "block_result", "value": {}},
@@ -72,7 +76,7 @@
         "body": null,
         "doc": null,
         "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
-        "prefix": ["mcp-call", "fixture", "echo"]
+        "prefix": ["mcp_call", "fixture", "echo"]
       }
     },
     {
@@ -120,7 +124,7 @@
             "body": null,
             "doc": null,
             "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
-            "prefix": ["mcp-call", "fixture", "echo"]
+            "prefix": ["mcp_call", "fixture", "echo"]
           }
         ],
         "remove": ["old"]
@@ -128,13 +132,13 @@
     },
     {
       "definition": "request_install_runtime",
-      "value": {"op": "install-runtime", "id": 1, "session": "example", "code": null},
+      "value": {"op": "install_runtime", "id": 1, "session": "example", "code": null},
       "also": "host_to_guest_request"
     },
     {
       "definition": "request_install_sdk",
       "value": {
-        "op": "install-sdk",
+        "op": "install_sdk",
         "id": 2,
         "session": "example",
         "code": {"source": "(def fixture true)"}
@@ -144,7 +148,7 @@
     {
       "definition": "request_bind_tools",
       "value": {
-        "op": "bind-tools",
+        "op": "bind_tools",
         "id": 3,
         "session": "example",
         "code": {
@@ -190,7 +194,7 @@
               "body": null,
               "doc": null,
               "contract": {"type": "object", "properties": {"input": {"type": "string"}}},
-              "prefix": ["mcp-call", "fixture", "echo"]
+              "prefix": ["mcp_call", "fixture", "echo"]
             }
           ],
           "remove": ["old"]
@@ -201,7 +205,7 @@
     {
       "definition": "request_bind_data",
       "value": {
-        "op": "bind-data",
+        "op": "bind_data",
         "id": 4,
         "session": "example",
         "code": {"name": "config", "value": {"count": 1}}
@@ -226,7 +230,7 @@
     {
       "definition": "request_run_block",
       "value": {
-        "op": "run-block",
+        "op": "run_block",
         "id": 7,
         "session": "example",
         "code": "(println (answer))",
@@ -239,7 +243,7 @@
       "definition": "reply_runtime_features",
       "value": {
         "id": 1,
-        "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2}
+        "value": {"protocol": 2, "version": "1.12.214", "tool_metadata": true, "sdk": 2}
       },
       "also": "guest_to_host_reply"
     },
@@ -266,7 +270,7 @@
           "source": "(defn answer [] n)",
           "values": {"n": "42"},
           "inventory": {"n": "value", "answer": "helper", "o": "value"},
-          "omissions": {"o": "not-readable-edn"}
+          "omissions": {"o": "not_serializable"}
         }
       },
       "also": "guest_to_host_reply"
@@ -537,7 +541,7 @@
       "definition": "host_call_request",
       "value": {
         "id": 1,
-        "op": "host-call",
+        "op": "host_call",
         "session": "example",
         "call": "block-1",
         "tool": "show",
@@ -575,7 +579,7 @@
     },
     {
       "definition": "block_stdout_event",
-      "value": {"event": "block-stdout", "session": "example", "call": "block-1", "data": "NDIK"},
+      "value": {"event": "block_stdout", "session": "example", "call": "block-1", "data": "NDIK"},
       "also": "guest_to_host_event"
     },
     {
@@ -592,6 +596,16 @@
     }
   ],
   "invalid": [
+    {
+      "definition": "guest_features",
+      "value": {"protocol": 1, "version": "1.12.214", "tool-metadata": true, "sdk": 2},
+      "reason": "Do not accept version 1 frames."
+    },
+    {
+      "definition": "host_call_result",
+      "value": {"error": "Tool failed.", "error_data": "{:type :vis/tool-failure}"},
+      "reason": "Error data must be a JSON object."
+    },
     {
       "definition": "file_request",
       "value": {"tool": "edit", "args": [null, "a", "b"], "kwargs": null},
@@ -665,7 +679,7 @@
       "definition": "host_call_request",
       "value": {
         "id": 1,
-        "op": "host-call",
+        "op": "host_call",
         "session": "example",
         "call": "block-1",
         "tool": "show",
@@ -689,7 +703,7 @@
     {
       "definition": "guest_to_host_event",
       "value": {
-        "event": "block-stdout",
+        "event": "block_stdout",
         "session": "example",
         "call": "block-1",
         "data": "not base64"

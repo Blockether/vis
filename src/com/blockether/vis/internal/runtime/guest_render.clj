@@ -1,9 +1,8 @@
 (ns com.blockether.vis.internal.runtime.guest-render
   "Render host results for a guest. Page requests can go back through the same guest door."
   (:require [charred.api :as charred]
-            [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor])
   (:import (java.io StringWriter)
            (java.math BigDecimal RoundingMode)
            (java.nio ByteBuffer)
@@ -199,15 +198,15 @@
   nil)
 
 (def ^:private default-spelling
-  (delay (:spelling (edn/read-string (slurp (io/resource "vis-guest/python.edn"))))))
+  (delay (get (guest-descriptor/descriptor :python) "spelling")))
 
 (defn- value-text
-  [{:keys [quotes sequence-separator map-separator pair-separator] :as spelling} value]
-  (cond (nil? value) (:nil spelling)
-        (true? value) (:true spelling)
-        (false? value) (:false spelling)
+  [{:strs [quotes sequence_separator map_separator pair_separator] :as spelling} value]
+  (cond (nil? value) (get spelling "nil")
+        (true? value) (get spelling "true")
+        (false? value) (get spelling "false")
         (string? value)
-        (let [[primary alternate] quotes
+        (let [[primary alternate] (map first quotes)
               quote (if (and alternate (str/includes? value (str primary))
                              (not (str/includes? value (str alternate))))
                       alternate primary)]
@@ -216,11 +215,11 @@
                  value
                  {quote (str "\\" quote) \\ "\\\\" \newline "\\n" \return "\\r" \tab "\\t"})
                quote))
-        (vector? value) (str "[" (str/join sequence-separator (map #(value-text spelling %) value)) "]")
+        (vector? value) (str "[" (str/join sequence_separator (map #(value-text spelling %) value)) "]")
         (map? value) (str "{"
-                          (str/join map-separator
+                          (str/join map_separator
                                     (map (fn [[k v]]
-                                           (str (value-text spelling k) pair-separator (value-text spelling v)))
+                                           (str (value-text spelling k) pair_separator (value-text spelling v)))
                                          value))
                           "}")
         :else (str value)))
@@ -232,7 +231,7 @@
                          label
                          " must be an int >= "
                          minimum
-                         (when nullable? (str " or " (:nil spelling)))
+                         (when nullable? (str " or " (get spelling "nil")))
                          ", got "
                          (value-text spelling n))
                     {})))
@@ -254,11 +253,11 @@
          max-pages
          (page-count (get opts "max_pages"))
 
-         {:keys [option-name option-assignment ls-continue] :as spelling}
+         {:strs [option_name option_assignment ls_continue] :as spelling}
          (or *spelling* @default-spelling)
 
          option
-         #(format option-assignment %1 (value-text spelling %2))
+         #(format option_assignment %1 (value-text spelling %2))
 
          batch?
          (vector? paths)
@@ -313,8 +312,8 @@
                  (str "\n… stopped after "
                       pages
                       " pages — more entries remain: "
-                      (when-not batch? (str (format ls-continue (option "offset" next-offset)) ", "))
-                      "a higher " (format option-name "max_pages") ", or " (option "limit" nil) "."))
+                      (when-not batch? (str (format ls_continue (option "offset" next-offset)) ", "))
+                      "a higher " (format option_name "max_pages") ", or " (option "limit" nil) "."))
 
                next-request
                (when (seq active)
@@ -363,15 +362,15 @@
   "Match the Python grep page walk and its cap notice in one host reply."
   [search spec opts]
   (let [pages (page-count (get opts "max_pages"))
-        {:keys [grep-continue option-name]}
+        {:strs [grep_continue option_name]}
         (or *spelling* @default-spelling)
         {:keys [texts cursor]}
         (window-pages (fn [[spec] _] (grep-reply (search spec) spec)) [spec] {} pages)]
     (str (str/join "\n" texts)
          (when cursor
            (str "\n… stopped after " pages " pages — more hits remain: "
-                (format grep-continue cursor)
-                ", a higher " (format option-name "max_pages") ", or a narrower search.")))))
+                (format grep_continue cursor)
+                ", a higher " (format option_name "max_pages") ", or a narrower search.")))))
 
 (defn logs-reply
   "Return the log text, result fields, and a request if the cursor advances."

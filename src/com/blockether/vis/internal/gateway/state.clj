@@ -87,7 +87,7 @@
                                   parse-long)]
            (if (pos? (long (or configured 0))) (long configured) 2000))))
 
-(def ^:private ERROR_PR_LIMIT 2000)
+(def ^:private ERROR_TEXT_LIMIT 2000)
 
 (defn- clamp
   "Cut text without splitting a UTF-16 surrogate pair."
@@ -174,10 +174,10 @@
                                 (:entries entry)
                                 (update :entries (partial mapv #(with-council-note sid team %))))))
 
-(defn- bounded-pr
-  "Bound diagnostic `pr-str` values before they enter an event."
+(defn- bounded-json
+  "Bound JSON diagnostic text before it enters an event."
   [x ^long limit]
-  (let [s (try (pr-str x) (catch Throwable t (str "#render-error " (ex-message t))))]
+  (let [s (try (wire/json-str x) (catch Exception _ "Could not render error details."))]
     (clamp s limit)))
 
 (defn- bounded-str
@@ -2642,7 +2642,7 @@
              (assoc :stdout stdout)
 
              (some? error)
-             (assoc :error (bounded-str (error->wire-text error) ERROR_PR_LIMIT))
+             (assoc :error (bounded-str (error->wire-text error) ERROR_TEXT_LIMIT))
 
              (some? duration-ms)
              (assoc :duration-ms duration-ms)))))
@@ -2689,7 +2689,7 @@
   "Carry the SAME canonical provider-error map the final settled turn bubble paints
    the styled CARD from (`provider-error-info` -> `:vis/provider-error-data`)."
   [{:keys [error thinking]}]
-  (cond-> {:error (when (some? error) (bounded-str (error->wire-text error) ERROR_PR_LIMIT))
+  (cond-> {:error (when (some? error) (bounded-str (error->wire-text error) ERROR_TEXT_LIMIT))
            :thinking (util/settled-thinking-text thinking)}
     (map? error)
     (assoc :error-data (select-keys error [:type :message :status :cause-class]))
@@ -2714,7 +2714,7 @@
 (defn- unknown-chunk-payload
   "Bounded dump of a chunk whose phase has no dedicated wire event."
   [chunk]
-  {:detail (bounded-pr (dissoc chunk :phase) ERROR_PR_LIMIT)})
+  {:detail (bounded-json (dissoc chunk :phase) ERROR_TEXT_LIMIT)})
 
 (def ^:private chunk-events
   "Durable wire event per iteration-chunk phase: its `:type` and `:payload` builder.

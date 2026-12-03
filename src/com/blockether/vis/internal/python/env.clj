@@ -25,11 +25,11 @@
      restore-session-defs! / forget-session-defs! /
      SYSTEM_VAR_NAMES / system-var-sym? / boundary-view / ctx->python-str / bind-ctx!"
   (:require [charred.api :as json]
-            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.parinferish.python :as python-repair]
             [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.internal.docs.corpus :as doc-corpus]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis.internal.foundation.mpl-capture :as mpl-capture]
@@ -433,7 +433,7 @@
    escapes `/` as `\\/`, which Python keeps VERBATIM, so JSON text pasted
    straight into Python source silently corrupts every path in it."
   ^String [data]
-  (str "__import__('json').loads(" (pr-str (util/json-str data)) ")"))
+  (str "__import__('json').loads(" (python-runtime/source-string (util/json-str data)) ")"))
 
 (defn- exec!
   "Run `code` in `session` for its side effects, answering nil.
@@ -995,7 +995,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
    unparseable one are different outcomes, and swallowing the refusal here would
    answer 0 for both — reporting `nothing to execute` for a real syntax error."
   [session code]
-  (long (or (read-json (py-run session (str "__vis_count_forms__(" (pr-str (str code)) ")"))) 0)))
+  (long (or (read-json (py-run session (str "__vis_count_forms__(" (python-runtime/source-string (str code)) ")"))) 0)))
 
 ;; =============================================================================
 ;; Discovery: apropos / doc
@@ -2109,8 +2109,11 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
         ;; data BEFORE the position, which releases the stashed exception.
         tool-data
         (when host?
-          (try (edn/read-string (str (guest-value session "__vis_err_host_data__()")))
-               (catch Throwable _ nil)))
+          (let [data (guest-value session "__vis_err_host_data__()")]
+            (when (map? data)
+              (cond-> (update-keys data wire/engine-key)
+                (string? (:type data)) (update :type keyword)
+                (string? (:symbol data)) (update :symbol keyword)))))
 
         tool-message
         (when host? (str/replace-first base #"^VisToolError:\s*" ""))
@@ -2515,7 +2518,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
                     "__vis_assigned_names__([s]), "
                     "isinstance(s, __vis_ast__.Assign) and not isinstance(s.value, __vis_ast__.Name)) "
                     "for s in __vis_ast__.parse(parts[2]).body]])"
-                    "(__vis_split_snapshot__(" (pr-str src) "))")))]
+                    "(__vis_split_snapshot__(" (python-runtime/source-string src) "))")))]
       (when-not (and (= 4 (count result)) (map? values) (map? lost) (string? source)
                      (vector? bindings) (<= (count bindings) 10000))
         (throw (checkpoint/snapshot-fault :invalid-capture)))
@@ -2940,7 +2943,7 @@ def __vis_bind_ctx__(g, data, fallback, home, Path=__import__('pathlib').Path, s
         (when captured
           (let [{:keys [legacy? spills pickles literals]} captured
                 early (when-not legacy? (restore-spills! session spills (keys spills)))
-                n (guest-value session (str "__vis_restore_defs__(" (pr-str (restore-source captured)) ")"))
+                n (guest-value session (str "__vis_restore_defs__(" (python-runtime/source-string (restore-source captured)) ")"))
                 report (guest-value session "__vis_restore_report__")
                 {:keys [restored lost]} (or early (restore-spills! session spills (map name (keys (:lost report)))))
                 failures (into lost (keep (fn [[nm item]] (when-let [error (:error item)] [nm error])))

@@ -10,6 +10,8 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.extension.core :as extension]
             [com.blockether.vis-python-runtime :as runtime]
+            [com.blockether.vis.contract.document :as document]
+            [com.blockether.vis.internal.python.env :as env]
             [com.blockether.vis.internal.python.host :as python-host]
             [com.blockether.vis.internal.python.runtime :as python-runtime]
             [lazytest.core :refer [defdescribe expect it]]))
@@ -99,6 +101,39 @@
                               (str "try:\n" "    await refuse()\n"
                                    "except Exception as failure:\n" "    print(failure)"))))
           (finally (python-host/forget-session! session) (runtime/close-session! session))))))
+
+(defdescribe host-strings
+  (it "passes paths, Unicode, and controls through the JSON source string"
+      (let [session (block-session! {})
+            value (str "/path/🙂/\"quoted\"" (char 0) "\n")]
+        (try
+          (expect (= value (json/read-json
+                              (printed session (str "print(__import__('json').dumps("
+                                                    (env/py-json-literal value) "))")))))
+          (finally (python-host/forget-session! session)
+                   (runtime/close-session! session))))))
+
+(defdescribe typed-error-data
+  (it "carries scalar error data through a real Python block"
+      (let [session (block-session!
+                      {"refuse" (fn []
+                                  (throw (ex-info "Not today."
+                                                  {:type :vis/tool-failure :symbol :sample/refuse
+                                                   :retry-count 2 :internal ["not sent"]})))})
+            source "await refuse()"]
+        (try
+          (let [reply (reply session "refuse" [])]
+            (expect (document/valid-json? "runtime" "host_call_result" reply))
+            (expect (= {"type" "vis/tool-failure" "symbol" "sample/refuse" "retry_count" 2}
+                       (get reply "error_data"))))
+          (let [raised (get (json/read-json (runtime/run-block session source)) "error")
+                {:keys [message data]} (env/map-python-error session raised source)]
+            (expect (= "Not today." message))
+            (expect (= {:phase :python/host :type :vis/tool-failure
+                        :symbol :sample/refuse :retry-count 2}
+                       (select-keys data [:phase :type :symbol :retry-count :internal]))))
+          (finally (python-host/forget-session! session)
+                   (runtime/close-session! session))))))
 
 (defdescribe two-sessions-one-name-test
              (it "two sessions one name"

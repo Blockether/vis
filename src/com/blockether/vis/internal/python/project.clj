@@ -17,6 +17,7 @@
             [clojure.string :as str]
             [com.blockether.vis.internal.config.core :as config]
             [com.blockether.vis.internal.paths :as paths]
+            [com.blockether.vis.internal.python.runtime :as runtime]
             [com.blockether.vis.internal.python.worker :as pyext])
   (:import [java.io File]))
 
@@ -91,7 +92,7 @@
   (let [entry "__vis_project_config__"]
     (try (pyext/exec! pyext/shared-key session @project-config-src)
          (let [res (json/read-json
-                     (pyext/run pyext/shared-key session (str entry "(" (pr-str dir) ")"))
+                     (pyext/run pyext/shared-key session (str entry "(" (runtime/source-string dir) ")"))
                      :key-fn
                      identity)]
            {:import-roots (mapv str (nth res 0 [])) :testpaths (mapv str (nth res 1 []))})

@@ -9,6 +9,7 @@
             [com.blockether.vis.internal.python.worker-peer :as peer]
             [com.blockether.vis.internal.runtime.babashka :as babashka]
             [com.blockether.vis.internal.runtime.guest :as guest]
+            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor]
             [com.blockether.vis.internal.runtime.guest-render :as render]
             [com.blockether.vis.internal.session.checkpoint :as checkpoint]
             [com.blockether.vis.internal.session.runtime :as runtime]
@@ -42,6 +43,9 @@
           nil))
       (doseq [{:strs [definition value reason]} (get @fixture "invalid")]
         (expect (not (document/valid-json? "runtime" definition value)) reason)))
+  (it "accepts the guest language descriptors"
+      (doseq [language [:python :clojure]]
+        (matches! "guest_language_descriptor" (guest-descriptor/descriptor language))))
   (it "accepts all declared Clojure bindings and an extension binding"
       (let [spec {:ext/name "fixture"
                   :ext/engine {:ext.engine/alias 'fixture
@@ -158,6 +162,7 @@
         env {:session-id (str (UUID/randomUUID))
              :workspace/root path
              :jail-policy-fn (constantly {:allow-read-write [path] :net-enabled? false})}
+        handler guest/handler
         send! peer/send-line!
         pump! peer/pump!]
     (try
@@ -165,7 +170,11 @@
       (doseq [source ["worker.clj" "vis.clj" "bb.edn"]]
         (io/copy (io/file "packages/vis-runtime-babashka" source) (io/file installed source)))
       (spit sample-file "first\nsecond\n")
-      (with-redefs [peer/send-line! (fn [connection frame]
+      (with-redefs [guest/handler (fn [ctx tool]
+                                  (if (= "fixture_error" tool)
+                                    (fn [] (throw (ex-info "Tool failed." {:retry-count 2})))
+                                    (handler ctx tool)))
+                    peer/send-line! (fn [connection frame]
                                      (swap! outbound conj (wire/->wire frame))
                                      (send! connection frame))
                     peer/pump! (fn [connection serve reason]
@@ -182,11 +191,13 @@
                                 "(let [page (vis/show \"example.txt\" {:limit 1})] "
                                 "  (println (vis/next-page page)) (println (vis/all page)))"
                                 "(vis/edit \"example.txt\" \"first\" \"revised\")"
-                                "(try (vis/call \"missing-test-door\") (catch Exception _ nil))"
+                                "(try (vis/call \"fixture_error\") "
+                                "(catch Exception e (println \"Retry count:\" (get (ex-data e) \"retry_count\"))))"
                                 "(throw (ex-info \"test block error\" {}))")
                            {:runtime/context context})]
               (expect (str/includes? (:stdout result) "data 42"))
               (expect (str/includes? (:stdout result) "second"))
+              (expect (str/includes? (:stdout result) "Retry count: 2"))
                (expect (str/includes? (:stdout result) "example.txt  1-2 of 2\n1│ first\n2│ second"))
               (expect (= "test block error" (get-in result [:error :message])))
               (expect (= "revised\nsecond\n" (slurp sample-file))))
@@ -197,13 +208,13 @@
         (checkpoint/delete-tree! root)))))
 
 (def ^:private reply-definitions
-  {"install-runtime" "reply_runtime_features"
-   "install-sdk" "reply_ack"
-   "bind-tools" "reply_ack"
-   "bind-data" "reply_ack"
+  {"install_runtime" "reply_runtime_features"
+   "install_sdk" "reply_ack"
+   "bind_tools" "reply_ack"
+   "bind_data" "reply_ack"
    "capture" "reply_capture"
    "restore" "reply_ack"
-   "run-block" "reply_run_block"})
+   "run_block" "reply_run_block"})
 
 (defdescribe contract-frames
   (when (= "1" (System/getenv "VIS_REQUIRE_BABASHKA_E2E"))
@@ -235,7 +246,7 @@
               (expect (= (first (get first-call "args")) (get-in page ["next" "replay" "args" 0])))
               (expect (= (get page "next") next-call))
               (expect (= (get page "all") all-call)))
-            (expect (some #(= "block-stdout" (get % "event")) @inbound))
+            (expect (some #(= "block_stdout" (get % "event")) @inbound))
             (doseq [frame @outbound]
               (if (contains? frame "op")
                 (matches! "host_to_guest_request" frame)

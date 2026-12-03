@@ -1,11 +1,10 @@
 (ns com.blockether.vis.internal.runtime.guest-ui
   "Build guest UI source and inspect media on the host."
-  (:require [clojure.edn :as edn]
-            [clojure.java.io :as io]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [com.blockether.vis.contract.document :as document]
-            [com.blockether.vis.contract.view :as view])
+            [com.blockether.vis.contract.view :as view]
+            [com.blockether.vis.internal.runtime.guest-descriptor :as guest-descriptor])
   (:import [java.util Base64]))
 
 (defn definitions
@@ -29,8 +28,7 @@
 (defn builder-notes
   "Read the optional builder notes from a guest language descriptor."
   [language]
-  (when-let [resource (io/resource (str "vis-guest/" (name language) ".edn"))]
-    (:builder-notes (edn/read-string (slurp resource)))))
+  (get (guest-descriptor/descriptor language) "builder_notes"))
 
 (defn documented-builders
   "Append the language notes to the shared builder text."
