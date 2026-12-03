@@ -592,6 +592,13 @@ class View(Entity):
             and not ({"is_selectable", "selected_ids"} & (op.keys() | previous.keys()))
         ):
             op = self._buffer[-1] = {**previous, **op}
+        elif (
+            previous is not None
+            and op["op"] == previous["op"] == "append"
+            and previous.get("node_id") == op.get("node_id")
+            and _merge_append(previous, op)
+        ):
+            op = previous
         else:
             self._buffer.append(op)
         return self._batch_depth == 0 and (
@@ -1460,6 +1467,38 @@ class View(Entity):
         answer = yield from self._app_call("archive")
         self._is_open = False
         return answer
+
+
+def _merge_append(earlier: dict[str, Any], op: dict[str, Any]) -> bool:
+    """Fold the items of `op` into the adjacent `earlier` append, or answer False."""
+    if earlier.get("tone") != op.get("tone"):
+        return False
+    keys = [k for k in earlier if k not in ("op", "node_id", "tone")]
+    other = [k for k in op if k not in ("op", "node_id", "tone")]
+    if set(keys) | set(other) <= {"objects", "meshes"}:
+        # A scene applies meshes before objects, so one append carries both. An
+        # object change merges onto the change before it, like the engine merge.
+        for key in ("meshes", "objects"):
+            merged = {}
+            for item in list(earlier.get(key) or []) + list(op.get(key) or []):
+                old = merged.get(item.get("id"), {}) if key == "objects" else {}
+                merged[item.get("id")] = {**old, **item}
+            if merged:
+                earlier[key] = list(merged.values())
+        return True
+    if len(keys) != 1 or keys != other:
+        return False
+    key = keys[0]
+    if key == "lines":
+        earlier[key] = list(earlier[key]) + list(op[key])
+        return True
+    merged = {}
+    for item in list(earlier[key]) + list(op[key]):
+        # A repeated id keeps its position and takes the newest values, as the
+        # engine upsert does.
+        merged[item.get("id")] = item
+    earlier[key] = list(merged.values())
+    return True
 
 
 def _batch_size(op: Mapping[str, object]) -> int:
