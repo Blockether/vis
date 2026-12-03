@@ -20,6 +20,7 @@
             [com.blockether.vis.internal.foundation.shell-log :as shell-log]
             [com.blockether.vis.internal.config.toggles :as toggles]
             [com.blockether.vis.internal.workspace.core :as workspace]
+            [com.blockether.vis.contract.wire :as wire]
             [com.blockether.vis.test-python-context :as tpc]
             [lazytest.core :refer [around-each defdescribe expect it set-ns-context!]]))
 
@@ -2262,6 +2263,24 @@
                                   "sh = await bash('printf observed')\n"
                                   "done, _ = await asyncio.wait([sh], timeout=20)\n"
                                   "[sh in done, sh.exit, sh.status]"))))))))
+
+(defn- shown-verdicts
+  "Run one block and answer the verdict of each Bash row in its Activity."
+  [ctx sid code]
+  (let [result (#'python-exec/run-python-code ctx code :env {:python-context ctx :session-id sid})]
+    (mapv #(get-in % ["presentation" "verdict"]) (get (wire/->wire (:activity result)) "rows"))))
+
+(defdescribe shell-activity-end-test
+  (it "shows the verdict of a command in the block that reads its end"
+      (with-shell-task-context
+        (fn [sid ctx]
+          (expect (= ["passed"]
+                     (shown-verdicts ctx sid "sh = await bash('sleep 1; echo hi')\nwait(sh, timeout=20)")))
+          (expect (= [nil] (shown-verdicts ctx sid "late = await bash('sleep 1; exit 3')")))
+          (expect (= ["failed"] (shown-verdicts ctx sid "wait(late, timeout=20)")))
+          (expect (= [] (shown-verdicts ctx sid "wait(late, timeout=20)")))
+          (expect (= ["passed"] (shown-verdicts ctx sid "now = await bash('echo hi', wait=20)")))
+          (expect (= [] (shown-verdicts ctx sid "wait(now, timeout=20)")))))))
 
 (defdescribe shell-starter-cancellation-test
   (it "does not leave a child if the shell starter is cancelled during spawn"

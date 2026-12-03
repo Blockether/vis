@@ -2355,11 +2355,7 @@
                 ;; The mark wears the state; the command keeps the ink of its row.
                 (rich/paint-segments! g at y room band-fg band-bg
                                       [{:text (str glyph " ") :fg (rich/tone-fg tone)}
-                                       {:text (str label)
-                                        :fg (if (contains? #{:error :running} (:status-tone meta))
-                                              tone-fg
-                                              t/result-highlight-fg)
-                                        :styles [p/BOLD]}])
+                                       {:text (str label) :fg t/dialog-fg :styles [p/BOLD]}])
                 (p/styled g [p/BOLD]
                           (p/put-str! g at y (p/ellipsize (str (:operation-label meta)) room))))))
           ;; An Activity row IS a disclosure: pressing it opens that
@@ -8156,7 +8152,7 @@
                                                        state-mark
                                                        (when (and (= "bash" (:presenter row)) (not name-parts))
                                                          (let [tone (activity-row-tone row)]
-                                                           {:glyph (if (= :running tone) "●" (get rich/tone-glyph tone "·"))
+                                                           {:glyph (case tone :running "◉" :idle "◌" (get rich/tone-glyph tone "◌"))
                                                             :tone tone
                                                             :label lead-word}))
 

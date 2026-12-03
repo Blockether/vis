@@ -295,9 +295,10 @@
                           :leave? (true? (get options "leave"))
                           :observation? (true? (get options "observation")))]
      (if-let [result (when (task/guest-task sid id) (task/await! sid id opts))]
-       (if (true? (get options "read"))
-         (task-reply result)
-         {"state" (name (:state result))})
+       (do (task/observed! sid id)
+           (if (true? (get options "read"))
+             (task-reply result)
+             {"state" (name (:state result))}))
        {"state" "missing"}))))
 
 (defn start-guest-task!

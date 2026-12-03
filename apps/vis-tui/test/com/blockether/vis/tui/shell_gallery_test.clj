@@ -152,10 +152,10 @@
                                  (some-> (get-in row [:presentation :verdict]) name)
 
                                  mark
-                                 (cond (= "running" (some-> (:state row) name)) "●"
+                                 (cond (= "running" (some-> (:state row) name)) "◉"
                                        (= "failed" verdict) "✗"
                                        (= "passed" verdict) "✓"
-                                       :else "·")]]
+                                       :else "◌")]]
 
                      (expect (str/includes? text
                                             (str mark " " (subs headline 0 (min 12 (count headline)))))

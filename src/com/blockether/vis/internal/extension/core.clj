@@ -2565,6 +2565,21 @@
                                            :error t)))
                    (throw t)))))))))
 
+(defn record-host-result
+  "Record a host operation that ended before this call as one Activity invocation.
+
+   `details` has `:operation`, `:presenter`, `:activity`, `:args` and `:started-at-ms`.
+   Answer false without an Activity sink."
+  [details result]
+  (if-not *tool-event-sink*
+    false
+    (let [ctx (or *tool-event-context* (activity-event/context))
+          invocation (activity-event/invocation ctx *current-invocation-id*)]
+      (record-tool-event! (activity-event/start-event ctx invocation details))
+      (record-tool-event!
+        (activity-event/terminal-event ctx invocation (assoc details :outcome :succeeded :result result)))
+      true)))
+
 (defn observe-host-call
   "Run `thunk` as one observed host call of extension `ext-name` and answer its value.
 

@@ -1680,11 +1680,33 @@
       (assoc "note" (str "No output and almost no CPU for " (quot (long quiet-ms) 1000)
                          " s. Check the log with sh.logs(-20).")))))
 
+(defn- report-end!
+  "Show the end of a process in the Activity of the block that reads it first.
+   A start call that waited until the end has shown it already. The row is the
+   command with its outcome, so it has the shape of a `bash` call that waited."
+  [env owner reported snapshot]
+  (when (and snapshot extension/*tool-event-sink* (compare-and-set! reported false true))
+    ;; Activity is a view: its failure must not fail the read of the outcome.
+    (try (extension/record-host-result
+           {:operation :bash
+            :presenter :bash
+            :classification :observation
+            :extension owner
+            :symbol 'bash
+            :activity (presenter/for-tool :bash)
+            :args [(get snapshot "command")]
+            :workspace-root (workspace/workspace-root env)
+            :started-at-ms (- (util/now-ms) (long (or (get snapshot "duration_ms") 0)))}
+           snapshot)
+         (catch Throwable _ nil))))
+
 (defn- register-process!
   [env id {:keys [exit generation log-path command] :as entry}]
   (let [session (:session-id env)
         final (atom nil)
-        entry (assoc entry :usage (atom nil) :final final)
+        reported (atom false)
+        owner (:ext/name extension/*current-extension*)
+        entry (assoc entry :usage (atom nil) :final final :reported reported)
         snapshot (bg-core "run" id entry {:sample-usage? false})
         {:keys [row complete!]}
         (task/start-manual!
@@ -1693,6 +1715,7 @@
            :origin python-host/*task-origin*
            :guest? (= "tool" (env-origin env))
            :shell-snapshot #(or @final (let [current (live-process-snapshot id entry)] (or @final current)))
+           :on-observed #(report-end! env owner reported (:snapshot %))
            :guest-data {:generation generation :snapshot snapshot :shell-origin (env-origin env)}}
           (fn [_] (stop-bg-generation! session id exit)))]
     (assoc entry :task row :complete! complete! :log-path log-path)))
@@ -1740,6 +1763,7 @@
   (if-let [entry (::process (meta envelope))]
     (let [snapshot (cond-> result
                      (= "running" (get result "status")) (dissoc "timed_out" "timeout_secs"))]
+      (when-not (= "running" (get result "status")) (some-> (:reported entry) (reset! true)))
       (with-meta (assoc envelope :result {"__vis_shell_task__" (process-descriptor entry snapshot)}) nil))
     envelope))
 

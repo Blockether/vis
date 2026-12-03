@@ -449,10 +449,21 @@
       (boolean is-truncated) :is-redacted
       (boolean is-redacted))))
 
+(defn- current-presentation
+  "The presentation of a row as the presenter writes it now. A Bash row that was stored with
+   its exit code in the aside gets a verdict in its place."
+  [{:keys [presenter presentation] :as row}]
+  (if (and (= "bash" (enum-name presenter))
+           (map? presentation)
+           (re-find #"(?:^| · )exit -?\d+$" (get presentation "aside" "")))
+    (or (presenter/shell-receipt-presentation [row]) presentation)
+    presentation))
+
 (defn- presentation-row
   [{:keys [id sequence operation presenter classification state summary group-token argument-key
            read-key handle-id resources duration-ms result-summary error-summary evidence children
-           is-truncated summary-format result-format presentation]}]
+           is-truncated summary-format result-format]
+    :as row}]
   (cond-> {:id (str id)
            :sequence (long sequence)
            :operation (enum-name operation)
@@ -465,8 +476,8 @@
     handle-id
     (assoc :handle-id handle-id)
 
-    (some? presentation)
-    (assoc :presentation presentation)
+    (some? (:presentation row))
+    (assoc :presentation (current-presentation row))
 
     argument-key
     (assoc :argument-key argument-key)

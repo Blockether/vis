@@ -961,3 +961,38 @@
       (expect (= view (get-in projection [:rows 0 :presentation])))
       (expect (contract/valid-projection? projection))
       (expect (= {:running 1 :succeeded 0 :failed 0 :cancelled 0} (:counts projection))))))
+
+(defdescribe
+  stored-shell-row-test
+  (it "gives a Bash row that was stored with its exit code in the aside a verdict"
+      (let [state
+            (activity/replay (event-pair (event/context)
+                                         :bash
+                                         :succeeded
+                                         {"command" "git status --short | head -12"
+                                          "id" "job-1"
+                                          "status" "exited"
+                                          "exit" 0
+                                          "out" " M deps.edn\n"}
+                                         {:presenter :bash :args ["git status --short | head -12"]}))
+
+            stored
+            (fn [exit]
+              {"headline" "git status --short | head -12"
+               "summary" ""
+               "aside" (str "~/vis · exit " exit)
+               "content" [{"type" "terminal"
+                           "command" ["git status --short" "| head -12"]
+                           "lines" [{"stream" "stdout" "text" " M deps.edn"}]
+                           "exit" exit}]})
+
+            shown
+            (fn [exit]
+              (-> (update state :rows (partial mapv #(assoc % :presentation (stored exit))))
+                  activity/presentation
+                  (get-in [:rows 0 :presentation])))]
+
+        (expect (= {"headline" "git status --short" "aside" "~/vis" "verdict" "passed"}
+                   (select-keys (shown 0) ["headline" "aside" "verdict"])))
+        (expect (= "failed" (get (shown 1) "verdict")))
+        (expect (contract/valid-projection? (activity/presentation state))))))

@@ -281,9 +281,11 @@
 
 (defn start-manual!
   "Register work whose owner will call `complete!` with an outcome function once
-   it ends. Its interrupt is installed before the row becomes visible."
+   it ends. Its interrupt is installed before the row becomes visible.
+   `:on-observed` gets the outcome each time a guest reads it."
   [session opts interrupt]
-  (let [extra (merge (select-keys opts [:resource :snapshot :shell-snapshot :external-settlement? :admit :detach-reason])
+  (let [extra (merge (select-keys opts [:resource :snapshot :shell-snapshot :external-settlement? :admit :detach-reason
+                                             :on-observed])
                      {:manual? true :interrupt interrupt})
         [{:keys [id] :as row} ticket] (register! session opts extra)]
     {:row row :complete! (partial settle! session id ticket)}))
@@ -526,6 +528,13 @@
                        (if park (park await) (await)))
                      (partition))))
              (finally (remove-watch sessions key)))))))
+
+(defn observed!
+  "Tell the owner of a settled Task that a guest read its outcome."
+  [session id]
+  (let [{:keys [outcome on-observed]} (get-in @sessions (key-for session id))]
+    (when (and outcome on-observed) (on-observed outcome))
+    nil))
 
 (def ^:private receipt-cap 128)
 
