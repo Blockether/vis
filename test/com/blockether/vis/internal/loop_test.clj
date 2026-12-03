@@ -15244,4 +15244,7 @@
         (expect (= [[:expired]] (misses 2)))
         (persistance/db-set-session-prompt-cache-state! db state-id (assoc checkpoint :standing-ctx {}))
         (expect (= [[:invalid]] (misses 2)))
+        (persistance/db-set-session-prompt-cache-state! db state-id (assoc checkpoint :route :malformed))
+        (expect (nil? (transcript/load-prompt-cache-state db state-id)))
+        (expect (= [[:invalid]] (misses 2)))
         (finally (loop-env/dispose-environment! environment))))))

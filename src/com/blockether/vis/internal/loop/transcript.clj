@@ -2863,7 +2863,7 @@
   "True when a persisted checkpoint has every field of the exact-prefix contract."
   [{:keys [route entry standing-ctx]}]
   (let [[provider model]
-        route
+        (when (vector? route) route)
 
         messages
         (:messages entry)
