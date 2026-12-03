@@ -106,10 +106,14 @@
         (expect (not (str/includes? out "r['out']")))))
   (it "prints every result that the runtime types as a shell handle"
       ;; The op names were a second literal here, so an op added in the runtime printed as a raw dict.
-      (expect (= "shell demo: running\n"
-                 (check-result {"op" "_shell_resize" "id" "demo" "status" "running"}
-                               (str "__VisShell__.__vis_shell_ops__ |= {'_shell_resize'}\n"
-                                    "print(await fixture())"))))))
+      ;; The gateway writes the display text, so each op of the runtime must have one.
+      (let [ops (str/split-lines (check-result {}
+                                               "print('\\n'.join(sorted(__VisShell__.__vis_shell_ops__)))"))]
+        (expect (seq ops))
+        (doseq [op ops]
+          (expect (= "shell demo: running\n"
+                     (check-result {"op" op "id" "demo" "status" "running"} "print(await fixture())"))
+                  op)))))
 
 (defdescribe
   compact-session-result-test

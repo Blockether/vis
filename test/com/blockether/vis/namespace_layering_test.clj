@@ -93,7 +93,8 @@
       runtime.guest-pages runtime.guest-wait runtime.execution]]
     ;; Built-in extensions over the services.
     [extensions
-     [foundation python.extensions python.test-runner extension.babashka-worker extension.install
+     [foundation python.extensions python.test-runner extension.babashka-worker
+      extension.babashka-packages extension.install
       runtime.babashka runtime.guest runtime.activation]]
     ;; The agent loop.
     [loop [loop runtime.python]]

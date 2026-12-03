@@ -103,7 +103,7 @@
                                           ["blocks" "diagnosis" "usage" "council" "events" "full"])]
                   (let [{:keys [status body]} (call handler :get (str uri query))]
                     (expect (= 200 status))
-                    (expect (= (read-session (assoc opts "target" sid)) body))
+                    (expect (= (get (read-session (assoc opts "target" sid)) "value") body))
                     (expect (document/valid-json? "gateway" "session_inspect" body)))))))
           (finally (sqlite/db-close! store)))))
   (it "answers with the session error for a missing session"

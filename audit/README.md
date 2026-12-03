@@ -148,7 +148,7 @@ _Core runtime — the `vis-agent` CLI, agent loop, HTTP gateway, sandbox._
 | `com.blockether/fff` | `0.12.24` | MIT | 12 KB | Blockether (in-house) |
 | `com.blockether/imaging` | `0.1.17` | MIT | 24 KB | Blockether (in-house) |
 | `com.blockether/parinferish` | `0.2.4` | MIT | 70 KB | Blockether (in-house) |
-| `com.blockether/svar` | `0.7.253` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
+| `com.blockether/svar` | `0.7.254` | Apache-2.0 | 1.4 MB | Blockether (in-house) |
 | `com.blockether/vis-python-runtime` | `git:591824848ae16c37c59e79ef5a63689d9aee2199` | MIT | source checkout | Blockether (in-house) |
 | `com.cnuernber/charred` | `1.042` | MIT | 49 KB | 3rd-party |
 | `com.fasterxml.jackson.core/jackson-core` | `2.22.4` | Apache-2.0 | 585 KB | 3rd-party |
@@ -315,7 +315,7 @@ Direct artifacts of at least 1 MB:
 | `org.clojure/clojure` | `1.12.6` | 4.0 MB |
 | `org.jcodec/jcodec` | `0.2.5` | 2.0 MB |
 | `tools.jackson.core/jackson-databind` | `3.2.4` | 1.9 MB |
-| `com.blockether/svar` | `0.7.253` | 1.4 MB |
+| `com.blockether/svar` | `0.7.254` | 1.4 MB |
 | `org.bouncycastle/bcpkix-jdk18on` | `1.85` | 1.3 MB |
 | `org.apache.commons/commons-compress` | `1.28.0` | 1.1 MB |
 
