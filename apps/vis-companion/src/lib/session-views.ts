@@ -70,6 +70,7 @@ export function useLiveViews(
     const controller = new AbortController();
     const mounted = new Map<string, LiveViewModel['placement']>();
     const recordRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
+    const filedRecordReads = new Set<string>();
     let patchTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingPatches: SseEvent[] = [];
     const flushPatches = () => {
@@ -87,6 +88,9 @@ export function useLiveViews(
     const revealRecord = (viewId: string, turnId?: string | null, seq?: number) => {
       if (!onRecordFiled || !viewId || turnId === null) return;
       if (turnId !== undefined) {
+        const key = JSON.stringify([turnId, seq ?? viewId]);
+        if (filedRecordReads.has(key)) return;
+        filedRecordReads.add(key);
         void onRecordFiled(viewId, turnId, controller.signal, seq).catch(() => undefined);
         return;
       }
@@ -144,12 +148,17 @@ export function useLiveViews(
         if (mounted.get(viewId) === 'attachment') snapshot.reload();
         mounted.delete(viewId);
         const result = event.result as { artifact_id?: unknown } | undefined;
-        if (typeof event.record_turn_id === 'string') revealRecord(viewId, event.record_turn_id, event.seq);
-        else if (event.record_turn_id === undefined && result?.artifact_id) revealRecord(viewId);
+        if (event.record_turn_id === undefined && result?.artifact_id) revealRecord(viewId);
       }
     };
     const snapshot = watchViewSnapshot({ hub: subscriptions, sid, read: (signal) => client.liveViews(sid, signal),
       keepFirstRead: true,
+      observe: (event) => {
+        if (event.type === VIEW_CLOSE_EVENT && isLiveViewEvent(event)
+          && typeof event.view_id === 'string' && typeof event.record_turn_id === 'string') {
+          revealRecord(event.view_id, event.record_turn_id, event.seq);
+        }
+      },
       apply: applySessionViewEvent, receive, publish: (open) => {
         flushPatches();
         mounted.clear();

@@ -6,11 +6,13 @@ import type { SseEvent } from './types';
 const INITIAL_READY_WAIT_MS = 250;
 
 /** Read on mount and reconnect. Fold live events over one in-flight snapshot. */
-export function watchViewSnapshot<Row>({ hub, sid, read, apply, receive, publish, keepFirstRead = false }: {
+export function watchViewSnapshot<Row>({ hub, sid, read, apply, observe, receive, publish, keepFirstRead = false }: {
   hub: SessionSubscriptionHub;
   sid: string;
   read: (signal: AbortSignal) => Promise<Row[]>;
   apply: (rows: Row[], event: SseEvent) => Row[];
+  /** Handle effects the list snapshot cannot replace, including during replay. */
+  observe?: (event: SseEvent) => void;
   receive: (event: SseEvent) => void;
   publish: (rows: Row[]) => void;
   keepFirstRead?: boolean;
@@ -64,6 +66,7 @@ export function watchViewSnapshot<Row>({ hub, sid, read, apply, receive, publish
         readyCursor = snapshotCursor = event.cursor;
         streamEpoch++;
       }
+      observe?.(event);
       if (typeof event.seq !== 'number' || event.seq > snapshotCursor || event.type === 'event.elided') receive(event);
       if (typeof event.seq === 'number' && event.type !== 'event.elided') readyCursor = Math.max(readyCursor, event.seq);
     }

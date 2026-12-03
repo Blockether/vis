@@ -184,3 +184,45 @@ it('keeps a late view record after an older transcript read settles', async () =
   await act(async () => finish([before]));
   expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
 });
+
+function mountFiledViewTrace(isPending = false) {
+  const subscriptions = subscriptionHub();
+  const before = { ...row, iterations: [{ ...row.iterations[0], position: 0, attachments: [] }] };
+  const recorded = [{ ...row.iterations[0], position: 0,
+    attachments: [{ ...row.iterations[0].attachments[0], view_id: 'late-view',
+      media_type: 'application/vnd.vis.live+ndjson', filename: 'Late Scan.live.ndjson' }] }];
+  let finish: (value: typeof recorded) => void = () => {};
+  const pending = new Promise<typeof recorded>((resolve) => { finish = resolve; });
+  const liveViews = vi.fn(async () => []);
+  const filedViewTrace = vi.fn(async () => isPending ? pending : recorded);
+  renderSessionScreen({ client: { cachedTranscript: () => [before], liveViews, filedViewTrace }, subscriptions });
+  const close = {
+    type: 'view.close', kind: 'live', session_id: 's1', seq: 10,
+    view_id: 'late-view', record_turn_id: row.turn_id,
+  } as const;
+  return { subscriptions, liveViews, filedViewTrace, close, finish: () => finish(recorded) };
+}
+
+it('reads a filed record replayed below the view snapshot cursor', async () => {
+  const { subscriptions, liveViews, filedViewTrace, close } = mountFiledViewTrace();
+  await act(async () => subscriptions.emit({
+    type: 'subscription.ready', session_id: 's1', cursor: 9, tasks_seq: 12,
+  }));
+  expect(liveViews.mock.calls.length).toBeGreaterThan(1);
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
+});
+
+it('reads one filed record when a close is replayed during and after its first read', async () => {
+  const { subscriptions, filedViewTrace, close, finish } = mountFiledViewTrace(true);
+  await act(async () => {
+    subscriptions.emit(close);
+    subscriptions.emit(close);
+  });
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  expect(screen.getByRole('button', { name: 'Open run Late Scan' })).toBeVisible();
+  await act(async () => subscriptions.emit(close));
+  expect(filedViewTrace).toHaveBeenCalledOnce();
+});
