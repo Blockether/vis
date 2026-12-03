@@ -255,6 +255,36 @@
              (finally (doseq [settle @attempts]
                         (settle (constantly {:state :cancelled})))))))))
 
+(defn- check-council-refs! [env language]
+  (let [sid (:session-id env)
+        child-id (random-uuid)
+        seen (atom [])
+        started (atom [])]
+    (try
+      (with-redefs-fn {#'agents/runtime
+                       (atom {:run (fn [_ specs]
+                                     (swap! seen conj specs)
+                                     (mapv (fn [_]
+                                             (let [entry (task/start-manual! sid {:kind :subagent
+                                                                                 :name "fixture child"
+                                                                                 :guest-data {:child-session-id child-id :child-id "a1"}}
+                                                                            (fn [_]))
+                                                   id (get-in entry [:row :id])]
+                                               (swap! started conj id)
+                                               (task/guest-task sid id)))
+                                           specs))})}
+        #(expect (= "ready\n"
+                    (block! env
+                            (if (= "python" language)
+                              (str "child, = await council.run(['Check'])\n"
+                                   "following, = await council.run([{'child': child, 'task': 'Again'}])\n"
+                                   "print('ready')")
+                              (str "(let [[child] (council/run [\"Check\"]) "
+                                   "[following] (council/run [{:child child :task \"Again\"}])] "
+                                   "(println \"ready\"))"))))))
+      (expect (= [["Check"] [{"child" (str child-id) "task" "Again"}]] @seen))
+      (finally (doseq [id @started] (task/discard! sid id))))))
+
 (defn- fixture-job "Add one to the test value." [value] (inc (long value)))
 
 (defn- check-extension-task!
@@ -726,6 +756,21 @@
                (finally (checkpoint/delete-tree! (.toFile dir))))))
     (it "reads relative files and parks host waits in both jailed guests"
         (check-project-path-and-wait! archive))
+    (it "resolves Council handles in both jailed guests"
+        (let [dir (Files/createTempDirectory "vis-council-refs-" (make-array FileAttribute 0))
+              router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
+                                         :models [{:name "model"}]}])]
+          (try (binding [workspace/*workspace-root* (str dir)
+                         runtime/*adapters* (atom {"python" python/adapter "babashka" babashka/adapter})]
+                 (runtime/install! babashka/adapter {:archive archive})
+                 (doseq [language ["python" "babashka"]]
+                   (let [env (environment/create-environment router {:runtime-id language
+                                                                     :db (str dir "/council.db")})]
+                     (try (ctx-loop/set-turn-state! env :session-turn-id (random-uuid))
+                          (check-council-refs! env language)
+                          (finally (environment/dispose-environment! env)
+                                   (checkpoint/delete-tree! (checkpoint/snapshot-dir (:session-id env))))))))
+               (finally (checkpoint/delete-tree! (.toFile dir))))))
     (it "does not read the next page when the host window request is absent"
         (let [^java.io.File dir (.toFile (Files/createTempDirectory "vis-bb-window-" (make-array FileAttribute 0)))
               router (svar/make-router [{:id :lmstudio :api-key "test" :base-url "http://127.0.0.1:1234/v1"
