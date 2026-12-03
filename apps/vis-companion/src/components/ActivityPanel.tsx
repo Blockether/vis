@@ -1568,7 +1568,8 @@ export function ActivityPanel({
     setSeenSourceKey(sourceKey);
     setLoaded([]);
   }
-  const copyReceipts = activities.map((activity, index) => {
+  // Keep complete receipts for local copy if the gateway export fails.
+  const fallbackReceipts = activities.map((activity, index) => {
     const cached = loaded[index];
     const history = cached?.receipt.history;
     return cached?.sameRevision && history && history.id === activity.history?.id &&
@@ -1617,7 +1618,7 @@ export function ActivityPanel({
           key={historyKey}
           value={
             hasHistory
-              ? (signal) => activityHistoryCopyText(copyReceipts, source?.exportText, signal)
+              ? (signal) => activityHistoryCopyText(fallbackReceipts, source?.exportText, signal)
               : activityCopyText(activity)
           }
           label="Copy activity"

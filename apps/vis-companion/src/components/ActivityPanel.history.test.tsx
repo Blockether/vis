@@ -57,26 +57,36 @@ it('copies all retained operations while collapsed, then opens the whole history
   expect(screen.getByText('Operation 1')).toBeVisible();
 });
 
-it('copies a loaded receipt without the network after it reaches the tail', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  const load = vi.fn(async (_id: string, after: number) => page(after));
-  const exportText = vi.fn().mockRejectedValue(new Error('Offline'));
-  render(
-    <ActivityHistoryContext.Provider value={{ load, exportText }}>
-      <ActivityPanel activity={page()} />
-    </ActivityHistoryContext.Provider>,
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  expect(await screen.findByText('Operation 160')).toBeVisible();
-  const reads = load.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  await screen.findByRole('button', { name: 'Copied' });
-  expect(writeText.mock.calls[0][0]).toContain('Operation 1');
-  expect(writeText.mock.calls[0][0]).toContain('Operation 160');
-  expect(load).toHaveBeenCalledTimes(reads);
-  expect(exportText).not.toHaveBeenCalled();
-});
+it.each(['available', 'unavailable'])(
+  'copies a loaded history when the gateway export is %s',
+  async (availability) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const load = vi.fn(async (_id: string, after: number) => page(after));
+    const text = 'ACTIVITY\n\nCanonical gateway text';
+    const exportText = vi.fn().mockResolvedValue(text);
+    if (availability === 'unavailable') exportText.mockRejectedValue(new Error('Offline'));
+    render(
+      <ActivityHistoryContext.Provider value={{ load, exportText }}>
+        <ActivityPanel activity={page()} />
+      </ActivityHistoryContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
+    expect(await screen.findByText('Operation 160')).toBeVisible();
+    const reads = load.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(exportText).toHaveBeenCalledExactlyOnceWith(page().history!.id, 1, expect.any(AbortSignal));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    if (availability === 'available') {
+      expect(writeText).toHaveBeenCalledWith(text);
+    } else {
+      expect(writeText.mock.calls[0][0]).toContain('Operation 1');
+      expect(writeText.mock.calls[0][0]).toContain('Operation 160');
+    }
+    expect(load).toHaveBeenCalledTimes(reads);
+  },
+);
 
 it('replaces a cached running headline with the latest gateway headline', async () => {
   const running = groupPage(ids[2]);

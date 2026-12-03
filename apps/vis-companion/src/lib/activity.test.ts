@@ -448,18 +448,20 @@ describe('complete Activity presentation content', () => {
 });
 
 describe('complete retained Activity copy', () => {
-  it('joins cached and inline text with partial exports in form order', async () => {
+  it('joins retained exports and inline text in form order', async () => {
     const complete = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[0]);
     const inline = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[1]);
     delete inline.history;
     const tail = groupedActivityHistoryPage(GROUPED_ACTIVITY_HISTORY_IDS[2], 2);
     const exportText = vi.fn()
+      .mockResolvedValueOnce('ACTIVITY\n\nFirst export')
       .mockResolvedValueOnce('ACTIVITY\n\nLast export');
     const signal = new AbortController().signal;
     expect(await activityHistoryCopyText([complete, inline, tail], exportText, signal)).toBe(
-      activityCopyText(complete) + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
+      'ACTIVITY\n\nFirst export' + activityCopyText(inline).slice('ACTIVITY'.length) + '\n\nLast export',
     );
     expect(exportText.mock.calls).toEqual([
+      [complete.history!.id, complete.history!.revision, signal],
       [tail.history!.id, tail.history!.revision, signal],
     ]);
   });

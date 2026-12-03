@@ -1051,6 +1051,17 @@ function isArchivedRefusal(cause: unknown): boolean {
   );
 }
 
+function composerAttachmentIntake(limits: AttachmentLimits | null, attached: number) {
+  if (!limits) return { accept: '', disabled: true, refusal: ATTACHMENTS_UNAVAILABLE } as const;
+  const accept = limits.mediaTypes.join(',');
+  const maximum = limits.maxFiles;
+  const remaining = maximum - attached;
+  if (remaining <= 0) {
+    return { accept, disabled: true, refusal: `You can attach up to ${maximum} files` } as const;
+  }
+  return { accept, disabled: false, maximum, options: { ...limits, maxFiles: remaining } } as const;
+}
+
 export function SessionScreen({
   client,
   subscriptions,
@@ -4325,29 +4336,23 @@ export function SessionScreen({
   // what is acceptable or a third way of reporting a refusal.
   const advertisedAttachmentLimits = attachmentLimits(capabilities?.features?.attachments);
   const canAttach = advertisedAttachmentLimits !== null;
+  const attachmentIntake = composerAttachmentIntake(advertisedAttachmentLimits, attachments.length);
 
   async function chooseAttachments(
     pick: (limits: AttachmentLimits) => Promise<PickAttachmentResult>,
     dismissedNotice: string,
   ) {
     const generation = intakeGenerationRef.current;
-    const limits = advertisedAttachmentLimits;
-    if (!limits) {
-      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+    if (attachmentIntake.disabled) {
+      setComposerNotice(attachmentIntake.refusal);
       return;
     }
-    const maximum = limits.maxFiles;
-    const remaining = maximum - attachments.length;
-    if (remaining <= 0) {
-      setComposerNotice(`You can attach up to ${maximum} files`);
-      return;
-    }
+    const { maximum, options } = attachmentIntake;
 
     // Take the keyboard down HERE, before the sheet: the composer keeps DOM focus
     // across a native sheet, so on cancel nothing puts the keyboard back, and on
     // delivery iOS raises it again itself. Blur first, refocus once it settles.
     const restoreKeyboard = holdKeyboardAcrossSheet(composerRef.current);
-    const options = { ...limits, maxFiles: remaining };
     await pick(options)
       .then((result) => {
         if (generation !== intakeGenerationRef.current) return;
@@ -4412,21 +4417,13 @@ export function SessionScreen({
 
   async function addBrowserFiles(files: File[]) {
     const generation = intakeGenerationRef.current;
-    const limits = advertisedAttachmentLimits;
-    if (!limits) {
-      setComposerNotice(ATTACHMENTS_UNAVAILABLE);
+    if (attachmentIntake.disabled) {
+      setComposerNotice(attachmentIntake.refusal);
       return;
     }
-    const maximum = limits.maxFiles;
-    const remaining = maximum - attachments.length;
-    if (remaining <= 0) {
-      setComposerNotice(`You can attach up to ${maximum} files`);
-      return;
-    }
-
-    const intake = { ...limits, maxFiles: remaining };
+    const { maximum, options } = attachmentIntake;
     try {
-      const result = await attachmentsFromFiles(files, intake);
+      const result = await attachmentsFromFiles(files, options);
       if (generation !== intakeGenerationRef.current) return;
       stageAttachments(result.attachments, maximum);
       setComposerNotice(rejectionNotice(result.rejected));
@@ -6908,8 +6905,8 @@ export function SessionScreen({
                   sit close together and no two targets overlap. */}
                 <div className="flex items-end gap-1 p-1.5 mouse:gap-2 mouse:p-1">
                   <ComposerAttachmentPicker
-                    accept={advertisedAttachmentLimits?.mediaTypes.join(',') ?? ''}
-                    disabled={!advertisedAttachmentLimits || attachments.length >= advertisedAttachmentLimits.maxFiles}
+                    accept={attachmentIntake.accept}
+                    disabled={attachmentIntake.disabled}
                     commands={attachmentCommands}
                   />
 

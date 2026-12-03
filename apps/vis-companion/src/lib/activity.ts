@@ -686,7 +686,7 @@ export function activityCopyText(activity: ActivityProjection): string {
   return blocks.join('\n\n');
 }
 
-/** Join gateway exports in form order. Only complete inline or offline receipts render here. */
+/** Join gateway exports in form order. Format complete receipts locally if export is unavailable. */
 export async function activityHistoryCopyText(
   activities: readonly ActivityProjection[],
   exportText: ((id: string, revision: number, signal: AbortSignal) => Promise<string>) | undefined,
@@ -697,14 +697,19 @@ export async function activityHistoryCopyText(
     signal.throwIfAborted();
     const history = activity.history;
     const missing = history && (history.after > 0 || history.next_after !== null);
-    if (missing && !exportText) {
+    let text: string | undefined;
+    if (history && exportText) {
+      try {
+        text = await exportText(history.id, history.revision, signal);
+      } catch (cause) {
+        signal.throwIfAborted();
+        if (missing) throw cause;
+      }
+    } else if (missing) {
       throw new Error('Reconnect to copy the complete activity history.');
     }
-    const text = missing && exportText
-      ? await exportText(history.id, history.revision, signal)
-      : activityCopyText(activity);
     // Each export includes its own header. Keep one header for the whole band.
-    sections.push(text.slice('ACTIVITY'.length));
+    sections.push((text ?? activityCopyText(activity)).slice('ACTIVITY'.length));
   };
   // Read one export at a time. Stop on failure without starting later transfers.
   let pending = Promise.resolve();
