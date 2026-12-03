@@ -2278,7 +2278,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       />
       {isGroupRevealing || isSessionRevealing ? (
         <span className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
-          <span aria-hidden="true">|</span>
+          <span aria-hidden="true">·</span>
           <span className="font-bold">
             {isGroupRevealing && isSessionRevealing ? 'ARCHIVED' : 'MIXED VIEWS'}
           </span>

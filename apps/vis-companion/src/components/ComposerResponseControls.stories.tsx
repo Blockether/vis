@@ -52,8 +52,8 @@ export const AllOptions: Story = {
     const buttons = canvas.getAllByRole('button');
     // Desktop settings sit closer to the input; mobile keeps its 44px touch reach.
     const row = buttons[0].parentElement!;
-    const dividers = row.querySelectorAll(':scope > [aria-hidden="true"]');
-    await expect(dividers.length).toBe(buttons.length - 1);
+    // The gap alone separates the chips; no rule stands between them.
+    await expect(row.querySelectorAll(':scope > [aria-hidden="true"]').length).toBe(0);
     await userEvent.click(canvas.getByRole('button', { name: 'Change provider and model' }));
     await expect(args.controls.model.choose).toHaveBeenCalledOnce();
     await userEvent.click(canvas.getByRole('button', { name: /^Verbosity —/ }));

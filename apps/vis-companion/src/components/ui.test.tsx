@@ -35,10 +35,10 @@ describe('ProjectStatusCounts', () => {
       <ProjectStatusCounts live={2} stopped={1} unread={3} isAfterTotal />,
     );
 
-    expect(container.textContent).toBe('|2 LIVE·1 STOPPED·2 NEW');
+    expect(container.textContent).toBe('·2 LIVE·1 STOPPED·2 NEW');
 
     rerender(<ProjectStatusCounts live={0} stopped={2} unread={2} isAfterTotal />);
-    expect(container.textContent).toBe('|2 STOPPED');
+    expect(container.textContent).toBe('·2 STOPPED');
   });
 });
 

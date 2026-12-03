@@ -666,7 +666,7 @@ export function ProjectStatusCounts({
     return (
       <span key={status.label} className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
         {(index > 0 || isAfterTotal) && (
-          <span aria-hidden="true">{index === 0 ? '|' : '·'}</span>
+          <span aria-hidden="true">·</span>
         )}
         {status.label === 'LIVE' && renderLive ? renderLive(label) : label}
       </span>

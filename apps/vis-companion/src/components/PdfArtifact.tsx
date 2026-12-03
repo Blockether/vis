@@ -292,7 +292,7 @@ export const PdfReader = memo(function PdfReader({
             >
               <ChevronIcon className="size-3" />
             </PagerButton>
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-edge-strong" />
+            <span aria-hidden="true" className="w-2" />
             <PagerButton label="Zoom out" onClick={() => zoomBy(1 / 1.35)}>
               <MinusIcon className="size-3" />
             </PagerButton>

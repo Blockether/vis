@@ -42,10 +42,6 @@ export type ComposerResponseControlsModel = {
   speed?: CycleControl;
 };
 
-function Divider() {
-  return <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />;
-}
-
 /**
  * With simplified thinking modes off, the reasoning chip opens the list of levels,
  * and a tap on a row picks that level. A provider can offer six or more exact levels.
@@ -165,7 +161,7 @@ export function ComposerResponseControls({
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
   return (
-    <div data-composer-controls className="flex w-full items-center gap-1 pt-1 mouse:gap-1.5 mouse:pt-0.5">
+    <div data-composer-controls className="flex w-full items-center gap-2 pt-1 mouse:gap-3 mouse:pt-0.5">
       <MetaButton
         isPicker
         density="compact"
@@ -179,7 +175,6 @@ export function ComposerResponseControls({
 
       {controls.reasoning && (
         <>
-          <Divider />
           {'cycle' in controls.reasoning ? (
             <ReasoningCycle control={controls.reasoning} />
           ) : (
@@ -190,7 +185,6 @@ export function ComposerResponseControls({
 
       {controls.verbosity && (
         <>
-          <Divider />
           <MetaButton
             density="compact"
             className="shrink-0"
@@ -210,7 +204,6 @@ export function ComposerResponseControls({
 
       {controls.thinking && (
         <>
-          <Divider />
           <MetaButton
             density="compact"
             className="shrink-0"
@@ -230,7 +223,6 @@ export function ComposerResponseControls({
 
       {controls.speed && (
         <>
-          <Divider />
           <MetaButton
             density="compact"
             className="shrink-0"

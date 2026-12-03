@@ -271,7 +271,6 @@ function BackgroundPopover({ client, subscriptions, sid, views, onOpenView, task
                     action={
                       <span className="flex shrink-0 items-center gap-2 font-mono text-meta text-dialog-hint">
                         <span className="w-[9ch] truncate text-right tabular-nums">{elapsed(task.started_at, endedAt ?? clock)}</span>
-                        <span aria-hidden="true" className="h-2.5 w-px shrink-0 bg-edge-strong mouse:h-2" />
                         <span className="flex w-[10ch] justify-end">
                           {ended
                             ? <span className="pr-px">ended</span>
