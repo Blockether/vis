@@ -712,14 +712,6 @@
                                        (catch java.io.IOException _ nil))))
            :held))))))
 
-(defn scratch-size-warning
-  "Text for the agent when its scratch files exceed 10 GiB. Never deletes files."
-  [dir]
-  (when dir
-    (let [{:keys [bytes]} (tree-stats (io/file dir))]
-      (when (> (long bytes) (* 10 1024 1024 1024))
-        (str "Session scratch uses " bytes " bytes at `" dir "`. The warning limit is 10 GiB.")))))
-
 (defn- sweep-guest-store!
   "Reclaim the frozen Python guest trees nobody serves any more.
 

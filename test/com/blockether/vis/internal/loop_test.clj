@@ -15184,3 +15184,64 @@
       (expect (= 2 (count requests)))
       (expect (not-any? #(str/includes? % "old work old work old work") text))
       (expect (= [true true] (mapv #(str/includes? % "carried-held") text))))))
+
+
+(defdescribe turn-start-prompt-cache-identity-test
+  (it "computes the turn-start cache identity with the refreshed credential, as each request does"
+    (let [seen (atom [])
+          resolve-context transcript/resolved-prompt-cache-context
+          provider-by-id registry/provider-by-id]
+      (restate-fold-context-run
+        1000000
+        (fn [_ _ turn! new-turn!]
+          ;; The router keeps the token from its build ("test"). The registry holds a newer one.
+          (with-redefs [registry/provider-by-id
+                        (fn [id]
+                          (if (= :lmstudio id)
+                            {:provider/get-token-fn (constantly {:token "T-fresh"})}
+                            (provider-by-id id)))
+                        transcript/resolved-prompt-cache-context
+                        (fn [environment & more]
+                          (swap! seen conj (-> environment :router :providers first :api-key))
+                          (apply resolve-context environment more))
+                        transcript/ask-code-with-session!
+                        (fn [_ _ _] (merge {:api-usage {:input-tokens 10 :output-tokens 1} :tokens {}}
+                                           restate-fold-answer))]
+            (turn! (new-turn!) {}))))
+      (expect (seq @seen))
+      (expect (= #{"T-fresh"} (set @seen))))))
+
+
+(defdescribe prompt-cache-checkpoint-miss-log-test
+  (it "names why a later turn has no checkpoint to resume"
+    (let [router (svar/make-router [{:id :openai :api-key "test" :base-url "http://127.0.0.1:1/v1"
+                                    :models [{:name "gpt-4o"}]}])
+          environment (loop-env/create-environment router {:db :memory})
+          db (:db-info environment)
+          state-id (:session/state-id environment)
+          request [{:role "system" :content "stable"} {:role "user" :content "turn one"}]
+          checkpoint {:route [:openai "gpt-4o"]
+                      :entry {:messages request
+                              :weights [1 1]
+                              :input-tokens 100
+                              :at-ms 0
+                              :prompt-cache-context test-prompt-cache-context
+                              :completed-turn {:turn-position 1
+                                               :summaries []
+                                               :stable-message-count 1
+                                               :assistant-message {:role "assistant" :content "done"}}}
+                      :standing-ctx {:block "block" :baseline {}}}
+          misses (fn [turn]
+                   (->> (tel/with-signals (transcript/log-prompt-cache-checkpoint-miss! db state-id turn))
+                        :signals
+                        (filter #(= ::transcript/prompt-cache-resume-miss (:id %)))
+                        (mapv (comp :failed :data))))]
+      (try
+        (expect (= [] (misses 1)))
+        (expect (= [[:absent]] (misses 2)))
+        (persistance/db-set-session-prompt-cache-state! db state-id checkpoint)
+        (expect (nil? (transcript/load-prompt-cache-state db state-id)))
+        (expect (= [[:expired]] (misses 2)))
+        (persistance/db-set-session-prompt-cache-state! db state-id (assoc checkpoint :standing-ctx {}))
+        (expect (= [[:invalid]] (misses 2)))
+        (finally (loop-env/dispose-environment! environment))))))

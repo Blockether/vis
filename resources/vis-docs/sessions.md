@@ -213,8 +213,6 @@ Each session has a scratch directory in the Vis state directory. Bash commands a
 
 Move files that you want to keep into your project. Vis removes scratch files when you delete the session and its managed processes stop. A cleanup check also removes scratch when the session had no turn in the past 7 days and nothing claims it. Open environments, managed Bash processes, and managed REPLs hold claims. Detached processes that Vis does not track do not hold claims.
 
-Vis warns the agent when the directory exceeds 10 GiB. The warning does not remove files.
-
 Before cleanup, remove a temporary Git worktree with `git worktree remove`. This command also removes its record from the Git repository.
 
 ## Control a running session

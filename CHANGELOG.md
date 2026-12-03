@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Prompt: the core prompt tells the agent to work in the project checkout, not in a copy or a temporary worktree. The rule that sent temporary files to `$TMPDIR` is removed.
 - Runtime: the Babashka guest is a small RPC client. The host declares each guest tool, its tag, its help page and its contract in one table and sends them to the guest. The guest keeps the transport, file reads and writes, and `vis/gather`.
 - Runtime: in Babashka, `vis/ls`, `vis/show`, `vis/edit`, `vis/attach` and the log tools give the same text, limits and errors as in Python. The `vis.ui` builders use the same defaults as in Python.
 - SDK: Vis generates all Python and Babashka `vis.ui` builders from one table in the view schema. The Python builders keep their signatures and results. Python and Babashka run the same media and canvas arrow rules from the view schema.
@@ -26,11 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Prompt: the session scratch size warning. It changed the stable system prompt, so the provider cache of the next request could not be used.
 - Activity: `fold_session` no longer adds a Folded steps row. The fold receipt stays in the output of the block.
 - Board app: the `vis-board` package and its Companion prototypes are removed for now. `vis.ui.board` stays in the SDK. To remove an installed Board, delete `~/.vis/extensions/vis-board/current`, then `/reload`.
 
 ### Fixed
 
+- Prompt cache: a new turn continues the earlier provider request after an OAuth token refresh. Before, the turn start computed the cache identity with the token that the router had when Vis built it, so the turn sent the whole conversation without the cache. Vis also logs why a later turn has no request to continue: `absent`, `expired` or `invalid`.
 - Activity: each row of a command is in the Bash group in the TUI, in Companion and in the SDK. Before, a log read or an input in a later block made a row outside the group.
 - Activity: a Bash row gets its mark when `wait(handle, timeout=seconds)` reads the end of the command. Before, the row stayed at `started`. A Bash row that an earlier version stored shows the mark in place of `exit N`. In the TUI, the command of a Bash row has the same ink and the same marks as in Companion.
 - Context: after a fold or a transport fold, at the start of a turn that cannot use the earlier request, and when a parked turn continues, the model gets each changed `session` value again. Before, the model could keep an old value, such as the memory count or the iteration budget of a subagent, because the step that sent the change was removed from the request.

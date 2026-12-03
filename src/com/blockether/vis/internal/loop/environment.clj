@@ -913,7 +913,6 @@
                          :runtime/adapter guest-adapter
                          :runtime/artifact (dissoc runtime-binding :adapter :upgrade-from)
                          :session/scratch scratch
-                         :session/scratch-warning-cache (when scratch (atom {}))
                          :session/scratch-release! (:release! @scratch-lease)
                          :grant-owner grant-owner
                          ;; Owner of the Babashka package workers of this environment. A

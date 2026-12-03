@@ -2548,8 +2548,10 @@
         initial-extra-body
         (request-extra-body extra-body initial-resolved-model)
 
+        ;; Each request hashes its current credentials into this identity. The shared
+        ;; router can hold a token that a refresh replaced, so hydrate it the same way.
         initial-prompt-cache-context
-        (transcript/resolved-prompt-cache-context environment
+        (transcript/resolved-prompt-cache-context (loop-router/hydrate-environment-router environment)
                                                   initial-resolved-model
                                                   routing
                                                   initial-extra-body)
@@ -2686,10 +2688,17 @@
         route-command-at-turn-start
         (session-model/route-command (:session-id environment))
 
+        prompt-cache-state
+        (transcript/load-prompt-cache-state (:db-info environment) (:session/state-id environment))
+
+        _
+        (when-not prompt-cache-state
+          (transcript/log-prompt-cache-checkpoint-miss! (:db-info environment)
+                                                        (:session/state-id environment)
+                                                        turn-position))
+
         resumed-message-base
-        (transcript/resumable-prompt-message-base (transcript/load-prompt-cache-state
-                                                    (:db-info environment)
-                                                    (:session/state-id environment))
+        (transcript/resumable-prompt-message-base prompt-cache-state
                                                   (:provider initial-resolved-model)
                                                   (:name initial-resolved-model)
                                                   initial-prompt-cache-context

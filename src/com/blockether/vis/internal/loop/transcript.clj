@@ -2859,8 +2859,8 @@
     (let [age-ms (- (long (util/now-ms)) (long (:at-ms entry)))]
       (<= 0 age-ms (prompt-cache-window-ms provider)))))
 
-(defn- valid-prompt-cache-state?
-  "Validate the single exact-prefix checkpoint accepted from persistence."
+(defn- prompt-cache-state-shape?
+  "True when a persisted checkpoint has every field of the exact-prefix contract."
   [{:keys [route entry standing-ctx]}]
   (let [[provider model]
         route
@@ -2889,8 +2889,33 @@
          (map? (:assistant-message completed))
          (map? standing-ctx)
          (string? (:block standing-ctx))
-         (map? (:baseline standing-ctx))
-         (prompt-cache-entry-fresh? provider entry))))
+         (map? (:baseline standing-ctx)))))
+
+(defn- valid-prompt-cache-state?
+  "Validate the single exact-prefix checkpoint accepted from persistence."
+  [{:keys [route entry] :as state}]
+  (and (prompt-cache-state-shape? state)
+       (prompt-cache-entry-fresh? (first route) entry)))
+
+(defn log-prompt-cache-checkpoint-miss!
+  "Log why a later turn has no checkpoint to resume: absent, expired or invalid."
+  [db-info session-state-id turn-position]
+  (when (and db-info session-state-id (integer? turn-position) (< 1 (long turn-position)))
+    (let [state (try (persistance/db-get-session-prompt-cache-state db-info session-state-id)
+                     (catch Throwable _ nil))
+          {:keys [route entry]} state
+          reason (cond (nil? state) :absent
+                       (not (prompt-cache-state-shape? state)) :invalid
+                       :else :expired)]
+      (tel/log! {:level :info
+                 :id ::prompt-cache-resume-miss
+                 :data {:failed [reason]
+                        :route (when (vector? route) [(first route) (str (second route))])
+                        :turn turn-position
+                        :age-ms (when (integer? (:at-ms entry)) (- (util/now-ms) (long (:at-ms entry))))
+                        :window-ms (when (and (= :expired reason) (first route))
+                                     (prompt-cache-window-ms (first route)))}
+                 :msg "No checkpoint to resume: the turn starts from the canonical conversation"}))))
 
 (defn load-prompt-cache-state
   "Load one fresh exact-prefix checkpoint; malformed or stale state is a safe miss."

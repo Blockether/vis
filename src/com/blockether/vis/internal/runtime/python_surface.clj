@@ -43,7 +43,7 @@
     "- Print only what you need. Uncertain write -> read back; do not write again.\n"
     "- Paths -> the prebound `Path` values `project_root_path` and each `python_name` in "
     "`session[\"workspace\"][\"filesystem_roots\"]`; join with `/`. A `~` path in `session` is display text. "
-    "Temporary files -> `$TMPDIR`. Secrets stay out of answers, logs and files.\n"
+    "Work in the project checkout, not in a copy or a temporary worktree. Secrets stay out of answers, logs and files.\n"
     "- The user asks, or `hint` shows -> `fold_session`. Facts in a fold gist stay known.\n"))
 
 (defn core-section [interactive?]

@@ -15,7 +15,6 @@
             [com.blockether.vis.internal.config.scoped :as scoped]
             [com.blockether.vis.internal.session.runtime :as runtime]
             [com.blockether.vis.internal.extension.core :as extension]
-            [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
             [com.blockether.vis.internal.perf :as perf]
             [com.blockether.vis.internal.paths :as paths]
             [com.blockether.vis.internal.util :as util]
@@ -709,14 +708,8 @@
         shims
         (sandbox-shims-prompt-block environment active-extensions)
 
-        scratch-warning
-        (when-let [cache (:session/scratch-warning-cache environment)]
-          (locking cache
-            (util/ttl-cached cache (* 5 60 1000) :warning
-                             #(housekeeping/scratch-size-warning (:session/scratch environment)))))
-
         blocks
-        (->> [(:content extensions) shims scratch-warning]
+        (->> [(:content extensions) shims]
              (filter util/non-blank-string?)
              seq)]
 
@@ -725,10 +718,7 @@
        :parts (cond-> (vec (:parts extensions))
                 (util/non-blank-string? shims)
                 (conj {:label (str "Sandbox and " (:display-name (runtime/session-descriptor environment)) " runtime")
-                       :content shims})
-
-                scratch-warning
-                (conj {:label "Session scratch warning" :content scratch-warning}))})))
+                       :content shims}))})))
 
 (defn- stable-prompt-message
   [content]
