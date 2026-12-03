@@ -431,13 +431,15 @@
       (when (and label (every? #(= label (:group-label %)) cells)) label))))
 
 (defn- format-generic-limit-rows
-  "Fit the gateway's compact cells and one reset stamp in the footer."
-  [now-ms rows]
+  "Fit the cells and one reset stamp in the footer. Keep legacy rows in wire order."
+  [now-ms rows is-legacy?]
   (let [grouped
         (take 3 rows)
 
         cells
-        (if (shared-quota-label grouped) grouped (take 2 rows))
+        (cond is-legacy? rows
+              (shared-quota-label grouped) grouped
+              :else (take 2 rows))
 
         group-label
         (shared-quota-label cells)
@@ -469,10 +471,12 @@
   (let [report
         (report-for-current-provider db provider)
 
-        rows
-        (get-in report [:dynamic :footer-cells])]
+        {:keys [footer-cells legacy-footer-cells]}
+        (:dynamic report)]
 
-    (if (seq rows) (format-generic-limit-rows now-ms rows) (limits-status-text db provider))))
+    (cond (seq footer-cells) (format-generic-limit-rows now-ms footer-cells false)
+          (seq legacy-footer-cells) (format-generic-limit-rows now-ms legacy-footer-cells true)
+          :else (limits-status-text db provider))))
 
 ;;; ── Segment list ───────────────────────────────────────────────────────────
 (comment

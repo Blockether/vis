@@ -353,18 +353,17 @@
 
      (when (seq body) (if prefix (str prefix " " body) body)))))
 
-(defn- percent-left
+(defn- raw-percent-left
   [{:keys [is-unlimited remaining limit used] :as row}]
   (when-not is-unlimited
-    (when-let [left (cond (percentage-limit-row? row) (double remaining)
-                          (and (number? limit) (pos? (double limit)) (number? remaining))
-                          (* 100.0 (/ (double remaining) (double limit)))
-                          (and (= :rate (->kw (:kind row)))
-                               (number? limit)
-                               (== 100.0 (double limit))
-                               (number? used))
-                          (- 100.0 (double used)))]
-      (Math/round (max 0.0 (min 100.0 (double left)))))))
+    (cond (percentage-limit-row? row) (double remaining)
+          (and (number? limit) (pos? (double limit)) (number? remaining))
+          (* 100.0 (/ (double remaining) (double limit)))
+          (and (= :rate (->kw (:kind row)))
+               (number? limit)
+               (== 100.0 (double limit))
+               (number? used))
+          (- 100.0 (double used)))))
 
 (defn- quota-note
   [row]
@@ -385,8 +384,12 @@
         (and (seq tail)
              (some #{(str/lower-case head)} (str/split (str/lower-case provider-label) #"\s+")))
 
+        raw-left
+        (raw-percent-left row)
+
         left
-        (percent-left row)
+        (when (some? raw-left)
+          (Math/round (max 0.0 (min 100.0 (double raw-left)))))
 
         used
         (when (and (number? (:used row)) (number? (:limit row)) (pos? (double (:limit row))))
@@ -407,7 +410,9 @@
              :value (if (:is-unlimited row) usage (or left-text used note "not reported"))
              :summary-text (if usage (str label " " usage) label)
              :is-exhausted (or (limit-row-exhausted? row)
-                               (and (nil? (:remaining row)) (= 0 left)))}
+                               (and (nil? (:remaining row))
+                                    (some? raw-left)
+                                    (not (pos? (double raw-left)))))}
       (some? left)
       (assoc :percent-left left))))
 

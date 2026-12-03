@@ -315,11 +315,24 @@ it.each([false, true])(
       fallback_model: null,
       status: { is_authenticated: true, auth_state: 'verified' },
     };
+    // Current gateway shape: provider-limits-presentation-test in gateway/server_test.clj.
     const limits = () => ({
       status: 'ok',
       dynamic: {
         reset_credits: { ...credits, available_count: used ? 2 : 1 },
-        limits: [{ label: 'Weekly', used, limit: 100 }],
+        quota_mark: used ? '0%' : '100%',
+        limits: [{
+          label: 'Weekly', kind: 'rate', used, limit: 100,
+          remaining: used ? 0 : 100,
+          presentation: {
+            rank: 0,
+            label: 'Weekly',
+            value: used ? '0% left' : '100% left',
+            summary_text: used ? 'Weekly 0% left' : 'Weekly 100% left',
+            percent_left: used ? 0 : 100,
+            is_exhausted: used === 100,
+          },
+        }],
       },
     });
     vi.stubGlobal(

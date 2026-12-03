@@ -9,8 +9,7 @@ export function humanMs(ms: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-/** Read the reported number from a compatible gateway without presentation. */
-export function legacyQuotaValue(row: ProviderLimitRow): string | null {
+function rawQuotaValue(row: ProviderLimitRow): string | null {
   if (row.is_unlimited) return 'unlimited';
   if (typeof row.remaining === 'number' && row.kind === 'rate' && row.limit === 100) {
     return `${row.remaining}% left`;
@@ -21,6 +20,13 @@ export function legacyQuotaValue(row: ProviderLimitRow): string | null {
   return null;
 }
 
+/** Read the reported value and short note from a gateway without presentation. */
+export function legacyQuotaValue(row: ProviderLimitRow): string | null {
+  const note = row.note?.trim();
+  return [rawQuotaValue(row), note && note.length <= 24 ? note : null]
+    .filter(Boolean).join(' · ') || null;
+}
+
 /** The gateway's quota mark, or the first reported number from a legacy gateway. */
 export function providerQuotaMark(provider: RouterProvider): string | null {
   const dynamic = provider.limits?.dynamic;
@@ -29,5 +35,5 @@ export function providerQuotaMark(provider: RouterProvider): string | null {
   if (!rows || rows.some((row) => row.presentation)) return null;
   const row = rows.find((row) => !row.is_unlimited &&
     (typeof row.remaining === 'number' || typeof row.used === 'number'));
-  return row ? legacyQuotaValue(row) : null;
+  return row ? rawQuotaValue(row) : null;
 }

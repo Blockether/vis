@@ -543,6 +543,23 @@ describe('providerLimitsLine', () => {
     expect(screen.getByText('45% left')).toBeVisible();
   });
 
+  it('shows short legacy notes, including on rows that also report a number', () => {
+    const legacy = {
+      ...copilot(),
+      limits: { dynamic: { limits: [
+        { label: 'Weekly', remaining: 3, limit: 10, note: ' Ready after reset ' },
+        { label: 'Daily', note: 'No cap' },
+        { label: 'Other', note: 'The provider could not read this quota window.' },
+      ] } },
+    };
+    expect(providerLimitsLine(legacy)).toBe('Weekly 3/10 left · Ready after reset · Daily No cap');
+    render(<ProviderLimitMeters provider={legacy} now={0} />);
+    expect(screen.getByText('3/10 left · Ready after reset')).toBeVisible();
+    expect(screen.getByText('No cap')).toBeVisible();
+    expect(screen.queryByText('The provider could not read this quota window.')).toBeNull();
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument();
+  });
+
   it('prints the first two gateway cells without deriving text from raw counts', () => {
     expect(providerLimitsLine(copilot())).toBe('Premium interactions 80% used · Chat unlimited');
   });
