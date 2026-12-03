@@ -4299,7 +4299,7 @@
           hit
           (first (filter #(str/includes? % "Deploy fix") lines))]
 
-      (expect (str/includes? hit "/ IDLE / Deploy fix | Project: Vis"))
+      (expect (str/includes? hit "/ IDLE / Deploy fix · Project: Vis"))
       (let [lead (fn [line]
                    (count (re-find #"^.*?│ *" line)))]
         (expect (= (lead query) (lead hit))))
