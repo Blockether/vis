@@ -3333,6 +3333,17 @@
                            (mapv #(get % "type") (sse-jobs (.toString out "UTF-8")))))
                 (expect (false? @attached?)))))))))
 
+(defdescribe subscription-ready-metadata-audit
+  (it "gives the metadata audit interval with the session cursor"
+      (let [sid (str (random-uuid))]
+        (with-redefs [state/agent-rows (constantly nil)
+                      state/team-clocks (constantly nil)
+                      state/current-turn-id (constantly nil)]
+          (let [frame ((rv 'ready-event) sid 9 [] {})]
+            (expect (document/valid-json? "gateway" "subscription_ready" frame))
+            (expect (= 9 (get frame "cursor")))
+            (expect (= 300000 (get frame "audit_after_ms"))))))))
+
 ;; ── `subscription.ready` states the daemon's OWN turn, so a reconnect needs no probe ──
 ;; A client that went dark cannot tell "nothing happened" from "I missed the
 ;; terminal event": its cursor is accepted either way and the replay ring is

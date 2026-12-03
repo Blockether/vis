@@ -438,6 +438,9 @@
   [event]
   (apply dissoc event (keys (get-in @source ["$defs" "journal_metadata" "properties"]))))
 
+(def ^:private session-metadata-audit-ms
+  (get-in @source ["$defs" "subscription_ready_payload" "properties" "audit_after_ms" "const"]))
+
 (defn subscription-ready-event
   "Build the canonical first frame for one session subscription."
   [{:keys [session-id cursor current-turn-id is-live server-time-ms latest-iteration goal agent-name
@@ -445,6 +448,7 @@
   (cond-> {"type" (get-in @source ["$defs" "subscription_ready" "properties" "type" "const"])
            "session_id" (str session-id)
            "cursor" cursor
+           "audit_after_ms" session-metadata-audit-ms
            "current_turn_id" (some-> current-turn-id
                                      str)
            "is_live" (boolean is-live)

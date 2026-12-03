@@ -6,8 +6,11 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 
 import { GatewayClient } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { TranscriptTurn } from '../lib/types';
-import { renderSessionScreen, sessionFixture } from './session-screen-harness';
+import gatewaySchema from '../../../../packages/vis-contract/resources/vis-contract/schema/gateway.json';
+import type { SseEvent, TranscriptTurn } from '../lib/types';
+import { renderSessionScreen, sessionFixture, subscriptionHub } from './session-screen-harness';
+
+const auditMs = gatewaySchema.$defs.subscription_ready_payload.properties.audit_after_ms.const;
 
 let hub: SessionSubscriptionHub | undefined;
 
@@ -66,32 +69,83 @@ async function quietTurn() {
   };
 }
 
-// Audit of Companion polls: the session reconcile read the session row every 5 s
-// beside a live stream that already carries every turn and status change.
-describe('session reconcile safety net', () => {
-  async function sessionReadsInAMinute(live: boolean) {
-    const session = vi.fn(async () => sessionFixture({ live: false, current_turn_id: null }));
+// The ready frame grants a five-minute lease; a gap or wake does not wait for it.
+describe('session metadata audit lease', () => {
+  const ready: SseEvent = { type: 'subscription.ready', is_live: false, cursor: 9, audit_after_ms: auditMs };
+
+  function open(live: boolean, read = async () => sessionFixture({ live: false, current_turn_id: null })) {
+    const session = vi.fn(read);
+    const events = subscriptionHub();
+    const resync = vi.fn();
     renderSessionScreen({
-      client: { session },
+      client: { session, noteSessionGoal: () => null },
       subscriptions: {
+        ...events, resync,
         subscribeConnection: (listener: (connected: boolean) => void) => {
           listener(live);
           return () => {};
         },
       },
     });
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    const opened = session.mock.calls.length;
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
-    return session.mock.calls.length - opened;
+    return { session, events, resync };
   }
 
-  it('reads every 30 s while the session stream is live', async () => {
-    expect(await sessionReadsInAMinute(true)).toBe(2);
+  async function advance(ms: number) {
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+  }
+
+  it('uses the ready lease and reads 12 times in a healthy hour', async () => {
+    const { session, events } = open(true);
+    await advance(0);
+    session.mockClear();
+    act(() => events.emit(ready));
+    await advance(auditMs - 1);
+    expect(session).not.toHaveBeenCalled();
+    // Another ready with the same lease cannot keep a missed update hidden forever.
+    act(() => events.emit(ready));
+    await advance(1);
+    expect(session).toHaveBeenCalledOnce();
+    await advance(3_600_000 - auditMs);
+    expect(session).toHaveBeenCalledTimes(12);
   });
 
-  it('reads every 5 s while the session stream is down', async () => {
-    expect(await sessionReadsInAMinute(false)).toBe(12);
+  it('keeps the legacy cadence until a gateway grants a lease', async () => {
+    const { session } = open(true);
+    await advance(0);
+    session.mockClear();
+    await advance(60_000);
+    expect(session).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off failed reads when offline without delaying the first probe', async () => {
+    const sessionUnavailable = async () => { throw new Error('Offline'); };
+    const { session } = open(false, sessionUnavailable);
+    await advance(0);
+    session.mockClear();
+    await advance(5000);
+    expect(session).toHaveBeenCalledOnce();
+    await advance(9999);
+    expect(session).toHaveBeenCalledOnce();
+    await advance(1);
+    expect(session).toHaveBeenCalledTimes(2);
+    await advance(3_600_000 - 15_000);
+    expect(session).toHaveBeenCalledTimes(16);
+  });
+
+  it('repairs disagreement, a replay gap and wake before the lease ends', async () => {
+    const { session, events, resync } = open(true);
+    await advance(0);
+    session.mockClear();
+    act(() => events.emit({ ...ready, is_live: true, current_turn_id: 'changed' }));
+    await advance(0);
+    expect(session).toHaveBeenCalledOnce();
+    act(() => events.emit({ type: 'event.elided', reason: 'replay_unavailable', cursor: 2 }));
+    await advance(0);
+    expect(session).toHaveBeenCalledTimes(2);
+    act(() => window.dispatchEvent(new Event('online')));
+    await advance(250);
+    expect(session).toHaveBeenCalledTimes(3);
+    expect(resync).toHaveBeenCalledWith('wake');
   });
 });
 

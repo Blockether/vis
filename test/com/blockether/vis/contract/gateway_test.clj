@@ -170,6 +170,7 @@
       (expect (= {"type" "subscription.ready"
                   "session_id" "s1"
                   "cursor" 7
+                  "audit_after_ms" 300000
                   "current_turn_id" "t1"
                   "is_live" true
                   "server_time_ms" 9
@@ -232,6 +233,8 @@
                                                       :server-time-ms 9
                                                       :goal nil})]
         (expect (document/valid-json? "gateway" "subscription_ready" event))
+        (expect (document/valid-json? "gateway" "subscription_ready" (dissoc event "audit_after_ms")))
+        (expect (not (document/valid-json? "gateway" "subscription_ready" (assoc event "audit_after_ms" 0))))
         (expect (not (document/valid-json? "gateway" "subscription_ready" (dissoc event "goal"))))
         (expect
           (not (document/valid-json? "gateway" "subscription_ready" (assoc event "cursor" "0"))))))

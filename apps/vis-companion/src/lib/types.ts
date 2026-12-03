@@ -1831,5 +1831,6 @@ export interface SseEvent {
    * follows this control frame. The UI paints this head before backfilling.
    */
   latest_iteration?: number;
+  audit_after_ms?: number;
   [k: string]: unknown;
 }

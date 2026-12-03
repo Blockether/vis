@@ -3,6 +3,11 @@
   "$id": "https://vis.blockether.com/schema/gateway.json",
   "title": "Gateway contract",
   "$ref": "#/$defs/session",
+  "x-vis-session-metadata-audit": {
+    "legacy_live_ms": 30000,
+    "disconnected_ms": 5000,
+    "repair_retry_ms": 500
+  },
   "x-vis-routes": [
     {
       "audience": "sdk",
@@ -20838,6 +20843,11 @@
       "type": "object",
       "description": "The payload of subscription.ready: the fields after type and session_id.",
       "properties": {
+        "audit_after_ms": {
+          "type": "integer",
+          "const": 300000,
+          "description": "Time before the next session metadata audit while this stream is current. The cursor covers replay. A gap, a state disagreement, or app resume requires immediate reconciliation. After an unavailable read, double the disconnected delay up to this value. This field is absent on older gateways; use the legacy live delay then."
+        },
         "cursor": {
           "type": "integer",
           "minimum": 0

@@ -3340,6 +3340,7 @@ class AgentsTeamClock(TypedDict):
 class SubscriptionReady(TypedDict):
     type: Literal["subscription.ready"]
     session_id: str
+    audit_after_ms: NotRequired[int]
     cursor: int
     current_turn_id: str | None
     is_live: bool
@@ -5133,6 +5134,7 @@ class SpeechInvalidatedData(TypedDict):
 class SubscriptionReadyData(TypedDict):
     """The `data` of an event of type `subscription.ready`."""
 
+    audit_after_ms: NotRequired[int]
     current_turn_id: str | None
     is_live: bool
     server_time_ms: int

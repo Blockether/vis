@@ -145,6 +145,7 @@ import {
   onSettingChange,
   queuedTurnFromWire,
   reorderQueuedTurns,
+  SESSION_METADATA_AUDIT,
   type QueueDelta,
   type QueueOrderDelta,
 } from '../lib/gateway';
@@ -1046,6 +1047,57 @@ function composerAttachmentIntake(limits: AttachmentLimits | null, attached: num
     return { accept, disabled: true, refusal: `You can attach up to ${maximum} files` } as const;
   }
   return { accept, disabled: false, maximum, options: { ...limits, maxFiles: remaining } } as const;
+}
+
+/** Schedule metadata reads without letting repeated ready frames extend a lease. */
+function sessionAudit(read: (repair: boolean) => Promise<boolean>) {
+  const cadence = SESSION_METADATA_AUDIT;
+  let auditMs = cadence.legacy_live_ms;
+  let lastReadAt = Date.now();
+  let failures = 0;
+  let requested = 0;
+  let repaired = 0;
+  let attempt: object | null = null;
+  let live = false;
+  let stopped = false;
+  let timer: number;
+  function arm() {
+    window.clearTimeout(timer);
+    const interval = requested > repaired ? cadence.repair_retry_ms : live ? auditMs : cadence.disconnected_ms;
+    const due = lastReadAt + Math.min(cadence.maxRetryMs, interval * 2 ** failures);
+    if (!stopped) timer = window.setTimeout(tick, Math.max(0, due - Date.now()));
+  }
+  async function tick() {
+    if (stopped || attempt || document.visibilityState === 'hidden') return;
+    window.clearTimeout(timer);
+    const current = (attempt = {});
+    const revision = requested;
+    const ok = await read(revision > repaired).catch(() => false);
+    if (attempt !== current) return;
+    if (ok) repaired = revision;
+    failures = ok ? 0 : failures + 1;
+    attempt = null;
+    lastReadAt = Date.now();
+    arm();
+  }
+  arm();
+  return {
+    read: () => void tick(),
+    repair: () => { requested += 1; void tick(); },
+    wake: () => { attempt = null; void tick(); },
+    connection: (connected: boolean) => {
+      if (connected === live) return;
+      live = connected;
+      if (!live) auditMs = cadence.legacy_live_ms;
+      if (!attempt) arm();
+    },
+    lease: (cursor: unknown, interval: number | undefined) => {
+      if (typeof cursor !== 'number' || !interval || !Number.isFinite(interval) || auditMs === interval) return;
+      auditMs = interval;
+      if (live && !attempt) arm();
+    },
+    stop: () => { stopped = true; window.clearTimeout(timer); },
+  };
 }
 
 export function SessionScreen({
@@ -2782,24 +2834,10 @@ export function SessionScreen({
     return () => controller.abort();
   }, [client, sid, loadTranscript, acceptQueueBacklog, adoptRunningTurn]);
 
-  // Reconcile against the gateway's authoritative liveness. A streamed running turn
-  // is only cleared by a terminal SSE event, but that event can be missed — the
-  // turn finished in the TUI/another client before we subscribed, the ring
-  // rewound past the completion, or the socket dropped mid-turn. Left alone the
-  // bubble spins "working" forever while the session is actually idle. Poll the
-  // session every few seconds; when the gateway says it is no longer live but we
-  // still show a running turn, reload the transcript and drop the running-turn bubble.
+  // The replay cursor repairs gaps immediately. The gateway's audit lease also
+  // catches metadata changes that never reached the stream.
   useEffect(() => {
     let cancelled = false;
-    // A request still in flight when the OS suspends the webview never settles
-    // and never rejects. A plain boolean latch would then block every later
-    // tick for the life of the app — the "restart it before I see anything"
-    // bug. Stamp the start instead and treat an older one as lost.
-    const STALE_RECONCILE_MS = 20_000;
-    let inflight: { since: number } | null = null;
-    let repairRevision = 0;
-    let repairedRevision = 0;
-    let repairTimer: number | null = null;
     const reconcileOnce = async (repair: boolean) => {
       // Reconciliation uses the running-turn snapshot taken before later transcript and
       // queue reads, so a newly started turn cannot be cleared by an older verdict.
@@ -2917,47 +2955,9 @@ export function SessionScreen({
       resumePinRef.current = false;
       return true;
     };
-    // A repair stays pending after a failed read or a newer marker during the read.
-    const reconcile = async () => {
-      if (cancelled || document.visibilityState === 'hidden') return;
-      const since = Date.now();
-      if (inflight !== null && since - inflight.since < STALE_RECONCILE_MS) return;
-      const attempt = { since };
-      inflight = attempt;
-      lastReconcileAt = since;
-      const revision = repairRevision;
-      await reconcileOnce(revision > repairedRevision)
-        .then((isRepaired) => {
-          if (isRepaired) repairedRevision = Math.max(repairedRevision, revision);
-        })
-        .finally(() => {
-          if (inflight === attempt) inflight = null;
-          if (!cancelled && repairedRevision < repairRevision && repairTimer === null) {
-            repairTimer = window.setTimeout(() => {
-              repairTimer = null;
-              void reconcile();
-            }, 500);
-          }
-        });
-    };
-    const reconcileGap = () => {
-      repairRevision += 1;
-      void reconcile();
-    };
-    reconcileRefusedStopRef.current = reconcileGap;
-    // A safety net, not the feed: a live session stream carries every turn and status
-    // change, so a tick then only repairs a missed frame and runs every 30 s. With the
-    // stream down it is the only source, and runs every 5 s.
-    const STREAMED_RECONCILE_MS = 30_000;
-    let lastReconcileAt = Date.now();
-    let streamLive = false;
-    const stopLive = subscriptions.subscribeConnection((live) => {
-      streamLive = live;
-    });
-    const timer = window.setInterval(() => {
-      if (streamLive && Date.now() - lastReconcileAt < STREAMED_RECONCILE_MS) return;
-      void reconcile();
-    }, 5000);
+    const audit = sessionAudit(reconcileOnce);
+    reconcileRefusedStopRef.current = audit.repair;
+    const stopLive = subscriptions.subscribeConnection(audit.connection);
     // Every wake signal, DOM *and* native resume (a Capacitor iOS webview can
     // resume without firing a single DOM event). Force the multiplexed SSE
     // stream to reconnect so a silently frozen background socket does not sit
@@ -2984,7 +2984,6 @@ export function SessionScreen({
       syncJump();
     };
     const stopWake = onWake(({ awayMs }) => {
-      inflight = null;
       subscriptions.resync('wake');
       probeTurnOnWakeRef.current?.();
       reconcileWakeGeometry();
@@ -2996,21 +2995,14 @@ export function SessionScreen({
         resumePinRef.current = true;
         pinToEnd();
       }
-      void reconcile();
+      audit.wake();
     });
-    // `subscription.ready` proves whether the painted turn is still live after reconnect.
-    // Reconcile only on disagreement, consume live control frames, and throttle repeated
-    // ready events independently of the polling latch.
-    const READY_RECONCILE_MIN_MS = 5000;
-    let lastReadyReconcileAt = 0;
     const stopReady = subscriptions.subscribeSession(
       sid,
       (event) => {
-        if (event.type === 'event.elided' && event.reason === 'replay_unavailable') {
-          reconcileGap();
-          return;
-        }
+        if (event.type === 'event.elided' && event.reason === 'replay_unavailable') return audit.repair();
         if (event.type !== 'subscription.ready' || typeof event.is_live !== 'boolean') return;
+        audit.lease(event.cursor, event.audit_after_ms);
         const nextSession = client.noteSessionGoal(sid, event.goal);
         if (nextSession) setSession(nextSession);
         const agentName = eventString(event, 'agent_name');
@@ -3038,24 +3030,15 @@ export function SessionScreen({
         } else if (event.is_live === false) {
           latestReplayHeadRef.current = null;
         }
-        const repair = event.is_repair === true;
-        if (!repair && running === painted) return;
-        const now = Date.now();
-        if (!repair && now - lastReadyReconcileAt < READY_RECONCILE_MIN_MS) return;
-        lastReadyReconcileAt = now;
-        // A read issued over the socket that just died cannot answer for the gap,
-        // so its silence must not suppress the one reconcile that can.
-        if (repair) repairRevision += 1;
-        else inflight = null;
-        void reconcile();
+        if (event.is_repair) audit.repair();
+        else if (running !== painted) audit.read();
       },
       { replay: false },
     );
     return () => {
       cancelled = true;
-      if (reconcileRefusedStopRef.current === reconcileGap) reconcileRefusedStopRef.current = null;
-      window.clearInterval(timer);
-      if (repairTimer !== null) window.clearTimeout(repairTimer);
+      if (reconcileRefusedStopRef.current === audit.repair) reconcileRefusedStopRef.current = null;
+      audit.stop();
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);
       stopWake();
       stopReady();

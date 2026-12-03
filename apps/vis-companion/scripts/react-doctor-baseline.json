@@ -212,7 +212,7 @@
   "src/screens/SessionScreen.tsx react-doctor/no-adjust-state-on-prop-change de04e7523fe0bbc87a20ab107ec13ee02ab46603c53e44b517b577a53c551a04": 2,
   "src/screens/SessionScreen.tsx react-doctor/no-adjust-state-on-prop-change ebbe664a1849529efb5f724940b665b7f8cb500e558b6b2af22ea72aef877710": 1,
   "src/screens/SessionScreen.tsx react-doctor/no-giant-component 9ee840743c872f00d7fde428e721b419045fb2a8559b737816e892b49100ba34": 1,
-  "src/screens/SessionScreen.tsx react-doctor/no-high-complexity-react-function c1b7f319b23e15d3062322ea6f44273730a69c57d7ec8c8cb6a79d1f3ccc2f36": 1,
+  "src/screens/SessionScreen.tsx react-doctor/no-high-complexity-react-function 0fb91ff0b2c7746f2d1c85b07fe222a3ecdd0979a8f2145b9aef7a11a6fa6d76": 1,
   "src/screens/SessionScreen.tsx react-doctor/no-pass-live-state-to-parent 257005761f0f9ae6aafee98769a79e4b26c044901d71cc7bcc3b0648ce9ece2c": 1,
   "src/screens/SessionScreen.tsx react-doctor/no-prop-callback-in-effect 257005761f0f9ae6aafee98769a79e4b26c044901d71cc7bcc3b0648ce9ece2c": 1,
   "src/screens/SessionScreen.tsx react-doctor/prefer-use-effect-event 989ed601ac09b606be0ab2ae3bc25353799c040ddd303e2844795d18bd5175f8": 1,

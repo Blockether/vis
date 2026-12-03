@@ -1228,7 +1228,9 @@
 (defdescribe blocking-stream-recovers-cursor-rewinds
   (it "reconnects after the new cursor and reports the gap"
       (doseq [reset [{"type" "event.elided" "reason" "replay_unavailable" "cursor" 5}
-                     {"type" "subscription.ready" "current_turn_id" "t" "cursor" 5}]]
+                     {"type" "subscription.ready" "current_turn_id" "t" "cursor" 5
+                      "audit_after_ms" (get-in (document/schema-document "gateway")
+                                              ["$defs" "subscription_ready_payload" "properties" "audit_after_ms" "const"])}]]
         (let [cursors (atom [])
               seen (atom [])
               end {"type" "turn.completed" "turn_id" "t" "seq" 7}]
