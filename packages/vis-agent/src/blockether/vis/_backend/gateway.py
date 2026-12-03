@@ -154,7 +154,7 @@ async def _aupload_chunks(source: BinaryIO, length: int) -> AsyncIterator[bytes]
         yield chunk
 
 
-def protocol(caps: Any) -> None:
+def protocol(caps: Any) -> frozenset[str]:
     """Check that both peers support one protocol version."""
     peer = caps.get("protocol") if isinstance(caps, dict) else None
     if not isinstance(peer, dict):
@@ -167,6 +167,9 @@ def protocol(caps: Any) -> None:
         or minimum > _PROTOCOL
     ):
         raise errors.ProtocolError("incompatible gateway protocol")
+    return frozenset(
+        name for name in ("session_create_client_extensions",) if caps.get(name) is True
+    )
 
 
 def check_status(status: int, content: bytes, token: str | None = None) -> None:
@@ -349,6 +352,7 @@ class GatewayBackend(RouteBackend):
     def _note_lease(self, sent: str | None, response: httpx.Response) -> None:
         if sent and sent == self._lease:
             if response.headers.get(_LEASE_POLICY["unknown_header"]) == sent:
+                self._protocol_features = None
                 self._lease_lost = sent
                 self._wake.set()
             elif response.is_success:
@@ -687,19 +691,25 @@ class GatewayBackend(RouteBackend):
     def _lease_body(self) -> dict[str, str]:
         return {"kind": "python-sdk", "name": self.name}
 
-    def _set_lease(self, response: Response) -> None:
+    def _set_lease(
+        self, response: Response, features: frozenset[str] | None = None
+    ) -> None:
+        self._protocol_features = features
         self._lease = _field(response.json(), "client_id", str)
         self._lease_seen = time.monotonic()
         self._lease_lost = None
 
     def _connect_origin(self) -> None:
-        protocol(self._exchange("GET", "/v1/capabilities").json())
-        self._set_lease(self._exchange("POST", "/v1/clients", body=self._lease_body()))
+        features = protocol(self._exchange("GET", "/v1/capabilities").json())
+        self._set_lease(
+            self._exchange("POST", "/v1/clients", body=self._lease_body()), features
+        )
 
     async def _aconnect_origin(self) -> None:
-        protocol((await self._aexchange("GET", "/v1/capabilities")).json())
+        features = protocol((await self._aexchange("GET", "/v1/capabilities")).json())
         self._set_lease(
-            await self._aexchange("POST", "/v1/clients", body=self._lease_body())
+            await self._aexchange("POST", "/v1/clients", body=self._lease_body()),
+            features,
         )
 
     def connect(self) -> Self:
@@ -875,7 +885,7 @@ class GatewayBackend(RouteBackend):
             await self.aclose()
 
     def _release(self) -> None:
-        self._lease = self._token = None
+        self._lease = self._token = self._protocol_features = None
         for extensions in self._client_extensions.values():
             extensions.clear()
         self._client_extensions.clear()

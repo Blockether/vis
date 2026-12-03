@@ -990,6 +990,7 @@ class RouteBackend:
     _sdk_routes: Routes | AsyncRoutes
     _views: dict[str, tuple[_ViewStop, threading.Thread | asyncio.Task[None]]]
     _dispatch = RouteDispatch()
+    _protocol_features: frozenset[str] | None = None
 
     def _view_route(
         self, op: str, route: RouteRequest, args: Args, binding: Binding

@@ -171,6 +171,7 @@ def test_constructor_extensions_pump_on_calling_thread_and_use_lease(gateway, pu
         assert seen == [("Ada", owner)]
         assert state["results"][sid] == [{"status": "success", "result": "ADA"}]
         callback_calls = [call for call in calls if "client-" in call[1]]
+        assert sum(path == "/v1/capabilities" for _, path, *_ in calls) == 1
         assert any(
             "session%201/client-calls/call%20%2Fone/result" in call[1]
             for call in callback_calls

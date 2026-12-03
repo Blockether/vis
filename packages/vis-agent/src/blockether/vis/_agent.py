@@ -365,8 +365,8 @@ class _Agent(Generic[_Client, _Session]):
         self._extensions.clear()
 
     @staticmethod
-    def _require_client_extensions(capabilities: Mapping[str, object]) -> None:
-        if capabilities.get("session_create_client_extensions") is not True:
+    def _require_client_extensions(enabled: bool) -> None:
+        if not enabled:
             raise errors.NotSupported(
                 "this gateway does not support client extensions on session creation"
             )
@@ -402,8 +402,12 @@ class Agent(_Agent[Client, Session]):
         if self._session is None:
             try:
                 if self._extensions.manifest:
+                    features = self.client.connect()._backend._protocol_features
+                    flag = "session_create_client_extensions"
                     self._require_client_extensions(
-                        self.client.routes.get_capabilities()
+                        self.client.routes.get_capabilities().get(flag) is True
+                        if features is None
+                        else flag in features
                     )
                 raw = self.client.routes.post_sessions(
                     body=self._options,
@@ -539,7 +543,13 @@ class AsyncAgent(_Agent[AsyncClient, aio.Session]):
                         self.client.routes
                     )  # Async methods are generated from Routes.
                     if self._extensions.manifest:
-                        self._require_client_extensions(await routes.get_capabilities())
+                        features = (await self.client.connect())._backend._protocol_features
+                        flag = "session_create_client_extensions"
+                        self._require_client_extensions(
+                            (await routes.get_capabilities()).get(flag) is True
+                            if features is None
+                            else flag in features
+                        )
                     raw = await routes.post_sessions(
                         body=self._options,
                         timeout=self.client._backend.session_timeout(None),
