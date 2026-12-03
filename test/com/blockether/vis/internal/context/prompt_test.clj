@@ -543,6 +543,14 @@
              (it "keeps the core prompt under its fixed size budget"
                  (let [text (python-surface/core-section true)]
                    (expect (< (count text) 1800))))
+             (it "calls no removed sandbox tool in its examples"
+                 ;; f82c39273 removed `run` but the gather example kept `gather(run(x), run(y))`,
+                 ;; so a model that copied it got NameError: name 'run' is not defined.
+                 (let [text (python-surface/core-section true)]
+                   (doseq [removed ["run(" "shell(" "cat(" "patch("]]
+                     (expect (not (re-find (re-pattern (str "(?<![\\w.])" (java.util.regex.Pattern/quote removed)))
+                                           text))
+                             removed))))
              (it "pushes every REGISTERED shim's names, and its prose nowhere"
                  ;; The registry itself, not a fixture: the model gets exactly these names. The
                  ;; prose that used to ride along — one hand-written bullet per shim — now lives

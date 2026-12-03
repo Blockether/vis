@@ -34,7 +34,7 @@
     "- Each block costs a model round trip -> do the independent reads, edits and checks of a step in one "
     "block.\n"
     "- Two or more independent commands or tool calls -> run them at the same time: "
-    "`a, b = gather(run(x), run(y))`.\n"
+    "`a, b = gather(show(p), grep(spec))`.\n"
     "- Read -> `show(path)` or `show(path, 40, 80)`, 1-based and inclusive. Change -> `edit(path, old, new)` or `edit(path, [(old, new), ...])`; it "
     "writes only when each `old` occurs once. New file -> `Path.write_text`.\n"
     "- Find -> `grep({\"query\": [...], \"paths\": [...]})` or `ls(path)`. Next page -> "
