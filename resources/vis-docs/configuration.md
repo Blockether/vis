@@ -59,7 +59,7 @@ file sets `runtime`, Vis uses `python`.
 
 Use `--runtime` before a command to override the setting for that start:
 
-```sh
+```bash
 vis-agent --runtime babashka tui
 vis-agent --runtime python -p "Run the tests"
 ```
