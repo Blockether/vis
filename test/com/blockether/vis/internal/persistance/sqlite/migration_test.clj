@@ -7,7 +7,9 @@
             [com.blockether.vis.internal.persistance.sqlite.core :as db]
             [babashka.fs :as fs]
             [clojure.string :as str]
+            [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
             [com.blockether.vis.internal.persistance.sqlite.migration :as migration]
+            [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy-codec]
             [lazytest.core :refer [defdescribe expect it]]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
@@ -522,33 +524,74 @@
                        (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"])))))
         (finally (fs/delete-tree dir))))))
 
-(defdescribe blob-json-migration-test
-  (it "backs up the original store, rolls back a failed conversion and can retry"
-      (let [dir (fs/create-temp-dir {:prefix "vis-blob-json-"})
-            ds (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
-            migrate! #(migration/migrate! ds ["db/sqlite/migration"])
-            ids (fn [db] (jdbc/execute! db ["SELECT digest FROM request_roots ORDER BY digest"]))
-            value (with-meta {:roots ["project"]} {:source :test})
-            legacy (nippy/freeze value)
-            sql (str "SELECT roots FROM request_roots WHERE digest = 'ok'")
-            blob (fn [db] (:request_roots/roots (jdbc/execute-one! db [sql])))]
-        (try (migrate!)
-             (jdbc/execute! ds ["UPDATE vis_schema SET generation = 25 WHERE id = 1"])
-             (jdbc/execute! ds ["INSERT INTO request_roots (digest, roots) VALUES ('ok', ?), ('bad', ?)"
-                                legacy (byte-array [0])])
-             (let [error (try (migrate!) nil (catch clojure.lang.ExceptionInfo e (ex-data e)))
-                   backup (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (:backup error))))]
-               (expect (= :persistance/blob-json-migration (:type error)))
-               (expect (= ["request_roots" "roots" 2]
-                          ((juxt :table :column :rowid) error)))
-               (expect (fs/exists? (:backup error)))
-               (expect (= (ids ds) (ids backup)))
-               (expect (= 25 (:vis_schema/generation (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"]))))
-               (expect (= (seq legacy) (seq (blob backup)) (seq (blob ds)))))
-             (jdbc/execute! ds ["DELETE FROM request_roots WHERE digest = 'bad'"])
-             (migrate!)
-             (let [restored (storage-codec/decode (blob ds))]
-               (expect (= value restored))
-               (expect (= (meta value) (meta restored))))
-             (expect (= 26 (:vis_schema/generation (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"]))))
-             (finally (fs/delete-tree dir))))))
+(defdescribe
+  blob-json-migration-test
+  (it
+    "backs up the original store and resumes after the last committed range"
+    (let [dir
+          (fs/create-temp-dir {:prefix "vis-blob-json-"})
+
+          ds
+          (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (io/file (str dir) "vis.db"))))
+
+          migrate!
+          #(migration/migrate! ds ["db/sqlite/migration"])
+
+          ids
+          (fn [db]
+            (jdbc/execute! db ["SELECT digest FROM request_roots ORDER BY digest"]))
+
+          value
+          (with-meta {:roots ["project"]} {:source :test})
+
+          legacy
+          (nippy/freeze value)
+
+          sql
+          "SELECT roots FROM request_roots WHERE digest = 'ok'"
+
+          blob
+          (fn [db]
+            (:request_roots/roots (jdbc/execute-one! db [sql])))]
+
+      (try (migrate!)
+           (jdbc/execute! ds ["UPDATE vis_schema SET generation = 25 WHERE id = 1"])
+           (jdbc/execute! ds
+                          ["INSERT INTO request_roots (digest, roots) VALUES ('ok', ?), ('bad', ?)"
+                           legacy (byte-array [0])])
+           (let [error
+                 (binding [legacy-codec/*batch-size* 1]
+                   (try (migrate!) nil (catch clojure.lang.ExceptionInfo e (ex-data e))))
+
+                 backup
+                 (doto (SQLiteDataSource.) (.setUrl (str "jdbc:sqlite:" (:backup error))))]
+
+             (expect (= :persistance/blob-json-migration (:type error)))
+             (expect (= ["request_roots" "roots" 2] ((juxt :table :column :rowid) error)))
+             (expect (fs/exists? (:backup error)))
+             (expect (= (ids ds) (ids backup)))
+             (expect (= 25
+                        (:vis_schema/generation
+                          (jdbc/execute-one! backup ["SELECT generation FROM vis_schema"]))))
+             (expect (= 27
+                        (:vis_schema/generation
+                          (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"]))))
+             (expect (= (seq legacy) (seq (blob backup))))
+             (expect (storage-codec/framed? (blob ds)))
+             (with-open [conn (.getConnection ds)]
+               (expect (= [1 2] ((juxt :rows-done :rows-total) (legacy-codec/checkpoint conn))))))
+           (jdbc/execute! ds ["UPDATE request_roots SET roots = ? WHERE digest = 'bad'" legacy])
+           (let [progress (atom [])]
+             (binding [migration-progress/*report!* #(swap! progress conj %)]
+               (migrate!))
+             (expect (= {:rows_done 1 :rows_total 2} (first @progress)))
+             (expect (= {:rows_done 2 :rows_total 2} (last @progress))))
+           (with-open [conn (.getConnection ds)]
+             (expect (nil? (legacy-codec/checkpoint conn))))
+           (let [restored (storage-codec/decode (blob ds))]
+             (expect (= value restored))
+             (expect (= (meta value) (meta restored))))
+           (expect (= 27
+                      (:vis_schema/generation
+                        (jdbc/execute-one! ds ["SELECT generation FROM vis_schema"]))))
+           (finally (fs/delete-tree dir))))))

@@ -142,7 +142,15 @@
     (System/setProperty "vis.db.path" db))
   (let [{:strs [status pid host port db clients running_turns require_token] :as m}
         (gateway-client/status)]
-    (if (= "running" status)
+    (cond
+      (= "migrating" status)
+      (let [{:strs [rows_done rows_total]} (get m "migration")]
+        (commandline/stdout! (str "gateway migrating pid=" pid " db=" db
+                                  (if (some? rows_total)
+                                    (str " rows=" rows_done "/" rows_total)
+                                    " (preparing store update)"))))
+
+      (= "running" status)
       (let [peer (get m "protocol")]
         (commandline/stdout!
           (str "gateway running pid="
@@ -172,6 +180,7 @@
           (when-not (gateway-client/remote-gateway)
             (when-let [note (stale-daemon-note m ours)]
               (commandline/stdout! note)))))
+      :else
       (commandline/stdout! (str "gateway stopped"
                                 (when-let [db (get m "db")]
                                   (str " db=" db)))))))

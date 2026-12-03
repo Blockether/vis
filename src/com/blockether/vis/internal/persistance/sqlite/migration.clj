@@ -39,6 +39,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [com.blockether.vis.internal.persistance.sqlite.aggregate-json :as aggregate-json]
+            [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
             [com.blockether.vis.internal.persistance.sqlite.legacy-codec :as legacy])
   (:import [javax.sql DataSource]
            [java.io File]
@@ -445,11 +446,11 @@
 (def ^:private schema-generation
   "The generation of the store shape that this Vis leaves: one step for each entry in
    `retired-columns`, `janitor-retired-columns`, `retired-values`, `retired-rows`,
-   `retired-copies` and `retired-blob-columns`, plus one for each JSON format. Those lists
+   `retired-copies` and `retired-blob-columns`, plus the JSON format and migration steps. Those lists
    only grow, never remove an entry, so a newer Vis always has a higher generation. An
    older Vis cannot run against a store that a newer Vis removed columns or values from
    (#455)."
-  (+ 2
+  (+ 3
      (count retired-columns)
      (count janitor-retired-columns)
      (count retired-values)
@@ -1033,32 +1034,60 @@
       (when shared?
         (throw (ex-info "Close other Vis processes that use this store before upgrading."
                         {:type :persistance/shared-json-migration :vis/user-error true})))
+      (migration-progress/*report!* {:rows_done 0 :rows_total nil})
       (legacy/backup! conn))))
+
+(defn- begin-store-migration!
+  [^java.sql.Connection conn backup]
+  (execute-ddl! conn "BEGIN IMMEDIATE")
+  (try
+    (let [generation (stored-generation conn)]
+      (when (< generation (long aggregate-json-generation))
+        (try (rewrite-aggregate-json! conn)
+             (catch Exception e
+               (throw (ex-info "Cannot convert the old extension aggregates to JSON"
+                               (merge (ex-data e) {:type :persistance/aggregate-json-migration})
+                               e)))))
+      (when (< generation (long blob-json-generation))
+        (legacy/begin-rewrite! conn backup (< generation (long (dec aggregate-json-generation))))))
+    (record-generation! conn)
+    (execute-ddl! conn "COMMIT")
+    (catch Throwable e
+      (try (execute-ddl! conn "ROLLBACK") (catch Throwable rollback (.addSuppressed e rollback)))
+      (throw e))))
 
 (defn- finish-store-migration!
   [^DataSource ds backup]
   (with-open [conn (.getConnection ds)]
-    (when (< (stored-generation conn) (long schema-generation))
-      (execute-ddl! conn "BEGIN IMMEDIATE")
-      (try (let [generation (stored-generation conn)]
-             (when (< generation (long aggregate-json-generation))
-               (try (rewrite-aggregate-json! conn)
-                    (catch Exception e
-                      (throw (ex-info "Cannot convert the old extension aggregates to JSON"
-                                      (merge (ex-data e) {:type :persistance/aggregate-json-migration})
-                                      e)))))
-             (when (< generation (long blob-json-generation))
-               (legacy/rewrite! conn (< generation (long (dec aggregate-json-generation))))))
-           (record-generation! conn)
-           (execute-ddl! conn "COMMIT")
-           (catch Throwable e
-             (try (execute-ddl! conn "ROLLBACK")
-                  (catch Throwable rollback (.addSuppressed e rollback)))
-             (throw (ex-info (str "Cannot migrate stored values to JSON. No value conversion was saved. "
-                                  (ex-message e))
-                             (merge {:type :persistance/blob-json-migration :vis/user-error true :backup backup}
-                                    (select-keys (ex-data e) [:type :table :column :rowid :value-type]))
-                             e)))))))
+    (try (when (< (stored-generation conn) (long schema-generation))
+           (begin-store-migration! conn backup))
+         (when-let [cursor (legacy/checkpoint conn)]
+           (legacy/rewrite! conn cursor))
+         (catch Exception e
+           (throw (ex-info (str "Cannot migrate stored values to JSON. Committed batches are kept. "
+                                (ex-message e))
+                           (merge {:type :persistance/blob-json-migration
+                                   :vis/user-error true
+                                   :backup (or (:backup (legacy/checkpoint conn)) backup)}
+                                  (select-keys (ex-data e)
+                                               [:type :table :column :rowid :value-type]))
+                           e))))))
+
+(defn- ensure-transcript-fts-update-trigger!
+  "Do not index an unchanged reply when an update only writes other columns."
+  [^DataSource ds locations]
+  (when-let [{:keys [name sql]} (some #(when (= "trg_transcript_reply_fts_au" (:name %)) %)
+                                      (canonical-objects (migration-sql-texts locations)))]
+    (with-open [conn (.getConnection ds)]
+      (when-not (derived-schema-match? conn [{:kind "trigger" :name name :sql sql}] false)
+        (execute-ddl! conn "BEGIN IMMEDIATE")
+        (try (execute-ddl! conn (str "DROP TRIGGER IF EXISTS " name))
+             (execute-ddl! conn sql)
+             (execute-ddl! conn "COMMIT")
+             (catch Throwable e
+               (try (execute-ddl! conn "ROLLBACK")
+                    (catch Throwable rollback (.addSuppressed e rollback)))
+               (throw e)))))))
 
 (defn- column-names
   "The column names of `table` in their stored order, generated and hidden columns too."
@@ -1455,6 +1484,7 @@
          (copy-retired-values! ds)
          (drop-retired-columns! ds locs))
        ;; Only a new store can start with `shared?` and no generation record.
+       (ensure-transcript-fts-update-trigger! ds locs)
        (finish-store-migration! ds backup)
        (install-transcript-request-index! ds locs)
        (install-derived-tables! ds locs)

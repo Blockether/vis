@@ -9,6 +9,29 @@
             [taoensso.telemere :as tel]
             [lazytest.core :refer [defdescribe expect it]]))
 
+(defdescribe
+  wait-for-store-update
+  (it
+    "reports how many rows the gateway updated and continues when it is ready"
+    (let [health
+          {:status "migrating" :migration {:rows_done 3 :rows_total 12}}
+
+          raw
+          (atom [health {:status "ok"}])
+
+          reports
+          (atom [])]
+
+      (expect (document/valid-json? "gateway" "store_migration" (wire/->wire (:migration health))))
+      (with-redefs-fn {#'client/target* (atom {:base-url "http://127.0.0.1:7890"})
+                       #'client/gw-send!
+                       (fn [_ method path _]
+                         (expect (= ["GET" "/healthz"] [method path]))
+                         {:status 200 :body (wire/json-str (first (first (swap-vals! raw rest))))})}
+        #(client/await-store! (fn [line]
+                                (swap! reports conj line))))
+      (expect (= ["Updating the gateway store: 3/12 rows."] @reports)))))
+
 (defdescribe session-runtime-catalog-test
   (it "reads the gateway catalog and keeps only runtimes that can start"
       (let [python (get-in (wire/parse-json (slurp (io/resource "vis-contract/fixtures/gateway-answers.json")))

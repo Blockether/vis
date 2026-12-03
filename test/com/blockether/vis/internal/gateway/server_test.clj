@@ -221,6 +221,39 @@
                        (health-handler {:headers {}})
                        (expect (= 1 @repairs)))))))
 
+(defdescribe gateway-store-is-not-ready-during-upgrade
+             (it "reports committed rows and refuses a store read"
+                 (let [progress
+                       {:rows_done 12 :rows_total 43}
+
+                       state
+                       (atom {:migration progress :port 7890 :host "127.0.0.1" :db :memory})
+
+                       route
+                       (fn [handler uri]
+                         (handler {:request-method :get :uri uri
+                                    :headers {"x-vis-protocol" (str gateway-contract/protocol-version)}}))]
+
+                   (with-redefs [instance/server-state state]
+                     (let [handler ((rv 'app) nil [])
+                           health (route handler "/healthz")
+                           ready (route handler "/readyz")
+                           status (route handler "/v1/admin/status")
+                           read (route handler "/v1/sessions")
+                           json #(wire/parse-json (:body %))
+                           expected (wire/->wire progress)]
+
+                       (expect (= 200 (:status health) (:status status)))
+                       (expect (= 503 (:status ready) (:status read)))
+                       (expect (document/valid-json? "gateway" "health" (json health)))
+                       (doseq [answer [health ready status]]
+                         (expect (= "migrating" (get (json answer) "status")))
+                         (expect (= expected (get (json answer) "migration"))))
+                       (expect (= "store-migrating" (get-in (json read) ["error" "type"])))
+                       (expect (= expected (get-in (json read) ["error" "migration"])))
+                       (swap! state dissoc :migration)
+                       (expect (= "ok" (get (json (route handler "/healthz")) "status"))))))))
+
 (defdescribe openapi-json-is-public-and-revalidates
              (it "openapi json is public and revalidates"
                  (let [handler

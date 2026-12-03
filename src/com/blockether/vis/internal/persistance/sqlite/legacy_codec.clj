@@ -1,6 +1,8 @@
 (ns com.blockether.vis.internal.persistance.sqlite.legacy-codec
   "The only reader of the retired binary format: store upgrade and version 1 snapshot import."
-  (:require [clojure.walk :as walk]
+  (:require [clojure.string :as str]
+            [clojure.walk :as walk]
+            [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
             [com.blockether.vis.internal.storage-codec :as codec]
             [taoensso.nippy :as nippy])
   (:import (java.io File)
@@ -8,7 +10,8 @@
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute PosixFilePermissions)
            (java.sql Connection ResultSet)
-           (java.time Instant)))
+           (java.time Instant)
+           (java.util.concurrent Callable ExecutionException ExecutorService Executors)))
 
 (set! *warn-on-reflection* true)
 
@@ -156,82 +159,182 @@
     (.next rs)
     (.getLong rs 1)))
 
-(defn- read-batch
-  [^ResultSet rs]
-  (loop [rows []]
-    (if (.next rs) (recur (conj rows [(.getLong rs 1) (.getBytes rs 2)])) rows)))
+(def ^:dynamic *batch-size* "Max rows converted in one transaction." 128)
 
-(defn- rewrite-column!
-  [^Connection conn table column rename?]
-  (let [where
-        (if (= "extension_aggregate" table)
-          (str " WHERE typeof(" column ") = 'blob'")
-          (str " WHERE " column " IS NOT NULL"))
+(def ^:dynamic *workers*
+  "Codec workers. Only the migration thread can use the database connection."
+  (min 8 (.availableProcessors (Runtime/getRuntime))))
 
-        count-sql
-        (str "SELECT count(*) FROM " table where)
+(defn- tables
+  []
+  ;; The order is part of the checkpoint format. Checkpoints must be completed
+  ;; with this plan even if a future store migration adds more columns.
+  (sort-by key blob-columns))
 
-        before
-        (count-rows conn count-sql)
+(defn- eligible
+  [table columns]
+  (if (= "extension_aggregate" table)
+    "typeof(content) = 'blob'"
+    (str/join " OR " (map #(str % " IS NOT NULL") columns))))
 
-        select-sql
-        (str "SELECT rowid, " column " FROM " table where)
+(defn- execute!
+  [^Connection conn ^String sql]
+  (with-open [st (.createStatement conn)]
+    (.executeUpdate st sql)))
 
-        converted
-        (with-open [first-rows
-                    (.prepareStatement conn (str select-sql " ORDER BY rowid LIMIT 32"))
+(defn checkpoint
+  "Read the pending rewrite, or nil if all values use JSON."
+  [^Connection conn]
+  (when (pos? (count-rows conn
+                          "SELECT count(*) FROM sqlite_schema WHERE name = 'vis_json_rewrite'"))
+    (with-open [st
+                (.createStatement conn)
 
-                    next-rows
-                    (.prepareStatement conn
-                                       (str select-sql " AND rowid > ? ORDER BY rowid LIMIT 32"))
+                rs
+                (.executeQuery st
+                               (str "SELECT backup, rename, rows_done, rows_total, "
+                                    "table_index, after_rowid FROM vis_json_rewrite"))]
 
-                    update-row
-                    (.prepareStatement conn
-                                       (str "UPDATE " table " SET " column " = ? WHERE rowid = ?"))]
+      (when (.next rs)
+        {:backup (.getString rs 1)
+         :rename? (.getBoolean rs 2)
+         :rows-done (.getLong rs 3)
+         :rows-total (.getLong rs 4)
+         :table-index (.getLong rs 5)
+         :after (some-> (.getObject rs 6)
+                        long)}))))
 
-          (loop [rows
-                 (with-open [rs (.executeQuery first-rows)]
-                   (read-batch rs))
+(defn begin-rewrite!
+  "Create the checkpoint in the same transaction that forbids older binaries."
+  [^Connection conn backup rename?]
+  (let [total (reduce +
+                      (for [[table columns] (tables)]
+                        (count-rows conn
+                                    (str "SELECT count(*) FROM " table
+                                         " WHERE " (eligible table columns)))))]
+    (execute! conn
+              (str "CREATE TABLE IF NOT EXISTS vis_json_rewrite ("
+                   "id INTEGER PRIMARY KEY CHECK(id = 1), backup TEXT, rename INTEGER NOT NULL, "
+                   "rows_done INTEGER NOT NULL, rows_total INTEGER NOT NULL, "
+                   "table_index INTEGER NOT NULL, after_rowid INTEGER)"))
+    (with-open [st (.prepareStatement
+                     conn
+                     "INSERT INTO vis_json_rewrite VALUES (1, ?, ?, 0, ?, 0, NULL)")]
+      (.setString st 1 backup)
+      (.setBoolean st 2 (boolean rename?))
+      (.setLong st 3 (long total))
+      (.executeUpdate st))))
 
-                 converted
-                 0]
+(defn- load-batch
+  [^Connection conn table columns after]
+  (with-open [st (.prepareStatement conn
+                                    (str "SELECT rowid, "
+                                         (str/join ", " columns)
+                                         " FROM "
+                                         table
+                                         " WHERE ("
+                                         (eligible table columns)
+                                         ")"
+                                         (when (some? after) " AND rowid > ?")
+                                         " ORDER BY rowid LIMIT ?"))]
+    (when (some? after) (.setLong st 1 (long after)))
+    (.setLong st (if (some? after) 2 1) (long *batch-size*))
+    (with-open [^ResultSet rs (.executeQuery st)]
+      (loop [rows []]
+        (if (.next rs)
+          (recur (conj rows
+                       [(.getLong rs 1)
+                        (mapv #(.getBytes rs (int %)) (range 2 (+ 2 (count columns))))]))
+          rows)))))
 
-            (if (seq rows)
-              (do (doseq [[rowid data] rows]
-                    (.setBytes update-row 1 (convert table column rowid data rename?))
-                    (.setLong update-row 2 (long rowid))
-                    (when-not (= 1 (.executeUpdate update-row))
-                      (throw (ex-info "Cannot update the stored value"
-                                      {:table table :column column :rowid rowid}))))
-                  (.setLong next-rows 1 (long (first (peek rows))))
-                  (recur (with-open [rs (.executeQuery next-rows)]
-                           (read-batch rs))
-                         (+ converted (count rows))))
-              converted)))]
+(defn- convert-batch
+  [^ExecutorService workers table columns rename? rows]
+  (let [encode (fn [[rowid values]]
+                 [rowid
+                  (mapv (fn [col val]
+                          (when val (convert table col rowid val rename?)))
+                        columns
+                        values)])]
+    (if workers
+      (let [jobs (mapv (fn [row]
+                         (reify
+                           Callable
+                             (call [_] (encode row))))
+                       rows)]
+        (mapv (fn [^java.util.concurrent.Future f]
+                (try (.get f) (catch ExecutionException e (throw (.getCause e)))))
+              (.invokeAll workers jobs)))
+      (mapv encode rows))))
 
-    (when-not (= before converted (count-rows conn count-sql))
-      (throw (ex-info "Stored value count changed during migration" {:table table :column column})))
-    converted))
+(defn- write-batch!
+  [^Connection conn table columns rows]
+  (with-open [st (.prepareStatement conn
+                                    (str "UPDATE "
+                                         table
+                                         " SET "
+                                         (str/join ", " (map #(str % " = ?") columns))
+                                         " WHERE rowid = ?"))]
+    (doseq [[rowid values] rows]
+      (doseq [[i value] (map-indexed vector values)]
+        (.setBytes st (int (inc i)) value))
+      (.setLong st (int (inc (count columns))) (long rowid))
+      (when-not (= 1 (.executeUpdate st))
+        (throw (ex-info "Cannot update the stored value" {:table table :rowid rowid}))))))
+
+(defn- save-checkpoint!
+  [^Connection conn {:keys [rows-done table-index after]}]
+  (with-open
+    [st
+     (.prepareStatement
+       conn
+       "UPDATE vis_json_rewrite SET rows_done = ?, table_index = ?, after_rowid = ? WHERE id = 1")]
+    (.setLong st 1 (long rows-done))
+    (.setLong st 2 (long table-index))
+    (if (some? after) (.setLong st 3 (long after)) (.setNull st 3 java.sql.Types/BIGINT))
+    (.executeUpdate st)))
+
+(defn- commit-batch!
+  [^Connection conn table columns rows cursor]
+  (execute! conn "BEGIN IMMEDIATE")
+  (try (when (seq rows) (write-batch! conn table columns rows))
+       (save-checkpoint! conn cursor)
+       (execute! conn "COMMIT")
+       (catch Throwable e
+         (try (execute! conn "ROLLBACK") (catch Throwable rollback (.addSuppressed e rollback)))
+         (throw e))))
 
 (defn rewrite!
-  "Replace legacy BLOBs and check all affected row counts. The caller owns the transaction."
-  [^Connection conn rename?]
-  (into (sorted-map)
-        (for [[table columns]
-              blob-columns
+  "Resume the rewrite. The caller holds the store migration lock, not a transaction."
+  [^Connection conn initial]
+  (let [plan
+        (vec (tables))
 
-              :let [sql
-                    (str "SELECT count(*) FROM " table)
+        workers
+        (when (> (long *workers*) 1) (Executors/newFixedThreadPool (int *workers*)))]
 
-                    before
-                    (count-rows conn sql)
+    (try (loop [{:keys [table-index after rename? rows-done rows-total] :as cursor} initial]
+           (migration-progress/*report!* {:rows_done rows-done :rows_total rows-total})
+           (if-let [[table columns] (get plan table-index)]
+             (let [rows (load-batch conn table columns after)
+                   next (if (seq rows)
+                          (assoc cursor
+                            :after (first (peek rows))
+                            :rows-done (+ (long rows-done) (count rows)))
+                          (assoc cursor
+                            :after nil
+                            :table-index (inc (long table-index))))]
 
-                    converted
-                    (reduce + (map #(rewrite-column! conn table % rename?) columns))]]
-
-          (do (when-not (= before (count-rows conn sql))
-                (throw (ex-info "Table row count changed during migration" {:table table})))
-              [table {:rows before :values converted}]))))
+               (commit-batch! conn
+                              table
+                              columns
+                              (convert-batch workers table columns rename? rows)
+                              next)
+               (recur next))
+             (do (when-not (= rows-done rows-total)
+                   (throw (ex-info "Stored row count changed during migration"
+                                   {:rows-done rows-done :rows-total rows-total})))
+                 (execute! conn "DELETE FROM vis_json_rewrite WHERE id = 1"))))
+         (finally (when workers (.shutdownNow workers))))))
 
 (defn- snapshot-row
   [table row]

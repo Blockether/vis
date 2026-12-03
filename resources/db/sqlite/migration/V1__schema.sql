@@ -1279,7 +1279,10 @@ BEGIN
 END;
 
 CREATE TRIGGER trg_transcript_reply_fts_au
-AFTER UPDATE ON session_turn_iteration
+AFTER UPDATE OF rowid, llm_assistant_prose, llm_thinking ON session_turn_iteration
+WHEN old.rowid IS NOT new.rowid
+  OR old.llm_assistant_prose IS NOT new.llm_assistant_prose
+  OR old.llm_thinking IS NOT new.llm_thinking
 BEGIN
   INSERT INTO transcript_reply_fts(transcript_reply_fts, rowid,
                                    llm_assistant_prose, llm_thinking)

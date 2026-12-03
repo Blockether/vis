@@ -86,6 +86,22 @@ async function settle(ms = 200): Promise<void> {
   });
 }
 
+describe('a machine updating its store', () => {
+  it('shows committed progress but does not signal recovery until ready', async () => {
+    const conn: GatewayConn = { url: 'http://10.0.0.27:7890', label: 'Store update' };
+    const onRecovered = vi.fn();
+    const progress = { status: 'migrating', migration: { rows_done: 12, rows_total: 40 } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(progress))));
+    render(<Fleet conns={[conn]} watch={{ url: conn.url, onRecovered }} />);
+    await settle();
+    expect(screen.getByText('Updating the gateway store: 12 of 40 rows.', { exact: false })).toBeTruthy();
+    expect(onRecovered).not.toHaveBeenCalled();
+    vi.stubGlobal('fetch', vi.fn(() => answers()));
+    await settle(7000);
+    expect(onRecovered).toHaveBeenCalled();
+  });
+});
+
 describe('a machine that stopped answering while nobody was looking', () => {
   it('never shows a remembered verdict as the machine state', async () => {
     const conn: GatewayConn = { url: 'http://10.0.0.5:7890', label: 'Macbook' };

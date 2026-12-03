@@ -10,7 +10,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { GatewayConn, SettingsTarget } from './lib/types';
+import type { GatewayConn, GatewayHealth, SettingsTarget } from './lib/types';
+import { storeMigrationText } from './lib/store-migration';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { type Compat, compatFromHealth, shouldRereadCompat } from './lib/compat';
 import {
@@ -470,6 +471,7 @@ export function App({ launch = null }: AppProps = {}) {
   // the browser's `online` event. A failed request therefore explicitly kicks
   // address recovery instead of waiting for the next wake event.
   const [compat, setCompat] = useState<Compat | null>(null);
+  const [migration, setMigration] = useState<{ url: string; health: GatewayHealth } | null>(null);
   const [compatNonce, setCompatNonce] = useState(0);
   // The 426 listener is registered once, while its Effect Event always reads
   // whether a re-read is already on its way and the latest verdict. Keeping
@@ -1002,23 +1004,35 @@ export function App({ launch = null }: AppProps = {}) {
       return;
     }
     let cancelled = false;
+    let nextProbe: ReturnType<typeof setTimeout> | undefined;
     const ctrl = new AbortController();
-    void client
-      .health(ctrl.signal)
-      .then((h) => {
-        if (!cancelled) setCompat(compatFromHealth(h));
-      })
-      .catch(() => {
-        if (!cancelled) setCompat(null);
-      })
-      .finally(() => {
+    const probe = async () => {
+      try {
+        const h = await client.health(ctrl.signal);
+        if (cancelled) return;
+        setCompat(compatFromHealth(h));
+        if (h.status === 'migrating') {
+          setMigration({ url: connUrl, health: h });
+          nextProbe = setTimeout(probe, 3000);
+        } else {
+          setMigration(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setCompat(null);
+          setMigration(null);
+        }
+      } finally {
         compatRecheckPending.current = false;
-      });
+      }
+    };
+    void probe();
     return () => {
       cancelled = true;
+      clearTimeout(nextProbe);
       ctrl.abort();
     };
-  }, [client, compatNonce]);
+  }, [client, connUrl, compatNonce]);
 
   // The verdict above is read at CONNECT time, but a gateway can raise its
   // protocol floor under a running app — someone updates Vis on the machine and
@@ -1609,6 +1623,11 @@ export function App({ launch = null }: AppProps = {}) {
               onAppSettings={openSettings}
               globalApps={{ apps: listedApps, openId: globalAppId, onOpen: openGlobalApp }}
             />
+          )}
+          {migration?.url === connUrl && (
+            <div role="status" className="shrink-0 border-b border-line px-4 py-2 text-sm text-dialog-hint">
+              {storeMigrationText(migration.health.migration)}
+            </div>
           )}
           {isVoiceDocked && voice && (
             <LiveVoiceDock

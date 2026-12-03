@@ -1931,11 +1931,15 @@
           "tag": "observation",
           "protocol_exempt": true,
           "summary": "Read the gateway readiness probe",
-          "description": "Read the gateway status and protocol handshake. The probe can succeed before extensions finish loading. This route requires the gateway token when gateway authentication is enabled.",
+          "description": "Read the gateway status and protocol handshake. A store update is not ready. This route requires the gateway token when gateway authentication is enabled.",
           "section": "Health",
           "statuses": {
             "200": {
               "description": "The gateway status, instance ID, protocol and token match."
+            },
+            "503": {
+              "description": "The gateway is updating its store.",
+              "schema": "health"
             }
           },
           "parameters": [
@@ -10957,8 +10961,18 @@
         }
       }
     },
+    "store_migration": {
+      "type": "object",
+      "description": "Committed progress of the store update. The total is null until the gateway counts the rows.",
+      "properties": {
+        "rows_done": { "type": "integer", "minimum": 0 },
+        "rows_total": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "required": ["rows_done", "rows_total"],
+      "additionalProperties": false
+    },
     "health": {
-      "description": "The answer of /healthz and /readyz: the stable id of the gateway, its protocol and the machine name that its operator set. A gateway without a name omits machine_name. The answer also carries process counters that have no contract.",
+      "description": "The gateway ID, protocol and optional machine name. A gateway that updates its store includes migration progress.",
       "type": "object",
       "required": [
         "status",
@@ -10967,7 +10981,10 @@
       ],
       "properties": {
         "status": {
-          "const": "ok"
+          "enum": ["ok", "migrating"]
+        },
+        "migration": {
+          "$ref": "#/$defs/store_migration"
         },
         "id": {
           "type": "string",
@@ -16220,6 +16237,12 @@
       "type": "object",
       "description": "The gateway status map. The engine adds fields.",
       "properties": {
+        "status": {
+          "enum": ["running", "stopped", "migrating"]
+        },
+        "migration": {
+          "$ref": "#/$defs/store_migration"
+        },
         "id": {
           "anyOf": [
             {

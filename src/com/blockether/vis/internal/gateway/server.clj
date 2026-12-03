@@ -72,8 +72,9 @@
     [com.blockether.vis.internal.gateway.stdio :as stdio]
     [com.blockether.vis.internal.python.runtime :as python-runtime]
     [com.blockether.vis.internal.paths :as paths]
+    [com.blockether.vis.internal.persistance.migration-progress :as migration-progress]
     [com.blockether.vis.internal.state-migration :as state-migration]
-            [com.blockether.vis.internal.runtime.activation :as runtime-activation]
+    [com.blockether.vis.internal.runtime.activation :as runtime-activation]
     [com.blockether.vis.internal.janitor :as janitor]
     [com.blockether.vis.internal.foundation.housekeeping :as housekeeping]
     [com.blockether.vis.internal.config.toggles :as toggles]
@@ -398,7 +399,7 @@
 
 (defn- status-map
   []
-  (let [{:keys [port host db require-token? managed?]}
+  (let [{:keys [port host db require-token? managed? migration]}
         @instance/server-state
 
         {:keys [gateway-client-leases gateway-sse-clients gateway-client-registrations-total
@@ -409,7 +410,9 @@
         machine-name
         (config/machine-name)]
 
-    (cond-> {:status (if @instance/server-state "running" "stopped")
+    (cond-> {:status (cond migration "migrating"
+                           @instance/server-state "running"
+                           :else "stopped")
              :id (instance/gateway-instance-id db host port)
              :protocol (protocol/handshake)
              :pid (discovery/current-pid)
@@ -428,6 +431,9 @@
              :running_turns (running-turn-count)
              ;; The speech models in memory, their sizes and the limit (#448).
              :speech_models (speech-residency/status)}
+      migration
+      (assoc :migration migration)
+
       ;; A gateway without a name omits the key, so an old client sees no change.
       machine-name
       (assoc :machine_name machine-name))))
@@ -505,7 +511,10 @@
    watching and nothing will finish. Zero clients plus a MOVING turn keeps it
    serving: that is \"I closed the TUI, finish in the background\"."
   []
-  (when (and @instance/server-state (idle-shutdown-eligible?) (zero? (long (client-count))))
+  (when (and @instance/server-state
+             (not (:migration @instance/server-state))
+             (idle-shutdown-eligible?)
+             (zero? (long (client-count))))
     (cond (zero? (long (running-turn-count))) :idle
           (turns-stalled?) :stalled-turns)))
 
@@ -1305,11 +1314,15 @@
         @instance/server-state
 
         supplied
-        (get-in request [:headers "x-vis-gateway-secret"])]
+        (get-in request [:headers "x-vis-gateway-secret"])
 
-    (http/json-response (assoc (status-map)
-                          :status "ok"
-                          :secret_match (= token supplied)))))
+        status
+        (status-map)]
+
+    (http/json-response (if (and (:migration status) (= "/readyz" (:uri request))) 503 200)
+                        (cond-> (assoc status :secret_match (= token supplied))
+                          (not (:migration status))
+                          (assoc :status "ok")))))
 
 (defn- touch-client-lease!
   "Record that the client holding `client-id` was seen NOW.
@@ -1374,8 +1387,10 @@
                                  {:replaced replaced
                                   :replacements-total replacement-total
                                   :leases (count (:clients after))}))
-    (http/json-response
-      {:client_id client-id :status (status-map) :extensions (extension-startup-status)})))
+    (let [status (status-map)]
+      (http/json-response (cond-> {:client_id client-id :status status}
+                            (not (:migration status))
+                            (assoc :extensions (extension-startup-status)))))))
 
 (defn- client-register-handler
   [request]
@@ -1416,8 +1431,11 @@
   ;; Same belt as the release path: whoever is asking whether this daemon is idle
   ;; (`vis-agent gateway stop --if-idle`, the TUI, a health probe) also revives a
   ;; reaper that died, so the answer describes a daemon that can still act on it.
-  (ensure-idle-reaper!)
-  (http/json-response (assoc (status-map) :extensions (extension-startup-status))))
+  (let [status (status-map)]
+    (if (:migration status)
+      (http/json-response status)
+      (do (ensure-idle-reaper!)
+          (http/json-response (assoc status :extensions (extension-startup-status)))))))
 
 (defn- stop-handler
   "POST /v1/admin/stop. Logs WHO asked and what it costs BEFORE stopping: this
@@ -2081,6 +2099,25 @@
 
         (if multipart? (mp-handler request) (handler request))))))
 
+(defn- wrap-store-readiness
+  "Protect the store during startup without hiding the daemon or its progress."
+  [handler]
+  (fn [{:keys [uri request-method] :as request}]
+    (let [migration (:migration @instance/server-state)]
+      (if (and migration
+               (not (contains? #{[:get "/healthz"] [:get "/readyz"] [:get "/v1/admin/status"]
+                                 [:post "/v1/clients"]}
+                               [request-method uri]))
+               (not (and (= :delete request-method) (str/starts-with? uri "/v1/clients/"))))
+        (http/error-response
+          503
+          :store-migrating
+          (if-let [total (:rows_total migration)]
+            (str "Updating the gateway store: " (:rows_done migration) "/" total " rows.")
+            "Preparing the gateway store update.")
+          :migration migration)
+        (handler request)))))
+
 (defn- wrap-client-lease
   "Every request a client makes is proof that client is still there: refresh its
    lease. `X-Vis-Client-Id` is what a client stamps on every request once
@@ -2135,6 +2172,7 @@
              :method-not-allowed
              (fn [_]
                (http/error-response 405 :method-not-allowed "method not allowed"))})))
+      (wrap-store-readiness)
       (wrap-client-lease)
       (wrap-auth token contribs)
       (voice-api/wrap-media-auth)
@@ -2479,6 +2517,71 @@
                                  (io/file ".vis" "extensions"))
                         (state/list-projects {:archived :include})))))
 
+(defn- finish-db-startup!
+  [db host port]
+  ;; A dead process can leave durable turn rows marked :running. Clear
+  ;; those stale flags to :interrupted. A parked turn keeps its row: the
+  ;; restore after startup resumes it with its queued successors.
+  (try (state/reconcile-orphaned-turns!)
+       (catch Throwable t
+         (tel/log! :warn ["gateway: orphan-running-turn reconciliation failed" (ex-message t)])))
+  ;; Turn states of archived and long sessions are pruned off the start path.
+  (janitor/submit! {:id :gateway/turn-states
+                    :run (fn []
+                           {:deleted (state/sweep-turn-states!)})})
+  (janitor/submit!
+    {:id :gateway/session-scratch
+     :delay-ms 30000
+     :every-ms 3600000
+     :on "vis.session.deleted"
+     :run (fn []
+            (let [db
+                  (lp/db-info)
+
+                  now
+                  (util/now-ms)
+
+                  turns
+                  (housekeeping/sweep-sandbox-turns! db now)
+
+                  scratch
+                  (housekeeping/sweep-session-scratch! db now)
+
+                  result
+                  (merge-with + turns scratch)]
+
+              (when (pos? (:deleted result 0)) result)))})
+  ;; Old extension snapshots of the global folder and of each project (#509).
+  (janitor/submit! (housekeeping/sweep-task {:id :extension-snapshots
+                                             :every-ms extension-prune-interval-ms
+                                             :roots extension-folders
+                                             :run (fn [dir _pass]
+                                                    (python-extensions/prune-package-snapshots!
+                                                      dir))}))
+  ;; Hydrate persisted toggles + install the state.yml save
+  ;; listener so web/gateway-driven flips survive restarts.
+  (install-toggle-persistence!)
+  ;; Native push: one tap on the event appender turns every terminal turn
+  ;; into an APNs alert. Silent no-op until a device registers AND an APNs
+  ;; key is configured, so this costs one set lookup per event otherwise.
+  (push/set-session-describer! (fn [sid tid]
+                                 (try {:title (get (state/soul sid) "title")
+                                       ;; the ANSWER itself, so the banner says what
+                                       ;; vis said rather than that it said something.
+                                       :answer (state/turn-answer-text sid tid)}
+                                      (catch Throwable _ nil))))
+  ;; Which gateway the alert came from: a phone paired with several
+  ;; machines must open the tapped session on THIS one, and a session id
+  ;; only means anything on the gateway that minted it.
+  (push/set-gateway-id! (instance/gateway-instance-id db host port))
+  (state/add-event-tap! ::push push/on-event!)
+  ;; Sounds: the same terminal turns and input Views play a cue on this machine.
+  (state/add-event-tap! ::sounds sounds/on-event!)
+  ;; Human-input bridge: a `request-human-input!` raised inside a
+  ;; session becomes a session event, so the companion app sees the
+  ;; blocked run live (and the push tap above alerts the phone).
+  (gw-view/install!))
+
 (defn start!
   "Start the gateway on the Jetty 12 core adapter with virtual threads.
    Returns `{:port :host :token-file}`. Throws when already running.
@@ -2557,79 +2660,11 @@
          (reset! instance/server-state {:token token
                                         :require-token? require-token?
                                         :managed? (boolean managed?)
+                                        :migration {:rows_done 0 :rows_total nil}
                                         :started-at-ms (util/now-ms)})
 
          _
          (rebuild-app!)
-
-         ;; Load the persistence backend NOW, single-threaded, so the
-         ;; first DB touch never happens on N concurrent request threads.
-         _
-         (state/warm-db!)
-
-         ;; A dead process can leave durable turn rows marked :running. Clear
-         ;; those stale flags to :interrupted. A parked turn keeps its row: the
-         ;; restore after startup resumes it with its queued successors.
-         _
-         (try (state/reconcile-orphaned-turns!)
-              (catch Throwable t
-                (tel/log! :warn
-                          ["gateway: orphan-running-turn reconciliation failed" (ex-message t)])))
-
-         ;; Turn states of archived and long sessions are pruned off the start path.
-         _
-         (janitor/submit! {:id :gateway/turn-states
-                           :run (fn []
-                                  {:deleted (state/sweep-turn-states!)})})
-
-         _
-         (janitor/submit! {:id :gateway/session-scratch
-                           :delay-ms 30000
-                           :every-ms 3600000
-                           :on "vis.session.deleted"
-                           :run (fn []
-                                  (let [db (lp/db-info)
-                                        now (util/now-ms)
-                                        turns (housekeeping/sweep-sandbox-turns! db now)
-                                        scratch (housekeeping/sweep-session-scratch! db now)
-                                        result (merge-with + turns scratch)]
-                                    (when (pos? (:deleted result 0)) result)))})
-
-         ;; Old extension snapshots of the global folder and of each project (#509).
-         _
-         (janitor/submit! (housekeeping/sweep-task
-                            {:id :extension-snapshots
-                             :every-ms extension-prune-interval-ms
-                             :roots extension-folders
-                             :run (fn [dir _pass]
-                                    (python-extensions/prune-package-snapshots! dir))}))
-
-         ;; Hydrate persisted toggles + install the state.yml save
-         ;; listener so web/gateway-driven flips survive restarts.
-         _
-         (install-toggle-persistence!)
-
-         ;; Native push: one tap on the event appender turns every terminal turn
-         ;; into an APNs alert. Silent no-op until a device registers AND an APNs
-         ;; key is configured, so this costs one set lookup per event otherwise.
-         _
-         (do (push/set-session-describer! (fn [sid tid]
-                                            (try {:title (get (state/soul sid) "title")
-                                                  ;; the ANSWER itself, so the banner says what
-                                                  ;; vis said rather than that it said something.
-                                                  :answer (state/turn-answer-text sid tid)}
-                                                 (catch Throwable _ nil))))
-             ;; Which gateway the alert came from: a phone paired with several
-             ;; machines must open the tapped session on THIS one, and a session id
-             ;; only means anything on the gateway that minted it.
-             (push/set-gateway-id! (instance/gateway-instance-id db host port))
-             (state/add-event-tap! ::push push/on-event!)
-             ;; Sounds: the same terminal turns and input Views play a cue on this machine.
-             (state/add-event-tap! ::sounds sounds/on-event!)
-             ;; Human-input bridge: a `request-human-input!` raised inside a
-             ;; session becomes a session event, so the companion app sees the
-             ;; blocked run live (and the push tap above alerts the phone).
-             (gw-view/install!))
 
          server
          (try
@@ -2660,6 +2695,7 @@
        (tel/log! :warn ["gateway: binding to non-loopback host" host]))
      (reset! instance/server-state
        {:server server
+        :migration {:rows_done 0 :rows_total nil}
         :port bound-port
         :host host
         :advertise advertise
@@ -2678,13 +2714,19 @@
         :managed? (boolean managed?)
         :started-at-ms (util/now-ms)
         :saw-client? false})
+     (try (discovery/register-self! db {:port bound-port :host host :secret token})
+          (catch Throwable t
+            (tel/log! :warn ["gateway: registry self-registration failed" (ex-message t)])))
      (decision-cache/enable!)
      ;; Jetty reserved the control-plane port before it started. Start the optional
      ;; forward proxy and reserve its port too.
      (proxy-api/sync!)
-     (try (discovery/register-self! db {:port bound-port :host host :secret token})
+     (try (binding [migration-progress/*report!* #(swap! instance/server-state assoc :migration %)]
+            (state/warm-db!))
+          (finish-db-startup! db host bound-port)
           (catch Throwable t
-            (tel/log! :warn ["gateway: registry self-registration failed" (ex-message t)])))
+            (try (stop!) (catch Throwable stop-error (.addSuppressed t stop-error)))
+            (throw t)))
      (swap! instance/server-state assoc :stop-automations! (automation-runner/start! db))
      ;; Parked and queued turns of a stopped gateway continue here, after the server is up.
      (try (let [{:keys [resumed queued sessions]} (state/restore-pending-turns!)]
@@ -2702,6 +2744,7 @@
      (try (state/settle-waiting-children!)
           (catch Throwable t
             (tel/log! :warn ["gateway: waiting-child settlement failed" (ex-message t)])))
+     (swap! instance/server-state dissoc :migration)
      (when managed? (ensure-idle-reaper!))
      (tel/log! :info
                ["gateway: listening" (str host ":" bound-port)

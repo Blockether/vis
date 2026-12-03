@@ -381,7 +381,7 @@
                             body (note-handshake! (parse-json-body (:body response)))]
 
                         (boolean (and (= 200 (:status response))
-                                      (= "ok" (get body "status"))
+                                      (contains? #{"ok" "migrating"} (get body "status"))
                                       ;; A local daemon must prove our registry secret matched.
                                       (or (true? (get body "secret_match"))
                                           (and remote? (str/blank? (str secret)))))))
@@ -1278,12 +1278,15 @@
    (when-not (and (string? path) (str/starts-with? path "/"))
      (throw (ex-info "gateway request path must start with /"
                      {:type :gateway/invalid-request-path :path path})))
-   (let [entry (ensure-gateway!)]
-     (ensure-client! entry)
-     (gw-send! entry
-               (str/upper-case (if (keyword? method) (name method) (str method)))
-               path
-               opts))))
+   (let [entry
+         (ensure-gateway!)
+
+         verb
+         (str/upper-case (if (keyword? method) (name method) (str method)))]
+
+     (when-not (and (= "GET" verb) (contains? #{"/healthz" "/readyz" "/v1/admin/status"} path))
+       (ensure-client! entry))
+     (gw-send! entry verb path opts))))
 
 (defn export-atif!
   "Fetch the ATIF JSON of a saved session. Answers the raw HTTP response."

@@ -330,6 +330,28 @@
                            :level :warn
                            :ttl-ms newer-gateway-notice-ttl-ms)))
 
+(defn await-store!
+  "Report progress while the gateway updates its store. Do not start a gateway."
+  [report!]
+  (let [entry (or @target* (configure! {}))]
+    (loop [previous nil]
+      (let [health (try (-> (gw-send! entry "GET" "/healthz" {:timeout-ms health-probe-timeout-ms})
+                            :body
+                            parse-json-body)
+                        (catch Exception _ nil))]
+        (when (= "migrating" (get health "status"))
+          (let [migration (get health "migration")]
+            (when (or (nil? previous) (not= migration previous))
+              (report! (if-let [total (get migration "rows_total")]
+                         (str "Updating the gateway store: "
+                              (get migration "rows_done")
+                              "/"
+                              total
+                              " rows.")
+                         "Preparing the gateway store update.")))
+            (Thread/sleep 1000)
+            (recur (or migration {}))))))))
+
 (defn- check-target!
   [entry]
   (when-not @target-checked?
@@ -354,7 +376,8 @@
                                          :client-version (release-version)
                                          :client-name client-label})]
 
-          (when-not (and (= 200 (:status response)) (= "ok" (get body "status")))
+          (when-not (and (= 200 (:status response))
+                         (contains? #{"ok" "migrating"} (get body "status")))
             (throw (ex-info "gateway is unavailable"
                             {:type :gateway/unavailable :http-status (:status response)})))
           (when-not (:is-compatible verdict)

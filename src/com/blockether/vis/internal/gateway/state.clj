@@ -11439,9 +11439,8 @@
    the heavyweight backend namespace never lazy-loads under request
    concurrency (see `sqlite` in internal/persistance/core.clj)."
   []
-  (try (lp/db-info)
-       true
-       (catch Throwable t (tel/log! :warn ["gateway: db warmup failed" (ex-message t)]) false)))
+  (lp/db-info)
+  true)
 
 (defn council-operation!
   "Transport adapter. Derive publication identity from the owning runtime; idle pings may dispatch a turn."
