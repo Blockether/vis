@@ -643,7 +643,7 @@
             catalog {:dirs [(str root "/.vis/extensions")] :project-root root}]
         (try (binding [workspace/*workspace-root* root]
                (doseq [[args reason]
-                       [["type='enum', choices=['fast', 1], default='fast'" "choices.1"]
+                       [["type='enum', choices=['fast', 1], default='fast'" "/choices/1"]
                         ["default=False, scopes=['project'], read=lambda root: None" "dependentRequired"]
                         ["default=False, scopes=['project'], write=lambda root, value: None" "dependentRequired"]]]
                  (write-ext! dir ".vis/extensions/setting.py"

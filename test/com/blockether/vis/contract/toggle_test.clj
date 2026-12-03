@@ -15,6 +15,11 @@
       (expect (not (toggle/contribution-valid?
                      {:id "show_details" :label "Show details" :default "yes"})))))
 
+(defdescribe native-enum-accepts-numeric-choices
+             (it "accepts a numeric default for a native enum"
+                 (expect (toggle/contribution-valid?
+                           {:id "retries" :label "Retries" :type :enum :choices [1 2] :default 1}))))
+
 (defdescribe contribution-problems-name-field-rule-and-limit
              ;; #322 and #323: a description of up to 300 characters is valid, and each
              ;; failure names the field, the rule and the limit.

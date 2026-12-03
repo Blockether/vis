@@ -51,6 +51,11 @@
         "write": ["read"]
       }
     },
+    "python_setting_choices": {
+      "type": "object",
+      "if": {"properties": {"type": {"const": "enum"}}, "required": ["type"]},
+      "then": {"properties": {"choices": {"items": {"type": "string"}}}}
+    },
     "contribution": {
       "type": "object",
       "additionalProperties": true,
@@ -114,7 +119,7 @@
         },
         "choices": {
           "type": "array",
-          "items": {"type": "string"},
+          "items": {},
           "minItems": 1
         },
         "channels": {
